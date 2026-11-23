@@ -182,12 +182,14 @@ export async function resolveTargetTableName(
   const rawParamKeys = rawParamsObj !== undefined ? Object.keys(rawParamsObj) : [];
   const hasExplicitIdColParam =
     options?.isRtree === true &&
-    rawParamsObj !== undefined &&
-    RTREE_ID_COL_KEYS.some((k) => k in rawParamsObj && rawParamsObj[k] !== undefined && rawParamsObj[k] !== null);
+    (rawParamsObj !== undefined
+      ? RTREE_ID_COL_KEYS.some((k) => k in rawParamsObj && rawParamsObj[k] !== undefined && rawParamsObj[k] !== null)
+      : input.idColumn !== undefined && input.idColumn !== "id");
   const hasExplicitSeriesColParam =
     options?.isRtree !== true &&
-    rawParamsObj !== undefined &&
-    SERIES_COL_KEYS.some((k) => k in rawParamsObj && rawParamsObj[k] !== undefined && rawParamsObj[k] !== null);
+    (rawParamsObj !== undefined
+      ? SERIES_COL_KEYS.some((k) => k in rawParamsObj && rawParamsObj[k] !== undefined && rawParamsObj[k] !== null)
+      : input.columnName !== undefined && input.columnName !== "value");
   const firstIdColKeyIdx = rawParamKeys.findIndex(
     (k) =>
       (RTREE_ID_COL_KEYS as readonly string[]).includes(k) &&

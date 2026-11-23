@@ -11,6 +11,7 @@ import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js
 import {
   ADMIN_SCH_KEYS,
   INVALID_ADMIN_INPUT,
+  isUnknownArray,
   unwrapAdminScalarItem,
   unwrapScalarFieldOrRejectObject,
 } from "../admin/backup-analyze-preprocess.js";
@@ -33,21 +34,18 @@ const stripBalancedOuterQuotes = (trimmed: string): string => {
   return hasBalancedQuotes ? trimmed.slice(1, -1).trim() : trimmed;
 };
 
-const coerceIntegerInput = (
-  rawVal: unknown,
-  treatNullAsUndefined: boolean,
-): unknown => {
-  const val = unwrapAdminScalarItem(rawVal);
-  if (val === INVALID_ADMIN_INPUT) {
+const isSingleHoleSparseArray = (rawVal: unknown): boolean =>
+  isUnknownArray(rawVal) && rawVal.length === 1 && !(0 in rawVal);
+
+const coerceSeriesInteger = (rawVal: unknown): unknown => {
+  if (isSingleHoleSparseArray(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  if (val === undefined) {
-    return undefined;
-  }
-  if (val === null) {
-    return treatNullAsUndefined ? undefined : null;
-  }
+  const val = unwrapAdminScalarItem(rawVal);
   if (
+    val === INVALID_ADMIN_INPUT ||
+    val === undefined ||
+    val === null ||
     typeof val === "symbol" ||
     typeof val === "function" ||
     typeof val === "object"
@@ -79,17 +77,14 @@ const coerceIntegerInput = (
   return val;
 };
 
-/** Coerce scalar containers, `null`, safe bigints, and decimal integer strings for R-Tree `dimensions`. */
-export const coerceRtreeDimensions = (rawVal: unknown): unknown =>
-  coerceIntegerInput(rawVal, true);
+/** Coerce scalar containers, safe bigints, and decimal integer strings for R-Tree `dimensions` (rejects null/undefined). */
+export const coerceRtreeDimensions = coerceSeriesInteger;
 
-/** Coerce scalar containers, `null`, safe bigints, and decimal integer strings for optional series integers. */
-export const coerceOptionalSeriesInt = (rawVal: unknown): unknown =>
-  coerceIntegerInput(rawVal, true);
+/** Coerce scalar containers, safe bigints, and decimal integer strings for optional series integers (rejects null/undefined). */
+export const coerceOptionalSeriesInt = coerceSeriesInteger;
 
 /** Coerce scalar containers, safe bigints, and decimal integer strings for required series `start`/`stop`. */
-export const coerceRequiredSeriesInt = (rawVal: unknown): unknown =>
-  coerceIntegerInput(rawVal, false);
+export const coerceRequiredSeriesInt = coerceSeriesInteger;
 
 /** Handler-side optional integer field for R-Tree `dimensions` without embedded default. */
 export const OptionalRtreeDimensions = buildValidatedPreprocessSchema(
@@ -99,19 +94,18 @@ export const OptionalRtreeDimensions = buildValidatedPreprocessSchema(
     .number()
     .int()
     .min(1, "Dimensions must be at least 1")
-    .max(5, "Dimensions cannot exceed 5")
-    .optional(),
+    .max(5, "Dimensions cannot exceed 5"),
   "Invalid dimensions: expected an integer between 1 and 5",
 ).optional();
 
 /** Post-preprocess R-Tree `dimensions` field defaulting to 2. */
 export const RtreeDimensionsField = OptionalRtreeDimensions.default(2);
 
-/** Handler-side optional integer field for series `start`, `stop`, and `step`. */
+/** Handler-side optional integer field for series `start`, `stop`, and `step` aliases. */
 export const OptionalSeriesInt = buildValidatedPreprocessSchema(
   coerceOptionalSeriesInt,
   INVALID_ADMIN_INPUT,
-  z.number().int().optional(),
+  z.number().int(),
   "Invalid series integer: expected an integer",
 ).optional();
 
@@ -130,23 +124,24 @@ export const OptionalNonZeroStepField = buildValidatedPreprocessSchema(
   z
     .number()
     .int()
-    .refine((val) => val !== 0, { message: "Step cannot be zero" })
-    .optional(),
+    .refine((val) => val !== 0, { message: "Step cannot be zero" }),
   "Invalid step: expected a non-zero integer",
 ).optional();
 
 /** Post-preprocess `step` field defaulting to 1 after null/undefined omission. */
 export const SeriesStepField = OptionalNonZeroStepField.default(1);
 
-const unwrapRtreeOrSeriesScalarString = (val: unknown): unknown =>
-  val === undefined ? undefined : unwrapScalarFieldOrRejectObject(val, false);
-
-const unwrapRtreeOrSeriesColumnScalar = (val: unknown): unknown =>
-  val === null ? undefined : unwrapRtreeOrSeriesScalarString(val);
+const unwrapRtreeOrSeriesRequiredScalarString = (val: unknown): unknown => {
+  if (isSingleHoleSparseArray(val)) {
+    return INVALID_ADMIN_INPUT;
+  }
+  const unwrapped = unwrapScalarFieldOrRejectObject(val, false);
+  return unwrapped ?? INVALID_ADMIN_INPUT;
+};
 
 /** Handler-side required table identifier field unwrapping clean scalar containers. */
 export const rtreeSeriesTableNameField = buildValidatedPreprocessSchema(
-  unwrapRtreeOrSeriesScalarString,
+  unwrapRtreeOrSeriesRequiredScalarString,
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -158,20 +153,19 @@ export const rtreeSeriesTableNameField = buildValidatedPreprocessSchema(
 
 /** Handler-side optional schema identifier field unwrapping clean scalar containers. */
 export const rtreeSeriesSchemaField = buildValidatedPreprocessSchema(
-  unwrapRtreeOrSeriesScalarString,
+  unwrapRtreeOrSeriesRequiredScalarString,
   INVALID_ADMIN_INPUT,
   z
     .string()
     .trim()
     .min(1, "Schema name cannot be empty")
-    .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-    .optional(),
+    .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
   "Invalid schema name: expected a non-empty string",
 ).optional();
 
 /** Handler-side column identifier field unwrapping clean scalar containers. */
 export const rtreeSeriesColumnField = buildValidatedPreprocessSchema(
-  unwrapRtreeOrSeriesColumnScalar,
+  unwrapRtreeOrSeriesRequiredScalarString,
   INVALID_ADMIN_INPUT,
   z
     .string()

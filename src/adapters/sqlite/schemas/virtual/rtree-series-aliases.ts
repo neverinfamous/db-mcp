@@ -12,7 +12,22 @@ export const RTREE_TABLE_ALIAS_KEYS = [
   "table_name",
 ] as const;
 
+export const RTREE_ALL_TABLE_KEYS = [
+  "tableName",
+  ...RTREE_TABLE_ALIAS_KEYS,
+] as const;
+
 export const RTREE_DIM_ALIAS_KEYS = ["dims", "dimension", "dim"] as const;
+
+export const RTREE_ALL_DIM_KEYS = [
+  "dimensions",
+  ...RTREE_DIM_ALIAS_KEYS,
+] as const;
+
+export const RTREE_SERIES_ALL_SCHEMA_KEYS = [
+  "schema",
+  ...ADMIN_SCH_KEYS.slice(1),
+] as const;
 
 export const RTREE_ID_COL_ALIAS_KEYS = [
   "id_column",
@@ -29,6 +44,11 @@ export const RTREE_ID_COL_ALIAS_KEYS = [
   "colName",
   "col_name",
   "field",
+] as const;
+
+export const RTREE_ALL_ID_COL_KEYS = [
+  "idColumn",
+  ...RTREE_ID_COL_ALIAS_KEYS,
 ] as const;
 
 export const RTREE_ALIAS_MAP: Record<string, string> = {
@@ -63,6 +83,7 @@ export const RTREE_ALIAS_MAP: Record<string, string> = {
 };
 
 export const RTREE_OPTIONAL_KEYS = [
+  ...RTREE_ALL_TABLE_KEYS,
   ...ADMIN_SCH_KEYS,
   "dimensions",
   ...RTREE_DIM_ALIAS_KEYS,
@@ -70,21 +91,21 @@ export const RTREE_OPTIONAL_KEYS = [
   ...RTREE_ID_COL_ALIAS_KEYS,
 ] as const;
 
-export const RTREE_SNAKE_ALIASES = [
-  "table_name",
-  "virtual_table",
-  "id_column",
-  "id_col",
-  "primary_key",
-  "column_name",
-  "col_name",
-] as const;
+export const SERIES_START_ALIAS_KEYS = ["from"] as const;
+export const SERIES_ALL_START_KEYS = ["start", ...SERIES_START_ALIAS_KEYS] as const;
+export const SERIES_STOP_ALIAS_KEYS = ["to", "end"] as const;
+export const SERIES_ALL_STOP_KEYS = ["stop", ...SERIES_STOP_ALIAS_KEYS] as const;
 
 export const SERIES_STEP_ALIAS_KEYS = [
   "increment",
   "by",
   "stepSize",
   "step_size",
+] as const;
+
+export const SERIES_ALL_STEP_KEYS = [
+  "step",
+  ...SERIES_STEP_ALIAS_KEYS,
 ] as const;
 
 export const SERIES_COL_ALIAS_KEYS = [
@@ -102,6 +123,11 @@ export const SERIES_COL_ALIAS_KEYS = [
   "pk",
   "primaryKey",
   "primary_key",
+] as const;
+
+export const SERIES_ALL_COL_KEYS = [
+  "columnName",
+  ...SERIES_COL_ALIAS_KEYS,
 ] as const;
 
 export const SERIES_ALIAS_MAP: Record<string, string> = {
@@ -140,22 +166,14 @@ export const SERIES_ALIAS_MAP: Record<string, string> = {
 };
 
 export const SERIES_OPTIONAL_KEYS = [
+  ...RTREE_ALL_TABLE_KEYS,
   ...ADMIN_SCH_KEYS,
+  ...SERIES_ALL_START_KEYS,
+  ...SERIES_ALL_STOP_KEYS,
   "step",
   ...SERIES_STEP_ALIAS_KEYS,
   "columnName",
   ...SERIES_COL_ALIAS_KEYS,
-] as const;
-
-export const SERIES_SNAKE_ALIASES = [
-  "table_name",
-  "virtual_table",
-  "step_size",
-  "column_name",
-  "col_name",
-  "id_column",
-  "id_col",
-  "primary_key",
 ] as const;
 
 const DIRECT_SCH_ALIASES = ["database", "db", "alias"] as const;

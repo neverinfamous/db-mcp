@@ -52,6 +52,12 @@ import {
   normalizeAdminCreateCsvSingleArg,
 } from "./csv-helpers.js";
 import {
+  isAdminCreateRtreeMethod,
+  isAdminCreateSeriesMethod,
+  normalizeAdminCreateRtreeSingleArg,
+  normalizeAdminCreateSeriesSingleArg,
+} from "./rtree-series-helpers.js";
+import {
   isAdminDropVirtualTableMethod,
   isAdminVirtualTableInfoMethod,
   normalizeAdminDropVirtualTableSingleArg,
@@ -159,6 +165,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminDropVirtualTableSingleArg(arg),
+    };
+  }
+  if (isAdminCreateRtreeMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminCreateRtreeSingleArg(arg),
+    };
+  }
+  if (isAdminCreateSeriesMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminCreateSeriesSingleArg(arg),
     };
   }
   return { handled: false };

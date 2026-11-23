@@ -34,7 +34,6 @@ const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
 
 const CSV_ADMIN_METHODS = new Set([
   "analyzeCsvSchema", "analyzeCsv", "csvSchema", "createCsvTable", "createCsv", "csvTable",
-  "createRtreeTable", "createRtree", "rtreeTable", "rtree", "createSeriesTable", "createSeries", "seriesTable",
   "listVirtualTables", "virtualTables", "vtables", "virtualTableInfo", "vtableInfo", "dropVirtualTable", "dropVtable",
   "attachDatabase", "attach", "detachDatabase", "detach", "vacuumInto", "compact",
   "dump", "sqlDump", "exportSql", "exportDump", "reindex", "wal", "indexHitRate", "hitRate",
