@@ -133,7 +133,7 @@ function normalizeNegativeZeroField(
   }
 }
 
-function deduplicateMatchingDirectStringAliases(
+export function deduplicateMatchingDirectStringAliases(
   obj: Record<string, unknown>,
   canonicalKey: string,
   aliasKeys: readonly string[],
@@ -275,7 +275,7 @@ export function preprocessPragmaTableInfoDirectInput(rawVal: unknown): unknown {
   if (rawVal === undefined) {
     return rawVal;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     PRAGMA_TABLE_INFO_DIRECT_KEYS,
     PRAGMA_TABLE_INFO_DIRECT_ALIAS_MAP,
@@ -290,4 +290,17 @@ export function preprocessPragmaTableInfoDirectInput(rawVal: unknown): unknown {
       },
     ],
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "table",
+      PRAGMA_TABLE_INFO_DIRECT_TBL_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      PRAGMA_TABLE_INFO_DIRECT_SCH_ALIASES,
+    );
+  }
+  return resolved;
 }

@@ -25,6 +25,7 @@ import {
   OptionalPragmaValue,
   PRAGMA_OPTIMIZE_CONFLICT_GROUPS,
   PRAGMA_SETTINGS_CONFLICT_GROUPS,
+  PRAGMA_TABLE_INFO_CONFLICT_GROUPS,
   pragmaNameScalarField,
   pragmaSchemaScalarField,
   pragmaTableScalarField,
@@ -233,7 +234,14 @@ export const PragmaTableInfoDirectPostPreprocessSchema = z
     db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
     alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      PRAGMA_TABLE_INFO_CONFLICT_GROUPS,
+    );
+  });
 
 /** Direct MCP handler validation schema for `sqlite_pragma_table_info`. */
 export const PragmaTableInfoValidationSchema = buildValidatedPreprocessSchema(
@@ -248,6 +256,7 @@ export const PragmaTableInfoPostPreprocessSchema = z
       "Table name to get column information for",
     ),
     tableName: pragmaTableScalarField.optional().describe("Alias for table"),
+    table_name: pragmaTableScalarField.optional().describe("Alias for table"),
     tbl: pragmaTableScalarField.optional().describe("Alias for table"),
     target: pragmaTableScalarField.optional().describe("Alias for table"),
     name: pragmaTableScalarField.optional().describe("Alias for table"),
@@ -260,7 +269,14 @@ export const PragmaTableInfoPostPreprocessSchema = z
     db: pragmaSchemaScalarField.optional().describe("Alias for schema"),
     alias: pragmaSchemaScalarField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(
+      data,
+      ctx,
+      PRAGMA_TABLE_INFO_CONFLICT_GROUPS,
+    );
+  });
 
 /** Code Mode handler validation schema for `sqlite_pragma_table_info`. */
 export const PragmaTableInfoCodeModeValidationSchema =

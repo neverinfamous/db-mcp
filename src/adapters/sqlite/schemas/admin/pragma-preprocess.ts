@@ -108,6 +108,20 @@ export const PRAGMA_SETTINGS_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[
     },
   ];
 
+export const PRAGMA_TABLE_INFO_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "table",
+      aliasKeys: ["tableName", "table_name", "tbl", "target", "name"],
+      label: "table",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: ["database", "db", "alias"],
+      label: "schema",
+    },
+  ];
+
 /** Reject non-nullish aliases whose resolved value conflicts with the canonical field. */
 export function rejectConflictingPragmaAliases(
   data: unknown,
@@ -300,7 +314,7 @@ const preparePlainPragmaCodeModeObject = (
   return copySafePlainRecord(rawVal);
 };
 
-function deduplicateMatchingCodeModeStringAliases(
+export function deduplicateMatchingCodeModeStringAliases(
   obj: Record<string, unknown>,
   canonicalKey: string,
   aliasKeys: readonly string[],
@@ -431,9 +445,18 @@ export function preprocessPragmaTableInfoInput(rawVal: unknown): unknown {
     PRAGMA_TABLE_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, PRAGMA_TABLE_INFO_ALIASES),
-    [],
-    ["table_name"],
-  );
+  const resolved = resolveAliasesMoved(pre, PRAGMA_TABLE_INFO_ALIASES);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "table",
+      PRAGMA_TABLE_KEYS,
+    );
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "schema",
+      ADMIN_SCH_KEYS,
+    );
+  }
+  return resolved;
 }

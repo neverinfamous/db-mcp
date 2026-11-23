@@ -19,6 +19,10 @@ import {
   omitNullAndUndefinedKeys,
   preparePlainAdminObject,
 } from "../admin/integrity-optimize-preprocess.js";
+import {
+  deduplicateMatchingCodeModeStringAliases,
+  type PragmaAliasConflictGroup,
+} from "../admin/pragma-preprocess.js";
 
 const DBSTAT_TBL_KEYS = [
   "table",
@@ -35,6 +39,58 @@ const DBSTAT_INCLUDE_KEYS = [
   "includeSystem",
   "include_system",
 ] as const;
+
+export const DBSTAT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "table",
+    aliasKeys: ["tableName", "table_name", "tbl", "target", "name"],
+    label: "table",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: ["database", "db", "alias"],
+    label: "schema",
+  },
+  {
+    canonicalKey: "summarize",
+    aliasKeys: ["summary", "aggregate", "group"],
+    label: "summarize",
+  },
+  {
+    canonicalKey: "limit",
+    aliasKeys: ["maxRows", "max_rows", "max", "maxResults", "max_results"],
+    label: "limit",
+  },
+  {
+    canonicalKey: "excludeSystemTables",
+    aliasKeys: ["excludeSystem", "exclude_system_tables", "exclude_system"],
+    label: "excludeSystemTables",
+  },
+];
+
+/** Reject `includeSystem*` values that contradict the resolved `excludeSystemTables` setting. */
+export function rejectConflictingDbStatIncludeKeys(
+  data: unknown,
+  ctx: z.RefinementCtx,
+): void {
+  if (!isRecord(data)) {
+    return;
+  }
+  const excludeVal = data["excludeSystemTables"];
+  if (typeof excludeVal !== "boolean") {
+    return;
+  }
+  for (const key of DBSTAT_INCLUDE_KEYS) {
+    const val = data[key];
+    if (typeof val === "boolean" && val !== !excludeVal) {
+      ctx.addIssue({
+        code: "custom",
+        path: [key],
+        message: `Conflicting ${key} and excludeSystemTables values: specify only one system-table filter or ensure values agree`,
+      });
+    }
+  }
+}
 
 const DBSTAT_OPTIONAL_KEYS = [
   ...DBSTAT_TBL_KEYS,
@@ -77,14 +133,6 @@ const DBSTAT_ALIAS_MAP: Record<string, string> = {
   maxResults: "limit",
   max_results: "limit",
 };
-
-const DBSTAT_SNAKE_ALIASES = [
-  "table_name",
-  "max_rows",
-  "max_results",
-  "exclude_system_tables",
-  "exclude_system",
-] as const;
 
 const stripBalancedOuterQuotes = (trimmed: string): string => {
   const q = trimmed.slice(0, 1);
@@ -177,6 +225,32 @@ export const dbstatSchemaScalarField = buildValidatedPreprocessSchema(
   "Invalid schema name: expected a non-empty string",
 ).optional();
 
+const deduplicateMatchingCodeModeAliases = (
+  obj: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+  coerceFn: (val: unknown) => unknown,
+  isTargetType: (val: unknown) => boolean,
+): void => {
+  const canonRaw = obj[canonicalKey];
+  if (canonRaw === undefined) {
+    return;
+  }
+  const canonCoerced = coerceFn(canonRaw);
+  if (!isTargetType(canonCoerced)) {
+    return;
+  }
+  for (const key of aliasKeys) {
+    if (!(key in obj)) {
+      continue;
+    }
+    const aliasCoerced = coerceFn(obj[key]);
+    if (isTargetType(aliasCoerced) && Object.is(aliasCoerced, canonCoerced)) {
+      Reflect.deleteProperty(obj, key);
+    }
+  }
+};
+
 /** Preprocess handler input for `sqlite_dbstat`: reject non-plain objects and resolve aliases cleanly. */
 export function preprocessDbStatInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
@@ -204,28 +278,60 @@ export function preprocessDbStatInput(rawVal: unknown): unknown {
     }
   }
   const pre = stripBlankAliasGroups(clean, [DBSTAT_TBL_KEYS, ADMIN_SCH_KEYS]);
-  const resolved = stripBlankAliasGroups(
-    resolveAliasesMoved(pre, DBSTAT_ALIAS_MAP),
-    [],
-    DBSTAT_SNAKE_ALIASES,
-  );
+  const resolved = resolveAliasesMoved(pre, DBSTAT_ALIAS_MAP);
   if (!isRecord(resolved)) {
     return resolved;
   }
+  deduplicateMatchingCodeModeStringAliases(resolved, "table", DBSTAT_TBL_KEYS);
+  deduplicateMatchingCodeModeStringAliases(resolved, "schema", ADMIN_SCH_KEYS);
+  deduplicateMatchingCodeModeAliases(
+    resolved,
+    "summarize",
+    ["summary", "aggregate", "group"],
+    coerceOptimizeBoolean,
+    (v) => typeof v === "boolean",
+  );
+  deduplicateMatchingCodeModeAliases(
+    resolved,
+    "excludeSystemTables",
+    ["excludeSystem", "exclude_system_tables", "exclude_system"],
+    coerceOptimizeBoolean,
+    (v) => typeof v === "boolean",
+  );
+  deduplicateMatchingCodeModeAliases(
+    resolved,
+    "limit",
+    ["maxRows", "max_rows", "max", "maxResults", "max_results"],
+    coerceDbStatLimit,
+    (v) => typeof v === "number" && Number.isFinite(v),
+  );
+  let promotedIncludeKey: string | undefined;
   if (resolved["excludeSystemTables"] === undefined) {
-    const inc =
-      resolved["includeSystemTables"] ??
-      resolved["include_system_tables"] ??
-      resolved["includeSystem"] ??
-      resolved["include_system"];
-    if (inc !== undefined) {
-      const coerced = coerceOptimizeBoolean(inc);
-      resolved["excludeSystemTables"] =
-        typeof coerced === "boolean" ? !coerced : inc;
+    for (const key of DBSTAT_INCLUDE_KEYS) {
+      const rawInc = resolved[key];
+      if (rawInc === undefined) {
+        continue;
+      }
+      const coerced = coerceOptimizeBoolean(rawInc);
+      if (typeof coerced === "boolean") {
+        resolved["excludeSystemTables"] = !coerced;
+        promotedIncludeKey = key;
+        Reflect.deleteProperty(resolved, key);
+        break;
+      }
     }
   }
-  for (const key of DBSTAT_INCLUDE_KEYS) {
-    Reflect.deleteProperty(resolved, key);
+  const canonExclude = coerceOptimizeBoolean(resolved["excludeSystemTables"]);
+  if (typeof canonExclude === "boolean") {
+    for (const key of DBSTAT_INCLUDE_KEYS) {
+      if (key === promotedIncludeKey || !(key in resolved)) {
+        continue;
+      }
+      const coerced = coerceOptimizeBoolean(resolved[key]);
+      if (typeof coerced === "boolean" && coerced === !canonExclude) {
+        Reflect.deleteProperty(resolved, key);
+      }
+    }
   }
   return resolved;
 }

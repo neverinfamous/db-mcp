@@ -16,6 +16,7 @@ import {
   INVALID_ADMIN_INPUT,
   nullToUndefined,
 } from "../admin/backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "../admin/pragma-direct-preprocess.js";
 
 const DBSTAT_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   tableName: "table",
@@ -117,23 +118,40 @@ export function preprocessDbStatDirectInput(rawVal: unknown): unknown {
     return resolved;
   }
 
-  const hasRawInclude = "includeSystemTables" in resolved;
-  const hasRawIncludeAlias = "includeSystem" in resolved;
+  deduplicateMatchingDirectStringAliases(
+    resolved,
+    "table",
+    DBSTAT_DIRECT_TBL_ALIASES,
+  );
+  deduplicateMatchingDirectStringAliases(
+    resolved,
+    "schema",
+    DBSTAT_DIRECT_SCH_ALIASES,
+  );
+
+  let promotedIncludeKey: string | undefined;
   if (resolved["excludeSystemTables"] === undefined) {
-    const inc = hasRawInclude
-      ? resolved["includeSystemTables"]
-      : resolved["includeSystem"];
-    if (typeof inc === "boolean") {
-      resolved["excludeSystemTables"] = !inc;
+    for (const key of ["includeSystemTables", "includeSystem"] as const) {
+      const val = resolved[key];
+      if (typeof val === "boolean") {
+        resolved["excludeSystemTables"] = !val;
+        promotedIncludeKey = key;
+        Reflect.deleteProperty(resolved, key);
+        break;
+      }
     }
   }
-  if (
-    (!hasRawInclude ||
-      typeof resolved["includeSystemTables"] === "boolean") &&
-    (!hasRawIncludeAlias || typeof resolved["includeSystem"] === "boolean")
-  ) {
-    Reflect.deleteProperty(resolved, "includeSystemTables");
-    Reflect.deleteProperty(resolved, "includeSystem");
+  const canonExclude = resolved["excludeSystemTables"];
+  if (typeof canonExclude === "boolean") {
+    for (const key of ["includeSystemTables", "includeSystem"] as const) {
+      if (key === promotedIncludeKey || !(key in resolved)) {
+        continue;
+      }
+      const val = resolved[key];
+      if (typeof val === "boolean" && val === !canonExclude) {
+        Reflect.deleteProperty(resolved, key);
+      }
+    }
   }
   return resolved;
 }

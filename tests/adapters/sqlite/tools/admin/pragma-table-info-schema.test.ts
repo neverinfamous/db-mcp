@@ -595,6 +595,68 @@ describe("sqlite_pragma_table_info MCP InMemoryTransport E2E & Code Mode parity"
       success: false,
       code: "VALIDATION_ERROR",
     });
+
+    // Matching trimmed/container aliases deduplicate cleanly, while conflicting aliases fail cleanly
+    expect(
+      PragmaTableInfoValidationSchema.parse({
+        table: "  orders  ",
+        tableName: "orders",
+        schema: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+    expect(
+      PragmaTableInfoCodeModeValidationSchema.parse({
+        table: ["orders"],
+        table_name: "orders",
+        schema: new Set(["main"]),
+        db: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main" });
+
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+    const conflictingInputs: Record<string, unknown>[] = [
+      { table: "orders", tableName: "kv_store" },
+      { tableName: "orders", tbl: "kv_store" },
+      { table: "orders", schema: "main", database: "temp" },
+      { table: "orders", database: "main", db: "temp" },
+      { table: "orders", tableName: '""' },
+    ];
+    for (const badConflict of conflictingInputs) {
+      expect(
+        PragmaTableInfoValidationSchema.safeParse(badConflict).success,
+      ).toBe(false);
+      expect(
+        PragmaTableInfoCodeModeValidationSchema.safeParse(badConflict).success,
+      ).toBe(false);
+      for (const client of [nativeClient, wasmClient]) {
+        const res = parseToolResponse(
+          await client.callTool({
+            name: "sqlite_pragma_table_info",
+            arguments: badConflict,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+    }
+    for (const cmConflict of [
+      { table: "orders", table_name: "kv_store" },
+      { table: ["orders"], tableName: ["kv_store"] },
+    ]) {
+      expect(
+        PragmaTableInfoCodeModeValidationSchema.safeParse(cmConflict).success,
+      ).toBe(false);
+    }
+    const cmConflictRes = await api.admin.pragmaTableInfo({
+      table: "orders",
+      tableName: "kv_store",
+    });
+    expect(cmConflictRes).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
   });
 
   it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {

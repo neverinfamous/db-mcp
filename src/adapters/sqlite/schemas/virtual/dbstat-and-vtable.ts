@@ -11,6 +11,7 @@ import {
 } from "../admin/backup-analyze-preprocess.js";
 import { OptionalAdminBoolean } from "../admin/integrity-optimize-direct-preprocess.js";
 import { OptionalOptimizeBoolean } from "../admin/integrity-optimize-preprocess.js";
+import { rejectConflictingPragmaAliases } from "../admin/pragma-preprocess.js";
 import {
   dbstatDirectLimitField,
   dbstatDirectSchemaField,
@@ -18,10 +19,12 @@ import {
   preprocessDbStatDirectInput,
 } from "./dbstat-direct-preprocess.js";
 import {
+  DBSTAT_CONFLICT_GROUPS,
   dbstatSchemaScalarField,
   dbstatTableScalarField,
   OptionalDbStatLimit,
   preprocessDbStatInput,
+  rejectConflictingDbStatIncludeKeys,
 } from "./dbstat-preprocess.js";
 import { unwrapSingleCollectionItem } from "./outputs-and-helpers.js";
 import {
@@ -131,7 +134,11 @@ export const DbStatDirectPostPreprocessSchema = z
       .optional()
       .describe("Inverted alias for excludeSystemTables"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, DBSTAT_CONFLICT_GROUPS);
+    rejectConflictingDbStatIncludeKeys(data, ctx);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_dbstat`. */
 export const DbStatValidationSchema = buildValidatedPreprocessSchema(
@@ -144,6 +151,7 @@ export const DbStatPostPreprocessSchema = z
   .object({
     table: dbstatTableScalarField.describe("Optional table name to filter"),
     tableName: dbstatTableScalarField.describe("Alias for table"),
+    table_name: dbstatTableScalarField.describe("Alias for table"),
     tbl: dbstatTableScalarField.describe("Alias for table"),
     target: dbstatTableScalarField.describe("Alias for table"),
     name: dbstatTableScalarField.describe("Alias for table"),
@@ -163,16 +171,40 @@ export const DbStatPostPreprocessSchema = z
       "Maximum number of tables/pages to return (default: 100)",
     ),
     maxRows: OptionalDbStatLimit.describe("Alias for limit"),
+    max_rows: OptionalDbStatLimit.describe("Alias for limit"),
     max: OptionalDbStatLimit.describe("Alias for limit"),
     maxResults: OptionalDbStatLimit.describe("Alias for limit"),
+    max_results: OptionalDbStatLimit.describe("Alias for limit"),
     excludeSystemTables: OptionalOptimizeBoolean.default(true).describe(
       "Exclude SpatiaLite system tables and indexes from results (default: true). Set to false to include all tables.",
     ),
     excludeSystem: OptionalOptimizeBoolean.describe(
       "Alias for excludeSystemTables",
     ),
+    exclude_system_tables: OptionalOptimizeBoolean.describe(
+      "Alias for excludeSystemTables",
+    ),
+    exclude_system: OptionalOptimizeBoolean.describe(
+      "Alias for excludeSystemTables",
+    ),
+    includeSystemTables: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemTables",
+    ),
+    include_system_tables: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemTables",
+    ),
+    includeSystem: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemTables",
+    ),
+    include_system: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemTables",
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, DBSTAT_CONFLICT_GROUPS);
+    rejectConflictingDbStatIncludeKeys(data, ctx);
+  });
 
 /** Code Mode handler validation schema for `sqlite_dbstat`. */
 export const DbStatCodeModeValidationSchema = buildValidatedPreprocessSchema(

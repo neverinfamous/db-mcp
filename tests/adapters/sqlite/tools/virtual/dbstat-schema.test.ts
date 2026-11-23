@@ -797,6 +797,111 @@ describe("sqlite_dbstat MCP InMemoryTransport E2E & Code Mode parity", () => {
     expect(regularFtsRes["objects"]).toEqual([
       expect.objectContaining({ name: "fts_regular", totalCells: 1 }),
     ]);
+
+    // Matching/agreeing aliases deduplicate cleanly, while conflicting/contradicting aliases fail cleanly
+    expect(
+      DbStatValidationSchema.parse({
+        table: "  orders  ",
+        tableName: "orders",
+        schema: "  main  ",
+        db: "main",
+        limit: 5,
+        maxRows: 5,
+        summarize: false,
+        summary: false,
+        excludeSystemTables: false,
+        includeSystem: true,
+      }),
+    ).toEqual({
+      table: "orders",
+      schema: "main",
+      limit: 5,
+      summarize: false,
+      excludeSystemTables: false,
+    });
+    expect(
+      DbStatValidationSchema.parse({
+        includeSystemTables: true,
+        includeSystem: true,
+      }),
+    ).toEqual({
+      summarize: true,
+      limit: 100,
+      excludeSystemTables: false,
+    });
+    expect(
+      DbStatCodeModeValidationSchema.parse({
+        table: ["orders"],
+        table_name: "orders",
+        limit: "5",
+        max_rows: 5n,
+        summarize: "yes",
+        summary: 1,
+        excludeSystemTables: "false",
+        include_system: "true",
+      }),
+    ).toEqual({
+      table: "orders",
+      limit: 5,
+      summarize: true,
+      excludeSystemTables: false,
+    });
+
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+    const conflictingDbStatInputs: Record<string, unknown>[] = [
+      { table: "orders", tableName: "idx_orders_status" },
+      { tableName: "orders", tbl: "idx_orders_status" },
+      { schema: "main", database: "temp" },
+      { database: "main", db: "temp" },
+      { summarize: true, summary: false },
+      { summary: true, aggregate: false },
+      { limit: 5, maxRows: 10 },
+      { maxRows: 5, max: 10 },
+      { excludeSystemTables: true, excludeSystem: false },
+      { excludeSystemTables: true, includeSystemTables: true },
+      { excludeSystemTables: false, includeSystem: false },
+      { includeSystemTables: true, includeSystem: false },
+      { excludeSystemTables: true, includeSystem: "maybe" },
+      { includeSystemTables: "maybe", includeSystem: true },
+    ];
+    for (const badConflict of conflictingDbStatInputs) {
+      expect(DbStatValidationSchema.safeParse(badConflict).success).toBe(
+        false,
+      );
+      expect(
+        DbStatCodeModeValidationSchema.safeParse(badConflict).success,
+      ).toBe(false);
+      for (const client of [nativeClient, wasmClient]) {
+        const res = parseToolResponse(
+          await client.callTool({
+            name: "sqlite_dbstat",
+            arguments: badConflict,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+    }
+    for (const cmConflict of [
+      { table: "orders", table_name: "idx_orders_status" },
+      { limit: 5, max_rows: "10" },
+      { limit: 5, max_rows: "abc" },
+      { summarize: "true", summary: "false" },
+      { excludeSystemTables: true, include_system: "yes" },
+    ]) {
+      expect(
+        DbStatCodeModeValidationSchema.safeParse(cmConflict).success,
+      ).toBe(false);
+    }
+    const cmConflictRes = await api.admin.dbstat({
+      excludeSystemTables: true,
+      includeSystem: true,
+    });
+    expect(cmConflictRes).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
   });
 
   it("rejects non-plain prototypes, dirty containers, Symbol/__proto__/constructor/prototype, and cycles across Direct, Code Mode, and Native+WASM handlers", async () => {
