@@ -70,11 +70,16 @@ export const CSV_ALL_SCHEMA_KEYS = ["schema", ...ADMIN_SCH_KEYS] as const;
 
 /** Coerce `sampleRows` values while preserving blank strings and invalid types so schema bounds reject cleanly. */
 export const coerceCsvSampleRows = (rawVal: unknown): unknown => {
-  const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, true);
-  if (unwrapped === undefined || unwrapped === null) {
-    return undefined;
+  if (isUnknownArray(rawVal) && rawVal.length === 1 && !(0 in rawVal)) {
+    return INVALID_ADMIN_INPUT;
   }
-  if (typeof unwrapped === "symbol" || typeof unwrapped === "object") {
+  const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, true);
+  if (
+    unwrapped === undefined ||
+    unwrapped === null ||
+    typeof unwrapped === "symbol" ||
+    typeof unwrapped === "object"
+  ) {
     return INVALID_ADMIN_INPUT;
   }
   if (typeof unwrapped === "boolean") {
@@ -84,7 +89,7 @@ export const coerceCsvSampleRows = (rawVal: unknown): unknown => {
     return Number(unwrapped);
   }
   if (typeof unwrapped === "number") {
-    return unwrapped;
+    return Object.is(unwrapped, -0) ? 0 : unwrapped;
   }
   if (typeof unwrapped === "string") {
     const trimmed = unwrapped.trim();
@@ -93,7 +98,10 @@ export const coerceCsvSampleRows = (rawVal: unknown): unknown => {
     }
     if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) {
       const parsed = Number(trimmed);
-      return Number.isNaN(parsed) ? trimmed : parsed;
+      if (Number.isNaN(parsed)) {
+        return trimmed;
+      }
+      return Object.is(parsed, -0) ? 0 : parsed;
     }
     return trimmed;
   }
@@ -110,12 +118,18 @@ const csvSampleRowsBase = z
 export const OptionalCsvSampleRows = buildValidatedPreprocessSchema(
   coerceCsvSampleRows,
   INVALID_ADMIN_INPUT,
-  csvSampleRowsBase.optional(),
+  csvSampleRowsBase,
   "Invalid sampleRows: expected an integer between 1 and 1000",
 ).optional();
 
 export const csvTableNameField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
+  (val) => {
+    if (isUnknownArray(val) && val.length === 1 && !(0 in val)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    const unwrapped = unwrapScalarFieldOrRejectObject(val, false);
+    return unwrapped ?? INVALID_ADMIN_INPUT;
+  },
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -126,7 +140,13 @@ export const csvTableNameField = buildValidatedPreprocessSchema(
 );
 
 export const csvFilePathField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, true),
+  (val) => {
+    if (isUnknownArray(val) && val.length === 1 && !(0 in val)) {
+      return INVALID_ADMIN_INPUT;
+    }
+    const unwrapped = unwrapScalarFieldOrRejectObject(val, true);
+    return unwrapped ?? INVALID_ADMIN_INPUT;
+  },
   INVALID_ADMIN_INPUT,
   z
     .string()
@@ -145,6 +165,9 @@ export const normalizeDelimiterValue = (rawVal: unknown): unknown => {
       (isUnknownArray(val) || isSetValue(val)) &&
       !hasExtraContainerProperties(val, isUnknownArray(val))
     ) {
+      if (isUnknownArray(val) && val.length === 1 && !(0 in val)) {
+        return INVALID_ADMIN_INPUT;
+      }
       const items = isUnknownArray(val) ? val : Array.from(val);
       if (
         items.length !== 1 ||
@@ -158,24 +181,29 @@ export const normalizeDelimiterValue = (rawVal: unknown): unknown => {
     }
   }
   if (val === undefined || val === null) {
-    return undefined;
+    return INVALID_ADMIN_INPUT;
   }
   if (typeof val !== "string") {
     return INVALID_ADMIN_INPUT;
   }
+  if (val === "\t" || val === "\\t") {
+    return "\t";
+  }
+  const trimmed = val.trim();
+  if (trimmed === "") {
+    return val;
+  }
   if (
-    val === "\t" ||
-    val === "\\t" ||
-    val === '"\t"' ||
-    val === "'\t'" ||
-    val === "`\t`"
+    trimmed === '"\t"' ||
+    trimmed === "'\t'" ||
+    trimmed === "`\t`" ||
+    trimmed === '"\\t"' ||
+    trimmed === "'\\t'" ||
+    trimmed === "`\\t`"
   ) {
     return "\t";
   }
-  if (val.trim() === "") {
-    return val;
-  }
-  const unquoted = String(unwrapAdminPathQuotes(val.trim()));
+  const unquoted = String(unwrapAdminPathQuotes(trimmed));
   if (unquoted === "\\t" || unquoted === "\t") {
     return "\t";
   }
@@ -195,14 +223,22 @@ const csvDelimiterBase = z
 export const csvDelimiterField = buildValidatedPreprocessSchema(
   normalizeDelimiterValue,
   INVALID_ADMIN_INPUT,
-  csvDelimiterBase.optional(),
+  csvDelimiterBase,
   "Invalid delimiter: expected a single non-quote character",
 ).optional();
 
 export const preprocessCsvHeader = (rawVal: unknown): unknown => {
+  if (isUnknownArray(rawVal) && rawVal.length === 1 && !(0 in rawVal)) {
+    return INVALID_ADMIN_INPUT;
+  }
   const unwrapped = unwrapScalarFieldOrRejectObject(rawVal, false);
-  if (typeof unwrapped === "symbol") {
-    return unwrapped;
+  if (
+    unwrapped === undefined ||
+    unwrapped === null ||
+    typeof unwrapped === "symbol" ||
+    typeof unwrapped === "object"
+  ) {
+    return INVALID_ADMIN_INPUT;
   }
   const coerced = coerceOptimizeBoolean(unwrapped);
   if (typeof coerced === "object" && coerced !== null) {
@@ -214,14 +250,14 @@ export const preprocessCsvHeader = (rawVal: unknown): unknown => {
 export const OptionalCsvHeader = buildValidatedPreprocessSchema(
   preprocessCsvHeader,
   INVALID_ADMIN_INPUT,
-  z.boolean().optional(),
+  z.boolean(),
   "Invalid header: expected a boolean",
 ).optional();
 
 export const CsvHeaderDefaultTrueField = buildValidatedPreprocessSchema(
   preprocessCsvHeader,
   INVALID_ADMIN_INPUT,
-  z.boolean().optional(),
+  z.boolean(),
   "Invalid header: expected a boolean",
 )
   .optional()
@@ -231,7 +267,7 @@ export const CsvHeaderDefaultTrueField = buildValidatedPreprocessSchema(
 export const CsvDelimiterDefaultCommaField = buildValidatedPreprocessSchema(
   normalizeDelimiterValue,
   INVALID_ADMIN_INPUT,
-  csvDelimiterBase.optional(),
+  csvDelimiterBase,
   "Invalid delimiter: expected a single non-quote character",
 )
   .optional()
@@ -241,22 +277,30 @@ export const CsvDelimiterDefaultCommaField = buildValidatedPreprocessSchema(
 export const CsvSampleRowsDefault100Field = buildValidatedPreprocessSchema(
   coerceCsvSampleRows,
   INVALID_ADMIN_INPUT,
-  csvSampleRowsBase.optional(),
+  csvSampleRowsBase,
   "Invalid sampleRows: expected an integer between 1 and 1000",
 )
   .optional()
   .default(100)
   .describe("Number of rows to sample for type inference (default: 100)");
 
+export const isCsvSparseArray = (arr: unknown[]): boolean => {
+  for (let i = 0; i < arr.length; i++) {
+    if (!(i in arr)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export type CsvArgItem =
-  | { kind: "nullish" }
   | { kind: "scalar"; value: unknown }
   | { kind: "record"; value: Record<string, unknown> }
   | { kind: "invalid" };
 
 export const classifyCsvArgItem = (item: unknown): CsvArgItem => {
   if (item === null || item === undefined) {
-    return { kind: "nullish" };
+    return { kind: "invalid" };
   }
   if (typeof item !== "object") {
     return { kind: "scalar", value: item };
@@ -265,8 +309,16 @@ export const classifyCsvArgItem = (item: unknown): CsvArgItem => {
     if (hasExtraContainerProperties(item, isUnknownArray(item))) {
       return { kind: "invalid" };
     }
+    if (isUnknownArray(item) && (item.length === 0 || isCsvSparseArray(item))) {
+      return { kind: "invalid" };
+    }
     const items = isUnknownArray(item) ? item : Array.from(item);
-    if (items.length === 1 && typeof items[0] !== "object") {
+    if (
+      items.length === 1 &&
+      items[0] !== undefined &&
+      items[0] !== null &&
+      typeof items[0] !== "object"
+    ) {
       return { kind: "scalar", value: items[0] };
     }
     return { kind: "invalid" };

@@ -49,42 +49,6 @@ export const unwrapCsvArgs = (rawArgs: unknown[]): unknown[] => {
   return args;
 };
 
-export const assertNoCsvPositionalOptionsConflict = (
-  args: unknown[],
-  effectiveParamMapping: readonly string[],
-): void => {
-  if (args.length < 2) return;
-  const trailingOpts = args[args.length - 1];
-  if (!isRecord(trailingOpts)) return;
-  const posCount = Math.min(args.length - 1, effectiveParamMapping.length);
-  for (let i = 0; i < posCount; i++) {
-    const canonKey = effectiveParamMapping[i];
-    const posVal = args[i];
-    if (canonKey === undefined || posVal === undefined || posVal === null) {
-      continue;
-    }
-    for (const [optKey, optVal] of Object.entries(trailingOpts)) {
-      const camelOpt = optKey.replace(/_([a-z])/g, (_, l: string) =>
-        l.toUpperCase(),
-      );
-      if (camelOpt !== canonKey || optVal === undefined || optVal === null) {
-        continue;
-      }
-      if (Object.is(posVal, optVal)) continue;
-      if (
-        typeof posVal === "string" &&
-        typeof optVal === "string" &&
-        stripOuterQuotesAndTrim(posVal) === stripOuterQuotesAndTrim(optVal)
-      ) {
-        continue;
-      }
-      throw new ValidationError(
-        `Conflicting positional and options '${canonKey}' values: specify only one ${canonKey} or ensure they match`,
-      );
-    }
-  }
-};
-
 const ATTACH_FILEPATH_KEYS = new Set([
   "filepath",
   "filePath",

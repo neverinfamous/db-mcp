@@ -46,6 +46,12 @@ import {
   normalizeAdminListVirtualTablesSingleArg,
 } from "./virtual-tables-helpers.js";
 import {
+  isAdminAnalyzeCsvMethod,
+  isAdminCreateCsvMethod,
+  normalizeAdminAnalyzeCsvSingleArg,
+  normalizeAdminCreateCsvSingleArg,
+} from "./csv-helpers.js";
+import {
   isAdminDropVirtualTableMethod,
   isAdminVirtualTableInfoMethod,
   normalizeAdminDropVirtualTableSingleArg,
@@ -129,6 +135,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminListVirtualTablesSingleArg(arg),
+    };
+  }
+  if (isAdminCreateCsvMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminCreateCsvSingleArg(arg),
+    };
+  }
+  if (isAdminAnalyzeCsvMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminAnalyzeCsvSingleArg(arg),
     };
   }
   if (isAdminVirtualTableInfoMethod(methodName, scopedKey)) {

@@ -150,8 +150,15 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
             (rawSchema.startsWith("'") && rawSchema.endsWith("'")) ||
             (rawSchema.startsWith("`") && rawSchema.endsWith("`")) ||
             (rawSchema.startsWith("[") && rawSchema.endsWith("]"));
+          const allowLeadingDotSwap =
+            isCodeMode &&
+            !isQuotedSchema &&
+            rawSchema.startsWith(".") &&
+            rawSchema !== "." &&
+            !rawSchema.endsWith(".");
           if (
             !isQuotedSchema &&
+            !allowLeadingDotSwap &&
             (rawSchema.startsWith(".") || rawSchema.endsWith("."))
           ) {
             throw new InvalidIdentifierError(
@@ -296,6 +303,15 @@ export function createCsvTableTool(adapter: SqliteAdapter): ToolDefinition {
               quoteSingleIdentifier(actualTableName);
               displayTable = `${swappedDb}.${actualTableName}`;
             } else {
+              if (
+                !isQuotedSchema &&
+                (currentSchema.startsWith(".") || currentSchema.endsWith("."))
+              ) {
+                throw new InvalidIdentifierError(
+                  input.schema ?? currentSchema,
+                  "Schema name cannot start or end with a dot",
+                );
+              }
               if (!isQuotedSchema && currentSchema.includes(".")) {
                 throw new InvalidIdentifierError(
                   input.schema ?? currentSchema,

@@ -12,8 +12,8 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
-import { resolveAliasesMoved } from "../../types.js";
 import { hasDirtyAdminValue } from "../admin/admin-input-guards.js";
+import { moveCodeModeAliases } from "../admin/backup-analyze-conflict-helpers.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -45,6 +45,7 @@ import {
   CSV_PATH_ALIAS_KEYS,
   CSV_SAMPLE_ROWS_ALIAS_KEYS,
   CSV_TABLE_ALIAS_KEYS,
+  isCsvSparseArray,
   pruneBlankAliasesInPopulatedGroups,
   pruneBlankOptionalAliasesWhenCanonicalUnset,
 } from "./csv-fields.js";
@@ -112,9 +113,6 @@ const unwrapSingleCsvArgItem = (item: CsvArgItem): unknown => {
   if (item.kind === "invalid") {
     return INVALID_ADMIN_INPUT;
   }
-  if (item.kind === "nullish") {
-    return {};
-  }
   if (item.kind === "record") {
     return item.value;
   }
@@ -160,27 +158,22 @@ const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
     return extractSafeMapRecord(rawVal);
   }
   if (isUnknownArray(rawVal) || isSetValue(rawVal)) {
-    if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
+    if (
+      hasExtraContainerProperties(rawVal, isUnknownArray(rawVal)) ||
+      (isUnknownArray(rawVal) && isCsvSparseArray(rawVal))
+    ) {
       return INVALID_ADMIN_INPUT;
     }
     const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
-    if (rawList.length === 0) {
-      return {};
-    }
-    if (rawList.length > 5) {
-      return INVALID_ADMIN_INPUT;
-    }
+    if (rawList.length === 0) return {};
+    if (rawList.length > 5) return INVALID_ADMIN_INPUT;
     const items = rawList.map(classifyCsvArgItem);
     if (items.some((item) => item.kind === "invalid")) {
       return INVALID_ADMIN_INPUT;
     }
     const first = items[0];
-    if (!first) {
-      return {};
-    }
-    if (items.length === 1) {
-      return unwrapSingleCsvArgItem(first);
-    }
+    if (!first) return {};
+    if (items.length === 1) return unwrapSingleCsvArgItem(first);
 
     const second = items[1];
     if (items.length === 2 && second !== undefined) {
@@ -244,8 +237,39 @@ const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
       item.kind === "scalar" ? item.value : undefined,
     );
     const [s0, s1, s2, s3, s4] = scalars;
-    const reversed = isLikelyCsvPath(s0) && !isLikelyCsvPath(s1);
+    const isBoolText = (v: unknown): boolean =>
+      typeof v === "boolean" ||
+      v === 0 ||
+      v === 1 ||
+      v === 0n ||
+      v === 1n ||
+      (typeof v === "string" &&
+        typeof coerceOptimizeBoolean(v) === "boolean");
     const out: Record<string, unknown> = {};
+    const schemaFirst =
+      scalars.length >= 3 &&
+      !isLikelyCsvPath(s0) &&
+      !isLikelyCsvPath(s1) &&
+      isLikelyCsvPath(s2);
+    if (schemaFirst) {
+      if (s0 !== undefined) out["schema"] = s0;
+      if (s1 !== undefined) out["tableName"] = s1;
+      if (s2 !== undefined) out["filePath"] = s2;
+      if (
+        s3 !== undefined &&
+        s4 === undefined &&
+        typeof s3 === "string" &&
+        !isBoolText(s3) &&
+        (s3 === "\\t" || s3.length === 1)
+      ) {
+        out["delimiter"] = s3;
+        return out;
+      }
+      if (s3 !== undefined) out["header"] = s3;
+      if (s4 !== undefined) out["delimiter"] = s4;
+      return out;
+    }
+    const reversed = isLikelyCsvPath(s0) && !isLikelyCsvPath(s1);
     if (reversed) {
       if (s0 !== undefined) out["filePath"] = s0;
       if (s1 !== undefined) out["tableName"] = s1;
@@ -258,7 +282,7 @@ const unwrapCreateCsvContainer = (rawVal: unknown): unknown => {
       s3 === undefined &&
       s4 === undefined &&
       typeof s2 === "string" &&
-      typeof coerceOptimizeBoolean(s2) !== "boolean" &&
+      !isBoolText(s2) &&
       (s2 === "\\t" || s2.length === 1)
     ) {
       out["delimiter"] = s2;
@@ -281,6 +305,9 @@ const unwrapAnalyzeCsvContainer = (rawVal: unknown): unknown => {
   }
   if (isUnknownArray(rawVal) || isSetValue(rawVal)) {
     if (hasExtraContainerProperties(rawVal, isUnknownArray(rawVal))) {
+      return INVALID_ADMIN_INPUT;
+    }
+    if (isUnknownArray(rawVal) && isCsvSparseArray(rawVal)) {
       return INVALID_ADMIN_INPUT;
     }
     const rawList = isUnknownArray(rawVal) ? rawVal : Array.from(rawVal);
@@ -396,17 +423,12 @@ export const preprocessCreateCsvInput = (rawVal: unknown): unknown => {
     {
       keys: CSV_ALL_PATH_KEYS,
       preserveTab: false,
-      treatQuotedEmptyAsBlank: true,
-    },
-    {
-      keys: CSV_ALL_HEADER_KEYS,
-      preserveTab: false,
-      treatQuotedEmptyAsBlank: true,
+      treatQuotedEmptyAsBlank: false,
     },
     {
       keys: CSV_ALL_DELIMITER_KEYS,
       preserveTab: true,
-      treatQuotedEmptyAsBlank: true,
+      treatQuotedEmptyAsBlank: false,
     },
   ]);
   // [INVARIANT] Strip blank optional aliases (`database`/`db`/`alias`, `sep`/`separator`) when canonical key is unset.
@@ -422,7 +444,7 @@ export const preprocessCreateCsvInput = (rawVal: unknown): unknown => {
     CSV_DELIMITER_ALIAS_KEYS,
     { preserveTab: true, treatQuotedEmptyAsBlank: false },
   );
-  const resolved = resolveAliasesMoved(clean, CREATE_CSV_ALIAS_MAP);
+  const resolved = moveCodeModeAliases(clean, CREATE_CSV_ALIAS_MAP);
   if (isRecord(resolved)) {
     deduplicateMatchingCsvCodeModeAliases(resolved, true, false);
   }
@@ -449,22 +471,12 @@ export const preprocessAnalyzeCsvInput = (rawVal: unknown): unknown => {
     {
       keys: CSV_ALL_PATH_KEYS,
       preserveTab: false,
-      treatQuotedEmptyAsBlank: true,
-    },
-    {
-      keys: CSV_ALL_HEADER_KEYS,
-      preserveTab: false,
-      treatQuotedEmptyAsBlank: true,
-    },
-    {
-      keys: CSV_ALL_SAMPLE_ROWS_KEYS,
-      preserveTab: false,
-      treatQuotedEmptyAsBlank: true,
+      treatQuotedEmptyAsBlank: false,
     },
     {
       keys: CSV_ALL_DELIMITER_KEYS,
       preserveTab: true,
-      treatQuotedEmptyAsBlank: true,
+      treatQuotedEmptyAsBlank: false,
     },
   ]);
   pruneBlankOptionalAliasesWhenCanonicalUnset(
@@ -473,7 +485,7 @@ export const preprocessAnalyzeCsvInput = (rawVal: unknown): unknown => {
     CSV_DELIMITER_ALIAS_KEYS,
     { preserveTab: true, treatQuotedEmptyAsBlank: false },
   );
-  const resolved = resolveAliasesMoved(clean, ANALYZE_CSV_ALIAS_MAP);
+  const resolved = moveCodeModeAliases(clean, ANALYZE_CSV_ALIAS_MAP);
   if (isRecord(resolved)) {
     deduplicateMatchingCsvCodeModeAliases(resolved, false, true);
   }

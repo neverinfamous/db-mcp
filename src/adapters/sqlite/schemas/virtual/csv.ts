@@ -155,14 +155,12 @@ export const CreateCsvTablePostPreprocessSchema = z
       .optional()
       .describe("Alias for tableName"),
     target: csvTableNameField.optional().describe("Alias for tableName"),
-    schema: csvSchemaField
-      .optional()
-      .describe(
-        "Target database schema (default: main). Supports attached databases and 'temp'.",
-      ),
-    database: csvSchemaField.optional().describe("Alias for schema"),
-    db: csvSchemaField.optional().describe("Alias for schema"),
-    alias: csvSchemaField.optional().describe("Alias for schema"),
+    schema: csvSchemaField.describe(
+      "Target database schema (default: main). Supports attached databases and 'temp'.",
+    ),
+    database: csvSchemaField.describe("Alias for schema"),
+    db: csvSchemaField.describe("Alias for schema"),
+    alias: csvSchemaField.describe("Alias for schema"),
     filePath: csvFilePathField.describe("Absolute path to the CSV file"),
     file_path: csvFilePathField.optional().describe("Alias for filePath"),
     filepath: csvFilePathField.optional().describe("Alias for filePath"),
