@@ -13,7 +13,6 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
-import { resolveAliasesMoved } from "../../types.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
@@ -55,52 +54,6 @@ const INTEGRITY_MAX_KEYS = [
   "maxRows",
   "max_rows",
 ] as const;
-
-const INDEX_STATS_TBL_KEYS = [
-  "table",
-  "tableName",
-  "table_name",
-  "tbl",
-  "target",
-  "name",
-] as const;
-
-const INDEX_STATS_SCH_KEYS = ["schema", "database", "db", "alias"] as const;
-
-const INDEX_STATS_EXCLUDE_KEYS = [
-  "excludeSystemIndexes",
-  "excludeSystem",
-  "exclude_system",
-  "exclude_system_indexes",
-] as const;
-
-const INDEX_STATS_INCLUDE_KEYS = [
-  "includeSystemIndexes",
-  "include_system_indexes",
-  "includeSystem",
-  "include_system",
-] as const;
-
-const INDEX_STATS_OPTIONAL_KEYS = [
-  ...INDEX_STATS_TBL_KEYS,
-  ...INDEX_STATS_SCH_KEYS,
-  ...INDEX_STATS_EXCLUDE_KEYS,
-  ...INDEX_STATS_INCLUDE_KEYS,
-] as const;
-
-const INDEX_STATS_ALIAS_MAP = {
-  tableName: "table",
-  table_name: "table",
-  tbl: "table",
-  target: "table",
-  name: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  excludeSystem: "excludeSystemIndexes",
-  exclude_system: "excludeSystemIndexes",
-  exclude_system_indexes: "excludeSystemIndexes",
-} as const;
 
 const INTEGRITY_ALIAS_MAP = {
   table: "tableName",
@@ -434,55 +387,4 @@ export const preprocessOptimizeInput = (rawVal: unknown): unknown => {
     );
   }
   return resolved;
-};
-
-/** Preprocess handler input for `sqlite_index_stats`: reject non-plain objects/symbols/proto and resolve aliases. */
-export const preprocessIndexStatsInput = (rawVal: unknown): unknown => {
-  if (isDisallowedAdminPrimitive(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const safeObj = preparePlainAdminObject(rawVal);
-  if (!isRecord(safeObj)) {
-    return safeObj;
-  }
-  const cleaned = omitNullAndUndefinedKeys(safeObj, INDEX_STATS_OPTIONAL_KEYS);
-  if (!isRecord(cleaned)) {
-    return cleaned;
-  }
-  const pre = stripBlankAliasGroups(cleaned, [
-    INDEX_STATS_TBL_KEYS,
-    INDEX_STATS_SCH_KEYS,
-  ]);
-  const resolved = stripBlankAliasGroups(
-    resolveAliasesMoved(pre, INDEX_STATS_ALIAS_MAP),
-    [],
-    ["table_name", "exclude_system", "exclude_system_indexes"],
-  );
-  if (!isRecord(resolved)) {
-    return resolved;
-  }
-  if (resolved["excludeSystemIndexes"] === undefined) {
-    const inc =
-      resolved["includeSystemIndexes"] ??
-      resolved["include_system_indexes"] ??
-      resolved["includeSystem"] ??
-      resolved["include_system"];
-    if (inc !== undefined) {
-      const coerced = coerceOptimizeBoolean(inc);
-      resolved["excludeSystemIndexes"] =
-        typeof coerced === "boolean" ? !coerced : inc;
-    }
-  }
-  for (const key of INDEX_STATS_INCLUDE_KEYS) {
-    Reflect.deleteProperty(resolved, key);
-  }
-  return resolved;
-};
-
-/** Preprocess handler input for `sqlite_pragma_database_list`: accept `undefined` as `{}` and reject non-plain objects. */
-export const preprocessPragmaDatabaseListInput = (rawVal: unknown): unknown => {
-  if (isDisallowedAdminPrimitive(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  return preparePlainAdminObject(rawVal);
 };

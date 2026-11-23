@@ -4,6 +4,10 @@ import {
   isAdminAnalyzeMethod,
   normalizeAdminAnalyzeArgs,
 } from "./backup-analyze-helpers.js";
+import {
+  isAdminIndexStatsMethod,
+  normalizeAdminIndexStatsArgs,
+} from "./index-stats-helpers.js";
 import { assertNoReindexPositionalOptionsConflict } from "./reindex-wal-helpers.js";
 
 export function normalizeAdminIndexStats(
@@ -12,10 +16,11 @@ export function normalizeAdminIndexStats(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
+  if (isAdminIndexStatsMethod(methodName, scopedKey)) {
+    return normalizeAdminIndexStatsArgs(state.args);
+  }
   let { args, effectiveParamMapping } = state;
   if (
-    methodName === "indexStats" ||
-    scopedKey === "admin.indexStats" ||
     methodName === "indexHitRate" ||
     methodName === "hitRate" ||
     scopedKey === "performance.indexHitRate" ||

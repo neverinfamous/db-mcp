@@ -16,16 +16,19 @@ import {
   integrityDirectMaxErrorsField,
   OptionalAdminBoolean,
   OptionalAdminIntegrityMaxErrors,
-  preprocessIndexStatsDirectInput,
   preprocessIntegrityCheckDirectInput,
 } from "./integrity-optimize-direct-preprocess.js";
 import {
   INTEGRITY_CONFLICT_GROUPS,
   OptionalIntegrityMaxErrors,
   OptionalOptimizeBoolean,
-  preprocessIndexStatsInput,
   preprocessIntegrityCheckInput,
 } from "./integrity-optimize-preprocess.js";
+import {
+  preprocessIndexStatsDirectInput,
+  preprocessIndexStatsInput,
+  rejectConflictingIndexStatsAliases,
+} from "./index-stats-preprocess.js";
 import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
 
 const IndexColumnSchema = z.object({
@@ -221,7 +224,10 @@ export const IndexStatsDirectPostPreprocessSchema = z
       .optional()
       .describe("Inverted alias for excludeSystemIndexes"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingIndexStatsAliases(data, ctx, false);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_index_stats`. */
 export const IndexStatsValidationSchema = buildValidatedPreprocessSchema(
@@ -236,6 +242,7 @@ export const IndexStatsPostPreprocessSchema = z
       .optional()
       .describe("Filter indexes by table name (default: all tables)"),
     tableName: analyzeTableField.optional().describe("Alias for table"),
+    table_name: analyzeTableField.optional().describe("Alias for table"),
     tbl: analyzeTableField.optional().describe("Alias for table"),
     target: analyzeTableField.optional().describe("Alias for table"),
     name: analyzeTableField.optional().describe("Alias for table"),
@@ -253,8 +260,29 @@ export const IndexStatsPostPreprocessSchema = z
     excludeSystem: OptionalOptimizeBoolean.describe(
       "Alias for excludeSystemIndexes",
     ),
+    exclude_system: OptionalOptimizeBoolean.describe(
+      "Alias for excludeSystemIndexes",
+    ),
+    exclude_system_indexes: OptionalOptimizeBoolean.describe(
+      "Alias for excludeSystemIndexes",
+    ),
+    includeSystemIndexes: OptionalOptimizeBoolean.describe(
+      "Include system indexes including SpatiaLite and SQLite autoindexes (inverted alias for excludeSystemIndexes).",
+    ),
+    include_system_indexes: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemIndexes",
+    ),
+    includeSystem: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemIndexes",
+    ),
+    include_system: OptionalOptimizeBoolean.describe(
+      "Inverted alias for excludeSystemIndexes",
+    ),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingIndexStatsAliases(data, ctx, true);
+  });
 
 /** Code Mode handler validation schema for `sqlite_index_stats`. */
 export const IndexStatsCodeModeValidationSchema = buildValidatedPreprocessSchema(

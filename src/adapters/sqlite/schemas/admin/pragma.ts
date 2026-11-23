@@ -9,7 +9,7 @@ import {
   INVALID_ADMIN_INPUT,
   OptionalAdminString,
 } from "./backup-analyze-preprocess.js";
-import { preprocessPragmaDatabaseListInput } from "./integrity-optimize-preprocess.js";
+import { preprocessPragmaDatabaseListInput } from "./index-stats-preprocess.js";
 import {
   OptionalAdminPragmaOptimizeMask,
   OptionalAdminPragmaValue,

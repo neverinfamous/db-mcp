@@ -16,7 +16,16 @@
  * 4. Code Mode API parity for `admin.indexStats` and `admin.pragmaDatabaseList`.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -29,7 +38,9 @@ import {
   PragmaDatabaseListValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import type { ToolFilterConfig } from "../../../../../src/types/index.js";
@@ -1152,6 +1163,548 @@ describe("Index Stats & Pragma Database List Dual-Schema + MCP Wire Contract", (
       await wasmClient.close().catch(() => undefined);
       await wasmServer.close().catch(() => undefined);
       await wasmAdapter.disconnect().catch(() => undefined);
+    }
+  });
+});
+
+describe("Index Stats & Pragma Database List Conflicting Aliases, Snake-Case Collisions, Positional Overrides & Native/WASM Parity", () => {
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
+  let nativeServer: McpServer | undefined;
+  let wasmServer: McpServer | undefined;
+  let nativeClient: Client | undefined;
+  let wasmClient: Client | undefined;
+
+  beforeAll(async () => {
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    for (const currentAdapter of [nativeAdapter, wasmAdapter]) {
+      await currentAdapter.executeWriteQuery(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)",
+      );
+      await currentAdapter.executeWriteQuery(
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+      );
+      await currentAdapter.executeWriteQuery(
+        "CREATE INDEX idx_orders_status ON orders(status)",
+      );
+      await currentAdapter.executeWriteQuery(
+        "CREATE TABLE test_without_rowid (k TEXT PRIMARY KEY, v INT) WITHOUT ROWID",
+      );
+      const attachTool = currentAdapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_attach_database");
+      if (!attachTool) {
+        throw new Error("sqlite_attach_database tool not registered");
+      }
+      const attachRes = (await attachTool.handler(
+        { path: ":memory:", alias: "aux_db" },
+        {
+          scopes: ["read", "write", "admin"],
+          timestamp: new Date(),
+          requestId: "parity-attach",
+        } as never,
+      )) as { success?: boolean; error?: string };
+      if (attachRes.success !== true) {
+        throw new Error(
+          `Failed to attach aux_db: ${attachRes.error ?? "unknown"}`,
+        );
+      }
+      await currentAdapter.executeWriteQuery(
+        "CREATE TABLE aux_db.aux_items (id INTEGER PRIMARY KEY, code TEXT)",
+      );
+      await currentAdapter.executeWriteQuery(
+        "CREATE UNIQUE INDEX aux_db.idx_aux_code ON aux_items(code)",
+      );
+    }
+
+    nativeServer = new McpServer({
+      name: "conf-idx-dblist-native",
+      version: "1.0.0",
+    });
+    applyErrorPatch(nativeServer);
+    nativeAdapter.registerTools(nativeServer, ADMIN_FILTER);
+    const [nClientT, nServerT] = InMemoryTransport.createLinkedPair();
+    nativeClient = new Client({
+      name: "conf-idx-native-client",
+      version: "1.0.0",
+    });
+    await Promise.all([
+      nativeServer.connect(nServerT),
+      nativeClient.connect(nClientT),
+    ]);
+
+    wasmServer = new McpServer({
+      name: "conf-idx-dblist-wasm",
+      version: "1.0.0",
+    });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, ADMIN_FILTER);
+    const [wClientT, wServerT] = InMemoryTransport.createLinkedPair();
+    wasmClient = new Client({ name: "conf-idx-wasm-client", version: "1.0.0" });
+    await Promise.all([
+      wasmServer.connect(wServerT),
+      wasmClient.connect(wClientT),
+    ]);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    clearToolScopes();
+    await nativeClient?.close().catch(() => undefined);
+    await wasmClient?.close().catch(() => undefined);
+    await nativeServer?.close().catch(() => undefined);
+    await wasmServer?.close().catch(() => undefined);
+    if (nativeAdapter?.isConnected()) {
+      await nativeAdapter.disconnect();
+    }
+    if (wasmAdapter?.isConnected()) {
+      await wasmAdapter.disconnect();
+    }
+  });
+
+  it("rejects conflicting aliases (table, schema, positive/inverted booleans) in Direct MCP and Code Mode schemas while deduplicating equivalent aliases", () => {
+    // Matching trimmed Direct MCP aliases deduplicate cleanly
+    expect(
+      IndexStatsValidationSchema.parse({
+        table: "  orders  ",
+        tableName: "orders",
+        schema: "  main  ",
+        db: "main",
+        excludeSystemIndexes: false,
+        excludeSystem: false,
+        includeSystemIndexes: true,
+        includeSystem: true,
+      }),
+    ).toEqual({
+      table: "orders",
+      schema: "main",
+      excludeSystemIndexes: false,
+    });
+
+    // Matching normalized Code Mode aliases deduplicate cleanly
+    expect(
+      IndexStatsCodeModeValidationSchema.parse({
+        table: ["orders"],
+        table_name: "  orders  ",
+        schema: new Set(["  main  "]),
+        db: "main",
+        excludeSystemIndexes: "false",
+        exclude_system_indexes: 0n,
+        include_system: "yes",
+      }),
+    ).toEqual({
+      table: "orders",
+      schema: "main",
+      excludeSystemIndexes: false,
+    });
+
+    // Null-wrapped boolean alias falls back cleanly in Code Mode
+    expect(
+      IndexStatsCodeModeValidationSchema.parse({
+        excludeSystemIndexes: [null],
+        includeSystemIndexes: true,
+      }),
+    ).toEqual({ excludeSystemIndexes: false });
+    expect(
+      IndexStatsCodeModeValidationSchema.parse({
+        includeSystemIndexes: [null],
+        includeSystem: true,
+      }),
+    ).toEqual({ excludeSystemIndexes: false });
+
+    // Direct MCP rejects literal quote mismatch
+    expect(
+      IndexStatsValidationSchema.safeParse({
+        table: "orders",
+        tbl: '"orders"',
+      }).success,
+    ).toBe(false);
+    expect(
+      IndexStatsValidationSchema.safeParse({
+        schema: "main",
+        db: '"main"',
+      }).success,
+    ).toBe(false);
+
+    const sharedConflicts: Record<string, unknown>[] = [
+      { table: "orders", tableName: "users" },
+      { tableName: "orders", tbl: "users" },
+      { table: "orders", target: '""' },
+      { table: '""', tbl: "orders" },
+      { schema: "main", db: "temp" },
+      { database: "main", alias: "temp" },
+      { schema: "main", db: '""' },
+      { schema: '""', db: "main" },
+      { excludeSystemIndexes: false, excludeSystem: true },
+      { excludeSystemIndexes: false, includeSystemIndexes: false },
+      { excludeSystemIndexes: true, includeSystemIndexes: true },
+      { excludeSystemIndexes: false, includeSystem: false },
+      { includeSystemIndexes: true, includeSystem: false },
+      { excludeSystem: false, includeSystem: false },
+      { excludeSystemIndexes: true, includeSystemIndexes: "invalid" },
+      { includeSystemIndexes: "invalid", includeSystem: true },
+    ];
+    for (const bad of sharedConflicts) {
+      expect(IndexStatsValidationSchema.safeParse(bad).success).toBe(false);
+      expect(IndexStatsCodeModeValidationSchema.safeParse(bad).success).toBe(
+        false,
+      );
+    }
+
+    const codeModeSnakeAndBlankCollisions: Record<string, unknown>[] = [
+      { table: "orders", table_name: "users" },
+      { table_name: "users", table: "orders" },
+      { tableName: "orders", table_name: "users" },
+      { table_name: "users", tableName: "orders" },
+      { tableName: '""', table_name: "orders" },
+      { table_name: "orders", tableName: '""' },
+      { excludeSystemIndexes: false, exclude_system_indexes: true },
+      { exclude_system_indexes: true, excludeSystemIndexes: false },
+      { excludeSystemIndexes: false, exclude_system: "yes" },
+      { exclude_system: "yes", excludeSystemIndexes: false },
+      { excludeSystemIndexes: false, include_system_indexes: "no" },
+      { include_system_indexes: "no", excludeSystemIndexes: false },
+      { includeSystemIndexes: "yes", include_system_indexes: "no" },
+      { include_system_indexes: "no", includeSystemIndexes: "yes" },
+      { includeSystem: "yes", include_system: "no" },
+      { include_system: "no", includeSystem: "yes" },
+      { excludeSystemIndexes: false, exclude_system_indexes: "" },
+      { exclude_system_indexes: "", excludeSystemIndexes: false },
+      { excludeSystemIndexes: "", exclude_system_indexes: false },
+      { excludeSystemIndexes: false, exclude_system_indexes: '""' },
+      { excludeSystemIndexes: true, include_system: "" },
+    ];
+    for (const badCm of codeModeSnakeAndBlankCollisions) {
+      expect(IndexStatsCodeModeValidationSchema.safeParse(badCm).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("enforces Native & WASM MCP Direct and Code Mode parity for conflicts, containers, snake_case, positional overrides, and readonly guards", async () => {
+    if (!nativeClient || !wasmClient || !nativeAdapter || !wasmAdapter) {
+      throw new Error("Test fixtures not initialized");
+    }
+
+    for (const client of [nativeClient, wasmClient]) {
+      for (const badIdx of [
+        { table: "orders", tableName: "users" },
+        { tableName: "orders", tbl: "users" },
+        { schema: "main", db: "temp" },
+        { table: "orders", tbl: '""' },
+        { table: "orders", tbl: '"orders"' },
+        { excludeSystemIndexes: false, includeSystemIndexes: false },
+        { excludeSystemIndexes: true, includeSystemIndexes: true },
+        { excludeSystemIndexes: false, excludeSystem: true },
+        { includeSystemIndexes: true, includeSystem: false },
+      ]) {
+        expect(
+          parseMcpText(
+            await client.callTool({
+              name: "sqlite_index_stats",
+              arguments: badIdx,
+            }),
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+
+      expect(
+        parseMcpText(
+          await client.callTool({
+            name: "sqlite_index_stats",
+            arguments: { schema: 'a"b' },
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        details: expect.objectContaining({ resourceName: 'a"b' }),
+      });
+
+      expect(
+        parseMcpText(
+          await client.callTool({
+            name: "sqlite_index_stats",
+            arguments: {
+              table: "  orders  ",
+              tableName: "orders",
+              schema: "  main  ",
+              db: "main",
+              excludeSystemIndexes: false,
+              includeSystemIndexes: true,
+            },
+          }),
+        ),
+      ).toMatchObject({
+        success: true,
+        indexes: [expect.objectContaining({ name: "idx_orders_status" })],
+      });
+    }
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-idx-dblist-parity",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const idxFn = admin["indexStats"];
+      const dbListFn = admin["pragmaDatabaseList"];
+      const dbListAliasFn = admin["databaseList"];
+      if (!idxFn || !dbListFn || !dbListAliasFn) {
+        throw new Error(
+          "Missing admin.indexStats / pragmaDatabaseList / databaseList",
+        );
+      }
+
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = "orders";
+      const dirtyArr = Object.assign(["orders"], { extra: true });
+      const dirtySet = Object.assign(new Set(["orders"]), { extra: true });
+      const dirtyMap = Object.assign(new Map([["table", "orders"]]), {
+        extra: true,
+      });
+      const nonEnumCtorArray = ["orders"];
+      Object.defineProperty(nonEnumCtorArray, "constructor", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const nonEnumCtorSet = new Set(["orders"]);
+      Object.defineProperty(nonEnumCtorSet, "constructor", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const nonEnumCtorMap = new Map([["table", "orders"]]);
+      Object.defineProperty(nonEnumCtorMap, "constructor", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const nonEnumProto = {};
+      Object.defineProperty(nonEnumProto, "__proto__", {
+        value: { polluted: true },
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const nonEnumCtorObj = {};
+      Object.defineProperty(nonEnumCtorObj, "constructor", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const nonEnumPrototypeObj = {};
+      Object.defineProperty(nonEnumPrototypeObj, "prototype", {
+        value: "polluted",
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+      const protoJson = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+      const cyclicObj: Record<string, unknown> = {};
+      cyclicObj["self"] = cyclicObj;
+
+      for (const badIdxArgs of [
+        [{ table: "orders", table_name: "users" }],
+        [{ table_name: "users", table: "orders" }],
+        [{ tableName: "orders", table_name: "users" }],
+        [{ table_name: "users", tableName: "orders" }],
+        [{ tableName: '""', table_name: "orders" }],
+        [{ table_name: "orders", tableName: '""' }],
+        [{ excludeSystemIndexes: false, exclude_system_indexes: true }],
+        [{ exclude_system_indexes: true, excludeSystemIndexes: false }],
+        [{ excludeSystemIndexes: false, includeSystemIndexes: false }],
+        [{ excludeSystemIndexes: false, include_system_indexes: "no" }],
+        [{ includeSystemIndexes: "yes", include_system_indexes: "no" }],
+        [{ excludeSystemIndexes: false, exclude_system_indexes: "" }],
+        [{ excludeSystemIndexes: "", exclude_system_indexes: false }],
+        ["orders", { table: "users" }],
+        ["orders", { table_name: "users" }],
+        ["orders", { table: '""' }],
+        [{ table: "orders" }, "users"],
+        ["aux_db", { table: "aux_items" }],
+        ["main", "orders", { table: "users" }],
+        ["main", { schema: "temp" }],
+        ["main", "orders", { db: "temp" }],
+        [false, { excludeSystemIndexes: true }],
+        [false, { includeSystemIndexes: false }],
+        [false, { exclude_system_indexes: "yes" }],
+        [false, { excludeSystemIndexes: "" }],
+        [false, { includeSystem: "" }],
+        [false, true],
+        ["main", "orders", false, "extra"],
+        ["orders", "main", "extra"],
+        [["orders", { table: "users" }]],
+        [{ table: "orders" }, { table: "users" }],
+        [sparseArr],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [nonEnumCtorArray],
+        [nonEnumCtorSet],
+        [nonEnumCtorMap],
+        [new Map<unknown, unknown>([[123, "orders"]])],
+        [new Map([["__proto__", "orders"]])],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [/orders/],
+        [new Date()],
+        [Object.create({ table: "orders" })],
+        [{ [Symbol("s")]: 1 }],
+        [protoJson],
+        [{ table: "orders", constructor: "polluted" }],
+        [nonEnumProto],
+        [nonEnumCtorObj],
+        [nonEnumPrototypeObj],
+        [cyclicObj],
+        ["orders", new Error("boom")],
+        ["orders", Object.create({ schema: "main" })],
+        ["orders", { [Symbol("s")]: 1 }],
+      ]) {
+        expect(await idxFn(...badIdxArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      for (const badDbListArgs of [
+        [null],
+        [42],
+        ["main"],
+        [true],
+        [42n],
+        [Symbol("bad")],
+        [() => ({})],
+        [[]],
+        [new Set()],
+        [Object.assign(new Set(), { extra: 1 })],
+        [new Set([null])],
+        [new Map()],
+        [Object.assign(new Map(), { extra: 1 })],
+        [new Map([["__proto__", 1]])],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [/main/],
+        [new Date()],
+        [Object.create({ a: 1 })],
+        [{ [Symbol("s")]: 1 }],
+        [protoJson],
+        [nonEnumProto],
+        [nonEnumCtorObj],
+        [nonEnumPrototypeObj],
+        [cyclicObj],
+        [{ unknownKey: 1 }],
+        [{}, {}],
+        [undefined, undefined],
+      ]) {
+        expect(await dbListFn(...badDbListArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+        expect(await dbListAliasFn(...badDbListArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      // Valid Code Mode calls succeed across Native and WASM
+      expect(await dbListFn()).toMatchObject({ success: true });
+      expect(await dbListFn(undefined)).toMatchObject({ success: true });
+      expect(await dbListFn({})).toMatchObject({ success: true });
+      expect(await dbListFn(Object.create(null))).toMatchObject({
+        success: true,
+      });
+      expect(await dbListAliasFn()).toMatchObject({ success: true });
+
+      expect(await idxFn([])).toMatchObject({ success: true });
+      expect(await idxFn(["orders"])).toMatchObject({
+        success: true,
+        indexes: [expect.objectContaining({ name: "idx_orders_status" })],
+      });
+      expect(await idxFn(["test_without_rowid", false])).toMatchObject({
+        success: true,
+        indexes: [
+          expect.objectContaining({
+            name: "sqlite_autoindex_test_without_rowid_1",
+          }),
+        ],
+      });
+      expect(
+        await idxFn(new Set(["test_without_rowid", false])),
+      ).toMatchObject({
+        success: true,
+        indexes: [
+          expect.objectContaining({
+            name: "sqlite_autoindex_test_without_rowid_1",
+          }),
+        ],
+      });
+      expect(await idxFn(new Map([["table", "orders"]]))).toMatchObject({
+        success: true,
+        indexes: [expect.objectContaining({ name: "idx_orders_status" })],
+      });
+      expect(await idxFn("main", { table: "orders" })).toMatchObject({
+        success: true,
+        indexes: [expect.objectContaining({ name: "idx_orders_status" })],
+      });
+      expect(await idxFn("aux_db", "aux_items")).toMatchObject({
+        success: true,
+        indexes: [
+          expect.objectContaining({ schema: "aux_db", name: "idx_aux_code" }),
+        ],
+      });
+      expect(
+        await idxFn("main", "test_without_rowid", false, {
+          db: "main",
+          table_name: "test_without_rowid",
+          include_system: "yes",
+        }),
+      ).toMatchObject({
+        success: true,
+        indexes: [
+          expect.objectContaining({
+            name: "sqlite_autoindex_test_without_rowid_1",
+          }),
+        ],
+      });
+
+      // Readonly guards permit readOnlyHint: true tools
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roAdmin = roBindings["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(await roAdmin["indexStats"]?.("orders")).toMatchObject({
+        success: true,
+      });
+      expect(await roAdmin["pragmaDatabaseList"]?.()).toMatchObject({
+        success: true,
+      });
+      expect(await roAdmin["databaseList"]?.()).toMatchObject({
+        success: true,
+      });
     }
   });
 });

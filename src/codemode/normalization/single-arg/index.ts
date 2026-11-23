@@ -33,6 +33,12 @@ import {
   isAdminVerifyBackupMethod,
   normalizeAdminRestoreVerifySingleArg,
 } from "../groups/admin/restore-verify-helpers.js";
+import {
+  isAdminIndexStatsMethod,
+  isAdminPragmaDatabaseListMethod,
+  normalizeAdminIndexStatsSingleArg,
+  normalizeAdminPragmaDatabaseListSingleArg,
+} from "../groups/admin/index-stats-helpers.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -98,6 +104,12 @@ export function normalizeSingleArg(
     isAdminVerifyBackupMethod(methodName, scopedKey)
   ) {
     return normalizeAdminRestoreVerifySingleArg(arg, methodName, scopedKey);
+  }
+  if (isAdminPragmaDatabaseListMethod(methodName, scopedKey)) {
+    return normalizeAdminPragmaDatabaseListSingleArg(arg, methodName);
+  }
+  if (isAdminIndexStatsMethod(methodName, scopedKey)) {
+    return normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey);
   }
   if (
     arg !== null &&
