@@ -107,7 +107,6 @@ function preprocessDirectPathRecord(
   const cleaned = omitNullishDocumentedKeys(safeObj, documentedKeys);
   stripBlankAliasesWhenCanonicalPopulated(cleaned, canonicalKey, aliasKeys);
   const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
-  stripBlankAliasesWhenCanonicalPopulated(resolved, canonicalKey, aliasKeys);
   const canon = resolved[canonicalKey];
   if (typeof canon === "string" && canon.trim() !== "") {
     const trimmedCanon = canon.trim();

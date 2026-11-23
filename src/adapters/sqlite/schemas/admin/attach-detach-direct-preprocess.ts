@@ -181,12 +181,6 @@ export function preprocessAttachDirectInput(rawVal: unknown): unknown {
     cleaned,
     ATTACH_DIRECT_ALIAS_MAP,
   );
-  stripWhitespaceOnlyAttachPathAliases(resolved);
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "alias",
-    ATTACH_DIRECT_SCHEMA_ALIASES,
-  );
   return deduplicateTrimmedAttachAliases(resolved, ATTACH_DIRECT_GROUPS);
 }
 

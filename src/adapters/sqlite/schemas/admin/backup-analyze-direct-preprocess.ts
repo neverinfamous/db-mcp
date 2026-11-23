@@ -160,11 +160,6 @@ export function preprocessBackupDirectInput(rawVal: unknown): unknown {
     cleaned,
     BACKUP_DIRECT_ALIAS_MAP,
   );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "targetPath",
-    BACKUP_DIRECT_ALIAS_KEYS,
-  );
   deduplicateMatchingAliasesByNormalizer(
     resolved,
     "targetPath",
@@ -221,16 +216,6 @@ export function preprocessAnalyzeDirectInput(rawVal: unknown): unknown {
     cleaned,
     ANALYZE_DIRECT_ALIAS_MAP,
   );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "table",
-    ANALYZE_DIRECT_TBL_ALIASES,
-  );
-  stripBlankAliasesWhenCanonicalPopulated(
-    resolved,
-    "schema",
-    ANALYZE_DIRECT_SCH_ALIASES,
-  );
   deduplicateMatchingAliasesByNormalizer(
     resolved,
     "table",
@@ -285,8 +270,5 @@ export function preprocessDirectPlainAliasRecord(
     stripBlankAliasesWhenCanonicalPopulated(cleaned, canonicalKey, aliasKeys);
   }
   const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
-  for (const { canonicalKey, aliasKeys } of canonicalAliasGroups) {
-    stripBlankAliasesWhenCanonicalPopulated(resolved, canonicalKey, aliasKeys);
-  }
   return resolved;
 }
