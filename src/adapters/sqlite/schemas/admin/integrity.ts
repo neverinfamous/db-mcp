@@ -12,6 +12,7 @@ import {
   OptionalAdminString,
 } from "./backup-analyze-preprocess.js";
 import {
+  INTEGRITY_DIRECT_CONFLICT_GROUPS,
   integrityDirectMaxErrorsField,
   OptionalAdminBoolean,
   OptionalAdminIntegrityMaxErrors,
@@ -19,11 +20,13 @@ import {
   preprocessIntegrityCheckDirectInput,
 } from "./integrity-optimize-direct-preprocess.js";
 import {
+  INTEGRITY_CONFLICT_GROUPS,
   OptionalIntegrityMaxErrors,
   OptionalOptimizeBoolean,
   preprocessIndexStatsInput,
   preprocessIntegrityCheckInput,
 } from "./integrity-optimize-preprocess.js";
+import { rejectConflictingPragmaAliases } from "./pragma-preprocess.js";
 
 const IndexColumnSchema = z.object({
   name: z.string(),
@@ -97,7 +100,10 @@ export const IntegrityCheckDirectPostPreprocessSchema = z
       .optional()
       .describe("Alias for maxErrors"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, INTEGRITY_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_integrity_check`. */
 export const IntegrityCheckValidationSchema = buildValidatedPreprocessSchema(
@@ -112,6 +118,7 @@ export const IntegrityCheckPostPreprocessSchema = z
       .optional()
       .describe("Specific table to check (default: all tables)"),
     table: analyzeTableField.optional().describe("Alias for tableName"),
+    table_name: analyzeTableField.optional().describe("Alias for tableName"),
     tbl: analyzeTableField.optional().describe("Alias for tableName"),
     target: analyzeTableField.optional().describe("Alias for tableName"),
     name: analyzeTableField.optional().describe("Alias for tableName"),
@@ -128,10 +135,16 @@ export const IntegrityCheckPostPreprocessSchema = z
     ),
     limit: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
     max: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
+    max_errors: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
     maxResults: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
+    max_results: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
     maxRows: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
+    max_rows: OptionalIntegrityMaxErrors.describe("Alias for maxErrors"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, INTEGRITY_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_integrity_check`. */
 export const IntegrityCheckCodeModeValidationSchema = buildValidatedPreprocessSchema(

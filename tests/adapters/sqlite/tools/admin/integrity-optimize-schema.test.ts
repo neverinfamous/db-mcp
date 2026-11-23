@@ -15,7 +15,16 @@
  * 5. Full `McpServer` + `Client` + `InMemoryTransport` + Code Mode API parity.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from "vitest";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -30,7 +39,9 @@ import {
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { createIntegrityCheckTool } from "../../../../../src/adapters/sqlite/tools/admin/integrity.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import type { ToolFilterConfig } from "../../../../../src/types/index.js";
@@ -1242,6 +1253,486 @@ describe("Integrity Check & Optimize Dual-Schema + MCP Wire Contract", () => {
       await wasmClient.close().catch(() => undefined);
       await wasmServer.close().catch(() => undefined);
       await wasmAdapter.disconnect().catch(() => undefined);
+    }
+  });
+});
+
+describe("Integrity Check & Optimize Conflicting Aliases, Snake-Case Collisions, Positional Overrides & Native/WASM Parity", () => {
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
+  let nativeServer: McpServer | undefined;
+  let wasmServer: McpServer | undefined;
+  let nativeClient: Client | undefined;
+  let wasmClient: Client | undefined;
+
+  beforeAll(async () => {
+    nativeAdapter = new NativeSqliteAdapter();
+    await nativeAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE INDEX idx_orders_status ON orders(status)",
+      );
+    }
+
+    nativeServer = new McpServer({
+      name: "conf-integrity-opt-native",
+      version: "1.0.0",
+    });
+    applyErrorPatch(nativeServer);
+    nativeAdapter.registerTools(nativeServer, ADMIN_FILTER);
+    const [nClientT, nServerT] = InMemoryTransport.createLinkedPair();
+    nativeClient = new Client({ name: "conf-ic-native-client", version: "1.0.0" });
+    await Promise.all([
+      nativeServer.connect(nServerT),
+      nativeClient.connect(nClientT),
+    ]);
+
+    wasmServer = new McpServer({
+      name: "conf-integrity-opt-wasm",
+      version: "1.0.0",
+    });
+    applyErrorPatch(wasmServer);
+    wasmAdapter.registerTools(wasmServer, ADMIN_FILTER);
+    const [wClientT, wServerT] = InMemoryTransport.createLinkedPair();
+    wasmClient = new Client({ name: "conf-ic-wasm-client", version: "1.0.0" });
+    await Promise.all([
+      wasmServer.connect(wServerT),
+      wasmClient.connect(wClientT),
+    ]);
+  });
+
+  afterEach(() => {
+    clearToolScopes();
+  });
+
+  afterAll(async () => {
+    clearToolScopes();
+    await nativeClient?.close().catch(() => undefined);
+    await wasmClient?.close().catch(() => undefined);
+    await nativeServer?.close().catch(() => undefined);
+    await wasmServer?.close().catch(() => undefined);
+    if (nativeAdapter?.isConnected()) {
+      await nativeAdapter.disconnect();
+    }
+    if (wasmAdapter?.isConnected()) {
+      await wasmAdapter.disconnect();
+    }
+  });
+
+  it("rejects conflicting aliases in Direct MCP and Code Mode schemas while deduplicating equivalent aliases", () => {
+    // Matching trimmed Direct MCP aliases deduplicate cleanly
+    expect(
+      IntegrityCheckValidationSchema.parse({
+        tableName: "  users  ",
+        tbl: "users",
+        schema: "  main  ",
+        db: "main",
+        maxErrors: 10,
+        limit: 10,
+      }),
+    ).toEqual({ tableName: "users", schema: "main", maxErrors: 10 });
+    expect(
+      OptimizeValidationSchema.parse({
+        table: "  orders  ",
+        tableName: "orders",
+        schema: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main", reindex: false, analyze: true });
+
+    // Matching normalized Code Mode aliases deduplicate cleanly
+    expect(
+      IntegrityCheckCodeModeValidationSchema.parse({
+        tableName: ["users"],
+        table_name: "  users  ",
+        schema: new Set(["  main  "]),
+        db: "main",
+        maxErrors: "10",
+        max_errors: [10n],
+      }),
+    ).toEqual({ tableName: "users", schema: "main", maxErrors: 10 });
+    expect(
+      OptimizeCodeModeValidationSchema.parse({
+        table: ["orders"],
+        table_name: "  orders  ",
+        schema: new Set(["  main  "]),
+        db: "main",
+      }),
+    ).toEqual({ table: "orders", schema: "main", reindex: false, analyze: true });
+
+    // Direct MCP rejects literal quote mismatch that Code Mode normalizes cleanly
+    expect(
+      IntegrityCheckValidationSchema.safeParse({
+        tableName: "users",
+        tbl: '"users"',
+      }).success,
+    ).toBe(false);
+    expect(
+      OptimizeValidationSchema.safeParse({
+        table: "orders",
+        tableName: '"orders"',
+      }).success,
+    ).toBe(false);
+
+    const directIntegrityConflicts: Record<string, unknown>[] = [
+      { tableName: "users", tbl: "orders" },
+      { table: "users", tbl: "orders" },
+      { tableName: "users", target: '""' },
+      { tableName: '""', tbl: "users" },
+      { schema: "main", db: "temp" },
+      { database: "main", alias: "temp" },
+      { schema: "main", db: '""' },
+      { maxErrors: 10, limit: 5 },
+      { limit: 10, max: 5 },
+      { maxErrors: 10, maxResults: 5 },
+      { maxErrors: 10, maxRows: 5 },
+    ];
+    for (const bad of directIntegrityConflicts) {
+      expect(IntegrityCheckValidationSchema.safeParse(bad).success).toBe(false);
+      expect(
+        IntegrityCheckCodeModeValidationSchema.safeParse(bad).success,
+      ).toBe(false);
+    }
+
+    const directOptimizeConflicts: Record<string, unknown>[] = [
+      { table: "orders", tableName: "users" },
+      { tableName: "orders", tbl: "users" },
+      { table: "orders", index: "idx_orders_status" },
+      { table: "orders", tbl: '""' },
+      { table: '""', tbl: "orders" },
+      { schema: "main", db: "temp" },
+      { database: "main", alias: "temp" },
+      { schema: "main", db: '""' },
+    ];
+    for (const bad of directOptimizeConflicts) {
+      expect(OptimizeValidationSchema.safeParse(bad).success).toBe(false);
+      expect(OptimizeCodeModeValidationSchema.safeParse(bad).success).toBe(false);
+    }
+
+    // Code Mode snake_case & quoted-empty collisions reject cleanly
+    for (const badCmIc of [
+      { tableName: "users", table_name: "orders" },
+      { table_name: "orders", tableName: "users" },
+      { table: "users", table_name: "orders" },
+      { maxErrors: 10, max_errors: 5 },
+      { maxErrors: 10, max_results: 5 },
+      { maxErrors: 10, max_rows: 5 },
+      { limit: 10, max_errors: 5 },
+      { tableName: '""', table: "users" },
+      { tableName: "users", table_name: '""' },
+    ]) {
+      expect(
+        IntegrityCheckCodeModeValidationSchema.safeParse(badCmIc).success,
+      ).toBe(false);
+    }
+
+    for (const badCmOpt of [
+      { table: "orders", table_name: "users" },
+      { table_name: "users", table: "orders" },
+      { tableName: "orders", table_name: "users" },
+      { table: "orders", index_name: "idx_orders_status" },
+      { indexName: "idx_orders_status", index_name: "orders" },
+      { table: '""', tableName: "orders" },
+      { table: "orders", table_name: '""' },
+    ]) {
+      expect(
+        OptimizeCodeModeValidationSchema.safeParse(badCmOpt).success,
+      ).toBe(false);
+    }
+  });
+
+  it("enforces Native & WASM MCP Direct and Code Mode parity for conflicts, containers, snake_case, positional overrides, and readonly guards", async () => {
+    if (!nativeClient || !wasmClient || !nativeAdapter || !wasmAdapter) {
+      throw new Error("Test fixtures not initialized");
+    }
+
+    for (const client of [nativeClient, wasmClient]) {
+      for (const badIc of [
+        { tableName: "users", tbl: "orders" },
+        { table: "users", tbl: "orders" },
+        { schema: "main", db: "temp" },
+        { maxErrors: 10, limit: 5 },
+        { limit: 10, maxResults: 5 },
+        { tableName: "users", tbl: '""' },
+        { tableName: "users", tbl: '"users"' },
+      ]) {
+        expect(
+          parseMcpText(
+            await client.callTool({
+              name: "sqlite_integrity_check",
+              arguments: badIc,
+            }),
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+
+      for (const badOpt of [
+        { table: "orders", tableName: "users" },
+        { table: "orders", index: "idx_orders_status" },
+        { schema: "main", db: "temp" },
+        { table: "orders", tbl: '""' },
+        { table: "orders", tbl: '"orders"' },
+      ]) {
+        expect(
+          parseMcpText(
+            await client.callTool({
+              name: "sqlite_optimize",
+              arguments: badOpt,
+            }),
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+        });
+      }
+
+      // Escaped embedded double-quote database names report accurate resourceName
+      expect(
+        parseMcpText(
+          await client.callTool({
+            name: "sqlite_integrity_check",
+            arguments: { schema: 'a"b' },
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        details: expect.objectContaining({ resourceName: 'a"b' }),
+      });
+      expect(
+        parseMcpText(
+          await client.callTool({
+            name: "sqlite_optimize",
+            arguments: { schema: 'a"b' },
+          }),
+        ),
+      ).toMatchObject({
+        success: false,
+        code: "DATABASE_NOT_FOUND",
+        details: expect.objectContaining({ resourceName: 'a"b' }),
+      });
+
+      // Matching trimmed Direct MCP aliases succeed cleanly
+      expect(
+        parseMcpText(
+          await client.callTool({
+            name: "sqlite_integrity_check",
+            arguments: {
+              tableName: "  users  ",
+              tbl: "users",
+              schema: "  main  ",
+              db: "main",
+              maxErrors: 10,
+              limit: 10,
+            },
+          }),
+        ),
+      ).toMatchObject({ success: true, integrity: "ok", errorCount: 0 });
+      expect(
+        parseMcpText(
+          await client.callTool({
+            name: "sqlite_optimize",
+            arguments: {
+              table: "  orders  ",
+              tableName: "orders",
+              schema: "  main  ",
+              db: "main",
+              reindex: true,
+              analyze: false,
+            },
+          }),
+        ),
+      ).toMatchObject({
+        success: true,
+        operations: ["reindexed main.orders"],
+      });
+    }
+
+    for (const adapter of [nativeAdapter, wasmAdapter]) {
+      const tools = adapter.getToolDefinitions();
+      const api = createSqliteApi(tools, {
+        timestamp: new Date(),
+        requestId: "cm-ic-opt-parity",
+        scopes: ["read", "write", "admin"],
+      });
+      const admin = api.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      const icFn = admin["integrityCheck"];
+      const checkAliasFn = admin["check"];
+      const optFn = admin["optimize"];
+      if (!icFn || !checkAliasFn || !optFn) {
+        throw new Error("Missing admin.integrityCheck / check / optimize");
+      }
+
+      const sparseArr: unknown[] = [];
+      sparseArr[2] = "users";
+      const dirtyArr = Object.assign(["users"], { extra: true });
+      const dirtySet = Object.assign(new Set(["users"]), { extra: true });
+      const dirtyMap = Object.assign(new Map([["tableName", "users"]]), {
+        extra: true,
+      });
+      const protoJson = JSON.parse('{"__proto__":{"polluted":true}}') as unknown;
+
+      // Reject single-object snake_case collisions (both key orders), dirty containers,
+      // non-plain objects, and positional+options overrides for integrityCheck & check alias
+      for (const badIcArgs of [
+        [{ tableName: "users", table_name: "orders" }],
+        [{ table_name: "orders", tableName: "users" }],
+        [{ table: "users", table_name: "orders" }],
+        [{ maxErrors: 10, max_errors: 5 }],
+        [{ max_errors: 5, maxErrors: 10 }],
+        [{ maxErrors: 10, max_results: 5 }],
+        [{ maxErrors: 10, max_rows: 5 }],
+        ["users", { tableName: "orders" }],
+        ["users", { tbl: "orders" }],
+        ["users", { table_name: "orders" }],
+        [{ tableName: "users" }, "orders"],
+        ["main", "users", { tableName: "orders" }],
+        ["main", { schema: "temp" }],
+        ["main", "users", { db: "temp" }],
+        [10, { maxErrors: 5 }],
+        [10, { limit: 5 }],
+        [10, { max_errors: 5 }],
+        [10, { maxErrors: "" }],
+        [10, 5],
+        ["main", "users", 10, "extra"],
+        [["users", { tableName: "orders" }]],
+        [sparseArr],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [new Map<unknown, unknown>([[123, "users"]])],
+        [new Error("boom")],
+        [new URL("https://example.com")],
+        [Object.create({ tableName: "users" })],
+        [{ [Symbol("s")]: 1 }],
+        [protoJson],
+        [{ tableName: "users", constructor: "polluted" }],
+      ]) {
+        expect(await icFn(...badIcArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+        expect(await checkAliasFn(...badIcArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      for (const badOptArgs of [
+        [{ tableName: "orders", table_name: "users" }],
+        [{ table_name: "users", tableName: "orders" }],
+        [{ table: "orders", table_name: "users" }],
+        [{ indexName: "idx_orders_status", index_name: "orders" }],
+        ["orders", { table: "users" }],
+        ["orders", { table_name: "users" }],
+        [{ table: "orders" }, "users"],
+        ["main", "orders", { table: "users" }],
+        ["main", { db: "temp" }],
+        ["orders", true, { reindex: false }],
+        ["orders", true, false, { analyze: true }],
+        [true, { reindex: "" }],
+        ["orders", true, false, "main", "extra"],
+        ["orders", true, false, true],
+        [["orders", { table: "users" }]],
+        [sparseArr],
+        [dirtyArr],
+        [dirtySet],
+        [dirtyMap],
+        [new Error("boom")],
+        [Object.create({ table: "orders" })],
+        [{ [Symbol("s")]: 1 }],
+        [protoJson],
+        [{ table: "orders", constructor: "polluted" }],
+      ]) {
+        expect(await optFn(...badOptArgs)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+      }
+
+      // Matching Code Mode containers, positional+options, and alias calls succeed cleanly
+      expect(await icFn([])).toMatchObject({ success: true, integrity: "ok" });
+      expect(await icFn(["users", 5])).toMatchObject({
+        success: true,
+        integrity: "ok",
+      });
+      expect(await icFn(new Set(["users", 5]))).toMatchObject({
+        success: true,
+        integrity: "ok",
+      });
+      expect(await icFn(new Map([["tableName", "users"]]))).toMatchObject({
+        success: true,
+        integrity: "ok",
+      });
+      expect(
+        await checkAliasFn("main", "users", {
+          db: "main",
+          table_name: "users",
+          max_errors: "5",
+        }),
+      ).toMatchObject({ success: true, integrity: "ok" });
+
+      expect(await optFn([])).toMatchObject({
+        success: true,
+        operations: ["analyzed all"],
+      });
+      expect(await optFn(["orders", true, false])).toMatchObject({
+        success: true,
+        operations: ["reindexed orders"],
+      });
+      expect(await optFn(new Set(["orders", true, false]))).toMatchObject({
+        success: true,
+        operations: ["reindexed orders"],
+      });
+      expect(await optFn("orders", undefined, false)).toMatchObject({
+        success: true,
+        operations: [],
+      });
+      expect(
+        await optFn("main", "orders", true, {
+          db: "main",
+          table_name: "orders",
+          analyze: false,
+        }),
+      ).toMatchObject({
+        success: true,
+        operations: ["reindexed main.orders"],
+      });
+
+      // Readonly guards allow integrityCheck (readOnlyHint: true) and block optimize
+      const roBindings = api.createSandboxBindings();
+      wrapReadonlyGuards(api, tools, roBindings, adapter);
+      const roAdmin = roBindings["admin"] as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(await roAdmin["integrityCheck"]?.("users")).toMatchObject({
+        success: true,
+        integrity: "ok",
+      });
+      expect(
+        await roAdmin["optimize"]?.("orders", { table: "users" }),
+      ).toMatchObject({
+        success: false,
+        code: "CODEMODE_READONLY_VIOLATION",
+      });
     }
   });
 });

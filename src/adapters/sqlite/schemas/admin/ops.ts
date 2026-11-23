@@ -18,10 +18,12 @@ import {
   preprocessAnalyzeInput,
 } from "./backup-analyze-preprocess.js";
 import {
+  OPTIMIZE_DIRECT_CONFLICT_GROUPS,
   OptionalAdminBoolean,
   preprocessOptimizeDirectInput,
 } from "./integrity-optimize-direct-preprocess.js";
 import {
+  OPTIMIZE_CONFLICT_GROUPS,
   OptionalOptimizeBoolean,
   preprocessOptimizeInput,
 } from "./integrity-optimize-preprocess.js";
@@ -166,7 +168,10 @@ export const OptimizeDirectPostPreprocessSchema = z
       .default(true)
       .describe("Whether to run ANALYZE (default: true)"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, OPTIMIZE_DIRECT_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_optimize`. */
 export const OptimizeValidationSchema = buildValidatedPreprocessSchema(
@@ -179,10 +184,12 @@ export const OptimizePostPreprocessSchema = z
   .object({
     table: analyzeTableField.optional().describe("Specific table or index to optimize"),
     tableName: analyzeTableField.optional().describe("Alias for table"),
+    table_name: analyzeTableField.optional().describe("Alias for table"),
     tbl: analyzeTableField.optional().describe("Alias for table"),
     target: analyzeTableField.optional().describe("Alias for table"),
     index: analyzeTableField.optional().describe("Alias for table"),
     indexName: analyzeTableField.optional().describe("Alias for table"),
+    index_name: analyzeTableField.optional().describe("Alias for table"),
     name: analyzeTableField.optional().describe("Alias for table"),
     schema: analyzeSchemaField
       .optional()
@@ -199,7 +206,10 @@ export const OptimizePostPreprocessSchema = z
       "Whether to run ANALYZE (default: true)",
     ),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, OPTIMIZE_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_optimize`. */
 export const OptimizeCodeModeValidationSchema = buildValidatedPreprocessSchema(

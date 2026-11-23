@@ -28,6 +28,11 @@ import {
   stripBlankAliasGroups,
   unwrapAdminScalarItem,
 } from "./backup-analyze-preprocess.js";
+import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
+import {
+  deduplicateMatchingCodeModeStringAliases,
+  type PragmaAliasConflictGroup,
+} from "./pragma-preprocess.js";
 
 const INTEGRITY_TBL_KEYS = [
   "tableName",
@@ -282,6 +287,77 @@ const pruneBlankMaxErrorsAliases = (obj: Record<string, unknown>): void => {
   }
 };
 
+export const INTEGRITY_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "tableName",
+    aliasKeys: ["table", "table_name", "tbl", "target", "name"],
+    label: "tableName",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: ["database", "db", "alias"],
+    label: "schema",
+  },
+  {
+    canonicalKey: "maxErrors",
+    aliasKeys: [
+      "limit",
+      "max",
+      "max_errors",
+      "maxResults",
+      "max_results",
+      "maxRows",
+      "max_rows",
+    ],
+    label: "maxErrors",
+  },
+];
+
+export const OPTIMIZE_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] = [
+  {
+    canonicalKey: "table",
+    aliasKeys: [
+      "tableName",
+      "table_name",
+      "tbl",
+      "target",
+      "index",
+      "indexName",
+      "index_name",
+      "name",
+    ],
+    label: "table",
+  },
+  {
+    canonicalKey: "schema",
+    aliasKeys: ["database", "db", "alias"],
+    label: "schema",
+  },
+];
+
+const deduplicateMatchingCodeModeMaxAliases = (
+  obj: Record<string, unknown>,
+  canonicalKey: string,
+  keys: readonly string[],
+): void => {
+  const canonCoerced = coerceIntegrityMaxErrors(obj[canonicalKey]);
+  if (typeof canonCoerced !== "number") {
+    return;
+  }
+  for (const k of keys) {
+    if (k === canonicalKey || !(k in obj)) {
+      continue;
+    }
+    const aliasCoerced = coerceIntegrityMaxErrors(obj[k]);
+    if (
+      typeof aliasCoerced === "number" &&
+      Object.is(aliasCoerced, canonCoerced)
+    ) {
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+};
+
 /** Preprocess handler input for `sqlite_integrity_check`: reject non-plain objects/symbols/proto and resolve aliases. */
 export const preprocessIntegrityCheckInput = (rawVal: unknown): unknown => {
   if (isDisallowedAdminPrimitive(rawVal)) {
@@ -304,11 +380,25 @@ export const preprocessIntegrityCheckInput = (rawVal: unknown): unknown => {
     INTEGRITY_TBL_KEYS,
     INTEGRITY_SCH_KEYS,
   ]);
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, INTEGRITY_ALIAS_MAP),
-    [],
-    ["table_name", "max_errors", "max_results", "max_rows"],
-  );
+  const resolved = moveCodeModeAliases(pre, INTEGRITY_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "tableName",
+      INTEGRITY_TBL_KEYS,
+    );
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "schema",
+      INTEGRITY_SCH_KEYS,
+    );
+    deduplicateMatchingCodeModeMaxAliases(
+      resolved,
+      "maxErrors",
+      INTEGRITY_MAX_KEYS,
+    );
+  }
+  return resolved;
 };
 
 /** Preprocess handler input for `sqlite_optimize`: reject non-plain objects/symbols/proto and resolve aliases. */
@@ -330,11 +420,20 @@ export const preprocessOptimizeInput = (rawVal: unknown): unknown => {
     return cleaned;
   }
   const pre = stripBlankAliasGroups(cleaned, [ADMIN_TBL_KEYS, ADMIN_SCH_KEYS]);
-  return stripBlankAliasGroups(
-    resolveAliasesMoved(pre, ADMIN_TBL_ALIAS_MAP),
-    [],
-    ["table_name", "index_name"],
-  );
+  const resolved = moveCodeModeAliases(pre, ADMIN_TBL_ALIAS_MAP);
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "table",
+      ADMIN_TBL_KEYS,
+    );
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "schema",
+      ADMIN_SCH_KEYS,
+    );
+  }
+  return resolved;
 };
 
 /** Preprocess handler input for `sqlite_index_stats`: reject non-plain objects/symbols/proto and resolve aliases. */

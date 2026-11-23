@@ -15,6 +15,8 @@ import {
   INVALID_ADMIN_INPUT,
   nullToUndefined,
 } from "./backup-analyze-preprocess.js";
+import { deduplicateMatchingDirectStringAliases } from "./pragma-direct-preprocess.js";
+import type { PragmaAliasConflictGroup } from "./pragma-preprocess.js";
 
 const INTEGRITY_DIRECT_TBL_ALIAS_MAP: Record<string, string> = {
   table: "tableName",
@@ -140,6 +142,63 @@ export const integrityDirectMaxErrorsField = z
   .min(1)
   .max(2147483647);
 
+export const INTEGRITY_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "tableName",
+      aliasKeys: INTEGRITY_DIRECT_TBL_ALIASES,
+      label: "tableName",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: INTEGRITY_DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+    {
+      canonicalKey: "maxErrors",
+      aliasKeys: INTEGRITY_DIRECT_MAX_ALIASES,
+      label: "maxErrors",
+    },
+  ];
+
+export const OPTIMIZE_DIRECT_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "table",
+      aliasKeys: OPTIMIZE_DIRECT_TBL_ALIASES,
+      label: "table",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: OPTIMIZE_DIRECT_SCH_ALIASES,
+      label: "schema",
+    },
+  ];
+
+function deduplicateMatchingDirectMaxAliases(
+  obj: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+): void {
+  const canon = obj[canonicalKey];
+  if (typeof canon === "number" && Object.is(canon, -0)) {
+    obj[canonicalKey] = 0;
+  }
+  const normalizedCanon = obj[canonicalKey];
+  if (typeof normalizedCanon !== "number") {
+    return;
+  }
+  for (const k of aliasKeys) {
+    const aliasVal = obj[k];
+    if (typeof aliasVal === "number") {
+      const normalizedAlias = Object.is(aliasVal, -0) ? 0 : aliasVal;
+      if (Object.is(normalizedAlias, normalizedCanon)) {
+        Reflect.deleteProperty(obj, k);
+      }
+    }
+  }
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_integrity_check`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
@@ -150,7 +209,7 @@ export function preprocessIntegrityCheckDirectInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     INTEGRITY_DIRECT_KEYS,
     INTEGRITY_DIRECT_ALIAS_MAP,
@@ -159,6 +218,24 @@ export function preprocessIntegrityCheckDirectInput(rawVal: unknown): unknown {
       { canonicalKey: "schema", aliasKeys: INTEGRITY_DIRECT_SCH_ALIASES },
     ],
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "tableName",
+      INTEGRITY_DIRECT_TBL_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      INTEGRITY_DIRECT_SCH_ALIASES,
+    );
+    deduplicateMatchingDirectMaxAliases(
+      resolved,
+      "maxErrors",
+      INTEGRITY_DIRECT_MAX_ALIASES,
+    );
+  }
+  return resolved;
 }
 
 /**
@@ -171,7 +248,7 @@ export function preprocessOptimizeDirectInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
     return INVALID_ADMIN_INPUT;
   }
-  return preprocessDirectPlainAliasRecord(
+  const resolved = preprocessDirectPlainAliasRecord(
     rawVal,
     OPTIMIZE_DIRECT_KEYS,
     OPTIMIZE_DIRECT_ALIAS_MAP,
@@ -180,6 +257,19 @@ export function preprocessOptimizeDirectInput(rawVal: unknown): unknown {
       { canonicalKey: "schema", aliasKeys: OPTIMIZE_DIRECT_SCH_ALIASES },
     ],
   );
+  if (isRecord(resolved)) {
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "table",
+      OPTIMIZE_DIRECT_TBL_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      OPTIMIZE_DIRECT_SCH_ALIASES,
+    );
+  }
+  return resolved;
 }
 
 /**

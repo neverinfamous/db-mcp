@@ -303,12 +303,30 @@ describe("Admin Tools", () => {
       expect(cmBigIntRes.success).toBe(true);
       expect(cmBigIntRes.integrity).toBe("ok");
 
-      const cmTrailingOptsRes = await api.admin.integrityCheck("aux_ic", {
-        table: "aux_tbl",
+      const cmPosAttachedRes = await api.admin.integrityCheck(
+        "aux_ic",
+        "aux_tbl",
+        { maxErrors: 5 },
+      );
+      expect(cmPosAttachedRes.success).toBe(true);
+      expect(cmPosAttachedRes.integrity).toBe("ok");
+
+      const cmMainTrailingOptsRes = await api.admin.integrityCheck("main", {
+        table: ".lead_ic",
         maxErrors: 5,
       });
-      expect(cmTrailingOptsRes.success).toBe(true);
-      expect(cmTrailingOptsRes.integrity).toBe("ok");
+      expect(cmMainTrailingOptsRes.success).toBe(true);
+      expect(cmMainTrailingOptsRes.integrity).toBe("ok");
+
+      const cmConflictTrailingOptsRes = (await api.admin.integrityCheck(
+        "aux_ic",
+        {
+          table: "aux_tbl",
+          maxErrors: 5,
+        },
+      )) as { success: boolean; code?: string };
+      expect(cmConflictTrailingOptsRes.success).toBe(false);
+      expect(cmConflictTrailingOptsRes.code).toBe("VALIDATION_ERROR");
     });
   });
 
@@ -610,15 +628,32 @@ describe("Admin Tools", () => {
       expect(cmBigIntRes.success).toBe(true);
       expect(cmBigIntRes.operations).toContain("reindexed all");
 
-      const cmTrailingOptsRes = await api.admin.optimize("aux_opt", {
-        table: "aux_tbl",
+      const cmPosAttachedRes = await api.admin.optimize(
+        "aux_opt",
+        "aux_tbl",
+        true,
+        false,
+      );
+      expect(cmPosAttachedRes.success).toBe(true);
+      expect(cmPosAttachedRes.operations).toEqual(["reindexed aux_opt.aux_tbl"]);
+
+      const cmMainTrailingOptsRes = await api.admin.optimize("main", {
+        table: ".lead_opt",
         reindex: true,
         analyze: false,
       });
-      expect(cmTrailingOptsRes.success).toBe(true);
-      expect(cmTrailingOptsRes.operations).toEqual([
-        "reindexed aux_opt.aux_tbl",
+      expect(cmMainTrailingOptsRes.success).toBe(true);
+      expect(cmMainTrailingOptsRes.operations).toEqual([
+        "reindexed main..lead_opt",
       ]);
+
+      const cmConflictTrailingOptsRes = (await api.admin.optimize("aux_opt", {
+        table: "aux_tbl",
+        reindex: true,
+        analyze: false,
+      })) as { success: boolean; code?: string };
+      expect(cmConflictTrailingOptsRes.success).toBe(false);
+      expect(cmConflictTrailingOptsRes.code).toBe("VALIDATION_ERROR");
     });
   });
 

@@ -26,7 +26,7 @@ const ANALYZE_SCHEMA_KEYS = new Set(["schema", "database", "db", "alias"]);
 
 const PRESERVE_SNAKE_CONFLICT_METHODS = new Set([
   "vacuumInto", "compact", "dump", "sqlDump", "exportSql", "exportDump",
-  "reindex", "wal", "backup",
+  "reindex", "wal", "backup", "integrityCheck", "check", "optimize",
 ]);
 
 /** True when a single-object Code Mode call should preserve conflicting snake_case keys rather than silently overwriting camelCase siblings. */
@@ -39,7 +39,10 @@ export function isPreserveSnakeConflictMethod(
     PRESERVE_SNAKE_CONFLICT_METHODS.has(methodName) ||
     scopedKey === "admin.reindex" ||
     scopedKey === "admin.wal" ||
-    scopedKey === "admin.backup"
+    scopedKey === "admin.backup" ||
+    scopedKey === "admin.integrityCheck" ||
+    scopedKey === "admin.check" ||
+    scopedKey === "admin.optimize"
   ) {
     return true;
   }

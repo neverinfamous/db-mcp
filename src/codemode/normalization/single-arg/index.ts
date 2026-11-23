@@ -23,6 +23,11 @@ import {
   isAdminAnalyzeMethod,
   isPreserveSnakeConflictMethod,
 } from "../groups/admin/backup-analyze-helpers.js";
+import {
+  isAdminIntegrityCheckMethod,
+  isAdminOptimizeMethod,
+  normalizeAdminIntegrityCheckOptimizeSingleArg,
+} from "../groups/admin/integrity-optimize-helpers.js";
 import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
 import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
 
@@ -76,6 +81,12 @@ export function normalizeSingleArg(
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
     );
+  }
+  if (
+    isAdminIntegrityCheckMethod(methodName, scopedKey) ||
+    isAdminOptimizeMethod(methodName, scopedKey)
+  ) {
+    return normalizeAdminIntegrityCheckOptimizeSingleArg(arg, methodName, scopedKey);
   }
   if (
     arg !== null &&
@@ -331,17 +342,7 @@ export function normalizeSingleArg(
           ? arg.filter((a) => a !== null && a !== undefined)
           : arg;
         if (filtered.length === 1) {
-          return normalizeSingleArg(
-            filtered[0],
-            methodName,
-            scopedKey,
-            groupName,
-            paramMapping,
-            preserveFilter,
-            isListTables,
-            isListViews,
-            isListVirtualTables,
-          );
+          return normalizeSingleArg(filtered[0], methodName, scopedKey, groupName, paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables);
         }
         if (
           filtered.length >= 2 &&
@@ -390,25 +391,10 @@ export function normalizeSingleArg(
           filtered.length >= 2 &&
           (groupName === "monitoring" || groupName === "transactions")
         ) {
-          return normalizeStringParamMapping(
-            paramMapping,
-            filtered,
-            methodName,
-            scopedKey,
-          );
+          return normalizeStringParamMapping(paramMapping, filtered, methodName, scopedKey);
         }
         if (filtered.length >= 1) {
-          return normalizeSingleArg(
-            filtered[0],
-            methodName,
-            scopedKey,
-            groupName,
-            paramMapping,
-            preserveFilter,
-            isListTables,
-            isListViews,
-            isListVirtualTables,
-          );
+          return normalizeSingleArg(filtered[0], methodName, scopedKey, groupName, paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables);
         }
       }
       const singleRes: Record<string, unknown> = { [paramMapping]: arg };
@@ -435,50 +421,16 @@ export function normalizeSingleArg(
       ) {
         if (arg.length === 0) return {};
         if (arg.length === 1) {
-          return normalizeSingleArg(
-            arg[0],
-            methodName,
-            scopedKey,
-            groupName,
-            paramMapping,
-            preserveFilter,
-            isListTables,
-            isListViews,
-            isListVirtualTables,
-          );
+          return normalizeSingleArg(arg[0], methodName, scopedKey, groupName, paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables);
         }
-        return normalizeArrayParamMapping(
-          methodName,
-          arg,
-          groupName,
-          scopedKey,
-          paramMapping,
-          isListTables,
-          false,
-          isListViews,
-          isListVirtualTables,
-          preserveFilter,
-        );
+        return normalizeArrayParamMapping(methodName, arg, groupName, scopedKey, paramMapping, isListTables, false, isListViews, isListVirtualTables, preserveFilter);
       }
-      const adminRes = normalizeSingleArgAdminIntrospection(
-        arg,
-        methodName,
-        scopedKey,
-        groupName,
-      );
+      const adminRes = normalizeSingleArgAdminIntrospection(arg, methodName, scopedKey, groupName);
       if (adminRes !== undefined) {
         applyMethodAliasDefaults(methodName, adminRes);
         return adminRes;
       }
-      const schemaTextStatsRes = normalizeSingleArgSchemaTextStats(
-        arg,
-        methodName,
-        scopedKey,
-        groupName,
-        isListTables,
-        isListViews,
-        isListVirtualTables,
-      );
+      const schemaTextStatsRes = normalizeSingleArgSchemaTextStats(arg, methodName, scopedKey, groupName, isListTables, isListViews, isListVirtualTables);
       if (schemaTextStatsRes !== undefined) {
         applyMethodAliasDefaults(methodName, schemaTextStatsRes);
         return schemaTextStatsRes;
