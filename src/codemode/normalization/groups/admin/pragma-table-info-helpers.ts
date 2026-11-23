@@ -10,7 +10,11 @@ import {
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import {
-  assertStringGroupMatch,
+  assertPositionalVsOptionsStrict,
+  isDirtyAdminArgStrict,
+  unwrapCleanSlotStrict,
+} from "./integrity-optimize-record.js";
+import {
   assignIfUnset,
   identifiersEqual,
   isDirtyMap,
@@ -21,11 +25,10 @@ import {
   mapToSafePlainObject,
   resolveTargetSchemaPositionals,
   SCHEMA_KEYS,
-  unwrapCleanArg,
   valuesTrimEqual,
 } from "./integrity-optimize-shared.js";
 import {
-  isDirtyOrNonPlainArg,
+  assertBlankPositionalDoesNotConflict,
   mergePragmaOptionRecords,
   normalizePragmaObjectArg,
   partitionRecordsAndPositionals,
@@ -52,11 +55,18 @@ const PRAGMA_TABLE_INFO_STRING_CAMEL_KEYS = new Set([
   "alias",
 ]);
 
-/** True when targeting Code Mode `admin.pragmaTableInfo` or its `admin.tableInfo` alias. */
+/** True when targeting Code Mode `admin.pragmaTableInfo` or its `admin.tableInfo` alias (never another group). */
 export function isAdminPragmaTableInfoMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return (
     methodName === "pragmaTableInfo" ||
     methodName === "tableInfo" ||
@@ -65,20 +75,28 @@ export function isAdminPragmaTableInfoMethod(
   );
 }
 
-const unwrapPragmaTableInfoSequence = (items: readonly unknown[]): unknown => {
+const unwrapPragmaTableInfoSequence = (
+  items: readonly unknown[],
+  rawContainer: unknown,
+): unknown => {
   if (items.length === 0) return {};
+  if (items.some((x) => x === undefined || x === null)) {
+    return { table: rawContainer };
+  }
   if (items.length === 1) {
-    return items[0] === undefined
-      ? {}
-      : normalizeAdminPragmaTableInfoSingleArg(items[0]);
+    const first: unknown = items[0];
+    if (Array.isArray(first) || isSetObj(first)) {
+      return { table: rawContainer };
+    }
+    return normalizeAdminPragmaTableInfoSingleArg(first);
   }
   return normalizeAdminPragmaTableInfoArgs(items);
 };
 
 /**
  * Normalize single-argument Code Mode `admin.pragmaTableInfo` / `admin.tableInfo` calls
- * while preserving dirty/sparse containers, non-plain prototypes, Symbols, forbidden
- * own keys, and `snake_case` collisions for clean validation rejection.
+ * while preserving dirty/sparse/nullish/nested/cyclic containers, non-plain prototypes,
+ * Symbols, forbidden own keys, and `snake_case` collisions for clean validation rejection.
  */
 export function normalizeAdminPragmaTableInfoSingleArg(arg: unknown): unknown {
   if (arg === undefined) return undefined;
@@ -96,27 +114,35 @@ export function normalizeAdminPragmaTableInfoSingleArg(arg: unknown): unknown {
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { table: arg };
     }
-    return unwrapPragmaTableInfoSequence(arg);
+    return unwrapPragmaTableInfoSequence(arg, arg);
   }
   if (isSetObj(arg)) {
     if (
       hasExtraContainerProperties(arg, false) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { table: arg };
     }
-    return unwrapPragmaTableInfoSequence(Array.from(arg));
+    return unwrapPragmaTableInfoSequence(Array.from(arg), arg);
   }
   if (isMapObj(arg)) {
-    if (isDirtyMap(arg)) return arg;
+    if (
+      isDirtyMap(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
+    ) {
+      return arg;
+    }
     const plainMap = mapToSafePlainObject(arg);
-    return hasDirtyAdminValue(plainMap, new WeakSet(), true, true)
-      ? arg
-      : normalizePragmaObjectArg(plainMap, PRAGMA_TABLE_INFO_STRING_CAMEL_KEYS);
+    return normalizePragmaObjectArg(
+      plainMap,
+      PRAGMA_TABLE_INFO_STRING_CAMEL_KEYS,
+    );
   }
   if (typeof arg === "object") {
     return isPlainArgRecord(arg)
@@ -129,23 +155,20 @@ export function normalizeAdminPragmaTableInfoSingleArg(arg: unknown): unknown {
 /**
  * Normalize multi-argument Code Mode `sqlite.admin.pragmaTableInfo(...)` / `tableInfo(...)`
  * calls while gating `(str, opts)` schema-first to `main`/`temp`, rejecting conflicting
- * positional/options overrides, `snake_case` collisions, dirty containers, and non-plain objects.
+ * positional/options overrides, multi-record blank overrides, `snake_case` collisions,
+ * dirty containers, and non-plain objects.
  */
 export function normalizeAdminPragmaTableInfoArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   for (const raw of rawArgs) {
-    if (isDirtyOrNonPlainArg(raw)) {
+    if (isDirtyAdminArgStrict(raw)) {
       return { table: raw };
     }
   }
-  const unwrapped = rawArgs.map(unwrapCleanArg);
-  for (const item of unwrapped) {
-    if (isDirtyOrNonPlainArg(item)) {
-      return { table: item };
-    }
-  }
-  const definedArgs = unwrapped.filter((a) => a !== undefined && a !== null);
+  const definedArgs = rawArgs
+    .map(unwrapCleanSlotStrict)
+    .filter((a) => a !== undefined && a !== null);
   if (definedArgs.length === 0) {
     return {};
   }
@@ -155,6 +178,7 @@ export function normalizeAdminPragmaTableInfoArgs(
     records,
     PRAGMA_TABLE_INFO_STRING_CAMEL_KEYS,
     false,
+    [PRAGMA_TABLE_INFO_TABLE_KEYS, SCHEMA_KEYS],
   );
 
   if (positionals.length > 2) {
@@ -171,22 +195,34 @@ export function normalizeAdminPragmaTableInfoArgs(
   const { posTarget: posTable, posSchema } =
     resolveTargetSchemaPositionals(positionals);
 
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "table",
     posTable,
     mergedOpts,
     PRAGMA_TABLE_INFO_TABLE_KEYS,
     valuesTrimEqual,
   );
-  assertStringGroupMatch(
+  assertBlankPositionalDoesNotConflict(
+    "table",
+    posTable,
+    mergedOpts,
+    PRAGMA_TABLE_INFO_TABLE_KEYS,
+  );
+  assertPositionalVsOptionsStrict(
     "schema",
     posSchema,
     mergedOpts,
     SCHEMA_KEYS,
     identifiersEqual,
   );
+  assertBlankPositionalDoesNotConflict(
+    "schema",
+    posSchema,
+    mergedOpts,
+    SCHEMA_KEYS,
+  );
 
-  assignIfUnset(mergedOpts, "table", posTable, true);
-  assignIfUnset(mergedOpts, "schema", posSchema, true);
+  assignIfUnset(mergedOpts, "table", posTable, false);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
   return mergedOpts;
 }

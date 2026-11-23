@@ -151,7 +151,7 @@ export const coerceDbStatLimit = (rawVal: unknown): unknown => {
     return INVALID_ADMIN_INPUT;
   }
   if (val === undefined || val === null) {
-    return undefined;
+    return INVALID_ADMIN_INPUT;
   }
   if (
     typeof val === "symbol" ||
@@ -194,8 +194,7 @@ export const OptionalDbStatLimit = buildValidatedPreprocessSchema(
     .number()
     .int()
     .min(1, "Limit must be at least 1")
-    .max(10000, "Limit cannot exceed 10000")
-    .optional(),
+    .max(10000, "Limit cannot exceed 10000"),
   "Invalid limit: expected an integer between 1 and 10000",
 ).optional();
 
@@ -207,8 +206,7 @@ export const dbstatTableScalarField = buildValidatedPreprocessSchema(
     .string()
     .trim()
     .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters")
-    .optional(),
+    .max(100, "Table name exceeds maximum allowed length of 100 characters"),
   "Invalid table name: expected a non-empty string",
 ).optional();
 
@@ -220,8 +218,7 @@ export const dbstatSchemaScalarField = buildValidatedPreprocessSchema(
     .string()
     .trim()
     .min(1, "Schema name cannot be empty")
-    .max(100, "Schema name exceeds maximum allowed length of 100 characters")
-    .optional(),
+    .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
   "Invalid schema name: expected a non-empty string",
 ).optional();
 

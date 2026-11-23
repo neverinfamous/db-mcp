@@ -231,7 +231,10 @@ export function normalizeSingleArgAdminIntrospection(
       return { schema: arg };
     }
   }
-  if (methodName === "dbstat" || scopedKey === "admin.dbstat") {
+  if (
+    isAdminScopeAllowed &&
+    (methodName === "dbstat" || scopedKey === "admin.dbstat")
+  ) {
     if (
       typeof arg === "boolean" ||
       (typeof arg === "string" &&

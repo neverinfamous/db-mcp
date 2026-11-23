@@ -161,13 +161,13 @@ export function tryNormalizeAdminSingleArg(
       value: normalizeAdminPragmaSettingsSingleArg(arg),
     };
   }
-  if (isAdminPragmaTableInfoMethod(methodName, scopedKey)) {
+  if (isAdminPragmaTableInfoMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminPragmaTableInfoSingleArg(arg),
     };
   }
-  if (isAdminDbstatMethod(methodName, scopedKey)) {
+  if (isAdminDbstatMethod(methodName, scopedKey, groupName)) {
     return {
       handled: true,
       value: normalizeAdminDbstatSingleArg(arg),

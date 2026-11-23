@@ -21,7 +21,11 @@ import {
   mergeDbstatOptionRecords,
 } from "./dbstat-conflict-helpers.js";
 import {
-  assertStringGroupMatch,
+  assertPositionalVsOptionsStrict,
+  isDirtyAdminArgStrict,
+  unwrapCleanSlotStrict,
+} from "./integrity-optimize-record.js";
+import {
   assignIfUnset,
   coerceOptimizeBoolCmp,
   defineProp,
@@ -34,21 +38,27 @@ import {
   mapToSafePlainObject,
   resolveTargetSchemaPositionals,
   SCHEMA_KEYS,
-  unwrapCleanArg,
   valuesTrimEqual,
 } from "./integrity-optimize-shared.js";
 import {
+  assertBlankPositionalDoesNotConflict,
   hasPopulatedKey,
-  isDirtyOrNonPlainArg,
   normalizePragmaObjectArg,
   partitionRecordsAndPositionals,
 } from "./pragma-optimize-helpers.js";
 
-/** True when targeting Code Mode `admin.dbstat`. */
+/** True when targeting Code Mode `admin.dbstat` (never another group). */
 export function isAdminDbstatMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
   return methodName === "dbstat" || scopedKey === "admin.dbstat";
 }
 
@@ -84,20 +94,28 @@ const isBinaryBoolVal = (val: unknown): boolean =>
   (typeof val === "string" &&
     ["0", "1"].includes(stripBalancedOuterQuotes(val.trim())));
 
-const unwrapDbstatSequence = (items: readonly unknown[]): unknown => {
+const unwrapDbstatSequence = (
+  items: readonly unknown[],
+  rawContainer: unknown,
+): unknown => {
   if (items.length === 0) return {};
+  if (items.some((x) => x === undefined || x === null)) {
+    return { table: rawContainer };
+  }
   if (items.length === 1) {
-    return items[0] === undefined
-      ? {}
-      : normalizeAdminDbstatSingleArg(items[0]);
+    const first: unknown = items[0];
+    if (Array.isArray(first) || isSetObj(first)) {
+      return { table: rawContainer };
+    }
+    return normalizeAdminDbstatSingleArg(first);
   }
   return normalizeAdminDbstatArgs(items);
 };
 
 /**
- * Normalize single-argument Code Mode `admin.dbstat` calls while preserving dirty/sparse
- * containers, non-plain prototypes, Symbols, forbidden own keys, and `snake_case`
- * collisions for clean validation rejection.
+ * Normalize single-argument Code Mode `admin.dbstat` calls while preserving dirty/sparse/
+ * nullish/nested/cyclic containers, non-plain prototypes, Symbols, forbidden own keys,
+ * and `snake_case` collisions for clean validation rejection.
  */
 export function normalizeAdminDbstatSingleArg(arg: unknown): unknown {
   if (arg === undefined) return undefined;
@@ -119,27 +137,32 @@ export function normalizeAdminDbstatSingleArg(arg: unknown): unknown {
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { table: arg };
     }
-    return unwrapDbstatSequence(arg);
+    return unwrapDbstatSequence(arg, arg);
   }
   if (isSetObj(arg)) {
     if (
       hasExtraContainerProperties(arg, false) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { table: arg };
     }
-    return unwrapDbstatSequence(Array.from(arg));
+    return unwrapDbstatSequence(Array.from(arg), arg);
   }
   if (isMapObj(arg)) {
-    if (isDirtyMap(arg)) return arg;
+    if (
+      isDirtyMap(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
+    ) {
+      return arg;
+    }
     const plainMap = mapToSafePlainObject(arg);
-    return hasDirtyAdminValue(plainMap, new WeakSet(), true, true)
-      ? arg
-      : normalizePragmaObjectArg(plainMap, DBSTAT_STRING_CAMEL_KEYS);
+    return normalizePragmaObjectArg(plainMap, DBSTAT_STRING_CAMEL_KEYS);
   }
   if (typeof arg === "object") {
     return isPlainArgRecord(arg)
@@ -212,13 +235,11 @@ export function normalizeAdminDbstatArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   for (const raw of rawArgs) {
-    if (isDirtyOrNonPlainArg(raw)) return { table: raw };
+    if (isDirtyAdminArgStrict(raw)) return { table: raw };
   }
-  const unwrapped = rawArgs.map(unwrapCleanArg);
-  for (const item of unwrapped) {
-    if (isDirtyOrNonPlainArg(item)) return { table: item };
-  }
-  const definedArgs = unwrapped.filter((a) => a !== undefined && a !== null);
+  const definedArgs = rawArgs
+    .map(unwrapCleanSlotStrict)
+    .filter((a) => a !== undefined && a !== null);
   if (definedArgs.length === 0) return {};
 
   const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
@@ -248,26 +269,38 @@ export function normalizeAdminDbstatArgs(
   const { posTarget: posTable, posSchema } =
     resolveTargetSchemaPositionals(stringPositionals);
 
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "table",
     posTable,
     mergedOpts,
     DBSTAT_TABLE_KEYS,
     valuesTrimEqual,
   );
-  assertStringGroupMatch(
+  assertBlankPositionalDoesNotConflict(
+    "table",
+    posTable,
+    mergedOpts,
+    DBSTAT_TABLE_KEYS,
+  );
+  assertPositionalVsOptionsStrict(
     "schema",
     posSchema,
     mergedOpts,
     SCHEMA_KEYS,
     identifiersEqual,
   );
+  assertBlankPositionalDoesNotConflict(
+    "schema",
+    posSchema,
+    mergedOpts,
+    SCHEMA_KEYS,
+  );
   assertDbstatLimitMatch(posLimit, mergedOpts);
   assertDbstatSummarizeMatch(posSummarize, mergedOpts);
   assertDbstatSystemMatch(posExclude, mergedOpts);
 
-  assignIfUnset(mergedOpts, "table", posTable, true);
-  assignIfUnset(mergedOpts, "schema", posSchema, true);
+  assignIfUnset(mergedOpts, "table", posTable, false);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
   if (
     posLimit !== undefined &&
     !hasPopulatedKey(mergedOpts, DBSTAT_LIMIT_KEYS, true)

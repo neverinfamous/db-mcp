@@ -117,12 +117,12 @@ export function normalizeAdminDbstatAndReindex(
   state: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
+  groupName?: string,
 ): Record<string, unknown> | undefined {
-  if (isAdminDbstatMethod(methodName, scopedKey)) {
+  if (isAdminDbstatMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminDbstatArgs(state.args);
   }
-  if (isAdminReindexMethod(methodName, scopedKey, _groupName)) {
+  if (isAdminReindexMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminReindexArgs(state.args);
   }
   return undefined;
@@ -138,7 +138,7 @@ export function normalizeAdminAnalyzeAndPragma(
   if (isAdminAnalyzeMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminAnalyzeArgs(args);
   }
-  if (isAdminPragmaTableInfoMethod(methodName, scopedKey)) {
+  if (isAdminPragmaTableInfoMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminPragmaTableInfoArgs(args);
   }
   if (isAdminPragmaOptimizeMethod(methodName, scopedKey, groupName)) {

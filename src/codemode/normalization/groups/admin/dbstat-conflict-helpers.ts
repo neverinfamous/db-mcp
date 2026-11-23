@@ -7,11 +7,14 @@ import { ValidationError } from "../../../../utils/errors/index.js";
 import {
   coerceOptimizeBoolCmp,
   defineProp,
-  isBlankLiteral,
+  SCHEMA_KEYS,
 } from "./integrity-optimize-shared.js";
 import {
+  assertAliasGroupsConsistent,
   hasPopulatedKey,
   normalizePragmaObjectArg,
+  pragmaOptionValuesMatch,
+  pruneRecordBlankStringGroups,
 } from "./pragma-optimize-helpers.js";
 
 export const DBSTAT_TABLE_KEYS = new Set([
@@ -71,13 +74,15 @@ const DBSTAT_ALL_BOOL_KEYS = new Set([
   ...DBSTAT_INCLUDE_BOOL_KEYS,
 ]);
 
-/** Merge multiple plain `dbstat` options records, rejecting conflicting values. */
+/** Merge multiple plain `dbstat` options records, pruning single-record blank siblings and rejecting cross-record conflicts. */
 export function mergeDbstatOptionRecords(
   records: readonly Record<string, unknown>[],
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = {};
+  const stringGroups = [DBSTAT_TABLE_KEYS, SCHEMA_KEYS];
   for (const rec of records) {
     const normalized = normalizePragmaObjectArg(rec, DBSTAT_STRING_CAMEL_KEYS);
+    pruneRecordBlankStringGroups(normalized, stringGroups);
     for (const [k, v] of Object.entries(normalized)) {
       if (v === undefined) continue;
       if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
@@ -88,6 +93,12 @@ export function mergeDbstatOptionRecords(
       mergeSingleDbstatOption(merged, k, v);
     }
   }
+  assertAliasGroupsConsistent(
+    merged,
+    stringGroups,
+    DBSTAT_STRING_CAMEL_KEYS,
+    false,
+  );
   return merged;
 }
 
@@ -97,14 +108,18 @@ function mergeSingleDbstatOption(
   val: unknown,
 ): void {
   if (DBSTAT_STRING_CAMEL_KEYS.has(key)) {
-    if (!isBlankLiteral(val) && !Object.is(merged[key], val)) {
-      if (isBlankLiteral(merged[key])) {
-        defineProp(merged, key, val);
-      } else {
-        throw new ValidationError(
-          `Conflicting options '${key}' values: specify only one ${key} or ensure they match`,
-        );
-      }
+    if (
+      !pragmaOptionValuesMatch(
+        key,
+        merged[key],
+        val,
+        DBSTAT_STRING_CAMEL_KEYS,
+        false,
+      )
+    ) {
+      throw new ValidationError(
+        `Conflicting options '${key}' values: specify only one ${key} or ensure they match`,
+      );
     }
     return;
   }

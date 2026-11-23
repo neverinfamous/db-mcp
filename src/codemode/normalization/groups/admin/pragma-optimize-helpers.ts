@@ -26,6 +26,7 @@ import {
   SCHEMA_KEYS,
 } from "./integrity-optimize-shared.js";
 import {
+  assertAliasGroupsConsistent,
   assertBlankPositionalDoesNotConflict,
   coerceOptimizeMaskCmp,
   coercePragmaValueCmp,
@@ -35,9 +36,13 @@ import {
   normalizePragmaObjectArg,
   partitionRecordsAndPositionals,
   PRAGMA_VALUE_KEYS,
+  pragmaOptionValuesMatch,
+  pruneRecordBlankStringGroups,
 } from "./pragma-record-helpers.js";
 
 export {
+  assertAliasGroupsConsistent,
+  assertBlankPositionalDoesNotConflict,
   coercePragmaValueCmp,
   hasPopulatedKey,
   isDirtyOrNonPlainArg,
@@ -45,6 +50,8 @@ export {
   normalizePragmaObjectArg,
   partitionRecordsAndPositionals,
   PRAGMA_VALUE_KEYS,
+  pragmaOptionValuesMatch,
+  pruneRecordBlankStringGroups,
 };
 
 const PRAGMA_OPTIMIZE_STRING_CAMEL_KEYS = new Set([

@@ -203,7 +203,8 @@ const isSingleNonBlankStringScalar = (val: unknown): boolean => {
   return false;
 };
 
-const pruneRecordBlankStringGroups = (
+/** Prune nullish/unquoted-blank siblings within a single record when a non-blank sibling exists. */
+export const pruneRecordBlankStringGroups = (
   rec: Record<string, unknown>,
   groups: readonly ReadonlySet<string>[],
 ): void => {
@@ -232,7 +233,8 @@ const unwrapSingleStringScalar = (val: unknown): unknown => {
   return typeof unwrapped === "string" ? unwrapped : val;
 };
 
-const pragmaOptionValuesMatch = (
+/** Compare normalized option values for PRAGMA/admin alias consistency. */
+export const pragmaOptionValuesMatch = (
   key: string,
   a: unknown,
   b: unknown,
@@ -259,7 +261,8 @@ const pragmaOptionValuesMatch = (
   return false;
 };
 
-const assertAliasGroupsConsistent = (
+/** Reject conflicting non-nullish values across alias groups in a merged record. */
+export const assertAliasGroupsConsistent = (
   merged: Record<string, unknown>,
   aliasGroups: readonly ReadonlySet<string>[],
   stringCamelKeys: ReadonlySet<string>,
