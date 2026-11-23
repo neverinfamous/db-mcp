@@ -133,6 +133,24 @@ function normalizeNegativeZeroField(
   }
 }
 
+function deduplicateMatchingDirectStringAliases(
+  obj: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+): void {
+  const canon = obj[canonicalKey];
+  if (typeof canon !== "string" || canon.trim() === "") {
+    return;
+  }
+  const trimmedCanon = canon.trim();
+  for (const k of aliasKeys) {
+    const aliasVal = obj[k];
+    if (typeof aliasVal === "string" && aliasVal.trim() === trimmedCanon) {
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_pragma_optimize`:
  * Accepts `undefined` (as `{}`) or clean plain objects only, rejects `null`/containers/
@@ -151,6 +169,11 @@ export function preprocessPragmaOptimizeDirectInput(rawVal: unknown): unknown {
   );
   if (isRecord(resolved)) {
     normalizeNegativeZeroField(resolved, "mask");
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      PRAGMA_OPTIMIZE_DIRECT_SCH_ALIASES,
+    );
   }
   return resolved;
 }
@@ -186,6 +209,23 @@ export function preprocessPragmaSettingsDirectInput(rawVal: unknown): unknown {
   if (isRecord(resolved)) {
     for (const key of ["value", ...PRAGMA_SETTINGS_DIRECT_VALUE_ALIASES]) {
       normalizeNegativeZeroField(resolved, key);
+    }
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "pragma",
+      PRAGMA_SETTINGS_DIRECT_NAME_ALIASES,
+    );
+    deduplicateMatchingDirectStringAliases(
+      resolved,
+      "schema",
+      PRAGMA_SETTINGS_DIRECT_SCH_ALIASES,
+    );
+    if (resolved["value"] !== undefined) {
+      for (const key of PRAGMA_SETTINGS_DIRECT_VALUE_ALIASES) {
+        if (key in resolved && Object.is(resolved[key], resolved["value"])) {
+          Reflect.deleteProperty(resolved, key);
+        }
+      }
     }
   }
   return resolved;

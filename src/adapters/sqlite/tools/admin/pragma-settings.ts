@@ -59,6 +59,11 @@ export const MUTATING_READLESS_PRAGMAS: ReadonlySet<string> = new Set([
   "shrink_memory",
 ]);
 
+const WRITE_ONLY_SIDE_EFFECT_PRAGMAS: ReadonlySet<string> = new Set([
+  "optimize",
+  "shrink_memory",
+]);
+
 export interface ResolvedPragmaSettingsIntent {
   targetSchema: string | undefined;
   cleanPragmaName: string;
@@ -345,6 +350,21 @@ export function createPragmaSettingsTool(
               pragma: canonicalPragma,
               value: "[REDACTED]",
             };
+          }
+
+          // [INVARIANT] Reject side-effect-only PRAGMAs before executing SQL so errored
+          // read calls never mutate sqlite_stat1 or memory before returning VALIDATION_ERROR.
+          if (WRITE_ONLY_SIDE_EFFECT_PRAGMAS.has(basePragmaName)) {
+            throw new ValidationError(
+              `Unknown or write-only PRAGMA: '${canonicalPragma}'`,
+              "VALIDATION_ERROR",
+              {
+                suggestion:
+                  basePragmaName === "optimize"
+                    ? "Use sqlite_pragma_optimize to run PRAGMA optimize, or verify the PRAGMA name is correct"
+                    : "Verify the PRAGMA name is correct",
+              },
+            );
           }
 
           // Just read value

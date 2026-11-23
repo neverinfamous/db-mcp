@@ -23,12 +23,15 @@ import {
 import {
   OptionalPragmaOptimizeMask,
   OptionalPragmaValue,
+  PRAGMA_OPTIMIZE_CONFLICT_GROUPS,
+  PRAGMA_SETTINGS_CONFLICT_GROUPS,
   pragmaNameScalarField,
   pragmaSchemaScalarField,
   pragmaTableScalarField,
   preprocessPragmaOptimizeInput,
   preprocessPragmaSettingsInput,
   preprocessPragmaTableInfoInput,
+  rejectConflictingPragmaAliases,
 } from "./pragma-preprocess.js";
 
 const DatabaseListEntrySchema = z.object({
@@ -74,7 +77,10 @@ export const PragmaOptimizeDirectPostPreprocessSchema = z
     db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
     alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, PRAGMA_OPTIMIZE_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_pragma_optimize`. */
 export const PragmaOptimizeValidationSchema = buildValidatedPreprocessSchema(
@@ -91,7 +97,10 @@ export const PragmaOptimizePostPreprocessSchema = z
     db: pragmaSchemaScalarField.optional(),
     alias: pragmaSchemaScalarField.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, PRAGMA_OPTIMIZE_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_pragma_optimize`. */
 export const PragmaOptimizeCodeModeValidationSchema =
@@ -149,7 +158,10 @@ export const PragmaSettingsDirectPostPreprocessSchema = z
     db: analyzeDirectSchemaField.optional().describe("Alias for schema"),
     alias: analyzeDirectSchemaField.optional().describe("Alias for schema"),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, PRAGMA_SETTINGS_CONFLICT_GROUPS);
+  });
 
 /** Direct MCP handler validation schema for `sqlite_pragma_settings`. */
 export const PragmaSettingsValidationSchema = buildValidatedPreprocessSchema(
@@ -172,7 +184,10 @@ export const PragmaSettingsPostPreprocessSchema = z
     db: pragmaSchemaScalarField.optional(),
     alias: pragmaSchemaScalarField.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    rejectConflictingPragmaAliases(data, ctx, PRAGMA_SETTINGS_CONFLICT_GROUPS);
+  });
 
 /** Code Mode handler validation schema for `sqlite_pragma_settings`. */
 export const PragmaSettingsCodeModeValidationSchema =

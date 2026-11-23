@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -520,6 +520,11 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
           }),
         );
         expect(wasmOpt["success"]).toBe(true);
+        if (wasmArgs.mask === 1 || wasmArgs.mask === 2147483647) {
+          expect(Array.isArray(wasmOpt["queries"])).toBe(true);
+        } else {
+          expect(wasmOpt["queries"]).toBeUndefined();
+        }
       }
       const wasmMissingDb = parseToolResponse(
         await wasmClient.callTool({
@@ -1191,6 +1196,267 @@ describe("E2E McpServer + InMemoryTransport for pragma_optimize and pragma_setti
           expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
         }
       }
+    }
+  });
+
+  it("shields Symbol inputs on registration schemas and rejects conflicting aliases across Direct, Code Mode, and Native+WASM MCP", async () => {
+    for (const symRes of [
+      PragmaOptimizeSchema.safeParse({ mask: Symbol("bad") }),
+      PragmaOptimizeSchema.safeParse({ schema: Symbol("bad") }),
+      PragmaSettingsSchema.safeParse({ pragma: Symbol("bad") }),
+      PragmaSettingsSchema.safeParse({
+        pragma: "cache_size",
+        value: Symbol("bad"),
+      }),
+      PragmaSettingsSchema.safeParse({
+        pragma: "cache_size",
+        schema: Symbol("bad"),
+      }),
+    ]) {
+      expect(symRes.success).toBe(false);
+      if (!symRes.success) {
+        expect(symRes.error.issues.map((i) => i.message).join("; ")).not.toContain(
+          "received symbol",
+        );
+      }
+    }
+
+    // Matching trimmed/scalar aliases succeed and deduplicate cleanly
+    expect(
+      PragmaOptimizeValidationSchema.parse({
+        schema: "  main  ",
+        database: "main",
+      }),
+    ).toEqual({ schema: "main" });
+    expect(
+      PragmaOptimizeValidationSchema.parse({
+        database: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ schema: "main" });
+    expect(
+      PragmaOptimizeCodeModeValidationSchema.parse({
+        schema: ["main"],
+        database: "main",
+      }),
+    ).toEqual({ schema: "main" });
+
+    expect(
+      PragmaSettingsValidationSchema.parse({
+        pragma: "  cache_size  ",
+        name: "cache_size",
+        value: 0,
+        newValue: -0,
+        schema: "  main  ",
+        db: "main",
+      }),
+    ).toEqual({ pragma: "cache_size", value: 0, schema: "main" });
+    expect(
+      PragmaSettingsCodeModeValidationSchema.parse({
+        pragma: ["cache_size"],
+        name: "cache_size",
+        val: 1000n,
+        newValue: 1000,
+        schema: new Set(["main"]),
+        db: "main",
+      }),
+    ).toEqual({ pragma: "cache_size", value: 1000, schema: "main" });
+
+    // Conflicting aliases are rejected cleanly in Direct MCP, Code Mode, and over Native+WASM MCP
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+
+    const conflictingOptimizeInputs: Record<string, unknown>[] = [
+      { schema: "main", database: "temp" },
+      { database: "main", db: "temp" },
+      { schema: "main", alias: "nonexistent_db" },
+    ];
+    for (const badOpt of conflictingOptimizeInputs) {
+      expect(PragmaOptimizeValidationSchema.safeParse(badOpt).success).toBe(
+        false,
+      );
+      expect(
+        PragmaOptimizeCodeModeValidationSchema.safeParse(badOpt).success,
+      ).toBe(false);
+      for (const client of [nativeClient, wasmClient]) {
+        const res = parseToolResponse(
+          await client.callTool({
+            name: "sqlite_pragma_optimize",
+            arguments: badOpt,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+    }
+    expect(
+      PragmaOptimizeCodeModeValidationSchema.safeParse({
+        schema: ["main"],
+        database: ["temp"],
+      }).success,
+    ).toBe(false);
+
+    const conflictingSettingsInputs: Record<string, unknown>[] = [
+      { pragma: "cache_size", name: "journal_mode" },
+      { name: "cache_size", setting: "journal_mode" },
+      { pragma: "cache_size", value: -2000, newValue: -4000 },
+      { pragma: "cache_size", newValue: -2000, new_value: -4000 },
+      { pragma: "cache_size", value: -2000, newValue: "-2000" },
+      { pragma: "cache_size", value: "", newValue: -2000 },
+      { pragma: "cache_size", newValue: "", new_value: -2000 },
+      { pragma: "cache_size", value: -2000, val: "" },
+      { pragma: "cache_size", schema: "main", database: "temp" },
+      { pragma: "cache_size", database: "main", db: "temp" },
+      { pragma: "main.cache_size", schema: "main", database: "temp" },
+    ];
+    for (const badSettings of conflictingSettingsInputs) {
+      expect(
+        PragmaSettingsValidationSchema.safeParse(badSettings).success,
+      ).toBe(false);
+      expect(
+        PragmaSettingsCodeModeValidationSchema.safeParse(badSettings).success,
+      ).toBe(false);
+      for (const client of [nativeClient, wasmClient]) {
+        const res = parseToolResponse(
+          await client.callTool({
+            name: "sqlite_pragma_settings",
+            arguments: badSettings,
+          }),
+        );
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("VALIDATION_ERROR");
+      }
+    }
+    for (const cmConflict of [
+      { pragma: "cache_size", value: 1000n, newValue: 2000 },
+      { pragma: ["cache_size"], name: ["journal_mode"] },
+    ]) {
+      expect(
+        PragmaSettingsCodeModeValidationSchema.safeParse(cmConflict).success,
+      ).toBe(false);
+    }
+
+    const api = createSqliteApi(nativeAdapter.getToolDefinitions());
+    const cmOptConflict = await api.admin.pragmaOptimize({
+      schema: "main",
+      database: "temp",
+    });
+    expect(cmOptConflict).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+    const cmSetConflict = await api.admin.pragmaSettings({
+      pragma: "cache_size",
+      value: 1000,
+      newValue: 2000,
+    });
+    expect(cmSetConflict).toMatchObject({
+      success: false,
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("rejects side-effect-only PRAGMAs (optimize, shrink_memory) in sqlite_pragma_settings without executing SQL", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+
+    const nativeSpy = vi.spyOn(nativeAdapter, "executeQuery");
+    const wasmSpy = vi.spyOn(wasmAdapter, "executeQuery");
+    try {
+      for (const pragmaName of ["optimize", "shrink_memory"]) {
+        nativeSpy.mockClear();
+        wasmSpy.mockClear();
+
+        for (const client of [nativeClient, wasmClient]) {
+          const res = parseToolResponse(
+            await client.callTool({
+              name: "sqlite_pragma_settings",
+              arguments: { pragma: pragmaName },
+            }),
+          );
+          expect(res["success"]).toBe(false);
+          expect(res["code"]).toBe("VALIDATION_ERROR");
+          expect(String(res["error"])).toContain("Unknown or write-only PRAGMA");
+        }
+
+        const nativeCalls = nativeSpy.mock.calls.map(([sql]) => sql);
+        const wasmCalls = wasmSpy.mock.calls.map(([sql]) => sql);
+        expect(
+          nativeCalls.some((sql) =>
+            new RegExp(`PRAGMA\\s+.*${pragmaName}`, "i").test(sql),
+          ),
+        ).toBe(false);
+        expect(
+          wasmCalls.some((sql) =>
+            new RegExp(`PRAGMA\\s+.*${pragmaName}`, "i").test(sql),
+          ),
+        ).toBe(false);
+      }
+    } finally {
+      nativeSpy.mockRestore();
+      wasmSpy.mockRestore();
+    }
+
+    // Error ordering: missing database & blocked write still take precedence
+    const missingDbOpt = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "no_such_db.optimize" },
+      }),
+    );
+    expect(missingDbOpt["success"]).toBe(false);
+    expect(missingDbOpt["code"]).toBe("DATABASE_NOT_FOUND");
+
+    const blockedWriteOpt = parseToolResponse(
+      await nativeClient.callTool({
+        name: "sqlite_pragma_settings",
+        arguments: { pragma: "optimize", value: 1 },
+      }),
+    );
+    expect(blockedWriteOpt["success"]).toBe(false);
+    expect(blockedWriteOpt["code"]).toBe("SECURITY_ERROR");
+  });
+
+  it("verifies Native and WASM parity across writable PRAGMAs and pragma_optimize masks over MCP", async () => {
+    const nativeClient = requirePair(nativeMcp).client;
+    const wasmClient = requirePair(wasmMcp).client;
+
+    for (const client of [nativeClient, wasmClient]) {
+      const optAllCheck = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_optimize",
+          arguments: { mask: 0x10001, schema: "main" },
+        }),
+      );
+      expect(optAllCheck["success"]).toBe(true);
+      expect(Array.isArray(optAllCheck["queries"])).toBe(true);
+
+      const syncWrite = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_settings",
+          arguments: { pragma: "synchronous", value: "NORMAL" },
+        }),
+      );
+      expect(syncWrite["success"]).toBe(true);
+      expect(syncWrite["newValue"]).toBe(1);
+
+      const fkWrite = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_settings",
+          arguments: { pragma: "foreign_keys", value: false },
+        }),
+      );
+      expect(fkWrite["success"]).toBe(true);
+      expect(fkWrite["newValue"]).toBe(0);
+
+      const busyWrite = parseToolResponse(
+        await client.callTool({
+          name: "sqlite_pragma_settings",
+          arguments: { pragma: "busy_timeout", value: 2500 },
+        }),
+      );
+      expect(busyWrite["success"]).toBe(true);
+      expect(busyWrite["newValue"]).toBe(2500);
     }
   });
 });

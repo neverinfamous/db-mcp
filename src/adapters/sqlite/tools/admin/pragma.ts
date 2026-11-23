@@ -203,8 +203,8 @@ export function createPragmaOptimizeTool(
 
         let queries: string[] | undefined;
 
-        if (isAnalysis && result.rows) {
-          queries = result.rows.map((r) => String(Object.values(r)[0]));
+        if (isAnalysis) {
+          queries = (result.rows ?? []).map((r) => String(Object.values(r)[0]));
         }
 
         return {

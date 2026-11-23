@@ -53,25 +53,87 @@ const PRAGMA_TABLE_INFO_ALIASES: Record<string, string> = {
   alias: "schema",
 };
 
-const PRAGMA_SETTINGS_OPTIONAL_KEYS = [
-  ...PRAGMA_NAME_KEYS,
-  "value",
+const PRAGMA_SETTINGS_VALUE_ALIASES = [
   "newValue",
   "new_value",
   "val",
+] as const;
+
+const PRAGMA_SETTINGS_OPTIONAL_KEYS = [
+  ...PRAGMA_NAME_KEYS,
+  "value",
+  ...PRAGMA_SETTINGS_VALUE_ALIASES,
   ...ADMIN_SCH_KEYS,
 ] as const;
 
-const PRAGMA_SETTINGS_ALIASES: Record<string, string> = {
+const PRAGMA_SETTINGS_NON_VALUE_ALIASES: Record<string, string> = {
   name: "pragma",
   setting: "pragma",
-  newValue: "value",
-  new_value: "value",
-  val: "value",
   database: "schema",
   db: "schema",
   alias: "schema",
 };
+
+export interface PragmaAliasConflictGroup {
+  canonicalKey: string;
+  aliasKeys: readonly string[];
+  label: string;
+}
+
+export const PRAGMA_OPTIMIZE_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "schema",
+      aliasKeys: ["database", "db", "alias"],
+      label: "schema",
+    },
+  ];
+
+export const PRAGMA_SETTINGS_CONFLICT_GROUPS: readonly PragmaAliasConflictGroup[] =
+  [
+    {
+      canonicalKey: "pragma",
+      aliasKeys: ["name", "setting"],
+      label: "PRAGMA name",
+    },
+    {
+      canonicalKey: "value",
+      aliasKeys: PRAGMA_SETTINGS_VALUE_ALIASES,
+      label: "PRAGMA value",
+    },
+    {
+      canonicalKey: "schema",
+      aliasKeys: ["database", "db", "alias"],
+      label: "schema",
+    },
+  ];
+
+/** Reject non-nullish aliases whose resolved value conflicts with the canonical field. */
+export function rejectConflictingPragmaAliases(
+  data: unknown,
+  ctx: z.RefinementCtx,
+  groups: readonly PragmaAliasConflictGroup[],
+): void {
+  if (!isRecord(data)) {
+    return;
+  }
+  for (const { canonicalKey, aliasKeys, label } of groups) {
+    const canonicalVal = data[canonicalKey];
+    if (canonicalVal === undefined) {
+      continue;
+    }
+    for (const alias of aliasKeys) {
+      const aliasVal = data[alias];
+      if (aliasVal !== undefined && !Object.is(aliasVal, canonicalVal)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [alias],
+          message: `Conflicting ${alias} and ${canonicalKey} values: specify only one ${label} or ensure aliases match`,
+        });
+      }
+    }
+  }
+}
 
 const coercePragmaOptimizeMask = (rawVal: unknown): unknown => {
   const val = unwrapAdminScalarItem(rawVal);
@@ -238,6 +300,25 @@ const preparePlainPragmaCodeModeObject = (
   return copySafePlainRecord(rawVal);
 };
 
+function deduplicateMatchingCodeModeStringAliases(
+  obj: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+): void {
+  const canon = unwrapAdminScalarItem(obj[canonicalKey]);
+  if (typeof canon !== "string" || canon.trim() === "") {
+    return;
+  }
+  const trimmedCanon = canon.trim();
+  for (const k of aliasKeys) {
+    if (k === canonicalKey) continue;
+    const aliasVal = unwrapAdminScalarItem(obj[k]);
+    if (typeof aliasVal === "string" && aliasVal.trim() === trimmedCanon) {
+      Reflect.deleteProperty(obj, k);
+    }
+  }
+}
+
 /** Prepare plain record input for `PragmaOptimizeValidationSchema`, resolving schema aliases safely. */
 export function preprocessPragmaOptimizeInput(rawVal: unknown): unknown {
   const safeRecord = preparePlainPragmaCodeModeObject(rawVal, true);
@@ -249,11 +330,15 @@ export function preprocessPragmaOptimizeInput(rawVal: unknown): unknown {
     PRAGMA_OPTIMIZE_OPTIONAL_KEYS,
   );
   const stripped = stripBlankAliasGroups(clean, [ADMIN_SCH_KEYS]);
-  return resolveAliasesMoved(stripped, {
+  const resolved = resolveAliasesMoved(stripped, {
     database: "schema",
     db: "schema",
     alias: "schema",
   });
+  if (isRecord(resolved)) {
+    deduplicateMatchingCodeModeStringAliases(resolved, "schema", ADMIN_SCH_KEYS);
+  }
+  return resolved;
 }
 
 /** Prepare plain record input for `PragmaSettingsValidationSchema`, enforcing plain objects and resolving aliases. */
@@ -270,7 +355,53 @@ export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
     PRAGMA_NAME_KEYS,
     ADMIN_SCH_KEYS,
   ]);
-  return resolveAliasesMoved(stripped, PRAGMA_SETTINGS_ALIASES);
+  const resolved = resolveAliasesMoved(
+    stripped,
+    PRAGMA_SETTINGS_NON_VALUE_ALIASES,
+  );
+  if (isRecord(resolved)) {
+    if (resolved["value"] === undefined) {
+      for (const k of PRAGMA_SETTINGS_VALUE_ALIASES) {
+        if (resolved[k] !== undefined) {
+          Object.defineProperty(resolved, "value", {
+            value: resolved[k],
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+          Reflect.deleteProperty(resolved, k);
+          break;
+        }
+      }
+    }
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "pragma",
+      PRAGMA_NAME_KEYS,
+    );
+    deduplicateMatchingCodeModeStringAliases(
+      resolved,
+      "schema",
+      ADMIN_SCH_KEYS,
+    );
+    if (resolved["value"] !== undefined) {
+      const canonValue = coercePragmaValue(resolved["value"]);
+      if (canonValue !== INVALID_ADMIN_INPUT) {
+        for (const k of PRAGMA_SETTINGS_VALUE_ALIASES) {
+          if (k in resolved) {
+            const aliasValue = coercePragmaValue(resolved[k]);
+            if (
+              aliasValue !== INVALID_ADMIN_INPUT &&
+              Object.is(aliasValue, canonValue)
+            ) {
+              Reflect.deleteProperty(resolved, k);
+            }
+          }
+        }
+      }
+    }
+  }
+  return resolved;
 }
 
 /** Prepare plain record input for `PragmaTableInfoValidationSchema`, enforcing plain objects and resolving aliases. */
