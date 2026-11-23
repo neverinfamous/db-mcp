@@ -111,8 +111,8 @@ export function tryNormalizeAdminSingleArg(
     };
   }
   if (
-    isAdminIntegrityCheckMethod(methodName, scopedKey) ||
-    isAdminOptimizeMethod(methodName, scopedKey)
+    isAdminIntegrityCheckMethod(methodName, scopedKey, groupName) ||
+    isAdminOptimizeMethod(methodName, scopedKey, groupName)
   ) {
     return {
       handled: true,

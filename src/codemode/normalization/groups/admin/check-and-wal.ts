@@ -20,10 +20,10 @@ export function normalizeAdminCheckAndWal(
   _groupName?: string,
 ): Record<string, unknown> | undefined {
   const { args } = state;
-  if (isAdminIntegrityCheckMethod(methodName, scopedKey)) {
+  if (isAdminIntegrityCheckMethod(methodName, scopedKey, _groupName)) {
     return normalizeAdminIntegrityCheckArgs(args);
   }
-  if (isAdminOptimizeMethod(methodName, scopedKey)) {
+  if (isAdminOptimizeMethod(methodName, scopedKey, _groupName)) {
     return normalizeAdminOptimizeArgs(args);
   }
   if (isAdminWalMethod(methodName, scopedKey, _groupName)) {

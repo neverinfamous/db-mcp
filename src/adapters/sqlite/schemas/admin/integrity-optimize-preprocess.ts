@@ -163,7 +163,7 @@ export const coerceOptimizeBoolean = (rawVal: unknown): unknown => {
 export const OptionalIntegrityMaxErrors = buildValidatedPreprocessSchema(
   coerceIntegrityMaxErrors,
   INVALID_ADMIN_INPUT,
-  z.number().int().min(1).max(2147483647).optional(),
+  z.number().int().min(1).max(2147483647),
   "Invalid maxErrors: expected a positive 32-bit integer",
 ).optional();
 
@@ -171,7 +171,7 @@ export const OptionalIntegrityMaxErrors = buildValidatedPreprocessSchema(
 export const OptionalOptimizeBoolean = buildValidatedPreprocessSchema(
   coerceOptimizeBoolean,
   INVALID_ADMIN_INPUT,
-  z.boolean().optional(),
+  z.boolean(),
   "Invalid boolean value: expected a boolean",
 ).optional();
 

@@ -164,11 +164,15 @@ export function normalizeSingleArgAdminIntrospection(
       return { schema: arg };
     }
   }
+  const isAdminScopeAllowed =
+    (groupName === undefined || groupName === "admin") &&
+    (scopedKey === undefined || scopedKey.startsWith("admin."));
   if (
-    methodName === "integrityCheck" ||
-    methodName === "check" ||
-    scopedKey === "admin.integrityCheck" ||
-    scopedKey === "admin.check"
+    isAdminScopeAllowed &&
+    (methodName === "integrityCheck" ||
+      methodName === "check" ||
+      scopedKey === "admin.integrityCheck" ||
+      scopedKey === "admin.check")
   ) {
     if (
       typeof arg === "number" ||
@@ -192,7 +196,10 @@ export function normalizeSingleArgAdminIntrospection(
       return { schema: arg };
     }
   }
-  if (methodName === "optimize" || scopedKey === "admin.optimize") {
+  if (
+    isAdminScopeAllowed &&
+    (methodName === "optimize" || scopedKey === "admin.optimize")
+  ) {
     if (
       typeof arg === "boolean" ||
       arg === 1 ||

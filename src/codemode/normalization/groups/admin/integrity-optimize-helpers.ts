@@ -10,16 +10,22 @@ import {
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { hasExtraContainerProperties } from "../../../../utils/type-guards.js";
 import { normalizeSingleArgAdminIntrospection } from "../../single-arg/admin-introspection.js";
-import { normalizeVacuumDumpObjectArg } from "./csv-attach-helpers.js";
+import {
+  assertPositionalVsOptionsStrict,
+  INTEGRITY_KNOWN_KEYS_SET,
+  isDirtyAdminArgStrict,
+  mergeIntegrityOptimizeOptionRecords,
+  normalizeIntegrityOptimizeObjectRecord,
+  OPTIMIZE_KNOWN_KEYS_SET,
+  unwrapCleanSlotStrict,
+} from "./integrity-optimize-record.js";
 import {
   assertBoolMatch,
   assertMaxErrorsMatch,
-  assertStringGroupMatch,
   assignIfUnset,
   coerceMaxErrorsCmp,
   identifiersEqual,
   INTEGRITY_TABLE_KEYS,
-  isDirtyContainerOrSparse,
   isDirtyMap,
   isIntPositional,
   isMapObj,
@@ -28,53 +34,72 @@ import {
   isSetObj,
   isSparseArray,
   mapToSafePlainObject,
-  mergeOptionRecords,
   OPTIMIZE_TABLE_KEYS,
   resolveTargetSchemaPositionals,
   SCHEMA_KEYS,
-  unwrapCleanArg,
   valuesTrimEqual,
 } from "./integrity-optimize-shared.js";
 
-/** True when targeting Code Mode `admin.integrityCheck` or its `admin.check` alias. */
+/** True when targeting Code Mode `admin.integrityCheck` or its `admin.check` alias (never another group). */
 export function isAdminIntegrityCheckMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
-  return (
-    methodName === "integrityCheck" ||
-    methodName === "check" ||
-    scopedKey === "admin.integrityCheck" ||
-    scopedKey === "admin.check"
-  );
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey === "admin.integrityCheck" || scopedKey === "admin.check") {
+    return true;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
+  return methodName === "integrityCheck" || methodName === "check";
 }
 
-/** True when targeting Code Mode `admin.optimize`. */
+/** True when targeting Code Mode `admin.optimize` (never another group). */
 export function isAdminOptimizeMethod(
   methodName: string,
   scopedKey: string | undefined,
+  groupName?: string,
 ): boolean {
-  return methodName === "optimize" || scopedKey === "admin.optimize";
+  if (groupName !== undefined && groupName !== "admin") {
+    return false;
+  }
+  if (scopedKey === "admin.optimize") {
+    return true;
+  }
+  if (scopedKey !== undefined && !scopedKey.startsWith("admin.")) {
+    return false;
+  }
+  return methodName === "optimize";
 }
 
 function unwrapSequenceSingleArg(
   items: readonly unknown[],
+  rawContainer: unknown,
   methodName: string,
   scopedKey: string | undefined,
   isCheck: boolean,
 ): unknown {
+  const primaryKey = isCheck ? "tableName" : "table";
   if (items.length === 0) {
     return {};
   }
+  if (items.some((x) => x === undefined || x === null)) {
+    return { [primaryKey]: rawContainer };
+  }
   if (items.length === 1) {
     const first: unknown = items[0];
-    return first === undefined
-      ? {}
-      : normalizeAdminIntegrityCheckOptimizeSingleArg(
-          first,
-          methodName,
-          scopedKey,
-        );
+    if (Array.isArray(first) || isSetObj(first)) {
+      return { [primaryKey]: rawContainer };
+    }
+    return normalizeAdminIntegrityCheckOptimizeSingleArg(
+      first,
+      methodName,
+      scopedKey,
+    );
   }
   return isCheck
     ? normalizeAdminIntegrityCheckArgs(items)
@@ -91,8 +116,11 @@ export function normalizeAdminIntegrityCheckOptimizeSingleArg(
   methodName: string,
   scopedKey: string | undefined,
 ): unknown {
-  const isCheck = isAdminIntegrityCheckMethod(methodName, scopedKey);
+  const isCheck = isAdminIntegrityCheckMethod(methodName, scopedKey, "admin");
   const primaryKey = isCheck ? "tableName" : "table";
+  const knownKeysSet = isCheck
+    ? INTEGRITY_KNOWN_KEYS_SET
+    : OPTIMIZE_KNOWN_KEYS_SET;
 
   if (arg === undefined) return undefined;
   if (arg === null) return { [primaryKey]: null };
@@ -113,27 +141,40 @@ export function normalizeAdminIntegrityCheckOptimizeSingleArg(
     if (
       hasExtraContainerProperties(arg, true) ||
       isSparseArray(arg) ||
-      hasForbiddenAdminOwnKeys(arg)
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
     ) {
       return { [primaryKey]: arg };
     }
-    return unwrapSequenceSingleArg(arg, methodName, scopedKey, isCheck);
+    return unwrapSequenceSingleArg(arg, arg, methodName, scopedKey, isCheck);
   }
   if (isSetObj(arg)) {
-    if (hasExtraContainerProperties(arg, false) || hasForbiddenAdminOwnKeys(arg)) {
+    if (
+      hasExtraContainerProperties(arg, false) ||
+      hasForbiddenAdminOwnKeys(arg) ||
+      hasDirtyAdminValue(arg, new WeakSet(), true, true)
+    ) {
       return { [primaryKey]: arg };
     }
-    return unwrapSequenceSingleArg(Array.from(arg), methodName, scopedKey, isCheck);
+    return unwrapSequenceSingleArg(
+      Array.from(arg),
+      arg,
+      methodName,
+      scopedKey,
+      isCheck,
+    );
   }
   if (isMapObj(arg)) {
-    if (isDirtyMap(arg)) return arg;
+    if (isDirtyMap(arg) || hasDirtyAdminValue(arg, new WeakSet(), true, true)) {
+      return arg;
+    }
     const plainMap = mapToSafePlainObject(arg);
-    return hasDirtyAdminValue(plainMap, new WeakSet(), true, true)
-      ? arg
-      : normalizeVacuumDumpObjectArg(plainMap);
+    return normalizeIntegrityOptimizeObjectRecord(plainMap, knownKeysSet);
   }
   if (typeof arg === "object") {
-    return isPlainArgRecord(arg) ? normalizeVacuumDumpObjectArg(arg) : arg;
+    return isPlainArgRecord(arg)
+      ? normalizeIntegrityOptimizeObjectRecord(arg, knownKeysSet)
+      : arg;
   }
   return arg;
 }
@@ -181,19 +222,24 @@ export function normalizeAdminIntegrityCheckArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   for (const raw of rawArgs) {
-    if (isDirtyContainerOrSparse(raw)) {
+    if (isDirtyAdminArgStrict(raw)) {
       return { tableName: raw };
     }
   }
   const definedArgs = rawArgs
-    .map(unwrapCleanArg)
+    .map(unwrapCleanSlotStrict)
     .filter((a) => a !== undefined && a !== null);
   if (definedArgs.length === 0) {
     return {};
   }
 
   const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
-  const mergedOpts = mergeOptionRecords(records);
+  const mergedOpts = mergeIntegrityOptimizeOptionRecords(
+    records,
+    INTEGRITY_KNOWN_KEYS_SET,
+    [INTEGRITY_TABLE_KEYS, SCHEMA_KEYS],
+    true,
+  );
 
   if (positionals.length > 3) {
     throw new ValidationError(
@@ -220,14 +266,14 @@ export function normalizeAdminIntegrityCheckArgs(
   const { posTarget: posTableName, posSchema } =
     resolveTargetSchemaPositionals(otherPositionals);
 
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "tableName",
     posTableName,
     mergedOpts,
     INTEGRITY_TABLE_KEYS,
     valuesTrimEqual,
   );
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "schema",
     posSchema,
     mergedOpts,
@@ -236,8 +282,8 @@ export function normalizeAdminIntegrityCheckArgs(
   );
   assertMaxErrorsMatch(posMaxErrors, mergedOpts);
 
-  assignIfUnset(mergedOpts, "tableName", posTableName, true);
-  assignIfUnset(mergedOpts, "schema", posSchema, true);
+  assignIfUnset(mergedOpts, "tableName", posTableName, false);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
   assignIfUnset(mergedOpts, "maxErrors", posMaxErrors, false);
   return mergedOpts;
 }
@@ -291,11 +337,11 @@ export function normalizeAdminOptimizeArgs(
   rawArgs: readonly unknown[],
 ): Record<string, unknown> {
   for (const raw of rawArgs) {
-    if (isDirtyContainerOrSparse(raw)) {
+    if (isDirtyAdminArgStrict(raw)) {
       return { table: raw };
     }
   }
-  const unwrapped = rawArgs.map(unwrapCleanArg);
+  const unwrapped = rawArgs.map(unwrapCleanSlotStrict);
   let startIdx = 0;
   while (
     startIdx < unwrapped.length &&
@@ -310,7 +356,12 @@ export function normalizeAdminOptimizeArgs(
 
   const { records, positionals: rawPositionals } =
     partitionRecordsAndPositionals(activeArgs);
-  const mergedOpts = mergeOptionRecords(records);
+  const mergedOpts = mergeIntegrityOptimizeOptionRecords(
+    records,
+    OPTIMIZE_KNOWN_KEYS_SET,
+    [OPTIMIZE_TABLE_KEYS, SCHEMA_KEYS],
+    false,
+  );
 
   const definedCount = rawPositionals.filter(
     (a) => a !== undefined && a !== null,
@@ -332,14 +383,14 @@ export function normalizeAdminOptimizeArgs(
   const { posTarget: posTable, posSchema } =
     resolveTargetSchemaPositionals(otherPositionals);
 
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "table",
     posTable,
     mergedOpts,
     OPTIMIZE_TABLE_KEYS,
     valuesTrimEqual,
   );
-  assertStringGroupMatch(
+  assertPositionalVsOptionsStrict(
     "schema",
     posSchema,
     mergedOpts,
@@ -349,8 +400,8 @@ export function normalizeAdminOptimizeArgs(
   assertBoolMatch("reindex", posReindex, mergedOpts);
   assertBoolMatch("analyze", posAnalyze, mergedOpts);
 
-  assignIfUnset(mergedOpts, "table", posTable, true);
-  assignIfUnset(mergedOpts, "schema", posSchema, true);
+  assignIfUnset(mergedOpts, "table", posTable, false);
+  assignIfUnset(mergedOpts, "schema", posSchema, false);
   assignIfUnset(mergedOpts, "reindex", posReindex, false);
   assignIfUnset(mergedOpts, "analyze", posAnalyze, false);
   return mergedOpts;
