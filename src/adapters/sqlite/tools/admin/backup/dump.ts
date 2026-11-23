@@ -452,10 +452,20 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
         for (const triggerDdl of deferredTriggerDdl) {
           await writeToStream(stream, triggerDdl, getStreamError);
         }
-        stream.write("COMMIT;\n");
-
+        await writeToStream(stream, "COMMIT;\n", getStreamError);
         await new Promise<void>((resolve, reject): void => {
-          stream.end((err: Error | null | undefined): void => (err ? reject(err) : resolve()));
+          if (streamError) {
+            reject(streamError);
+            return;
+          }
+          stream.end((err: Error | null | undefined): void => {
+            const activeErr = err ?? streamError;
+            if (activeErr) {
+              reject(activeErr);
+              return;
+            }
+            resolve();
+          });
         });
       } catch (err) {
         await new Promise<void>((resolve) => {

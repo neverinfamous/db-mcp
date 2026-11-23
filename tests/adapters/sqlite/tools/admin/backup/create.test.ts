@@ -555,13 +555,24 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       const singleSetFieldsRes = (await vacuumIntoTool?.handler(
         {
           outputPath: new Set([vacuumTarget]),
-          schema: "[]",
+          schema: "",
           database: ["main"],
         },
         cmCtx,
       )) as { success: boolean; outputPath?: string };
       expect(singleSetFieldsRes.success).toBe(true);
       expect(singleSetFieldsRes.outputPath).toBe(vacuumTarget);
+
+      const quotedEmptySchemaRes = (await vacuumIntoTool?.handler(
+        {
+          outputPath: new Set([vacuumTarget]),
+          schema: "[]",
+          database: ["main"],
+        },
+        cmCtx,
+      )) as { success: boolean; code?: string };
+      expect(quotedEmptySchemaRes.success).toBe(false);
+      expect(quotedEmptySchemaRes.code).toBe("VALIDATION_ERROR");
     });
   });
 });

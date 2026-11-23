@@ -730,7 +730,7 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
     expect(
       VacuumIntoCopyCodeModeValidationSchema.parse({
         target_path: `"${directVacPath}"`,
-        schema: "[]",
+        schema: "",
         database: new Set(["main"]),
       }),
     ).toEqual({ outputPath: directVacPath, schema: "main" });
@@ -738,11 +738,27 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
       SqlDumpCodeModeValidationSchema.parse(
         new Map<string, unknown>([
           ["dump_path", new Set([`"${directDumpPath}"`])],
-          ["schema", "[]"],
+          ["schema", ""],
           ["db", ["main"]],
         ]),
       ),
     ).toEqual({ outputPath: directDumpPath, schema: "main" });
+    expect(
+      VacuumIntoCopyCodeModeValidationSchema.safeParse({
+        target_path: `"${directVacPath}"`,
+        schema: "[]",
+        database: new Set(["main"]),
+      }).success,
+    ).toBe(false);
+    expect(
+      SqlDumpCodeModeValidationSchema.safeParse(
+        new Map<string, unknown>([
+          ["dump_path", new Set([`"${directDumpPath}"`])],
+          ["schema", "[]"],
+          ["db", ["main"]],
+        ]),
+      ).success,
+    ).toBe(false);
 
     // Direct MCP callTool rejects quoted paths with SECURITY_ERROR and snake_case/blank canonical with VALIDATION_ERROR
     const directQuotedVac = await callToolJson(client, "sqlite_vacuum_into", {
@@ -811,7 +827,7 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
     expect(
       await api.admin.vacuumInto({
         output_path: `"${cmVac3}"`,
-        schema: "[]",
+        schema: "",
         database: new Set(["main"]),
       }),
     ).toMatchObject({
@@ -838,7 +854,7 @@ describe("Admin VACUUM INTO & SQL Dump Dual-Schema and MCP E2E", () => {
     expect(
       await api.admin.dump({
         dump_path: new Set([`"${cmDump3}"`]),
-        schema: "[]",
+        schema: "",
         db: ["main"],
       }),
     ).toMatchObject({

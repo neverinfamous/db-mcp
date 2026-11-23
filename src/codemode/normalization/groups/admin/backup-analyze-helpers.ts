@@ -25,7 +25,6 @@ const ANALYZE_TABLE_KEYS = new Set([
 const ANALYZE_SCHEMA_KEYS = new Set(["schema", "database", "db", "alias"]);
 
 const PRESERVE_SNAKE_CONFLICT_METHODS = new Set([
-  "vacuumInto", "compact", "dump", "sqlDump", "exportSql", "exportDump",
   "reindex", "wal", "backup", "integrityCheck", "check", "optimize",
 ]);
 

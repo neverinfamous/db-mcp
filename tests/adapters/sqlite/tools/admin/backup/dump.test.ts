@@ -423,13 +423,24 @@ describe("Admin Tools - Dump", () => {
       const mapRes = (await dumpTool?.handler(
         new Map<string, unknown>([
           ["outputPath", new Set([dumpTarget])],
-          ["schema", "[]"],
+          ["schema", ""],
           ["database", ["main"]],
         ]),
         cmCtx,
       )) as { success: boolean; path?: string };
       expect(mapRes.success).toBe(true);
       expect(mapRes.path).toBe(dumpTarget);
+
+      const quotedEmptyMapRes = (await dumpTool?.handler(
+        new Map<string, unknown>([
+          ["outputPath", new Set([dumpTarget])],
+          ["schema", "[]"],
+          ["database", ["main"]],
+        ]),
+        cmCtx,
+      )) as { success: boolean; code?: string };
+      expect(quotedEmptyMapRes.success).toBe(false);
+      expect(quotedEmptyMapRes.code).toBe("VALIDATION_ERROR");
     });
   });
 });

@@ -1,3 +1,4 @@
+import fsSync from "node:fs";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -52,6 +53,19 @@ export function resolveSafeOutputPath(
     return {
       error: formatHandlerError(
         new PermissionError(pathCheck.error, "SECURITY_ERROR"),
+      ),
+    };
+  }
+  const lstats = fsSync.lstatSync(pathCheck.resolvedPath, {
+    throwIfNoEntry: false,
+  });
+  if (lstats?.isSymbolicLink()) {
+    return {
+      error: formatHandlerError(
+        new PermissionError(
+          "Security error: Symbolic links are not permitted as output paths.",
+          "SECURITY_ERROR",
+        ),
       ),
     };
   }
@@ -281,7 +295,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
           success: true,
           message: `Database compacted to '${input.outputPath}'`,
           outputPath: input.outputPath,
-          sizeBytes,
+          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
           durationMs: duration,
         };
       } catch (error: unknown) {

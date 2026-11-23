@@ -69,6 +69,12 @@ import {
   normalizeAdminAttachSingleArg,
   normalizeAdminDetachSingleArg,
 } from "./attach-detach-helpers.js";
+import {
+  isAdminDumpMethod,
+  isAdminVacuumIntoMethod,
+  normalizeAdminDumpSingleArg,
+  normalizeAdminVacuumIntoSingleArg,
+} from "./vacuum-into-dump-helpers.js";
 
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
@@ -195,6 +201,18 @@ export function tryNormalizeAdminSingleArg(
     return {
       handled: true,
       value: normalizeAdminDetachSingleArg(arg),
+    };
+  }
+  if (isAdminVacuumIntoMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminVacuumIntoSingleArg(arg),
+    };
+  }
+  if (isAdminDumpMethod(methodName, scopedKey)) {
+    return {
+      handled: true,
+      value: normalizeAdminDumpSingleArg(arg),
     };
   }
   return { handled: false };
