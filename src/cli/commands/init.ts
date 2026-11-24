@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { type InitWizardState, generateInitConfig, checkConfigExists, writeInitConfig } from "../core/init.js";
+import { getSafeConfig } from "../core/start.js";
 
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
@@ -167,12 +168,13 @@ export function registerInitCommand(program: Command): void {
         }
 
         const config = generateInitConfig(state);
+        const safeConfig = getSafeConfig(config);
 
         if (options.dryRun) {
           if (isJson) {
-            outputJson({ success: true, dryRun: true, config });
+            outputJson({ success: true, dryRun: true, config: safeConfig });
           } else {
-            process.stdout.write(JSON.stringify(config, null, 2) + "\n");
+            process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
           }
           process.exit(ExitCode.SUCCESS);
         }
@@ -205,7 +207,7 @@ export function registerInitCommand(program: Command): void {
         await writeInitConfig(config, fullPath);
         
         if (isJson) {
-          outputJson({ success: true, path: fullPath, config });
+          outputJson({ success: true, path: fullPath, config: safeConfig });
         } else if (s) {
           s.stop(`Successfully wrote configuration to ${filename}`);
           p.outro(`You can now run ${pc.cyan("db-mcp start -c " + filename)}`);

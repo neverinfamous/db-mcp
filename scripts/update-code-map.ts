@@ -51,7 +51,12 @@ function extractTools(): Map<string, { file: string, tools: Set<string> }> {
 
 // Extract resources
 function extractResources(): { uri: string, name: string }[] {
-    const resFiles = [path.join(ROOT, 'src/adapters/sqlite/resources.ts')]
+    const resFiles = [
+        path.join(ROOT, 'src/adapters/sqlite/resources.ts'),
+        path.join(ROOT, 'src/server/registration/observability-resources.ts'),
+        path.join(ROOT, 'src/server/registration/audit-tools/resource.ts'),
+        path.join(ROOT, 'src/server/registration/help-resources.ts'),
+    ]
     const resources: { uri: string, name: string }[] = []
 
     for (const file of resFiles) {
@@ -66,6 +71,11 @@ function extractResources(): { uri: string, name: string }[] {
         
         const regex2 = /name:\s*['"]([^'"]+)['"][\s\S]{0,150}?uri:\s*['"]([^'"]+)['"]/g
         while ((match = regex2.exec(content)) !== null) {
+            resources.push({ uri: match[2], name: match[1] })
+        }
+
+        const regex3 = /server\.registerResource\(\s*['"]([^'"]+)['"]\s*,\s*['"](sqlite:\/\/[^'"]+)['"]/g
+        while ((match = regex3.exec(content)) !== null) {
             resources.push({ uri: match[2], name: match[1] })
         }
     }

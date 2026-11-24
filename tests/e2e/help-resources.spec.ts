@@ -6,10 +6,10 @@
  *
  * Tests:
  * - sqlite://help (root gotchas + code mode + WASM vs native)
- * - sqlite://help/{group} for all 8 tool groups
+ * - sqlite://help/{group} for all 13 tool groups
  * - Content structure and non-empty responses
  *
- * The test servers run with --tool-filter +all, so all 9 help
+ * The test servers run with --tool-filter +all, so all 14 help
  * resources should be registered.
  */
 
@@ -19,14 +19,19 @@ import { createClient, getBaseURL } from "./helpers.js";
 test.describe.configure({ mode: "serial" });
 
 const HELP_GROUPS = [
+  "core",
   "json",
   "text",
   "stats",
   "vector",
   "geo",
   "admin",
+  "transactions",
   "introspection",
   "migration",
+  "schema",
+  "performance",
+  "monitoring",
 ];
 
 test.describe("Help Resources", () => {
@@ -41,7 +46,7 @@ test.describe("Help Resources", () => {
     }
   });
 
-  test("all 8 group help resources are listed", async ({}, testInfo) => {
+  test("all 13 group help resources are listed", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const list = await client.listResources();

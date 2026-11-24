@@ -9,6 +9,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   matchesCorsOrigin,
   setupSecurityHeaders,
+  setupHostValidation,
   setupCors,
   setupRateLimiting,
 } from "../../src/transports/http/middleware.js";
@@ -98,6 +99,120 @@ describe("matchesCorsOrigin", () => {
     expect(matchesCorsOrigin("https://example.com", "*.example.com")).toBe(
       false,
     );
+  });
+
+  it("should reject spoofed URLs with matching path/query or non-HTTP schemes", () => {
+    expect(
+      matchesCorsOrigin("https://evil.com/.example.com", "*.example.com"),
+    ).toBe(false);
+    expect(
+      matchesCorsOrigin("https://evil.com?.example.com", "*.example.com"),
+    ).toBe(false);
+    expect(
+      matchesCorsOrigin("javascript://app.example.com", "*.example.com"),
+    ).toBe(false);
+    expect(matchesCorsOrigin("not a url.example.com", "*.example.com")).toBe(
+      false,
+    );
+  });
+});
+
+// =============================================================================
+// setupHostValidation
+// =============================================================================
+
+describe("setupHostValidation", () => {
+  afterEach(() => {
+    delete process.env["ALLOWED_HOSTS"];
+  });
+
+  it("should reject missing Host header with 403", () => {
+    const state = createMockState();
+    setupHostValidation(state);
+
+    const middleware = (state.app as any)._middlewares[0];
+    const req = createMockReq({ headers: {}, hostname: undefined });
+    const res = createMockRes();
+    const next = vi.fn();
+    middleware(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("should reject spoofed Host headers containing @, /, ?, #, or backslash", () => {
+    const state = createMockState();
+    setupHostValidation(state);
+
+    const middleware = (state.app as any)._middlewares[0];
+    for (const badHost of [
+      "evil.com@localhost",
+      "localhost/evil",
+      "localhost?evil",
+      "localhost#evil",
+      "localhost\\evil",
+    ]) {
+      const res = createMockRes();
+      const next = vi.fn();
+      middleware(
+        createMockReq({ headers: { host: badHost }, hostname: "localhost" }),
+        res,
+        next,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+  });
+
+  it("should allow valid localhost Host header", () => {
+    const state = createMockState();
+    setupHostValidation(state);
+
+    const middleware = (state.app as any)._middlewares[0];
+    const res = createMockRes();
+    const next = vi.fn();
+    middleware(
+      createMockReq({
+        headers: { host: "localhost:3000" },
+        hostname: "localhost",
+      }),
+      res,
+      next,
+    );
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it("should allow configured ALLOWED_HOSTS and reject unrecognized hosts", () => {
+    process.env["ALLOWED_HOSTS"] = "api.example.com";
+    const state = createMockState();
+    setupHostValidation(state);
+
+    const middleware = (state.app as any)._middlewares[0];
+    const okRes = createMockRes();
+    const okNext = vi.fn();
+    middleware(
+      createMockReq({
+        headers: { host: "api.example.com" },
+        hostname: "api.example.com",
+      }),
+      okRes,
+      okNext,
+    );
+    expect(okNext).toHaveBeenCalled();
+
+    const badRes = createMockRes();
+    const badNext = vi.fn();
+    middleware(
+      createMockReq({
+        headers: { host: "attacker.example.net" },
+        hostname: "attacker.example.net",
+      }),
+      badRes,
+      badNext,
+    );
+    expect(badRes.status).toHaveBeenCalledWith(403);
+    expect(badNext).not.toHaveBeenCalled();
   });
 });
 

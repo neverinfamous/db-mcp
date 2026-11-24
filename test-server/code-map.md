@@ -27,12 +27,13 @@ src/
 │
 ├── server/
 │   ├── mcp-server.ts               # McpServer setup, adapter registration, tool/resource/prompt wiring
+│   ├── patches.ts                  # Protocol-level RBAC pre-validation & structured ZodError formatting
 │   ├── subscription-manager.ts     # Subscription lifecycle for MCP resources (schema, tables)
 │   └── registration/               # Extracted tool/resource registration logic
-│       ├── admin-tools.ts          # Registration logic for admin config tools (e.g. server_config)
-│       ├── audit-tools.ts          # Registration logic for audit tools (7 tools)
+│       ├── admin-tools.ts          # Registration logic for admin config tools (`sqlite_server_config`)
+│       ├── audit-tools/            # Modular audit tools & `sqlite://audit` resource (6 tools + resource)
 │       ├── built-in-tools.ts       # Registration logic for server_info, server_health, list_adapters
-│       ├── help-resources.ts       # Registration logic for sqlite://help resources
+│       ├── help-resources.ts       # Registration logic for sqlite://help + 13 group help resources
 │       └── observability-resources.ts  # Registration logic for observability resources (sqlite://metrics)
 │
 ├── types/                          # Core TypeScript types (barrel: types/index.ts)
@@ -300,6 +301,9 @@ Zod schemas that define the `outputSchema` for MCP tool responses. All output sc
 | `sqlite://meta` | sqlite_meta |
 | `sqlite://compile_options` | sqlite_compile_options |
 | `sqlite://pragma` | sqlite_pragma |
+| `sqlite://metrics` | sqlite://metrics |
+| `sqlite://audit` | sqlite_audit |
+| `sqlite://help` | sqlite_help |
 
 <!-- END: RESOURCES -->
 
@@ -398,17 +402,17 @@ catch (error) {
 | **Adapter Pattern**     | `DatabaseAdapter` (abstract) → `SqliteAdapter` (WASM) / `NativeSqliteAdapter` (Native). Both share tool handler files from `sqlite/tools/`.                                                                                                                                                                                                             |
 | **Schema Cache**        | `SchemaManager` caches table/column metadata with configurable TTL. Auto-invalidates on DDL ops.                                                                                                                                                                                                                                                        |
 | **Connection Pooling**  | Stateful PRAGMAs or ATTACH DATABASE must use `executeQuery` (writer connection) instead of `executeReadQuery` (reader connections) to be visible across operations in WAL mode.                                                                                                                                                                         |
-| **Code Mode Bridge**    | `sqlite.*` API in worker thread communicates via MessagePort RPC to main thread tool handlers. All 9 groups exposed (`core`, `json`, `text`, `stats`, `vector`, `geo`, `admin`, `introspection`, `migration`).                                                                                                                                          |
-| **Tool Filtering**      | `ToolFilter` parses `--tool-filter` string → whitelist/blacklist of tool names. `codemode` auto-injected unless excluded. Help resources filtered to match enabled groups.                                                                                                                                                                              |
+| **Code Mode Bridge**    | `sqlite.*` API in `isolated-vm` V8 isolate (`"use strict";` + `Object.create(null)` namespaces). All 13 domain groups exposed (`core`, `schema`, `performance`, `monitoring`, `json`, `text`, `stats`, `vector`, `geo`, `admin`, `transactions`, `introspection`, `migration`). |
+| **Tool Filtering**      | `ToolFilter` parses `--tool-filter` string → whitelist/blacklist of tool names. `codemode` auto-injected unless excluded (`-codemode`, `-all`, or meta-groups such as `-starter`). Help resources filtered to match enabled groups. |
 | **Output Schemas**      | All Zod output schemas live in `schemas/` with named exports — **never inline** in handler files. Handlers import from `../../schemas/core.js` (or group-specific file). All schemas extend `ErrorFieldsMixin.shape`. Domain-specific fields are optional so error responses pass validation. Enforced by `tests/adapters/tool-output-schemas.test.ts`. |
 | **Schema Prefix Fallback** | `parseTableReference()` must be used to extract the schema before executing `PRAGMA table_info` when handling `isColError` for `WITHOUT ROWID` tables, because `PRAGMA table_info("schema.table")` is a syntax error. For composite primary keys, `__mcp_rowid__` is returned as a `json_array` of the primary key columns. |
 | **Input Coercion**      | All numeric params use `z.preprocess(coerceNumber, ...)` so wrong-type strings fall to defaults. All boolean params use `z.preprocess(coerceBoolean, ...)` to handle HTTP string conversion. Required enums use `z.string()` + handler validation. Optional enums use `coerceEnumValues()` factory. Array params coerce non-arrays to empty arrays for SDK `.partial()` compatibility.                                                              |
-| **Readonly Guard**      | Code mode `isWriteTool()` uses fail-closed logic (`readOnlyHint === true`) — tools without annotations are blocked in readonly mode.                                                                                                                                                                                                                    |
+| **Readonly Guard**      | Code mode `isWriteTool()` uses fail-closed logic (`readOnlyHint === true`) — tools without annotations are blocked in readonly mode; `readOnly` / `read_only` aliases follow fail-closed OR semantics. |
 | **Parameter Aliases**   | Core, schema, and admin tools support backward-compatible aliases (`tableName`→`table`, `sql`→`query`, `name`→`indexName`, `increment`→`step` on `sqlite_generate_series`, `database`/`db`/`alias`→`schema` on view/table/index/trigger tools, `ignoreMissing`→`ifExists` on `sqlite_drop_view`, `includeSystemViews`/`includeSystem` inverted aliases on `sqlite_list_views`, `filter`/`like`/`query`/`search`/`name`/`tableName`/`table`→`pattern` on `sqlite_list_virtual_tables`) via `resolveAliases()` in schemas/handlers. Canonical names take precedence. |
 | **Barrel Re-exports**   | Every directory has `index.ts` barrel. Import from `./module/index.js` (with `.js` extension for ESM).                                                                                                                                                                                                                                                  |
 | **Module Logger**       | `createModuleLogger("moduleName")` → structured logs with `[module]` prefix.                                                                                                                                                                                                                                                                            |
-| **Help Resources**      | Pull-based `sqlite://help` + `sqlite://help/{group}` replace the old push-based `--instruction-level` flag. Per-group `.md` sources in `server-instructions/`.                                                                                                                                                                                          |
-| **DNS Rebinding Guard** | `localhostHostValidation()` middleware from MCP SDK on HTTP transport.                                                                                                                                                                                                                                                                                  |
+| **Help Resources**      | Pull-based `sqlite://help` + `sqlite://help/{group}` (`13` groups) replace the old push-based `--instruction-level` flag. Per-group `.md` sources in `server-instructions/markdown/`.                                                                                                                                                                     |
+| **DNS Rebinding Guard** | `setupHostValidation()` middleware in `src/transports/http/middleware.ts` enforces strict `Host` header syntax (`@/?#\`) and `ALLOWED_HOSTS` / loopback matching.                                                                                                                                                                     |
 | **Dotted Identifiers**   | Tables, views, and columns containing literal dots (e.g., `"dot.test"`, `"my.col"`) are safely quoted with `quoteSingleIdentifier()` after validation to prevent dot-splitting into spurious schema prefixes (`schema/views.ts` and `schema/views-list-drop.ts` share `resolveViewTarget()`, qualify `DROP VIEW` with the resolved schema to avoid cross-schema table shadowing, resolve literal dotted views even when an explicit `schema` matches an attached/built-in database, and support outer-quoted/glob `*` patterns in `sqlite_list_views`; `virtual/extensions.ts`, `virtual/analysis.ts`, and `virtual/vtable/list.ts` normalize outer-quoted schema identifiers and reject empty quoted identifiers; `resolveConvenienceTableTarget()` qualifies attached-database tables with their schema and OCC versioning tools verify trigger `tbl_name` ownership per schema and restore triggers if `DROP COLUMN _version` fails). Where conditions accept `field` as an alias for `column` and map `=`/`!=` with `null` to `IS`/`IS NOT`. |
 
 ---

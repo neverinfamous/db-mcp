@@ -53,7 +53,11 @@ export function createAuthMiddleware(
     req.requestId = requestId;
     res.setHeader("X-Request-ID", requestId);
 
-    if (isPublicPath(req.path, publicPaths)) {
+    const method = (req.method ?? "").toUpperCase();
+    if (
+      (method === "GET" || method === "HEAD") &&
+      isPublicPath(req.path, publicPaths)
+    ) {
       logger.info(`Public path accessed: ${req.path}`, {
         code: "AUTH_PUBLIC_PATH",
         requestId,

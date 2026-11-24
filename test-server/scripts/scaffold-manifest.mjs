@@ -3,7 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-import { TOOL_GROUPS } from '../../src/filtering/tool-constants.js';
+import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 
 const newFiles = [];
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {

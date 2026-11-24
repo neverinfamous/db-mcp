@@ -13,7 +13,7 @@
 
 ## Complete Setup Prerequisites
 
-**Step 1:** Read the server help content in `src/constants/server-instructions/markdown/gotchas.md` AND `src/constants/server-instructions/markdown/codemode.md` via `read_file`. This helps you understand behaviors, edge cases, and response structures.
+**Step 1:** Read the server help content in `src/constants/server-instructions/markdown/gotchas.md` via `read_file`. This helps you understand behaviors, edge cases, and response structures.
 
 **Step 2:** Test Code Mode (`sqlite_execute_code`) with strict schema adherence (NO usability fuzzing): V8 `isolated-vm` sandbox isolation, memory/timeout/result limits, fail-closed `readonly` barriers, multi-step workflows, JS-to-SQLite type fidelity, Native vs. WASM discovery, and structured errors.
 
@@ -87,7 +87,7 @@
 > 2. **V8 Isolate (`isolated-vm`) Sandbox Isolation & Resource Caps**: Verify prototype immutability/freezing, blocked host/Node escapes (`require`, `process`, `import()`, `Function`, `eval`, global mutations), memory-limit enforcement, `timeout` termination, and `maxResultSize` egress truncation/capping.
 > 3. **Fail-Closed `readonly` Barrier**: Verify `readonly: true` permits read-only tools (`readOnlyHint === true`) and deterministically blocks all write, DDL, admin, and unannotated tools with structured `{ success: false, error, code, category, suggestion, recoverable }` errors.
 > 4. **Complex Multi-Step Workflows & JS-to-SQLite Type Fidelity**: Verify chained multi-step queries/aggregations across `sqlite.*` namespaces, transaction commit/rollback (Native) vs. graceful degradation (WASM), and exact round-trip fidelity for `NULL`, safe integers, floats, UTF-8/Unicode strings, BLOB/`Uint8Array`, JSON/JSONB, ISO-8601 dates/timestamps, and empty result sets.
-> 5. **Namespace Discovery & Structured Error Contracts**: Verify `sqlite.help()` and exposed namespaces match Native (`188`) vs. WASM (`162`) capabilities, and verify expected negative scenarios (invalid SQL, missing table/column, constraint violation, thrown JS error) return structured errors without leaking raw stack traces or poisoning subsequent executions.
+> 5. **Namespace Discovery & Structured Error Contracts**: Verify `sqlite.help()` and exposed namespaces match Native (`177` Code Mode / `188` MCP total) vs. WASM (`151` Code Mode / `162` MCP total) capabilities, and verify expected negative scenarios (invalid SQL, missing table/column, constraint violation, thrown JS error) return structured errors without leaking raw stack traces or poisoning subsequent executions.
 > 6. **Clean Baseline Teardown**: Target `schema: "temp"` or wrap temporary `main` objects and baseline-row mutations in `try/finally` drops so `data/test.db` always returns to exact baseline (`13` objects).
 
 ## Tasks

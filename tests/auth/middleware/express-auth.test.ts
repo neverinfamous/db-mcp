@@ -30,6 +30,7 @@ describe("createAuthMiddleware", () => {
     } as unknown as OAuthResourceServer;
 
     mockRequest = {
+      method: "GET",
       path: "/api/tools",
       headers: {},
     };
@@ -95,6 +96,25 @@ describe("createAuthMiddleware", () => {
 
     expect(mockNext).toHaveBeenCalled();
     expect(mockTokenValidator.validate).not.toHaveBeenCalled();
+  });
+
+  it("should require authentication for non-GET/HEAD methods on public paths", async () => {
+    mockRequest.method = "POST";
+    mockRequest.path = "/health";
+    const middleware = createAuthMiddleware({
+      tokenValidator: mockTokenValidator,
+      resourceServer: mockResourceServer,
+      publicPaths: ["/health"],
+    });
+
+    await middleware(
+      mockRequest as Request,
+      mockResponse as Response,
+      mockNext,
+    );
+
+    expect(mockNext).not.toHaveBeenCalled();
+    expect(mockResponse.status).toHaveBeenCalledWith(401);
   });
 
   it("should return 401 with WWW-Authenticate header when token is missing", async () => {

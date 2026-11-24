@@ -19,13 +19,10 @@ export function normalizeStatsAnomalies(
     methodName === "anomalies" ||
     methodName === "detectAnomalies" ||
     methodName === "queryAnomalies" ||
-    methodName === "statsDetectAnomalies" ||
     scopedKey === "performance.detectQueryAnomalies" ||
     scopedKey === "performance.anomalies" ||
     scopedKey === "performance.detectAnomalies" ||
-    scopedKey === "performance.queryAnomalies" ||
-    scopedKey === "stats.statsDetectAnomalies" ||
-    scopedKey === "stats.detectAnomalies"
+    scopedKey === "performance.queryAnomalies"
   ) {
     const cleanStrArg = (val: unknown): string =>
       typeof val === "string"

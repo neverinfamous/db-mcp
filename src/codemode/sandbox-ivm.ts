@@ -61,7 +61,7 @@ export async function executeIsolatedVm(
           info: (...args) => __logRef.applyIgnored(undefined, ['INFO', ...args], { arguments: { copy: true } }),
           debug: (...args) => __logRef.applyIgnored(undefined, ['DEBUG', ...args], { arguments: { copy: true } })
         };
-        globalThis.sqlite = {};
+        globalThis.sqlite = Object.create(null);
         `,
         [logRef],
       );
@@ -78,7 +78,7 @@ export async function executeIsolatedVm(
             info: (...args) => __logRef.applyIgnored(undefined, ['INFO', ...args], { arguments: { copy: true } }),
             debug: (...args) => __logRef.applyIgnored(undefined, ['DEBUG', ...args], { arguments: { copy: true } })
           };
-          globalThis.sqlite = {};
+          globalThis.sqlite = Object.create(null);
         })();
       `);
     }
@@ -94,7 +94,7 @@ export async function executeIsolatedVm(
 
     for (const [groupName, groupValue] of Object.entries(apiBindings)) {
       if (typeof groupValue === "object" && groupValue !== null) {
-        batchedClosureBody += `globalThis.sqlite[${JSON.stringify(groupName)}] = {};\n`;
+        batchedClosureBody += `globalThis.sqlite[${JSON.stringify(groupName)}] = Object.create(null);\n`;
         for (const [methodName, methodFn] of Object.entries(groupValue)) {
           if (typeof methodFn === "function") {
             const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
@@ -130,7 +130,7 @@ export async function executeIsolatedVm(
               globalThis.sqlite[${JSON.stringify(groupName)}][${JSON.stringify(methodName)}] = async (...args) => {
                 try {
                   const res = await __fnRef.apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-                  if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
+                  if (res && typeof res === 'object' && Object.hasOwn(res, '__ivmError')) throw new Error(res.__ivmError);
                   return res;
                 } catch(e) {
                   if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure') || e.message.includes('could not be cloned'))) {
@@ -192,16 +192,20 @@ export async function executeIsolatedVm(
           globalThis.sqlite[${JSON.stringify(groupName)}] = async (...args) => {
             try {
               const res = await __fnRef.apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-              if (res && typeof res === 'object' && res.__ivmError) throw new Error(res.__ivmError);
+              if (res && typeof res === 'object' && Object.hasOwn(res, '__ivmError')) throw new Error(res.__ivmError);
               return res;
             } catch(e) {
-              if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure'))) {
+              if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure') || e.message.includes('could not be cloned'))) {
                 return {
                   success: false,
-                  error: "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
+                  error: e.message.includes('could not be cloned')
+                    ? "Invalid JSON: " + e.message
+                    : "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
                   code: "MALFORMED_JSON",
                   category: "validation",
-                  suggestion: "Reduce the nesting depth or remove circular references.",
+                  suggestion: e.message.includes('could not be cloned')
+                    ? "Ensure all input values are valid JSON-serializable types."
+                    : "Reduce the nesting depth or remove circular references.",
                   recoverable: false
                 };
               }
@@ -261,11 +265,18 @@ export async function executeIsolatedVm(
       })();
     `);
 
-    const wrappedCode = `(async () => { 
+    const wrappedCode = `(async () => {
+      "use strict";
       const __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
       // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
       if (__ivm_res === undefined) return undefined;
-      return JSON.parse(JSON.stringify(__ivm_res, (k, v) => v instanceof Error ? { name: v.name, message: v.message, stack: v.stack } : v));
+      return JSON.parse(JSON.stringify(__ivm_res, (_k, v) => {
+        if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
+        if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
+          return "[Unresolved Promise — use await]";
+        }
+        return v;
+      }));
     })()`;
     script = isolate.compileScriptSync(wrappedCode, {
       filename: `code-mode-${crypto.randomUUID()}.js`,

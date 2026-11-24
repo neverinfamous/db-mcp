@@ -161,9 +161,10 @@ export function createHybridSearchWorkflowPrompt(): PromptDefinition {
       },
     ],
     handler: (args: Record<string, string>) => {
-      const useCase = (args["use_case"] ?? "content")
+      const sanitizedUseCase = (args["use_case"] ?? "content")
         .replace(/[^a-zA-Z0-9_]/g, "")
         .slice(0, 50);
+      const useCase = sanitizedUseCase.length > 0 ? sanitizedUseCase : "content";
 
       return Promise.resolve({
         messages: [
@@ -292,7 +293,7 @@ You are guiding an interactive demo of the SQLite MCP Server capabilities.
 Describe a business problem for "${topic}":
 - Include a protagonist who needs data analysis
 - Add an approaching deadline
-- Explain why Claude is helping
+- Explain why the AI assistant is helping
 
 ### 2. Setup Data
 Create 2-3 relevant tables using \`sqlite_create_table\`:

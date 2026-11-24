@@ -2,7 +2,7 @@
  * SQLite Resource Definitions
  *
  * MCP resources for schema introspection, data access, and metadata.
- * 7 resources total.
+ * 9 resources total.
  */
 
 import type { SqliteAdapter } from "./sqlite-adapter.js";
@@ -128,12 +128,17 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
     annotations: MEDIUM_PRIORITY,
     handler: async (uri: string) => {
       // Extract table name from URI
-      const regex = /sqlite:\/\/table\/([^/]+)\/schema/;
+      const regex = /^sqlite:\/\/table\/([^/]+)\/schema$/;
       const match = regex.exec(uri);
       if (!match?.[1]) {
         throw new McpError(-32002, "Invalid table URI format");
       }
-      const tableName = decodeURIComponent(match[1]);
+      let tableName: string;
+      try {
+        tableName = decodeURIComponent(match[1]);
+      } catch {
+        throw new McpError(-32002, "Invalid table name encoding in URI");
+      }
       try {
         const tableInfo = await adapter.describeTable(tableName);
         const yamlText = yaml.stringify(tableInfo);

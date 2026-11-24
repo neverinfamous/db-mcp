@@ -1,0 +1,82 @@
+/**
+ * Bundled Agent Skills Hygiene Tests
+ *
+ * Verifies that packaged skills under `skills/sqlite` and `skills/opentelemetry`
+ * conform to `agentskills.io` frontmatter standards, length budgets (< 500 lines),
+ * negative trigger requirements, path neutrality, and `package.json` packaging.
+ */
+
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const BUNDLED_SKILLS = ["sqlite", "opentelemetry"] as const;
+const ROOT_DIR = resolve(import.meta.dirname, "..");
+
+function parseFrontmatter(content: string): {
+  frontmatter: Record<string, unknown>;
+  body: string;
+} {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(content);
+  if (!match || match[1] === undefined || match[2] === undefined) {
+    throw new Error("Missing valid YAML frontmatter delimited by ---");
+  }
+  const rawYaml = match[1];
+  const body = match[2];
+  const nameMatch = /^name:\s*(.+)$/m.exec(rawYaml);
+  const descMatch = /^description:\s*(.+)$/m.exec(rawYaml);
+  const metaMatch = /^metadata:\s*$/m.exec(rawYaml);
+  return {
+    frontmatter: {
+      name: nameMatch?.[1]?.trim(),
+      description: descMatch?.[1]?.trim(),
+      hasMetadata: metaMatch !== null,
+    },
+    body,
+  };
+}
+
+describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
+  it("package.json files array explicitly packages bundled skills without exposing skills/datadog", () => {
+    const pkg = JSON.parse(
+      readFileSync(resolve(ROOT_DIR, "package.json"), "utf8"),
+    ) as { files?: string[] };
+
+    expect(pkg.files).toBeDefined();
+    expect(pkg.files).toContain("dist");
+    expect(pkg.files).toContain("skills/sqlite");
+    expect(pkg.files).toContain("skills/opentelemetry");
+    expect(pkg.files).not.toContain("skills");
+    expect(pkg.files).not.toContain("skills/");
+    expect(pkg.files).not.toContain("skills/datadog");
+  });
+
+  for (const skillName of BUNDLED_SKILLS) {
+    describe(`skills/${skillName}/SKILL.md`, () => {
+      const skillPath = resolve(ROOT_DIR, "skills", skillName, "SKILL.md");
+      const content = readFileSync(skillPath, "utf8");
+      const lines = content.split(/\r?\n/);
+
+      it("has valid agentskills.io frontmatter with negative triggers and metadata", () => {
+        const { frontmatter } = parseFrontmatter(content);
+        expect(frontmatter["name"]).toBe(skillName);
+
+        const desc = frontmatter["description"];
+        expect(typeof desc).toBe("string");
+        const descStr = String(desc);
+        expect(descStr.length).toBeGreaterThan(40);
+        expect(descStr.length).toBeLessThanOrEqual(1024);
+        expect(descStr).toMatch(/Do NOT\b/);
+        expect(frontmatter["hasMetadata"]).toBe(true);
+      });
+
+      it("stays well below 500 lines and avoids hardcoded host paths", () => {
+        expect(lines.length).toBeLessThan(500);
+        expect(content).not.toMatch(/C:\\Users\\/i);
+        expect(content).not.toMatch(/\/home\/chris/i);
+        expect(content).not.toContain("adamic-wsl2");
+        expect(content).not.toContain("192.168.48.1");
+      });
+    });
+  }
+});

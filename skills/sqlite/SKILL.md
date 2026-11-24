@@ -1,55 +1,46 @@
 ---
 name: sqlite
-version: 1.0.0
-tags:
-  - "agent-skill"
-description: |
-  Enforced meta-cognitive rules and production configurations for SQLite development.
-  Triggers on: "SQLite", "sqlite3", "better-sqlite3", "WAL mode", "PRAGMA".
+description: Production standards for SQLite and db-mcp usage (WAL mode, STRICT tables, foreign_keys=ON, ALLOWED_IO_ROOTS, WASM vs Native capabilities, and sqlite_execute_code safety). Use when designing schemas, querying SQLite, running db-mcp tools, or debugging locking/backup issues. Do NOT use for PostgreSQL, MySQL, Redis, or generic ORM migrations without SQLite.
+license: MIT
+metadata:
+  author: db-mcp
+  version: "2.0.0"
 ---
 
-# SQLite Production Standards
+# SQLite & db-mcp Production Standards
 
-SQLite provides lightweight, serverless SQL, but its default configurations are extremely permissive and optimized for backwards compatibility rather than production rigor.
-
-Any AI agent interacting with or scaffolding SQLite databases MUST adhere to the following strict guidelines to prevent catastrophic concurrency failures, silent data corruption, or locking issues.
+SQLite provides lightweight, serverless SQL, but its defaults prioritize backward compatibility over production rigor. Adhere to these rules when writing SQLite SQL or calling `db-mcp`.
 
 ## Concurrency & Performance (Critical Mandates)
 
-SQLite only permits one writer at a time. To prevent random `SQLITE_BUSY` errors and enable high-performance read-while-writing:
+SQLite allows one writer at a time. To prevent `SQLITE_BUSY` errors and enable concurrent reads during writes:
 
-- **Enable WAL Mode**: You must execute `PRAGMA journal_mode=WAL;` immediately upon connection. Ensure the `-wal` and `-shm` sidecar files are managed alongside the main `.db` file.
-- **Checkpoints**: To prevent the WAL file from growing indefinitely, configure background checkpoints (e.g., `PRAGMA wal_checkpoint(TRUNCATE);`) during low traffic.
-- **Configure Timeouts**: Set `PRAGMA busy_timeout=5000;` so writers wait up to 5 seconds before failing.
-- **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` to grab the write lock early and prevent deadlocks in read-then-write batch patterns.
-- **Synchronization**: `PRAGMA synchronous=NORMAL;` provides the best balance of safety and speed while in WAL mode.
-- **Memory Mapping**: Set `PRAGMA mmap_size` (e.g., `PRAGMA mmap_size=30000000000;`) to heavily accelerate read operations.
-- **Query Planner Stats**: Run `PRAGMA optimize;` periodically or just before closing a connection to maintain query performance statistics without manual index tuning.
+- **Enable WAL Mode**: Execute `PRAGMA journal_mode=WAL;` on file-backed DBs (`sqlite_wal({ action: "enable" })`). Keep `-wal` and `-shm` sidecar files together with the `.db` file.
+- **Checkpoints**: Prevent unbounded WAL growth via `PRAGMA wal_checkpoint(TRUNCATE);` (`sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" })`).
+- **Configure Timeouts**: Set `PRAGMA busy_timeout=5000;` so writers wait before failing.
+- **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` (`sqlite_transaction_begin({ mode: "immediate" })`) to avoid write-lock upgrade deadlocks.
+- **Synchronization**: `PRAGMA synchronous=NORMAL;` balances durability and throughput under WAL mode.
+- **Query Planner Stats**: Run `PRAGMA optimize;` (`sqlite_pragma_optimize`) before closing connections or after bulk schema/data changes.
 
 ## Data Integrity & Type Safety
 
-SQLite's default type system uses "Type Affinity" (it will happily accept the string "hello" in an `INTEGER` column) and ignores foreign keys.
+SQLite uses flexible type affinity and disables foreign keys by default.
 
-- **Foreign Keys**: You MUST execute `PRAGMA foreign_keys=ON;` on every single new database connection. It is not persisted. Without this, `ON DELETE CASCADE` fails silently.
-- **Strict Typing**: For all new tables, you MUST append `STRICT` to the `CREATE TABLE` statement (e.g., `CREATE TABLE users (...) STRICT;`) to enforce real data types.
-  - *Tip*: In `STRICT` mode, use the `ANY` type to explicitly bypass type-affinity and guarantee values are preserved exactly as inserted.
-- **Date/Time Handling**: There is no native DATE/TIME type. Standardize on `TEXT` (ISO8601) or `INTEGER` (Unix timestamp).
-- **Booleans**: Do not use `BOOLEAN`. Use `INTEGER` (0/1). `TRUE` and `FALSE` are just aliases.
+- **Foreign Keys**: Execute `PRAGMA foreign_keys=ON;` on every connection (`db-mcp` enforces this per connection; standalone drivers do not persist it).
+- **Strict Typing**: Use `STRICT` on `CREATE TABLE` (`strict: true` in `sqlite_create_table`) to reject affinity coercion bugs.
+- **Date/Time & Booleans**: Store timestamps as ISO-8601 `TEXT` or Unix `INTEGER` epoch seconds, and booleans as `INTEGER` (`0`/`1`).
+- **Safe Returning**: Use `RETURNING *` on `INSERT`/`UPDATE`/`DELETE` rather than `last_insert_rowid()`.
 
-## Schema Modifications & Transactions
+## db-mcp Runtime & Code Mode Conventions
 
-- **Alter Table Limitations**: `ALTER TABLE` is extremely limited. To perform complex schema migrations, you must wrap the operation in a transaction: create a new table, copy the data over, drop the old table, and rename the new one.
-- **Batch Modifying**: Autocommit is ON by default. If you are inserting or modifying multiple rows, you MUST batch them in a transaction (`BEGIN; ... COMMIT;`) to achieve 10x-100x speedups.
-- **The RETURNING Clause**: When generating IDs or default values on write, ALWAYS use the `RETURNING *` (or specific columns) clause on your `INSERT`, `UPDATE`, or `DELETE` statements. Do NOT use `last_insert_rowid()`.
-
-## Maintenance & Ecosystem
-
-- **MCP Integration (db-mcp)**: Whenever possible, interact with SQLite databases using the project's native `db-mcp` server. It provides safe, full-featured access and schema intelligence optimized for agent tooling.
-- **Vacuuming**: Deleted data does not shrink the `.db` file. After bulk deletes, run `VACUUM;` to reclaim space. Ensure the host system has at least 2x the database size in temporary disk space.
-- **Edge Replication**: Tools like **Litestream** (for S3 streaming backups) and **LiteFS/Cloudflare D1** are 2026 standards for edge replication.
-- **Vector Search**: For local-first AI workloads, use extensions like `sqlite-vec` (ANN search) rather than spinning up standalone vector databases.
+- **Read Before Guessing**: Read `sqlite://help` (gotchas + Code Mode) and `sqlite://help/{group}` for group references (`core`, `json`, `text`, `stats`, `vector`, `geo`, `admin`, `transactions`, `introspection`, `migration`, `schema`, `performance`, `monitoring`).
+- **WASM vs. Native**: Check `server_info` before relying on Native-only features. FTS5 (`sqlite_fts_*`, `sqlite_hybrid_search`), transactions (`sqlite_transaction_*`), window functions (`sqlite_window_*`), SpatiaLite (`sqlite_spatialite_*`), native backups (`sqlite_backup`, `sqlite_restore`, `sqlite_vacuum_into`, `sqlite_dump`, `sqlite_verify_backup`), R-Tree, CSV virtual tables, and SQLCipher require Native `better-sqlite3` (WASM `sql.js` returns structured `wasmLimitation: true` or omits unsupported tools).
+- **Code Mode Efficiency**: Prefer `sqlite_execute_code` with `sqlite.<group>.<method>()` for multi-step workflows, and pass `readonly: true` when no writes are intended.
+- **Structured Output & Validation**: Expect structured `{ success, ... }` / `{ success: false, error, code, category, suggestion, recoverable }` JSON envelopes and `<database_output>` / `<untrusted_remote_content>` safety boundaries when handling untrusted table data.
 
 ## Security & Safety Gates
 
-- **Backup Safety (CRITICAL)**: NEVER blindly copy an open `.db` file using standard OS commands, as it will corrupt if a write is in progress. Use the `.backup` command in the CLI, the native backup API, or `VACUUM INTO 'backup.db'`.
-- **Untrusted Input**: Never interpolate untrusted user input directly into SQL strings. Always use parameterized queries.
+- **Filesystem Sandbox**: Backup, restore, dump, attach, and CSV tools require explicit `ALLOWED_IO_ROOTS` (stdio defaults to empty / disabled) and block path traversal (`..`, encoded `%2e%2e`, null bytes, Win32 ADS/UNC/device names, symlinks).
+- **Safe Backups**: NEVER copy an active `.db` file with OS file copy commands while writers are active. Use `sqlite_backup`, `sqlite_vacuum_into`, or the SQLite online backup API.
+- **Parameterized SQL**: Never interpolate untrusted input into SQL strings; pass bound `params` to `sqlite_read_query` / `sqlite_write_query` and use `conditions` builders over raw `whereClause`.
+

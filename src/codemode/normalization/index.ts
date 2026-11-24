@@ -34,8 +34,7 @@ export function normalizeParams(
 
   const isCreateIndex =
     methodName === "createIndex" ||
-    scopedKey === "schema.createIndex" ||
-    scopedKey === "core.createIndex";
+    scopedKey === "schema.createIndex";
   const isListTables =
     methodName === "listTables" ||
     (methodName === "tables" && groupName !== "admin") ||

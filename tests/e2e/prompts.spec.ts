@@ -175,6 +175,16 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
       const text = (response.messages[0].content as { text: string })
         .text as string;
       expect(text).toContain("documentation");
+
+      const jsonResponse = await client.getPrompt({
+        name: "sqlite_documentation",
+        arguments: { format: "json" },
+      });
+
+      expect(jsonResponse.messages).toBeDefined();
+      const jsonText = (jsonResponse.messages[0].content as { text: string })
+        .text as string;
+      expect(jsonText.toLowerCase()).toContain("json");
     } finally {
       await client.close();
     }

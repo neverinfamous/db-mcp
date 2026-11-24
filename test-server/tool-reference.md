@@ -1,32 +1,32 @@
 # Tool Reference
 
-Complete reference of all 184 db-mcp tools organized by 14 tool groups + codemode. Each group automatically includes Code Mode (`sqlite_execute_code`) for token-efficient operations.
+Complete reference of all 188 Native / 162 WASM db-mcp tools organized by 14 groups (13 domain groups + Code Mode) plus 7 server audit/admin tools and 3 built-in server tools. Each group automatically includes Code Mode (`sqlite_execute_code`) unless explicitly excluded.
 
 <!-- AUTO_GENERATED_DOCS_START -->
 # Tool Reference
 
-Complete reference of all db-mcp tools organized by tool groups + codemode. Each group automatically includes Code Mode (`sqlite_execute_code`) for token-efficient operations.
+Complete reference of all db-mcp tools organized by 13 domain groups + Code Mode (188 Native / 162 WASM total). Each group automatically includes Code Mode (`sqlite_execute_code`) unless explicitly excluded.
 
 <!-- AUTO_GENERATED_COUNTS_START -->
 ## Tool Count Taxonomy
 
-| Scope | What it includes | Native |
-| --- | --- | --- |
-| **Group tools** | 14 adapter-registered groups | 177 |
-| **Audit tools** | Server-level audit & admin tools | 0 |
-| **Inventory** | Group + Audit | 177 |
-| **Built-in** | server_info, health, adapters, execute_code | 4 |
-| **MCP total** | Inventory + Built-in | 178 |
+| Scope | What it includes | Native | WASM |
+| --- | --- | --- | --- |
+| **Group tools** | 13 domain groups (excluding Code Mode) | 177 | 151 |
+| **Audit tools** | Server-level audit & admin tools | 7 | 7 |
+| **Inventory** | Group + Audit | 184 | 158 |
+| **Built-in** | server_info, server_health, list_adapters, execute_code | 4 | 4 |
+| **MCP total** | Inventory + Built-in | 188 | 162 |
 
 <!-- AUTO_GENERATED_COUNTS_END -->
 
-> Use [Tool Filtering](#️-tool-filtering) to select the groups you need. See [Code Mode](#-recommended-code-mode-maximum-token-savings) for the `sqlite.*` API that exposes every group tool through sandboxed JavaScript.
+> Use Tool Filtering to select the groups you need. See Code Mode for the `sqlite.*` API that exposes every group tool through sandboxed JavaScript.
 
 ---
 
 ## codemode (1 tool)
 
-Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.*` API.
+Sandboxed JavaScript execution that exposes all enabled domain tool groups through the `sqlite.*` API.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
@@ -58,6 +58,14 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
+| `sqlite_json_insert` | `sqlite.json.insert` | Insert a new row with JSON data into a JSON column. Note: This creates a new table row, rather than modifying an existing JSON object. |
+| `sqlite_json_update` | `sqlite.json.update` | Update a value at a specific JSON path using json_replace(). Only updates if the key already exists. |
+| `sqlite_json_select` | `sqlite.json.select` | Select rows and optionally extract specific JSON paths. |
+| `sqlite_json_query` | `sqlite.json.query` | Query JSON data with path-based filters and projections. |
+| `sqlite_json_validate_path` | `sqlite.json.validatePath` | Validate a JSON path syntax without executing a query. |
+| `sqlite_json_merge` | `sqlite.json.merge` | Merge JSON object into existing JSON column using json_patch(). |
+| `sqlite_json_analyze_schema` | `sqlite.json.analyzeSchema` | Analyze JSON data in a column to infer its schema (types, nullability, counts). |
+| `sqlite_create_json_collection` | `sqlite.json.createJsonCollection` | Create an optimized JSON document collection table with ID, data column, optional timestamps, and JSON path indexes. |
 | `sqlite_json_valid` | `sqlite.json.valid` | Check if a string is valid JSON. |
 | `sqlite_json_extract` | `sqlite.json.extract` | Extract a value from a JSON column at the specified path using json_extract(). |
 | `sqlite_json_set` | `sqlite.json.set` | Set a value at a JSON path using json_set(). Creates path if it does not exist. |
@@ -75,14 +83,6 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | `sqlite_json_normalize_column` | `sqlite.json.normalizeColumn` | Normalize JSON data in a column (sort keys, compact format) for consistent storage and comparison. |
 | `sqlite_json_security_scan` | `sqlite.json.securityScan` | Scan a JSON column for security issues (sensitive keys, SQL injection, XSS patterns). Use larger sampleSize for thorough scans. |
 | `sqlite_json_diff` | `sqlite.json.diff` | Compare two JSON paths within the same row to find differences. Returns each row's values at both paths and whether they are identical. Useful for before/after comparisons in JSON columns. |
-| `sqlite_json_insert` | `sqlite.json.insert` | Insert a new row with JSON data into a JSON column. Note: This creates a new table row, rather than modifying an existing JSON object. |
-| `sqlite_json_update` | `sqlite.json.update` | Update a value at a specific JSON path using json_replace(). Only updates if the key already exists. |
-| `sqlite_json_select` | `sqlite.json.select` | Select rows and optionally extract specific JSON paths. |
-| `sqlite_json_query` | `sqlite.json.query` | Query JSON data with path-based filters and projections. |
-| `sqlite_json_validate_path` | `sqlite.json.validatePath` | Validate a JSON path syntax without executing a query. |
-| `sqlite_json_merge` | `sqlite.json.merge` | Merge JSON object into existing JSON column using json_patch(). |
-| `sqlite_json_analyze_schema` | `sqlite.json.analyzeSchema` | Analyze JSON data in a column to infer its schema (types, nullability, counts). |
-| `sqlite_create_json_collection` | `sqlite.json.createJsonCollection` | Create an optimized JSON document collection table with ID, data column, optional timestamps, and JSON path indexes. |
 
 ---
 
@@ -117,26 +117,26 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_stats_basic` | `sqlite.stats.basic` | Get basic statistics (count, sum, avg, min, max) for a numeric column. |
-| `sqlite_stats_count` | `sqlite.stats.count` | Count rows, optionally distinct values in a column. |
-| `sqlite_stats_group_by` | `sqlite.stats.groupBy` | Aggregate statistics grouped by a column. |
-| `sqlite_stats_histogram` | `sqlite.stats.histogram` | Create a histogram with specified number of buckets. |
-| `sqlite_stats_percentile` | `sqlite.stats.percentile` | Calculate percentiles (median, quartiles, etc.) for a column. |
-| `sqlite_stats_correlation` | `sqlite.stats.correlation` | Calculate Pearson correlation coefficient between two numeric columns. |
-| `sqlite_stats_top_n` | `sqlite.stats.topN` | Get top N values from a column. |
-| `sqlite_stats_distinct` | `sqlite.stats.distinct` | Get distinct values from a column. |
-| `sqlite_stats_summary` | `sqlite.stats.summary` | Get summary statistics for multiple columns at once. |
-| `sqlite_stats_frequency` | `sqlite.stats.frequency` | Get frequency distribution of values in a column. |
-| `sqlite_stats_outliers` | `sqlite.stats.outliers` | Detect outliers using IQR (Interquartile Range) or Z-score method. |
-| `sqlite_stats_regression` | `sqlite.stats.regression` | Perform linear or polynomial regression analysis between two columns. |
-| `sqlite_stats_hypothesis` | `sqlite.stats.hypothesis` | Perform statistical hypothesis tests: one-sample t-test, two-sample t-test, or chi-square test. |
-| `sqlite_stats_sample` | `sqlite.stats.sample` | Get a random sample of rows for exploratory analysis. Uses ORDER BY RANDOM() which is O(N) — may be slow on very large tables (>1M rows). |
+| `sqlite_stats_basic` | `sqlite.stats.statsBasic` | Get basic statistics (count, sum, avg, min, max) for a numeric column. |
+| `sqlite_stats_count` | `sqlite.stats.statsCount` | Count rows, optionally distinct values in a column. |
+| `sqlite_stats_group_by` | `sqlite.stats.statsGroupBy` | Aggregate statistics grouped by a column. |
+| `sqlite_stats_histogram` | `sqlite.stats.statsHistogram` | Create a histogram with specified number of buckets. |
+| `sqlite_stats_percentile` | `sqlite.stats.statsPercentile` | Calculate percentiles (median, quartiles, etc.) for a column. |
+| `sqlite_stats_correlation` | `sqlite.stats.statsCorrelation` | Calculate Pearson correlation coefficient between two numeric columns. |
+| `sqlite_stats_top_n` | `sqlite.stats.statsTopN` | Get top N values from a column. |
+| `sqlite_stats_distinct` | `sqlite.stats.statsDistinct` | Get distinct values from a column. |
+| `sqlite_stats_summary` | `sqlite.stats.statsSummary` | Get summary statistics for multiple columns at once. |
+| `sqlite_stats_frequency` | `sqlite.stats.statsFrequency` | Get frequency distribution of values in a column. |
+| `sqlite_stats_outliers` | `sqlite.stats.statsOutliers` | Detect outliers using IQR (Interquartile Range) or Z-score method. |
+| `sqlite_stats_regression` | `sqlite.stats.statsRegression` | Perform linear or polynomial regression analysis between two columns. |
+| `sqlite_stats_hypothesis` | `sqlite.stats.statsHypothesis` | Perform statistical hypothesis tests: one-sample t-test, two-sample t-test, or chi-square test. |
 | `sqlite_window_row_number` | `sqlite.stats.windowRowNumber` | Assign sequential row numbers based on ordering. Useful for pagination and ranking. |
-| `sqlite_window_rank` | `sqlite.stats.windowRank` | Calculate rank of rows. RANK leaves gaps after ties, DENSE_RANK does not, PERCENT_RANK gives 0-1 range. |
+| `sqlite_window_rank` | `sqlite.stats.windowRank` | Calculate rank of rows. RANK leaves gaps after ties, DENSE_RANK does not, PERCENT_RANK gives 0-1 range, CUME_DIST gives cumulative distribution. |
 | `sqlite_window_lag_lead` | `sqlite.stats.windowLagLead` | Access previous (LAG) or next (LEAD) row values. Useful for comparing consecutive rows. |
 | `sqlite_window_running_total` | `sqlite.stats.windowRunningTotal` | Calculate running (cumulative) total. Useful for balance tracking, cumulative metrics. |
 | `sqlite_window_moving_avg` | `sqlite.stats.windowMovingAvg` | Calculate moving (rolling) average. Useful for smoothing time series data. |
 | `sqlite_window_ntile` | `sqlite.stats.windowNtile` | Divide rows into N buckets. E.g., 4 buckets = quartiles, 10 = deciles, 100 = percentiles. |
+| `sqlite_stats_sample` | `sqlite.stats.statsSample` | Get a random sample of rows for exploratory analysis. Uses ORDER BY RANDOM() which is O(N) — may be slow on very large tables (>1M rows). |
 
 ---
 
@@ -162,15 +162,6 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_dbstat` | `sqlite.admin.dbstat` | Get database storage statistics using dbstat virtual table. |
-| `sqlite_vacuum` | `sqlite.admin.vacuum` | Rebuild the database to reclaim space and optimize structure. |
-| `sqlite_list_virtual_tables` | `sqlite.admin.listVirtualTables` | List all virtual tables in the database. |
-| `sqlite_virtual_table_info` | `sqlite.admin.virtualTableInfo` | Get metadata about a specific virtual table. |
-| `sqlite_drop_virtual_table` | `sqlite.admin.dropVirtualTable` | Drop a virtual table. |
-| `sqlite_create_csv_table` | `sqlite.admin.createCsvTable` | Create a virtual table from a CSV file. Requires the csv extension. |
-| `sqlite_analyze_csv_schema` | `sqlite.admin.analyzeCsvSchema` | Analyze a CSV file structure and infer column types. Uses a temporary virtual table. |
-| `sqlite_create_rtree_table` | `sqlite.admin.createRtreeTable` | Create an R-Tree virtual table for spatial indexing. Supports 1-5 dimensions. |
-| `sqlite_create_series_table` | `sqlite.admin.createSeriesTable` | Create a table populated with a series of numbers. Unlike generate_series, this creates a persistent table. |
 | `sqlite_backup` | `sqlite.admin.backup` | Create a backup of the database to a file. |
 | `sqlite_analyze` | `sqlite.admin.analyze` | Analyze table statistics to improve query performance. |
 | `sqlite_integrity_check` | `sqlite.admin.integrityCheck` | Check database integrity for corruption or errors. |
@@ -182,7 +173,16 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 | `sqlite_pragma_optimize` | `sqlite.admin.pragmaOptimize` | Run PRAGMA optimize to update query planner statistics |
 | `sqlite_pragma_settings` | `sqlite.admin.pragmaSettings` | Get or set a PRAGMA value. |
 | `sqlite_pragma_table_info` | `sqlite.admin.pragmaTableInfo` | Get detailed column information for a table. |
-| `sqlite_attach_database` | `sqlite.admin.attachDatabase` | Attach an external SQLite database file under a schema alias. The filepath must be in the same directory as the primary database (security restriction). Use DETACH DATABASE to remove. |
+| `sqlite_dbstat` | `sqlite.admin.dbstat` | Get database storage statistics using dbstat virtual table. |
+| `sqlite_vacuum` | `sqlite.admin.vacuum` | Rebuild the database to reclaim space and optimize structure. |
+| `sqlite_list_virtual_tables` | `sqlite.admin.listVirtualTables` | List all virtual tables in the database. |
+| `sqlite_virtual_table_info` | `sqlite.admin.virtualTableInfo` | Get metadata about a specific virtual table. |
+| `sqlite_drop_virtual_table` | `sqlite.admin.dropVirtualTable` | Drop a virtual table. |
+| `sqlite_create_csv_table` | `sqlite.admin.createCsvTable` | Create a virtual table from a CSV file. Requires the csv extension. |
+| `sqlite_analyze_csv_schema` | `sqlite.admin.analyzeCsvSchema` | Analyze a CSV file structure and infer column types. Uses a temporary virtual table. |
+| `sqlite_create_rtree_table` | `sqlite.admin.createRtreeTable` | Create an R-Tree virtual table for spatial indexing. Supports 1-5 dimensions. |
+| `sqlite_create_series_table` | `sqlite.admin.createSeriesTable` | Create a table populated with a series of numbers. Unlike generate_series, this creates a persistent table. |
+| `sqlite_attach_database` | `sqlite.admin.attachDatabase` | Attach an external SQLite database file under a schema alias. The filepath must be within the explicitly authorized ALLOWED_IO_ROOTS, or in the same directory as the primary database if no roots are configured. Use DETACH DATABASE to remove. |
 | `sqlite_detach_database` | `sqlite.admin.detachDatabase` | Detach a previously attached database by its schema alias. Cannot detach 'main' or 'temp'. |
 | `sqlite_vacuum_into` | `sqlite.admin.vacuumInto` | Create a compacted, defragmented copy of the database at the specified path using VACUUM INTO. Does not modify the original database. The output path must be within the same directory as the primary database. |
 | `sqlite_dump` | `sqlite.admin.dump` | Export the database schema and data as a SQL text dump |
@@ -195,14 +195,14 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_transaction_begin` | `sqlite.transactions.transactionBegin` | Begin a new transaction. Use immediate or exclusive mode for write-heavy operations. |
-| `sqlite_transaction_status` | `sqlite.transactions.transactionStatus` | Check whether a transaction is currently active. Returns status and a boolean flag. Read-only — does not alter transaction state. |
-| `sqlite_transaction_commit` | `sqlite.transactions.transactionCommit` | Commit the current transaction, making all changes permanent. |
-| `sqlite_transaction_rollback` | `sqlite.transactions.transactionRollback` | Rollback the current transaction, discarding all changes. |
-| `sqlite_transaction_savepoint` | `sqlite.transactions.transactionSavepoint` | Create a savepoint within the current transaction for partial rollback. |
-| `sqlite_transaction_release` | `sqlite.transactions.transactionRelease` | Release a savepoint, keeping the changes made since it was created. |
-| `sqlite_transaction_rollback_to` | `sqlite.transactions.transactionRollbackTo` | Rollback to a savepoint, discarding changes made after it was created. |
-| `sqlite_transaction_execute` | `sqlite.transactions.transactionExecute` | Execute multiple SQL statements in a single transaction. Automatically commits on success or rolls back on error. |
+| `sqlite_transaction_begin` | `sqlite.transactions.begin` | Begin a new transaction. Use immediate or exclusive mode for write-heavy operations. |
+| `sqlite_transaction_status` | `sqlite.transactions.status` | Check whether a transaction is currently active. Returns status and a boolean flag. Read-only — does not alter transaction state. |
+| `sqlite_transaction_commit` | `sqlite.transactions.commit` | Commit the current transaction, making all changes permanent. |
+| `sqlite_transaction_rollback` | `sqlite.transactions.rollback` | Rollback the current transaction, discarding all changes. |
+| `sqlite_transaction_savepoint` | `sqlite.transactions.savepoint` | Create a savepoint within the current transaction for partial rollback. |
+| `sqlite_transaction_release` | `sqlite.transactions.release` | Release a savepoint, keeping the changes made since it was created. |
+| `sqlite_transaction_rollback_to` | `sqlite.transactions.rollbackTo` | Rollback to a savepoint, discarding changes made after it was created. |
+| `sqlite_transaction_execute` | `sqlite.transactions.execute` | Execute multiple SQL statements in a single transaction. Automatically commits on success or rolls back on error. |
 
 ---
 
@@ -245,12 +245,12 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_migration_init` | `sqlite.migration.init` | Initialize the migration tracking system by creating the _mcp_migrations table. Safe to call multiple times — idempotent. |
-| `sqlite_migration_record` | `sqlite.migration.record` | Record a migration that was applied externally (not executed by this tool). Uses SHA-256 hashing for dedup — duplicate SQL blocks are rejected. |
-| `sqlite_migration_apply` | `sqlite.migration.apply` | Execute migration SQL and record it atomically. If the SQL fails, partial changes are rolled back and a tracking record is created with status 'failed'. Uses SHA-256 hashing for dedup. |
-| `sqlite_migration_rollback` | `sqlite.migration.rollback` | Roll back a migration by ID or version. Requires that rollback SQL was recorded with the migration. Supports dry-run mode to preview the rollback SQL without executing. |
-| `sqlite_migration_history` | `sqlite.migration.history` | Query migration history with optional filters by status and source system. Supports pagination. |
-| `sqlite_migration_status` | `sqlite.migration.status` | Get a summary of migration tracking state — latest version, counts by status, and unique source systems. |
+| `sqlite_migration_init` | `sqlite.migration.migrationInit` | Initialize the migration tracking system by creating the _mcp_migrations table. Safe to call multiple times — idempotent. |
+| `sqlite_migration_record` | `sqlite.migration.migrationRecord` | Record a migration that was applied externally (not executed by this tool). Uses SHA-256 hashing for dedup — duplicate SQL blocks are rejected. |
+| `sqlite_migration_apply` | `sqlite.migration.migrationApply` | Execute migration SQL and record it atomically. If the SQL fails, partial changes are rolled back and a tracking record is created with status 'failed'. Uses SHA-256 hashing for dedup. |
+| `sqlite_migration_rollback` | `sqlite.migration.migrationRollback` | Roll back a migration by ID or version. Requires that rollback SQL was recorded with the migration. Supports dry-run mode to preview the rollback SQL without executing. |
+| `sqlite_migration_history` | `sqlite.migration.migrationHistory` | Query migration history with optional filters by status and source system. Supports pagination. |
+| `sqlite_migration_status` | `sqlite.migration.migrationStatus` | Get a summary of migration tracking state — latest version, counts by status, and unique source systems. |
 
 ---
 
@@ -302,6 +302,19 @@ Sandboxed JavaScript execution that exposes all tool groups through the `sqlite.
 
 ---
 
+## Server Management & Audit Tools (7 tools)
+
+> These tools manage runtime configuration and pre-mutation DDL snapshots. They are not exposed in Code Mode.
+
+| MCP Tool Name | Code Mode Name | Description |
+| :--- | :--- | :--- |
+| `sqlite_server_config` | — | Get or update runtime configuration values for the server. Currently supports updating the log level. |
+| `sqlite_audit_list_backups` | — | List pre-mutation DDL snapshots captured before destructive operations. Returns metadata for each snapshot including timestamp, tool, target, and size. |
+| `sqlite_audit_get_backup` | — | Retrieve a specific pre-mutation DDL snapshot by filename. Returns the full snapshot content including DDL and optional data. |
+| `sqlite_audit_cleanup` | — | Apply retention policy to audit backup snapshots. Deletes snapshots exceeding age or count limits. |
+| `sqlite_audit_diff_backup` | — | Compare a pre-mutation DDL snapshot against the live database schema. Shows objects that have been added, removed, or modified since the snapshot was taken. |
+| `sqlite_audit_restore_backup` | — | Restore a pre-mutation DDL snapshot by executing its DDL statements against the live database. Use dryRun=true to preview the DDL without applying changes. |
+| `sqlite_audit_search` | — | Search and filter structured audit logs from the System Database. Returns recent tool invocations, outcomes, token estimates, and parameters. |
 
 <!-- AUTO_GENERATED_DOCS_END -->
 

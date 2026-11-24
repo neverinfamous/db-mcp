@@ -14,7 +14,7 @@ sqlite.migration.migrationApply({
   sql: "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE)",
   rollbackSql: "DROP TABLE users",
   sourceSystem: "agent",
-  appliedBy: "claude",
+  appliedBy: "ai-assistant",
 });
 
 // Record externally-applied migration (does NOT execute the SQL)

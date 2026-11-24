@@ -68,8 +68,8 @@ sqlite_text_concat({
 sqlite_text_replace({
   table: "docs",
   column: "content",
-  searchPattern: "old",
-  replaceWith: "new",
+  search: "old",
+  replacement: "new",
 });
 sqlite_text_trim({ table: "users", column: "name" }); // trim whitespace
 sqlite_text_case({ table: "products", column: "name", mode: "upper", limit: 10, offset: 0 }); // or "lower"

@@ -48,6 +48,7 @@ export function registerResourceImpl(
       {
         mimeType: resource.mimeType ?? "application/json",
         description: resource.description,
+        ...(resource.annotations ? { annotations: resource.annotations } : {}),
         ...(resource.icons ? { icons: resource.icons } : {}),
       },
       async (
@@ -80,6 +81,7 @@ export function registerResourceImpl(
       {
         mimeType: resource.mimeType ?? "application/json",
         description: resource.description,
+        ...(resource.annotations ? { annotations: resource.annotations } : {}),
         ...(resource.icons ? { icons: resource.icons } : {}),
       },
       async (resourceUri: URL) => {

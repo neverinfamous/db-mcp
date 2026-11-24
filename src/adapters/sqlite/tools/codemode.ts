@@ -114,6 +114,20 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
           };
         }
 
+        // Check rate limit ahead of AST/regex validation
+        const clientId = _context.auth?.sub ?? _context.clientIp ?? processId;
+        if (!(await security.checkRateLimit(clientId))) {
+          throw new RateLimitError(
+            `Rate limit exceeded. Maximum ${String(codemodeRateLimit)} executions per minute.`,
+            "CODEMODE_RATE_LIMITED",
+            {
+              suggestion:
+                "Wait before retrying. Combine multiple operations into fewer execute_code calls.",
+              limit: codemodeRateLimit,
+            },
+          );
+        }
+
         // Validate code
         const validation = security.validateCode(code);
         if (!validation.valid) {
@@ -127,20 +141,6 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             recoverable: false,
             metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
           };
-        }
-
-        // Check rate limit
-        const clientId = _context.auth?.sub ?? _context.clientIp ?? processId;
-        if (!(await security.checkRateLimit(clientId))) {
-          throw new RateLimitError(
-            `Rate limit exceeded. Maximum ${String(codemodeRateLimit)} executions per minute.`,
-            "CODEMODE_RATE_LIMITED",
-            {
-              suggestion:
-                "Wait before retrying. Combine multiple operations into fewer execute_code calls.",
-              limit: codemodeRateLimit,
-            },
-          );
         }
 
         // Initialize pool lazily
@@ -286,7 +286,7 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
             ? {}
             : {
                 code: "CODEMODE_EXECUTION_ERROR",
-                category: "execution",
+                category: ErrorCategory.INTERNAL,
                 recoverable: false,
                 suggestion:
                   "Check your code for syntax errors, infinite loops, or invalid operations.",

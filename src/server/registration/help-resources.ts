@@ -41,7 +41,7 @@ export function registerHelpResources(
               text: gotchasContent,
             },
           ],
-          _meta: { tokenEstimate: Math.ceil(gotchasContent.length / 3) },
+          _meta: { tokenEstimate: Math.ceil(gotchasContent.length / 4) },
         };
       },
     );
@@ -59,13 +59,16 @@ export function registerHelpResources(
     { group: "transactions", key: "transactions" },
     { group: "introspection", key: "introspection" },
     { group: "migration", key: "migration" },
+    { group: "schema", key: "schema" },
+    { group: "performance", key: "performance" },
+    { group: "monitoring", key: "monitoring" },
   ];
 
-  for (const { group, key } of groupHelpKeys) {
-    const isCodemodeOnly =
-      toolFilter.enabledGroups.size === 1 &&
-      toolFilter.enabledGroups.has("codemode");
+  const isCodemodeOnly =
+    toolFilter.enabledGroups.size === 1 &&
+    toolFilter.enabledGroups.has("codemode");
 
+  for (const { group, key } of groupHelpKeys) {
     if (!toolFilter.enabledGroups.has(group) && !isCodemodeOnly) {
       continue;
     }
@@ -92,7 +95,7 @@ export function registerHelpResources(
               text: content,
             },
           ],
-          _meta: { tokenEstimate: Math.ceil(content.length / 3) },
+          _meta: { tokenEstimate: Math.ceil(content.length / 4) },
         };
       },
     );
@@ -101,7 +104,7 @@ export function registerHelpResources(
   // Log registered help resources
   const registeredHelp = ["sqlite://help"];
   for (const { group, key } of groupHelpKeys) {
-    if (toolFilter.enabledGroups.has(group)) {
+    if ((toolFilter.enabledGroups.has(group) || isCodemodeOnly) && HELP_CONTENT.has(key)) {
       registeredHelp.push(`sqlite://help/${key}`);
     }
   }

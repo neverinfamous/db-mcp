@@ -6,6 +6,9 @@ import path from "node:path";
  * Load configuration from file (auto-discovered or explicit)
  */
 export function loadConfigFile(configPath?: string): Partial<McpServerConfig> | null {
+  if (configPath?.trim() === "") {
+    throw new Error("Configuration file path cannot be blank.");
+  }
   try {
     const explorer = cosmiconfigSync("db-mcp");
     const result = configPath

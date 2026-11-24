@@ -166,6 +166,29 @@ export function setupStatefulEndpoints(
           touchSession(state, sessionId);
           httpTransport = existingTransport;
         } else if (sessionId === undefined && isNewSessionRequest(req.body)) {
+          const MAX_SESSIONS_PER_PRINCIPAL = 50;
+          const principalSub = req.auth?.sub;
+          if (principalSub !== undefined) {
+            let principalSessionCount = 0;
+            for (const owner of state.sessionOwners.values()) {
+              if (owner === principalSub) {
+                principalSessionCount++;
+              }
+            }
+            if (principalSessionCount >= MAX_SESSIONS_PER_PRINCIPAL) {
+              res.status(429).json({
+                jsonrpc: "2.0",
+                error: {
+                  code: JSONRPC_SERVER_ERROR,
+                  message:
+                    "Too Many Requests: Maximum number of concurrent sessions per principal reached",
+                },
+                id: null,
+              });
+              return;
+            }
+          }
+
           const maxSessions = state.config.maxSessions ?? 1000;
           if (state.transports.size >= maxSessions) {
             res.status(429).json({
@@ -236,15 +259,16 @@ export function setupStatefulEndpoints(
                   hasOnclose: oldTransport.onclose !== undefined,
                 });
 
+                let closeTimer: ReturnType<typeof setTimeout> | undefined;
                 try {
                   await Promise.race([
                     server.close(),
-                    new Promise((_, reject) =>
-                      setTimeout(
+                    new Promise((_, reject) => {
+                      closeTimer = setTimeout(
                         () => reject(new Error("server.close timeout")),
                         2000,
-                      ),
-                    ),
+                      );
+                    }),
                   ]);
                   logger.info("server.close() succeeded in /mcp");
                 } catch (closeErr) {
@@ -254,6 +278,10 @@ export function setupStatefulEndpoints(
                         ? closeErr
                         : new Error(String(closeErr)),
                   });
+                } finally {
+                  if (closeTimer !== undefined) {
+                    clearTimeout(closeTimer);
+                  }
                 }
 
                 if (

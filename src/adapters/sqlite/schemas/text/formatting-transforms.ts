@@ -33,10 +33,6 @@ import {
   DirectRegStringOrArrayOptional,
   RegexConditionRegItemSchema,
 } from "./regex.js";
-import {
-  coerceReplaceTrimConditionsReg,
-  coerceReplaceTrimRegNumber,
-} from "./replace-trim-preprocess.js";
 
 export { INVALID_NORMALIZE_VALIDATE_INPUT, extractDirectNormalizeValidateDottedContext, preprocessNormalizeDirectParams };
 
@@ -54,81 +50,6 @@ export const TextSafeIntOptional = z.preprocess(
     .max(Number.MAX_SAFE_INTEGER)
     .optional(),
 );
-
-export const TextTransformRegNumberOptional = z.preprocess(
-  coerceReplaceTrimRegNumber,
-  z.number().optional(),
-);
-
-const TextConditionRegItemSchema = z.looseObject({
-  column: z
-    .string()
-    .optional()
-    .describe("Column name or expression to apply the condition against"),
-  operator: z
-    .string()
-    .optional()
-    .describe("SQL operator to use for the condition"),
-  value: z
-    .unknown()
-    .optional()
-    .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
-  isExpression: z
-    .boolean()
-    .optional()
-    .describe(
-      "If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted",
-    ),
-});
-
-export const TextTransformConditionsRegOptional = z.preprocess(
-  coerceReplaceTrimConditionsReg,
-  z
-    .union([
-      z.array(TextConditionRegItemSchema),
-      z.record(z.string(), z.unknown()),
-      z.string(),
-    ])
-    .optional(),
-);
-
-export const sharedTransformTableAndWhereRegistrationFields = {
-  table: TextStringOptional.describe("Table name"),
-  tableName: TextStringOptional.describe("Legacy alias for table"),
-  table_name: TextStringOptional.describe("Alias for table"),
-  name: TextStringOptional.describe("Alias for table"),
-  tbl: TextStringOptional.describe("Alias for table"),
-  schema: TextStringOptional.describe(
-    "Optional database schema alias (e.g., 'main', 'temp', or attached database)",
-  ),
-  database: TextStringOptional.describe("Alias for schema"),
-  db: TextStringOptional.describe("Alias for schema"),
-  alias: TextStringOptional.describe("Alias for schema"),
-  column_name: TextStringOptional.describe("Alias for column"),
-  column_names: TextStringOrArrayOptional.describe("Alias for column"),
-  conditions: TextTransformConditionsRegOptional.describe(
-    "Optional WHERE conditions",
-  ),
-  condition: z.unknown().optional().describe("Alias for conditions"),
-  filter: z.unknown().optional().describe("Alias for conditions"),
-  whereClause: TextStringOptional.describe("Deprecated: Use conditions instead"),
-  where_clause: TextStringOptional.describe("Alias for whereClause"),
-  where: z.unknown().optional().describe("Alias for whereClause or conditions"),
-};
-
-export const sharedTransformPaginationRegistrationFields = {
-  limit: TextTransformRegNumberOptional.describe(
-    "Maximum number of rows to return",
-  ),
-  maxResults: TextTransformRegNumberOptional.describe("Alias for limit"),
-  max_results: TextTransformRegNumberOptional.describe("Alias for limit"),
-  maxRows: TextTransformRegNumberOptional.describe("Alias for limit"),
-  max_rows: TextTransformRegNumberOptional.describe("Alias for limit"),
-  topK: TextTransformRegNumberOptional.describe("Alias for limit"),
-  top_k: TextTransformRegNumberOptional.describe("Alias for limit"),
-  offset: TextTransformRegNumberOptional.describe("Offset for pagination"),
-  skip: TextTransformRegNumberOptional.describe("Alias for offset"),
-};
 
 export function buildTransformColumnRegistrationFields(columnDescription: string): {
   column: typeof TextStringOptional;

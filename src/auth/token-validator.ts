@@ -18,6 +18,7 @@ import {
   JwksFetchError,
 } from "./errors.js";
 import { parseScopes } from "./scopes/index.js";
+import { createSsrfSafeFetch } from "./jwks-ssrf-guard.js";
 import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 
@@ -140,10 +141,21 @@ export class TokenValidator {
     });
 
     try {
-      // Create JWKS remote key set
-      this.jwks = jose.createRemoteJWKSet(new URL(this.jwksUri), {
+      const parsedJwks = new URL(this.jwksUri);
+      const isConfiguredLoopback =
+        parsedJwks.hostname === "localhost" ||
+        parsedJwks.hostname === "127.0.0.1" ||
+        parsedJwks.hostname === "[::1]";
+      const allowLoopback =
+        process.env["NODE_ENV"] === "development" ||
+        process.env["ALLOW_HTTP_JWKS"] === "true" ||
+        (parsedJwks.protocol === "http:" && isConfiguredLoopback);
+
+      // Create JWKS remote key set with SSRF-guarded fetch
+      this.jwks = jose.createRemoteJWKSet(parsedJwks, {
         cooldownDuration: 30000, // 30 seconds between retries
         cacheMaxAge: this.jwksCacheTtl * 1000,
+        [jose.customFetch]: createSsrfSafeFetch({ allowLoopback }),
       });
 
       this.jwksExpiry = Date.now() + this.jwksCacheTtl * 1000;
@@ -201,13 +213,23 @@ export class TokenValidator {
       }
     }
 
+    if (
+      typeof safePayload.exp !== "number" ||
+      !Number.isFinite(safePayload.exp) ||
+      safePayload.exp <= 0
+    ) {
+      throw new InvalidTokenError(
+        "Token is missing a valid expiration (exp) claim",
+      );
+    }
+
     return {
       // Include all other claims (prototype-polluting keys filtered above)
       ...safePayload,
       // Explicitly set authoritative fields last to prevent override via safePayload
       sub: safePayload.sub ?? "unknown",
       scopes,
-      exp: safePayload.exp ?? 0,
+      exp: safePayload.exp,
       iat: safePayload.iat ?? 0,
       iss: safePayload.iss,
       aud: safePayload.aud,
@@ -224,6 +246,19 @@ export class TokenValidator {
    * Handle validation errors and convert to TokenValidationResult
    */
   private handleValidationError(error: unknown): TokenValidationResult {
+    if (error instanceof InvalidTokenError) {
+      logger.warning(`Token invalid: ${error.message}`, {
+        code: ERROR_CODES.AUTH.TOKEN_INVALID.full,
+        error,
+      });
+
+      return {
+        valid: false,
+        error: error.message,
+        errorCode: ERROR_CODES.AUTH.TOKEN_INVALID.full,
+      };
+    }
+
     // Handle jose-specific errors
     if (error instanceof jose.errors.JWTExpired) {
       logger.warning("Token has expired", {

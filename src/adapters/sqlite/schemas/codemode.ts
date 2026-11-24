@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../utils/errors/error-response-fields.js";
 import { isPlainZeroArgObject } from "../../../codemode/normalization/primitives.js";
+import { buildValidatedPreprocessSchema } from "../../../utils/zod-helpers.js";
 
 /**
  * Coerce string values to numbers for MCP parameter safety.
@@ -26,7 +27,7 @@ const INVALID_CODEMODE_INPUT = Symbol("INVALID_CODEMODE_INPUT");
  */
 function preprocessExecuteCodeInput(rawVal: unknown): unknown {
   if (!isPlainZeroArgObject(rawVal)) {
-    return rawVal;
+    return INVALID_CODEMODE_INPUT;
   }
 
   const readonlyKeys = ["readonly", "readOnly", "read_only"] as const;
@@ -82,39 +83,55 @@ function preprocessExecuteCodeInput(rawVal: unknown): unknown {
 // Input Schemas
 // =============================================================================
 
-export const ExecuteCodeSchema = z.object({
-  code: z
-    .string()
-    .catch("")
-    .describe(
-      "JavaScript code to execute. Access all SQLite tools via sqlite.* API. " +
-        "Use sqlite.help() to discover groups, sqlite.<group>.help() for methods. " +
-        "Example: const tables = await sqlite.schema.listTables(); return tables;",
-    ),
-  timeout: z.preprocess(
-    coerceNumber,
-    z
-      .number()
-      .min(500)
-      .max(30000)
+export const ExecuteCodeSchema = z
+  .object({
+    code: z
+      .string()
       .optional()
-      .default(30000)
+      .describe(
+        "JavaScript code to execute. Access all SQLite tools via sqlite.* API. " +
+          "Use sqlite.help() to discover groups, sqlite.<group>.help() for methods. " +
+          "Example: const tables = await sqlite.schema.listTables(); return tables;",
+      ),
+    timeout: z
+      .union([z.number(), z.string()])
+      .optional()
       .describe(
         "Execution timeout in milliseconds (500-30000, default: 30000)",
       ),
-  ),
-  readonly: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
-      "Restrict to read-only operations (default: false). Also accepts readOnly / read_only aliases.",
-    ),
-});
+    readonly: z
+      .boolean()
+      .optional()
+      .describe(
+        "Restrict to read-only operations (default: false). Also accepts readOnly / read_only aliases.",
+      ),
+    readOnly: z
+      .boolean()
+      .optional()
+      .describe("Compatibility alias for readonly (fail-closed OR semantics)."),
+    read_only: z
+      .boolean()
+      .optional()
+      .describe("Compatibility alias for readonly (fail-closed OR semantics)."),
+  })
+  .strict();
 
-export const ExecuteCodeValidationSchema = z.preprocess(
+const ExecuteCodeInnerValidationSchema = z
+  .object({
+    code: z.string().catch(""),
+    timeout: z.preprocess(
+      coerceNumber,
+      z.number().optional().default(30000),
+    ),
+    readonly: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const ExecuteCodeValidationSchema = buildValidatedPreprocessSchema(
   preprocessExecuteCodeInput,
-  ExecuteCodeSchema,
+  INVALID_CODEMODE_INPUT,
+  ExecuteCodeInnerValidationSchema,
+  "Invalid sqlite_execute_code parameters: expected a plain object with code, optional timeout, and optional readonly flag",
 );
 
 // =============================================================================

@@ -14,6 +14,12 @@ import { ConfigurationError } from "./errors/classes.js";
 import { logger } from "./logger/index.js";
 import { getUnsafeWin32PathReason } from "./validate-path.js";
 
+const resolveRealpath: (target: string) => string =
+  typeof (realpathSync as { native?: (target: string) => string }).native ===
+  "function"
+    ? (realpathSync as { native: (target: string) => string }).native
+    : realpathSync;
+
 /**
  * Thrown when a path validation fails the security boundaries.
  */
@@ -100,7 +106,7 @@ export function assertSafeIoPath(
 
   while (currentDir !== pathParse(currentDir).root) {
     try {
-      existingRealPath = realpathSync(currentDir);
+      existingRealPath = resolveRealpath(currentDir);
       break;
     } catch {
       currentDir = dirname(currentDir);
@@ -109,7 +115,7 @@ export function assertSafeIoPath(
 
   if (!existingRealPath) {
     try {
-      existingRealPath = realpathSync(currentDir); // root resolution
+      existingRealPath = resolveRealpath(currentDir); // root resolution
     } catch {
       existingRealPath = currentDir;
     }
@@ -130,7 +136,7 @@ export function assertSafeIoPath(
   const safeRoots: string[] = [];
   for (const root of allowedRoots) {
     try {
-      safeRoots.push(realpathSync(resolve(root)));
+      safeRoots.push(resolveRealpath(resolve(root)));
     } catch {
       safeRoots.push(resolve(root));
     }
@@ -236,19 +242,23 @@ export function parseAllowedIoRoots(
 }
 
 
-/**
- * Recursively sanitizes data to prevent indirect prompt injection.
- * Replaces common XML/HTML tags like <system>, <script>, <instructions>, and LLM control tags
- * with HTML entities, and neutralizes Markdown images to prevent blind SSRF/Exfiltration.
- */
-export function sanitizePromptInjection(value: unknown): unknown {
+const MAX_SANITIZE_DEPTH = 64;
+
+function sanitizePromptInjectionInner(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth: number,
+): unknown {
+  if (depth > MAX_SANITIZE_DEPTH) {
+    return "[Max Depth Exceeded]";
+  }
   if (typeof value === "string") {
     let sanitized = value.replace(
-      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
       "&lt;$1$2&gt;"
     );
     sanitized = sanitized.replace(
-      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
       "&lt;/$1$2&gt;"
     );
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
@@ -263,7 +273,17 @@ export function sanitizePromptInjection(value: unknown): unknown {
     return sanitized;
   }
   if (Array.isArray(value)) {
-    return value.map(sanitizePromptInjection);
+    if (seen.has(value)) {
+      return "[Circular]";
+    }
+    seen.add(value);
+    try {
+      return value.map((item) =>
+        sanitizePromptInjectionInner(item, seen, depth + 1),
+      );
+    } finally {
+      seen.delete(value);
+    }
   }
   if (value !== null && typeof value === "object") {
     // Skip binary data and dates
@@ -276,22 +296,43 @@ export function sanitizePromptInjection(value: unknown): unknown {
       return value;
     }
 
-    const entries: [string, unknown][] = Object.entries(value);
-    const result = Object.fromEntries(
-      entries.map(([key, val]) => {
-        const sanitizedKey = sanitizePromptInjection(key);
-        return [
-          typeof sanitizedKey === "string" ? sanitizedKey : key,
-          sanitizePromptInjection(val),
-        ];
-      }),
-    );
-    // Preserve the original prototype (e.g. class instances, null-proto maps)
-    const proto: unknown = Object.getPrototypeOf(value);
-    if (typeof proto === "object") {
-      Object.setPrototypeOf(result, proto);
+    if (seen.has(value)) {
+      return "[Circular]";
     }
-    return result;
+    seen.add(value);
+    try {
+      const entries: [string, unknown][] = Object.entries(value);
+      const result = Object.fromEntries(
+        entries.map(([key, val]) => {
+          const sanitizedKey = sanitizePromptInjectionInner(
+            key,
+            seen,
+            depth + 1,
+          );
+          return [
+            typeof sanitizedKey === "string" ? sanitizedKey : key,
+            sanitizePromptInjectionInner(val, seen, depth + 1),
+          ];
+        }),
+      );
+      // Preserve the original prototype (e.g. class instances, null-proto maps)
+      const proto: unknown = Object.getPrototypeOf(value);
+      if (typeof proto === "object") {
+        Object.setPrototypeOf(result, proto);
+      }
+      return result;
+    } finally {
+      seen.delete(value);
+    }
   }
   return value;
+}
+
+/**
+ * Recursively sanitizes data to prevent indirect prompt injection.
+ * Replaces common XML/HTML tags like <system>, <script>, <instructions>, and LLM control tags
+ * with HTML entities, and neutralizes Markdown images to prevent blind SSRF/Exfiltration.
+ */
+export function sanitizePromptInjection(value: unknown): unknown {
+  return sanitizePromptInjectionInner(value, new WeakSet(), 0);
 }

@@ -92,11 +92,13 @@ export function loadEnvConfig(): McpServerConfigLayer {
     if (audience) oauth.audience = audience;
     if (jwksUri) oauth.jwksUri = jwksUri;
     if (clockTolerance) {
-      const parsedTolerance = parseInt(clockTolerance, 10);
-      if (!Number.isNaN(parsedTolerance)) {
-        oauth.clockTolerance = parsedTolerance;
+      if (/^[1-9]\d*$/.test(clockTolerance.trim())) {
+        const parsedTolerance = Number(clockTolerance.trim());
+        if (Number.isSafeInteger(parsedTolerance)) {
+          oauth.clockTolerance = parsedTolerance;
+        }
       } else {
-        logger.warning(`Invalid OAUTH_CLOCK_TOLERANCE value: '${clockTolerance}'. Expected an integer.`);
+        logger.warning(`Invalid OAUTH_CLOCK_TOLERANCE value: '${clockTolerance}'. Expected a positive integer.`);
       }
     }
     config.oauth = oauth;

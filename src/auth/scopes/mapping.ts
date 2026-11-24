@@ -92,14 +92,17 @@ for (const [group, scope] of Object.entries(TOOL_GROUP_SCOPES)) {
     adminToolNames.push(...tools);
   }
 }
-// Audit tools are registered outside TOOL_GROUPS but require admin scope.
-// Without this, write-scoped tokens could invoke destructive audit operations.
+// Audit and config tools require admin scope.
+// Passing bare names lets withSqlitePrefix generate both bare and sqlite_-prefixed entries
+// without double-prefixing `sqlite_sqlite_audit_*`.
 adminToolNames.push(
-  "sqlite_audit_list_backups",
-  "sqlite_audit_get_backup",
-  "sqlite_audit_cleanup",
-  "sqlite_audit_diff_backup",
-  "sqlite_audit_restore_backup",
+  "audit_list_backups",
+  "audit_get_backup",
+  "audit_cleanup",
+  "audit_diff_backup",
+  "audit_restore_backup",
+  "audit_search",
+  "server_config",
   "drop_table", // explicitly admin since it is destructive, despite being in core
   "enable_versioning", // admin scope needed for DDL
   "disable_versioning", // admin scope needed for DDL
@@ -131,6 +134,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "exists",
   "list_triggers",
   "list_constraints",
+  "list_views",
+  "generate_series",
   "date_add",
   "date_diff",
   "check_version",
@@ -169,6 +174,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "fts_search",
   "fts_match_info",
   "fts_headline",
+  "hybrid_search",
   // Stats (all read-only)
   "stats_basic",
   "stats_count",
@@ -227,6 +233,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "wal_size",
   "memory_usage",
   "database_stats",
+  "pragma_compile_options",
+  // Transactions (read-only status check)
+  "transaction_status",
   // Codemode
   "execute_code",
 ]);
@@ -278,7 +287,6 @@ export const WRITE_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "migration_status",
   // Transactions (write scope group)
   "transaction_begin",
-  "transaction_status",
   "transaction_commit",
   "transaction_rollback",
   "transaction_savepoint",

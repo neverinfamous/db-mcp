@@ -282,7 +282,6 @@ export function normalizeSchemaDescribeAndDropTable(
     methodName === "listConstraints" ||
     scopedKey === "schema.listConstraints" ||
     scopedKey === "schema.constraints" ||
-    scopedKey === "core.constraints" ||
     (methodName === "constraints" &&
       (groupName === "schema" || groupName === "core")) ||
     methodName === "enableVersioning" ||

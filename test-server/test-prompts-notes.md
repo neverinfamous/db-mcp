@@ -325,7 +325,7 @@ These prompts format a structured request but require database tools to execute 
 
 ## Test Database Reference
 
-The test database contains 11 tables (417 total rows):
+The test database contains 12 tables and 1 view (see `test_view_jsonb_docs` in `data/test.db`):
 
 | Table               | Rows | Best for Testing             |
 | ------------------- | ---- | ---------------------------- |

@@ -456,8 +456,6 @@ export function normalizeIntrospectionAnalysis(
     methodName === "bloatRisk" ||
     methodName === "bloat" ||
     methodName === "detectBloat" ||
-    methodName === "statsDetectBloat" ||
-    methodName === "statsDetectSchemaRisks" ||
     scopedKey === "performance.detectSchemaRisks" ||
     scopedKey === "performance.schemaRisks" ||
     scopedKey === "performance.risks" ||

@@ -61,5 +61,5 @@ export async function checkConfigExists(fullPath: string, fsModule = fs): Promis
 }
 
 export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath: string, fsModule = fs): Promise<void> {
-  await fsModule.writeFile(fullPath, JSON.stringify(config, null, 2), "utf-8");
+  await fsModule.writeFile(fullPath, JSON.stringify(config, null, 2), { encoding: "utf-8", mode: 0o600 });
 }

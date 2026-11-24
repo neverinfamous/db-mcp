@@ -29,6 +29,9 @@ function validateToolAnnotations(tool: ToolDefinition): string | null {
   if (tool.annotations.readOnlyHint === undefined) {
     return `Tool '${tool.name}' (group: ${tool.group}) has annotations but readOnlyHint is undefined`;
   }
+  if (tool.annotations.idempotentHint === undefined) {
+    return `Tool '${tool.name}' (group: ${tool.group}) has annotations but idempotentHint is undefined`;
+  }
   if (tool.annotations.sensitiveHint === undefined) {
     return `Tool '${tool.name}' (group: ${tool.group}) has annotations but sensitiveHint is undefined`;
   }
@@ -129,7 +132,7 @@ describe("Tool Annotation Invariants (Native)", () => {
     /**
      * Groups where ALL tools should be readOnly (pure SELECT / analysis)
      */
-    const allReadOnlyGroups = ["stats", "introspection"];
+    const allReadOnlyGroups = ["stats", "introspection", "performance", "monitoring"];
 
     for (const group of allReadOnlyGroups) {
       it(`all ${group} tools should have readOnlyHint: true`, () => {
@@ -144,6 +147,10 @@ describe("Tool Annotation Invariants (Native)", () => {
             tool.annotations?.readOnlyHint,
             `${tool.name} should be readOnly`,
           ).toBe(true);
+          expect(
+            tool.annotations?.idempotentHint,
+            `${tool.name} idempotentHint should not be undefined`,
+          ).not.toBeUndefined();
         }
       });
     }
@@ -160,6 +167,7 @@ describe("Tool Annotation Invariants (Native)", () => {
       "transactions",
       "geo",
       "migration",
+      "schema",
     ];
 
     for (const group of mixedGroups) {

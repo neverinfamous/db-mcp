@@ -65,6 +65,7 @@ export class DbMcpServer {
   private auditInterceptor: AuditInterceptor | null = null;
   private auditInitPromise: Promise<void> | null = null;
   private transportHandle: ServerTransportHandle | undefined;
+  private healthInterval: ReturnType<typeof setInterval> | undefined;
   public readonly subscriptionManager: SubscriptionManager;
 
   constructor(config: McpServerConfig) {
@@ -109,6 +110,7 @@ export class DbMcpServer {
           logging: {},
         },
         instructions: INSTRUCTIONS,
+        maxToolInputElements: 25_000,
       },
     );
 
@@ -166,11 +168,12 @@ export class DbMcpServer {
     }
 
     // Periodically push health updates if there are subscribers
-    setInterval(() => {
+    this.healthInterval = setInterval(() => {
       if (this.subscriptionManager.hasSubscribers("sqlite://health")) {
         void this.subscriptionManager.notifyResourceUpdated("sqlite://health");
       }
-    }, 60_000).unref();
+    }, 60_000);
+    this.healthInterval.unref();
   }
 
   /**
@@ -225,6 +228,8 @@ export class DbMcpServer {
     adapter.registerTools(this.server, this.toolFilter);
     adapter.registerResources(this.server);
     adapter.registerPrompts(this.server);
+    // Re-apply idempotently so lazily initialized prompt/template handlers are scope-patched
+    applyScopePatches(this.server);
 
     // Wire up schema changed event to push resource updates
     adapter.on("schemaChanged", () => {
@@ -297,6 +302,11 @@ export class DbMcpServer {
    */
   async shutdown(): Promise<void> {
     logger.info("Shutting down db-mcp server...", { module: "SERVER" });
+
+    if (this.healthInterval !== undefined) {
+      clearInterval(this.healthInterval);
+      this.healthInterval = undefined;
+    }
 
     if (this.transportHandle) {
       await this.transportHandle.close();

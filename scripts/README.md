@@ -10,8 +10,8 @@ This directory contains internal tooling and utility scripts used for repository
 - **`cleanup-ports.ts`**: Frees local development/testing ports held by stale server processes.
 - **`generate-docs.ts`**: Generates reference markdown documentation from tool/resource metadata.
 - **`generate-server-instructions.ts`**: Generates or updates MCP server instructions/documentation dynamically based on schemas or capabilities.
-- **`run-checks.ts`**: Runs ESLint (`lint`), `tsc --noEmit` (`typecheck`), file-length checks, and code-map updates.
+- **`run-checks.ts`**: Runs ESLint (`lint`), `tsgo --noEmit` (`typecheck`), file-length checks (`checkFileLengths()`), and code-map updates.
 - **`update-badges.ts`**: Automates the updating of status badges (like test coverage or CI status) within the repository's `README.md`.
 - **`update-code-map.ts`**: Regenerates the repository code map index.
 
-You can typically run these scripts via `npx tsx scripts/<script-name>.ts` or through designated package.json scripts (e.g., `pnpm run ...`).
+You can typically run these scripts via `pnpm exec tsx scripts/<script-name>.ts` or through designated `package.json` scripts (e.g., `pnpm run lint`, `pnpm run typecheck`, `pnpm run generate:docs`).

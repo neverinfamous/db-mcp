@@ -13,9 +13,9 @@ If you need to update a tool group's instructions or the general gotchas, follow
 1. Modify the relevant `.md` file in this directory (e.g., `gotchas.md`, `core.md`, etc.).
 2. Run the generator script to compile these markdown files into TypeScript constant modules:
    ```bash
-   npm run generate:instructions
+   pnpm run generate:instructions
    ```
-   _(or `npx tsx scripts/generate-server-instructions.ts`)_
+   _(or `pnpm exec tsx scripts/generate-server-instructions.ts`)_
 3. The generator script converts your markdown into escaped strings embedded in the `src/constants/server-instructions/` generated modules.
 4. **Never** attempt to add `README.md` into the generator logic. The generation script automatically ignores any file ending in `.md` and starting with `readme` (case-insensitive).
 

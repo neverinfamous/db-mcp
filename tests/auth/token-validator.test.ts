@@ -198,7 +198,7 @@ describe("TokenValidator", () => {
       expect(result.claims?.scopes).toEqual(["read", "full"]);
     });
 
-    it("should default missing claims gracefully", async () => {
+    it("should reject tokens missing a valid exp claim", async () => {
       const payload = {}; // no sub, exp, iat
 
       mockJwtVerify.mockResolvedValueOnce({
@@ -208,9 +208,24 @@ describe("TokenValidator", () => {
 
       const result = await validator.validate("minimal.jwt.token");
 
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("exp");
+    });
+
+    it("should default optional claims when exp is valid", async () => {
+      const futureExp = Math.floor(Date.now() / 1000) + 3600;
+      const payload = { exp: futureExp };
+
+      mockJwtVerify.mockResolvedValueOnce({
+        payload,
+        protectedHeader: { alg: "RS256" },
+      });
+
+      const result = await validator.validate("valid-exp-minimal.jwt.token");
+
       expect(result.valid).toBe(true);
       expect(result.claims?.sub).toBe("unknown");
-      expect(result.claims?.exp).toBe(0);
+      expect(result.claims?.exp).toBe(futureExp);
       expect(result.claims?.iat).toBe(0);
       expect(result.claims?.scopes).toEqual([]);
     });

@@ -110,13 +110,10 @@ export function getStatsSummaryOutliersAnomaliesConditionOptionKeys(
     methodName === "anomalies" ||
     methodName === "detectAnomalies" ||
     methodName === "queryAnomalies" ||
-    methodName === "statsDetectAnomalies" ||
     scopedKey === "performance.detectQueryAnomalies" ||
     scopedKey === "performance.anomalies" ||
     scopedKey === "performance.detectAnomalies" ||
-    scopedKey === "performance.queryAnomalies" ||
-    scopedKey === "stats.statsDetectAnomalies" ||
-    scopedKey === "stats.detectAnomalies"
+    scopedKey === "performance.queryAnomalies"
   )
     return new Set([
       "conditions",

@@ -34,9 +34,9 @@ const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
 
 const CSV_ADMIN_METHODS = new Set([
   "indexHitRate", "hitRate",
-  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
-  "detectBloatRisk", "bloatRisk", "bloat", "detectBloat", "statsDetectBloat",
-  "detectSchemaRisks", "schemaRisks", "risks", "statsDetectSchemaRisks",
+  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies",
+  "detectBloatRisk", "bloatRisk", "bloat", "detectBloat",
+  "detectSchemaRisks", "schemaRisks", "risks",
   "activeLocks", "locks", "verifyBackup", "verify", "checkBackup", "backup", "restore", "restoreBackup",
   "load", "spatialiteLoad", "spatialiteCreateTable", "createTable",
   "vectorCreateTable", "store", "vectorStore", "batchStore", "vectorBatchStore", "batchInsert", "search", "vectorSearch", "find",
@@ -46,7 +46,7 @@ const CSV_ADMIN_METHODS = new Set([
 const COLUMNS_ARRAY_METHODS = new Set([
   "statsSummary", "summary", "describe",
   "statsRegression", "regression", "regress", "statsHypothesis", "hypothesis", "concat", "textConcat",
-  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies", "statsDetectAnomalies",
+  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies",
 ]);
 const ORDER_BY_SET_METHODS = new Set([
   "windowRowNumber", "rowNumber", "statsWindowRowNumber", "windowRank", "rank", "statsWindowRank",
@@ -308,8 +308,7 @@ export function normalizeSingleArg(
       (methodName === "detectQueryAnomalies" ||
         methodName === "anomalies" ||
         methodName === "detectAnomalies" ||
-        methodName === "queryAnomalies" ||
-        methodName === "statsDetectAnomalies")
+        methodName === "queryAnomalies")
     ) {
       return { columns: arg };
     }

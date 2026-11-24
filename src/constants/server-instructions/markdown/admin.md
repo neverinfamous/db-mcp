@@ -1,4 +1,4 @@
-# db-mcp Help — Database Administration (31N/30W tools) + Server Audit (7 tools)
+# db-mcp Help — Database Administration (26 tools) + Server Audit & Config (7 tools)
 
 ## Maintenance
 
@@ -66,19 +66,6 @@ sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" }); // checkpoint 
 
 - `sqlite_index_stats({ table: "orders" })` — stats for explicit indexes (excludes SQLite autoindexes by default, use `excludeSystemIndexes: false` to include)
 
-## Views
-
-```javascript
-sqlite_create_view({
-  viewName: "active_orders",
-  selectQuery: "SELECT * FROM orders WHERE status = 'active'",
-});
-sqlite_create_view({ viewName: "v", selectQuery: "...", replace: true }); // CREATE OR REPLACE
-sqlite_create_view({ viewName: "v", selectQuery: "...", ifNotExists: true }); // CREATE IF NOT EXISTS
-sqlite_list_views(); // list all views
-sqlite_drop_view({ viewName: "active_orders" });
-```
-
 ## Virtual Tables
 
 ```javascript
@@ -89,11 +76,11 @@ sqlite_virtual_table_info({ tableName: "articles_fts" }); // module and column i
 sqlite_drop_virtual_table({ tableName: "old_fts", ifExists: true });
 ```
 
-## Generate Series (pure JS)
+## Series Table
 
 ```javascript
-sqlite_generate_series({ start: 1, stop: 100, step: 5 }); // returns array of values
 // ⚠️ Creates a REGULAR table (not virtual) — use sqlite_drop_table to remove
+// (For sequence generation without creating a table, use sqlite_generate_series in the schema group)
 sqlite_create_series_table({ tableName: "numbers", start: 1, stop: 1000 });
 ```
 

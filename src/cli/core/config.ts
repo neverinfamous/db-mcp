@@ -8,12 +8,28 @@ import { loadEnvConfig } from "../env.js";
 import { isRecord } from "../../utils/type-guards.js";
 
 export const ConfigOptionsSchema = z.object({
-  config: z.string().optional(),
+  config: z
+    .string()
+    .refine((s) => s.trim().length > 0, "Config path cannot be blank")
+    .optional(),
 });
 
 export type ConfigOptions = z.infer<typeof ConfigOptionsSchema>;
 
+const FORBIDDEN_CONFIG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SENSITIVE_CONFIG_KEY_RE =
+  /(?:token|secret|password|passwd|encryptionkey|privatekey|apikey|api_key|jwksuri)/i;
+
+export function isSensitiveConfigKey(key: string): boolean {
+  return SENSITIVE_CONFIG_KEY_RE.test(key);
+}
+
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
+  const parts = key.split(".");
+  if (parts.length === 0 || parts.some((p) => p.trim() === "" || FORBIDDEN_CONFIG_KEYS.has(p))) {
+    throw new Error(`Invalid or unsafe configuration key: '${key}'`);
+  }
+
   const explorer = cosmiconfigSync("db-mcp");
   const result = options.config
     ? explorer.load(options.config)
@@ -31,25 +47,37 @@ export async function setConfigValue(key: string, value: string, options: Config
   let parsedValue: unknown = value;
   if (value === "true") parsedValue = true;
   else if (value === "false") parsedValue = false;
-  else if (!isNaN(Number(value))) parsedValue = Number(value);
+  else if (/^-?\d+(?:\.\d+)?$/.test(value)) {
+    const num = Number(value);
+    if (Number.isFinite(num)) parsedValue = num;
+  }
 
-  const parts = key.split(".");
-  let current = configObj;
+  let current: Record<string, unknown> = configObj;
   for (let i = 0; i < parts.length - 1; i++) {
     const part = parts[i];
     if (part === undefined) continue;
-    const next = current[part];
+    const next = Object.hasOwn(current, part) ? current[part] : undefined;
     if (isRecord(next)) {
       current = next;
     } else {
       const created: Record<string, unknown> = {};
-      current[part] = created;
+      Object.defineProperty(current, part, {
+        value: created,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
       current = created;
     }
   }
   const lastPart = parts[parts.length - 1];
   if (lastPart !== undefined) {
-    current[lastPart] = parsedValue;
+    Object.defineProperty(current, lastPart, {
+      value: parsedValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
 
   // Validate the mutated configuration before saving to disk
@@ -57,13 +85,13 @@ export async function setConfigValue(key: string, value: string, options: Config
   const envConfig = loadEnvConfig();
   resolveServerConfig({}, configObj, envConfig);
 
-  // Write changes
+  // Write changes with owner-only permissions
   if (filepath) {
-    if (filepath.endsWith(".yaml") || filepath.endsWith(".yml")) {
-      await fs.writeFile(filepath, yaml.stringify(configObj), "utf-8");
-    } else {
-      await fs.writeFile(filepath, JSON.stringify(configObj, null, 2), "utf-8");
-    }
+    const serialized =
+      filepath.endsWith(".yaml") || filepath.endsWith(".yml")
+        ? yaml.stringify(configObj)
+        : JSON.stringify(configObj, null, 2);
+    await fs.writeFile(filepath, serialized, { encoding: "utf-8", mode: 0o600 });
   }
 
   return { key, value: parsedValue, filepath: filepath ?? "" };

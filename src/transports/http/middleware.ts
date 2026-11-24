@@ -79,22 +79,39 @@ export function setupHostValidation(state: HttpTransportState): void {
     : [];
 
   state.app.use((req: Request, res: Response, next: () => void) => {
+    const rawHost = req.headers.host;
+    if (
+      typeof rawHost !== "string" ||
+      rawHost.trim() === "" ||
+      /[@/?#\\]/.test(rawHost)
+    ) {
+      logger.warn("Rejected request with missing or malformed Host header", {
+        module: "HTTP",
+        code: "AUTH_HOST_REJECTED",
+      });
+      res.status(403).json({
+        error: "forbidden",
+        error_description: "Missing or malformed Host header.",
+      });
+      return;
+    }
+
     // req.hostname is derived from the Host header (or X-Forwarded-Host if trust proxy is on)
     const host = req.hostname?.toLowerCase();
 
     // Always allow localhost and loopback addresses
-    if (!host || host === "localhost" || host === "127.0.0.1" || host === "::1") {
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
       next();
       return;
     }
 
     // Check against allowed hosts
-    if (allowedHosts.length > 0 && allowedHosts.includes(host)) {
+    if (host && allowedHosts.length > 0 && allowedHosts.includes(host)) {
       next();
       return;
     }
 
-    logger.warn(`Rejected request with unrecognized host: ${host}`, {
+    logger.warn(`Rejected request with unrecognized host: ${host ?? "<empty>"}`, {
       module: "HTTP",
       code: "AUTH_HOST_REJECTED",
     });
@@ -116,19 +133,28 @@ export function setupHostValidation(state: HttpTransportState): void {
 export function matchesCorsOrigin(origin: string, pattern: string): boolean {
   if (pattern === "*") return true;
   if (pattern.startsWith("*.")) {
-    // Wildcard subdomain: "*.example.com" matches "https://app.example.com"
-    const domain = pattern.slice(1); // ".example.com"
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    const hostname = parsed.hostname.toLowerCase();
     // Enforce HTTPS for wildcard subdomain patterns to prevent protocol downgrade,
-    // but exempt localhost/127.0.0.1 for development workflows (e.g., Playwright E2E)
+    // but exempt localhost/127.0.0.1/::1 for development workflows (e.g., Playwright E2E)
     const isLocalDev =
-      origin === "http://localhost" ||
-      origin.startsWith("http://localhost:") ||
-      origin === "http://127.0.0.1" ||
-      origin.startsWith("http://127.0.0.1:") ||
-      origin === "http://[::1]" ||
-      origin.startsWith("http://[::1]:");
-    if (!isLocalDev && !origin.startsWith("https://")) return false;
-    return origin.endsWith(domain) && origin.length > domain.length;
+      parsed.protocol === "http:" &&
+      (hostname === "localhost" ||
+        hostname === "127.0.0.1" ||
+        hostname === "[::1]" ||
+        hostname === "::1");
+    if (!isLocalDev && parsed.protocol !== "https:") return false;
+
+    const domain = pattern.slice(1).toLowerCase(); // ".example.com"
+    return hostname.endsWith(domain) && hostname.length > domain.length;
   }
   return origin === pattern;
 }

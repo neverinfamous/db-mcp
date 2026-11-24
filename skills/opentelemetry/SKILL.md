@@ -1,85 +1,61 @@
 ---
 name: opentelemetry
-version: 1.0.0
-tags:
-  - "agent-skill"
-description: |
-  Observability standards using OpenTelemetry. Use when instrumenting applications for distributed tracing, metrics, and structured logging. SECURITY: Ensure sensitive PII/secrets are scrubbed before logging.
-  Triggers on: "OpenTelemetry", "OTel", "distributed tracing", "metrics", "structured logging", "OTLP", "telemetry".
+description: Production observability standards for OpenTelemetry (OTLP traces, metrics, structured logs) and db-mcp telemetry endpoints (`sqlite://metrics`, `--metrics-export`, Prometheus `/metrics`, `AUDIT_LOG`). Use when instrumenting telemetry, configuring collectors, or debugging db-mcp metrics/audit pipelines. Do NOT use for SQL query authoring or unrelated application business logic.
+license: MIT
+metadata:
+  author: db-mcp
+  version: "2.0.0"
 ---
 
-# OpenTelemetry (OTel)
+# OpenTelemetry & db-mcp Observability
 
-Production standards for instrumenting applications to achieve high-fidelity observability.
+Production standards for instrumenting applications and operating `db-mcp` telemetry pipelines safely.
 
 ## 1. Distributed Tracing
 
-- **Auto-Instrumentation & eBPF**: Rely heavily on auto-instrumentation and "OTel Blueprints." Manual spans are reserved specifically for complex business logic.
-- **Trace Context Propagation**: Always propagate the `traceparent` and `tracestate` headers across HTTP and RPC boundaries (using W3C Trace Context).
-- **Span Granularity**: Create spans for logical units of work. Avoid creating spans for every single function call (which causes overhead). Focus on:
-  - Incoming HTTP requests
-  - Database queries
-  - GenAI Observability (tracking LLM calls, token exchanges, tool invocations)
-  - Background task executions
-- **Semantic Conventions**: Use standardized span attributes (e.g., `http.method`, `http.status_code`, `db.system`). Do not invent custom attribute names when standard ones exist.
-- **GenAI Semantic Conventions**: When tracing LLM interactions, agent orchestration, or Model Context Protocol (MCP) tool calls, you MUST use the official `gen_ai.*` semantic conventions (e.g., `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.prompt_tokens`). This ensures observability vendors (like Datadog) can properly map and analyze AI token usage and latency.
+- **Auto-Instrumentation & Manual Spans**: Use auto-instrumentation for HTTP/DB transport boundaries and reserve manual spans for complex operations.
+- **Trace Context Propagation**: Propagate W3C `traceparent` and `tracestate` headers across HTTP and RPC boundaries.
+- **Semantic Conventions**: Follow standard OpenTelemetry conventions (`http.request.method`, `http.response.status_code`, `db.system.name`) and `gen_ai.*` attributes (`gen_ai.system`, `gen_ai.usage.*`) for MCP/LLM tool invocations.
 
 ## 2. Span Implementation Guidelines
 
-- **Status and Errors**: explicitly set the span status to `Error` when an exception occurs, and record the exception object on the span.
-- **Payloads**: Avoid logging sensitive PII or massive payloads in span attributes. Log structural identifiers (e.g., `user.id`, `tenant.id`).
+- **Status and Errors**: Set span status to `ERROR` and record the exception (`span.recordException`) when failures occur.
+- **PII & Secret Hygiene**: Never attach raw passwords, tokens, connection secrets, SQLCipher keys, or unredacted PII to span attributes or metric labels.
 
 ```typescript
-// Example: Creating a Span in Node.js
-tracer.startActiveSpan('database.query', (span) => {
+tracer.startActiveSpan("database.query", (span) => {
   try {
-    span.setAttribute('db.statement', queryText)
-    const result = db.execute(queryText)
-    span.setStatus({ code: SpanStatusCode.OK })
-    return result
+    span.setAttribute("db.system.name", "sqlite");
+    const result = execute();
+    span.setStatus({ code: SpanStatusCode.OK });
+    return result;
   } catch (error) {
-    span.recordException(error)
-    span.setStatus({ code: SpanStatusCode.ERROR, message: error.message })
-    throw error
+    span.recordException(error);
+    span.setStatus({ code: SpanStatusCode.ERROR });
+    throw error;
   } finally {
-    span.end()
+    span.end();
   }
-})
+});
 ```
 
-## 3. Metrics & Exposition Hygiene
+## 3. Metrics & db-mcp Exposition Hygiene
 
-- **RED Metrics**: Focus on Rate (requests/sec), Errors (error rate), and Duration (latency distribution).
-- **Histograms over Summaries**: Use Histograms for latency measurements to allow accurate percentile aggregations across distributed instances.
-- **OTLP Cumulative Monotonic Sum Invariant**: Only export `aggregationTemporality: CUMULATIVE` with `isMonotonic: true` for values that strictly increase over the process lifetime. Snapshots of active resources that drop when connections close (such as open MySQL Router connection byte totals) **MUST** be emitted as `gauge` (or accumulated monotonically across closed connections), never as monotonic cumulative sums.
-- **Prometheus 0.0.4 `/metrics` Hygiene**: Serve `Content-Type: text/plain; version=0.0.4; charset=utf-8`, escape `\`, `"`, and `\n` in label values, never emit `# HELP`/`# TYPE` headers with zero sample lines, and protect `0.0.0.0`-bound `/metrics` listeners with `ALLOWED_HOSTS` / loopback Host validation (exposing scrape endpoints to rate-limit bypass without unauthenticated leak).
+- **RED Metrics**: Track Request rate, Error rate, and Duration histograms for percentile (`p50`/`p95`/`p99`) aggregation.
+- **OTLP Cumulative Monotonic Sum Invariant**: Emit `CUMULATIVE` + `isMonotonic: true` only for values that strictly increase over the process lifetime; emit active connection/session counts as gauges.
+- **db-mcp Streaming & Prometheus `/metrics`**:
+  - In-memory summary is always available via the `sqlite://metrics` MCP resource (`application/yaml`).
+  - Enable HTTP exposition via `--metrics-export prometheus` (or `--metrics-export otlp,prometheus` / `METRICS_EXPORT`), exposing `/metrics` on HTTP transport (`:3100/metrics`) or `--metrics-port` sidecar listener (`:3130/metrics` when running stdio).
+  - Serve `Content-Type: text/plain; version=0.0.4; charset=utf-8`, escape `\`, `"`, and `\n` in label values, never emit empty metric headers, and restrict `0.0.0.0`-bound listeners with `ALLOWED_HOSTS` / loopback Host validation.
 
-## 4. Exporters and Infrastructure
+## 4. Exporters & Infrastructure
 
-- **OTLP Exporters**: Always export telemetry using the OpenTelemetry Protocol (OTLP) via gRPC or HTTP to an OpenTelemetry Collector, rather than exporting directly to backend vendors (Datadog, Honeycomb) from the application.
-- **Data Transport**: The ecosystem is adopting the OpenTelemetry Arrow Protocol (OTAP) for highly performant, columnar data transport.
-- **Batching**: Use batch span processors (`BatchSpanProcessor`) in production to minimize performance overhead. Only use `SimpleSpanProcessor` for local debugging.
+- **OTLP Collector Routing**: Export telemetry via OTLP (gRPC or HTTP `:4318`) to an OpenTelemetry Collector or Datadog Agent rather than embedding vendor SDK credentials inside worker code.
+- **Batching**: Use `BatchSpanProcessor` in production; reserve `SimpleSpanProcessor` for local debugging.
+- **Container Host Resolution**: Use `${DD_REPORTED_HOSTNAME:-db-mcp-host}` and `host.docker.internal` (never hardcode machine-specific hostnames or host LAN/WSL vEthernet IPs in Compose/Prometheus templates).
 
-## 5. Cloudflare Workers Integration
+## 5. Structured Logging & Audit Separation
 
-- **Trace Exporters**: When running on Cloudflare Workers, standard OTLP exporters may fail due to runtime constraints. Use `@microlabs/otel-cf-workers` or specifically tailored fetch-based HTTP exporters for compatibility.
-- **Context Preservation**: Always wrap the Worker's `fetch` handler or Scheduled handler using the telemetry wrapper to ensure trace context flows correctly through the V8 isolate.
-
-## 6. Structured Logging
-
-- **Native OTel Logs SDK**: The OpenTelemetry Logs signal is now stable. Prefer using the native OTel Logs SDK (or an OTel-native appender) to emit logs directly as OTLP rather than wrapping legacy, unstructured loggers.
-- **Correlated Logs**: Ensure all log lines emit the current `trace_id` and `span_id`. This allows bridging between logs and traces. (The native OTel Logs SDK handles this automatically via Context).
-- **JSON Format**: Output logs in JSON format in production. Avoid unstructured string logging.
-
-## 7. Security Gates
-
-- **PII / Secrets Scrubbing**: Ensure sensitive PII, API keys, and secrets are scrubbed before logging attributes to spans or metrics. Never include passwords or tokens in trace attributes.
-- **Audit Logging**: Configure each server's explicit audit log variable cleanly when separating live audit writes from metrics read-back (e.g., `AUDIT_LOG_PATH` + `--audit-log` in `mysql-mcp-exporter`, or `AUDIT_LOG` / `--audit-log` in `db-mcp`).
-
-## 8. Related Skills
-
-- **`datadog`**: OpenMetrics v2 scraping (`openmetrics_endpoint`, `timeout: 10`, `.count` counter translation), OTLP HTTP `:4318` ingestion, and `pup` CLI telemetry validation.
-- **`mysql-mcp-infrastructure`**: Exporter Compose deployment, `ALLOWED_HOSTS`, `AUDIT_LOG_PATH`, and `mysql-router-telemetry` OTLP sidecar configuration.
-- **`mysql-router`** & **`proxysql`**: Router REST API endpoints polled for OTLP telemetry and proxy connection-pool health.
-- **`docker`** & **`wsl`**: Native WSL2 container networking (`host.docker.internal`, loopback relays) and Compose v5 deployment standards.
+- **Correlated JSON Logs**: Emit structured JSON logs to `stderr` (preserving MCP `stdout` JSON-RPC framing on stdio) with `trace_id` / `span_id` and `requestId` correlation.
+- **Audit Logging**: Separate live audit trail writes (`--audit-log <path>` / `AUDIT_LOG`, `--audit-redact`, `--audit-reads`) from metric read-backs (`sqlite://metrics`, `sqlite_audit_search`). Protect OAuth tokens, audit paths (`ALLOWED_IO_ROOTS`), and config outputs against secret disclosure.
 

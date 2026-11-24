@@ -1,6 +1,6 @@
 # db-mcp Resource Testing Plan
 
-Please test all db-mcp resources (11 data + up to 11 help) using the test database (data/test.db) and concisely report any issues.
+Please test all db-mcp resources (11 data + up to 14 help) using the test database (`data/test.db`) and concisely report any issues.
 
 ## Resources to Test
 
@@ -25,13 +25,12 @@ Please test all db-mcp resources (11 data + up to 11 help) using the test databa
 ### 1. sqlite_schema — Full Database Schema
 
 **URI:** `sqlite://schema`  
-**Test:** Read the schema resource and verify it contains all 11 test tables.
+**Test:** Read the schema resource and verify it contains the baseline tables and view (`12` tables + `test_view_jsonb_docs`).
 
 **Expected Output:**
 
 - JSON with table definitions including columns, types, and constraints
-- Should include: test_products, test_orders, test_jsonb_docs, test_articles, test_users, test_measurements, test_embeddings, test_locations, test_categories, test_events
-- **Note:** FTS5 virtual tables (test_articles_fts and shadow tables) are intentionally filtered out
+- **Note:** FTS5 virtual tables (`test_articles_fts` and shadow tables) are intentionally filtered out
 
 ---
 
@@ -42,8 +41,8 @@ Please test all db-mcp resources (11 data + up to 11 help) using the test databa
 
 **Expected Output:**
 
-- JSON array of table objects
-- Should list **10 tables** (FTS5 virtual tables are intentionally filtered for cleaner output)
+- JSON array of baseline objects
+- Lists **13 entries** (`12` tables + `1` view `test_view_jsonb_docs`; FTS5 virtual tables are filtered)
 - Each entry should have: name, type, columns (array with full column definitions)
 
 ---
@@ -206,19 +205,23 @@ Verify that group-specific help resources are only registered when the correspon
 | `sqlite_help_transactions`  | `sqlite://help/transactions`  | transactions group enabled  |
 | `sqlite_help_introspection` | `sqlite://help/introspection` | introspection group enabled |
 | `sqlite_help_migration`     | `sqlite://help/migration`     | migration group enabled     |
+| `sqlite_help_schema`        | `sqlite://help/schema`        | schema group enabled        |
+| `sqlite_help_performance`   | `sqlite://help/performance`   | performance group enabled   |
+| `sqlite_help_monitoring`    | `sqlite://help/monitoring`    | monitoring group enabled    |
 
 If a group-specific help resource is available, read it and verify it contains relevant tool reference content (tool names, parameters, usage notes).
 
-> **Note:** Help resources are tested more thoroughly by the `test-help-resources.mjs` integration script, which spins up separate server instances with different `--tool-filter` values.
+> **Note:** Help resources are tested via Playwright (`tests/e2e/help-resources.spec.ts`) and MCP SDK calls across tool filter configurations.
 
-**Test C — Tool Annotations (`openWorldHint`):**
+**Test C — Tool Annotations (`openWorldHint`, `idempotentHint`):**
 
-Call `tools/list` and verify that tools accurately report their `openWorldHint` in their annotations. `openWorldHint` should be `true` for tools that interact with the external file system (e.g., `ADMIN_FS`, `WRITE_FS`) or execute arbitrary logic (`CODEMODE`), and `false` for all standard database operations.
+Call `tools/list` and verify that tools accurately report `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` in their annotations. `openWorldHint` should be `true` for tools that interact with the external file system (e.g., `ADMIN_FS`, `WRITE_FS`) or execute arbitrary logic (`CODEMODE`), and `false` for all standard database operations.
 
 | Check                               | Expected                                        |
 | ----------------------------------- | ----------------------------------------------- |
 | All tools have `annotations` object | ✅ Present on every tool                        |
 | `openWorldHint` values              | `true` for FS/CodeMode tools, `false` otherwise |
+| `idempotentHint` values             | Explicitly defined on every tool                |
 
 ---
 
@@ -308,7 +311,7 @@ node test-server/scripts/test-tool-annotations.mjs
 | Metric                    | Value                                        |
 | ------------------------- | -------------------------------------------- |
 | Data resources to test    | 11                                           |
-| Help resources to test    | 1 (sqlite://help) + up to 10 group-specific  |
+| Help resources to test    | 1 (sqlite://help) + up to 13 group-specific  |
 | Static resources          | 10                                           |
 | Templated resources       | 1 (sqlite_table_schema with URI parameter)   |
 | Protocol validation tests | 2 (help resource content + tool annotations) |

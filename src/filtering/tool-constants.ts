@@ -5,7 +5,7 @@
  *
  * GROUP TOOLS (adapter-registered, accessible via Code Mode sqlite.help()):
  *   core: 13 tools (core/queries.ts, core/datetime.ts, core/versioning.ts)
- *   schema: 16 tools (core/tables.ts, core/indexes.ts, core/triggers.ts, core/constraints.ts, core/alter-table.ts, virtual/views.ts)
+ *   schema: 16 tools (core/tables.ts, core/indexes.ts, core/triggers.ts, core/constraints.ts, core/alter-table.ts, virtual/views.ts, virtual/extensions.ts)
  *   performance: 6 tools (performance/explain.ts, stats/anomaly-detection.ts, stats/schema-risks.ts)
  *   monitoring: 5 tools (monitoring/locks.ts, monitoring/stats.ts)
  *   json: 25 tools (json-operations/crud+query+transform+security+diff.ts, json-helpers/read+write.ts)
@@ -21,10 +21,10 @@
  *   Subtotal: 151 WASM / 177 Native (excluding Code Mode)
  *
  * AUDIT & ADMIN TOOLS (server-level, MCP-only — NOT exposed in Code Mode):
- *   7 tools (server/registration/audit-tools.ts, admin-tools.ts)
+ *   7 tools (server/registration/audit-tools/*, admin-tools.ts)
  *
  * TOOL COUNT TAXONOMY:
- *   Group tools:  177 Native / 151 WASM  (14 groups excluding Code Mode)
+ *   Group tools:  177 Native / 151 WASM  (13 domain groups excluding Code Mode)
  *   Audit tools:    7 Native /   7 WASM  (MCP-only)
  *   Inventory:    184 Native / 158 WASM  (Group + Audit)
  *   Built-in:       4 /   4              (server_info, health, adapters, execute_code)
@@ -180,7 +180,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "pragma_optimize",
     "pragma_settings",
     "pragma_table_info",
-    // Virtual Table Tools (13: views.ts, vtable.ts, extensions.ts, analysis.ts)
+    // Virtual Table & Extension Tools (9: vtable.ts, extensions.ts, analysis.ts)
     "dbstat",
     "vacuum",
     "list_virtual_tables",
@@ -287,22 +287,22 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
  * These provide shortcuts for common use cases.
  */
 export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
-  // General development - Core + JSON (50 WASM / 50 Native)
+  // General development - Core + Schema + JSON (+ Code Mode = 55)
   starter: ["core", "schema", "json", "codemode"],
 
-  // Data analysis - Core + Stats (42 WASM / 48 Native)
+  // Data analysis - Core + Stats (+ Code Mode = 28 WASM / 34 Native)
   analytics: ["core", "stats", "codemode"],
 
-  // Search workloads - Core + Text + Vector (51 WASM / 56 Native)
+  // Search workloads - Core + Text + Vector (+ Code Mode = 40 WASM / 45 Native)
   search: ["core", "text", "vector", "codemode"],
 
-  // Geospatial workloads - Core + Geo + Vector (40 WASM / 47 Native)
+  // Geospatial workloads - Core + Geo + Vector (+ Code Mode = 29 WASM / 36 Native)
   spatial: ["core", "geo", "vector", "codemode"],
 
-  // Schema development - Core + Introspection + Migration (41 tools)
+  // Schema development - Core + Schema + Introspection + Migration (+ Code Mode = 46)
   "dev-schema": ["core", "schema", "introspection", "migration", "codemode"],
 
-  // Bare minimum - Core (13 tools)
+  // Bare minimum - Core (+ Code Mode = 14)
   minimal: ["core", "codemode"],
 
   // All group tools enabled (177 Native / 151 WASM — see TOOL COUNT TAXONOMY above)

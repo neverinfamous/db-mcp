@@ -1,9 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { PromptDefinition, RequestContext } from "../../types/index.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
+import { ValidationError } from "../../utils/errors/classes.js";
 
 // Interface for adapter methods needed by prompt registration
 export interface PromptRegistrationAdapter {
@@ -16,24 +18,19 @@ export interface PromptRegistrationAdapter {
 
 /**
  * Build argsSchema from prompt argument definitions.
- *
- * Per mcp-builder §1.4 — omit argsSchema when all arguments are optional
- * (SDK parses `undefined` as failure for Zod objects). Only set argsSchema
- * when at least one argument has `required: true`.
+ * Always register argsSchema when `arguments` is non-empty so all-optional
+ * prompts (e.g., `sqlite_documentation`) still receive `(args)` instead of `(extra)`.
  */
 function buildArgsSchema(
   args: PromptDefinition["arguments"],
 ): Record<string, z.ZodType> | undefined {
   if (!args || args.length === 0) return undefined;
 
-  const hasRequired = args.some((a) => a.required === true);
-  if (!hasRequired) return undefined;
-
   const schema: Record<string, z.ZodType> = {};
   for (const arg of args) {
     const field = z
       .string()
-      .max(200, "Argument too long")
+      .max(10_000, "Argument too long")
       .describe(arg.description);
     schema[arg.name] = arg.required ? field : field.optional();
   }
@@ -68,7 +65,15 @@ export function registerPromptImpl(
 
     const context = adapter.createContext();
     const safeArgs: Record<string, string> = args ?? {};
-    const result = await prompt.handler(safeArgs, context);
+    let result: unknown;
+    try {
+      result = await prompt.handler(safeArgs, context);
+    } catch (error: unknown) {
+      if (error instanceof ValidationError) {
+        throw new McpError(ErrorCode.InvalidParams, error.message);
+      }
+      throw error;
+    }
     const sanitizedResult = sanitizePromptInjection(result);
 
     interface MessageShape { role: "user" | "assistant"; content: { type: "text"; text: string } }
@@ -121,7 +126,19 @@ export function registerPromptImpl(
         const safeArgs: Record<string, string> = {};
         if (args !== undefined && args !== null) {
           for (const [key, value] of Object.entries(args)) {
-            safeArgs[key] = String(value);
+            if (value !== undefined) {
+              if (typeof value === "string") {
+                safeArgs[key] = value;
+              } else if (
+                typeof value === "number" ||
+                typeof value === "boolean" ||
+                typeof value === "bigint"
+              ) {
+                safeArgs[key] = String(value);
+              } else {
+                safeArgs[key] = JSON.stringify(value);
+              }
+            }
           }
         }
         return handleResult(safeArgs);
@@ -131,15 +148,7 @@ export function registerPromptImpl(
     server.registerPrompt(
       prompt.name,
       { description: prompt.description, ...iconOpts },
-      async (args) => {
-        const safeArgs: Record<string, string> = {};
-        if (args !== undefined && args !== null) {
-          for (const [key, value] of Object.entries(args)) {
-            safeArgs[key] = String(value);
-          }
-        }
-        return handleResult(safeArgs);
-      },
+      async () => handleResult({}),
     );
   }
 }

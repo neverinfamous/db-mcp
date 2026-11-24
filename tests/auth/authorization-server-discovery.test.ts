@@ -6,11 +6,18 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { lookup } from "node:dns/promises";
 import {
   AuthorizationServerDiscovery,
   createAuthServerDiscovery,
 } from "../../src/auth/authorization-server-discovery.js";
 import { AuthServerDiscoveryError } from "../../src/auth/errors.js";
+
+vi.mock("node:dns/promises", () => ({
+  lookup: vi.fn().mockResolvedValue([{ address: "93.184.216.34", family: 4 }]),
+}));
+
+const mockLookup = lookup as unknown as ReturnType<typeof vi.fn>;
 
 // =============================================================================
 // Helpers
@@ -363,6 +370,43 @@ describe("AuthorizationServerDiscovery", () => {
     it("getAuthServerUrl should return the configured URL", () => {
       const disc = createDiscovery();
       expect(disc.getAuthServerUrl()).toBe(AUTH_SERVER_URL);
+    });
+  });
+
+  describe("discover — SSRF and response size guards", () => {
+    it("should reject metadata URL resolving to private RFC1918 IP", async () => {
+      mockLookup.mockResolvedValueOnce([{ address: "10.0.0.5", family: 4 }]);
+      const disc = createDiscovery();
+      await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
+    });
+
+    it("should reject metadata URL resolving to loopback IP in non-development mode", async () => {
+      mockLookup.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
+      const disc = createDiscovery();
+      await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
+    });
+
+    it("should reject metadata responses exceeding 1 MB", async () => {
+      mockLookup.mockResolvedValueOnce([
+        { address: "93.184.216.34", family: 4 },
+      ]);
+      const oversizedPayload = JSON.stringify({
+        ...VALID_METADATA,
+        extra: "x".repeat(1_050_000),
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          ok: true,
+          headers: new Headers({
+            "content-length": String(Buffer.byteLength(oversizedPayload)),
+          }),
+          text: () => Promise.resolve(oversizedPayload),
+        }),
+      );
+
+      const disc = createDiscovery();
+      await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
   });
 

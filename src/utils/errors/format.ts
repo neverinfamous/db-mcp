@@ -179,7 +179,9 @@ export function formatHandlerError(
         error: sanitizeErrorMessage(zodMessage),
         code: "VALIDATION_ERROR",
         category: ErrorCategory.VALIDATION,
-        suggestion: undefined,
+        suggestion:
+          findSuggestion(zodMessage)?.suggestion ??
+          "Check parameter names, types, and required fields against the tool schema.",
         recoverable: false,
         details: undefined,
       };

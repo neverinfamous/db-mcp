@@ -10,7 +10,9 @@
     "db-mcp": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "skills/sqlite",
+    "skills/opentelemetry"
   ],
   "scripts": {
     "install": "echo \"Skipping automatic native build to preserve optional dependencies\"",
@@ -26,7 +28,6 @@
     "lint:fix": "eslint src --cache --cache-location node_modules/.cache/eslintcache --fix && tsx scripts/run-checks.ts lint",
     "lint:json": "eslint src --cache --cache-location node_modules/.cache/eslintcache --format json --output-file eslint-results.json",
     "typecheck": "tsx scripts/run-checks.ts typecheck",
-    "typecheck:tests": "tsc --noEmit --project tsconfig.test.json",
     "check": "tsx scripts/run-checks.ts",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -84,8 +85,7 @@
     "sql.js": "^1.15.2",
     "sqlite-parser": "^1.0.1",
     "yaml": "^2.9.1",
-    "zod": "^4.6.7",
-    "zod-to-json-schema": "^3.25.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

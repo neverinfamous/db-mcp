@@ -1,4 +1,4 @@
-# db-mcp Help — Statistical Analysis (23N/17W: 17 core + 6 window [NATIVE ONLY])
+# db-mcp Help — Statistical Analysis (20N/14W: 14 core + 6 window [NATIVE ONLY])
 
 ## Core Statistics (always available)
 
@@ -49,27 +49,6 @@ sqlite.stats.statsTopN({
   n: 10,
   selectColumns: ["id", "name", "price"],
 });
-```
-
-## Anomaly Detection (3 tools)
-
-```javascript
-// Data distribution anomaly detection — z-score analysis on numeric columns
-sqlite.performance.detectQueryAnomalies({ table: "sales", threshold: 2.0 }); // auto-detects numeric columns
-sqlite.performance.detectQueryAnomalies({
-  table: "metrics",
-  columns: ["latency_ms", "error_rate"],
-  threshold: 3.0,
-  limit: 20,
-});
-
-// Fragmentation/bloat risk scoring — PRAGMA + dbstat analysis
-sqlite.performance.detectBloatRisk(); // riskiest tables (>0 score), default limit 25
-sqlite.performance.detectBloatRisk({ includeZeroRisk: true, limit: 10 }); // include zero risk, top 10
-
-// Schema health risk scoring — FK indexes, PKs, wide tables
-sqlite.performance.detectSchemaRisks(); // riskiest tables (>0 score)
-sqlite.performance.detectSchemaRisks({ excludeSystemTables: false }); // include SpatiaLite tables
 ```
 
 ## Window Functions (6 tools, Native only)

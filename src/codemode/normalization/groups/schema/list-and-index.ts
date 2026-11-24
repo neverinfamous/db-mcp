@@ -149,15 +149,13 @@ export function normalizeSchemaListTablesIndexesTriggers(
     scopedKey === "schema.indexes" ||
     scopedKey === "schema.listIndexes" ||
     scopedKey === "core.getIndexes" ||
-    scopedKey === "core.indexes" ||
     scopedKey === "core.listIndexes";
   const isListTriggers =
     methodName === "listTriggers" ||
     methodName === "triggers" ||
     scopedKey === "schema.listTriggers" ||
     scopedKey === "schema.triggers" ||
-    scopedKey === "core.listTriggers" ||
-    scopedKey === "core.triggers";
+    scopedKey === "core.listTriggers";
   if (isGetIndexes || isListTriggers) {
     const excludeKey = isGetIndexes
       ? "excludeSystemIndexes"

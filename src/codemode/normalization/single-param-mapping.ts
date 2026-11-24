@@ -29,6 +29,38 @@ const SINGLE_STRING_MULTI_ARG_METHODS = new Set([
   "transactions.rollback_to", "transactions.rollback_to_savepoint",
 ]);
 
+const FORBIDDEN_PROTOTYPE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function setSafeProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  if (FORBIDDEN_PROTOTYPE_KEYS.has(key)) {
+    return;
+  }
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+function getSafeOwnProperty(
+  target: Record<string, unknown>,
+  key: string,
+): unknown {
+  if (FORBIDDEN_PROTOTYPE_KEYS.has(key) || !Object.hasOwn(target, key)) {
+    return undefined;
+  }
+  return target[key];
+}
+
 export function normalizeStringParamMapping(
   paramMapping: string,
   args: unknown[],
@@ -45,7 +77,8 @@ export function normalizeStringParamMapping(
   if (isAdminDetachMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminDetachArgs(args);
   }
-  const result: Record<string, unknown> = { [paramMapping]: args[0] };
+  const result: Record<string, unknown> = {};
+  setSafeProperty(result, paramMapping, args[0]);
   if (
     (methodName === "spatialiteLoad" ||
       scopedKey === "geo.spatialiteLoad" ||
@@ -68,11 +101,11 @@ export function normalizeStringParamMapping(
               letter.toUpperCase(),
             );
             if (value !== undefined) {
-              result[camelKey] = value;
+              setSafeProperty(result, camelKey, value);
             }
           }
         } else {
-          result[paramMapping] = nextVal;
+          setSafeProperty(result, paramMapping, nextVal);
         }
       }
     } else if (isRecord(args[0])) {
@@ -82,19 +115,19 @@ export function normalizeStringParamMapping(
           letter.toUpperCase(),
         );
         if (value !== undefined) {
-          result[camelKey] = value;
+          setSafeProperty(result, camelKey, value);
         }
       }
       if (
-        result[paramMapping] === undefined &&
-        result["force"] === undefined &&
-        result["reload"] === undefined &&
+        getSafeOwnProperty(result, paramMapping) === undefined &&
+        getSafeOwnProperty(result, "force") === undefined &&
+        getSafeOwnProperty(result, "reload") === undefined &&
         args[1] !== undefined &&
         args[1] !== null &&
         !isBlankStr(args[1]) &&
         !isRecord(args[1])
       ) {
-        result[paramMapping] = args[1];
+        setSafeProperty(result, paramMapping, args[1]);
       }
     }
   }
@@ -130,7 +163,7 @@ export function normalizeStringParamMapping(
         .trim()
         .replace(/^["'`[]|["'`\]]$/g, "")
         .trim() === "";
-    result[paramMapping] = mArgs[0];
+    setSafeProperty(result, paramMapping, mArgs[0]);
     if (
       mArgs[0] === undefined ||
       mArgs[0] === null ||
@@ -146,7 +179,7 @@ export function normalizeStringParamMapping(
         .find((a): a is string => typeof a === "string");
       const nextRec = mArgs.slice(1).find((a) => isRecord(a));
       if (nextValidStr !== undefined) {
-        result[paramMapping] = nextValidStr;
+        setSafeProperty(result, paramMapping, nextValidStr);
       } else if (nextRec !== undefined) {
         Reflect.deleteProperty(result, paramMapping);
         for (const [key, value] of Object.entries(nextRec)) {
@@ -154,11 +187,11 @@ export function normalizeStringParamMapping(
             letter.toUpperCase(),
           );
           if (value !== undefined) {
-            result[camelKey] = value;
+            setSafeProperty(result, camelKey, value);
           }
         }
       } else if (nextAnyStr !== undefined) {
-        result[paramMapping] = nextAnyStr;
+        setSafeProperty(result, paramMapping, nextAnyStr);
       }
     } else if (isRecord(mArgs[0])) {
       const arg0 = mArgs[0];
@@ -170,16 +203,17 @@ export function normalizeStringParamMapping(
             : paramMapping === "filter"
               ? ["filter", "pattern", "search", "query", "option", "name", "like", "filterPattern", "filter_pattern", "compileOption", "compile_option", "optionName", "option_name"]
               : ["database", "schema", "alias", "db", "name", "target", "databaseName", "database_name", "dbName", "db_name", "schemaName", "schema_name"];
-      const hasValidKey = candidateKeys.some(
-        (k) => typeof arg0[k] === "string" && !isBlankSingleString(arg0[k]),
-      );
+      const hasValidKey = candidateKeys.some((k) => {
+        const val = getSafeOwnProperty(arg0, k);
+        return typeof val === "string" && !isBlankSingleString(val);
+      });
       Reflect.deleteProperty(result, paramMapping);
       for (const [key, value] of Object.entries(arg0)) {
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),
         );
         if (value !== undefined) {
-          result[camelKey] = value;
+          setSafeProperty(result, camelKey, value);
         }
       }
       if (!hasValidKey) {
@@ -192,18 +226,18 @@ export function normalizeStringParamMapping(
           mArgs.slice(1).find((a): a is string => typeof a === "string");
         const nextRec = mArgs.slice(1).find((a) => isRecord(a));
         if (nextStr !== undefined && !isBlankSingleString(nextStr)) {
-          result[paramMapping] = nextStr;
+          setSafeProperty(result, paramMapping, nextStr);
         } else if (nextRec !== undefined) {
           for (const [key, value] of Object.entries(nextRec)) {
             const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
               letter.toUpperCase(),
             );
             if (value !== undefined) {
-              result[camelKey] = value;
+              setSafeProperty(result, camelKey, value);
             }
           }
         } else if (nextStr !== undefined) {
-          result[paramMapping] = nextStr;
+          setSafeProperty(result, paramMapping, nextStr);
         }
       }
     }
@@ -262,9 +296,13 @@ export function normalizeStringParamMapping(
     const hasNonBlankStmt = rawStmts.some(
       (s) => typeof s === "string" && s.trim() !== "",
     );
-    result[paramMapping] = hasNonBlankStmt
-      ? rawStmts.filter((s) => !(typeof s === "string" && s.trim() === ""))
-      : rawStmts;
+    setSafeProperty(
+      result,
+      paramMapping,
+      hasNonBlankStmt
+        ? rawStmts.filter((s) => !(typeof s === "string" && s.trim() === ""))
+        : rawStmts,
+    );
   }
   if (args.length > 1) {
     const lastArg = args[args.length - 1];
@@ -285,7 +323,7 @@ export function normalizeStringParamMapping(
         ? Object.fromEntries(
             lastArg as Iterable<[PropertyKey, unknown]>,
           )
-        : { ...(lastArg as Record<string, unknown>) };
+        : Object.assign({}, lastArg as Record<string, unknown>);
       const restOptions: Record<string, unknown> = {};
       const isBlankOptStr = (v: unknown): boolean =>
         typeof v === "string" &&
@@ -297,10 +335,17 @@ export function normalizeStringParamMapping(
         const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
           letter.toUpperCase(),
         );
+        if (
+          FORBIDDEN_PROTOTYPE_KEYS.has(key) ||
+          FORBIDDEN_PROTOTYPE_KEYS.has(camelKey)
+        ) {
+          continue;
+        }
+        const existingInRest = getSafeOwnProperty(restOptions, camelKey);
         const existingVal =
-          restOptions[camelKey] !== undefined
-            ? restOptions[camelKey]
-            : result[camelKey];
+          existingInRest !== undefined
+            ? existingInRest
+            : getSafeOwnProperty(result, camelKey);
         const hasValidExisting =
           existingVal !== undefined &&
           existingVal !== null &&
@@ -311,16 +356,19 @@ export function normalizeStringParamMapping(
         ) {
           continue;
         }
+        const currentParamVal = getSafeOwnProperty(result, paramMapping);
         if (
           (paramMapping !== "json" && camelKey !== paramMapping) ||
-          result[paramMapping] === undefined ||
-          result[paramMapping] === null ||
-          (paramMapping !== "json" && isBlankOptStr(result[paramMapping]))
+          currentParamVal === undefined ||
+          currentParamVal === null ||
+          (paramMapping !== "json" && isBlankOptStr(currentParamVal))
         ) {
-          restOptions[camelKey] = value;
+          setSafeProperty(restOptions, camelKey, value);
         }
       }
-      Object.assign(result, restOptions);
+      for (const [k, v] of Object.entries(restOptions)) {
+        setSafeProperty(result, k, v);
+      }
     }
   }
   return result;

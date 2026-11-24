@@ -187,6 +187,11 @@ export function parseToolFilter(
 
     // Special case: 'all'
     if (target === "all") {
+      rules.push({
+        type: isExclude ? "exclude" : "include",
+        target: "all",
+        isGroup: true,
+      });
       if (isExclude) {
         enabledGroups.clear();
       } else {
@@ -276,14 +281,21 @@ export function isToolEnabled(
     return true;
   }
 
-  // Implicitly enable codemode tools across all group filters,
-  // as it serves as a generic scripting engine.
-  // It is only disabled if explicitly excluded via rule (e.g. -codemode).
+  // Implicitly enable codemode tools across group filters unless excluded
+  // via -codemode, -all, or a meta-group containing codemode (e.g. -starter).
   if (tool.group === "codemode") {
-    const explicitlyExcludedGroup = config.rules.some(
-      (r) => r.type === "exclude" && r.target === "codemode",
-    );
-    if (!explicitlyExcludedGroup) {
+    let codemodeExplicitlyExcluded = false;
+    for (const r of config.rules) {
+      if (
+        r.target === "codemode" ||
+        r.target === "all" ||
+        (isMetaGroup(r.target) &&
+          getMetaGroupGroups(r.target).includes("codemode"))
+      ) {
+        codemodeExplicitlyExcluded = r.type === "exclude";
+      }
+    }
+    if (!codemodeExplicitlyExcluded) {
       return true;
     }
   }

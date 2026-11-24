@@ -8,6 +8,17 @@ import { registerConfigCommand } from "./commands/config.js";
 import { logger, type LogLevel } from "../utils/logger/index.js";
 import { getGlobalCliFlags } from "./utils.js";
 
+const VALID_LOG_LEVEL_MAP = new Map<string, LogLevel>([
+  ["debug", "debug"],
+  ["info", "info"],
+  ["notice", "notice"],
+  ["warning", "warning"],
+  ["error", "error"],
+  ["critical", "critical"],
+  ["alert", "alert"],
+  ["emergency", "emergency"],
+]);
+
 export function createCli(): Command {
   const program = new Command();
 
@@ -18,12 +29,27 @@ export function createCli(): Command {
     },
     writeErr: (str) => {
       const flags = getGlobalCliFlags();
-      if (!flags.isJson) process.stderr.write(str);
+      if (!flags.isJson) {
+        if (str.includes("unknown option")) {
+          const hint = [
+            "🛠️ AUTONOMOUS HEALING: Common flag mappings:",
+            "  --db / --database  -> --sqlite-native <path> (or --sqlite <path>)",
+            "  --host             -> --server-host <host>",
+            "  --filter           -> --tool-filter <filter>",
+            "  --dump-config      -> db-mcp config dump",
+            "",
+          ].join("\n");
+          process.stderr.write(str + hint);
+        } else {
+          process.stderr.write(str);
+        }
+      }
     },
     getOutHelpWidth: () => process.stdout.isTTY && process.stdout.columns ? process.stdout.columns : 80,
     getErrHelpWidth: () => process.stderr.isTTY && process.stderr.columns ? process.stderr.columns : 80,
   });
 
+  program.showSuggestionAfterError(true);
   program.exitOverride();
 
   program
@@ -48,7 +74,15 @@ export function createCli(): Command {
         logger.setLevel("info");
         logger.setIncludeStacks(true);
       } else if (typeof globalOpts["logLevel"] === "string") {
-        logger.setLevel(globalOpts["logLevel"] as LogLevel);
+        const resolvedLevel = VALID_LOG_LEVEL_MAP.get(
+          globalOpts["logLevel"].trim().toLowerCase(),
+        );
+        if (resolvedLevel === undefined) {
+          throw new Error(
+            `🛠️ AUTONOMOUS HEALING: Invalid --log-level '${globalOpts["logLevel"]}'. Valid values: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
+          );
+        }
+        logger.setLevel(resolvedLevel);
       }
     });
 

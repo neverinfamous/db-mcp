@@ -10,6 +10,11 @@ export interface TemplateConfig {
 }
 
 export function renderTestPrompt(config: TemplateConfig): string {
+  const step1Help =
+    config.groupName === "codemode"
+      ? "Read the server help content in `src/constants/server-instructions/markdown/gotchas.md` via `read_file`."
+      : `Read the server help content in \`src/constants/server-instructions/markdown/gotchas.md\` AND \`src/constants/server-instructions/markdown/${config.groupName}.md\` via \`read_file\`.`;
+
   return `# db-mcp ${config.titleType}: [${config.groupName}]
 
 [![npm version](https://img.shields.io/npm/v/@neverinfamous/db-mcp.svg)](https://npmjs.org/package/@neverinfamous/db-mcp) [![License](https://img.shields.io/npm/l/@neverinfamous/db-mcp.svg)](https://github.com/neverinfamous/db-mcp/blob/main/LICENSE) [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)  
@@ -25,7 +30,7 @@ export function renderTestPrompt(config: TemplateConfig): string {
 
 ## Complete Setup Prerequisites
 
-**Step 1:** Read the server help content in \`src/constants/server-instructions/markdown/gotchas.md\` AND \`src/constants/server-instructions/markdown/${config.groupName}.md\` via \`read_file\`. This helps you understand behaviors, edge cases, and response structures.
+**Step 1:** ${step1Help} This helps you understand behaviors, edge cases, and response structures.
 
 **Step 2:** ${config.executionMode}
 

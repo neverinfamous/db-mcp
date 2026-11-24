@@ -77,8 +77,7 @@ export function normalizeSingleArgAdminIntrospection(
     methodName === "triggers" ||
     scopedKey === "schema.listTriggers" ||
     scopedKey === "schema.triggers" ||
-    scopedKey === "core.listTriggers" ||
-    scopedKey === "core.triggers"
+    scopedKey === "core.listTriggers"
   ) {
     if (
       typeof arg === "boolean" ||
@@ -123,7 +122,6 @@ export function normalizeSingleArgAdminIntrospection(
     scopedKey === "schema.indexes" ||
     scopedKey === "schema.listIndexes" ||
     scopedKey === "core.getIndexes" ||
-    scopedKey === "core.indexes" ||
     scopedKey === "core.listIndexes"
   ) {
     if (
@@ -348,8 +346,6 @@ export function normalizeSingleArgAdminIntrospection(
     methodName === "bloatRisk" ||
     methodName === "bloat" ||
     methodName === "detectBloat" ||
-    methodName === "statsDetectBloat" ||
-    methodName === "statsDetectSchemaRisks" ||
     scopedKey === "performance.detectSchemaRisks" ||
     scopedKey === "performance.schemaRisks" ||
     scopedKey === "performance.risks" ||

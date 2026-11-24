@@ -268,15 +268,11 @@ describe("ADMIN_TOOLS coverage", () => {
       "restore",
       "verify_backup",
       "index_stats",
-      "pragma_compile_options",
       "pragma_database_list",
       "pragma_optimize",
       "pragma_settings",
       "pragma_table_info",
-      "append_insight",
-      "generate_series",
       "create_view",
-      "list_views",
       "drop_view",
       "dbstat",
       "vacuum",
@@ -304,6 +300,16 @@ describe("ADMIN_TOOLS coverage", () => {
         scopeGrantsToolAccess("write", `sqlite_${tool}`),
         `write scope should deny prefixed name: sqlite_${tool}`,
       ).toBe(false);
+    }
+
+    for (const readTool of [
+      "pragma_compile_options",
+      "generate_series",
+      "list_views",
+    ]) {
+      expect(scopeGrantsToolAccess("read", readTool)).toBe(true);
+      expect(scopeGrantsToolAccess("read", `sqlite_${readTool}`)).toBe(true);
+      expect(scopeGrantsToolAccess("write", `sqlite_${readTool}`)).toBe(true);
     }
   });
 

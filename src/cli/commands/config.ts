@@ -9,7 +9,7 @@ import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { resolveServerConfig, getSafeConfig } from "../core/start.js";
 
-import { ConfigOptionsSchema, setConfigValue } from "../core/config.js";
+import { ConfigOptionsSchema, isSensitiveConfigKey, setConfigValue } from "../core/config.js";
 import { registerInitCommand } from "./init.js";
 
 export function registerConfigCommand(program: Command): void {
@@ -93,10 +93,13 @@ export function registerConfigCommand(program: Command): void {
         const options = ConfigOptionsSchema.parse(rawOptions);
         const result = await setConfigValue(key, value, options);
 
+        const displayValue = isSensitiveConfigKey(result.key)
+          ? "***REDACTED***"
+          : result.value;
         if (isJson) {
-          outputJson({ success: true, key: result.key, value: result.value, filepath: result.filepath });
+          outputJson({ success: true, key: result.key, value: displayValue, filepath: result.filepath });
         } else if (!isQuiet) {
-          console.error(pc.green(`✔ Set ${result.key} to ${String(result.value)} in ${result.filepath}`));
+          console.error(pc.green(`✔ Set ${result.key} to ${String(displayValue)} in ${result.filepath}`));
         }
         process.exit(ExitCode.SUCCESS);
       } catch (error) {

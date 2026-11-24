@@ -15,7 +15,7 @@ The db-mcp SQLite MCP server implements comprehensive security measures to prote
 
 **Identifier Sanitization** (`src/utils/identifiers.ts`)
 
-- ✅ **Comprehensive coverage** — all table, column, and index names validated and quoted across every tool group (admin, core, json, stats, geo, introspection, migration, text, vector)
+- ✅ **Comprehensive coverage** — all table, column, and index names validated and quoted across every tool group (`core`, `schema`, `performance`, `monitoring`, `json`, `text`, `stats`, `vector`, `admin`, `transactions`, `geo`, `introspection`, `migration`)
 - ✅ **SQLite identifier rules enforced** — start with letter/underscore, contain only alphanumerics and underscores
 - ✅ **Length limits** enforced for compatibility and safety
 - ✅ **Invalid identifiers** throw `InvalidIdentifierError`
@@ -62,9 +62,10 @@ Error codes are module-prefixed (e.g., `SQLITE_CONNECTION_FAILED`, `TABLE_NOT_FO
 - ✅ **WHERE clause validation** — Core and stats tools enforce strict structured arrays (`WhereCondition[]`), completely eliminating SQL injection vectors present in legacy string-based WHERE properties. For raw query tools, a blocklist rejects dangerous patterns including `UNION SELECT`, stacked queries, comment injection, subqueries (`(SELECT ...`), `ATTACH DATABASE`, `load_extension`, `PRAGMA`, fileio functions, FTS tokenizer abuse, hex string injection, `GLOB` leading wildcards, and `RANDOMBLOB`/`ZEROBLOB` memory allocation DoS. Input is Unicode NFC-normalized with full-width Latin character (U+FF01–U+FF5E) to ASCII mapping before pattern matching to prevent homoglyph-based blocklist bypasses (CWE-20)
 - ✅ **JSON path validation** — all JSON path parameters (e.g., `$.key[0].subkey`) are validated against a strict regex allowlist (`^\$(\.\w+|\[\d+\]|\[#\]|\[\*\])*$`) before SQL interpolation, preventing injection via malicious path values. See `src/utils/validate-json-path.ts`
 - ✅ **Aggregate function validation** — SQL aggregate functions (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`, `TOTAL`) are validated against a strict whitelist with column name sanitization, preventing arbitrary SQL execution via `aggregateFunction` parameters
-- ✅ **Path Traversal Prevention** — database exports, backups, dumps, and CSV imports enforce strict path boundaries preventing arbitrary file reads/writes (e.g. `sqlite_dump`, `sqlite_backup`, `sqlite_create_csv_virtual_table`). All filesystem operations are strictly sandboxed using symlink-aware realpath resolution (`assertSafeIoPath`). To prevent ambient filesystem authority, configuring `ALLOWED_IO_ROOTS` is a **hard requirement** when starting the server with HTTP transport. For stdio/local transports, if unconfigured, operations fallback to strictly matching the directory of the primary database. _Note: In-memory databases (`:memory:`) bypass path validation by design._
+- ✅ **Path Traversal Prevention** — database exports, backups, dumps, and CSV imports enforce strict path boundaries preventing arbitrary file reads/writes (e.g. `sqlite_dump`, `sqlite_backup`, `sqlite_create_csv_table`). `getUnsafeWin32PathReason()` rejects Win32 device paths, UNC paths, alternate data streams, reserved Win32 device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), and percent-encoded separator/traversal smuggling (`%2e%2e`, `%2f`, `%5c`, `%00`), paired with symlink-aware `resolveRealpath` validation (`assertSafeIoPath`, `validateSameDirPath`). To prevent ambient filesystem authority, configuring `ALLOWED_IO_ROOTS` is a **hard requirement** when starting HTTP transport (stdio defaults to empty / disabled). _Note: In-memory databases (`:memory:`) disallow filesystem operations by design._
+- ✅ **Prompt Injection & Cycle Defense** — `sanitizePromptInjection()` escapes LLM control and fence tags (`<database_output>`, `<untrusted_remote_content>`, `<system>`, etc.), redacts external links, and bounds recursion with a `WeakSet` cycle detector and max depth (`64`).
 - ✅ **DDL Validation** — Migration tools (`sqlite_migration_apply`, `sqlite_migration_rollback`) use `validateMigrationSql` to strictly prevent unauthorized DDL commands such as `ATTACH`, `DETACH`, `PRAGMA`, and `LOAD_EXTENSION`.
-- ✅ **JWT claims sanitization** — prototype-polluting keys (`__proto__`, `constructor`, `prototype`) are filtered from OAuth token payloads before spreading into claims objects
+- ✅ **JWT claims sanitization** — prototype-polluting keys (`__proto__`, `constructor`, `prototype`) are filtered from OAuth token payloads before spreading into claims objects, and valid finite `exp` claims are required on all access tokens.
 
 ## 🧪 **Code Mode Sandbox Security**
 
@@ -98,7 +99,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 
 ### **Security Headers & Protections**
 
-- ✅ **DNS Rebinding Protection** — `validateHostHeader()` strictly validates `Host` headers
+- ✅ **DNS Rebinding Protection** — `setupHostValidation()` validates raw `Host` headers (rejecting missing headers or `@/?#\`) and `ALLOWED_HOSTS` / loopback hostnames
 - ✅ **X-Powered-By** header suppression — prevents framework version fingerprinting
 - ✅ **X-Content-Type-Options: nosniff** — prevents MIME sniffing
 - ✅ **X-Frame-Options: DENY** — prevents clickjacking
@@ -116,7 +117,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 
 - ✅ **Deny-all by default** — `corsOrigins` defaults to `[]` (no origins allowed). Must be explicitly configured for cross-origin access.
 - ✅ **Origin whitelist** with `Vary: Origin` header for caching
-- ✅ **Wildcard subdomain matching** — supports patterns like `*.example.com`
+- ✅ **Wildcard subdomain matching** — `matchesCorsOrigin()` parses `new URL(origin)` strictly by hostname so patterns like `*.example.com` cannot be spoofed via paths or query strings
 - ✅ **Optional credentials support** — set automatically for explicit (non-wildcard) origins
 - ✅ **MCP-specific headers** allowed (`mcp-session-id`, `mcp-protocol-version`)
 
@@ -134,7 +135,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 ### **Session Management**
 
 - ✅ **UUID session IDs** — cryptographically random session identifiers via `crypto.randomUUID()`
-- ✅ **Session ownership binding** — each session is bound to the authenticated subject (`req.auth.sub`) at creation. Every subsequent POST, GET (SSE stream, including legacy SSE connections), and DELETE request verifies that the requester's identity matches the session owner, preventing cross-client session hijack (CWE-284, CWE-639)
+- ✅ **Session ownership binding & per-principal cap** — each session is bound to the authenticated subject (`req.auth.sub`) at creation with `MAX_SESSIONS_PER_PRINCIPAL = 50`. Every subsequent POST, GET (SSE stream, including legacy SSE connections), and DELETE request verifies that the requester's identity matches the session owner, preventing cross-client session hijack and session starvation (CWE-284, CWE-639)
 - ✅ **Graceful degradation** — when auth is disabled (stdio transport, local dev), session ownership is not enforced (owner is `undefined`)
 
 ### **Session Timeout Enforcement**
@@ -159,7 +160,8 @@ Full OAuth 2.1 for production multi-tenant deployments:
 
 - ✅ **RFC 9728** Protected Resource Metadata (`/.well-known/oauth-protected-resource`)
 - ✅ **RFC 8414** Authorization Server Discovery with caching
-- ✅ **JWT validation** with JWKS support (TTL: 1 hour, configurable), enforcing strict HTTPS for all JWKS and discovery URLs in production.
+- ✅ **SSRF-guarded JWKS & Discovery fetch** — `assertSafeRemoteUrl()` / `createSsrfSafeFetch()` enforce HTTPS (with explicit local dev exceptions), resolve DNS IPs to block private/loopback/link-local/CGNAT/ULA ranges, disable redirects (`redirect: "error"`), and cap remote responses at 1 MB
+- ✅ **JWT validation** with JWKS support (TTL: 1 hour, configurable), mandatory finite `exp` claim verification, and explicit `GET`/`HEAD` scoping on public bypass paths in Express auth middleware
 - ✅ **SQLite-specific scopes**: `read`, `write`, `admin`, `full`
 - ✅ **Per-tool scope enforcement** via `AsyncLocalStorage` context threading
 - ✅ **Resource and Prompt authorization** — Scope enforcement middleware covers `resources/read` and `prompts/get`, requiring `admin` scope for audit resources and `read` scope for others
@@ -237,7 +239,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - ✅ **CodeQL analysis** — automated static analysis on push/PR
 - ✅ **pnpm audit** — dependency vulnerability checking (audit-level: moderate)
 - ✅ **Secrets scanning** — dedicated workflow on push and PR (defense-in-depth for direct pushes to main)
-- ✅ **Lockfile integrity** — SHA-256 hash and `git diff --exit-code` verification before `npm ci` to detect post-checkout tampering
+- ✅ **Lockfile integrity** — SHA-256 hash and `git diff --exit-code` verification before `pnpm install --frozen-lockfile` to detect post-checkout tampering
 - ✅ **Patch drift detection** — weekly CI workflow validates Dockerfile patches and package.json overrides against upstream versions
 - ✅ **Dependabot Action Updates** — proactive weekly `.github/dependabot.yml` policy monitors and updates GitHub Action versions.
 - ✅ **Credential Isolation** — CI workflows strictly pass credentials (`DEST_CREDS`, `NPM_TOKEN`) via environment variables rather than command-line arguments to prevent leakage into intermediate shell evaluations or process listings.
@@ -265,7 +267,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 2. **Zod validation** — all tool inputs validated via schemas at tool boundaries
 3. **No secrets in code** — use environment variables (`.env` files are gitignored)
 4. **Typed error classes** — descriptive messages with context; don't expose internals
-5. **Regular updates** — keep Node.js and npm dependencies updated
+5. **Regular updates** — keep Node.js and pnpm dependencies updated
 6. **Security scanning** — regularly scan Docker images for vulnerabilities
 
 ## 📋 **Security Checklist**
@@ -278,30 +280,31 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Strict DDL validation with boundary regexes
 - [x] Global AST pre-parsing rejection for mutating PRAGMAs (with multi-line comment stripping evasion protection)
 - [x] Strict escaping for DDL identifiers (foreign keys, check constraints)
-- [x] JWT claims sanitization (prototype pollution prevention)
-- [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with strict C++ memory boundary)
+- [x] JWT claims sanitization (prototype pollution and missing `exp` prevention)
+- [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with `"use strict";`, `Object.create(null)` namespaces, and C++ memory boundary)
 - [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `.constructor`, `.__proto__`, and `with`)
 - [x] Code Mode private closure `Reference` bridging (zero host references exposed on `globalThis`)
 - [x] Code Mode blocked patterns (32 static regex rules + Unicode escape blocking)
 - [x] Code Mode `Proxy` constructor nullified in sandbox context after `sqlite.*` initialization
 - [x] Code Mode RPC allowlist & tiered OAuth scope validation (host-side method authorization)
-- [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
+- [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + `readOnly`/`read_only` aliases + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
 - [x] Code Mode execution timeout (30s hard limit)
 - [x] Code Mode RPC bridge quota enforcement (50 calls/execution)
 - [x] Code Mode Regex input truncation (10,000 chars) for ReDoS mitigation
-- [x] Code Mode rate limiting (60 executions/min)
+- [x] Code Mode rate limiting (60 executions/min, enforced prior to code AST validation)
 - [x] LRU eviction algorithm for rate-limit map to prevent starvation DoS
 - [x] Code Mode streaming egress boundary (abort serialization mid-flight on oversized results)
 - [x] Code Mode `maxYoungGenerationSizeMb` resource limit (caps V8 nursery allocation bursts)
 - [x] Code Mode audit logging
 - [x] HTTP body size limit (configurable, default 1 MB)
-- [x] CORS deny-all by default (explicit origin configuration required)
+- [x] CORS deny-all by default (explicit origin configuration required; strict `URL.hostname` wildcard parsing)
 - [x] Rate limiting (100 req/min per IP)
 - [x] Slowloris DoS timeouts (`MCP_REQUEST_TIMEOUT`, `MCP_HEADERS_TIMEOUT`)
-- [x] DNS rebinding protection via Host header validation
+- [x] DNS rebinding protection via strict `Host` header validation (`setupHostValidation`)
 - [x] Security headers (CSP, X-Content-Type-Options, X-Frame-Options, Cache-Control, Referrer-Policy, Permissions-Policy)
 - [x] HSTS (opt-in)
-- [x] OAuth 2.1 with JWT/JWKS validation (RFC 9728, RFC 8414)
+- [x] OAuth 2.1 with JWT/JWKS validation (RFC 9728, RFC 8414) + SSRF DNS/IP/redirect/size guards
+- [x] Stateful HTTP session cap (`MAX_SESSIONS_PER_PRINCIPAL = 50`) + `GET`/`HEAD` scoping on public bypass paths
 - [x] SQLite-specific scope enforcement (`read`, `write`, `admin`, `full`, `db:*`, `table:*`)
 - [x] Fail-closed scope default (`admin`) for unknown tools
 - [x] Per-tool scope enforcement via `AsyncLocalStorage` and protocol-layer `tools/list` filtering

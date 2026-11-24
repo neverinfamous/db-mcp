@@ -53,6 +53,7 @@ export function createRestoreTool(adapter: SqliteAdapter): ToolDefinition {
       title: "Restore Backup",
       readOnlyHint: false,
       destructiveHint: true,
+      idempotentHint: false,
       openWorldHint: true,
       sensitiveHint: true,
     },

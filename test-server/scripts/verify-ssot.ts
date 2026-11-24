@@ -38,6 +38,10 @@ console.log(`Tools tested in TEST_FILES: ${toolsInManifest.size}`);
 console.log(`Missing Tools (in constants, not in manifest):`, missingTools);
 console.log(`Extra Tools (in manifest, not in constants):`, extraTools);
 
+if (missingTools.length > 0 || extraTools.length > 0) {
+  process.exitCode = 1;
+}
+
 let ssotContent = `# SSoT Master Mapping\n\n`;
 ssotContent += `## TOOL_GROUPS (from src/filtering/tool-constants.ts)\n\n`;
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {

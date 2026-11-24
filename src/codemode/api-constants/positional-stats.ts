@@ -197,9 +197,6 @@ export const POSITIONAL_STATS: Record<string, string | string[]> = {
     "expectedMean",
     "whereClause",
   ],
-  statsDetectAnomalies: ["table", "threshold", "limit", "whereClause"],
-  statsDetectBloat: ["limit", "includeZeroRisk", "excludeSystemTables"],
-  statsDetectSchemaRisks: ["limit", "includeZeroRisk", "excludeSystemTables"],
   statsSample: [
     "table",
     "sampleSize",

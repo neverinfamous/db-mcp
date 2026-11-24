@@ -15,32 +15,66 @@ import {
 } from "../../audit/types.js";
 import type { AuditConfig } from "../../audit/types.js";
 
+const nonBlankString = (label: string): z.ZodString =>
+  z.string().refine((s) => s.trim().length > 0, `${label} cannot be blank`);
+
+const parseCanonicalPositiveInt = (
+  label: string,
+  max?: number,
+): z.ZodType<number | undefined> =>
+  z.unknown().transform((val, ctx): number | undefined => {
+    if (val === undefined) return undefined;
+    let parsed: number;
+    if (typeof val === "number") {
+      parsed = val;
+    } else if (typeof val === "string" && /^[1-9]\d*$/.test(val.trim())) {
+      parsed = Number(val.trim());
+    } else {
+      ctx.addIssue({
+        code: "custom",
+        message: `${label} must be a canonical positive integer`,
+      });
+      return z.NEVER;
+    }
+    if (!Number.isSafeInteger(parsed) || parsed < 1 || (max !== undefined && parsed > max)) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          max !== undefined
+            ? `${label} must be an integer between 1 and ${String(max)}`
+            : `${label} must be a positive integer`,
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
 export const StartOptionsSchema = z.object({
   transport: z.enum(["stdio", "http", "sse"]).optional(),
-  port: z.coerce.number().int().positive().max(65535).optional(),
-  serverHost: z.string().optional(),
+  port: parseCanonicalPositiveInt("port", 65535).optional(),
+  serverHost: nonBlankString("serverHost").optional(),
   stateless: z.boolean().optional(),
   enableHsts: z.boolean().optional(),
   authEnforcement: z.boolean().optional(),
   oauthEnabled: z.boolean().optional(),
-  oauthIssuer: z.string().optional(),
-  oauthAudience: z.string().optional(),
-  oauthJwksUri: z.string().optional(),
-  oauthClockTolerance: z.coerce.number().int().positive().optional(),
-  auditLog: z.string().optional(),
+  oauthIssuer: nonBlankString("oauthIssuer").optional(),
+  oauthAudience: nonBlankString("oauthAudience").optional(),
+  oauthJwksUri: nonBlankString("oauthJwksUri").optional(),
+  oauthClockTolerance: parseCanonicalPositiveInt("oauthClockTolerance").optional(),
+  auditLog: nonBlankString("auditLog").optional(),
   auditRedact: z.boolean().optional(),
   auditNoRedact: z.boolean().optional(),
   auditReads: z.boolean().optional(),
   auditBackup: z.boolean().optional(),
   auditBackupData: z.boolean().optional(),
-  config: z.string().optional(),
-  serverName: z.string().optional(),
-  serverVersion: z.string().optional(),
+  config: nonBlankString("config").optional(),
+  serverName: nonBlankString("serverName").optional(),
+  serverVersion: nonBlankString("serverVersion").optional(),
   metricsExport: z.literal("prometheus").optional(),
   toolFilter: z.string().optional(),
   allowedIoRoots: z.string().optional(),
-  sqlite: z.array(z.string()).optional(),
-  sqliteNative: z.array(z.string()).optional(),
+  sqlite: z.array(nonBlankString("sqlite path")).optional(),
+  sqliteNative: z.array(nonBlankString("sqliteNative path")).optional(),
   csv: z.boolean().optional(),
   spatialite: z.boolean().optional(),
   encryptionKey: z.string().optional(),
@@ -182,8 +216,8 @@ export function resolveServerConfig(
  * Returns a deep clone of the configuration with sensitive fields redacted.
  * Useful for --dry-run and config dumping.
  */
-export function getSafeConfig(config: McpServerConfig): McpServerConfig {
-  const safeConfig: McpServerConfig = structuredClone(config);
+export function getSafeConfig<T extends Partial<McpServerConfig>>(config: T): T {
+  const safeConfig = structuredClone(config);
   if (typeof safeConfig.authToken === "string") {
     safeConfig.authToken = "***REDACTED***";
   }

@@ -32,7 +32,7 @@
 **Usage**: `sqlite_execute_code({ code: "const tables = await sqlite.schema.listTables(); return tables;" })`
 **Discover**: `sqlite.help()` for all groups, `sqlite.<group>.help()` for methods.
 **Progress**: Use `await sqlite.reportProgress(current, total, "Message")` for custom long-running tasks.
-**Groups**: `sqlite.core`, `sqlite.json`, `sqlite.text`, `sqlite.stats`, `sqlite.vector`, `sqlite.admin`, `sqlite.transactions` (Native-only), `sqlite.geo`, `sqlite.introspection`, `sqlite.schema`, `sqlite.migration` (opt-in), `sqlite.monitoring`
+**Groups**: `sqlite.core`, `sqlite.json`, `sqlite.text`, `sqlite.stats`, `sqlite.vector`, `sqlite.admin`, `sqlite.transactions` (Native-only), `sqlite.geo`, `sqlite.introspection`, `sqlite.schema`, `sqlite.performance`, `sqlite.monitoring`, `sqlite.migration` (opt-in)
 
 > **Note**: Code Mode dynamically filters capabilities. In WASM environments, `sqlite.help()` will omit unsupported groups (e.g., `transactions`) and tools (e.g., FTS5) to accurately reflect the active runtime.
 

@@ -13,6 +13,15 @@
 import { resolve, dirname, normalize, basename, relative } from "node:path";
 import { realpathSync } from "node:fs";
 
+const resolveRealpath: (target: string) => string =
+  typeof (realpathSync as { native?: (target: string) => string }).native ===
+  "function"
+    ? (realpathSync as { native: (target: string) => string }).native
+    : realpathSync;
+
+const WIN32_RESERVED_DEVICE_RE =
+  /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
 /**
  * Result of path validation — structured to match the
  * `{ success: false, error, code }` pattern used by tool handlers.
@@ -23,12 +32,56 @@ export type PathValidationResult =
 
 /**
  * Reject Win32 device namespace (`\\.\`, `\\?\`), UNC (`\\server\share`),
- * and Alternate Data Stream (`file.db:stream`) syntax outside an optional
- * leading Windows drive prefix (`C:`).
+ * Alternate Data Streams (`file.db:stream`), reserved Win32 device names
+ * (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), and percent-encoded
+ * traversal/separator/null-byte smuggling outside an optional drive prefix.
  */
 export function getUnsafeWin32PathReason(
   targetPath: string,
 ): string | undefined {
+  if (/%(?:25)*(?:00|2f|5c|3a)/i.test(targetPath)) {
+    return "Security: Percent-encoded path separators, colons, or null bytes are not allowed.";
+  }
+
+  let decoded = targetPath;
+  for (let pass = 0; pass < 2; pass++) {
+    if (!/%[0-9A-Fa-f]{2}/.test(decoded)) {
+      break;
+    }
+    let nextDecoded: string;
+    try {
+      nextDecoded = decodeURIComponent(decoded);
+    } catch {
+      return "Security: Malformed percent-encoded path is not allowed.";
+    }
+    if (nextDecoded.includes("\x00")) {
+      return "Security: Encoded null bytes in path are not allowed.";
+    }
+    if (
+      nextDecoded
+        .replace(/\\/g, "/")
+        .split("/")
+        .some((s) => s === "..")
+    ) {
+      return "Security: Path traversal (..) detected.";
+    }
+    const afterNextDrive = /^[A-Za-z]:/.test(nextDecoded)
+      ? nextDecoded.slice(2)
+      : nextDecoded;
+    if (afterNextDrive.includes(":")) {
+      return "Security: Alternate data streams and colons in path are not allowed.";
+    }
+    if (
+      nextDecoded
+        .split(/[/\\]/)
+        .filter(Boolean)
+        .some((seg) => WIN32_RESERVED_DEVICE_RE.test(seg))
+    ) {
+      return "Security: Win32 reserved device names are not allowed.";
+    }
+    decoded = nextDecoded;
+  }
+
   if (/^(?:\\\\|\/\/)[.?](?:\\|\/)/.test(targetPath)) {
     return "Security: Win32 device paths are not allowed.";
   }
@@ -40,6 +93,10 @@ export function getUnsafeWin32PathReason(
     : targetPath;
   if (afterDrive.includes(":")) {
     return "Security: Alternate data streams and colons in path are not allowed.";
+  }
+  const segments = targetPath.split(/[/\\]/).filter(Boolean);
+  if (segments.some((seg) => WIN32_RESERVED_DEVICE_RE.test(seg))) {
+    return "Security: Win32 reserved device names are not allowed.";
   }
   return undefined;
 }
@@ -139,11 +196,11 @@ export function validateSameDirPath(
 
   let resolvedTarget = resolve(targetPath);
   try {
-    resolvedTarget = realpathSync(resolvedTarget);
+    resolvedTarget = resolveRealpath(resolvedTarget);
   } catch {
     // If the file doesn't exist yet, try resolving its parent directory
     try {
-      const parentDir = realpathSync(dirname(resolvedTarget));
+      const parentDir = resolveRealpath(dirname(resolvedTarget));
       resolvedTarget = resolve(parentDir, basename(resolvedTarget));
     } catch {
       return {
@@ -156,7 +213,7 @@ export function validateSameDirPath(
 
   let resolvedDbDir: string;
   try {
-    resolvedDbDir = realpathSync(dbDir);
+    resolvedDbDir = resolveRealpath(dbDir);
   } catch {
     return {
       valid: false,

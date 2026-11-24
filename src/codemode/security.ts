@@ -288,6 +288,10 @@ export class CodeModeSecurityManager {
     }
 
     try {
+      // Fail closed on circular or non-JSON-serializable values before bounded-depth sanitization
+      if (JSON.stringify(result) === undefined) {
+        throw new InternalError("Not serializable");
+      }
       const redactedResult = redactObject(result, 0, 15);
       const sanitizedResult = sanitizePromptInjection(redactedResult);
       const serialized = JSON.stringify(sanitizedResult);
