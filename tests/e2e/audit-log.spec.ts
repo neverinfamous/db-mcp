@@ -86,6 +86,32 @@ test.describe("Audit Log", () => {
         "audit-reads",
       ),
     ]);
+    const [writeClient, redactClient] = await Promise.all([
+      createClient(`http://127.0.0.1:${AUDIT_PORT_BASE}`),
+      createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 1}`),
+    ]);
+    try {
+      await Promise.all([
+        callToolRaw(writeClient, "sqlite_create_table", {
+          table: "test_audit",
+          columns: [{ name: "id", type: "INTEGER" }],
+          ifNotExists: true,
+        }),
+        callToolRaw(redactClient, "sqlite_create_table", {
+          table: "test_audit",
+          columns: [{ name: "id", type: "INTEGER" }],
+          ifNotExists: true,
+        }),
+      ]);
+      // Ensure setup DDL audit entries flush before clearing so Test 2 sees an empty log
+      await Promise.all([
+        readAuditLogWithRetry(writeLogPath),
+        readAuditLogWithRetry(redactLogPath),
+      ]);
+    } finally {
+      await Promise.all([writeClient.close(), redactClient.close()]);
+    }
+
     clearAuditDb(writeLogPath);
     clearAuditDb(redactLogPath);
     clearAuditDb(readsLogPath);
