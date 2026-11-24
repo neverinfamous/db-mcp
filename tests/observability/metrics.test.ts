@@ -193,6 +193,16 @@ describe("Observability & Metrics", () => {
       toolMetrics = metrics.getToolSnapshot().get("sync_test_tool");
       expect(toolMetrics?.calls).toBe(2);
       expect(toolMetrics?.errors).toBe(1);
+      // Local call contributed 10 input + 20 output; synced external call
+      // treats audit_logs.tokenEstimate (50) as outputTokens only.
+      expect(toolMetrics?.inputTokens).toBe(10);
+      expect(toolMetrics?.outputTokens).toBe(70);
+    });
+
+    it("enforces trusted_schema = OFF and busy_timeout = 5000 on SystemDb", () => {
+      const db = systemDb.getDb();
+      expect(db.pragma("trusted_schema", { simple: true })).toBe(0);
+      expect(db.pragma("busy_timeout", { simple: true })).toBe(5000);
     });
 
     it("preserves distinct and repeated tool calls sharing a Code Mode requestId", () => {

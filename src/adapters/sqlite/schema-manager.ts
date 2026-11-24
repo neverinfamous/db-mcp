@@ -25,10 +25,19 @@ export interface QueryExecutor {
  * Default cache TTL in milliseconds (configurable via METADATA_CACHE_TTL_MS env var)
  * Aligns with mysql-mcp's 30s default metadata cache TTL.
  */
-const DEFAULT_CACHE_TTL_MS = parseInt(
-  process.env["METADATA_CACHE_TTL_MS"] ?? "30000",
-  10,
-);
+const DEFAULT_CACHE_TTL_MS = 30000;
+
+/**
+ * Parse cache TTL in milliseconds from `METADATA_CACHE_TTL_MS`, falling back
+ * safely to 30000ms for unset, negative, or non-numeric values.
+ */
+export function parseCacheTtlMs(raw: string | undefined): number {
+  if (raw === undefined) return DEFAULT_CACHE_TTL_MS;
+  const trimmed = raw.trim();
+  if (trimmed === "" || !/^\d+$/.test(trimmed)) return DEFAULT_CACHE_TTL_MS;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : DEFAULT_CACHE_TTL_MS;
+}
 
 interface CacheEntry<T> {
   data: T;
@@ -41,9 +50,11 @@ interface CacheEntry<T> {
  */
 export class SchemaManager {
   private metadataCache = new Map<string, CacheEntry<unknown>>();
-  private cacheTtlMs = DEFAULT_CACHE_TTL_MS;
+  private cacheTtlMs: number;
 
-  constructor(private executor: QueryExecutor) {}
+  constructor(private executor: QueryExecutor) {
+    this.cacheTtlMs = parseCacheTtlMs(process.env["METADATA_CACHE_TTL_MS"]);
+  }
 
   /**
    * Get cached value if not expired
@@ -54,9 +65,13 @@ export class SchemaManager {
       metrics.recordCacheMiss();
       return undefined;
     }
-    if (Date.now() - entry.timestamp > this.cacheTtlMs) {
+    if (
+      this.cacheTtlMs === 0 ||
+      Date.now() - entry.timestamp >= this.cacheTtlMs
+    ) {
       this.metadataCache.delete(key);
       metrics.recordCacheEviction();
+      metrics.recordCacheMiss();
       metrics.setCacheItems(this.metadataCache.size);
       return undefined;
     }

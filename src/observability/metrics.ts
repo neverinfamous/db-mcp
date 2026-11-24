@@ -226,13 +226,8 @@ export class MetricsRegistry {
           continue;
         }
         const metric = this.getOrCreateTool(row.tool);
-        const inputTokens = Math.floor(row.tokens * 0.2);
-        metric.record(
-          row.durationMs,
-          row.success !== 0,
-          inputTokens,
-          row.tokens - inputTokens,
-        );
+        // audit_logs.tokenEstimate stores output token estimates only
+        metric.record(row.durationMs, row.success !== 0, 0, row.tokens);
       }
     } catch (err) {
       logger.warning("Failed to sync metrics from audit_logs", {
@@ -284,7 +279,7 @@ export class MetricsRegistry {
           );
         }
       });
-      transaction();
+      transaction.immediate();
     } catch (err) {
       logger.warning("Failed to flush metrics to db", {
         module: "METRICS",

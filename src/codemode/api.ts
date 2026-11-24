@@ -33,6 +33,7 @@ import {
 } from "../utils/errors/index.js";
 import { normalizeParams } from "./normalization/index.js";
 import { runInReadonlyContext } from "./readonly-context.js";
+import { metrics } from "../observability/metrics.js";
 
 export interface SqliteApiOptions {
   /** Whether execution is restricted to read-only operations */
@@ -92,8 +93,9 @@ const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
 ]);
 
 function createScopeDeniedStub(toolName: string): ApiBindingFn {
-  return () =>
-    Promise.resolve(
+  return () => {
+    metrics.recordToolCall(toolName, 0, false, 0, 0);
+    return Promise.resolve(
       formatHandlerError(
         new AuthorizationError(
           `Forbidden: Required scope for tool '${toolName}' not granted.`,
@@ -105,6 +107,7 @@ function createScopeDeniedStub(toolName: string): ApiBindingFn {
         ),
       ),
     );
+  };
 }
 
 /**
@@ -133,6 +136,7 @@ function createGroupApi(
           if (
             !scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)
           ) {
+            metrics.recordToolCall(tool.name, 0, false, 0, 0);
             throw new AuthorizationError(
               `Forbidden: Required scope for tool '${tool.name}' not granted.`,
               "INSUFFICIENT_SCOPE",

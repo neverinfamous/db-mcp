@@ -40,4 +40,5 @@ export function registerObservabilityResources(server: McpServer): void {
       };
     },
   );
+  metrics.preRegisterResources(["sqlite://metrics"]);
 }

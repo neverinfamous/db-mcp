@@ -430,6 +430,9 @@ MCP prompts provide AI-assisted database workflows:
 | `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
 | `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Maximum Code Mode result payload in bytes (default 10MB, cap 50MB)             |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
+| `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP rate limiting in production          |
+| `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory rate limiting in production when `REDIS_URL` is unset |
+| `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
 | `CSV_EXTENSION_PATH`        | —           | Custom path to CSV extension binary (native only)                              |
 | `SPATIALITE_PATH`           | —           | Custom path to SpatiaLite extension binary (native only)                       |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |

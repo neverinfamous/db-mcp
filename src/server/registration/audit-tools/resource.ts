@@ -71,4 +71,5 @@ export function registerAuditResource(
       }
     },
   );
+  metrics.preRegisterResources(["sqlite://audit"]);
 }

@@ -5,7 +5,11 @@
  */
 
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
-import { SchemaManager } from "../../../src/adapters/sqlite/schema-manager.js";
+import {
+  parseCacheTtlMs,
+  SchemaManager,
+} from "../../../src/adapters/sqlite/schema-manager.js";
+import { metrics } from "../../../src/observability/metrics.js";
 import type { QueryResult } from "../../../src/types/index.js";
 
 describe("SchemaManager", () => {
@@ -372,16 +376,66 @@ describe("SchemaManager", () => {
       // Advance time past TTL (default is 30000ms)
       currentTime += 31000;
 
-      // Third call after TTL - re-fetches
+      const cacheBefore = metrics.getCacheSnapshot();
+      // Third call after TTL - re-fetches and records both eviction and miss
       const callCount2 = mockExecuteReadQuery.mock.calls.length;
       await schemaManager.listTables();
       expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(
         callCount2,
       );
+      const cacheAfter = metrics.getCacheSnapshot();
+      expect(cacheAfter.evictions).toBeGreaterThanOrEqual(cacheBefore.evictions + 1);
+      expect(cacheAfter.misses).toBeGreaterThanOrEqual(cacheBefore.misses + 1);
 
       // Restore
       Date.now = originalDateNow;
       vi.restoreAllMocks();
+    });
+
+    it("guards METADATA_CACHE_TTL_MS parsing and expires immediately when TTL is 0", async () => {
+      expect(parseCacheTtlMs(undefined)).toBe(30000);
+      expect(parseCacheTtlMs("abc")).toBe(30000);
+      expect(parseCacheTtlMs("-5")).toBe(30000);
+      expect(parseCacheTtlMs("0")).toBe(0);
+
+      const prevTtl = process.env["METADATA_CACHE_TTL_MS"];
+      process.env["METADATA_CACHE_TTL_MS"] = "0";
+      try {
+        const zeroTtlManager = new SchemaManager({
+          executeReadQuery: mockExecuteReadQuery,
+        });
+        mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+          if (sql.includes("WHERE type IN ('table', 'view')")) {
+            return { rows: [{ name: "users", type: "table", sql: "" }] };
+          }
+          if (sql.includes("pragma_table_info")) {
+            return {
+              rows: [
+                {
+                  tableName: "users",
+                  columnName: "id",
+                  dataType: "INTEGER",
+                  notnull: 1,
+                  pk: 1,
+                  dflt_value: null,
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        });
+
+        await zeroTtlManager.listTables();
+        const firstCalls = mockExecuteReadQuery.mock.calls.length;
+        await zeroTtlManager.listTables();
+        expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(firstCalls);
+      } finally {
+        if (prevTtl === undefined) {
+          delete process.env["METADATA_CACHE_TTL_MS"];
+        } else {
+          process.env["METADATA_CACHE_TTL_MS"] = prevTtl;
+        }
+      }
     });
   });
 

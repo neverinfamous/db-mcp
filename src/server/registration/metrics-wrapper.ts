@@ -7,12 +7,14 @@
  */
 
 import { executeWithToolMetrics } from "../../audit/interceptor.js";
+import { metrics } from "../../observability/metrics.js";
 
 /** Wrap a sync or async MCP tool handler with MetricsRegistry call/latency/token tracking. */
 export function withToolMetrics<TArgs extends unknown[], TResult>(
   toolName: string,
   handler: (...args: TArgs) => TResult | Promise<TResult>,
 ): (...args: TArgs) => Promise<TResult> {
+  metrics.preRegisterTools([toolName]);
   return (...args: TArgs): Promise<TResult> =>
     executeWithToolMetrics(
       toolName,

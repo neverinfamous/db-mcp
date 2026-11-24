@@ -3,17 +3,18 @@
  *
  * Uploads the Datadog dashboard JSON to Datadog via the `pup` CLI.
  * On first run (no ID configured), creates a new dashboard and prints
- * the assigned ID for you to save in this file.
+ * the assigned ID for future updates via `DD_DASHBOARD_ID` or `--id`.
  *
  * Usage:
- *   node scripts/upload-dashboard.mjs
+ *   DD_DASHBOARD_ID=<id> node scripts/upload-dashboard.mjs
+ *   node scripts/upload-dashboard.mjs <dashboard-id>
  *
  * Prerequisites:
  *   - `pup` CLI installed and authenticated (DD_API_KEY set)
  *   - Dashboard JSON at examples/observability/datadog-dashboard.json
  */
 
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { existsSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -21,9 +22,32 @@ import { fileURLToPath } from "url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, "..");
 
-// ── Dashboard config ──
-// After first `pup dashboards create`, paste the returned ID here:
-const DASHBOARD_ID = "n8p-2aq-fwf";
+function resolveDashboardId(argv) {
+  const args = argv.slice(2);
+  let cliId = "";
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") {
+      console.log(
+        "Usage: DD_DASHBOARD_ID=<id> node scripts/upload-dashboard.mjs [dashboard-id]",
+      );
+      process.exit(0);
+    }
+    if (arg === "--id" && args[i + 1]) {
+      cliId = args[++i].trim();
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      cliId = arg.trim();
+      continue;
+    }
+    console.error(`Error: Unknown option '${arg}'`);
+    process.exit(2);
+  }
+  return cliId || (process.env["DD_DASHBOARD_ID"] ?? "").trim();
+}
+
+const DASHBOARD_ID = resolveDashboardId(process.argv);
 const DASHBOARD_FILE = join(
   projectRoot,
   "examples",
@@ -39,17 +63,17 @@ if (!existsSync(DASHBOARD_FILE)) {
 if (DASHBOARD_ID === "") {
   console.log("No dashboard ID configured — creating new dashboard...");
   try {
-    const output = execSync(
-      `pup dashboards create --file "${DASHBOARD_FILE}" -o json`,
-      { encoding: "utf-8" },
+    const output = execFileSync(
+      "pup",
+      ["dashboards", "create", "--file", DASHBOARD_FILE, "-o", "json"],
+      { encoding: "utf-8", windowsHide: true },
     );
-    // Extract the dashboard ID from the JSON response
     const parsed = JSON.parse(output);
     const newId = parsed.id ?? parsed.dash?.id ?? "UNKNOWN";
-    console.log(`✅ Dashboard created successfully!`);
+    console.log("✅ Dashboard created successfully!");
     console.log(`   Dashboard ID: ${newId}`);
     console.log(
-      `\n   ➡ Update DASHBOARD_ID in this script to "${newId}" for future uploads.`,
+      `\n   ➡ Export DD_DASHBOARD_ID="${newId}" (or pass as CLI arg) for future uploads.`,
     );
   } catch (error) {
     console.error(`Error creating dashboard: ${error.message}`);
@@ -60,9 +84,10 @@ if (DASHBOARD_ID === "") {
     `Uploading dashboard ${DASHBOARD_ID} from ${DASHBOARD_FILE}...`,
   );
   try {
-    execSync(
-      `pup dashboards update ${DASHBOARD_ID} --file "${DASHBOARD_FILE}" -y`,
-      { stdio: "inherit" },
+    execFileSync(
+      "pup",
+      ["dashboards", "update", DASHBOARD_ID, "--file", DASHBOARD_FILE, "-y"],
+      { stdio: "inherit", windowsHide: true },
     );
     console.log(`✅ Dashboard ${DASHBOARD_ID} uploaded successfully.`);
   } catch (error) {

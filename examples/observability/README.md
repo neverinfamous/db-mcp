@@ -9,7 +9,7 @@ This directory contains production-ready observability configurations and sideca
 | File | Purpose |
 |---|---|
 | [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Self-hosted `db-mcp-monitoring` (`3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `9099:9090`), and Grafana (`grafana/grafana:13.3.1` on `3011:3000`) stack with auto-provisioned datasource and dashboard. |
-| [`prometheus.yml`](./prometheus.yml) | Prometheus scrape configuration targeting the host `db-mcp` stdio metrics listener (`192.168.48.1:3130` on `/metrics`, or `db-mcp:3100` for container-only scraping). |
+| [`prometheus.yml`](./prometheus.yml) | Prometheus scrape configuration targeting the host `db-mcp` stdio metrics listener (`host.docker.internal:3130` on `/metrics`, or `db-mcp:3100` for container-only scraping). |
 | [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose service template with Datadog OpenMetrics Autodiscovery labels. |
 | [`grafana-dashboard.json`](./grafana-dashboard.json) | Pre-provisioned 7-panel Grafana overview dashboard (`db-mcp Overview`). |
 | [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable 15-widget Datadog overview dashboard synced via `scripts/upload-dashboard.mjs` / `scripts/backup-dashboard.mjs`. |
@@ -32,7 +32,7 @@ docker compose -f examples/observability/docker-compose.monitoring.yml up -d
 ### 2. Access Endpoints & Auto-Provisioned Dashboards
 
 - **`db-mcp-monitoring` Health / Metrics**: [http://localhost:3120/health](http://localhost:3120/health) | [http://localhost:3120/metrics](http://localhost:3120/metrics)
-- **Host Stdio `db-mcp` Metrics** *(when IDE runs `--transport stdio --port 3130 --metrics-export prometheus`)*: `http://localhost:3130/metrics` (`http://192.168.48.1:3130/metrics` from WSL2 Docker)
+- **Host Stdio `db-mcp` Metrics** *(when IDE runs `--transport stdio --port 3130 --metrics-export prometheus`)*: `http://localhost:3130/metrics` (`http://host.docker.internal:3130/metrics` from Docker; on WSL2 `docker-ce`, set `WINDOWS_HOST_IP` so `docker-compose.monitoring.yml` maps `host.docker.internal:${WINDOWS_HOST_IP:-host-gateway}`)
 - **Prometheus UI**: [http://localhost:9099](http://localhost:9099) — Run PromQL queries and verify scrape targets under **Status** → **Targets**.
 - **Grafana UI**: [http://localhost:3011](http://localhost:3011) (`admin` / `admin`)
   - Both the **Prometheus** datasource (`http://prometheus:9090`) and the **`db-mcp Overview`** dashboard are **auto-provisioned** on startup via `./provisioning/`.
@@ -54,7 +54,7 @@ scrape_configs:
   - job_name: 'db-mcp'
     metrics_path: '/metrics'
     static_configs:
-      - targets: ['192.168.48.1:3130'] # Change to ['db-mcp:3100'] for container-only scraping
+      - targets: ['host.docker.internal:3130'] # Change to ['db-mcp:3100'] for container-only scraping
 ```
 
 ---
@@ -86,7 +86,7 @@ services:
       com.datadoghq.ad.init_configs: '[{}]'
       com.datadoghq.ad.instances: |-
         [{
-          "reported_hostname": "adamic-wsl2",
+          "reported_hostname": "${DD_REPORTED_HOSTNAME:-db-mcp-host}",
           "openmetrics_endpoint": "http://db-mcp:3100/metrics",
           "namespace": "db_mcp",
           "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
@@ -103,10 +103,10 @@ services:
         }]
 ```
 
-> **Note:** In `docker-compose.monitoring.yml`, `"openmetrics_endpoint"` defaults to `"http://${WINDOWS_HOST_IP:-192.168.48.1}:3130/metrics"` with `"reported_hostname": "adamic-wsl2"` so a single WSL2 Datadog Agent Autodiscovery v2 check scrapes live tool/token metrics from a Windows host IDE running `db-mcp` in `stdio` mode (`--metrics-export prometheus --port 3130 --audit-log <path> --audit-reads`). Do **not** pair Docker AD labels with a static `openmetrics.d/conf.yaml` file (duplicate scraping emits conflicting v1/v2 metrics). In production HTTP deployments, replace `--no-auth-enforcement` with `--oauth-enabled` (and add `/metrics` to `oauth.publicPaths` or configure scraper bearer auth).
+> **Note:** In `docker-compose.monitoring.yml`, `"openmetrics_endpoint"` defaults to `"http://${WINDOWS_HOST_IP:-host.docker.internal}:3130/metrics"` with `"reported_hostname": "${DD_REPORTED_HOSTNAME:-db-mcp-host}"` so a single Datadog Agent Autodiscovery v2 check scrapes live tool/token metrics from a host IDE running `db-mcp` in `stdio` mode (`--metrics-export prometheus --port 3130 --audit-log <path> --audit-reads`). Do **not** pair Docker AD labels with a static `openmetrics.d/conf.yaml` file (duplicate scraping emits conflicting v1/v2 metrics). In production HTTP deployments, replace `--no-auth-enforcement` with `--oauth-enabled` (and add `/metrics` to `oauth.publicPaths` or configure scraper bearer auth).
 
 **Host Validation, Audit Sync & Error Tracking:**
-- Both HTTP mode and the stdio `/metrics` listener serve `text/plain; version=0.0.4; charset=utf-8` and enforce `Host` header validation (`ALLOWED_HOSTS`; `docker-compose.monitoring.yml` includes `db-mcp,db-mcp-monitoring,host.docker.internal,${WINDOWS_HOST_IP:-192.168.48.1}`, while stdio on `0.0.0.0` auto-allows loopback + RFC1918 IPv4 literals when `ALLOWED_HOSTS` is unset).
+- Both HTTP mode and the stdio `/metrics` listener serve `text/plain; version=0.0.4; charset=utf-8` and enforce `Host` header validation (`ALLOWED_HOSTS`; `docker-compose.monitoring.yml` includes `db-mcp,db-mcp-monitoring,host.docker.internal,${WINDOWS_HOST_IP:-host.docker.internal}`, while stdio on `0.0.0.0` auto-allows loopback, `host.docker.internal`, and RFC1918 IPv4 literals when `ALLOWED_HOSTS` is unset).
 - Prometheus `/metrics` and `/health` bypass HTTP rate limiting; HTTP 4xx/5xx error tracking sits ahead of Host/auth/rate-limit middleware so all rejections count.
 - Tool metrics always record read-scoped calls (even when `--audit-reads` is off) and inspect wrapped MCP payloads (`structuredContent`, `isError`, `<database_output>` JSON), while `SystemDb` `audit_logs` sync deduplicates local `requestId`s to prevent 2x double-counting.
 
@@ -119,7 +119,7 @@ services:
 ### `grafana-dashboard.json` & `datadog-dashboard.json`
 
 - **`grafana-dashboard.json`** (auto-provisioned in Grafana `:3011`, 7 panels): Tool Call Rate, Error Rate & Success Ratio, P95 Execution Latency, GenAI Token Usage (`gen_ai_usage_prompt_tokens_total` vs. `gen_ai_usage_completion_tokens_total`), Schema Cache Hit Ratio, HTTP Errors by Status Code, and Node.js Heap/RSS Memory.
-- **`datadog-dashboard.json`** (14 widgets across `Tool Performance`, `Token Analytics (gen_ai.*)`, and `Infrastructure`): Includes P50/P95/P99 latencies, tokens-per-call gauges, cache evictions/items, active handles, and server uptime. Sync via `node examples/observability/scripts/upload-dashboard.mjs`.
+- **`datadog-dashboard.json`** (15 widgets across `Tool Performance`, `Token Analytics (gen_ai.*)`, and `Infrastructure`): Includes P50/P95/P99 latencies, tokens-per-call gauges, cache evictions/items, active handles, and server uptime. Sync via `DD_DASHBOARD_ID=<id> node scripts/upload-dashboard.mjs`.
 
 ---
 

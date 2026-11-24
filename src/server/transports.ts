@@ -11,16 +11,24 @@ export interface ServerTransportHandle {
   address?: () => string | { port: number } | null;
 }
 
-function parseHostHeaderHostname(hostHeader: string | undefined): string | undefined {
+export function parseHostHeaderHostname(
+  hostHeader: string | undefined,
+): string | undefined {
   if (!hostHeader) return undefined;
   const trimmed = hostHeader.trim().toLowerCase();
-  if (trimmed === "") return undefined;
+  if (trimmed === "" || /[@/?#\\\s]/.test(trimmed)) return undefined;
   if (trimmed.startsWith("[")) {
     const closeIdx = trimmed.indexOf("]");
-    return closeIdx > 1 ? trimmed.slice(1, closeIdx) : trimmed;
+    if (closeIdx <= 1) return undefined;
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest !== "" && !/^:\d+$/.test(rest)) return undefined;
+    return trimmed.slice(1, closeIdx);
   }
   const colonIdx = trimmed.indexOf(":");
-  return colonIdx === -1 ? trimmed : trimmed.slice(0, colonIdx);
+  if (colonIdx === -1) return trimmed;
+  if (colonIdx === 0) return undefined;
+  const port = trimmed.slice(colonIdx + 1);
+  return /^\d+$/.test(port) ? trimmed.slice(0, colonIdx) : undefined;
 }
 
 function isPrivateIpv4Literal(host: string): boolean {
@@ -106,27 +114,31 @@ async function startStdio(
           .filter((h) => h.length > 0)
       : [];
 
-    // Protect stdio /metrics endpoint from DNS rebinding attacks
+    // Protect stdio /metrics endpoint from DNS rebinding attacks (fail closed)
     app.use((req, res, next) => {
       const hostname = parseHostHeaderHostname(req.headers.host);
       if (
-        !hostname ||
-        hostname === "localhost" ||
-        hostname === "127.0.0.1" ||
-        hostname === "::1" ||
-        allowedHosts.includes(hostname) ||
-        (host === "0.0.0.0" &&
-          allowedHosts.length === 0 &&
-          isPrivateIpv4Literal(hostname))
+        hostname !== undefined &&
+        (hostname === "localhost" ||
+          hostname === "127.0.0.1" ||
+          hostname === "::1" ||
+          allowedHosts.includes(hostname) ||
+          (host === "0.0.0.0" &&
+            allowedHosts.length === 0 &&
+            (hostname === "host.docker.internal" ||
+              isPrivateIpv4Literal(hostname))))
       ) {
         next();
         return;
       }
 
-      logger.warning(`Rejected stdio metrics request with unrecognized host: ${hostname}`, {
-        module: "SERVER",
-        code: "AUTH_HOST_REJECTED",
-      });
+      logger.warning(
+        `Rejected stdio metrics request with unrecognized host: ${hostname ?? "<missing>"}`,
+        {
+          module: "SERVER",
+          code: "AUTH_HOST_REJECTED",
+        },
+      );
       res.status(403).json({
         error: "forbidden",
         error_description:

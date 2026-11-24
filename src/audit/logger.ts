@@ -131,6 +131,7 @@ export class AuditLogger {
   private closed = false;
   private readonly stderrMode: boolean;
   private systemDb: SystemDb | null;
+  private beforeExitHandler: (() => void) | null = null;
 
   constructor(config: AuditConfig, systemDb: SystemDb | null = null) {
     this.config = config;
@@ -146,7 +147,7 @@ export class AuditLogger {
 
       // Ensure we flush before exiting, since the unref'd timer will let the process exit
       // immediately when stdin closes in stdio mode.
-      process.on("beforeExit", () => {
+      this.beforeExitHandler = () => {
         if (!this.closed && this.buffer.length > 0) {
           this.closed = true;
           // Ref the timer to prevent exit until flush completes
@@ -155,7 +156,8 @@ export class AuditLogger {
             this.flushTimer?.unref();
           });
         }
-      });
+      };
+      process.on("beforeExit", this.beforeExitHandler);
     }
   }
 
@@ -237,7 +239,7 @@ export class AuditLogger {
             }
           });
 
-          transaction(entries);
+          transaction.immediate(entries);
         }
       } catch (err) {
         // Never throw — audit must not break tool execution
@@ -261,6 +263,11 @@ export class AuditLogger {
    */
   async close(): Promise<void> {
     this.closed = true;
+
+    if (this.beforeExitHandler) {
+      process.off("beforeExit", this.beforeExitHandler);
+      this.beforeExitHandler = null;
+    }
 
     if (this.flushTimer) {
       clearInterval(this.flushTimer);
@@ -296,7 +303,9 @@ export class AuditLogger {
       const rows = parseAuditRows(rawRows);
 
       return rows.map(rowToAuditEntry);
-    } catch {
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[AUDIT] Read failed: ${message}\n`);
       return [];
     }
   }
@@ -373,7 +382,9 @@ export class AuditLogger {
       const entries = rows.map(rowToAuditEntry);
 
       return { entries, totalCount };
-    } catch {
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[AUDIT] Search failed: ${message}\n`);
       return { entries: [], totalCount: 0 };
     }
   }

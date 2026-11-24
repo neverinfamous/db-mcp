@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from "vitest";
 import express from "express";
 import http from "node:http";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { applyAuthMiddleware } from "../../src/transports/http/oauth.js";
@@ -13,7 +14,10 @@ import {
   setupRateLimiting,
 } from "../../src/transports/http/middleware.js";
 import type { HttpTransportState } from "../../src/transports/http/types.js";
-import { startServerTransport } from "../../src/server/transports.js";
+import {
+  parseHostHeaderHostname,
+  startServerTransport,
+} from "../../src/server/transports.js";
 import { metrics } from "../../src/observability/metrics.js";
 
 function createHttpState(
@@ -268,16 +272,147 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       });
       expect(forbiddenStatus).toBe(403);
 
+      const missingHostStatus = await new Promise<number>((resolve, reject) => {
+        const sock = net.connect({ host: "127.0.0.1", port }, () => {
+          sock.write("GET /metrics HTTP/1.0\r\n\r\n");
+        });
+        let raw = "";
+        sock.setEncoding("utf8");
+        sock.on("data", (chunk) => {
+          raw += chunk;
+        });
+        sock.on("end", () => {
+          const match = /^HTTP\/\d\.\d\s+(\d{3})/.exec(raw);
+          resolve(match ? Number(match[1]) : 0);
+        });
+        sock.on("error", reject);
+      });
+      expect(missingHostStatus).toBe(403);
+
+      const bracketBypassStatus = await new Promise<number>((resolve, reject) => {
+        const sock = net.connect({ host: "127.0.0.1", port }, () => {
+          sock.write("GET /metrics HTTP/1.1\r\nHost: [::1]evil.com\r\nConnection: close\r\n\r\n");
+        });
+        let raw = "";
+        sock.setEncoding("utf8");
+        sock.on("data", (chunk) => {
+          raw += chunk;
+        });
+        sock.on("end", () => {
+          const match = /^HTTP\/\d\.\d\s+(\d{3})/.exec(raw);
+          resolve(match ? Number(match[1]) : 0);
+        });
+        sock.on("error", reject);
+      });
+      expect(bracketBypassStatus).toBe(403);
+
       await vi.waitFor(() => {
         expect(metrics.getHttpErrorSnapshot().get(404) ?? 0).toBeGreaterThanOrEqual(
           before404 + 1,
         );
         expect(metrics.getHttpErrorSnapshot().get(403) ?? 0).toBeGreaterThanOrEqual(
-          before403 + 1,
+          before403 + 3,
         );
       });
     } finally {
       await handle?.close();
+    }
+  });
+
+  it("parses valid Host headers strictly and rejects malformed or delimiter-injected values", () => {
+    expect(parseHostHeaderHostname("localhost:3130")).toBe("localhost");
+    expect(parseHostHeaderHostname("192.168.48.1:3130")).toBe("192.168.48.1");
+    expect(parseHostHeaderHostname("[::1]:3130")).toBe("::1");
+    expect(parseHostHeaderHostname("[::1]")).toBe("::1");
+    expect(parseHostHeaderHostname(undefined)).toBeUndefined();
+    expect(parseHostHeaderHostname("   ")).toBeUndefined();
+    expect(parseHostHeaderHostname("[::1]evil.com")).toBeUndefined();
+    expect(parseHostHeaderHostname("[::1]:abc")).toBeUndefined();
+    expect(parseHostHeaderHostname("[]:3130")).toBeUndefined();
+    expect(parseHostHeaderHostname("evil.com@localhost")).toBeUndefined();
+    expect(parseHostHeaderHostname("localhost/metrics")).toBeUndefined();
+    expect(parseHostHeaderHostname("localhost?x=1")).toBeUndefined();
+    expect(parseHostHeaderHostname("localhost\\evil")).toBeUndefined();
+    expect(parseHostHeaderHostname("localhost:abc")).toBeUndefined();
+    expect(parseHostHeaderHostname(":3130")).toBeUndefined();
+  });
+
+  it("allows host.docker.internal on stdio /metrics bound to 0.0.0.0 when ALLOWED_HOSTS is unset, but rejects on 127.0.0.1", async () => {
+    const prevAllowed = process.env["ALLOWED_HOSTS"];
+    delete process.env["ALLOWED_HOSTS"];
+    const fakeServer = {
+      connect: vi.fn().mockResolvedValue(undefined),
+    } as unknown as McpServer;
+
+    const handleAllIfaces = await startServerTransport(
+      {
+        name: "db-mcp-test",
+        version: "0.0.0-test",
+        transport: "stdio",
+        port: 0,
+        host: "0.0.0.0",
+        metricsExport: "prometheus",
+        databases: [],
+      },
+      fakeServer,
+    );
+    const handleLoopback = await startServerTransport(
+      {
+        name: "db-mcp-test",
+        version: "0.0.0-test",
+        transport: "stdio",
+        port: 0,
+        host: "127.0.0.1",
+        metricsExport: "prometheus",
+        databases: [],
+      },
+      fakeServer,
+    );
+
+    try {
+      const getPort = async (
+        h: Awaited<ReturnType<typeof startServerTransport>>,
+      ): Promise<number> => {
+        let p = 0;
+        await vi.waitFor(() => {
+          const addr = h?.address?.();
+          if (typeof addr === "object" && addr !== null) p = addr.port;
+          expect(p).toBeGreaterThan(0);
+        });
+        return p;
+      };
+
+      const portAll = await getPort(handleAllIfaces);
+      const portLoopback = await getPort(handleLoopback);
+
+      const probe = (port: number, hostHeader: string): Promise<number> =>
+        new Promise<number>((resolve, reject) => {
+          const req = http.get(
+            {
+              hostname: "127.0.0.1",
+              port,
+              path: "/metrics",
+              headers: { Host: hostHeader },
+            },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode ?? 0);
+            },
+          );
+          req.on("error", reject);
+        });
+
+      expect(await probe(portAll, `host.docker.internal:${String(portAll)}`)).toBe(200);
+      expect(await probe(portAll, "evil.example")).toBe(403);
+      expect(
+        await probe(portLoopback, `host.docker.internal:${String(portLoopback)}`),
+      ).toBe(403);
+    } finally {
+      await handleAllIfaces?.close();
+      await handleLoopback?.close();
+      if (prevAllowed !== undefined) {
+        process.env["ALLOWED_HOSTS"] = prevAllowed;
+      }
     }
   });
 });

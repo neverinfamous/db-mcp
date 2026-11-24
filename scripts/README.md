@@ -4,8 +4,8 @@ This directory contains internal tooling and utility scripts used for repository
 
 ## Scripts
 
-- **`backup-dashboard.mjs`**: Downloads Datadog dashboard `n8p-2aq-fwf` via `pup` CLI into `examples/observability/datadog-dashboard.json`, stripping Datadog-internal metadata fields (`node scripts/backup-dashboard.mjs`).
-- **`upload-dashboard.mjs`**: Uploads `examples/observability/datadog-dashboard.json` to Datadog (`n8p-2aq-fwf`) via `pup` CLI (`node scripts/upload-dashboard.mjs`).
+- **`backup-dashboard.mjs`**: Downloads a Datadog dashboard via `pup` CLI into `examples/observability/datadog-dashboard.json`, stripping Datadog-internal metadata fields (`DD_DASHBOARD_ID=<id> node scripts/backup-dashboard.mjs`).
+- **`upload-dashboard.mjs`**: Uploads `examples/observability/datadog-dashboard.json` to Datadog via `pup` CLI (`DD_DASHBOARD_ID=<id> node scripts/upload-dashboard.mjs`).
 - **`build-native.ts`**: Safely builds `build/Release/win32_dll.node` on Windows (`pnpm run build:native`), skipping rebuilds when up to date and parking locked DLLs in `.test-output/locked-native/` on `EPERM`/`EBUSY`.
 - **`cleanup-ports.ts`**: Frees local development/testing ports held by stale server processes.
 - **`generate-docs.ts`**: Generates reference markdown documentation from tool/resource metadata.

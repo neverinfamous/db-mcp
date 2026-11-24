@@ -189,6 +189,9 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
 | `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Max Code Mode result payload in bytes (default 10MB, cap 50MB)                 |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
+| `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP rate limiting in production          |
+| `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory rate limiting in production when `REDIS_URL` is unset |
+| `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
 | `CSV_EXTENSION_PATH`        | —           | Path to CSV extension binary (native only)                                     |
 | `SPATIALITE_PATH`           | —           | Path to SpatiaLite extension binary (native only)                              |
 | `MCP_AUTH_TOKEN`            | —           | Static bearer token for HTTP `/mcp` & `/metrics` auth (keeps `/health` public) |

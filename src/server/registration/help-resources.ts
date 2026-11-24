@@ -101,13 +101,17 @@ export function registerHelpResources(
     );
   }
 
-  // Log registered help resources
-  const registeredHelp = ["sqlite://help"];
+  // Pre-register and log registered help resources
+  const registeredHelp: string[] = [];
+  if (gotchasContent) {
+    registeredHelp.push("sqlite://help");
+  }
   for (const { group, key } of groupHelpKeys) {
     if ((toolFilter.enabledGroups.has(group) || isCodemodeOnly) && HELP_CONTENT.has(key)) {
       registeredHelp.push(`sqlite://help/${key}`);
     }
   }
+  metrics.preRegisterResources(registeredHelp);
   logger.info(`Help resources: ${registeredHelp.join(", ")}`, {
     module: "SERVER",
   });

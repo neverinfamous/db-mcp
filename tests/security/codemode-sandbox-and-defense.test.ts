@@ -323,6 +323,8 @@ describe("Code Mode Security: Adapter Barrier, Schema Aliases, Sandbox & Scopes"
     expect(readApi.getGroups()).toEqual(["core"]);
 
     // Invoking stripped admin.vacuum() or schema.drop() returns structured INSUFFICIENT_SCOPE (no TypeError)
+    const { metrics } = await import("../../src/observability/metrics.js");
+    const vacBefore = metrics.getToolSnapshot().get("sqlite_vacuum");
     const adminGroup = readBindings["admin"];
     expect(isObjectRecord(adminGroup)).toBe(true);
     if (isObjectRecord(adminGroup)) {
@@ -331,6 +333,9 @@ describe("Code Mode Security: Adapter Barrier, Schema Aliases, Sandbox & Scopes"
       expect(vacRes["code"]).toBe("INSUFFICIENT_SCOPE");
       expect(vacuumHandler).not.toHaveBeenCalled();
     }
+    const vacAfter = metrics.getToolSnapshot().get("sqlite_vacuum");
+    expect(vacAfter?.calls ?? 0).toBe((vacBefore?.calls ?? 0) + 1);
+    expect(vacAfter?.errors ?? 0).toBe((vacBefore?.errors ?? 0) + 1);
 
     const schemaGroup = readBindings["schema"];
     expect(isObjectRecord(schemaGroup)).toBe(true);

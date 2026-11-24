@@ -211,4 +211,31 @@ describe("AuditLogger", () => {
     const recent = await logger.recent();
     expect(recent.length).toBe(1);
   });
+
+  it("removes beforeExit listener on close and logs read/search DB failures to stderr", async () => {
+    const beforeListeners = process.listenerCount("beforeExit");
+    logger = new AuditLogger(
+      { enabled: true, logPath: "db", logRetentionDays: 1 },
+      systemDb,
+    );
+    expect(process.listenerCount("beforeExit")).toBe(beforeListeners + 1);
+    await logger.close();
+    expect(process.listenerCount("beforeExit")).toBe(beforeListeners);
+
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+    systemDb.getDb().exec("DROP TABLE audit_logs");
+
+    expect(await logger.recent()).toEqual([]);
+    expect(await logger.search({ tool: "any" })).toEqual({
+      entries: [],
+      totalCount: 0,
+    });
+
+    const errText = stderrSpy.mock.calls.map((c) => c.join(" ")).join(" ");
+    expect(errText).toContain("[AUDIT] Read failed:");
+    expect(errText).toContain("[AUDIT] Search failed:");
+    stderrSpy.mockRestore();
+  });
 });

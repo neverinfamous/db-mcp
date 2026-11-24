@@ -1,19 +1,20 @@
 /**
  * db-mcp — Backup Datadog Dashboard
  *
- * Downloads the Datadog dashboard via `pup` CLI and saves it to
+ * Downloads a Datadog dashboard via `pup` CLI and saves it to
  * examples/observability/datadog-dashboard.json, stripping Datadog-internal
  * fields to keep only the portable dashboard definition.
  *
  * Usage:
- *   node scripts/backup-dashboard.mjs
+ *   DD_DASHBOARD_ID=<id> node scripts/backup-dashboard.mjs
+ *   node scripts/backup-dashboard.mjs <dashboard-id>
  *
  * Prerequisites:
  *   - `pup` CLI installed and authenticated (DD_API_KEY set)
- *   - DASHBOARD_ID configured below (from initial upload)
+ *   - `DD_DASHBOARD_ID` env var or CLI argument set
  */
 
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -21,9 +22,32 @@ import { fileURLToPath } from "url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, "..");
 
-// ── Dashboard config ──
-// Set this to the Datadog dashboard ID after first upload:
-const DASHBOARD_ID = "n8p-2aq-fwf";
+function resolveDashboardId(argv) {
+  const args = argv.slice(2);
+  let cliId = "";
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--help" || arg === "-h") {
+      console.log(
+        "Usage: DD_DASHBOARD_ID=<id> node scripts/backup-dashboard.mjs [dashboard-id]",
+      );
+      process.exit(0);
+    }
+    if (arg === "--id" && args[i + 1]) {
+      cliId = args[++i].trim();
+      continue;
+    }
+    if (!arg.startsWith("-")) {
+      cliId = arg.trim();
+      continue;
+    }
+    console.error(`Error: Unknown option '${arg}'`);
+    process.exit(2);
+  }
+  return cliId || (process.env["DD_DASHBOARD_ID"] ?? "").trim();
+}
+
+const DASHBOARD_ID = resolveDashboardId(process.argv);
 const DASHBOARD_FILE = join(
   projectRoot,
   "examples",
@@ -33,7 +57,7 @@ const DASHBOARD_FILE = join(
 
 if (DASHBOARD_ID === "") {
   console.error(
-    "Error: DASHBOARD_ID is not configured. Run upload-dashboard.mjs first.",
+    "Error: DD_DASHBOARD_ID is not configured. Pass <dashboard-id> or set DD_DASHBOARD_ID.",
   );
   process.exit(1);
 }
@@ -43,9 +67,10 @@ console.log(`Downloading dashboard ${DASHBOARD_ID}...`);
 try {
   // Download and strip to portable fields only (matches ecosystem pattern)
   const jqFilter = `{title, description, widgets, template_variables, layout_type, notify_list, pause_auto_refresh, reflow_type}`;
-  const output = execSync(
-    `pup dashboards get ${DASHBOARD_ID} -o json --jq "${jqFilter}"`,
-    { encoding: "utf-8" },
+  const output = execFileSync(
+    "pup",
+    ["dashboards", "get", DASHBOARD_ID, "--read-only", "-o", "json", "--jq", jqFilter],
+    { encoding: "utf-8", windowsHide: true },
   );
 
   // Compare with existing file to avoid unnecessary writes
