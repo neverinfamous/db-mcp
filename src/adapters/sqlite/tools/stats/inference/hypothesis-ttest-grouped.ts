@@ -31,6 +31,129 @@ export interface GroupedTwoSampleParams {
   isCodeMode?: boolean;
 }
 
+async function executeExactTwoGroupTTest(
+  params: GroupedTwoSampleParams,
+  distinctGroups: Record<string, unknown>[],
+): Promise<Record<string, unknown>> {
+  const {
+    adapter,
+    effectiveTable,
+    tableCheck,
+    safeTable,
+    safeColumn,
+    resolvedColumn,
+    requestedColumn,
+    safeGroupColumn,
+    resolvedGroup,
+    requestedGroup,
+    whereSql,
+    conditions,
+    whereParams,
+  } = params;
+  const groupedSubquery = `(SELECT
+      CASE WHEN _grp_idx = 1 THEN _raw_val END AS "_g1_val",
+      CASE WHEN _grp_idx = 2 THEN _raw_val END AS "_g2_val"
+    FROM (
+      SELECT ${safeColumn} AS _raw_val,
+             DENSE_RANK() OVER (ORDER BY typeof(${safeGroupColumn}) ASC, ${safeGroupColumn} ASC) AS _grp_idx
+      FROM ${safeTable}
+      WHERE ${safeGroupColumn} IS NOT NULL${conditions}
+    ))`;
+
+  let baseRes: Record<string, unknown>;
+  try {
+    baseRes = await runTwoSampleTTest(
+      adapter,
+      groupedSubquery,
+      '"_g1_val"',
+      '"_g2_val"',
+      requestedGroup,
+      "",
+      whereParams,
+    );
+  } catch (err: unknown) {
+    if (err instanceof DbMcpError && err.code === "STATS_INSUFFICIENT_SAMPLE") {
+      await assertGroupByDynamicNumericColumn(
+        adapter,
+        effectiveTable,
+        tableCheck,
+        resolvedColumn,
+        requestedColumn,
+        safeTable,
+        safeColumn,
+        whereSql,
+        whereParams,
+      );
+    }
+    throw err;
+  }
+
+  const label1 = formatCellValue(distinctGroups[0]?.["grp_val"]);
+  const label2 = formatCellValue(distinctGroups[1]?.["grp_val"]);
+  const rawDetails = isRecord(baseRes["details"]) ? baseRes["details"] : {};
+  const g1 = isRecord(rawDetails["group1"]) ? rawDetails["group1"] : {};
+  const g2 = isRecord(rawDetails["group2"]) ? rawDetails["group2"] : {};
+
+  return {
+    ...baseRes,
+    details: {
+      groupColumn: resolvedGroup,
+      group1: { group: label1, ...g1 },
+      group2: { group: label2, ...g2 },
+    },
+  };
+}
+
+async function tryCrossAliasedTwoSampleFallback(
+  params: GroupedTwoSampleParams,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown> | null> {
+  const {
+    adapter,
+    effectiveTable,
+    tableCheck,
+    safeTable,
+    safeColumn,
+    safeGroupColumn,
+    resolvedGroup,
+    requestedGroup,
+    whereSql,
+    conditions,
+    whereParams,
+  } = params;
+  try {
+    await validateNumericColumn(
+      adapter,
+      effectiveTable,
+      resolvedGroup,
+      isCodeMode,
+    );
+    await assertGroupByDynamicNumericColumn(
+      adapter,
+      effectiveTable,
+      tableCheck,
+      resolvedGroup,
+      requestedGroup,
+      safeTable,
+      safeGroupColumn,
+      whereSql,
+      whereParams,
+    );
+  } catch {
+    return null;
+  }
+
+  return runTwoSampleTTest(
+    adapter,
+    safeTable,
+    safeColumn,
+    safeGroupColumn,
+    requestedGroup,
+    conditions,
+    whereParams,
+  );
+}
+
 export async function runGroupedOrCrossAliasedTwoSampleTTest(
   params: GroupedTwoSampleParams,
 ): Promise<Record<string, unknown>> {
@@ -43,7 +166,6 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
     resolvedColumn,
     requestedColumn,
     safeGroupColumn,
-    resolvedGroup,
     requestedGroup,
     whereSql,
     conditions,
@@ -66,58 +188,7 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
   const distinctGroups = groupRowsRes.rows ?? [];
 
   if (distinctGroups.length === 2) {
-    const groupedSubquery = `(SELECT
-      CASE WHEN _grp_idx = 1 THEN _raw_val END AS "_g1_val",
-      CASE WHEN _grp_idx = 2 THEN _raw_val END AS "_g2_val"
-    FROM (
-      SELECT ${safeColumn} AS _raw_val,
-             DENSE_RANK() OVER (ORDER BY typeof(${safeGroupColumn}) ASC, ${safeGroupColumn} ASC) AS _grp_idx
-      FROM ${safeTable}
-      WHERE ${safeGroupColumn} IS NOT NULL${conditions}
-    ))`;
-
-    let baseRes: Record<string, unknown>;
-    try {
-      baseRes = await runTwoSampleTTest(
-        adapter,
-        groupedSubquery,
-        '"_g1_val"',
-        '"_g2_val"',
-        requestedGroup,
-        "",
-        whereParams,
-      );
-    } catch (err: unknown) {
-      if (err instanceof DbMcpError && err.code === "STATS_INSUFFICIENT_SAMPLE") {
-        await assertGroupByDynamicNumericColumn(
-          adapter,
-          effectiveTable,
-          tableCheck,
-          resolvedColumn,
-          requestedColumn,
-          safeTable,
-          safeColumn,
-          whereSql,
-          whereParams,
-        );
-      }
-      throw err;
-    }
-
-    const label1 = formatCellValue(distinctGroups[0]?.["grp_val"]);
-    const label2 = formatCellValue(distinctGroups[1]?.["grp_val"]);
-    const rawDetails = isRecord(baseRes["details"]) ? baseRes["details"] : {};
-    const g1 = isRecord(rawDetails["group1"]) ? rawDetails["group1"] : {};
-    const g2 = isRecord(rawDetails["group2"]) ? rawDetails["group2"] : {};
-
-    return {
-      ...baseRes,
-      details: {
-        groupColumn: resolvedGroup,
-        group1: { group: label1, ...g1 },
-        group2: { group: label2, ...g2 },
-      },
-    };
+    return executeExactTwoGroupTTest(params, distinctGroups);
   }
 
   await assertGroupByDynamicNumericColumn(
@@ -133,41 +204,11 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
   );
 
   if (distinctGroups.length > 2) {
-    let isNumericGroupCol: boolean;
-    try {
-      await validateNumericColumn(
-        adapter,
-        effectiveTable,
-        resolvedGroup,
-        isCodeMode,
-      );
-      await assertGroupByDynamicNumericColumn(
-        adapter,
-        effectiveTable,
-        tableCheck,
-        resolvedGroup,
-        requestedGroup,
-        safeTable,
-        safeGroupColumn,
-        whereSql,
-        whereParams,
-      );
-      isNumericGroupCol = true;
-    } catch {
-      isNumericGroupCol = false;
-    }
-
-    if (isNumericGroupCol) {
-      return runTwoSampleTTest(
-        adapter,
-        safeTable,
-        safeColumn,
-        safeGroupColumn,
-        requestedGroup,
-        conditions,
-        whereParams,
-      );
-    }
+    const crossResult = await tryCrossAliasedTwoSampleFallback(
+      params,
+      isCodeMode,
+    );
+    if (crossResult !== null) return crossResult;
   }
 
   throw new DbMcpError(

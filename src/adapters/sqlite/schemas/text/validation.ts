@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { isSetLike } from "../schema-container-guards.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
@@ -25,14 +26,15 @@ import {
 } from "./regex.js";
 
 const unwrapSingleElement = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
     return arr.length === 1 ? arr[0] : val;
   }
-  return Array.isArray(val) && val.length === 1 ? val[0] : val;
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    return items.length === 1 ? items[0] : val;
+  }
+  return val;
 };
 
 const coerceFlags = (rawVal: unknown): unknown => {

@@ -42,14 +42,90 @@ class RawNumericToken {
   constructor(public readonly canonical: string) {}
 }
 
-export function parseNumericTokenForDiff(
-  rawSource: string,
-  numVal: unknown,
-): {
+interface NumericTokenResult {
   parsed: unknown;
   compareVal: unknown;
   isCustom: boolean;
-} {
+}
+
+function parseScientificNumericToken(
+  trimmed: string,
+  numVal: unknown,
+  sciMatch: RegExpExecArray,
+): NumericTokenResult {
+  const sign = sciMatch[1] ?? "";
+  const intDigits = sciMatch[2] ?? "";
+  const fracDigits = sciMatch[3] ?? "";
+  const exp = sciMatch[4] !== undefined ? Number(sciMatch[4]) : 0;
+  const allDigits = intDigits + fracDigits;
+  if (/^0+$/.test(allDigits)) {
+    return { parsed: 0, compareVal: 0, isCustom: false };
+  }
+
+  const decPos = intDigits.length + exp;
+  const fracAfterShift =
+    decPos >= allDigits.length ? "" : allDigits.slice(Math.max(0, decPos));
+  if (
+    decPos > 0 &&
+    decPos - allDigits.length <= 100 &&
+    /^0*$/.test(fracAfterShift)
+  ) {
+    const rawIntDigits = (
+      decPos >= allDigits.length
+        ? allDigits + "0".repeat(decPos - allDigits.length)
+        : allDigits.slice(0, decPos)
+    ).replace(/^0+(?=\d)/, "");
+    const exactIntStr =
+      (sign === "-" && rawIntDigits !== "0" ? "-" : "") + rawIntDigits;
+    if (
+      typeof numVal === "number" &&
+      Number.isSafeInteger(numVal) &&
+      String(numVal) === exactIntStr
+    ) {
+      const norm = Object.is(numVal, -0) ? 0 : numVal;
+      return { parsed: norm, compareVal: norm, isCustom: false };
+    }
+    try {
+      return {
+        parsed: trimmed,
+        compareVal: BigInt(exactIntStr),
+        isCustom: true,
+      };
+    } catch {
+      return { parsed: trimmed, compareVal: trimmed, isCustom: true };
+    }
+  }
+
+  const firstNonZero = allDigits.search(/[1-9]/);
+  const sigDigits = allDigits.slice(firstNonZero).replace(/0+$/, "");
+  const sciExp = decPos - firstNonZero - 1;
+  const canonicalSig =
+    sigDigits.length === 1
+      ? sigDigits
+      : `${sigDigits[0] ?? ""}.${sigDigits.slice(1)}`;
+  const canonicalSci = `${sign}${canonicalSig}e${String(sciExp)}`;
+  if (
+    typeof numVal !== "number" ||
+    !Number.isFinite(numVal) ||
+    numVal === 0 ||
+    sigDigits.length > 15 ||
+    !Number.isSafeInteger(Math.trunc(numVal))
+  ) {
+    return {
+      parsed: trimmed,
+      compareVal: new RawNumericToken(canonicalSci),
+      isCustom: true,
+    };
+  }
+
+  const norm = Object.is(numVal, -0) ? 0 : numVal;
+  return { parsed: norm, compareVal: norm, isCustom: false };
+}
+
+export function parseNumericTokenForDiff(
+  rawSource: string,
+  numVal: unknown,
+): NumericTokenResult {
   const trimmed = rawSource.trim();
   if (/^-?\d+$/.test(trimmed)) {
     if (typeof numVal === "number" && Number.isSafeInteger(numVal)) {
@@ -84,69 +160,9 @@ export function parseNumericTokenForDiff(
   }
   const sciMatch = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(trimmed);
   if (sciMatch) {
-    const sign = sciMatch[1] ?? "";
-    const intDigits = sciMatch[2] ?? "";
-    const fracDigits = sciMatch[3] ?? "";
-    const exp = sciMatch[4] !== undefined ? Number(sciMatch[4]) : 0;
-    const allDigits = intDigits + fracDigits;
-    if (/^0+$/.test(allDigits)) {
-      return { parsed: 0, compareVal: 0, isCustom: false };
-    }
-    const decPos = intDigits.length + exp;
-    const fracAfterShift =
-      decPos >= allDigits.length ? "" : allDigits.slice(Math.max(0, decPos));
-    if (
-      decPos > 0 &&
-      decPos - allDigits.length <= 100 &&
-      /^0*$/.test(fracAfterShift)
-    ) {
-      const rawIntDigits = (
-        decPos >= allDigits.length
-          ? allDigits + "0".repeat(decPos - allDigits.length)
-          : allDigits.slice(0, decPos)
-      ).replace(/^0+(?=\d)/, "");
-      const exactIntStr =
-        (sign === "-" && rawIntDigits !== "0" ? "-" : "") + rawIntDigits;
-      if (
-        typeof numVal === "number" &&
-        Number.isSafeInteger(numVal) &&
-        String(numVal) === exactIntStr
-      ) {
-        const norm = Object.is(numVal, -0) ? 0 : numVal;
-        return { parsed: norm, compareVal: norm, isCustom: false };
-      }
-      try {
-        return {
-          parsed: trimmed,
-          compareVal: BigInt(exactIntStr),
-          isCustom: true,
-        };
-      } catch {
-        return { parsed: trimmed, compareVal: trimmed, isCustom: true };
-      }
-    }
-    const firstNonZero = allDigits.search(/[1-9]/);
-    const sigDigits = allDigits.slice(firstNonZero).replace(/0+$/, "");
-    const sciExp = decPos - firstNonZero - 1;
-    const canonicalSig =
-      sigDigits.length === 1
-        ? sigDigits
-        : `${sigDigits[0] ?? ""}.${sigDigits.slice(1)}`;
-    const canonicalSci = `${sign}${canonicalSig}e${String(sciExp)}`;
-    if (
-      typeof numVal !== "number" ||
-      !Number.isFinite(numVal) ||
-      numVal === 0 ||
-      sigDigits.length > 15 ||
-      !Number.isSafeInteger(Math.trunc(numVal))
-    ) {
-      return {
-        parsed: trimmed,
-        compareVal: new RawNumericToken(canonicalSci),
-        isCustom: true,
-      };
-    }
-  } else if (typeof numVal !== "number" || !Number.isFinite(numVal)) {
+    return parseScientificNumericToken(trimmed, numVal, sciMatch);
+  }
+  if (typeof numVal !== "number" || !Number.isFinite(numVal)) {
     const canonical = trimmed
       .toLowerCase()
       .replace(/\.0+e/, "e")

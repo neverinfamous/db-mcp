@@ -30,88 +30,102 @@ function getSqlJs(): ReturnType<typeof initSqlJs> {
   return (_sqlJsPromise ??= initSqlJs());
 }
 
+function isSqliteConfig(config: DatabaseConfig): config is SqliteConfig {
+  return config.type === "sqlite";
+}
+
+async function openSqlJsDatabase(
+  sqlJsInstance: Awaited<ReturnType<typeof initSqlJs>>,
+  filePath: string,
+): Promise<Database> {
+  if (filePath === ":memory:") {
+    const db = new sqlJsInstance.Database();
+    log.info("Connected to in-memory SQLite database", {
+      code: "SQLITE_CONNECT",
+    });
+    return db;
+  }
+
+  try {
+    const fs = await import("fs");
+    if (fs.existsSync(filePath)) {
+      const buffer = await fs.promises.readFile(filePath);
+      const db = new sqlJsInstance.Database(buffer);
+      log.info(`Connected to SQLite database: ${filePath}`, {
+        code: "SQLITE_CONNECT",
+      });
+      return db;
+    }
+    const db = new sqlJsInstance.Database();
+    log.info(`Created new SQLite database: ${filePath}`, {
+      code: "SQLITE_CONNECT",
+    });
+    return db;
+  } catch {
+    const db = new sqlJsInstance.Database();
+    log.warning("File access unavailable, using in-memory database", {
+      code: "SQLITE_FALLBACK",
+    });
+    return db;
+  }
+}
+
+function runSqliteInitializationSql(
+  db: Database,
+  initializationSql: string[] | undefined,
+): void {
+  if (!initializationSql || !Array.isArray(initializationSql)) {
+    return;
+  }
+  for (const sql of initializationSql) {
+    db.run(sql);
+  }
+  log.info(
+    `Executed ${initializationSql.length} initialization SQL statements`,
+    {
+      code: "SQLITE_INIT_SQL",
+    },
+  );
+}
+
 export async function connectSqliteDatabase(
   adapter: SqliteAdapter,
   config: DatabaseConfig,
 ): Promise<ConnectionResult> {
-  if (config.type !== "sqlite") {
+  if (!isSqliteConfig(config)) {
     throw new ConfigurationError(
-      `Invalid database type: expected 'sqlite', got '${String(config.type)}'`,
+      `Invalid database type: expected 'sqlite', got '${config.type}'`,
       "DB_TYPE_MISMATCH",
     );
   }
 
-  const sqliteConfig = config as SqliteConfig;
-
   try {
     const sqlJsInstance = await getSqlJs();
     // SECURITY: operator-controlled only, never from user input
-    const filePath =
-      sqliteConfig.filePath ?? sqliteConfig.connectionString ?? ":memory:";
-    let db: Database;
+    const filePath = config.filePath ?? config.connectionString ?? ":memory:";
+    const db = await openSqlJsDatabase(sqlJsInstance, filePath);
 
-    if (filePath === ":memory:") {
-      db = new sqlJsInstance.Database();
-      log.info("Connected to in-memory SQLite database", {
-        code: "SQLITE_CONNECT",
-      });
-    } else {
-      try {
-        const fs = await import("fs");
-        if (fs.existsSync(filePath)) {
-          const buffer = await fs.promises.readFile(filePath);
-          db = new sqlJsInstance.Database(buffer);
-          log.info(`Connected to SQLite database: ${filePath}`, {
-            code: "SQLITE_CONNECT",
-          });
-        } else {
-          db = new sqlJsInstance.Database();
-          log.info(`Created new SQLite database: ${filePath}`, {
-            code: "SQLITE_CONNECT",
-          });
-        }
-      } catch {
-        db = new sqlJsInstance.Database();
-        log.warning("File access unavailable, using in-memory database", {
-          code: "SQLITE_FALLBACK",
-        });
-      }
-    }
-
-    if (sqliteConfig.options) {
+    if (config.options) {
       applyCommonPragmas(
         { runPragma: (pragma) => db.run(`PRAGMA ${pragma}`) },
-        sqliteConfig.options,
+        config.options,
       );
     }
 
     autoEnableWal(
       { runPragma: (pragma) => db.run(`PRAGMA ${pragma}`) },
       filePath,
-      sqliteConfig.options,
+      config.options,
       log,
     );
 
     detectAndSetJsonbSupport(() => {
       const versionResult = db.exec("SELECT sqlite_version()");
       const v = versionResult[0]?.values[0]?.[0];
-    return typeof v === "string" ? v : "0.0.0";
+      return typeof v === "string" ? v : "0.0.0";
     }, log);
 
-    if (
-      sqliteConfig.initializationSql &&
-      Array.isArray(sqliteConfig.initializationSql)
-    ) {
-      for (const sql of sqliteConfig.initializationSql) {
-        db.run(sql);
-      }
-      log.info(
-        `Executed ${sqliteConfig.initializationSql.length} initialization SQL statements`,
-        {
-          code: "SQLITE_INIT_SQL",
-        },
-      );
-    }
+    runSqliteInitializationSql(db, config.initializationSql);
 
     const schemaManager = new SchemaManager(adapter);
 

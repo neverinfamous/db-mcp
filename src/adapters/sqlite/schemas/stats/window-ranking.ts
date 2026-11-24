@@ -3,6 +3,8 @@
  */
 
 import { unquoteIdentifier } from "../../../../utils/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
+import { isSetLike } from "../schema-container-guards.js";
 import {
   appendOrderDirection,
   applySchemaQualification,
@@ -129,43 +131,24 @@ export const deriveTableFromColumnOrOrderBy = (obj: Record<string, unknown>): vo
   deriveTableFromOrderBy(obj);
 };
 
-export const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const obj = { ...(raw as Record<string, unknown>) };
-  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
-  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
-  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
-  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
-  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
-  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
-  if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
-  if (obj["sortColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortColumn"];
-  if (obj["column"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["column"];
-  if (obj["col"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["col"];
-  if (obj["columnName"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["columnName"];
-  if (obj["field"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["field"];
-  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
-  if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
-  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
-  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
-  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
-  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
-  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
-  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
-  if (obj["cols"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["cols"];
-  if (obj["fields"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["fields"];
-  if (obj["columnNames"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columnNames"];
-  if (obj["selectColumn"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["selectColumn"];
-  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
-  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
-  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
-  if (obj["count"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["count"];
-  if (obj["maxResults"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxResults"];
-  if (obj["maxRows"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxRows"];
-  if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
-  if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
-  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
-  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+const ROW_NUMBER_FALLBACK_PAIRS: readonly [string, string][] = [
+  ["tableName", "table"], ["name", "table"], ["tbl", "table"],
+  ["order", "orderBy"], ["sort", "orderBy"], ["sortBy", "orderBy"], ["orderColumn", "orderBy"], ["sortColumn", "orderBy"], ["column", "orderBy"], ["col", "orderBy"], ["columnName", "orderBy"], ["field", "orderBy"],
+  ["partition", "partitionBy"], ["partitionColumn", "partitionBy"], ["groupBy", "partitionBy"], ["groupByColumn", "partitionBy"], ["groupColumn", "partitionBy"],
+  ["columns", "selectColumns"], ["select", "selectColumns"], ["returnColumns", "selectColumns"], ["cols", "selectColumns"], ["fields", "selectColumns"], ["columnNames", "selectColumns"], ["selectColumn", "selectColumns"],
+  ["n", "limit"], ["top", "limit"], ["max", "limit"], ["count", "limit"], ["maxResults", "limit"], ["maxRows", "limit"],
+  ["pageOffset", "offset"], ["skip", "offset"], ["condition", "conditions"], ["filter", "conditions"],
+];
+
+const RANK_TYPE_FALLBACK_PAIRS: readonly [string, string][] = [
+  ["type", "rankType"], ["method", "rankType"], ["function", "rankType"],
+  ["rankFunction", "rankType"], ["func", "rankType"], ["mode", "rankType"],
+  ["rank", "rankType"],
+];
+
+const normalizeRowNumberWhereAndTableTuple = (
+  obj: Record<string, unknown>,
+): void => {
   if (obj["where"] !== undefined) {
     if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
       obj["whereClause"] = obj["where"];
@@ -175,25 +158,23 @@ export const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
   }
   if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
     if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
-    delete obj["whereClause"];
+    Reflect.deleteProperty(obj, "whereClause");
   }
   if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
     try {
-      const parsed = JSON.parse(obj["conditions"]) as unknown;
+      const parsed: unknown = JSON.parse(obj["conditions"]);
       if (typeof parsed !== "object" || parsed === null) {
         obj["whereClause"] = obj["conditions"];
-        delete obj["conditions"];
+        Reflect.deleteProperty(obj, "conditions");
       }
     } catch {
       obj["whereClause"] = obj["conditions"];
-      delete obj["conditions"];
+      Reflect.deleteProperty(obj, "conditions");
     }
   }
-  const unpackedTbl =
-    obj["table"] instanceof Set ||
-    Object.prototype.toString.call(obj["table"]) === "[object Set]"
-      ? Array.from(obj["table"] as Iterable<unknown>)
-      : obj["table"];
+  const unpackedTbl = isSetLike(obj["table"])
+    ? Array.from(obj["table"])
+    : obj["table"];
   if (
     obj["schema"] === undefined &&
     obj["database"] === undefined &&
@@ -216,19 +197,28 @@ export const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
       obj["table"] = t1;
     }
   }
+};
+
+export const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
+  if (!isRecord(raw)) return raw;
+  const obj: Record<string, unknown> = { ...raw };
+  for (const [aliasKey, canonicalKey] of ROW_NUMBER_FALLBACK_PAIRS) {
+    if (obj[aliasKey] !== undefined && obj[canonicalKey] === undefined) {
+      obj[canonicalKey] = obj[aliasKey];
+    }
+  }
+  normalizeRowNumberWhereAndTableTuple(obj);
   for (const k of ["table", "column", "schema", "database", "db", "alias"]) {
     if (obj[k] !== undefined) obj[k] = unwrapSingleStringTarget(obj[k]);
   }
   obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
-  const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
+  const dir =
+    obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   deriveTableFromOrderBy(obj);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
-  if (
-    obj["selectColumns"] instanceof Set ||
-    Object.prototype.toString.call(obj["selectColumns"]) === "[object Set]"
-  ) {
-    obj["selectColumns"] = Array.from(obj["selectColumns"] as Iterable<unknown>);
+  if (isSetLike(obj["selectColumns"])) {
+    obj["selectColumns"] = Array.from(obj["selectColumns"]);
   }
   if (typeof obj["selectColumns"] === "string") {
     obj["selectColumns"] = parseSelectColumnsString(obj["selectColumns"]);
@@ -242,8 +232,10 @@ export const resolveWindowRowNumberAliases = (raw: unknown): unknown => {
 };
 
 export const resolveWindowRankAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null) return raw;
-  const obj = resolveWindowRowNumberAliases(raw) as Record<string, unknown>;
+  if (!isRecord(raw)) return raw;
+  const resolved = resolveWindowRowNumberAliases(raw);
+  if (!isRecord(resolved)) return resolved;
+  const obj = resolved;
   if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
   if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
   if (obj["rankColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["rankColumn"];
@@ -251,14 +243,12 @@ export const resolveWindowRankAliases = (raw: unknown): unknown => {
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   deriveTableFromOrderBy(obj);
   applySchemaQualification(obj);
-  if (obj["type"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["type"];
-  if (obj["method"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["method"];
-  if (obj["function"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["function"];
-  if (obj["rankFunction"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rankFunction"];
-  if (obj["func"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["func"];
-  if (obj["mode"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["mode"];
-  if (obj["rank"] !== undefined && obj["rankType"] === undefined) obj["rankType"] = obj["rank"];
-  if (obj["rankType"] === null) delete obj["rankType"];
+  for (const [aliasKey, canonicalKey] of RANK_TYPE_FALLBACK_PAIRS) {
+    if (obj[aliasKey] !== undefined && obj[canonicalKey] === undefined) {
+      obj[canonicalKey] = obj[aliasKey];
+    }
+  }
+  if (obj["rankType"] === null) Reflect.deleteProperty(obj, "rankType");
   return obj;
 };
 

@@ -5,31 +5,28 @@
  * formatting helpers for sqlite_alter_table.
  */
 
+import { types } from "node:util";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
-  parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { ValidationError } from "../../../../utils/errors/index.js";
 import {
-  ValidationError,
-  ResourceNotFoundError,
-} from "../../../../utils/errors/index.js";
-import {
-  collectShadowTablesInSchema,
-  databaseNotFoundError,
-  dottedNameSuggestion,
   isEntirelyQuotedIdentifier,
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
-  resolveExplicitSchema,
   stripRedundantColumnQualifier,
-  validateTargetIdentifier,
 } from "./system-filters.js";
-import { resolveSwappedSchemaAndTable } from "./constraints-helpers.js";
 import { validateQuery } from "../../../query-validation.js";
-import { isArrayBuffer } from "../../../../utils/type-guards.js";
+import {
+  createNullProtoRecord,
+  isArrayBuffer,
+} from "../../../../utils/type-guards.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
+
+export {
+  resolveAlterTableTarget,
+  type ResolvedAlterTarget,
+} from "./alter-table-target-helpers.js";
 
 const MIN_SQLITE_INT64 = -9223372036854775808n;
 const MAX_SQLITE_INT64 = 9223372036854775807n;
@@ -128,6 +125,96 @@ export async function getTableColumnNames(
     .filter((name) => name !== "");
 }
 
+async function formatStringDefaultValue(
+  value: string,
+  adapter: SqliteAdapter,
+): Promise<string> {
+  if (value.includes("\x00")) {
+    throw new ValidationError(
+      "Invalid defaultValue: cannot contain null bytes",
+    );
+  }
+  const trimmed = value.trim();
+  const normalized = trimmed.toUpperCase();
+  const isSpecialKeyword =
+    /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
+  const isSqlExpression =
+    normalized === "DATETIME('NOW')" || normalized === "(DATETIME('NOW'))";
+
+  if (isSpecialKeyword) {
+    return trimmed;
+  }
+  if (isSqlExpression) {
+    return normalized.startsWith("(") ? trimmed : `(${trimmed})`;
+  }
+  if (normalized.startsWith("(") && normalized.endsWith(")")) {
+    try {
+      validateQuery(`SELECT 1 WHERE ${trimmed}`, true);
+      await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${trimmed}`);
+      return trimmed;
+    } catch {
+      return `'${value.replace(/'/g, "''")}'`;
+    }
+  }
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+function normalizeCollectionForJson(value: unknown): unknown {
+  if (types.isSet(value)) {
+    return Array.from(value);
+  }
+  if (types.isMap(value)) {
+    const obj = createNullProtoRecord();
+    for (const [k, v] of value) {
+      if (typeof k !== "symbol") {
+        obj[String(k)] = v;
+      }
+    }
+    return obj;
+  }
+  return value;
+}
+
+function formatObjectOrJsonDefaultValue(value: unknown): string {
+  if (ArrayBuffer.isView(value)) {
+    const view = value;
+    const hex = Buffer.from(view.buffer, view.byteOffset, view.byteLength)
+      .toString("hex")
+      .toUpperCase();
+    return `X'${hex}'`;
+  }
+  if (isArrayBuffer(value)) {
+    const hex = Buffer.from(value).toString("hex").toUpperCase();
+    return `X'${hex}'`;
+  }
+  if (
+    value instanceof Date ||
+    Object.prototype.toString.call(value) === "[object Date]"
+  ) {
+    const time = Date.prototype.getTime.call(value);
+    if (isNaN(time)) {
+      throw new ValidationError("Invalid Date provided for defaultValue");
+    }
+    return `'${new Date(time).toISOString()}'`;
+  }
+
+  const normalizedVal = normalizeCollectionForJson(value);
+  let jsonStr: unknown;
+  try {
+    jsonStr = JSON.stringify(normalizedVal);
+  } catch {
+    throw new ValidationError(
+      "Invalid defaultValue: cannot serialize value to JSON",
+    );
+  }
+  if (typeof jsonStr !== "string" || jsonStr.includes("\x00")) {
+    throw new ValidationError(
+      "Invalid defaultValue: cannot serialize value or contains null bytes",
+    );
+  }
+  return `'${jsonStr.replace(/'/g, "''")}'`;
+}
+
 /**
  * Format a default value for SQL.
  * Handles strings, numbers, bigints, booleans, NULL, binary buffers, Dates, and SQL expressions.
@@ -155,338 +242,7 @@ export async function formatDefaultValue(
   }
   if (typeof value === "boolean") return String(value);
   if (typeof value === "string") {
-    if (value.includes("\x00")) {
-      throw new ValidationError(
-        "Invalid defaultValue: cannot contain null bytes",
-      );
-    }
-    const trimmed = value.trim();
-    const normalized = trimmed.toUpperCase();
-    const isSpecialKeyword =
-      /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME|NULL)$/.test(normalized);
-    const isSqlExpression =
-      normalized === "DATETIME('NOW')" || normalized === "(DATETIME('NOW'))";
-
-    if (isSpecialKeyword) {
-      return trimmed;
-    } else if (isSqlExpression) {
-      return normalized.startsWith("(") ? trimmed : `(${trimmed})`;
-    } else if (normalized.startsWith("(") && normalized.endsWith(")")) {
-      try {
-        validateQuery(`SELECT 1 WHERE ${trimmed}`, true);
-        await adapter.executeReadQuery(`EXPLAIN SELECT 1 WHERE ${trimmed}`);
-        return trimmed;
-      } catch {
-        return `'${value.replace(/'/g, "''")}'`;
-      }
-    } else {
-      return `'${value.replace(/'/g, "''")}'`;
-    }
-  } else if (ArrayBuffer.isView(value)) {
-    const view = value;
-    const hex = Buffer.from(view.buffer, view.byteOffset, view.byteLength)
-      .toString("hex")
-      .toUpperCase();
-    return `X'${hex}'`;
-  } else if (isArrayBuffer(value)) {
-    const hex = Buffer.from(value).toString("hex").toUpperCase();
-    return `X'${hex}'`;
-  } else if (
-    value instanceof Date ||
-    Object.prototype.toString.call(value) === "[object Date]"
-  ) {
-    const time = Date.prototype.getTime.call(value);
-    if (isNaN(time)) {
-      throw new ValidationError("Invalid Date provided for defaultValue");
-    }
-    return `'${new Date(time).toISOString()}'`;
+    return formatStringDefaultValue(value, adapter);
   }
-  const normalizedVal: unknown =
-    value instanceof Set ||
-    Object.prototype.toString.call(value) === "[object Set]"
-      ? Array.from(value as Iterable<unknown>)
-      : value instanceof Map ||
-          Object.prototype.toString.call(value) === "[object Map]"
-        ? Object.fromEntries(
-            value as Iterable<readonly [PropertyKey, unknown]>,
-          )
-        : value;
-  let jsonStr: unknown;
-  try {
-    jsonStr = JSON.stringify(normalizedVal);
-  } catch {
-    throw new ValidationError(
-      "Invalid defaultValue: cannot serialize value to JSON",
-    );
-  }
-  if (typeof jsonStr !== "string" || jsonStr.includes("\x00")) {
-    throw new ValidationError(
-      "Invalid defaultValue: cannot serialize value or contains null bytes",
-    );
-  }
-  return `'${jsonStr.replace(/'/g, "''")}'`;
-}
-
-export interface ResolvedAlterTarget {
-  actualTableName: string;
-  resolvedTableInput: string;
-  resolvedSchema: string | undefined;
-  schemaPrefix: string;
-  quotedTable: string;
-  searchOrder: string[];
-}
-
-export async function resolveAlterTableTarget(
-  adapter: SqliteAdapter,
-  rawTableInput: string,
-  rawSchemaInput: string | undefined,
-  operation: string,
-  isCodeMode = false,
-): Promise<ResolvedAlterTarget> {
-  let resolvedInputSchema: string | undefined;
-  if (rawSchemaInput !== undefined) {
-    if (isCodeMode) {
-      const resolved = await resolveSwappedSchemaAndTable(
-        adapter,
-        rawSchemaInput,
-        rawTableInput,
-      );
-      resolvedInputSchema = resolved.resolvedInputSchema;
-      rawTableInput = resolved.tableInput;
-      rawSchemaInput = resolved.schemaInput;
-    } else {
-      resolvedInputSchema = await resolveExplicitSchema(
-        adapter,
-        rawSchemaInput,
-      );
-    }
-  }
-
-  try {
-    validateTargetIdentifier(rawTableInput, "Table");
-  } catch (error: unknown) {
-    const truncatedTable =
-      rawTableInput.length > 50
-        ? rawTableInput.substring(0, 50) + "..."
-        : rawTableInput;
-    throw new ValidationError(
-      `Invalid table name '${truncatedTable}': ${error instanceof Error ? error.message : "invalid identifier"}`,
-    );
-  }
-
-  const entirelyQuoted = isEntirelyQuotedIdentifier(rawTableInput.trim());
-  const parsed = parseTableReference(rawTableInput);
-  const rawUnquotedTable = unquoteIdentifier(rawTableInput);
-  const parsedSchema =
-    !entirelyQuoted && parsed.schema !== undefined && parsed.schema !== ""
-      ? parsed.schema
-      : undefined;
-  const explicitSchema = resolvedInputSchema ?? parsedSchema;
-  const baseTableName =
-    entirelyQuoted || parsed.schema === "" ? rawUnquotedTable : parsed.table;
-  let actualTableName = baseTableName;
-  let effectiveCandidateTable = baseTableName;
-
-  let resourceType = "table";
-  let tableSql = "";
-  let resolvedSchema: string | undefined;
-  let schemaPrefix = "";
-  let found = false;
-
-  const dbListRes = await adapter.executeReadQuery("PRAGMA database_list");
-  const dbs = (dbListRes.rows ?? []).map((r) => rowString(r, "name"));
-  const searchOrder = dbs.includes("temp")
-    ? ["temp", ...dbs.filter((d) => d !== "temp")]
-    : ["temp", ...dbs];
-
-  const lookupInSchema = async (
-    db: string,
-    candidate: string,
-  ): Promise<boolean> => {
-    const res = await adapter.executeReadQuery(
-      `SELECT name, type, sql FROM ${quoteSingleIdentifier(db)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-      [candidate],
-    );
-    const row = res.rows?.[0];
-    if (row) {
-      resolvedSchema = db;
-      schemaPrefix = `${quoteSingleIdentifier(db)}.`;
-      actualTableName = rowString(row, "name");
-      resourceType = rowString(row, "type");
-      tableSql = rowString(row, "sql");
-      found = true;
-      return true;
-    }
-    return false;
-  };
-
-  if (
-    resolvedInputSchema !== undefined &&
-    parsedSchema !== undefined &&
-    parsedSchema.toLowerCase() !== resolvedInputSchema.toLowerCase()
-  ) {
-    if (!(await lookupInSchema(resolvedInputSchema, rawUnquotedTable))) {
-      if (
-        searchOrder.some((d) => d.toLowerCase() === parsedSchema.toLowerCase())
-      ) {
-        throw new ValidationError(
-          `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedSchema}'`,
-        );
-      }
-    }
-  }
-
-  const matchedDb =
-    explicitSchema !== undefined
-      ? searchOrder.find(
-          (d) => d.toLowerCase() === explicitSchema.toLowerCase(),
-        )
-      : undefined;
-
-  if (!found && explicitSchema !== undefined && matchedDb !== undefined) {
-    const candidatesInMatched =
-      resolvedInputSchema !== undefined &&
-      parsedSchema !== undefined &&
-      parsedSchema.toLowerCase() !== resolvedInputSchema.toLowerCase()
-        ? [rawUnquotedTable]
-        : rawUnquotedTable !== baseTableName
-          ? [baseTableName, rawUnquotedTable]
-          : [baseTableName];
-    for (const candidate of candidatesInMatched) {
-      if (await lookupInSchema(matchedDb, candidate)) break;
-    }
-  }
-
-  if (!found && resolvedInputSchema === undefined) {
-    const candidateNames =
-      explicitSchema !== undefined ? [rawUnquotedTable] : [baseTableName];
-    for (const candidate of candidateNames) {
-      for (const db of searchOrder) {
-        try {
-          if (await lookupInSchema(db, candidate)) break;
-        } catch {
-          // Ignore if temp or attached db sqlite_master cannot be queried
-        }
-      }
-      if (found) break;
-    }
-  }
-
-  if (!found && entirelyQuoted) {
-    const parsedUnquoted = parseTableReference(rawUnquotedTable);
-    if (
-      parsedUnquoted.schema !== undefined &&
-      parsedUnquoted.schema !== "" &&
-      parsedUnquoted.table.trim() !== ""
-    ) {
-      const matchedQuotedDb = searchOrder.find(
-        (d) => d.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
-      );
-      if (matchedQuotedDb !== undefined) {
-        if (
-          resolvedInputSchema !== undefined &&
-          matchedQuotedDb.toLowerCase() !== resolvedInputSchema.toLowerCase()
-        ) {
-          throw new ValidationError(
-            `Conflicting schema definitions: '${rawSchemaInput}' vs '${parsedUnquoted.schema}'`,
-          );
-        }
-        effectiveCandidateTable = parsedUnquoted.table;
-        await lookupInSchema(matchedQuotedDb, parsedUnquoted.table);
-      }
-    }
-  }
-
-  // [INVARIANT] Report unattached schema prefixes as DATABASE_NOT_FOUND before
-  // checking SYSTEM_TABLE_PROTECTED (e.g. `ghost_db.spatial_ref_sys`).
-  if (!found && parsedSchema !== undefined && matchedDb === undefined) {
-    throw databaseNotFoundError(
-      parsedSchema,
-      dottedNameSuggestion(parsedSchema, baseTableName),
-    );
-  }
-
-  const targetCheckName = found ? actualTableName : effectiveCandidateTable;
-  const quotedCheckName = quoteSingleIdentifier(targetCheckName);
-  if (
-    isSpatialiteSystemTable(quotedCheckName) ||
-    isSpatialiteSystemView(quotedCheckName) ||
-    targetCheckName.toLowerCase().startsWith("sqlite_")
-  ) {
-    throw new ValidationError(
-      `Cannot alter system table '${rawTableInput}'`,
-      "SYSTEM_TABLE_PROTECTED",
-    );
-  }
-
-  if (!found) {
-    throw new ResourceNotFoundError(
-      `Table or view '${rawTableInput}' does not exist`,
-      "TABLE_NOT_FOUND",
-      {
-        suggestion:
-          "Table or view not found. Run sqlite_list_tables or sqlite_list_views to see available resources.",
-        resourceType: "table",
-        resourceName: rawTableInput,
-      },
-    );
-  }
-
-  if (resourceType === "view") {
-    throw new ValidationError(
-      "ALTER TABLE operations are not supported on views in SQLite. Drop and recreate the view instead.",
-      "SQLITE_LIMITATION",
-    );
-  }
-
-  let isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(tableSql);
-  let isShadow = false;
-  try {
-    const tlRes = await adapter.executeReadQuery(
-      "SELECT type FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
-      [actualTableName, resolvedSchema ?? "main"],
-    );
-    const tlType = rowString(tlRes.rows?.[0], "type").toLowerCase();
-    if (tlType === "virtual") isVirtual = true;
-    if (tlType === "shadow") isShadow = true;
-  } catch {
-    // Fallback if pragma_table_list is unavailable
-  }
-
-  if (!isShadow) {
-    const shadowTables = await collectShadowTablesInSchema(
-      adapter,
-      resolvedSchema ?? "main",
-    );
-    if (shadowTables.has(actualTableName.toLowerCase())) {
-      isShadow = true;
-    }
-  }
-
-  if (isShadow) {
-    throw new ValidationError(
-      `Cannot alter virtual table shadow table '${rawTableInput}' in SQLite.`,
-      "SQLITE_LIMITATION",
-    );
-  }
-  if (isVirtual && operation !== "rename_table") {
-    throw new ValidationError(
-      `ALTER TABLE ${operation} is not supported on virtual table '${rawTableInput}' in SQLite.`,
-      "SQLITE_LIMITATION",
-    );
-  }
-
-  const quotedTable =
-    resolvedSchema !== undefined
-      ? `"${resolvedSchema.replace(/"/g, '""')}"."${actualTableName.replace(/"/g, '""')}"`
-      : quoteSingleIdentifier(actualTableName);
-
-  return {
-    actualTableName,
-    resolvedTableInput: rawTableInput,
-    resolvedSchema,
-    schemaPrefix,
-    quotedTable,
-    searchOrder,
-  };
+  return formatObjectOrJsonDefaultValue(value);
 }

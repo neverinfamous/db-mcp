@@ -12,7 +12,6 @@ import {
   isMapInstance,
   isRegExpValue,
   isSetInstance,
-  splitUnquotedBySep,
 } from "./regex-codemode-helpers.js";
 import { copySafeOwnRegexProps } from "./regex-direct-preprocess.js";
 import {
@@ -21,6 +20,9 @@ import {
   isWhereStringLocal,
   unwrapCodeModeTupleOrMapContainer,
 } from "./replace-trim-codemode-helpers.js";
+import { applyNormalizeValidateTableShift } from "./normalize-validate-shift-helpers.js";
+
+export { applyNormalizeValidateTableShift };
 
 const COMMON_OPTION_KEYS = [
   "table",
@@ -176,18 +178,11 @@ const isValidateConditionMapObject = (
   });
 };
 
-function mapPositionalNormalizeTuple(args: unknown[]): Record<string, unknown> {
-  const last = args[args.length - 1];
-  const hasTrailingOpts =
-    args.length >= 2 &&
-    isTrailingOptionsObject(last, NORMALIZE_OPTION_KEYS) &&
-    !isNormalizeConditionMapObject(last, args.length >= 4 && isNormalizeModeVal(args[2]));
-  const posArgs = hasTrailingOpts ? args.slice(0, -1) : args;
-  const out: Record<string, unknown> = hasTrailingOpts
-    ? copySafeOwnRegexProps(last)
-    : {};
-
-  let restStart = 3;
+function detectNormalizeLeadingSchema(
+  posArgs: readonly unknown[],
+  hasTrailingOpts: boolean,
+  out: Record<string, unknown>,
+): { hasLeadingSchema: boolean; arg0BuiltIn: boolean; arg1BuiltIn: boolean } {
   const arg0BuiltIn =
     typeof posArgs[0] === "string" &&
     ["main", "temp"].includes(unquoteIdentifier(posArgs[0].trim()).toLowerCase());
@@ -212,6 +207,23 @@ function mapPositionalNormalizeTuple(args: unknown[]): Record<string, unknown> {
         typeof posArgs[2] === "string" &&
         !isNormalizeModeVal(posArgs[2]) &&
         (arg0BuiltIn || arg1BuiltIn || isSchemaLikeStr(posArgs[0])));
+  return { hasLeadingSchema, arg0BuiltIn, arg1BuiltIn };
+}
+
+function mapPositionalNormalizeTuple(args: unknown[]): Record<string, unknown> {
+  const last = args[args.length - 1];
+  const hasTrailingOpts =
+    args.length >= 2 &&
+    isTrailingOptionsObject(last, NORMALIZE_OPTION_KEYS) &&
+    !isNormalizeConditionMapObject(last, args.length >= 4 && isNormalizeModeVal(args[2]));
+  const posArgs = hasTrailingOpts ? args.slice(0, -1) : args;
+  const out: Record<string, unknown> = hasTrailingOpts
+    ? copySafeOwnRegexProps(last)
+    : {};
+
+  let restStart = 3;
+  const { hasLeadingSchema, arg0BuiltIn, arg1BuiltIn } =
+    detectNormalizeLeadingSchema(posArgs, hasTrailingOpts, out);
 
   if (hasLeadingSchema) {
     if (arg1BuiltIn && !arg0BuiltIn) {
@@ -266,19 +278,11 @@ function mapPositionalNormalizeTuple(args: unknown[]): Record<string, unknown> {
   return out;
 }
 
-function mapPositionalValidateTuple(args: unknown[]): Record<string, unknown> {
-  const last = args[args.length - 1];
-  const hasTrailingOpts =
-    args.length >= 2 &&
-    !isRegExpValue(last) &&
-    isTrailingOptionsObject(last, VALIDATE_OPTION_KEYS) &&
-    !isValidateConditionMapObject(last, args.length >= 4 && isValidatePatternVal(args[2]));
-  const posArgs = hasTrailingOpts ? args.slice(0, -1) : args;
-  const out: Record<string, unknown> = hasTrailingOpts
-    ? copySafeOwnRegexProps(last)
-    : {};
-
-  let restStart = 3;
+function detectValidateLeadingSchema(
+  posArgs: readonly unknown[],
+  hasTrailingOpts: boolean,
+  out: Record<string, unknown>,
+): { hasLeadingSchema: boolean; arg0BuiltIn: boolean; arg1BuiltIn: boolean } {
   const arg0BuiltIn =
     typeof posArgs[0] === "string" &&
     ["main", "temp"].includes(unquoteIdentifier(posArgs[0].trim()).toLowerCase());
@@ -303,6 +307,64 @@ function mapPositionalValidateTuple(args: unknown[]): Record<string, unknown> {
         (arg0BuiltIn ||
           arg1BuiltIn ||
           (isSchemaLikeStr(posArgs[0]) && isValidatePatternVal(posArgs[3]))));
+  return { hasLeadingSchema, arg0BuiltIn, arg1BuiltIn };
+}
+
+function assignValidateTrailingArg(
+  out: Record<string, unknown>,
+  arg: unknown,
+  isCustom: boolean,
+  restKeys: readonly string[],
+): void {
+  if (
+    isCustom &&
+    !isRegExpValue(out["pattern"]) &&
+    (typeof arg === "string" || isRegExpValue(arg)) &&
+    out["customPattern"] === undefined
+  ) {
+    out["customPattern"] = arg;
+  } else if (isNumericLikeArg(arg)) {
+    if (out["limit"] === undefined) out["limit"] = arg;
+    else if (out["offset"] === undefined) out["offset"] = arg;
+    else if (out["maxInvalid"] === undefined) out["maxInvalid"] = arg;
+    else {
+      const fb = restKeys.find((k) => out[k] === undefined);
+      if (fb !== undefined) out[fb] = arg;
+    }
+  } else if (
+    (Array.isArray(arg) ||
+      (isRecord(arg) && !isRegExpValue(arg)) ||
+      isSetInstance(arg) ||
+      isMapInstance(arg) ||
+      isWhereStringLocal(arg)) &&
+    out["conditions"] === undefined
+  ) {
+    out["conditions"] = arg;
+  } else if (isCustom && typeof arg === "string" && out["customFlags"] === undefined) {
+    out["customFlags"] = arg;
+  } else if (out["conditions"] === undefined) {
+    out["conditions"] = arg;
+  } else {
+    const fb = restKeys.find((k) => out[k] === undefined);
+    if (fb !== undefined) out[fb] = arg;
+  }
+}
+
+function mapPositionalValidateTuple(args: unknown[]): Record<string, unknown> {
+  const last = args[args.length - 1];
+  const hasTrailingOpts =
+    args.length >= 2 &&
+    !isRegExpValue(last) &&
+    isTrailingOptionsObject(last, VALIDATE_OPTION_KEYS) &&
+    !isValidateConditionMapObject(last, args.length >= 4 && isValidatePatternVal(args[2]));
+  const posArgs = hasTrailingOpts ? args.slice(0, -1) : args;
+  const out: Record<string, unknown> = hasTrailingOpts
+    ? copySafeOwnRegexProps(last)
+    : {};
+
+  let restStart = 3;
+  const { hasLeadingSchema, arg0BuiltIn, arg1BuiltIn } =
+    detectValidateLeadingSchema(posArgs, hasTrailingOpts, out);
 
   if (hasLeadingSchema) {
     if (arg1BuiltIn && !arg0BuiltIn) {
@@ -337,42 +399,8 @@ function mapPositionalValidateTuple(args: unknown[]): Record<string, unknown> {
     : (["conditions", "limit", "offset", "maxInvalid"] as const);
   for (let i = restStart; i < posArgs.length; i++) {
     const arg = posArgs[i];
-    if (arg === undefined || arg === null) continue;
-    if (
-      isCustom &&
-      !isRegExpValue(out["pattern"]) &&
-      (typeof arg === "string" || isRegExpValue(arg)) &&
-      out["customPattern"] === undefined
-    ) {
-      out["customPattern"] = arg;
-    } else if (isNumericLikeArg(arg)) {
-      if (out["limit"] === undefined) out["limit"] = arg;
-      else if (out["offset"] === undefined) out["offset"] = arg;
-      else if (out["maxInvalid"] === undefined) out["maxInvalid"] = arg;
-      else {
-        const fb = restKeys.find((k) => out[k] === undefined);
-        if (fb !== undefined) out[fb] = arg;
-      }
-    } else if (
-      (Array.isArray(arg) ||
-        (isRecord(arg) && !isRegExpValue(arg)) ||
-        isSetInstance(arg) ||
-        isMapInstance(arg) ||
-        isWhereStringLocal(arg)) &&
-      out["conditions"] === undefined
-    ) {
-      out["conditions"] = arg;
-    } else if (
-      isCustom &&
-      typeof arg === "string" &&
-      out["customFlags"] === undefined
-    ) {
-      out["customFlags"] = arg;
-    } else if (out["conditions"] === undefined) {
-      out["conditions"] = arg;
-    } else {
-      const fb = restKeys.find((k) => out[k] === undefined);
-      if (fb !== undefined) out[fb] = arg;
+    if (arg !== undefined && arg !== null) {
+      assignValidateTrailingArg(out, arg, isCustom, restKeys);
     }
   }
   return out;
@@ -392,95 +420,4 @@ export function unwrapNormalizeValidateContainer(
       ? mapPositionalNormalizeTuple
       : mapPositionalValidateTuple,
   );
-}
-
-/**
- * Resolve Code Mode dotted `table.column` -> `mode`/`pattern` & numeric `limit`
- * shorthands when `mode`/`pattern` is omitted or numeric.
- */
-export function applyNormalizeValidateTableShift(
-  out: Record<string, unknown>,
-  targetField: "mode" | "pattern",
-): void {
-  const isTargetMissingOrNumeric =
-    out[targetField] === undefined ||
-    out[targetField] === null ||
-    (typeof out[targetField] === "string" &&
-      out[targetField].trim() === "") ||
-    typeof out[targetField] === "number" ||
-    typeof out[targetField] === "bigint";
-  const isCustomMissing =
-    targetField === "mode" ||
-    out["customPattern"] === undefined ||
-    out["customPattern"] === null ||
-    (typeof out["customPattern"] === "string" &&
-      out["customPattern"].trim() === "");
-
-  if (
-    !isTargetMissingOrNumeric ||
-    !isCustomMissing ||
-    typeof out["table"] !== "string" ||
-    out["column"] === undefined ||
-    out["column"] === null
-  ) {
-    return;
-  }
-
-  const rawTblTrimmed = out["table"].trim();
-  let dotParts = splitUnquotedBySep(rawTblTrimmed, ".").filter(
-    (p) => p !== "",
-  );
-  if (
-    dotParts.length === 1 &&
-    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-  ) {
-    dotParts = splitUnquotedBySep(
-      unquoteIdentifier(rawTblTrimmed),
-      ".",
-    ).filter((p) => p !== "");
-  }
-  const isQualifiedTableCol =
-    (dotParts.length === 2 &&
-      dotParts[0] !== undefined &&
-      dotParts[1] !== undefined &&
-      !["main", "temp"].includes(
-        unquoteIdentifier(dotParts[0]).toLowerCase(),
-      )) ||
-    (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-  if (!isQualifiedTableCol || !dotParts[0] || !dotParts[1]) {
-    return;
-  }
-
-  if (
-    (typeof out[targetField] === "number" ||
-      typeof out[targetField] === "bigint") &&
-    (out["limit"] === undefined || out["limit"] === null)
-  ) {
-    out["limit"] = out[targetField];
-  }
-
-  const shiftedVal = out["column"];
-  out["table"] =
-    dotParts.length === 2 ? dotParts[0] : dotParts.slice(0, -1).join(".");
-  out["column"] =
-    dotParts.length === 2
-      ? dotParts[1]
-      : (dotParts[dotParts.length - 1] ?? "");
-
-  if (targetField === "pattern" && isRegExpValue(shiftedVal)) {
-    out["pattern"] = "custom";
-    out["customPattern"] = shiftedVal.source;
-    const rxFlags = shiftedVal.flags;
-    if (
-      rxFlags !== "" &&
-      (out["customFlags"] === undefined ||
-        out["customFlags"] === null ||
-        (typeof out["customFlags"] === "string" &&
-          out["customFlags"].trim() === ""))
-    ) {
-      out["customFlags"] = rxFlags;
-    }
-  } else {
-    out[targetField] = shiftedVal;
-  }
 }

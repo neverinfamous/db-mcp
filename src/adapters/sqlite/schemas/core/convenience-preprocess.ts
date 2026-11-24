@@ -14,18 +14,13 @@ import {
 } from "../../../../utils/identifiers.js";
 import {
   hasExtraContainerProperties,
-  isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { coerceBoolean } from "./queries.js";
 import { hasForbiddenCoreOwnKeys } from "./queries-direct-preprocess.js";
 import { hasUnsafeCodeModeGraph } from "./queries-preprocess.js";
-import {
-  hasDirtyConditionPayload,
-  isMapLike,
-  isSetLike,
-} from "./condition-dirty-guards.js";
+import { isSetLike } from "./condition-dirty-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
@@ -34,11 +29,17 @@ import {
   extractSafeMapRecord,
   unwrapSingleStringIdentifiers,
 } from "./upsert-and-batch-coercion.js";
+import {
+  INVALID_CORE_CONVENIENCE_INPUT,
+  isDisallowedValueObject,
+  resolveFilterAliasesAndSyntax,
+} from "./convenience-filter-preprocess.js";
 
-/** Sentinel emitted when preprocessing detects disallowed non-plain objects or dirty containers. */
-export const INVALID_CORE_CONVENIENCE_INPUT = Symbol.for(
-  "db-mcp.invalid-core-convenience-input",
-);
+export {
+  INVALID_CORE_CONVENIENCE_INPUT,
+  isDisallowedValueObject,
+  resolveFilterAliasesAndSyntax,
+};
 
 /** Alias mapping passed to `resolveSwappedTableSchemaPair` for `sqlite_exists`. */
 export const EXISTS_ALIAS_MAP: Record<string, string> = {
@@ -73,6 +74,73 @@ export interface AliasGroup {
   aliases: readonly string[];
 }
 
+/** Extract a safe mutable top-level record from a plain object or Map, rejecting dirty inputs/graphs. */
+export const extractTopLevelPlainRecord = (
+  rawVal: unknown,
+): Record<string, unknown> | symbol => {
+  if (
+    rawVal === null ||
+    rawVal === undefined ||
+    typeof rawVal !== "object" ||
+    Array.isArray(rawVal) ||
+    isSetLike(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal) ||
+    hasUnsafeCodeModeGraph(rawVal, new WeakSet())
+  ) {
+    return INVALID_CORE_CONVENIENCE_INPUT;
+  }
+  const fromMap = extractSafeMapRecord(rawVal);
+  if (fromMap !== undefined) {
+    return fromMap === INVALID_CORE_UPSERT_BATCH_INPUT ||
+      typeof fromMap === "symbol"
+      ? INVALID_CORE_CONVENIENCE_INPUT
+      : fromMap;
+  }
+  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+    return INVALID_CORE_CONVENIENCE_INPUT;
+  }
+  const copied = copySafePlainRecord(rawVal);
+  return copied === INVALID_CORE_UPSERT_BATCH_INPUT || typeof copied === "symbol"
+    ? INVALID_CORE_CONVENIENCE_INPUT
+    : copied;
+};
+
+/** Promote alias keys into canonical properties (`null` deletes canonical/alias; defined/non-blank wins). */
+export const moveAliasGroupsIntoCanonical = (
+  target: Record<string, unknown>,
+  groups: readonly AliasGroup[],
+): void => {
+  for (const { canonical, aliases } of groups) {
+    if (target[canonical] === null) {
+      Reflect.deleteProperty(target, canonical);
+    }
+    for (const alias of aliases) {
+      if (!Object.hasOwn(target, alias)) {
+        continue;
+      }
+      const aliasVal = target[alias];
+      Reflect.deleteProperty(target, alias);
+      if (aliasVal === undefined || aliasVal === null) {
+        continue;
+      }
+      const current = target[canonical];
+      if (
+        current === undefined ||
+        (typeof current === "string" &&
+          current.trim() === "" &&
+          !isUnsetOrBlank(aliasVal))
+      ) {
+        Object.defineProperty(target, canonical, {
+          value: aliasVal,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    }
+  }
+};
+
 const EXISTS_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "table", aliases: ["tableName", "table_name", "name", "tbl"] },
   { canonical: "schema", aliases: ["database", "db", "alias"] },
@@ -98,45 +166,6 @@ const COUNT_ALIAS_GROUPS: readonly AliasGroup[] = [
 
 const SCALAR_COUNT_KEYS = ["table", "schema", "column"] as const;
 const SCALAR_EXISTS_KEYS = ["table", "schema"] as const;
-
-/** Reject Date, RegExp, TypedArray, ArrayBuffer, Error, class instances, and dirty containers. */
-export const isDisallowedValueObject = (val: unknown): boolean => {
-  if (typeof val !== "object" || val === null) {
-    return false;
-  }
-  if (
-    val instanceof Date ||
-    val instanceof RegExp ||
-    val instanceof Error ||
-    ArrayBuffer.isView(val) ||
-    isArrayBuffer(val)
-  ) {
-    return true;
-  }
-  const tag = Object.prototype.toString.call(val);
-  if (
-    tag === "[object Date]" ||
-    tag === "[object RegExp]" ||
-    tag === "[object Error]" ||
-    tag === "[object SharedArrayBuffer]"
-  ) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    return (
-      hasExtraContainerProperties(val, true) || hasForbiddenCoreOwnKeys(val)
-    );
-  }
-  if (isSetLike(val) || isMapLike(val)) {
-    return (
-      hasExtraContainerProperties(val, false) || hasForbiddenCoreOwnKeys(val)
-    );
-  }
-  if (!isPlainZeroArgObject(val)) {
-    return true;
-  }
-  return hasForbiddenCoreOwnKeys(val);
-};
 
 export const isUnsetOrBlank = (val: unknown): boolean =>
   val === undefined ||
@@ -193,191 +222,39 @@ export const coerceOptionalCountBoolean = (val: unknown): unknown => {
   return coerceBoolean(val);
 };
 
-const normalizeCleanFilterValue = (val: unknown): unknown => {
-  if (
-    isDisallowedValueObject(val) ||
-    hasDirtyConditionPayload(val, new WeakSet(), true)
-  ) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
-  }
-  if (isSetLike(val)) {
-    return Array.from(val);
-  }
-  const mapped = extractSafeMapRecord(val);
-  if (mapped !== undefined) {
-    return mapped === INVALID_CORE_UPSERT_BATCH_INPUT
-      ? INVALID_CORE_CONVENIENCE_INPUT
-      : mapped;
-  }
-  return val;
-};
-
-export const extractTopLevelPlainRecord = (
-  rawVal: unknown,
-): Record<string, unknown> | symbol => {
-  if (
-    rawVal === null ||
-    rawVal === undefined ||
-    typeof rawVal !== "object" ||
-    Array.isArray(rawVal) ||
-    isSetLike(rawVal) ||
-    hasForbiddenCoreOwnKeys(rawVal) ||
-    hasUnsafeCodeModeGraph(rawVal, new WeakSet())
-  ) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
-  }
-  const fromMap = extractSafeMapRecord(rawVal);
-  if (fromMap !== undefined) {
-    return fromMap === INVALID_CORE_UPSERT_BATCH_INPUT
-      ? INVALID_CORE_CONVENIENCE_INPUT
-      : fromMap;
-  }
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_CORE_CONVENIENCE_INPUT;
-  }
-  const safe = copySafePlainRecord(rawVal);
-  return typeof safe === "symbol" ? INVALID_CORE_CONVENIENCE_INPUT : safe;
-};
-
-export const moveAliasGroupsIntoCanonical = (
-  target: Record<string, unknown>,
-  groups: readonly AliasGroup[],
-): void => {
-  for (const { canonical, aliases } of groups) {
-    if (target[canonical] === null) {
-      Reflect.deleteProperty(target, canonical);
-    }
-    for (const alias of aliases) {
-      if (!(alias in target)) {
-        continue;
-      }
-      const aliasVal = target[alias];
-      Reflect.deleteProperty(target, alias);
-      if (aliasVal === undefined || aliasVal === null) {
-        continue;
-      }
-      const current = target[canonical];
-      if (current === undefined) {
-        target[canonical] = aliasVal;
-      } else if (
-        typeof current === "string" &&
-        current.trim() === "" &&
-        !isUnsetOrBlank(aliasVal)
-      ) {
-        target[canonical] = aliasVal;
-      }
-    }
-  }
-};
-
-export const resolveFilterAliasesAndSyntax = (
-  target: Record<string, unknown>,
+const resolveCountColumnAndDistinct = (
+  safe: Record<string, unknown>,
 ): boolean => {
-  const filterSlotKeys = [
-    "conditions",
-    "condition",
-    "filter",
-    "whereClause",
-    "where",
-  ] as const;
-
-  for (const key of filterSlotKeys) {
-    if (key in target) {
-      const cleanVal = normalizeCleanFilterValue(target[key]);
-      if (cleanVal === INVALID_CORE_CONVENIENCE_INPUT) {
+  if ("column" in safe) {
+    if (safe["column"] === null || safe["column"] === undefined) {
+      Reflect.deleteProperty(safe, "column");
+    } else {
+      safe["column"] = coerceOptionalCountColumn(safe["column"]);
+      if (safe["column"] === INVALID_CORE_CONVENIENCE_INPUT) {
         return false;
       }
-      if (cleanVal === null || cleanVal === undefined) {
-        Reflect.deleteProperty(target, key);
-      } else {
-        target[key] = cleanVal;
-      }
     }
   }
-
-  for (const condAlias of ["condition", "filter"] as const) {
-    if (!(condAlias in target)) {
-      continue;
+  if ("distinct" in safe) {
+    if (isDisallowedValueObject(safe["distinct"])) {
+      return false;
     }
-    const aliasVal = target[condAlias];
-    Reflect.deleteProperty(target, condAlias);
-    if (target["conditions"] === undefined) {
-      target["conditions"] = aliasVal;
-    }
-  }
-
-  if ("where" in target) {
-    const whereVal = target["where"];
-    Reflect.deleteProperty(target, "where");
-    if (typeof whereVal === "string") {
-      if (target["whereClause"] === undefined) {
-        target["whereClause"] = whereVal;
-      }
-    } else if (Array.isArray(whereVal) || isRecord(whereVal)) {
-      if (target["conditions"] === undefined) {
-        target["conditions"] = whereVal;
-      }
-    } else if (target["whereClause"] === undefined) {
-      target["whereClause"] = whereVal;
+    const coercedDistinct = coerceOptionalCountBoolean(safe["distinct"]);
+    if (coercedDistinct === undefined) {
+      Reflect.deleteProperty(safe, "distinct");
+    } else {
+      safe["distinct"] = coercedDistinct;
     }
   }
-
-  if (typeof target["conditions"] === "string") {
-    const condStr = target["conditions"];
-    let parsedIsStructured = false;
-    try {
-      const parsed: unknown = JSON.parse(condStr);
-      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
-    } catch {
-      // Treat non-JSON conditions strings as raw SQL WHERE clauses
-    }
-    if (!parsedIsStructured) {
-      if (target["whereClause"] === undefined) {
-        target["whereClause"] = condStr;
-      }
-      Reflect.deleteProperty(target, "conditions");
+  if (isUnsetOrBlank(safe["table"]) && typeof safe["column"] === "string") {
+    const split =
+      splitDottedTableColumn(safe["column"]) ??
+      splitDottedTableColumn(unquoteIdentifier(safe["column"]));
+    if (split !== null) {
+      safe["table"] = split.table;
+      safe["column"] = split.column;
     }
   }
-
-  if (target["whereClause"] !== undefined) {
-    const rawWhere = target["whereClause"];
-    if (Array.isArray(rawWhere) || isRecord(rawWhere)) {
-      if (target["conditions"] === undefined) {
-        target["conditions"] = rawWhere;
-      }
-      Reflect.deleteProperty(target, "whereClause");
-    } else if (typeof rawWhere === "string") {
-      const trimmedWhere = rawWhere.trim();
-      let movedToConditions = false;
-      if (
-        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
-        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
-      ) {
-        try {
-          const parsed: unknown = JSON.parse(trimmedWhere);
-          if (Array.isArray(parsed) || isRecord(parsed)) {
-            if (target["conditions"] === undefined) {
-              target["conditions"] = parsed;
-            }
-            Reflect.deleteProperty(target, "whereClause");
-            movedToConditions = true;
-          }
-        } catch {
-          // Preserve raw SQL string (e.g., bracketed identifier `[col] = 1`)
-        }
-      }
-      if (!movedToConditions && typeof target["whereClause"] === "string") {
-        if (/^\s*where\s*$/i.test(target["whereClause"])) {
-          target["whereClause"] = "";
-        } else if (/^\s*where(?:\s+\S|\s*\()/i.test(target["whereClause"])) {
-          target["whereClause"] = target["whereClause"]
-            .replace(/^\s*where(?:\s+|(?=\())/i, "")
-            .trim();
-        }
-      }
-    }
-  }
-
   return true;
 };
 
@@ -422,40 +299,8 @@ const preprocessConvenienceObject = (
     }
   }
 
-  if (includeColumnFields) {
-    if ("column" in safe) {
-      if (safe["column"] === null || safe["column"] === undefined) {
-        Reflect.deleteProperty(safe, "column");
-      } else {
-        safe["column"] = coerceOptionalCountColumn(safe["column"]);
-        if (safe["column"] === INVALID_CORE_CONVENIENCE_INPUT) {
-          return INVALID_CORE_CONVENIENCE_INPUT;
-        }
-      }
-    }
-    if ("distinct" in safe) {
-      if (isDisallowedValueObject(safe["distinct"])) {
-        return INVALID_CORE_CONVENIENCE_INPUT;
-      }
-      const coercedDistinct = coerceOptionalCountBoolean(safe["distinct"]);
-      if (coercedDistinct === undefined) {
-        Reflect.deleteProperty(safe, "distinct");
-      } else {
-        safe["distinct"] = coercedDistinct;
-      }
-    }
-    if (
-      isUnsetOrBlank(safe["table"]) &&
-      typeof safe["column"] === "string"
-    ) {
-      const split =
-        splitDottedTableColumn(safe["column"]) ??
-        splitDottedTableColumn(unquoteIdentifier(safe["column"]));
-      if (split !== null) {
-        safe["table"] = split.table;
-        safe["column"] = split.column;
-      }
-    }
+  if (includeColumnFields && !resolveCountColumnAndDistinct(safe)) {
+    return INVALID_CORE_CONVENIENCE_INPUT;
   }
 
   if (typeof safe["schema"] === "string") {

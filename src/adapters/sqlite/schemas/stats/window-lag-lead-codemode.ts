@@ -43,6 +43,10 @@ import {
   WINDOW_LAG_LEAD_SNAKE_ALIAS_MAP,
   isLagLeadOrderModifier,
 } from "./window-lag-lead-coercion.js";
+import {
+  applyLagLeadOrderModifiers,
+  resolveLagLeadOrderDirAndNullables,
+} from "./window-lag-lead-helpers.js";
 
 const LAG_LEAD_NON_SCALAR_KEYS = new Set<string>([
   ...WINDOW_ORDER_CANDIDATE_KEYS,
@@ -315,74 +319,13 @@ export function preprocessWindowLagLeadPreSplit(raw: unknown): unknown {
     }
   }
 
-  if (isLagLeadOrderModifier(preObj["direction"])) {
-    if (isUnsetIdent(preObj["orderDirection"])) {
-      preObj["orderDirection"] = preObj["direction"];
-    }
-    Reflect.deleteProperty(preObj, "direction");
-  }
-  if (isLagLeadOrderModifier(preObj["dir"])) {
-    if (
-      isUnsetIdent(preObj["orderDirection"]) &&
-      isUnsetIdent(preObj["sortOrder"])
-    ) {
-      preObj["orderDirection"] = preObj["dir"];
-    }
-    Reflect.deleteProperty(preObj, "dir");
-  }
+  applyLagLeadOrderModifiers(preObj);
 
   const moved = resolveAliasesMoved(preObj, WINDOW_LAG_LEAD_ALIAS_MAP);
   if (!isRecord(moved)) return moved;
   const obj: Record<string, unknown> = { ...moved };
   cleanupBlankAliasesAndNormalizeWhere(obj, WINDOW_LAG_LEAD_ALIAS_MAP);
-
-  let resolvedOrderDir: unknown;
-  let invalidOrderDir: unknown;
-  for (const orderDirKey of ["orderDirection", "sortOrder"] as const) {
-    const dv = obj[orderDirKey];
-    if (dv !== undefined && dv !== null) {
-      if (typeof dv !== "string") {
-        invalidOrderDir ??= dv;
-      } else {
-        const trimmed = dv.trim();
-        const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
-        if (trimmed !== "" && !WINDOW_DIRECTION_REGEX.test(clean)) {
-          invalidOrderDir ??= trimmed;
-        } else if (clean !== "") {
-          resolvedOrderDir ??= clean;
-        }
-      }
-    }
-    Reflect.deleteProperty(obj, orderDirKey);
-  }
-  if (invalidOrderDir !== undefined) {
-    obj["orderDirection"] = invalidOrderDir;
-  } else if (resolvedOrderDir !== undefined) {
-    if (!isUnsetIdent(obj["orderBy"])) {
-      obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedOrderDir);
-    } else {
-      obj["orderDirection"] = resolvedOrderDir;
-    }
-  }
-
-  if (
-    typeof obj["partitionBy"] === "string" &&
-    obj["partitionBy"].trim() === ""
-  ) {
-    Reflect.deleteProperty(obj, "partitionBy");
-  }
-  for (const k of [
-    "direction",
-    "offset",
-    "partitionBy",
-    "selectColumns",
-    "whereClause",
-    "conditions",
-    "limit",
-    "pageOffset",
-  ]) {
-    if (obj[k] === null) Reflect.deleteProperty(obj, k);
-  }
+  resolveLagLeadOrderDirAndNullables(obj);
 
   return obj;
 }

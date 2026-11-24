@@ -36,6 +36,81 @@ const hasLeadingQuote = (s: string): boolean =>
   s.startsWith("`") ||
   s.startsWith("[");
 
+function stripDottedPrefixQualifier(
+  rawInput: string,
+  trimmed: string,
+  rawColumnName: string,
+  colParsed: { schema: string; table: string },
+  tableCtx: { actualTableName: string; effectiveSchema: string },
+  startsWithQuote: boolean,
+): string {
+  const tableLower = tableCtx.actualTableName.toLowerCase();
+  const schemaLower = tableCtx.effectiveSchema.toLowerCase();
+  const tablePrefix = `${tableLower}.`;
+  const unquotedPrefix = unquoteIdentifier(colParsed.schema.trim());
+  const rawRest = splitFirstUnquotedDot(trimmed) ?? colParsed.table;
+
+  if (
+    unquotedPrefix.toLowerCase() === tableLower &&
+    parseTableReference(rawRest).schema === undefined
+  ) {
+    return unquoteIdentifier(rawRest.trim());
+  }
+
+  if (unquotedPrefix.toLowerCase() !== schemaLower) {
+    if (
+      !startsWithQuote &&
+      rawColumnName.toLowerCase().startsWith(tablePrefix) &&
+      rawColumnName.length > tablePrefix.length
+    ) {
+      return unquoteIdentifier(rawColumnName.slice(tablePrefix.length).trim());
+    }
+    if (startsWithQuote) {
+      throw new ValidationError(
+        `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
+        "VALIDATION_ERROR",
+      );
+    }
+    return rawColumnName;
+  }
+
+  const innerParsed = parseTableReference(rawRest);
+  if (
+    innerParsed.schema !== undefined &&
+    unquoteIdentifier(innerParsed.schema.trim()).toLowerCase() === tableLower
+  ) {
+    const innerRest = splitFirstUnquotedDot(rawRest.trim()) ?? innerParsed.table;
+    if (parseTableReference(innerRest).schema !== undefined) {
+      throw new ValidationError(
+        `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
+        "VALIDATION_ERROR",
+      );
+    }
+    if (innerParsed.table.trim() === "") {
+      throw new InvalidIdentifierError(
+        rawInput,
+        "Column name must be a non-empty string",
+      );
+    }
+    return unquoteIdentifier(innerParsed.table.trim());
+  }
+
+  const innerUnquoted = unquoteIdentifier(rawRest.trim());
+  if (
+    innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
+    innerUnquoted.length > tablePrefix.length
+  ) {
+    return unquoteIdentifier(innerUnquoted.slice(tablePrefix.length).trim());
+  }
+  if (startsWithQuote || hasLeadingQuote(rawRest.trim())) {
+    throw new ValidationError(
+      `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
+      "VALIDATION_ERROR",
+    );
+  }
+  return rawColumnName;
+}
+
 /** Validate and quote a single column identifier, stripping matching table/schema prefixes. */
 export function validateSingleColumnIdentifier(
   rawInput: string,
@@ -66,66 +141,14 @@ export function validateSingleColumnIdentifier(
     const schemaTablePrefix = `${schemaLower}.${tableLower}.`;
     const colParsed = parseTableReference(trimmed);
     if (colParsed.schema !== undefined && colParsed.schema !== "") {
-      const rawPrefix = colParsed.schema.trim();
-      const unquotedPrefix = unquoteIdentifier(rawPrefix);
-      const rawRest = splitFirstUnquotedDot(trimmed) ?? colParsed.table;
-      if (
-        unquotedPrefix.toLowerCase() === tableLower &&
-        parseTableReference(rawRest).schema === undefined
-      ) {
-        rawColumnName = unquoteIdentifier(rawRest.trim());
-      } else if (unquotedPrefix.toLowerCase() === schemaLower) {
-        const innerParsed = parseTableReference(rawRest);
-        if (
-          innerParsed.schema !== undefined &&
-          unquoteIdentifier(innerParsed.schema.trim()).toLowerCase() ===
-            tableLower
-        ) {
-          const innerRest =
-            splitFirstUnquotedDot(rawRest.trim()) ?? innerParsed.table;
-          if (parseTableReference(innerRest).schema !== undefined) {
-            throw new ValidationError(
-              `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
-              "VALIDATION_ERROR",
-            );
-          }
-          if (innerParsed.table.trim() === "") {
-            throw new InvalidIdentifierError(
-              rawInput,
-              "Column name must be a non-empty string",
-            );
-          }
-          rawColumnName = unquoteIdentifier(innerParsed.table.trim());
-        } else {
-          const innerUnquoted = unquoteIdentifier(rawRest.trim());
-          if (
-            innerUnquoted.toLowerCase().startsWith(tablePrefix) &&
-            innerUnquoted.length > tablePrefix.length
-          ) {
-            rawColumnName = unquoteIdentifier(
-              innerUnquoted.slice(tablePrefix.length).trim(),
-            );
-          } else if (startsWithQuote || hasLeadingQuote(rawRest.trim())) {
-            throw new ValidationError(
-              `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
-              "VALIDATION_ERROR",
-            );
-          }
-        }
-      } else if (
-        !startsWithQuote &&
-        rawColumnName.toLowerCase().startsWith(tablePrefix) &&
-        rawColumnName.length > tablePrefix.length
-      ) {
-        rawColumnName = unquoteIdentifier(
-          rawColumnName.slice(tablePrefix.length).trim(),
-        );
-      } else if (startsWithQuote) {
-        throw new ValidationError(
-          `Column qualifier in '${rawInput}' does not match table '${tableCtx.actualTableName}'`,
-          "VALIDATION_ERROR",
-        );
-      }
+      rawColumnName = stripDottedPrefixQualifier(
+        rawInput,
+        trimmed,
+        rawColumnName,
+        { schema: colParsed.schema, table: colParsed.table },
+        tableCtx,
+        startsWithQuote,
+      );
     } else if (
       rawColumnName.toLowerCase().startsWith(schemaTablePrefix) &&
       rawColumnName.length > schemaTablePrefix.length

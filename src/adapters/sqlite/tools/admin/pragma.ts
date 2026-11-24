@@ -127,6 +127,83 @@ export function createPragmaDatabaseListTool(
   };
 }
 
+async function handlePragmaOptimize(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  try {
+    // [INVARIANT] Gate Code Mode container/string/BigInt/blank-canonical coercions
+    // behind context.isCodeMode === true so direct MCP calls validate literally.
+    const isCodeMode = context.isCodeMode === true;
+    const input = isCodeMode
+      ? PragmaOptimizeCodeModeValidationSchema.parse(params)
+      : PragmaOptimizeValidationSchema.parse(params);
+    const start = Date.now();
+
+    const cleanSchema =
+      input.schema !== undefined
+        ? validateAdminSchemaIdentifier(input.schema)
+        : undefined;
+
+    if (
+      cleanSchema !== undefined &&
+      cleanSchema.toLowerCase() !== "main" &&
+      cleanSchema.toLowerCase() !== "temp"
+    ) {
+      const dbNames = await getAttachedDatabaseNames(adapter);
+      if (
+        !dbNames.some((n) => n.toLowerCase() === cleanSchema.toLowerCase())
+      ) {
+        throw new ResourceNotFoundError(
+          `Database '${cleanSchema}' not found`,
+          "DATABASE_NOT_FOUND",
+          {
+            resourceType: "database",
+            resourceName: cleanSchema,
+            suggestion:
+              "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
+          },
+        );
+      }
+    }
+
+    const prefix =
+      cleanSchema !== undefined ? `${quoteSingleIdentifier(cleanSchema)}.` : "";
+    const isAnalysis =
+      input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0;
+
+    if (context.readonly === true && !isAnalysis) {
+      return createReadonlyViolationResponse(
+        "pragmaOptimize",
+        "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
+      );
+    }
+
+    const sql =
+      input.mask !== undefined
+        ? `PRAGMA ${prefix}optimize(${Math.trunc(input.mask)})`
+        : `PRAGMA ${prefix}optimize`;
+    const result = await adapter.executeQuery(sql);
+    const duration = Date.now() - start;
+
+    return {
+      success: true,
+      message: isAnalysis
+        ? "Optimization analysis complete"
+        : "Database optimized",
+      durationMs: duration,
+      queries: isAnalysis
+        ? (result.rows ?? []).map((r) => String(Object.values(r)[0]))
+        : undefined,
+    };
+  } catch (error: unknown) {
+    const response = formatHandlerError(error);
+    enrichAdminResourceError(response, params);
+    return response;
+  }
+}
+
 /**
  * Run PRAGMA optimize
  */
@@ -141,87 +218,148 @@ export function createPragmaOptimizeTool(
     outputSchema: PragmaOptimizeOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("PRAGMA Optimize"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      try {
-        // [INVARIANT] Gate Code Mode container/string/BigInt/blank-canonical coercions
-        // behind context.isCodeMode === true so direct MCP calls validate literally.
-        const isCodeMode = _context.isCodeMode === true;
-        const input = isCodeMode
-          ? PragmaOptimizeCodeModeValidationSchema.parse(_params)
-          : PragmaOptimizeValidationSchema.parse(_params);
-        const start = Date.now();
-
-        const cleanSchema =
-          input.schema !== undefined
-            ? validateAdminSchemaIdentifier(input.schema)
-            : undefined;
-
-        if (
-          cleanSchema !== undefined &&
-          cleanSchema.toLowerCase() !== "main" &&
-          cleanSchema.toLowerCase() !== "temp"
-        ) {
-          const dbNames = await getAttachedDatabaseNames(adapter);
-          if (
-            !dbNames.some((n) => n.toLowerCase() === cleanSchema.toLowerCase())
-          ) {
-            throw new ResourceNotFoundError(
-              `Database '${cleanSchema}' not found`,
-              "DATABASE_NOT_FOUND",
-              {
-                resourceType: "database",
-                resourceName: cleanSchema,
-                suggestion:
-                  "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
-              },
-            );
-          }
-        }
-
-        const prefix =
-          cleanSchema !== undefined
-            ? `${quoteSingleIdentifier(cleanSchema)}.`
-            : "";
-
-        const isAnalysis =
-          input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0;
-
-        if (_context.readonly === true && !isAnalysis) {
-          return createReadonlyViolationResponse(
-            "pragmaOptimize",
-            "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
-          );
-        }
-
-        const sql =
-          input.mask !== undefined
-            ? `PRAGMA ${prefix}optimize(${Math.trunc(input.mask)})`
-            : `PRAGMA ${prefix}optimize`;
-        const result = await adapter.executeQuery(sql);
-
-        const duration = Date.now() - start;
-
-        let queries: string[] | undefined;
-
-        if (isAnalysis) {
-          queries = (result.rows ?? []).map((r) => String(Object.values(r)[0]));
-        }
-
-        return {
-          success: true,
-          message: isAnalysis
-            ? "Optimization analysis complete"
-            : "Database optimized",
-          durationMs: duration,
-          queries,
-        };
-      } catch (error: unknown) {
-        const response = formatHandlerError(error);
-        enrichAdminResourceError(response, _params);
-        return response;
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handlePragmaOptimize(adapter, params, context),
   };
+}
+
+async function queryTableColumnsInfo(
+  adapter: SqliteAdapter,
+  schemaClause: string,
+  tableExpr: string,
+): Promise<Record<string, unknown>[]> {
+  try {
+    const xinfoResult = await adapter.executeQuery(
+      `PRAGMA ${schemaClause}table_xinfo(${tableExpr})`,
+    );
+    if (xinfoResult.rows !== undefined && xinfoResult.rows.length > 0) {
+      return xinfoResult.rows.filter((r) => rowNumber(r, "hidden", 0) !== 1);
+    }
+  } catch {
+    /* fallback to table_info */
+  }
+  try {
+    const infoResult = await adapter.executeQuery(
+      `PRAGMA ${schemaClause}table_info(${tableExpr})`,
+    );
+    return infoResult.rows ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPragmaTableColumns(
+  adapter: SqliteAdapter,
+  targetSchema: string | undefined,
+  actualTarget: string,
+  inputTable: string,
+  inputSchema: string | undefined,
+  displayTarget: string,
+): Promise<{
+  cid: number;
+  name: string;
+  type: string;
+  notNull: boolean;
+  defaultValue: unknown;
+  pk: number;
+}[]> {
+  const quotedTable = `'${actualTarget.replace(/'/g, "''")}'`;
+  let rows =
+    targetSchema !== undefined
+      ? await queryTableColumnsInfo(adapter, `${quoteSingleIdentifier(targetSchema)}.`, quotedTable)
+      : [];
+
+  if (rows.length === 0 && inputSchema === undefined) {
+    const rawUnquotedTable = unquoteIdentifier(inputTable);
+    rows = await queryTableColumnsInfo(adapter, "", `'${rawUnquotedTable.replace(/'/g, "''")}'`);
+  }
+
+  const columns = rows.map((r) => ({
+    cid: rowNumber(r, "cid", 0),
+    name: rowString(r, "name"),
+    type: rowString(r, "type"),
+    notNull: rowNumber(r, "notnull", 0) === 1,
+    defaultValue: r["dflt_value"],
+    pk: rowNumber(r, "pk", 0),
+  }));
+
+  if (columns.length === 0) {
+    throw new ResourceNotFoundError(
+      `Table '${displayTarget}' not found or has no columns`,
+      "TABLE_NOT_FOUND",
+      {
+        suggestion: "Run sqlite_list_tables to see available tables",
+        resourceType: "table",
+        resourceName: displayTarget,
+      },
+    );
+  }
+  return columns;
+}
+
+async function handlePragmaTableInfo(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let resolvedTargetInput: string | undefined;
+  try {
+    // [INVARIANT] Gate Code Mode container/snake_case/blank-canonical/swapping/
+    // outer-quoted splitting heuristics behind context.isCodeMode === true.
+    const input = isCodeMode
+      ? PragmaTableInfoCodeModeValidationSchema.parse(params)
+      : PragmaTableInfoValidationSchema.parse(params);
+
+    const {
+      targetSchema,
+      actualTarget,
+      displayTarget,
+      resolvedTargetInput: resolvedInput,
+      dbNames,
+    } = await resolveAdminTarget(adapter, input.table, input.schema, isCodeMode);
+    resolvedTargetInput = resolvedInput;
+
+    if (
+      targetSchema !== undefined &&
+      !dbNames.some((n) => n.toLowerCase() === targetSchema.toLowerCase())
+    ) {
+      throw new ResourceNotFoundError(
+        `Unknown database "${targetSchema}"`,
+        "DATABASE_NOT_FOUND",
+        {
+          resourceType: "database",
+          resourceName: targetSchema,
+          suggestion:
+            "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
+        },
+      );
+    }
+
+    const columns = await fetchPragmaTableColumns(
+      adapter,
+      targetSchema,
+      actualTarget,
+      input.table,
+      input.schema,
+      displayTarget,
+    );
+
+    const targetSchemaLower = targetSchema?.toLowerCase();
+    const resolvedTableOut =
+      input.schema !== undefined &&
+      targetSchemaLower !== undefined &&
+      targetSchemaLower === unquoteIdentifier(input.table).trim().toLowerCase() &&
+      targetSchemaLower !== unquoteIdentifier(input.schema).trim().toLowerCase()
+        ? actualTarget
+        : input.table;
+
+    return { success: true, table: resolvedTableOut, columns };
+  } catch (error: unknown) {
+    const response = formatHandlerError(error);
+    enrichAdminResourceError(response, params, resolvedTargetInput);
+    return response;
+  }
 }
 
 /**
@@ -238,146 +376,7 @@ export function createPragmaTableInfoTool(
     outputSchema: PragmaTableInfoOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Table Info"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      const isCodeMode = _context.isCodeMode === true;
-      let resolvedTargetInput: string | undefined;
-      try {
-        // [INVARIANT] Gate Code Mode container/snake_case/blank-canonical/swapping/
-        // outer-quoted splitting heuristics behind context.isCodeMode === true.
-        const input = isCodeMode
-          ? PragmaTableInfoCodeModeValidationSchema.parse(_params)
-          : PragmaTableInfoValidationSchema.parse(_params);
-
-        const {
-          targetSchema,
-          actualTarget,
-          displayTarget,
-          resolvedTargetInput: resolvedInput,
-          dbNames,
-        } = await resolveAdminTarget(
-          adapter,
-          input.table,
-          input.schema,
-          isCodeMode,
-        );
-        resolvedTargetInput = resolvedInput;
-
-        if (
-          targetSchema !== undefined &&
-          !dbNames.some((n) => n.toLowerCase() === targetSchema.toLowerCase())
-        ) {
-          throw new ResourceNotFoundError(
-            `Unknown database "${targetSchema}"`,
-            "DATABASE_NOT_FOUND",
-            {
-              resourceType: "database",
-              resourceName: targetSchema,
-              suggestion:
-                "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
-            },
-          );
-        }
-
-        let rows: Record<string, unknown>[] = [];
-        const quotedTable = `'${actualTarget.replace(/'/g, "''")}'`;
-
-        const queryTableColumns = async (
-          schemaClause: string,
-          tableExpr: string,
-        ): Promise<Record<string, unknown>[]> => {
-          try {
-            const xinfoResult = await adapter.executeQuery(
-              `PRAGMA ${schemaClause}table_xinfo(${tableExpr})`,
-            );
-            if (xinfoResult.rows !== undefined && xinfoResult.rows.length > 0) {
-              return xinfoResult.rows.filter(
-                (r) => rowNumber(r, "hidden", 0) !== 1,
-              );
-            }
-          } catch {
-            /* fallback to table_info */
-          }
-          try {
-            const infoResult = await adapter.executeQuery(
-              `PRAGMA ${schemaClause}table_info(${tableExpr})`,
-            );
-            return infoResult.rows ?? [];
-          } catch {
-            return [];
-          }
-        };
-
-        if (targetSchema !== undefined) {
-          const schema = quoteSingleIdentifier(targetSchema);
-          rows = await queryTableColumns(`${schema}.`, quotedTable);
-        }
-
-        // Fallback to exact match using single identifier (no splitting on dots)
-        if (rows.length === 0 && input.schema === undefined) {
-          const rawUnquotedTable = unquoteIdentifier(input.table);
-          rows = await queryTableColumns(
-            "",
-            `'${rawUnquotedTable.replace(/'/g, "''")}'`,
-          );
-        }
-
-        const n = rows.length;
-        const columns: {
-          cid: number;
-          name: string;
-          type: string;
-          notNull: boolean;
-          defaultValue: unknown;
-          pk: number;
-        }[] = [];
-        for (let i = 0; i < n; i++) {
-          const r = rows[i];
-          if (r) {
-            columns.push({
-              cid: rowNumber(r, "cid", 0),
-              name: rowString(r, "name"),
-              type: rowString(r, "type"),
-              notNull: rowNumber(r, "notnull", 0) === 1,
-              defaultValue: r["dflt_value"],
-              pk: rowNumber(r, "pk", 0),
-            });
-          }
-        }
-
-        // If no columns returned, the table likely doesn't exist
-        if (columns.length === 0) {
-          throw new ResourceNotFoundError(
-            `Table '${displayTarget}' not found or has no columns`,
-            "TABLE_NOT_FOUND",
-            {
-              suggestion: "Run sqlite_list_tables to see available tables",
-              resourceType: "table",
-              resourceName: displayTarget,
-            },
-          );
-        }
-
-        const targetSchemaLower = targetSchema?.toLowerCase();
-        const resolvedTableOut =
-          input.schema !== undefined &&
-          targetSchemaLower !== undefined &&
-          targetSchemaLower ===
-            unquoteIdentifier(input.table).trim().toLowerCase() &&
-          targetSchemaLower !==
-            unquoteIdentifier(input.schema).trim().toLowerCase()
-            ? actualTarget
-            : input.table;
-
-        return {
-          success: true,
-          table: resolvedTableOut,
-          columns,
-        };
-      } catch (error: unknown) {
-        const response = formatHandlerError(error);
-        enrichAdminResourceError(response, _params, resolvedTargetInput);
-        return response;
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handlePragmaTableInfo(adapter, params, context),
   };
 }

@@ -237,6 +237,67 @@ export function coerceDirectAdditionalData(val: unknown): unknown {
   return parsed.ok ? parsed.value : INVALID_SPATIAL_DIRECT_INPUT;
 }
 
+function hasInvalidDirectImportFields(clean: Record<string, unknown>): boolean {
+  for (const key of IMPORT_STRING_KEYS) {
+    if (Object.hasOwn(clean, key) && typeof clean[key] !== "string") {
+      return true;
+    }
+  }
+  for (const key of IMPORT_SRID_KEYS) {
+    if (Object.hasOwn(clean, key)) {
+      const coerced = coerceDirectSpatialNumber(clean[key]);
+      if (
+        coerced === INVALID_SPATIAL_DIRECT_INPUT ||
+        typeof coerced !== "number" ||
+        !Number.isFinite(coerced)
+      ) {
+        return true;
+      }
+    }
+  }
+  for (const key of IMPORT_DATA_KEYS) {
+    if (Object.hasOwn(clean, key) && hasUnsafeDirectGeoDataInput(clean[key])) {
+      return true;
+    }
+  }
+  for (const key of IMPORT_ADDITIONAL_DATA_KEYS) {
+    if (Object.hasOwn(clean, key)) {
+      const val = clean[key];
+      if (
+        typeof val !== "string" &&
+        (!isPlainZeroArgObject(val) || hasUnsafeColumnRecord(val))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function detectDirectDataAliasFlags(clean: Record<string, unknown>): {
+  hadWktAlias: boolean;
+  hadGeojsonAlias: boolean;
+} {
+  const hasCanonicalData =
+    Object.hasOwn(clean, "data") && clean["data"] !== undefined;
+  let winningDataAlias: string | undefined;
+  if (!hasCanonicalData) {
+    for (const alias of IMPORT_DATA_ALIASES) {
+      if (Object.hasOwn(clean, alias) && clean[alias] !== undefined) {
+        winningDataAlias = alias;
+        break;
+      }
+    }
+  }
+  const isNonBlankData = (v: unknown): boolean =>
+    v !== undefined && !(typeof v === "string" && v.trim() === "");
+  return {
+    hadWktAlias: winningDataAlias === "wkt" && isNonBlankData(clean["wkt"]),
+    hadGeojsonAlias:
+      winningDataAlias === "geojson" && isNonBlankData(clean["geojson"]),
+  };
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_spatialite_import` (strict plain object,
  * literal documented aliases, strict scalar/object types, no container unwrapping
@@ -249,68 +310,11 @@ export function preprocessSpatialImportDirectInput(rawVal: unknown): unknown {
   }
 
   const clean = omitNullishDocumentedKeys(safe, ALL_SPATIAL_IMPORT_DIRECT_KEYS);
-
-  for (const key of IMPORT_STRING_KEYS) {
-    if (
-      Object.hasOwn(clean, key) &&
-      typeof clean[key] !== "string"
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-  }
-  for (const key of IMPORT_SRID_KEYS) {
-    if (Object.hasOwn(clean, key)) {
-      const coerced = coerceDirectSpatialNumber(clean[key]);
-      if (
-        coerced === INVALID_SPATIAL_DIRECT_INPUT ||
-        typeof coerced !== "number" ||
-        !Number.isFinite(coerced)
-      ) {
-        return INVALID_SPATIAL_DIRECT_INPUT;
-      }
-    }
-  }
-  for (const key of IMPORT_DATA_KEYS) {
-    if (
-      Object.hasOwn(clean, key) &&
-      hasUnsafeDirectGeoDataInput(clean[key])
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-  }
-  for (const key of IMPORT_ADDITIONAL_DATA_KEYS) {
-    if (Object.hasOwn(clean, key)) {
-      const val = clean[key];
-      if (
-        typeof val !== "string" &&
-        (!isPlainZeroArgObject(val) || hasUnsafeColumnRecord(val))
-      ) {
-        return INVALID_SPATIAL_DIRECT_INPUT;
-      }
-    }
+  if (hasInvalidDirectImportFields(clean)) {
+    return INVALID_SPATIAL_DIRECT_INPUT;
   }
 
-  const hasCanonicalData =
-    Object.hasOwn(clean, "data") &&
-    clean["data"] !== undefined;
-  let winningDataAlias: string | undefined;
-  if (!hasCanonicalData) {
-    for (const alias of IMPORT_DATA_ALIASES) {
-      if (
-        Object.hasOwn(clean, alias) &&
-        clean[alias] !== undefined
-      ) {
-        winningDataAlias = alias;
-        break;
-      }
-    }
-  }
-  const isNonBlankData = (v: unknown): boolean =>
-    v !== undefined && !(typeof v === "string" && v.trim() === "");
-  const hadWktAlias =
-    winningDataAlias === "wkt" && isNonBlankData(clean["wkt"]);
-  const hadGeojsonAlias =
-    winningDataAlias === "geojson" && isNonBlankData(clean["geojson"]);
+  const { hadWktAlias, hadGeojsonAlias } = detectDirectDataAliasFlags(clean);
 
   resolveDirectAliasGroup(clean, "tableName", IMPORT_TABLE_ALIASES);
   resolveDirectAliasGroup(clean, "schema", IMPORT_SCHEMA_ALIASES);

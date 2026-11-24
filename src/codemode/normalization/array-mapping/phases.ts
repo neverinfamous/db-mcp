@@ -123,17 +123,11 @@ import { normalizeVectorDelete } from "../groups/vector/delete.js";
 import { normalizeVectorCountAndStats } from "../groups/vector/count-and-stats.js";
 import { normalizeVectorDimensionsAndNormalize } from "../groups/vector/dimensions-and-normalize.js";
 
-export function runPositionalNormalizationPhases(
-  posState: PositionalNormalizationState,
-  methodName: string,
-  scopedKey: string | undefined,
-  groupName: string | undefined,
+function buildPreSplitSteps(
   isListTables: boolean,
   isCreateIndex: boolean,
-  isListViews: boolean,
-  isListVirtualTables: boolean,
-): Record<string, unknown> | undefined {
-  const preSplitSteps: PositionalNormalizerFn[] = [
+): PositionalNormalizerFn[] {
+  return [
     (s, m, k, g) =>
       normalizeSchemaListTablesIndexesTriggers(s, m, k, g, isListTables),
     normalizeAdminIndexStats,
@@ -151,22 +145,10 @@ export function runPositionalNormalizationPhases(
     normalizeTextFtsMatchAndHeadline,
     normalizeTextRegex,
   ];
+}
 
-  for (const step of preSplitSteps) {
-    const early = step(posState, methodName, scopedKey, groupName);
-    if (early !== undefined) return early;
-  }
-
-  const splitConcatMapped = resolveTextSplitAndConcatMapping(
-    methodName,
-    scopedKey,
-    posState.args,
-    posState.effectiveParamMapping,
-  );
-  posState.args = splitConcatMapped.args;
-  posState.effectiveParamMapping = splitConcatMapped.effectiveParamMapping;
-
-  const postSplitSteps: PositionalNormalizerFn[] = [
+function buildPostSplitTextStatsSteps(): PositionalNormalizerFn[] {
+  return [
     normalizeTextReplace,
     normalizeTextTrim,
     normalizeTextCase,
@@ -200,6 +182,14 @@ export function runPositionalNormalizationPhases(
     normalizeWindowMovingAvg,
     normalizeWindowNtile,
     normalizeStatsSample,
+  ];
+}
+
+function buildPostSplitDomainSteps(
+  isListViews: boolean,
+  isListVirtualTables: boolean,
+): PositionalNormalizerFn[] {
+  return [
     normalizeCoreExistsAndDateTime,
     normalizeCoreVersioning,
     normalizeGeoDistance,
@@ -241,11 +231,58 @@ export function runPositionalNormalizationPhases(
     normalizeCoreBatchInsertAndUpsert,
     normalizeIntrospectionGraph,
   ];
+}
 
-  for (const step of postSplitSteps) {
+function runSteps(
+  steps: PositionalNormalizerFn[],
+  posState: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+): Record<string, unknown> | undefined {
+  for (const step of steps) {
     const early = step(posState, methodName, scopedKey, groupName);
     if (early !== undefined) return early;
   }
-
   return undefined;
+}
+
+export function runPositionalNormalizationPhases(
+  posState: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  isListTables: boolean,
+  isCreateIndex: boolean,
+  isListViews: boolean,
+  isListVirtualTables: boolean,
+): Record<string, unknown> | undefined {
+  const preEarly = runSteps(
+    buildPreSplitSteps(isListTables, isCreateIndex),
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+  );
+  if (preEarly !== undefined) return preEarly;
+
+  const splitConcatMapped = resolveTextSplitAndConcatMapping(
+    methodName,
+    scopedKey,
+    posState.args,
+    posState.effectiveParamMapping,
+  );
+  posState.args = splitConcatMapped.args;
+  posState.effectiveParamMapping = splitConcatMapped.effectiveParamMapping;
+
+  return runSteps(
+    [
+      ...buildPostSplitTextStatsSteps(),
+      ...buildPostSplitDomainSteps(isListViews, isListVirtualTables),
+    ],
+    posState,
+    methodName,
+    scopedKey,
+    groupName,
+  );
 }

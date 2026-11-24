@@ -24,7 +24,7 @@ export interface DoctorReport {
 
 export async function analyzeSetup(
   rawOptions: unknown,
-  fileConfigResolver: (configPath?: string) => Partial<McpServerConfig> | null = loadConfigFile,
+  fileConfigResolver: (configPath?: string) => McpServerConfigLayer | null = loadConfigFile,
   envConfigResolver: () => McpServerConfigLayer = loadEnvConfig,
   dbAccessibilityChecker: (databases: DatabaseConfig[]) => Promise<string[]> = checkDatabaseAccessibility
 ): Promise<DoctorReport> {
@@ -39,7 +39,7 @@ export async function analyzeSetup(
     errors: [],
   };
 
-  let fileConfig: Partial<McpServerConfig> = {};
+  let fileConfig: McpServerConfigLayer = {};
   try {
     const loaded = fileConfigResolver(options.config);
     if (loaded) {

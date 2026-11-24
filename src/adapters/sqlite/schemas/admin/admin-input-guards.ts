@@ -12,6 +12,7 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { isMapLike, isSetLike } from "../schema-container-guards.js";
 
 /** Forbidden own property names that must be rejected regardless of enumerability. */
 export const FORBIDDEN_ADMIN_OWN_KEYS = new Set<string>([
@@ -39,6 +40,81 @@ export function hasForbiddenAdminOwnKeys(val: object): boolean {
   );
 }
 
+function hasDirtyAdminArray(
+  val: unknown[],
+  seen: WeakSet<object>,
+  allowCleanContainers: boolean,
+  allowBigInt: boolean,
+): boolean {
+  if (!allowCleanContainers || hasExtraContainerProperties(val, true)) {
+    return true;
+  }
+  seen.add(val);
+  let dirty = false;
+  for (let i = 0; i < val.length; i++) {
+    if (
+      !(i in val) ||
+      hasDirtyAdminValue(val[i], seen, allowCleanContainers, allowBigInt)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
+  seen.delete(val);
+  return dirty;
+}
+
+function hasDirtyAdminSet(
+  val: object & Iterable<unknown>,
+  seen: WeakSet<object>,
+  allowCleanContainers: boolean,
+  allowBigInt: boolean,
+): boolean {
+  if (!allowCleanContainers || hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const item of val) {
+    if (hasDirtyAdminValue(item, seen, allowCleanContainers, allowBigInt)) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+}
+
+function hasDirtyAdminMap(
+  val: object & Iterable<[unknown, unknown]>,
+  seen: WeakSet<object>,
+  allowCleanContainers: boolean,
+  allowBigInt: boolean,
+): boolean {
+  if (!allowCleanContainers || hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const entry of val) {
+    if (!Array.isArray(entry) || entry.length < 2) {
+      seen.delete(val);
+      return true;
+    }
+    const key: unknown = entry[0];
+    const entryVal: unknown = entry[1];
+    if (
+      typeof key === "symbol" ||
+      (typeof key === "object" && key !== null) ||
+      FORBIDDEN_ADMIN_OWN_KEYS.has(String(key)) ||
+      hasDirtyAdminValue(entryVal, seen, allowCleanContainers, allowBigInt)
+    ) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+}
+
 /** True when a value contains dirty primitives, non-plain objects, dirty containers, forbidden own keys, or cycles. */
 export function hasDirtyAdminValue(
   val: unknown,
@@ -63,75 +139,13 @@ export function hasDirtyAdminValue(
     return true;
   }
   if (Array.isArray(val)) {
-    if (!allowCleanContainers || hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    let dirty = false;
-    for (let i = 0; i < val.length; i++) {
-      if (
-        !(i in val) ||
-        hasDirtyAdminValue(val[i], seen, allowCleanContainers, allowBigInt)
-      ) {
-        dirty = true;
-        break;
-      }
-    }
-    seen.delete(val);
-    return dirty;
+    return hasDirtyAdminArray(val, seen, allowCleanContainers, allowBigInt);
   }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    if (
-      !allowCleanContainers ||
-      !(Symbol.iterator in val) ||
-      hasExtraContainerProperties(val, false)
-    ) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val as Iterable<unknown>) {
-      if (hasDirtyAdminValue(item, seen, allowCleanContainers, allowBigInt)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+  if (isSetLike(val)) {
+    return hasDirtyAdminSet(val, seen, allowCleanContainers, allowBigInt);
   }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    if (
-      !allowCleanContainers ||
-      !(Symbol.iterator in val) ||
-      hasExtraContainerProperties(val, false)
-    ) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val as Iterable<unknown>) {
-      if (!Array.isArray(entry) || entry.length < 2) {
-        seen.delete(val);
-        return true;
-      }
-      const key: unknown = entry[0];
-      const entryVal: unknown = entry[1];
-      if (
-        typeof key === "symbol" ||
-        (typeof key === "object" && key !== null) ||
-        FORBIDDEN_ADMIN_OWN_KEYS.has(String(key)) ||
-        hasDirtyAdminValue(entryVal, seen, allowCleanContainers, allowBigInt)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+  if (isMapLike(val)) {
+    return hasDirtyAdminMap(val, seen, allowCleanContainers, allowBigInt);
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return true;

@@ -9,11 +9,7 @@ import {
   ResourceNotFoundError,
   ValidationError,
 } from "../../../../utils/errors/index.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
+import { unquoteIdentifier } from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-direct-preprocess.js";
 import {
@@ -26,7 +22,6 @@ import {
   resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
 } from "../../../sqlite/tools/stats/basic-count-target.js";
-import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
 import {
   RowNumberCodeModePostPreprocessSchema,
   RowNumberCodeModeValidationSchema,
@@ -35,6 +30,13 @@ import {
   validateOrderByColumns,
   validateWindowTableExists,
 } from "./helpers.js";
+import {
+  recoverDottedRowNumberTable,
+  recoverRowNumberPartitionSwap,
+  ROW_NUM_IDENT_RE,
+  type RowNumberTableCheck,
+  tryRecoverRowNumberOrderSplit,
+} from "./row-number-recovery-helpers.js";
 
 /**
  * Prepare and validate Code Mode inputs for `sqlite_window_row_number`.
@@ -151,7 +153,7 @@ export async function recoverNativeRowNumberTableLookup(
   effectiveTable: string;
   effectiveOrderBy: string;
   effectivePartitionBy: string | undefined;
-  tableCheck: { schema?: string; table: string };
+  tableCheck: RowNumberTableCheck;
 }> {
   const { effectiveTable, effectiveOrderBy, effectivePartitionBy } = initial;
 
@@ -171,125 +173,45 @@ export async function recoverNativeRowNumberTableLookup(
     }
   }
 
-  const cleanSchemaCandidate = unquoteIdentifier(effectiveTable.trim());
   if (effectiveTable.includes(".")) {
-    const splitTbl =
-      splitDottedTableColumn(effectiveTable) ??
-      splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-    const cleanOrderSchema = unquoteIdentifier(effectiveOrderBy.trim());
-    if (
-      splitTbl !== null &&
-      effectivePartitionBy === undefined &&
-      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
-    ) {
-      const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
-      try {
-        const tableCheck = await validateWindowTableExists(
-          adapter,
-          schemaTableCandidate,
-        );
-        return {
-          effectiveTable: schemaTableCandidate,
-          effectiveOrderBy: splitTbl.column,
-          effectivePartitionBy,
-          tableCheck,
-        };
-      } catch {
-        // fall through
-      }
-    }
-    const parsedFailed = parseTableReference(effectiveTable);
-    if (
-      parsedFailed.schema !== undefined &&
-      parsedFailed.schema !== "" &&
-      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
-    ) {
-      const swappedTablePart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(
-        parsedFailed.schema,
-      )
-        ? parsedFailed.schema
-        : quoteSingleIdentifier(parsedFailed.schema);
-      const swappedSchemaTable = `${parsedFailed.table}.${swappedTablePart}`;
-      try {
-        const tableCheck = await validateWindowTableExists(
-          adapter,
-          swappedSchemaTable,
-        );
-        return {
-          effectiveTable: swappedSchemaTable,
-          effectiveOrderBy,
-          effectivePartitionBy,
-          tableCheck,
-        };
-      } catch {
-        throw err;
-      }
-    }
-    throw err;
+    return recoverDottedRowNumberTable(
+      adapter,
+      effectiveTable,
+      effectiveOrderBy,
+      effectivePartitionBy,
+      err,
+    );
   }
 
+  const cleanSchemaCandidate = unquoteIdentifier(effectiveTable.trim());
   if (
-    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+    ROW_NUM_IDENT_RE.test(cleanSchemaCandidate) &&
     effectivePartitionBy !== undefined &&
     effectivePartitionBy.trim() !== ""
   ) {
-    const rawPartition = effectivePartitionBy;
-    for (const cand of [
-      {
-        table: `${cleanSchemaCandidate}.${rawPartition.trim()}`,
-        orderBy: effectiveOrderBy,
-      },
-      {
-        table: `${cleanSchemaCandidate}.${effectiveOrderBy.trim()}`,
-        orderBy: rawPartition,
-      },
-      {
-        table: `${unquoteIdentifier(rawPartition.trim())}.${effectiveTable.trim()}`,
-        orderBy: effectiveOrderBy,
-      },
-    ]) {
-      try {
-        const tableCheck = await validateWindowTableExists(adapter, cand.table);
-        return {
-          effectiveTable: cand.table,
-          effectiveOrderBy: cand.orderBy,
-          effectivePartitionBy: undefined,
-          tableCheck,
-        };
-      } catch {
-        // try next
-      }
-    }
-    throw err;
+    return recoverRowNumberPartitionSwap(
+      adapter,
+      cleanSchemaCandidate,
+      effectiveTable,
+      effectiveOrderBy,
+      effectivePartitionBy,
+      err,
+    );
   }
 
   if (
-    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
+    ROW_NUM_IDENT_RE.test(cleanSchemaCandidate) &&
     effectiveOrderBy.includes(".")
   ) {
-    const splitOrder =
-      splitDottedTableColumn(effectiveOrderBy) ??
-      splitDottedTableColumn(unquoteIdentifier(effectiveOrderBy));
-    if (splitOrder !== null) {
-      for (const candidate of [
-        `${cleanSchemaCandidate}.${splitOrder.table}`,
-        `${unquoteIdentifier(splitOrder.table)}.${effectiveTable.trim()}`,
-      ]) {
-        try {
-          const tableCheck = await validateWindowTableExists(
-            adapter,
-            candidate,
-          );
-          return {
-            effectiveTable: candidate,
-            effectiveOrderBy: splitOrder.column,
-            effectivePartitionBy,
-            tableCheck,
-          };
-        } catch {
-          // try next
-        }
-      }
+    const recovered = await tryRecoverRowNumberOrderSplit(
+      adapter,
+      cleanSchemaCandidate,
+      effectiveTable,
+      effectiveOrderBy,
+      effectivePartitionBy,
+    );
+    if (recovered !== undefined) {
+      return recovered;
     }
   }
 
@@ -309,7 +231,7 @@ export async function recoverNativeRowNumberOrderByErr(
   effectiveTable: string;
   effectiveOrderBy: string;
   effectivePartitionBy: string | undefined;
-  tableCheck: { schema?: string; table: string };
+  tableCheck: RowNumberTableCheck;
   orderByExpr: string;
 }> {
   if (
@@ -320,17 +242,30 @@ export async function recoverNativeRowNumberOrderByErr(
     const rawPart = effectivePartitionBy;
     const cleanOrderSchema = unquoteIdentifier(effectiveOrderBy.trim());
     const cleanTableSchema = unquoteIdentifier(effectiveTable.trim());
-    for (const [guard, candidate] of [
-      [
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema),
-        `${cleanOrderSchema}.${effectiveTable.trim()}`,
-      ],
-      [
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema),
-        `${cleanTableSchema}.${effectiveOrderBy.trim()}`,
-      ],
-    ] as const) {
-      if (!guard) continue;
+    const candidates = [
+      ...(ROW_NUM_IDENT_RE.test(cleanOrderSchema)
+        ? [`${cleanOrderSchema}.${effectiveTable.trim()}`]
+        : []),
+      ...(ROW_NUM_IDENT_RE.test(cleanTableSchema)
+        ? [`${cleanTableSchema}.${effectiveOrderBy.trim()}`]
+        : []),
+    ];
+    const resolved = await candidates.reduce<
+      Promise<
+        | {
+            effectiveTable: string;
+            effectiveOrderBy: string;
+            effectivePartitionBy: string | undefined;
+            tableCheck: RowNumberTableCheck;
+            orderByExpr: string;
+          }
+        | undefined
+      >
+    >(async (accPromise, candidate) => {
+      const prev = await accPromise;
+      if (prev !== undefined) {
+        return prev;
+      }
       try {
         const tableCheck = await validateWindowTableExists(adapter, candidate);
         const orderByExpr = await validateOrderByColumns(
@@ -346,8 +281,11 @@ export async function recoverNativeRowNumberOrderByErr(
           orderByExpr,
         };
       } catch {
-        // ignore
+        return undefined;
       }
+    }, Promise.resolve(undefined));
+    if (resolved !== undefined) {
+      return resolved;
     }
   }
   throw orderErr;

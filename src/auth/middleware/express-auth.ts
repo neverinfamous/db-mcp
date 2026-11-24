@@ -39,6 +39,55 @@ function isPublicPath(path: string, publicPaths: string[]): boolean {
   return false;
 }
 
+function sendMissingTokenResponse(
+  res: Response,
+  resourceServer: OAuthResourceServer,
+  requestId: string,
+  path: string,
+): void {
+  const error = new TokenMissingError(resourceServer.getResourceUri());
+  logger.warning("No access token provided", {
+    code: ERROR_CODES.AUTH.TOKEN_MISSING.full,
+    requestId,
+    path,
+  });
+
+  res.status(error.httpStatus);
+  res.setHeader("WWW-Authenticate", error.wwwAuthenticate ?? "");
+  res.json({
+    error: "unauthorized",
+    error_description: error.message,
+  });
+}
+
+function sendInvalidTokenResponse(
+  res: Response,
+  resourceServer: OAuthResourceServer,
+  requestId: string,
+  path: string,
+  errorMsg?: string,
+  errorCode?: string,
+): void {
+  logger.warning(`Token validation failed: ${errorMsg ?? "Unknown error"}`, {
+    code: errorCode ?? ERROR_CODES.AUTH.TOKEN_INVALID.full,
+    requestId,
+    path,
+  });
+
+  res.status(401);
+  res.setHeader(
+    "WWW-Authenticate",
+    resourceServer.getWWWAuthenticateHeader(
+      "invalid_token",
+      "Token validation failed",
+    ),
+  );
+  res.json({
+    error: "invalid_token",
+    error_description: "Token validation failed",
+  });
+}
+
 export function createAuthMiddleware(
   config: AuthMiddlewareConfig,
 ): RequestHandler {
@@ -68,49 +117,21 @@ export function createAuthMiddleware(
     }
 
     const token = extractBearerToken(req.headers.authorization);
-
     if (!token) {
-      const error = new TokenMissingError(resourceServer.getResourceUri());
-
-      logger.warning("No access token provided", {
-        code: ERROR_CODES.AUTH.TOKEN_MISSING.full,
-        requestId,
-        path: req.path,
-      });
-
-      res.status(error.httpStatus);
-      res.setHeader("WWW-Authenticate", error.wwwAuthenticate ?? "");
-      res.json({
-        error: "unauthorized",
-        error_description: error.message,
-      });
+      sendMissingTokenResponse(res, resourceServer, requestId, req.path);
       return;
     }
 
     const result = await tokenValidator.validate(token);
-
     if (!result.valid) {
-      logger.warning(
-        `Token validation failed: ${result.error ?? "Unknown error"}`,
-        {
-          code: result.errorCode ?? ERROR_CODES.AUTH.TOKEN_INVALID.full,
-          requestId,
-          path: req.path,
-        },
+      sendInvalidTokenResponse(
+        res,
+        resourceServer,
+        requestId,
+        req.path,
+        result.error,
+        result.errorCode,
       );
-
-      res.status(401);
-      res.setHeader(
-        "WWW-Authenticate",
-        resourceServer.getWWWAuthenticateHeader(
-          "invalid_token",
-          "Token validation failed",
-        ),
-      );
-      res.json({
-        error: "invalid_token",
-        error_description: "Token validation failed",
-      });
       return;
     }
 

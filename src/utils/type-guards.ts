@@ -81,3 +81,29 @@ export function hasExtraContainerProperties(
     (k) => !/^(?:0|[1-9]\d*)$/.test(k) || Number(k) >= 4294967295,
   );
 }
+
+/**
+ * Safely extract a string POSIX/Node `code` (e.g. `'ENOENT'`) from an unknown error value.
+ */
+export function getErrnoCode(err: unknown): string | undefined {
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    typeof err.code === "string"
+  ) {
+    return err.code;
+  }
+  return undefined;
+}
+
+/**
+ * Create a null-prototype dictionary without `Object.create(null) as ...` type assertions.
+ */
+export function createNullProtoRecord<T = unknown>(
+  init?: Record<string, T>,
+): Record<string, T> {
+  const out: Record<string, T> = init !== undefined ? { ...init } : {};
+  Object.setPrototypeOf(out, null);
+  return out;
+}

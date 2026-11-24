@@ -48,6 +48,7 @@ import {
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
 } from "./helpers.js";
+import { isMapValue, isSetValue } from "../json-helpers/helpers.js";
 
 export function validateJsonReadPath(path: string, toolName: string): void {
   validateJsonPath(path);
@@ -88,10 +89,10 @@ function hasExtraIndexOrSymbolKeys(
   ) {
     return true;
   }
-  if (!isArray) {
+  if (!isArray || !Array.isArray(container)) {
     return false;
   }
-  const len = (container as unknown[]).length;
+  const len = container.length;
   for (const key of Object.keys(container)) {
     if (Number(key) >= len) {
       return true;
@@ -185,16 +186,11 @@ function getContainerSize(val: unknown): number | null {
   if (Array.isArray(val)) {
     return hasExtraIndexOrSymbolKeys(val, true) ? null : val.length;
   }
-  const tag = Object.prototype.toString.call(val);
-  if (val instanceof Set || tag === "[object Set]") {
-    return hasExtraIndexOrSymbolKeys(val, false)
-      ? null
-      : (val as Set<unknown>).size;
+  if (isSetValue(val)) {
+    return hasExtraIndexOrSymbolKeys(val, false) ? null : val.size;
   }
-  if (val instanceof Map || tag === "[object Map]") {
-    return hasExtraIndexOrSymbolKeys(val, false)
-      ? null
-      : (val as Map<unknown, unknown>).size;
+  if (isMapValue(val)) {
+    return hasExtraIndexOrSymbolKeys(val, false) ? null : val.size;
   }
   return null;
 }
@@ -268,6 +264,66 @@ async function resolveInspectJsonValidCheck(
   return `json_valid(${safeColumn})`;
 }
 
+async function resolveInspectTargetAndBuildSql(
+  adapter: SqliteAdapter,
+  input: JsonTypeInput,
+  isCodeMode: boolean,
+  path: string,
+  buildSelectSql: (
+    safeColumn: string,
+    jsonValidCheck: string,
+    safeTable: string,
+  ) => string,
+): Promise<
+  | { ok: true; sql: string; queryParams: unknown[] }
+  | { ok: false; error: ErrorResponse }
+> {
+  const tableError = await validateConvenienceTableExists(
+    adapter,
+    input.table,
+    isCodeMode,
+  );
+  if (tableError) return { ok: false, error: tableError };
+
+  const resolvedTarget = await resolveConvenienceTableTarget(
+    adapter,
+    input.table,
+    isCodeMode,
+  );
+  const { safeColumn, normalizedConditions } =
+    await resolveValidatedColumnAndConditions(
+      adapter,
+      input.table,
+      resolvedTarget,
+      input.column,
+      input.conditions,
+    );
+  const jsonValidCheck = await resolveInspectJsonValidCheck(
+    adapter,
+    safeColumn,
+  );
+
+  let sql = buildSelectSql(
+    safeColumn,
+    jsonValidCheck,
+    resolvedTarget.safeTable,
+  );
+  const queryParams: unknown[] = [path];
+  if (normalizedConditions || input.whereClause) {
+    const { sql: whereSql, params: whereParams } = buildWhereClause(
+      normalizedConditions,
+      getWhereClause(input),
+    );
+    if (whereSql !== "") {
+      sql += ` WHERE ${whereSql}`;
+      queryParams.push(...whereParams);
+    }
+  }
+  sql += ` LIMIT ? OFFSET ?`;
+  queryParams.push(input.limit, input.offset);
+  return { ok: true, sql, queryParams };
+}
+
 async function runJsonInspectQuery(
   adapter: SqliteAdapter,
   params: unknown,
@@ -288,7 +344,6 @@ async function runJsonInspectQuery(
   | { ok: false; error: ErrorResponse }
 > {
   const isCodeMode = context.isCodeMode === true;
-  const queryParams: unknown[] = [];
   let input: JsonTypeInput;
   try {
     input = await parseJsonInspectParams(
@@ -306,51 +361,16 @@ async function runJsonInspectQuery(
   try {
     const path = input.path ?? "$";
     validateJsonReadPath(path, options.toolLabel);
-
-    const tableError = await validateConvenienceTableExists(
+    const built = await resolveInspectTargetAndBuildSql(
       adapter,
-      input.table,
+      input,
       isCodeMode,
+      path,
+      options.buildSelectSql,
     );
-    if (tableError) return { ok: false, error: tableError };
+    if (!built.ok) return built;
 
-    const resolvedTarget = await resolveConvenienceTableTarget(
-      adapter,
-      input.table,
-      isCodeMode,
-    );
-    const safeTable = resolvedTarget.safeTable;
-    const { safeColumn, normalizedConditions } =
-      await resolveValidatedColumnAndConditions(
-        adapter,
-        input.table,
-        resolvedTarget,
-        input.column,
-        input.conditions,
-      );
-
-    const jsonValidCheck = await resolveInspectJsonValidCheck(
-      adapter,
-      safeColumn,
-    );
-
-    let sql = options.buildSelectSql(safeColumn, jsonValidCheck, safeTable);
-    queryParams.push(path);
-    if (normalizedConditions || input.whereClause) {
-      const { sql: whereSql, params: whereParams } = buildWhereClause(
-        normalizedConditions,
-        getWhereClause(input),
-      );
-      if (whereSql !== "") {
-        sql += ` WHERE ${whereSql}`;
-        queryParams.push(...whereParams);
-      }
-    }
-
-    sql += ` LIMIT ? OFFSET ?`;
-    queryParams.push(input.limit, input.offset);
-
-    const result = await adapter.executeReadQuery(sql, queryParams);
+    const result = await adapter.executeReadQuery(built.sql, built.queryParams);
     return { ok: true, rows: result.rows ?? [] };
   } catch (error: unknown) {
     return { ok: false, error: formatHandlerError(error) };

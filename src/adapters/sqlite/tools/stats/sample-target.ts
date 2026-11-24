@@ -79,6 +79,67 @@ async function prepareDirectSampleCandidate(
   return StatsSampleValidationSchema.parse(candidateParams);
 }
 
+async function resolveSampleTableStep(
+  adapter: SqliteAdapter,
+  input: StatsSampleInput,
+  isCodeMode: boolean,
+  unsplitTableCandidate: string | undefined,
+): Promise<{ tableCheck: { schema: string; table: string }; outputTableName: string }> {
+  if (input.schema !== undefined) {
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        adapter,
+        input.schema,
+        input.table,
+        input.strataColumn,
+        isCodeMode,
+      );
+      input.table = explicitTarget.effectiveTable;
+      const tableCheck = explicitTarget.tableCheck;
+      if (explicitTarget.effectiveColumn !== undefined) {
+        if (
+          input.strataColumn === undefined &&
+          input.method !== "stratified" &&
+          input.selectColumns === undefined
+        ) {
+          input.selectColumns = [explicitTarget.effectiveColumn];
+        } else {
+          input.strataColumn = explicitTarget.effectiveColumn;
+        }
+      }
+      const outputTableName =
+        tableCheck.schema.toLowerCase() === "main"
+          ? tableCheck.table
+          : `${fmtSampleIdentifierPart(tableCheck.schema)}.${fmtSampleIdentifierPart(tableCheck.table)}`;
+      return { tableCheck, outputTableName };
+    } catch (schemaErr: unknown) {
+      if (isCodeMode) {
+        return await recoverSampleExplicitSchemaErr(
+          adapter,
+          input.schema,
+          unsplitTableCandidate,
+          schemaErr,
+        );
+      }
+      throw schemaErr;
+    }
+  }
+
+  try {
+    const tableCheck = await validateTableExists(adapter, input.table, isCodeMode);
+    return { tableCheck, outputTableName: input.table };
+  } catch (err: unknown) {
+    if (!isCodeMode) throw err;
+    const tableCheck = await recoverSampleTableLookup(
+      adapter,
+      input,
+      unsplitTableCandidate,
+      err,
+    );
+    return { tableCheck, outputTableName: input.table };
+  }
+}
+
 export async function resolveSampleInputAndTarget(
   adapter: SqliteAdapter,
   params: unknown,
@@ -102,62 +163,12 @@ export async function resolveSampleInputAndTarget(
     input = await prepareDirectSampleCandidate(adapter, params);
   }
 
-  let tableCheck: { schema: string; table: string };
-  let outputTableName: string;
-
-  if (input.schema !== undefined) {
-    try {
-      const explicitTarget = await resolveExplicitStatsSchemaTarget(
-        adapter,
-        input.schema,
-        input.table,
-        input.strataColumn,
-        isCodeMode,
-      );
-      input.table = explicitTarget.effectiveTable;
-      tableCheck = explicitTarget.tableCheck;
-      if (explicitTarget.effectiveColumn !== undefined) {
-        if (
-          input.strataColumn === undefined &&
-          input.method !== "stratified" &&
-          input.selectColumns === undefined
-        ) {
-          input.selectColumns = [explicitTarget.effectiveColumn];
-        } else {
-          input.strataColumn = explicitTarget.effectiveColumn;
-        }
-      }
-      outputTableName =
-        tableCheck.schema.toLowerCase() === "main"
-          ? tableCheck.table
-          : `${fmtSampleIdentifierPart(tableCheck.schema)}.${fmtSampleIdentifierPart(tableCheck.table)}`;
-    } catch (schemaErr: unknown) {
-      if (isCodeMode) {
-        return await recoverSampleExplicitSchemaErr(
-          adapter,
-          input.schema,
-          unsplitTableCandidate,
-          schemaErr,
-        );
-      }
-      throw schemaErr;
-    }
-  } else {
-    try {
-      tableCheck = await validateTableExists(adapter, input.table, isCodeMode);
-    } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
-      tableCheck = await recoverSampleTableLookup(
-        adapter,
-        input,
-        unsplitTableCandidate,
-        err,
-      );
-    }
-    outputTableName = input.table;
-  }
+  let { tableCheck, outputTableName } = await resolveSampleTableStep(
+    adapter,
+    input,
+    isCodeMode,
+    unsplitTableCandidate,
+  );
 
   let resolvedStrataCol: string | undefined;
   if (input.method === "stratified") {
@@ -175,9 +186,7 @@ export async function resolveSampleInputAndTarget(
         isCodeMode,
       );
     } catch (strataErr: unknown) {
-      if (!isCodeMode) {
-        throw strataErr;
-      }
+      if (!isCodeMode) throw strataErr;
       const recovered = await recoverSampleStrataErr(
         adapter,
         input,

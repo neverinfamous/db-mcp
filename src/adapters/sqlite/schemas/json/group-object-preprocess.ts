@@ -16,20 +16,21 @@ import {
   FORBIDDEN_CORE_OWN_KEYS,
   hasForbiddenCoreOwnKeys,
 } from "../core/queries-direct-preprocess.js";
-import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import {
   coerceCreateCollectionBoolean,
   unwrapCleanListContainer,
 } from "./admin-collection-coercers.js";
-import {
-  hasSparseArrayDeep,
-  stripLeadingWhereSql,
-} from "./core-direct-guards.js";
+import { coerceJsonSelectQueryInt } from "./select-query-preprocess.js";
+import { hasSparseArrayDeep } from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { preprocessJsonGroupObjectDirectInput } from "./group-object-direct-preprocess.js";
 import {
+  applyGroupObjectSchemaAndSqlPrefix,
+  coerceGroupObjectTailScalars,
+  normalizeGroupObjectConditionMaps,
+} from "./group-object-tail-helpers.js";
+import {
   GROUP_OBJECT_ALL_OPTION_KEYS,
-  GROUP_OBJECT_CONDITION_KEYS,
   GROUP_OBJECT_OPTIONAL_NULLABLE_FIELDS,
   GROUP_OBJECT_SINGLE_STRING_FIELDS,
   GROUP_OBJECT_VALUE_OR_AGG_KEYS,
@@ -47,13 +48,11 @@ import {
   JSON_GROUP_OBJECT_VALUE_COLUMN_ALIASES,
   JSON_GROUP_OBJECT_WHERE_ALIASES,
 } from "./group-object-aliases.js";
-import { coerceJsonSelectQueryInt } from "./select-query-preprocess.js";
 import {
   coerceNullableStringPreservingBlank,
   extractSafeTopLevelRecord,
   hasDirtyContainer,
   isPlainRecord,
-  normalizeCleanMapCondition,
 } from "./validate-extract-preprocess.js";
 import { isMapLike, isSetLike } from "./validate-merge-preprocess.js";
 
@@ -338,6 +337,28 @@ function normalizeConditionPolymorphismSafe(
   }
 }
 
+const applyGroupObjectOptionConditions = (
+  safe: Record<string, unknown>,
+  isCodeMode: boolean,
+): void => {
+  if (
+    safe["valueColumn"] === undefined &&
+    safe["aggregateFunction"] === undefined &&
+    isPlainRecord(safe["conditions"]) &&
+    isGroupObjectOptionConditions(safe["conditions"])
+  ) {
+    const condObj = safe["conditions"];
+    Reflect.deleteProperty(safe, "conditions");
+    for (const [k, v] of Object.entries(condObj)) {
+      if (safe[k] === undefined) {
+        defineProp(safe, k, v);
+      }
+    }
+    promoteGroupObjectAliases(safe, isCodeMode);
+    disambiguateGenericColumnAliases(safe);
+  }
+};
+
 /**
  * [INTENT] Idempotent handler-side preprocessor for `sqlite_json_group_object`:
  * - Rejects dirty containers, non-plain prototypes, Symbols, and own `__proto__`.
@@ -379,53 +400,10 @@ export const preprocessJsonGroupObjectInput = (
     }
   }
 
-  for (const condKey of GROUP_OBJECT_CONDITION_KEYS) {
-    if (!Object.hasOwn(safe, condKey)) {
-      continue;
-    }
-    const condVal = safe[condKey];
-    if (condVal === undefined || condVal === null) {
-      continue;
-    }
-    if (Array.isArray(condVal)) {
-      const rawMap: unknown = Reflect.get(condVal, "_rawConditionMap");
-      const mapped = condVal.map(normalizeCleanMapCondition);
-      if (rawMap !== undefined) {
-        Object.defineProperty(mapped, "_rawConditionMap", {
-          value: rawMap,
-          enumerable: false,
-        });
-      }
-      defineProp(safe, condKey, mapped);
-    } else {
-      const setItems = unwrapCleanListContainer(condVal);
-      defineProp(
-        safe,
-        condKey,
-        Array.isArray(setItems) ? setItems : normalizeCleanMapCondition(condVal),
-      );
-    }
-  }
-
+  normalizeGroupObjectConditionMaps(safe);
   promoteGroupObjectAliases(safe, true);
   disambiguateGenericColumnAliases(safe);
-
-  if (
-    safe["valueColumn"] === undefined &&
-    safe["aggregateFunction"] === undefined &&
-    isPlainRecord(safe["conditions"]) &&
-    isGroupObjectOptionConditions(safe["conditions"])
-  ) {
-    const condObj = safe["conditions"];
-    Reflect.deleteProperty(safe, "conditions");
-    for (const [k, v] of Object.entries(condObj)) {
-      if (safe[k] === undefined) {
-        defineProp(safe, k, v);
-      }
-    }
-    promoteGroupObjectAliases(safe, isCodeMode);
-    disambiguateGenericColumnAliases(safe);
-  }
+  applyGroupObjectOptionConditions(safe, isCodeMode);
 
   // Strip null/undefined on optional fields; omit null on required table so missing table error triggers cleanly
   if (safe["table"] === null || safe["table"] === undefined) {
@@ -441,58 +419,9 @@ export const preprocessJsonGroupObjectInput = (
     return INVALID_JSON_CORE_INPUT;
   }
 
-  // Fold schema + table; only allow swapped (table, main|temp) in Code Mode.
-  // Preserve blank schema so JsonGroupObjectPostPreprocessSchema reports VALIDATION_ERROR.
-  if (
-    typeof safe["schema"] === "string" &&
-    safe["schema"].trim() !== "" &&
-    typeof safe["table"] === "string" &&
-    safe["table"].trim() !== ""
-  ) {
-    applySchemaToTable(safe, isCodeMode);
-    Reflect.deleteProperty(safe, "schema");
-  } else if (safe["schema"] === null || safe["schema"] === undefined) {
-    Reflect.deleteProperty(safe, "schema");
-  }
-
-  if (typeof safe["whereClause"] === "string") {
-    defineProp(safe, "whereClause", stripLeadingWhereSql(safe["whereClause"]));
-  }
-  if (typeof safe["conditions"] === "string") {
-    let parsedIsStructured = false;
-    try {
-      const parsed: unknown = JSON.parse(safe["conditions"]);
-      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
-    } catch {
-      // Non-JSON string in conditions is treated as SQL WHERE clause
-    }
-    if (!parsedIsStructured && safe["conditions"].trim().length > 0) {
-      defineProp(safe, "conditions", stripLeadingWhereSql(safe["conditions"]));
-    }
-  }
+  applyGroupObjectSchemaAndSqlPrefix(safe, isCodeMode);
   mergeConditionStringIntoWhereClause(safe);
   normalizeConditionPolymorphismSafe(safe, isCodeMode);
 
-  if (safe["allowExpressions"] !== undefined) {
-    if (typeof safe["allowExpressions"] === "object") {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const coercedBool = coerceCreateCollectionBoolean(safe["allowExpressions"]);
-    if (coercedBool === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    defineProp(safe, "allowExpressions", coercedBool);
-  }
-
-  for (const intKey of ["limit", "offset"] as const) {
-    const v = safe[intKey];
-    if (v !== undefined) {
-      if (typeof v === "object" || typeof v === "boolean") {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      defineProp(safe, intKey, coerceJsonSelectQueryInt(v));
-    }
-  }
-
-  return safe;
+  return coerceGroupObjectTailScalars(safe) ? safe : INVALID_JSON_CORE_INPUT;
 };

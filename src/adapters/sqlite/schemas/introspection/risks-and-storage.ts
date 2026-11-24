@@ -5,6 +5,7 @@ import {
   INVALID_GRAPH_DIRECT_INPUT,
   preprocessGraphCodeModeContainer,
 } from "./dependencies-preprocess.js";
+import { isSetLike } from "../schema-container-guards.js";
 import {
   INVALID_MIGRATION_RISKS_DIRECT_INPUT,
   INVALID_STORAGE_DIRECT_INPUT,
@@ -192,32 +193,32 @@ export const StorageAnalysisCodeModeValidationSchema =
 
 export type StorageAnalysisInput = z.infer<typeof StorageAnalysisSchema>;
 
-function isSetLike(val: unknown): val is Iterable<unknown> {
-  return (
-    val instanceof Set ||
-    (typeof val === "object" &&
-      val !== null &&
-      Object.prototype.toString.call(val) === "[object Set]" &&
-      Symbol.iterator in val)
-  );
-}
+const tryUnwrapJsonStatementItem = (item: unknown): unknown[] | undefined => {
+  if (typeof item !== "string") {
+    return undefined;
+  }
+  const trimmed = item.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return unwrapStatementItems(parsed);
+    }
+  } catch {
+    // Fall through to single-string element
+  }
+  return undefined;
+};
 
 const unwrapStatementItems = (items: readonly unknown[]): unknown[] => {
   const out: unknown[] = [];
   for (const item of items) {
-    if (typeof item === "string") {
-      const trimmed = item.trim();
-      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) {
-            out.push(...unwrapStatementItems(parsed));
-            continue;
-          }
-        } catch {
-          // Fall through to single-string element
-        }
-      }
+    const nested = tryUnwrapJsonStatementItem(item);
+    if (nested !== undefined) {
+      out.push(...nested);
+      continue;
     }
     out.push(item);
   }

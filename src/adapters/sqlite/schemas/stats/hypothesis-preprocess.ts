@@ -172,6 +172,73 @@ export function preprocessHypothesisPreSplit(raw: unknown): unknown {
   return obj;
 }
 
+function applyHypothesisColumnsList(
+  obj: Record<string, unknown>,
+  coercedType: unknown,
+): void {
+  if (obj["columns"] === undefined) return;
+  const parsedCols = parseCorrelationColumnsList(obj["columns"]);
+  const hasTbl = !isUnsetIdent(obj["table"]);
+  const isSchemaOnlyTbl =
+    typeof obj["table"] === "string" &&
+    /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()).trim());
+  const hasCol1 = !isUnsetIdent(obj["column"]);
+  const hasCol2 = !isUnsetIdent(obj["column2"]);
+  const hasGrp = !isUnsetIdent(obj["groupColumn"]);
+
+  if (parsedCols === null || parsedCols.length === 0 || parsedCols.length > 3) {
+    if (parsedCols !== null) obj["columns"] = parsedCols;
+    return;
+  }
+  if ((!hasTbl || isSchemaOnlyTbl) && parsedCols.length === 3) {
+    if (isSchemaOnlyTbl && isUnsetIdent(obj["schema"])) {
+      obj["schema"] = obj["table"];
+    }
+    obj["table"] = parsedCols[0];
+    if (!hasCol1) obj["column"] = parsedCols[1];
+    if (coercedType === "chi_square") {
+      if (!hasGrp) obj["groupColumn"] = parsedCols[2];
+    } else if (!hasCol2) {
+      obj["column2"] = parsedCols[2];
+    }
+    Reflect.deleteProperty(obj, "columns");
+    return;
+  }
+  if (
+    (!hasTbl || isSchemaOnlyTbl) &&
+    parsedCols.length === 2 &&
+    coercedType === "ttest_one" &&
+    parsedCols[0] !== undefined &&
+    !parsedCols[0].includes(".")
+  ) {
+    if (isSchemaOnlyTbl && isUnsetIdent(obj["schema"])) {
+      obj["schema"] = obj["table"];
+    }
+    obj["table"] = parsedCols[0];
+    if (!hasCol1) obj["column"] = parsedCols[1];
+    Reflect.deleteProperty(obj, "columns");
+    return;
+  }
+  if (parsedCols.length === 2) {
+    if (coercedType === "chi_square") {
+      if (!hasCol1) obj["column"] = parsedCols[0];
+      if (!hasGrp) obj["groupColumn"] = parsedCols[1];
+      Reflect.deleteProperty(obj, "columns");
+    } else if (coercedType === "ttest_two") {
+      if (!hasCol1) obj["column"] = parsedCols[0];
+      if (!hasCol2) obj["column2"] = parsedCols[1];
+      Reflect.deleteProperty(obj, "columns");
+    } else {
+      obj["columns"] = parsedCols;
+    }
+    return;
+  }
+  if (parsedCols.length === 1) {
+    if (!hasCol1) obj["column"] = parsedCols[0];
+    Reflect.deleteProperty(obj, "columns");
+  }
+}
+
 export function preprocessHypothesisInput(raw: unknown): unknown {
   const pre = preprocessHypothesisPreSplit(raw);
   if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
@@ -179,63 +246,7 @@ export function preprocessHypothesisInput(raw: unknown): unknown {
   }
   const obj: Record<string, unknown> = { ...pre };
   const coercedType = coerceHypothesisTestType(obj["testType"]);
-
-  if (obj["columns"] !== undefined) {
-    const parsedCols = parseCorrelationColumnsList(obj["columns"]);
-    const hasTbl = !isUnsetIdent(obj["table"]);
-    const isSchemaOnlyTbl =
-      typeof obj["table"] === "string" &&
-      /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()).trim());
-    const hasCol1 = !isUnsetIdent(obj["column"]);
-    const hasCol2 = !isUnsetIdent(obj["column2"]);
-    const hasGrp = !isUnsetIdent(obj["groupColumn"]);
-
-    if (parsedCols === null || parsedCols.length === 0 || parsedCols.length > 3) {
-      if (parsedCols !== null) obj["columns"] = parsedCols;
-    } else if ((!hasTbl || isSchemaOnlyTbl) && parsedCols.length === 3) {
-      if (isSchemaOnlyTbl && isUnsetIdent(obj["schema"])) {
-        obj["schema"] = obj["table"];
-      }
-      obj["table"] = parsedCols[0];
-      if (!hasCol1) obj["column"] = parsedCols[1];
-      if (coercedType === "chi_square") {
-        if (!hasGrp) obj["groupColumn"] = parsedCols[2];
-      } else if (!hasCol2) {
-        obj["column2"] = parsedCols[2];
-      }
-      Reflect.deleteProperty(obj, "columns");
-    } else if (
-      (!hasTbl || isSchemaOnlyTbl) &&
-      parsedCols.length === 2 &&
-      coercedType === "ttest_one" &&
-      parsedCols[0] !== undefined &&
-      !parsedCols[0].includes(".")
-    ) {
-      if (isSchemaOnlyTbl && isUnsetIdent(obj["schema"])) {
-        obj["schema"] = obj["table"];
-      }
-      obj["table"] = parsedCols[0];
-      if (!hasCol1) obj["column"] = parsedCols[1];
-      Reflect.deleteProperty(obj, "columns");
-    } else if (parsedCols.length === 2) {
-      if (coercedType === "chi_square") {
-        if (!hasCol1) obj["column"] = parsedCols[0];
-        if (!hasGrp) obj["groupColumn"] = parsedCols[1];
-        Reflect.deleteProperty(obj, "columns");
-      } else if (coercedType === "ttest_two") {
-        if (!hasCol1) obj["column"] = parsedCols[0];
-        if (!hasCol2) obj["column2"] = parsedCols[1];
-        Reflect.deleteProperty(obj, "columns");
-      } else {
-        obj["columns"] = parsedCols;
-      }
-    } else if (parsedCols.length === 3) {
-      obj["columns"] = parsedCols;
-    } else if (parsedCols.length === 1) {
-      if (!hasCol1) obj["column"] = parsedCols[0];
-      Reflect.deleteProperty(obj, "columns");
-    }
-  }
+  applyHypothesisColumnsList(obj, coercedType);
 
   if (coercedType === "chi_square") {
     if (isUnsetIdent(obj["groupColumn"]) && !isUnsetIdent(obj["column2"])) {

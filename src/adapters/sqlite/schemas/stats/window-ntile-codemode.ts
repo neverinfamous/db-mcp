@@ -209,6 +209,57 @@ function normalizeNtileTwoElementTableField(
   }
 }
 
+function resolveNtileTableBucketsAndDirection(
+  obj: Record<string, unknown>,
+): void {
+  const isNumericTableVal =
+    typeof obj["table"] === "number" ||
+    typeof obj["table"] === "bigint" ||
+    (typeof obj["table"] === "string" &&
+      NUMERIC_TABLE_OR_BUCKET_RE.test(obj["table"]));
+  if (isNumericTableVal) {
+    if (obj["buckets"] === undefined || obj["buckets"] === null) {
+      obj["buckets"] = obj["table"];
+      Reflect.deleteProperty(obj, "table");
+    } else if (
+      typeof obj["buckets"] === "string" &&
+      !NUMERIC_TABLE_OR_BUCKET_RE.test(obj["buckets"])
+    ) {
+      const tmp = obj["table"];
+      obj["table"] = obj["buckets"];
+      obj["buckets"] = tmp;
+    }
+  }
+  let resolvedDir: string | undefined;
+  let invalidDir: unknown;
+  for (const dirKey of NTILE_DIRECTION_KEYS) {
+    const dv = obj[dirKey];
+    if (dv !== undefined && dv !== null) {
+      if (typeof dv !== "string") {
+        invalidDir ??= dv;
+      } else {
+        const trimmed = dv.trim();
+        const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
+        if (trimmed !== "" && !WINDOW_DIRECTION_REGEX.test(clean)) {
+          invalidDir ??= trimmed;
+        } else if (clean !== "") {
+          resolvedDir ??= clean;
+        }
+      }
+    }
+    Reflect.deleteProperty(obj, dirKey);
+  }
+  if (invalidDir !== undefined) {
+    obj["direction"] = invalidDir;
+  } else if (resolvedDir !== undefined) {
+    if (!isUnsetIdent(obj["orderBy"])) {
+      obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedDir);
+    } else {
+      obj["direction"] = resolvedDir;
+    }
+  }
+}
+
 export function preprocessWindowNtilePreSplit(raw: unknown): unknown {
   if (hasDeepDirtyStatsValue(raw, true)) {
     return INVALID_STATS_INPUT;
@@ -269,54 +320,7 @@ export function preprocessWindowNtilePreSplit(raw: unknown): unknown {
   }
   const obj: Record<string, unknown> = { ...moved };
   cleanupBlankAliasesAndNormalizeWhere(obj, WINDOW_NTILE_ALIAS_MAP);
-
-  const isNumericTableVal =
-    typeof obj["table"] === "number" ||
-    typeof obj["table"] === "bigint" ||
-    (typeof obj["table"] === "string" &&
-      NUMERIC_TABLE_OR_BUCKET_RE.test(obj["table"]));
-  if (isNumericTableVal) {
-    if (obj["buckets"] === undefined || obj["buckets"] === null) {
-      obj["buckets"] = obj["table"];
-      Reflect.deleteProperty(obj, "table");
-    } else if (
-      typeof obj["buckets"] === "string" &&
-      !NUMERIC_TABLE_OR_BUCKET_RE.test(obj["buckets"])
-    ) {
-      const tmp = obj["table"];
-      obj["table"] = obj["buckets"];
-      obj["buckets"] = tmp;
-    }
-  }
-
-  let resolvedDir: string | undefined;
-  let invalidDir: unknown;
-  for (const dirKey of NTILE_DIRECTION_KEYS) {
-    const dv = obj[dirKey];
-    if (dv !== undefined && dv !== null) {
-      if (typeof dv !== "string") {
-        invalidDir ??= dv;
-      } else {
-        const trimmed = dv.trim();
-        const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
-        if (trimmed !== "" && !WINDOW_DIRECTION_REGEX.test(clean)) {
-          invalidDir ??= trimmed;
-        } else if (clean !== "") {
-          resolvedDir ??= clean;
-        }
-      }
-    }
-    Reflect.deleteProperty(obj, dirKey);
-  }
-  if (invalidDir !== undefined) {
-    obj["direction"] = invalidDir;
-  } else if (resolvedDir !== undefined) {
-    if (!isUnsetIdent(obj["orderBy"])) {
-      obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedDir);
-    } else {
-      obj["direction"] = resolvedDir;
-    }
-  }
+  resolveNtileTableBucketsAndDirection(obj);
 
   if (
     typeof obj["partitionBy"] === "string" &&

@@ -7,6 +7,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isSetLike } from "../schema-container-guards.js";
 import { hasCodeModeDirtySearchValue } from "../text/search-advanced-hybrid-codemode-helpers.js";
 import { unwrapFtsSearchCodeModeContainer } from "./codemode-unwrap.js";
 import {
@@ -32,11 +33,9 @@ import {
 export { INVALID_FTS_SEARCH_INPUT, omitNullValue };
 
 export function normalizeFtsColumnsInput(rawColumns: unknown): unknown {
-  const columns: unknown =
-    rawColumns instanceof Set ||
-    Object.prototype.toString.call(rawColumns) === "[object Set]"
-      ? Array.from(rawColumns as Iterable<unknown>)
-      : rawColumns;
+  const columns: unknown = isSetLike(rawColumns)
+    ? Array.from(rawColumns)
+    : rawColumns;
 
   if (Array.isArray(columns)) {
     return columns.flatMap((item: unknown): unknown[] => {
@@ -52,7 +51,7 @@ export function normalizeFtsColumnsInput(rawColumns: unknown): unknown {
         ) {
           try {
             const parsed: unknown = JSON.parse(trimmedItem);
-            if (Array.isArray(parsed)) return parsed as unknown[];
+            if (Array.isArray(parsed)) return parsed;
           } catch {
             // fall through
           }
@@ -133,28 +132,10 @@ export function deriveTableFromQualifiedFtsColumns(
   return { table: effectiveTable, columns: columnsVal };
 }
 
-/** Preprocess `sqlite_fts_search` Code Mode input before strict post-preprocess validation. */
-export function preprocessFtsSearchInput(rawVal: unknown): unknown {
-  if (hasCodeModeDirtySearchValue(rawVal, false)) {
-    return INVALID_FTS_SEARCH_INPUT;
-  }
-  if (rawVal === undefined || rawVal === null) {
-    return {};
-  }
-
-  const unwrapped = unwrapFtsSearchCodeModeContainer(rawVal);
-  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
-    return INVALID_FTS_SEARCH_INPUT;
-  }
-  if (!isRecord(unwrapped)) {
-    return unwrapped;
-  }
-
-  const normalized = normalizeFtsRecordKeys(
-    unwrapped,
-    FTS_SEARCH_SNAKE_TO_CAMEL,
-  );
-
+function assignFtsSearchCoreFields(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   let effectiveTable = resolveFtsTableAliasValue(normalized);
   const schemaVal = resolveFtsSchemaAliasValue(normalized);
   const queryVal = pickFtsAlias(
@@ -188,6 +169,18 @@ export function preprocessFtsSearchInput(rawVal: unknown): unknown {
   effectiveTable = derived.table;
   columnsVal = derived.columns;
 
+  if (effectiveTable !== undefined && effectiveTable !== null) {
+    rest["table"] = effectiveTable;
+  }
+  if (schemaVal !== undefined) rest["schema"] = schemaVal;
+  if (queryVal !== undefined && queryVal !== null) rest["query"] = queryVal;
+  if (columnsVal !== undefined) rest["columns"] = columnsVal;
+}
+
+function assignFtsSearchOptionFields(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   const cursorVal = omitNullValue(unwrapSingleScalar(normalized["cursor"]));
   const highlightVal = omitNullValue(
     pickFtsAlias(
@@ -226,14 +219,6 @@ export function preprocessFtsSearchInput(rawVal: unknown): unknown {
     ),
   );
 
-  const rest = omitFtsKeys(normalized, FTS_SEARCH_CONSUMED_KEYS);
-
-  if (effectiveTable !== undefined && effectiveTable !== null) {
-    rest["table"] = effectiveTable;
-  }
-  if (schemaVal !== undefined) rest["schema"] = schemaVal;
-  if (queryVal !== undefined && queryVal !== null) rest["query"] = queryVal;
-  if (columnsVal !== undefined) rest["columns"] = columnsVal;
   if (cursorVal !== undefined) rest["cursor"] = cursorVal;
   if (highlightVal !== undefined) rest["highlight"] = highlightVal;
   if (includeRowDataVal !== undefined) {
@@ -242,6 +227,32 @@ export function preprocessFtsSearchInput(rawVal: unknown): unknown {
   if (includeFacetsVal !== undefined) rest["includeFacets"] = includeFacetsVal;
   if (limitVal !== undefined) rest["limit"] = limitVal;
   if (offsetVal !== undefined) rest["offset"] = offsetVal;
+}
+
+/** Preprocess `sqlite_fts_search` Code Mode input before strict post-preprocess validation. */
+export function preprocessFtsSearchInput(rawVal: unknown): unknown {
+  if (hasCodeModeDirtySearchValue(rawVal, false)) {
+    return INVALID_FTS_SEARCH_INPUT;
+  }
+  if (rawVal === undefined || rawVal === null) {
+    return {};
+  }
+
+  const unwrapped = unwrapFtsSearchCodeModeContainer(rawVal);
+  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
+    return INVALID_FTS_SEARCH_INPUT;
+  }
+  if (!isRecord(unwrapped)) {
+    return unwrapped;
+  }
+
+  const normalized = normalizeFtsRecordKeys(
+    unwrapped,
+    FTS_SEARCH_SNAKE_TO_CAMEL,
+  );
+  const rest = omitFtsKeys(normalized, FTS_SEARCH_CONSUMED_KEYS);
+  assignFtsSearchCoreFields(normalized, rest);
+  assignFtsSearchOptionFields(normalized, rest);
 
   return hasCodeModeDirtySearchValue(rest, false)
     ? INVALID_FTS_SEARCH_INPUT

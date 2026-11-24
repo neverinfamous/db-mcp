@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
+import { isSetLike } from "../schema-container-guards.js";
 
 /**
  * sqlite_fts_create output
@@ -13,11 +14,8 @@ export const stripSurroundingQuotes = (s: string): string =>
 
 export const unwrapSingleScalar = (val: unknown): unknown => {
   if (Array.isArray(val) && val.length === 1) return val[0];
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
     if (arr.length === 1) return arr[0];
   }
   return val;
@@ -142,10 +140,7 @@ export const isBigIntTypedArray = (val: unknown): val is ArrayLike<bigint> => {
 
 export const coerceNumberArray = (val: unknown): unknown => {
   if (val === null) return undefined;
-  const rawVal =
-    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
-      ? Array.from(val as Iterable<unknown>)
-      : val;
+  const rawVal = isSetLike(val) ? Array.from(val) : val;
   if (Array.isArray(rawVal)) {
     return (rawVal as unknown[]).map((item) =>
       typeof item === "string" && item.trim() === "" ? item : coerceNumber(item),

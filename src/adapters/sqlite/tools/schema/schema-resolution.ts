@@ -1,4 +1,3 @@
-import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
   parseTableReference,
   quoteIdentifier,
@@ -9,11 +8,12 @@ import {
   ValidationError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
-import { validateTableExists } from "../column-validation.js";
 import {
   isEntirelyQuotedIdentifier,
   validateTargetIdentifier,
 } from "./system-filters.js";
+
+export { resolveScopedTableRef } from "./schema-resolution-helpers.js";
 
 export interface ReadAdapter {
   executeReadQuery: (
@@ -31,143 +31,6 @@ export async function getDatabaseSchemas(adapter: ReadAdapter): Promise<string[]
     schemas.push("temp");
   }
   return schemas;
-}
-
-export async function resolveScopedTableRef(
-  adapter: SqliteAdapter,
-  rawTableInput: string,
-  explicitSchema?: string | null,
-  isCodeMode = true,
-): Promise<{ schema: string; table: string; tableRefToValidate: string }> {
-  const trimmedTableInput = rawTableInput.trim();
-  const parsedTable = parseTableReference(trimmedTableInput);
-  const rawUnquoted = unquoteIdentifier(trimmedTableInput);
-  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedTableInput);
-
-  if (explicitSchema !== undefined && explicitSchema !== null) {
-    const literalQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(rawUnquoted)}`;
-
-    if (!entirelyQuoted && parsedTable.schema !== undefined && parsedTable.schema !== "") {
-      if (parsedTable.schema.toLowerCase() !== explicitSchema.toLowerCase()) {
-        try {
-          const literalResolved = await validateTableExists(adapter, literalQualifiedRef, isCodeMode);
-          if (literalResolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
-            return { schema: literalResolved.schema, table: literalResolved.table, tableRefToValidate: literalQualifiedRef };
-          }
-        } catch (err: unknown) {
-          if (!(err instanceof ResourceNotFoundError)) throw err;
-        }
-        const schemas = await getDatabaseSchemas(adapter);
-        if (schemas.some((s) => s.toLowerCase() === parsedTable.schema?.toLowerCase())) {
-          throw new ValidationError(
-            `Schema mismatch: table schema '${parsedTable.schema}' does not match schema '${explicitSchema}'`,
-          );
-        }
-      } else {
-        const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedTable.table)}`;
-        try {
-          const resolved = await validateTableExists(adapter, schemaQualifiedRef, isCodeMode);
-          if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
-            return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
-          }
-        } catch (err: unknown) {
-          if (!(err instanceof ResourceNotFoundError)) throw err;
-        }
-      }
-    }
-
-    try {
-      const resolved = await validateTableExists(adapter, literalQualifiedRef, isCodeMode);
-      if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
-        return { schema: resolved.schema, table: resolved.table, tableRefToValidate: literalQualifiedRef };
-      }
-    } catch (err: unknown) {
-      if (!(err instanceof ResourceNotFoundError)) throw err;
-    }
-
-    if (entirelyQuoted) {
-      const parsedUnquoted = parseTableReference(rawUnquoted);
-      if (
-        parsedUnquoted.schema !== undefined &&
-        parsedUnquoted.schema !== "" &&
-        parsedUnquoted.table.trim() !== ""
-      ) {
-        if (parsedUnquoted.schema.toLowerCase() === explicitSchema.toLowerCase()) {
-          const schemaQualifiedRef = `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
-          try {
-            const resolved = await validateTableExists(adapter, schemaQualifiedRef, isCodeMode);
-            if (resolved.schema.toLowerCase() === explicitSchema.toLowerCase()) {
-              return { schema: resolved.schema, table: resolved.table, tableRefToValidate: schemaQualifiedRef };
-            }
-          } catch (err: unknown) {
-            if (!(err instanceof ResourceNotFoundError)) throw err;
-          }
-        } else {
-          const schemas = await getDatabaseSchemas(adapter);
-          if (schemas.some((s) => s.toLowerCase() === parsedUnquoted.schema?.toLowerCase())) {
-            throw new ValidationError(
-              `Schema mismatch: table schema '${parsedUnquoted.schema}' does not match schema '${explicitSchema}'`,
-            );
-          }
-        }
-      }
-    }
-
-    throw new ResourceNotFoundError(`Table '${rawTableInput}' does not exist`, "TABLE_NOT_FOUND", {
-      suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
-      resourceType: "table",
-      resourceName: rawTableInput,
-    });
-  }
-
-  try {
-    const resolved = await validateTableExists(adapter, rawTableInput, isCodeMode);
-    return { schema: resolved.schema, table: resolved.table, tableRefToValidate: rawTableInput };
-  } catch (err: unknown) {
-    if (!(err instanceof ResourceNotFoundError)) throw err;
-    if (
-      !entirelyQuoted &&
-      parsedTable.schema !== undefined &&
-      parsedTable.schema !== ""
-    ) {
-      const schemas = await getDatabaseSchemas(adapter);
-      if (
-        !schemas.some(
-          (s) => s.toLowerCase() === parsedTable.schema?.toLowerCase(),
-        )
-      ) {
-        throw databaseNotFoundError(
-          parsedTable.schema,
-          dottedNameSuggestion(parsedTable.schema, parsedTable.table),
-        );
-      }
-      throw err;
-    }
-    if (!entirelyQuoted) throw err;
-    const parsedUnquoted = parseTableReference(rawUnquoted);
-    if (
-      parsedUnquoted.schema !== undefined &&
-      parsedUnquoted.schema !== "" &&
-      parsedUnquoted.table.trim() !== ""
-    ) {
-      const schemas = await getDatabaseSchemas(adapter);
-      const matchedSchema = schemas.find(
-        (s) => s.toLowerCase() === parsedUnquoted.schema?.toLowerCase(),
-      );
-      if (matchedSchema !== undefined) {
-        const schemaQualifiedRef = `${quoteSingleIdentifier(matchedSchema)}.${quoteSingleIdentifier(parsedUnquoted.table)}`;
-        const resolved = await validateTableExists(adapter, schemaQualifiedRef, isCodeMode);
-        if (resolved.schema.toLowerCase() === matchedSchema.toLowerCase()) {
-          return {
-            schema: resolved.schema,
-            table: resolved.table,
-            tableRefToValidate: schemaQualifiedRef,
-          };
-        }
-      }
-    }
-    throw err;
-  }
 }
 
 export async function loadIndexTableMetadata(

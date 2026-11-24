@@ -311,50 +311,10 @@ function classifySettingsPositionals(
   return {};
 }
 
-/**
- * Normalize multi-argument Code Mode `sqlite.admin.pragmaSettings(...)` / `pragma(...)` calls
- * while handling schema-first signatures cleanly and rejecting positional/options overrides,
- * `snake_case` collisions, dirty containers, and non-plain objects.
- */
-export function normalizeAdminPragmaSettingsArgs(
-  rawArgs: readonly unknown[],
-): Record<string, unknown> {
-  for (const raw of rawArgs) {
-    if (isDirtyAdminArgStrict(raw)) {
-      return { pragma: raw };
-    }
-  }
-  const definedArgs = rawArgs
-    .map(unwrapCleanSlotStrict)
-    .filter((a) => a !== undefined && a !== null);
-  if (definedArgs.length === 0) {
-    return {};
-  }
-
-  const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
-  const mergedOpts = mergePragmaOptionRecords(
-    records,
-    PRAGMA_SETTINGS_STRING_CAMEL_KEYS,
-    false,
-    [PRAGMA_NAME_KEYS, SCHEMA_KEYS, PRAGMA_VALUE_KEYS],
-  );
-
-  if (positionals.length > 3) {
-    throw new ValidationError(
-      "Too many positional arguments for method: pragmaSettings. Expected at most 3 positional arguments plus an optional options object.",
-    );
-  }
-  for (const pos of positionals) {
-    if (
-      typeof pos !== "string" &&
-      typeof pos !== "number" &&
-      typeof pos !== "bigint" &&
-      typeof pos !== "boolean"
-    ) {
-      return { ...mergedOpts, pragma: pos };
-    }
-  }
-
+const applyPragmaSettingsPositionals = (
+  positionals: readonly unknown[],
+  mergedOpts: Record<string, unknown>,
+): Record<string, unknown> => {
   const hasPragmaOpt = hasPopulatedKey(mergedOpts, PRAGMA_NAME_KEYS, false);
   const hasSchemaOpt = hasPopulatedKey(mergedOpts, SCHEMA_KEYS, false);
   const hasValueOpt = hasPopulatedKey(mergedOpts, PRAGMA_VALUE_KEYS, true);
@@ -409,4 +369,51 @@ export function normalizeAdminPragmaSettingsArgs(
     assignIfUnset(mergedOpts, "value", posValue, false);
   }
   return mergedOpts;
+};
+
+/**
+ * Normalize multi-argument Code Mode `sqlite.admin.pragmaSettings(...)` / `pragma(...)` calls
+ * while handling schema-first signatures cleanly and rejecting positional/options overrides,
+ * `snake_case` collisions, dirty containers, and non-plain objects.
+ */
+export function normalizeAdminPragmaSettingsArgs(
+  rawArgs: readonly unknown[],
+): Record<string, unknown> {
+  for (const raw of rawArgs) {
+    if (isDirtyAdminArgStrict(raw)) {
+      return { pragma: raw };
+    }
+  }
+  const definedArgs = rawArgs
+    .map(unwrapCleanSlotStrict)
+    .filter((a) => a !== undefined && a !== null);
+  if (definedArgs.length === 0) {
+    return {};
+  }
+
+  const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
+  const mergedOpts = mergePragmaOptionRecords(
+    records,
+    PRAGMA_SETTINGS_STRING_CAMEL_KEYS,
+    false,
+    [PRAGMA_NAME_KEYS, SCHEMA_KEYS, PRAGMA_VALUE_KEYS],
+  );
+
+  if (positionals.length > 3) {
+    throw new ValidationError(
+      "Too many positional arguments for method: pragmaSettings. Expected at most 3 positional arguments plus an optional options object.",
+    );
+  }
+  for (const pos of positionals) {
+    if (
+      typeof pos !== "string" &&
+      typeof pos !== "number" &&
+      typeof pos !== "bigint" &&
+      typeof pos !== "boolean"
+    ) {
+      return { ...mergedOpts, pragma: pos };
+    }
+  }
+
+  return applyPragmaSettingsPositionals(positionals, mergedOpts);
 }

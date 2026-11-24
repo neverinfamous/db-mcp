@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { isRecord } from "../../../utils/type-guards.js";
+import {
+  isMapLike,
+  isSetLike,
+  mapLikeToRecord,
+} from "./schema-container-guards.js";
 
 const OPERATOR_ALIASES: Record<string, string> = {
   eq: "=",
@@ -35,76 +41,71 @@ const coerceOperator = (val: unknown): unknown => {
   return val;
 };
 
-const normalizeConditionItem = (item: unknown): unknown => {
-  const resolvedItem: unknown =
-    item instanceof Map ||
-    Object.prototype.toString.call(item) === "[object Map]"
-      ? Object.fromEntries(item as Iterable<[PropertyKey, unknown]>)
-      : item;
+const normalizeConditionRecord = (
+  resolvedItem: Record<string, unknown>,
+): Record<string, unknown> => {
+  const record: Record<string, unknown> = { ...resolvedItem };
+  if (!("column" in record)) {
+    if ("field" in record && typeof record["field"] === "string") {
+      record["column"] = record["field"];
+      delete record["field"];
+    } else if ("col" in record && typeof record["col"] === "string") {
+      record["column"] = record["col"];
+      delete record["col"];
+    }
+  }
+  if (!("operator" in record) && "op" in record) {
+    record["operator"] = record["op"];
+    delete record["op"];
+  }
+  if (!("value" in record) && "val" in record) {
+    record["value"] = record["val"];
+    delete record["val"];
+  }
+  if (isSetLike(record["value"])) {
+    record["value"] = Array.from(record["value"]);
+  }
+  if (typeof record["operator"] === "string") {
+    const lowerOp = record["operator"].trim().toLowerCase().replace(/\s+/g, " ");
+    if (
+      (lowerOp === "is null" || lowerOp === "isnull") &&
+      (record["value"] === undefined || record["value"] === null)
+    ) {
+      record["operator"] = "IS";
+      record["value"] = null;
+    } else if (
+      (lowerOp === "is not null" || lowerOp === "notnull") &&
+      (record["value"] === undefined || record["value"] === null)
+    ) {
+      record["operator"] = "IS NOT";
+      record["value"] = null;
+    }
+  }
   if (
-    typeof resolvedItem === "object" &&
-    resolvedItem !== null &&
-    !Array.isArray(resolvedItem)
+    "column" in record &&
+    typeof record["column"] === "string" &&
+    "value" in record &&
+    (record["operator"] === undefined || record["operator"] === null)
   ) {
-    const record = { ...(resolvedItem as Record<string, unknown>) };
-    if (!("column" in record)) {
-      if ("field" in record && typeof record["field"] === "string") {
-        record["column"] = record["field"];
-        delete record["field"];
-      } else if ("col" in record && typeof record["col"] === "string") {
-        record["column"] = record["col"];
-        delete record["col"];
-      }
-    }
-    if (!("operator" in record) && "op" in record) {
-      record["operator"] = record["op"];
-      delete record["op"];
-    }
-    if (!("value" in record) && "val" in record) {
-      record["value"] = record["val"];
-      delete record["val"];
-    }
-    if (
-      record["value"] instanceof Set ||
-      Object.prototype.toString.call(record["value"]) === "[object Set]"
-    ) {
-      record["value"] = Array.from(record["value"] as Iterable<unknown>);
-    }
-    if (typeof record["operator"] === "string") {
-      const lowerOp = record["operator"].trim().toLowerCase().replace(/\s+/g, " ");
-      if (
-        (lowerOp === "is null" || lowerOp === "isnull") &&
-        (record["value"] === undefined || record["value"] === null)
-      ) {
-        record["operator"] = "IS";
-        record["value"] = null;
-      } else if (
-        (lowerOp === "is not null" || lowerOp === "notnull") &&
-        (record["value"] === undefined || record["value"] === null)
-      ) {
-        record["operator"] = "IS NOT";
-        record["value"] = null;
-      }
-    }
-    if (
-      "column" in record &&
-      typeof record["column"] === "string" &&
-      "value" in record &&
-      (record["operator"] === undefined || record["operator"] === null)
-    ) {
-      record["operator"] =
-        record["value"] === null
-          ? "IS"
-          : Array.isArray(record["value"])
-            ? "IN"
-            : "=";
-    }
-    if (record["value"] === null && typeof record["operator"] === "string") {
-      const op = coerceOperator(record["operator"]);
-      if (op === "=") record["operator"] = "IS";
-      else if (op === "!=") record["operator"] = "IS NOT";
-    }
-    return record;
+    record["operator"] =
+      record["value"] === null
+        ? "IS"
+        : Array.isArray(record["value"])
+          ? "IN"
+          : "=";
+  }
+  if (record["value"] === null && typeof record["operator"] === "string") {
+    const op = coerceOperator(record["operator"]);
+    if (op === "=") record["operator"] = "IS";
+    else if (op === "!=") record["operator"] = "IS NOT";
+  }
+  return record;
+};
+
+const normalizeConditionItem = (item: unknown): unknown => {
+  const resolvedItem: unknown = isMapLike(item) ? mapLikeToRecord(item) : item;
+  if (isRecord(resolvedItem)) {
+    return normalizeConditionRecord(resolvedItem);
   }
   return item;
 };
@@ -160,43 +161,30 @@ export const normalizeConditions = (val: unknown): unknown => {
   let parsed: unknown = val;
   if (typeof val === "string") {
     try {
-      parsed = JSON.parse(val) as unknown;
+      const jsonParsed: unknown = JSON.parse(val);
+      parsed = jsonParsed;
     } catch {
       return val;
     }
   }
-  if (
-    parsed instanceof Set ||
-    Object.prototype.toString.call(parsed) === "[object Set]"
-  ) {
-    parsed = Array.from(parsed as Iterable<unknown>);
+  if (isSetLike(parsed)) {
+    parsed = Array.from(parsed);
   }
-  if (
-    parsed instanceof Map ||
-    Object.prototype.toString.call(parsed) === "[object Map]"
-  ) {
-    parsed = Object.fromEntries(parsed as Iterable<[unknown, unknown]>);
+  if (isMapLike(parsed)) {
+    parsed = mapLikeToRecord(parsed);
   }
   if (Array.isArray(parsed)) {
     return parsed.map(normalizeConditionItem);
   }
-  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-    const normalized = normalizeConditionItem(parsed) as Record<string, unknown>;
+  if (isRecord(parsed)) {
+    const normalized = normalizeConditionRecord(parsed);
     if ("column" in normalized && "operator" in normalized) {
       return [normalized];
     }
     return Object.entries(normalized).map(([column, value]) => {
       if (
-        typeof value === "object" &&
-        value !== null &&
-        !Array.isArray(value) &&
-        !(value instanceof Set) &&
-        Object.prototype.toString.call(value) !== "[object Set]" &&
-        !(value instanceof Map) &&
-        Object.prototype.toString.call(value) !== "[object Map]" &&
+        isRecord(value) &&
         !Buffer.isBuffer(value) &&
-        !(value instanceof Uint8Array) &&
-        !(value instanceof Date) &&
         ("operator" in value || "op" in value)
       ) {
         const valKeys = Object.keys(value);
@@ -206,17 +194,13 @@ export const normalizeConditions = (val: unknown): unknown => {
             ["operator", "op", "value", "val", "isExpression"].includes(k),
           )
         ) {
-          return normalizeConditionItem({
+          return normalizeConditionRecord({
             column,
-            ...(value as Record<string, unknown>),
+            ...value,
           });
         }
       }
-      const normalizedVal =
-        value instanceof Set ||
-        Object.prototype.toString.call(value) === "[object Set]"
-          ? Array.from(value as Iterable<unknown>)
-          : value;
+      const normalizedVal = isSetLike(value) ? Array.from(value) : value;
       return {
         column,
         operator:

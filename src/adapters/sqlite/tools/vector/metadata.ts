@@ -21,6 +21,7 @@ import type {
 import { readOnly } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
+  type ErrorResponse,
   formatHandlerError,
   ValidationError,
   ResourceNotFoundError,
@@ -50,6 +51,106 @@ export {
   createVectorStatsTool,
 } from "./metadata-table-tools.js";
 
+async function executeVectorDimensionsQuery(
+  adapter: SqliteAdapter,
+  input: ReturnType<typeof VectorDimensionsValidationSchema.parse>,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const {
+    resolvedTable,
+    rawVectorCol: resolvedRawCol,
+    pragmaRows,
+  } = await resolveVectorMetadataTarget(
+    adapter,
+    input.table,
+    input.vectorColumn,
+    "vector",
+    isCodeMode,
+  );
+  const rawVectorCol = resolvedRawCol ?? unquoteIdentifier(input.vectorColumn);
+
+  if (!pragmaRows || pragmaRows.length === 0) {
+    throw new ResourceNotFoundError(
+      `Table '${input.table}' not found`,
+      "TABLE_NOT_FOUND",
+      { resourceType: "table", resourceName: input.table },
+    );
+  }
+
+  const colExists = pragmaRows.some(
+    (r: unknown) =>
+      typeof r === "object" &&
+      r !== null &&
+      "name" in r &&
+      typeof r.name === "string" &&
+      r.name.toLowerCase() === rawVectorCol.toLowerCase(),
+  );
+  if (!colExists) {
+    throw new ResourceNotFoundError(
+      `Column '${rawVectorCol}' not found in table '${resolvedTable.table}'`,
+      "COLUMN_NOT_FOUND",
+      { resourceType: "column", resourceName: rawVectorCol },
+    );
+  }
+
+  const { expectedDims, uniform } = await validateDimensions(
+    adapter,
+    resolvedTable.table,
+    resolvedTable.safeTable,
+    rawVectorCol,
+  );
+
+  if (expectedDims === undefined) {
+    if (uniform === false) {
+      return {
+        success: true,
+        dimensions: null,
+        message: "Vectors found but they have mixed dimensions",
+      };
+    }
+    return {
+      success: true,
+      dimensions: null,
+      message: "No vectors found and no default dimensions specified in schema",
+    };
+  }
+
+  return {
+    success: true,
+    dimensions: expectedDims,
+  };
+}
+
+async function handleVectorDimensions(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  const explicitSchema = isCodeMode
+    ? extractExplicitVectorSchema(
+        params,
+        (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
+        VECTOR_DIMENSIONS_ALIASES,
+        true,
+      )
+    : extractDirectExplicitVectorSchema(params);
+  try {
+    const input = (
+      isCodeMode
+        ? VectorDimensionsValidationSchema
+        : VectorDimensionsDirectValidationSchema
+    ).parse(params);
+    return await executeVectorDimensionsQuery(adapter, input, isCodeMode);
+  } catch (error: unknown) {
+    return await resolveVectorDatabaseNotFound(
+      adapter,
+      explicitSchema,
+      error,
+    );
+  }
+}
+
 /**
  * Get vector dimensions
  */
@@ -64,95 +165,8 @@ export function createVectorDimensionsTool(
     outputSchema: VectorDimensionsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Dimensions"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      const explicitSchema = isCodeMode
-        ? extractExplicitVectorSchema(
-            params,
-            (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
-            VECTOR_DIMENSIONS_ALIASES,
-            true,
-          )
-        : extractDirectExplicitVectorSchema(params);
-      try {
-        const input = (
-          isCodeMode
-            ? VectorDimensionsValidationSchema
-            : VectorDimensionsDirectValidationSchema
-        ).parse(params);
-
-        // Validate table and column exist before returning inferred dimensions (supports literal dotted tables, quoted/qualified columns, and positional schema+table in Code Mode)
-        const {
-          resolvedTable,
-          rawVectorCol: resolvedRawCol,
-          pragmaRows,
-        } = await resolveVectorMetadataTarget(
-          adapter,
-          input.table,
-          input.vectorColumn,
-          "vector",
-          isCodeMode,
-        );
-        const rawVectorCol = resolvedRawCol ?? unquoteIdentifier(input.vectorColumn);
-
-        if (!pragmaRows || pragmaRows.length === 0) {
-          throw new ResourceNotFoundError(
-            `Table '${input.table}' not found`,
-            "TABLE_NOT_FOUND",
-            { resourceType: "table", resourceName: input.table },
-          );
-        }
-
-        const colExists = pragmaRows.some(
-          (r: unknown) =>
-            typeof r === "object" &&
-            r !== null &&
-            "name" in r &&
-            typeof r.name === "string" &&
-            r.name.toLowerCase() === rawVectorCol.toLowerCase(),
-        );
-        if (!colExists) {
-          throw new ResourceNotFoundError(
-            `Column '${rawVectorCol}' not found in table '${resolvedTable.table}'`,
-            "COLUMN_NOT_FOUND",
-            { resourceType: "column", resourceName: rawVectorCol },
-          );
-        }
-
-        const { expectedDims, uniform } = await validateDimensions(
-          adapter,
-          resolvedTable.table,
-          resolvedTable.safeTable,
-          rawVectorCol,
-        );
-
-        if (expectedDims === undefined) {
-          if (uniform === false) {
-            return {
-              success: true,
-              dimensions: null,
-              message: "Vectors found but they have mixed dimensions",
-            };
-          }
-          return {
-            success: true,
-            dimensions: null,
-            message: "No vectors found and no default dimensions specified in schema",
-          };
-        }
-
-        return {
-          success: true,
-          dimensions: expectedDims,
-        };
-      } catch (error: unknown) {
-        return await resolveVectorDatabaseNotFound(
-          adapter,
-          explicitSchema,
-          error,
-        );
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleVectorDimensions(adapter, params, context),
   };
 }
 

@@ -74,6 +74,34 @@ async function buildShiftedTableResolution(
  * Recover legacy `(schema, tableName)` parameter ordering where `tableName`
  * holds an attached/main schema and `geometryColumn` holds the table name.
  */
+async function resolveKnownSchemaTableSwap(
+  adapter: NativeSqliteAdapter,
+  schemaName: string,
+  rawTableCandidate: string,
+  baseUnqualifiedTable: string,
+  tableExistsInMainOrTemp: (tblName: string) => Promise<boolean>,
+): Promise<ImportTargetResolution | null> {
+  const checkRes = await adapter.executeReadQuery(
+    "SELECT name FROM pragma_table_info(?, ?)",
+    [rawTableCandidate, schemaName],
+  );
+  if (
+    (checkRes.rows?.length ?? 0) === 0 &&
+    (await tableExistsInMainOrTemp(baseUnqualifiedTable))
+  ) {
+    return null;
+  }
+  const quotedTbl =
+    rawTableCandidate.includes(".") || rawTableCandidate.startsWith(".")
+      ? `"${rawTableCandidate.replace(/"/g, '""')}"`
+      : rawTableCandidate;
+  return buildShiftedTableResolution(
+    adapter,
+    `${schemaName}.${quotedTbl}`,
+    checkRes.rows ?? [],
+  );
+}
+
 export async function tryResolveShiftedSchemaTable(
   adapter: NativeSqliteAdapter,
   tableInfo: ResolvedSpatialTable,
@@ -97,57 +125,38 @@ export async function tryResolveShiftedSchemaTable(
       return null;
     }
     const knownSchemas = new Set(["main", "temp", ...dbNames]);
-    const tableExistsInMainOrTemp = async (tblName: string): Promise<boolean> => {
-      for (const s of ["main", "temp"]) {
-        const res = await adapter.executeReadQuery(
-          "SELECT name FROM pragma_table_info(?, ?)",
-          [tblName, s],
-        );
-        if ((res.rows?.length ?? 0) > 0) return true;
-      }
-      return false;
-    };
-    if (knownSchemas.has(tableInfo.pragmaTable.toLowerCase())) {
-      const checkRes = await adapter.executeReadQuery(
-        "SELECT name FROM pragma_table_info(?, ?)",
-        [geomColInfo.colName, tableInfo.pragmaTable],
+    const tableExistsInMainOrTemp = (tblName: string): Promise<boolean> =>
+      ["main", "temp"].reduce<Promise<boolean>>(
+        (foundPromise, s) =>
+          foundPromise.then(async (found) => {
+            if (found) return true;
+            const res = await adapter.executeReadQuery(
+              "SELECT name FROM pragma_table_info(?, ?)",
+              [tblName, s],
+            );
+            return (res.rows?.length ?? 0) > 0;
+          }),
+        Promise.resolve(false),
       );
-      if (
-        (checkRes.rows?.length ?? 0) > 0 ||
-        !(await tableExistsInMainOrTemp(tableInfo.pragmaTable))
-      ) {
-        const quotedTbl =
-          geomColInfo.colName.includes(".") ||
-          geomColInfo.colName.startsWith(".")
-            ? `"${geomColInfo.colName.replace(/"/g, '""')}"`
-            : geomColInfo.colName;
-        return await buildShiftedTableResolution(
-          adapter,
-          `${tableInfo.pragmaTable}.${quotedTbl}`,
-          checkRes.rows ?? [],
-        );
-      }
+    if (knownSchemas.has(tableInfo.pragmaTable.toLowerCase())) {
+      const matched = await resolveKnownSchemaTableSwap(
+        adapter,
+        tableInfo.pragmaTable,
+        geomColInfo.colName,
+        tableInfo.pragmaTable,
+        tableExistsInMainOrTemp,
+      );
+      if (matched !== null) return matched;
     }
     if (knownSchemas.has(geomColInfo.colName.toLowerCase())) {
-      const checkRes = await adapter.executeReadQuery(
-        "SELECT name FROM pragma_table_info(?, ?)",
-        [tableInfo.pragmaTable, geomColInfo.colName],
+      const matched = await resolveKnownSchemaTableSwap(
+        adapter,
+        geomColInfo.colName,
+        tableInfo.pragmaTable,
+        tableInfo.pragmaTable,
+        tableExistsInMainOrTemp,
       );
-      if (
-        (checkRes.rows?.length ?? 0) > 0 ||
-        !(await tableExistsInMainOrTemp(tableInfo.pragmaTable))
-      ) {
-        const quotedTbl =
-          tableInfo.pragmaTable.includes(".") ||
-          tableInfo.pragmaTable.startsWith(".")
-            ? `"${tableInfo.pragmaTable.replace(/"/g, '""')}"`
-            : tableInfo.pragmaTable;
-        return await buildShiftedTableResolution(
-          adapter,
-          `${geomColInfo.colName}.${quotedTbl}`,
-          checkRes.rows ?? [],
-        );
-      }
+      if (matched !== null) return matched;
     }
   } catch {
     // Ignore fallback lookup errors

@@ -142,6 +142,24 @@ const unwrapSingleMonitoringDbValue = (val: unknown): unknown => {
   return val;
 };
 
+const mergeMonitoringRecordEntries = (
+  merged: Record<string, unknown>,
+  unwrappedItem: Record<string, unknown>,
+): void => {
+  for (const [k, v] of Object.entries(unwrappedItem)) {
+    const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
+    if (
+      !FORBIDDEN_MONITORING_OWN_KEYS.has(k) &&
+      v !== undefined &&
+      (existing === undefined ||
+        existing === null ||
+        isBlankMonitoringDbString(existing))
+    ) {
+      defineSafeMonitoringProp(merged, k, v);
+    }
+  }
+};
+
 const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return {};
   if (isMapInstance(rawVal)) {
@@ -164,18 +182,7 @@ const unwrapMonitoringCollectionInput = (rawVal: unknown): unknown => {
         ? extractCleanMonitoringMapObject(item)
         : item;
       if (isRecord(unwrappedItem)) {
-        for (const [k, v] of Object.entries(unwrappedItem)) {
-          const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
-          if (
-            !FORBIDDEN_MONITORING_OWN_KEYS.has(k) &&
-            v !== undefined &&
-            (existing === undefined ||
-              existing === null ||
-              isBlankMonitoringDbString(existing))
-          ) {
-            defineSafeMonitoringProp(merged, k, v);
-          }
-        }
+        mergeMonitoringRecordEntries(merged, unwrappedItem);
       } else if (typeof unwrappedItem === "string") {
         const existingDb = Object.hasOwn(merged, "database")
           ? merged["database"]

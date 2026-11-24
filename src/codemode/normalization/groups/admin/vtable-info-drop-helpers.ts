@@ -320,15 +320,17 @@ export function normalizeAdminVirtualTableInfoArgs(
       "Too many positional arguments for method: virtualTableInfo. Expected at most 'tableName' and 'schema' plus an optional options object.",
     );
   }
+  const stringPositionals: string[] = [];
   for (const pos of prep.positionals) {
     if (typeof pos !== "string") {
       return { ...mergedOpts, tableName: pos };
     }
+    stringPositionals.push(pos);
   }
   applyVtableStringPositionals(
     mergedOpts,
-    prep.positionals as string[],
-    prep.positionals.length > 0,
+    stringPositionals,
+    stringPositionals.length > 0,
   );
   return mergedOpts;
 }

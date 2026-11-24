@@ -25,78 +25,14 @@ import {
   INVALID_REGEX_INPUT,
   foldNonBlankSchemaIntoTable,
 } from "./regex-direct-preprocess.js";
+import {
+  COMMON_ALIAS_KEYS,
+  EXTRACT_ONLY_ALIAS_KEYS,
+  MATCH_ONLY_ALIAS_KEYS,
+  OPTIONAL_NULLABLE_KEYS,
+} from "./regex-codemode-aliases.js";
 
 export { INVALID_REGEX_INPUT };
-
-const COMMON_ALIAS_KEYS = [
-  "tableName",
-  "table_name",
-  "name",
-  "tbl",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "column_names",
-  "cols",
-  "fields",
-  "database",
-  "db",
-  "alias",
-  "regex",
-  "regexp",
-  "expr",
-  "expression",
-  "regexFlags",
-  "regex_flags",
-  "condition",
-  "filter",
-  "where",
-  "where_clause",
-  "maxResults",
-  "max_results",
-  "maxRows",
-  "max_rows",
-  "topK",
-  "top_k",
-  "skip",
-  "includeRow",
-  "include_row",
-  "returnRowData",
-  "return_row_data",
-  "fullRow",
-  "full_row",
-  "include_row_data",
-] as const;
-
-const EXTRACT_ONLY_ALIAS_KEYS = [
-  "group",
-  "captureGroup",
-  "capture_group",
-  "index",
-  "group_index",
-] as const;
-
-const MATCH_ONLY_ALIAS_KEYS = [
-  "invert",
-  "negate",
-  "not",
-  "invert_match",
-] as const;
-
-const OPTIONAL_NULLABLE_KEYS = [
-  "schema",
-  "flags",
-  "conditions",
-  "whereClause",
-  "limit",
-  "offset",
-  "includeRowData",
-  "groupIndex",
-  "invertMatch",
-] as const;
 
 /** Recursively detect non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`). */
 export function hasNonPlainObjectValue(val: unknown): boolean {
@@ -327,6 +263,23 @@ function normalizeCodeModeKeysAndAliases(
   return out;
 }
 
+function tryParseJsonWhereString(wc: string): unknown[] | Record<string, unknown> | undefined {
+  const trimmedWhere = wc.trim();
+  const looksJson =
+    (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+    (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"));
+  if (!looksJson) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(trimmedWhere);
+    if (Array.isArray(parsed) || isRecord(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // Leave as SQL whereClause
+  }
+  return undefined;
+}
+
 function applyCodeModeWherePolymorphism(out: Record<string, unknown>): void {
   if (typeof out["conditions"] === "string") {
     const trimmedCond = out["conditions"].trim();
@@ -353,17 +306,10 @@ function applyCodeModeWherePolymorphism(out: Record<string, unknown>): void {
       out["conditions"] = wc;
       Reflect.deleteProperty(out, "whereClause");
     } else if (typeof wc === "string" && out["conditions"] === undefined) {
-      const trimmedWhere = wc.trim();
-      if ((trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) || (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))) {
-        try {
-          const parsed: unknown = JSON.parse(trimmedWhere);
-          if (Array.isArray(parsed) || isRecord(parsed)) {
-            out["conditions"] = parsed;
-            Reflect.deleteProperty(out, "whereClause");
-          }
-        } catch {
-          // Leave as SQL whereClause
-        }
+      const parsed = tryParseJsonWhereString(wc);
+      if (parsed !== undefined) {
+        out["conditions"] = parsed;
+        Reflect.deleteProperty(out, "whereClause");
       }
     }
   }

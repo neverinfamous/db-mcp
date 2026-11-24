@@ -200,6 +200,44 @@ export function validateTriggerBody(rawBody: string): { body: string; lastSignif
   return { body, lastSignificantChar };
 }
 
+async function checkLiteralTriggerInSchema(
+  adapter: SqliteAdapter,
+  schemaName: string,
+  rawUnquotedTrigger: string,
+): Promise<boolean> {
+  const checkSql =
+    schemaName.toLowerCase() === "temp"
+      ? `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+      : `SELECT 1 FROM ${quoteSingleIdentifier(schemaName)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
+  try {
+    const literalRes = await adapter.executeReadQuery(checkSql, [rawUnquotedTrigger]);
+    return (literalRes.rows?.length ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function checkLiteralTriggerInKnownSchemas(
+  adapter: SqliteAdapter,
+  knownSchemas: string[],
+  rawUnquotedTrigger: string,
+): Promise<boolean> {
+  const checkSchemas = knownSchemas.map((s) =>
+    s.toLowerCase() === "temp"
+      ? `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
+      : `SELECT 1 FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
+  );
+  try {
+    const literalRes = await adapter.executeReadQuery(
+      checkSchemas.join(" UNION ALL "),
+      Array.from({ length: knownSchemas.length }, () => rawUnquotedTrigger),
+    );
+    return (literalRes.rows?.length ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveTriggerNameAndSchema(
   adapter: SqliteAdapter,
   name: string,
@@ -242,19 +280,9 @@ export async function resolveTriggerNameAndSchema(
 
   if (explicitSchema !== undefined) {
     if (triggerSchema !== undefined && triggerSchema.toLowerCase() !== explicitSchema.toLowerCase()) {
-      let literalExistsInSchema = false;
-      if (ifNotExists) {
-        const checkSql =
-          explicitSchema.toLowerCase() === "temp"
-            ? `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
-            : `SELECT 1 FROM ${quoteSingleIdentifier(explicitSchema)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`;
-        try {
-          const literalRes = await adapter.executeReadQuery(checkSql, [rawUnquotedTrigger]);
-          literalExistsInSchema = (literalRes.rows?.length ?? 0) > 0;
-        } catch {
-          // Ignore fallback query error
-        }
-      }
+      const literalExistsInSchema = ifNotExists
+        ? await checkLiteralTriggerInSchema(adapter, explicitSchema, rawUnquotedTrigger)
+        : false;
       if (!literalExistsInSchema && isKnownSchema(triggerSchema)) {
         throw new ValidationError(`Schema mismatch: trigger schema '${triggerSchema}' does not match schema '${explicitSchema}'`);
       }
@@ -262,26 +290,12 @@ export async function resolveTriggerNameAndSchema(
     }
     triggerSchema = explicitSchema;
   } else if (triggerSchema !== undefined && !isKnownSchema(triggerSchema)) {
-    if (ifNotExists) {
-      const checkSchemas = knownSchemas.map((s) =>
-        s.toLowerCase() === "temp"
-          ? `SELECT 1 FROM sqlite_temp_master WHERE type='trigger' AND name=? COLLATE NOCASE`
-          : `SELECT 1 FROM ${quoteSingleIdentifier(s)}.sqlite_master WHERE type='trigger' AND name=? COLLATE NOCASE`,
-      );
-      try {
-        const literalRes = await adapter.executeReadQuery(
-          checkSchemas.join(" UNION ALL "),
-          Array.from({ length: knownSchemas.length }, () => rawUnquotedTrigger),
-        );
-        if ((literalRes.rows?.length ?? 0) > 0) {
-          actualTriggerName = rawUnquotedTrigger;
-          triggerSchema = undefined;
-        }
-      } catch {
-        // Ignore fallback query error
-      }
-    }
-    if (triggerSchema !== undefined) {
+    const foundLiteral =
+      ifNotExists && (await checkLiteralTriggerInKnownSchemas(adapter, knownSchemas, rawUnquotedTrigger));
+    if (foundLiteral) {
+      actualTriggerName = rawUnquotedTrigger;
+      triggerSchema = undefined;
+    } else {
       throw databaseNotFoundError(triggerSchema);
     }
   }
@@ -342,6 +356,59 @@ export async function validateTriggerTargetType(
   return { targetType, isWithoutRowid };
 }
 
+async function recoverCreateTriggerSchemaSwap(
+  adapter: SqliteAdapter,
+  input: CreateTriggerInput,
+  rawInputSchema: string,
+  originalError: unknown,
+): Promise<{ input: CreateTriggerInput; explicitSchema: string }> {
+  try {
+    const swappedSchema = await resolveExplicitSchema(adapter, input.name);
+    await resolveScopedTableRef(
+      adapter,
+      input.table,
+      !input.temporary && swappedSchema.toLowerCase() !== "temp"
+        ? swappedSchema
+        : undefined,
+    );
+    return {
+      input: { ...input, name: rawInputSchema, schema: swappedSchema },
+      explicitSchema: swappedSchema,
+    };
+  } catch {
+    // Fall through to try swapped (table, schema)
+  }
+
+  try {
+    const swappedSchema = await resolveExplicitSchema(adapter, input.table);
+    await resolveScopedTableRef(
+      adapter,
+      rawInputSchema,
+      !input.temporary && swappedSchema.toLowerCase() !== "temp"
+        ? swappedSchema
+        : undefined,
+    );
+    return {
+      input: { ...input, table: rawInputSchema, schema: swappedSchema },
+      explicitSchema: swappedSchema,
+    };
+  } catch {
+    // Fall through to check system/reserved trigger disambiguation
+  }
+
+  const unquotedRawSchema = unquoteIdentifier(rawInputSchema.trim()).trim();
+  const unquotedRawName = unquoteIdentifier(input.name.trim()).trim();
+  if (
+    (isSpatialiteSystemTrigger(unquotedRawSchema) ||
+      unquotedRawSchema.toLowerCase().startsWith("sqlite_")) &&
+    !isSpatialiteSystemTrigger(unquotedRawName) &&
+    !unquotedRawName.toLowerCase().startsWith("sqlite_")
+  ) {
+    throw databaseNotFoundError(unquotedRawName);
+  }
+  throw originalError;
+}
+
 export async function resolveCreateTriggerExplicitSchema(
   adapter: SqliteAdapter,
   rawInput: CreateTriggerInput,
@@ -371,68 +438,18 @@ export async function resolveCreateTriggerExplicitSchema(
     }
   }
 
-  let explicitSchema: string | undefined;
-  if (input.schema !== undefined) {
-    const rawInputSchema = input.schema;
-    try {
-      explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
-    } catch (error: unknown) {
-      if (isCodeMode && error instanceof ResourceNotFoundError) {
-        let recovered = false;
-        try {
-          const swappedSchema = await resolveExplicitSchema(adapter, input.name);
-          const swappedTriggerName = rawInputSchema;
-          await resolveScopedTableRef(
-            adapter,
-            input.table,
-            !input.temporary && swappedSchema.toLowerCase() !== "temp"
-              ? swappedSchema
-              : undefined,
-          );
-          explicitSchema = swappedSchema;
-          input = { ...input, name: swappedTriggerName, schema: swappedSchema };
-          recovered = true;
-        } catch {
-          // Fall through to try swapped (table, schema)
-        }
-        if (!recovered) {
-          try {
-            const swappedSchema = await resolveExplicitSchema(
-              adapter,
-              input.table,
-            );
-            const swappedTableName = rawInputSchema;
-            await resolveScopedTableRef(
-              adapter,
-              swappedTableName,
-              !input.temporary && swappedSchema.toLowerCase() !== "temp"
-                ? swappedSchema
-                : undefined,
-            );
-            explicitSchema = swappedSchema;
-            input = { ...input, table: swappedTableName, schema: swappedSchema };
-            recovered = true;
-          } catch {
-            // Fall through to check system/reserved trigger disambiguation
-          }
-        }
-        if (!recovered) {
-          const unquotedRawSchema = unquoteIdentifier(rawInputSchema.trim()).trim();
-          const unquotedRawName = unquoteIdentifier(input.name.trim()).trim();
-          if (
-            (isSpatialiteSystemTrigger(unquotedRawSchema) ||
-              unquotedRawSchema.toLowerCase().startsWith("sqlite_")) &&
-            !isSpatialiteSystemTrigger(unquotedRawName) &&
-            !unquotedRawName.toLowerCase().startsWith("sqlite_")
-          ) {
-            throw databaseNotFoundError(unquotedRawName);
-          }
-          throw error;
-        }
-      } else {
-        throw error;
-      }
-    }
+  if (input.schema === undefined) {
+    return { input, explicitSchema: undefined };
   }
-  return { input, explicitSchema };
+
+  const rawInputSchema = input.schema;
+  try {
+    const explicitSchema = await resolveExplicitSchema(adapter, rawInputSchema);
+    return { input, explicitSchema };
+  } catch (error: unknown) {
+    if (!isCodeMode || !(error instanceof ResourceNotFoundError)) {
+      throw error;
+    }
+    return recoverCreateTriggerSchemaSwap(adapter, input, rawInputSchema, error);
+  }
 }

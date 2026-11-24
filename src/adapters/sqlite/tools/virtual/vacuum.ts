@@ -13,6 +13,7 @@ import {
   formatHandlerError,
   ResourceNotFoundError,
   ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import {
   buildProgressContext,
@@ -27,6 +28,148 @@ import {
 } from "../../schemas/admin.js";
 import { validateAdminSchemaIdentifier } from "../admin/helpers.js";
 
+async function queryDbByteSize(
+  adapter: SqliteAdapter,
+  targetSchema: string,
+): Promise<number | undefined> {
+  try {
+    const pageCountQuery = targetSchema
+      ? `PRAGMA ${targetSchema}.page_count`
+      : "PRAGMA page_count";
+    const pageSizeQuery = targetSchema
+      ? `PRAGMA ${targetSchema}.page_size`
+      : "PRAGMA page_size";
+    const [pageCountRes, pageSizeRes] = await Promise.all([
+      adapter.executeReadQuery(pageCountQuery),
+      adapter.executeReadQuery(pageSizeQuery),
+    ]);
+    const pc = Number(pageCountRes?.rows?.[0]?.["page_count"]);
+    const ps = Number(pageSizeRes?.rows?.[0]?.["page_size"]);
+    return !isNaN(pc) && !isNaN(ps) ? pc * ps : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function runWriteOrQuery(
+  adapter: SqliteAdapter,
+  sql: string,
+): Promise<void> {
+  if (typeof adapter.executeWriteQuery === "function") {
+    await adapter.executeWriteQuery(sql);
+  } else {
+    await adapter.executeQuery(sql);
+  }
+}
+
+function parseVacuumInput(
+  params: unknown,
+  isCodeMode: boolean,
+): { input: VacuumInput; normalizedSchema: string | undefined } {
+  // [INVARIANT] Gate Code Mode container/coercion/blank-override heuristics
+  // behind context.isCodeMode === true so direct MCP calls validate literally.
+  const input = isCodeMode
+    ? VacuumCodeModeValidationSchema.parse(params)
+    : VacuumValidationSchema.parse(params);
+  const normalizedSchema =
+    input.schema !== undefined
+      ? validateAdminSchemaIdentifier(input.schema)
+      : undefined;
+  return { input, normalizedSchema };
+}
+
+function formatVacuumErrorResponse(
+  error: unknown,
+  normalizedSchema: string | undefined,
+): ErrorResponse {
+  if (
+    normalizedSchema !== undefined &&
+    error instanceof Error &&
+    /unknown database/i.test(error.message)
+  ) {
+    return formatHandlerError(
+      new ResourceNotFoundError(error.message, "DATABASE_NOT_FOUND", {
+        resourceType: "database",
+        resourceName: normalizedSchema,
+        suggestion:
+          "Verify the attached database name exists using PRAGMA database_list.",
+      }),
+    );
+  }
+  return formatHandlerError(error);
+}
+
+async function handleVacuum(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: VacuumInput;
+  let normalizedSchema: string | undefined;
+  try {
+    ({ input, normalizedSchema } = parseVacuumInput(params, isCodeMode));
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+  const progress = buildProgressContext(context);
+
+  if (normalizedSchema?.toLowerCase() === "temp") {
+    return formatHandlerError(
+      new ValidationError(
+        "Cannot vacuum the temp database.",
+        "VALIDATION_ERROR",
+        {
+          suggestion:
+            "Vacuum the main database or an attached database instead.",
+        },
+      ),
+    );
+  }
+
+  await sendProgress(progress, 1, 2, "Starting vacuum operation...");
+
+  const targetSchema =
+    normalizedSchema !== undefined
+      ? quoteSingleIdentifier(normalizedSchema)
+      : "";
+  const sql = targetSchema ? `VACUUM ${targetSchema}` : "VACUUM";
+
+  try {
+    const start = Date.now();
+    const before = await queryDbByteSize(adapter, targetSchema);
+    await runWriteOrQuery(adapter, sql);
+
+    if (input.analyze) {
+      const targetForAnalyze = targetSchema || '"main"';
+      await runWriteOrQuery(adapter, `ANALYZE ${targetForAnalyze}`);
+    }
+
+    const duration = Date.now() - start;
+    const after =
+      before !== undefined
+        ? await queryDbByteSize(adapter, targetSchema)
+        : undefined;
+    const saved =
+      before !== undefined && after !== undefined ? before - after : undefined;
+
+    await sendProgress(progress, 2, 2, "Vacuum complete");
+
+    return {
+      success: true,
+      message: input.analyze
+        ? "Database vacuumed and analyzed"
+        : "Database vacuumed",
+      durationMs: duration,
+      ...(before !== undefined && after !== undefined && saved !== undefined
+        ? { sizeChange: { before, after, saved } }
+        : {}),
+    };
+  } catch (error: unknown) {
+    return formatVacuumErrorResponse(error, normalizedSchema);
+  }
+}
+
 /**
  * Vacuum database
  */
@@ -40,148 +183,8 @@ export function createVacuumTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VacuumOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("Vacuum Database"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      let input: VacuumInput;
-      let normalizedSchema: string | undefined;
-      try {
-        // [INVARIANT] Gate Code Mode container/coercion/blank-override heuristics
-        // behind context.isCodeMode === true so direct MCP calls validate literally.
-        input = isCodeMode
-          ? VacuumCodeModeValidationSchema.parse(params)
-          : VacuumValidationSchema.parse(params);
-        if (input.schema !== undefined) {
-          normalizedSchema = validateAdminSchemaIdentifier(input.schema);
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-      const progress = buildProgressContext(context);
-
-      if (normalizedSchema?.toLowerCase() === "temp") {
-        return formatHandlerError(
-          new ValidationError(
-            "Cannot vacuum the temp database.",
-            "VALIDATION_ERROR",
-            {
-              suggestion:
-                "Vacuum the main database or an attached database instead.",
-            },
-          ),
-        );
-      }
-
-      // Phase 1: Starting vacuum
-      await sendProgress(progress, 1, 2, "Starting vacuum operation...");
-
-      const targetSchema =
-        normalizedSchema !== undefined
-          ? quoteSingleIdentifier(normalizedSchema)
-          : "";
-      const sql = targetSchema ? `VACUUM ${targetSchema}` : "VACUUM";
-
-      try {
-        const start = Date.now();
-
-        let before: number | undefined;
-        let after: number | undefined;
-        let saved: number | undefined;
-
-        try {
-          const pageCountQuery = targetSchema
-            ? `PRAGMA ${targetSchema}.page_count`
-            : "PRAGMA page_count";
-          const pageSizeQuery = targetSchema
-            ? `PRAGMA ${targetSchema}.page_size`
-            : "PRAGMA page_size";
-          const pageCountRes1 = await adapter.executeReadQuery(pageCountQuery);
-          const pageSizeRes = await adapter.executeReadQuery(pageSizeQuery);
-          const pc1 = Number(pageCountRes1?.rows?.[0]?.["page_count"]);
-          const ps = Number(pageSizeRes?.rows?.[0]?.["page_size"]);
-          if (!isNaN(pc1) && !isNaN(ps)) {
-            before = pc1 * ps;
-          }
-        } catch {
-          // Ignore
-        }
-
-        if (typeof adapter.executeWriteQuery === "function") {
-          await adapter.executeWriteQuery(sql);
-        } else {
-          await adapter.executeQuery(sql);
-        }
-
-        if (input.analyze) {
-          const targetForAnalyze = targetSchema || '"main"';
-          const analyzeSql = `ANALYZE ${targetForAnalyze}`;
-          if (typeof adapter.executeWriteQuery === "function") {
-            await adapter.executeWriteQuery(analyzeSql);
-          } else {
-            await adapter.executeQuery(analyzeSql);
-          }
-        }
-
-        const duration = Date.now() - start;
-
-        try {
-          if (before !== undefined) {
-            const pageCountQuery2 = targetSchema
-              ? `PRAGMA ${targetSchema}.page_count`
-              : "PRAGMA page_count";
-            const pageSizeQuery2 = targetSchema
-              ? `PRAGMA ${targetSchema}.page_size`
-              : "PRAGMA page_size";
-            const pageCountRes2 =
-              await adapter.executeReadQuery(pageCountQuery2);
-            const pageSizeRes2 = await adapter.executeReadQuery(pageSizeQuery2);
-            const pc2 = Number(pageCountRes2?.rows?.[0]?.["page_count"]);
-            const ps2 = Number(pageSizeRes2?.rows?.[0]?.["page_size"]);
-            if (!isNaN(pc2) && !isNaN(ps2)) {
-              after = pc2 * ps2;
-              saved = before - after;
-            }
-          }
-        } catch {
-          // Ignore
-        }
-
-        // Phase 2: Complete
-        await sendProgress(progress, 2, 2, "Vacuum complete");
-
-        return {
-          success: true,
-          message: input.analyze
-            ? "Database vacuumed and analyzed"
-            : "Database vacuumed",
-          durationMs: duration,
-          ...(before !== undefined && after !== undefined && saved !== undefined
-            ? {
-                sizeChange: {
-                  before,
-                  after,
-                  saved,
-                },
-              }
-            : {}),
-        };
-      } catch (error: unknown) {
-        if (
-          normalizedSchema !== undefined &&
-          error instanceof Error &&
-          /unknown database/i.test(error.message)
-        ) {
-          return formatHandlerError(
-            new ResourceNotFoundError(error.message, "DATABASE_NOT_FOUND", {
-              resourceType: "database",
-              resourceName: normalizedSchema,
-              suggestion:
-                "Verify the attached database name exists using PRAGMA database_list.",
-            }),
-          );
-        }
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleVacuum(adapter, params, context),
   };
 }
 

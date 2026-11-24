@@ -34,21 +34,15 @@ import {
 import { coerceSingleString } from "./schema-coercers.js";
 import { deriveTableNameFromGeometryColumn } from "./table-helpers.js";
 
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]");
-
-const isMapLike = (
-  val: unknown,
-): val is object & Iterable<[unknown, unknown]> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]");
-
-const hasForbiddenOwnKeysOrSymbols = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((k) => FORBIDDEN_SPATIAL_OWN_KEYS.has(k));
+import {
+  convertCleanMapToPlainRecord,
+  extractCreateTableBaseRecord,
+  hasForbiddenOwnKeysOrSymbols,
+  isMapLike,
+  isSetLike,
+  normalizeCreateSchemaPostResolution,
+  unwrapCreateTableInputCandidate,
+} from "./load-create-helpers.js";
 
 function isNumericTypedArray(val: unknown): boolean {
   return (
@@ -149,34 +143,6 @@ export function hasUnsafeCreateTableCodeModeValue(
   );
   seen.delete(val);
   return dirty;
-}
-
-function convertCleanMapToPlainRecord(
-  mapVal: object & Iterable<[unknown, unknown]>,
-): Record<string, unknown> | symbol {
-  if (
-    hasExtraContainerProperties(mapVal, false) ||
-    hasForbiddenOwnKeysOrSymbols(mapVal)
-  ) {
-    return INVALID_SPATIAL_DIRECT_INPUT;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of mapVal) {
-    if (
-      typeof k !== "string" ||
-      k === "" ||
-      FORBIDDEN_SPATIAL_OWN_KEYS.has(k)
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    Object.defineProperty(out, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return out;
 }
 
 function copySafeRecordWithSnakeCase(
@@ -308,61 +274,13 @@ export function preprocessCreateSpatialTableInput(val: unknown): unknown {
     return {};
   }
 
-  let candidate: unknown = val;
-  if (isSetLike(candidate)) {
-    if (
-      hasExtraContainerProperties(candidate, false) ||
-      hasForbiddenOwnKeysOrSymbols(candidate)
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    const items = Array.from(candidate);
-    if (
-      items.length !== 1 ||
-      typeof items[0] !== "object" ||
-      items[0] === null ||
-      Array.isArray(items[0]) ||
-      isSetLike(items[0])
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    candidate = items[0];
-  } else if (Array.isArray(candidate)) {
-    if (
-      hasExtraContainerProperties(candidate, true) ||
-      hasForbiddenOwnKeysOrSymbols(candidate)
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    if (
-      candidate.length !== 1 ||
-      typeof candidate[0] !== "object" ||
-      candidate[0] === null ||
-      Array.isArray(candidate[0]) ||
-      isSetLike(candidate[0])
-    ) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    candidate = candidate[0];
-  }
-
-  if (typeof candidate !== "object" || candidate === null) {
+  const candidate = unwrapCreateTableInputCandidate(val);
+  if (candidate === INVALID_SPATIAL_DIRECT_INPUT) {
     return INVALID_SPATIAL_DIRECT_INPUT;
   }
 
-  let baseRecord: Record<string, unknown>;
-  if (isMapLike(candidate)) {
-    const converted = convertCleanMapToPlainRecord(candidate);
-    if (!isRecord(converted)) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    baseRecord = converted;
-  } else if (isPlainZeroArgObject(candidate) && isRecord(candidate)) {
-    if (hasForbiddenOwnKeysOrSymbols(candidate)) {
-      return INVALID_SPATIAL_DIRECT_INPUT;
-    }
-    baseRecord = candidate;
-  } else {
+  const baseRecord = extractCreateTableBaseRecord(candidate);
+  if (!isRecord(baseRecord)) {
     return INVALID_SPATIAL_DIRECT_INPUT;
   }
 
@@ -410,33 +328,7 @@ export function preprocessCreateSpatialTableInput(val: unknown): unknown {
 
   const rawSchema = aliased["schema"];
   deriveTableNameFromGeometryColumn(aliased, rawSchema);
-
-  if (typeof rawSchema === "string") {
-    const trimmedSchema = rawSchema.trim();
-    if (trimmedSchema === "") {
-      aliased["schema"] = "";
-    } else {
-      const cleanSchema = trimmedSchema.replace(/^["'`[]|["'`\]]$/g, "").trim();
-      if (cleanSchema.toLowerCase() === "main") {
-        if (
-          typeof aliased["tableName"] === "string" &&
-          aliased["tableName"].trim() !== "" &&
-          !aliased["tableName"].includes(".")
-        ) {
-          aliased["tableName"] = `${cleanSchema}.${aliased["tableName"].trim()}`;
-        }
-        Reflect.deleteProperty(aliased, "schema");
-      } else {
-        aliased["schema"] = trimmedSchema;
-      }
-    }
-  } else if (rawSchema === null || rawSchema === undefined) {
-    Reflect.deleteProperty(aliased, "schema");
-  }
-
-  if (aliased["tableName"] === null || aliased["tableName"] === undefined) {
-    Reflect.deleteProperty(aliased, "tableName");
-  }
+  normalizeCreateSchemaPostResolution(aliased, rawSchema);
 
   return aliased;
 }

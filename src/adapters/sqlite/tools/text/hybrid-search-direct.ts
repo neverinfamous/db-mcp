@@ -18,6 +18,7 @@ import {
   buildRegexWhereClause,
   formatRegexTable,
   getTableColumnSet,
+  isOneOf,
   resolveBareColumnName,
   VALID_HYBRID_METRICS,
   validateColumnExists,
@@ -124,11 +125,7 @@ export async function resolveDirectHybridSearchContext(
   rawParams: unknown,
 ): Promise<ResolvedHybridSearchContext> {
   const input = HybridSearchValidationSchema.parse(rawParams);
-  if (
-    !VALID_HYBRID_METRICS.includes(
-      input.metric as (typeof VALID_HYBRID_METRICS)[number],
-    )
-  ) {
+  if (!isOneOf(input.metric, VALID_HYBRID_METRICS)) {
     throw new ValidationError(
       `Invalid metric '${input.metric}'. Must be one of: ${VALID_HYBRID_METRICS.join(", ")}`,
     );

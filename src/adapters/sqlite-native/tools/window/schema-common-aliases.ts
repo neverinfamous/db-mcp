@@ -3,183 +3,38 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import {
+  coerceRankType,
+  normalizeSelectColumnsInput as normalizeSelectColumnsInputHelper,
+  normalizeWindowClauseList,
+  parseSelectColumnsString,
+  RANK_TYPE_MAP,
+  splitLastUnquotedDot,
+  toWindowAliasRecord as toWindowAliasRecordHelper,
+  unwrapSingleStringTarget,
+} from "./schema-alias-helpers.js";
 
-export const RANK_TYPE_MAP: Record<string, string> = {
-  rank: "rank", dense_rank: "dense_rank", denserank: "dense_rank",
-  "dense-rank": "dense_rank", dense: "dense_rank",
-  percent_rank: "percent_rank", percentrank: "percent_rank",
-  "percent-rank": "percent_rank", percent: "percent_rank",
-  pct_rank: "percent_rank", pctrank: "percent_rank",
-  "pct-rank": "percent_rank", pct: "percent_rank",
-  cume_dist: "cume_dist", cumedist: "cume_dist",
-  "cume-dist": "cume_dist", cume: "cume_dist",
-  cumulative: "cume_dist", cumulative_dist: "cume_dist",
-  "cumulative-dist": "cume_dist", cumulativedist: "cume_dist",
-  cumulative_distribution: "cume_dist",
-  "cumulative-distribution": "cume_dist",
-  cumulativedistribution: "cume_dist",
+export {
+  coerceRankType,
+  normalizeWindowClauseList,
+  parseSelectColumnsString,
+  RANK_TYPE_MAP,
+  splitLastUnquotedDot,
+  unwrapSingleStringTarget,
 };
 
-export const coerceRankType = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const normalized = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    return RANK_TYPE_MAP[normalized] ?? val;
-  }
-  return val;
-};
-
-export const parseSelectColumnsString = (raw: string): unknown => {
-  const trimmed = raw.trim();
-  if (trimmed === "") return [];
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return parsed;
-    } catch {
-      /* fall through */
-    }
-  }
-  const parts: string[] = [];
-  let current = "";
-  let quoteChar: string | null = null;
-  let bracketDepth = 0;
-  let hasUnquotedComma = false;
-
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i] ?? "";
-    if (quoteChar !== null) {
-      current += ch;
-      if (ch === quoteChar) {
-        if (trimmed[i + 1] === quoteChar) {
-          current += trimmed[i + 1] ?? "";
-          i++;
-        } else {
-          quoteChar = null;
-        }
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      quoteChar = ch;
-      current += ch;
-    } else if (ch === "[") {
-      bracketDepth++;
-      current += ch;
-    } else if (ch === "]" && bracketDepth > 0) {
-      bracketDepth--;
-      current += ch;
-    } else if (ch === "," && bracketDepth === 0) {
-      hasUnquotedComma = true;
-      const item = current.trim();
-      if (item !== "") parts.push(item);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-
-  if (hasUnquotedComma) {
-    const last = current.trim();
-    if (last !== "") parts.push(last);
-    return parts;
-  }
-  return [trimmed];
-};
-
-export const splitLastUnquotedDot = (
-  raw: string,
-): { table: string; column: string } | null => {
-  const trimmed = raw.trim();
-  let quoteChar: string | null = null;
-  let lastDotIdx = -1;
-  for (let i = 0; i < trimmed.length; i++) {
-    const ch = trimmed[i] ?? "";
-    if (quoteChar !== null) {
-      if (
-        (quoteChar === "[" && ch === "]") ||
-        (quoteChar !== "[" && ch === quoteChar)
-      ) {
-        if (quoteChar !== "[" && trimmed[i + 1] === quoteChar) {
-          i++;
-        } else {
-          quoteChar = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      quoteChar = ch;
-    } else if (ch === ".") {
-      lastDotIdx = i;
-    }
-  }
-  if (lastDotIdx <= 0 || lastDotIdx >= trimmed.length - 1) return null;
-  const tablePart = trimmed.slice(0, lastDotIdx).trim();
-  const columnPart = trimmed.slice(lastDotIdx + 1).trim();
-  if (
-    tablePart === "" ||
-    columnPart === "" ||
-    /^(?:""|''|``|\[\])$/.test(tablePart) ||
-    /^(?:""|''|``|\[\])$/.test(columnPart)
-  ) {
-    return null;
-  }
-  return { table: tablePart, column: columnPart };
-};
-
-export const unwrapSingleStringTarget = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
-    if (arr.length === 1 && typeof arr[0] === "string") return arr[0];
-  }
-  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
-    return val[0];
-  }
-  return val;
-};
-
-export const normalizeWindowClauseList = (val: unknown): unknown => {
-  let target = val;
-  if (
-    target instanceof Set ||
-    Object.prototype.toString.call(target) === "[object Set]"
-  ) {
-    target = Array.from(target as Iterable<unknown>);
-  } else if (typeof target === "string") {
-    const trimmed = target.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (
-          Array.isArray(parsed) &&
-          parsed.every((v) => typeof v === "string")
-        ) {
-          target = parsed;
-        }
-      } catch {
-        /* keep string */
-      }
-    }
-  }
-  if (Array.isArray(target) && target.every((v) => typeof v === "string")) {
-    return target.join(", ");
-  }
-  return target;
-};
+function isSetObj(val: unknown): val is Set<unknown> {
+  return (
+    val instanceof Set || Object.prototype.toString.call(val) === "[object Set]"
+  );
+}
 
 export const unwrapTableAndSchemaTargets = (
   obj: Record<string, unknown>,
 ): void => {
-  const unpackedTbl =
-    obj["table"] instanceof Set ||
-    Object.prototype.toString.call(obj["table"]) === "[object Set]"
-      ? Array.from(obj["table"] as Iterable<unknown>)
-      : obj["table"];
+  const unpackedTbl = isSetObj(obj["table"])
+    ? Array.from(obj["table"])
+    : obj["table"];
   if (
     obj["schema"] === undefined &&
     obj["database"] === undefined &&
@@ -372,29 +227,9 @@ export const deriveTableFromColumnOrOrderBy = (obj: Record<string, unknown>): vo
   deriveTableFromOrderBy(obj);
 };
 
-export const normalizeSelectColumnsInput = (val: unknown): unknown => {
-  let target = val;
-  if (target instanceof Set || Object.prototype.toString.call(target) === "[object Set]") {
-    target = Array.from(target as Iterable<unknown>);
-  }
-  if (typeof target === "string") return parseSelectColumnsString(target);
-  if (Array.isArray(target) && target.every((v) => typeof v === "string")) {
-    return target.flatMap((item) => {
-      const parsed = parseSelectColumnsString(item);
-      return Array.isArray(parsed) && parsed.length > 1 ? (parsed as string[]) : [item];
-    });
-  }
-  return target;
-};
+export const normalizeSelectColumnsInput = normalizeSelectColumnsInputHelper;
 
-export const toWindowAliasRecord = (raw: unknown): Record<string, unknown> | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  if (raw instanceof Set || Object.prototype.toString.call(raw) === "[object Set]") return null;
-  if (raw instanceof Map || Object.prototype.toString.call(raw) === "[object Map]") {
-    return Object.fromEntries((raw as Map<unknown, unknown>).entries()) as Record<string, unknown>;
-  }
-  return { ...(raw as Record<string, unknown>) };
-};
+export const toWindowAliasRecord = toWindowAliasRecordHelper;
 
 export const resolveRowNumberAliases = (raw: unknown): unknown => {
   const obj = toWindowAliasRecord(raw);

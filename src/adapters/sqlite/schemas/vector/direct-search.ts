@@ -120,6 +120,44 @@ function isBlankSearchConditionsValue(val: unknown): boolean {
   return false;
 }
 
+function normalizeDirectSearchConditionsField(
+  out: Record<string, unknown>,
+): boolean {
+  if (typeof out["conditions"] !== "string") {
+    return true;
+  }
+  const trimmed = out["conditions"].trim();
+  const isJsonCond =
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"));
+  if (isJsonCond) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        hasInvalidDirectInputValue(parsed, { allowedBinaryKeys: new Set() })
+      ) {
+        return false;
+      }
+    } catch {
+      // Invalid JSON string fails OptionalDirectConditionsSchema
+    }
+    return true;
+  }
+  if (
+    trimmed !== "" &&
+    /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
+      trimmed,
+    ) &&
+    out["whereClause"] === undefined
+  ) {
+    out["whereClause"] = out["conditions"];
+    Reflect.deleteProperty(out, "conditions");
+  }
+  return true;
+}
+
 function preprocessDirectSearchParams(val: unknown): unknown {
   const checked = validateDirectRootContainer(
     val,
@@ -178,34 +216,8 @@ function preprocessDirectSearchParams(val: unknown): unknown {
     }
   }
 
-  if (typeof out["conditions"] === "string") {
-    const trimmed = out["conditions"].trim();
-    const isJsonCond =
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"));
-    if (isJsonCond) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          hasInvalidDirectInputValue(parsed, { allowedBinaryKeys: new Set() })
-        ) {
-          return INVALID_VECTOR_INPUT;
-        }
-      } catch {
-        // Invalid JSON string fails OptionalDirectConditionsSchema
-      }
-    } else if (
-      trimmed !== "" &&
-      /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
-        trimmed,
-      ) &&
-      out["whereClause"] === undefined
-    ) {
-      out["whereClause"] = out["conditions"];
-      Reflect.deleteProperty(out, "conditions");
-    }
+  if (!normalizeDirectSearchConditionsField(out)) {
+    return INVALID_VECTOR_INPUT;
   }
 
   return out;

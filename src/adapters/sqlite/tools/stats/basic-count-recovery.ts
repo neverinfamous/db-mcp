@@ -11,6 +11,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { findFirstSequential } from "./async-helpers.js";
 import { preprocessBasicStatsInput } from "../../schemas/stats.js";
 import {
   INVALID_STATS_INPUT,
@@ -118,6 +119,140 @@ export async function prepareBasicStatsCodeModeCandidate(
   return { candidateParams, unsplitTableOrColumnInput };
 }
 
+interface BasicRecoveredTarget {
+  effectiveTable: string;
+  effectiveColumn: string;
+  tableCheck: { schema: string; table: string };
+}
+
+async function tryValidateBasicTarget(
+  adapter: SqliteAdapter,
+  table: string,
+  column: string,
+): Promise<BasicRecoveredTarget | undefined> {
+  try {
+    const tableCheck = await validateTableExists(adapter, table, true);
+    return { effectiveTable: table, effectiveColumn: column, tableCheck };
+  } catch {
+    return undefined;
+  }
+}
+
+async function recoverUnqualifiedBasicTarget(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  effectiveColumn: string,
+): Promise<BasicRecoveredTarget | undefined> {
+  const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+    adapter,
+    `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+  );
+  if (resolvedSchemaDotted !== null) {
+    const direct = await tryValidateBasicTarget(
+      adapter,
+      resolvedSchemaDotted.table,
+      resolvedSchemaDotted.column,
+    );
+    if (direct !== undefined) return direct;
+  }
+  const splitCol =
+    splitDottedTableColumn(effectiveColumn) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
+  if (splitCol === null) return undefined;
+  return findFirstSequential(
+    [
+      `${effectiveTable}.${splitCol.table}`,
+      `${splitCol.table}.${effectiveTable}`,
+    ],
+    (candidate) => tryValidateBasicTarget(adapter, candidate, splitCol.column),
+  );
+}
+
+async function assertSpeculativeSchemaCombineBasic(
+  adapter: SqliteAdapter,
+  params: unknown,
+  partA: string,
+  partB: string,
+  effectiveColumn: string,
+): Promise<void> {
+  if (
+    typeof params !== "object" ||
+    params === null ||
+    Reflect.get(params, "_speculativeSchemaCombine") !== true
+  ) {
+    return;
+  }
+  let partAExists = false;
+  try {
+    await validateTableExists(adapter, partA, true);
+    partAExists = true;
+  } catch {
+    // ignore
+  }
+  if (!partAExists) return;
+  await validateColumnExists(adapter, partA, partB);
+  await validateNumericColumn(adapter, partA, partB);
+  throw new ValidationError(
+    `Invalid WHERE clause or schema parameter '${effectiveColumn}'`,
+    "VALIDATION_ERROR",
+    {
+      suggestion:
+        "Provide a valid SQL WHERE expression or condition object as the third argument",
+    },
+  );
+}
+
+async function recoverDottedBasicTarget(
+  adapter: SqliteAdapter,
+  params: unknown,
+  effectiveTable: string,
+  effectiveColumn: string,
+): Promise<BasicRecoveredTarget | undefined> {
+  const splitTbl =
+    splitDottedTableColumn(effectiveTable) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+  const dotIdx = effectiveTable.indexOf(".");
+  const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
+  const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
+
+  const swapped = await tryValidateBasicTarget(
+    adapter,
+    `${partB}.${partA}`,
+    effectiveColumn,
+  );
+  if (swapped !== undefined) return swapped;
+
+  if (!effectiveColumn.includes(".")) {
+    const resolvedSwappedDotted = await resolveDottedTableAndColumn(
+      adapter,
+      `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
+    );
+    if (resolvedSwappedDotted !== null) {
+      const match = await tryValidateBasicTarget(
+        adapter,
+        resolvedSwappedDotted.table,
+        resolvedSwappedDotted.column,
+      );
+      if (match !== undefined) return match;
+    }
+    const prefixed = await tryValidateBasicTarget(
+      adapter,
+      `${effectiveColumn}.${partA}`,
+      partB,
+    );
+    if (prefixed !== undefined) return prefixed;
+  }
+
+  await assertSpeculativeSchemaCombineBasic(
+    adapter,
+    params,
+    partA,
+    partB,
+    effectiveColumn,
+  );
+  return undefined;
+}
+
 /** Code Mode swapped-schema / dotted-argument recovery for `sqlite_stats_basic`. */
 export async function recoverBasicStatsCodeModeTableTarget(
   adapter: SqliteAdapter,
@@ -125,126 +260,23 @@ export async function recoverBasicStatsCodeModeTableTarget(
   initialTable: string,
   initialColumn: string,
   tableErr: unknown,
-): Promise<{
-  effectiveTable: string;
-  effectiveColumn: string;
-  tableCheck: { schema: string; table: string };
-}> {
-  let effectiveTable = initialTable;
-  let effectiveColumn = initialColumn;
-  let recovered: { schema: string; table: string } | undefined;
-
-  if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
-    const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+): Promise<BasicRecoveredTarget> {
+  let recovered: BasicRecoveredTarget | undefined;
+  if (!initialTable.includes(".") && initialColumn.includes(".")) {
+    recovered = await recoverUnqualifiedBasicTarget(
       adapter,
-      `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+      initialTable,
+      initialColumn,
     );
-    if (resolvedSchemaDotted !== null) {
-      try {
-        recovered = await validateTableExists(
-          adapter,
-          resolvedSchemaDotted.table,
-          true,
-        );
-        effectiveTable = resolvedSchemaDotted.table;
-        effectiveColumn = resolvedSchemaDotted.column;
-      } catch {
-        // ignore
-      }
-    }
-    const splitCol = !recovered
-      ? (splitDottedTableColumn(effectiveColumn) ??
-        splitDottedTableColumn(unquoteIdentifier(effectiveColumn)))
-      : null;
-    if (splitCol !== null) {
-      for (const candidate of [
-        `${effectiveTable}.${splitCol.table}`,
-        `${splitCol.table}.${effectiveTable}`,
-      ]) {
-        try {
-          recovered = await validateTableExists(adapter, candidate, true);
-          effectiveTable = candidate;
-          effectiveColumn = splitCol.column;
-          break;
-        } catch {
-          // ignore
-        }
-      }
-    }
   }
-
-  if (!recovered && effectiveTable.includes(".")) {
-    const splitTbl =
-      splitDottedTableColumn(effectiveTable) ??
-      splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-    const dotIdx = effectiveTable.indexOf(".");
-    const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-    const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-    try {
-      recovered = await validateTableExists(adapter, `${partB}.${partA}`, true);
-      effectiveTable = `${partB}.${partA}`;
-    } catch {
-      if (!effectiveColumn.includes(".")) {
-        const resolvedSwappedDotted = await resolveDottedTableAndColumn(
-          adapter,
-          `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
-        );
-        if (resolvedSwappedDotted !== null) {
-          try {
-            recovered = await validateTableExists(
-              adapter,
-              resolvedSwappedDotted.table,
-              true,
-            );
-            effectiveTable = resolvedSwappedDotted.table;
-            effectiveColumn = resolvedSwappedDotted.column;
-          } catch {
-            // ignore
-          }
-        }
-        if (!recovered) {
-          try {
-            recovered = await validateTableExists(
-              adapter,
-              `${effectiveColumn}.${partA}`,
-              true,
-            );
-            effectiveTable = `${effectiveColumn}.${partA}`;
-            effectiveColumn = partB;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
-    if (
-      !recovered &&
-      typeof params === "object" &&
-      params !== null &&
-      Reflect.get(params, "_speculativeSchemaCombine") === true
-    ) {
-      let partAExists = false;
-      try {
-        await validateTableExists(adapter, partA, true);
-        partAExists = true;
-      } catch {
-        // ignore
-      }
-      if (partAExists) {
-        await validateColumnExists(adapter, partA, partB);
-        await validateNumericColumn(adapter, partA, partB);
-        throw new ValidationError(
-          `Invalid WHERE clause or schema parameter '${effectiveColumn}'`,
-          "VALIDATION_ERROR",
-          {
-            suggestion:
-              "Provide a valid SQL WHERE expression or condition object as the third argument",
-          },
-        );
-      }
-    }
+  if (recovered === undefined && initialTable.includes(".")) {
+    recovered = await recoverDottedBasicTarget(
+      adapter,
+      params,
+      initialTable,
+      initialColumn,
+    );
   }
-
-  if (!recovered) throw tableErr;
-  return { effectiveTable, effectiveColumn, tableCheck: recovered };
+  if (recovered === undefined) throw tableErr;
+  return recovered;
 }

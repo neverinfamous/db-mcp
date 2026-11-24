@@ -173,16 +173,15 @@ const CSV_KEY_TO_CONFLICT_SPEC = new Map<
   ),
 );
 
+const CSV_DELIMITER_KEY_SET: ReadonlySet<string> = new Set(
+  CSV_ALL_DELIMITER_KEYS,
+);
+
 const isBlankFieldVal = (key: string, val: unknown): boolean => {
   if (typeof val !== "string") {
     return false;
   }
-  if (
-    CSV_ALL_DELIMITER_KEYS.includes(
-      key as (typeof CSV_ALL_DELIMITER_KEYS)[number],
-    ) &&
-    val === "\t"
-  ) {
+  if (CSV_DELIMITER_KEY_SET.has(key) && val === "\t") {
     return false;
   }
   return isBlankLiteral(val);
@@ -261,6 +260,56 @@ const mergeSingleCsvOptionRecord = (
   }
 };
 
+const applyMultiCsvOptionEntry = (
+  k: string,
+  v: unknown,
+  merged: Record<string, unknown>,
+  groupSeen: Map<string, { val: unknown; spec: CsvConflictSpec }>,
+): void => {
+  if (v === undefined) {
+    return;
+  }
+  if (typeof v === "string" && isBlankFieldVal(k, v)) {
+    throw new ValidationError(
+      `Blank '${k}' override is not permitted across multiple CSV options objects`,
+    );
+  }
+  const groupEntry = CSV_KEY_TO_CONFLICT_SPEC.get(k);
+  if (groupEntry !== undefined && v !== null) {
+    const prevGroup = groupSeen.get(groupEntry.canonicalKey);
+    if (prevGroup !== undefined) {
+      if (!groupEntry.spec.match(prevGroup.val, v)) {
+        throw new ValidationError(
+          `Conflicting options '${groupEntry.canonicalKey}' values: specify only one ${groupEntry.canonicalKey} or ensure they match`,
+        );
+      }
+    } else {
+      groupSeen.set(groupEntry.canonicalKey, {
+        val: v,
+        spec: groupEntry.spec,
+      });
+    }
+  }
+  if (
+    !Object.hasOwn(merged, k) ||
+    merged[k] === undefined ||
+    merged[k] === null
+  ) {
+    defineProp(merged, k, v);
+    return;
+  }
+  if (
+    v === null ||
+    Object.is(merged[k], v) ||
+    groupEntry?.spec.match(merged[k], v) === true
+  ) {
+    return;
+  }
+  throw new ValidationError(
+    `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
+  );
+};
+
 const mergeCsvOptionRecords = (
   records: readonly Record<string, unknown>[],
   stringCamelKeys: ReadonlySet<string>,
@@ -281,48 +330,7 @@ const mergeCsvOptionRecords = (
   for (const rec of records) {
     const normalized = normalizePragmaObjectArg(rec, stringCamelKeys);
     for (const [k, v] of Object.entries(normalized)) {
-      if (v === undefined) {
-        continue;
-      }
-      if (typeof v === "string" && isBlankFieldVal(k, v)) {
-        throw new ValidationError(
-          `Blank '${k}' override is not permitted across multiple CSV options objects`,
-        );
-      }
-      const groupEntry = CSV_KEY_TO_CONFLICT_SPEC.get(k);
-      if (groupEntry !== undefined && v !== null) {
-        const prevGroup = groupSeen.get(groupEntry.canonicalKey);
-        if (prevGroup !== undefined) {
-          if (!groupEntry.spec.match(prevGroup.val, v)) {
-            throw new ValidationError(
-              `Conflicting options '${groupEntry.canonicalKey}' values: specify only one ${groupEntry.canonicalKey} or ensure they match`,
-            );
-          }
-        } else {
-          groupSeen.set(groupEntry.canonicalKey, {
-            val: v,
-            spec: groupEntry.spec,
-          });
-        }
-      }
-      if (
-        !Object.hasOwn(merged, k) ||
-        merged[k] === undefined ||
-        merged[k] === null
-      ) {
-        defineProp(merged, k, v);
-        continue;
-      }
-      if (
-        v === null ||
-        Object.is(merged[k], v) ||
-        groupEntry?.spec.match(merged[k], v) === true
-      ) {
-        continue;
-      }
-      throw new ValidationError(
-        `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
-      );
+      applyMultiCsvOptionEntry(k, v, merged, groupSeen);
     }
   }
   return merged;

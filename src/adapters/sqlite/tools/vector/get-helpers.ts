@@ -7,6 +7,10 @@
 
 import { parseVector, getVectorSelectExpression } from "./helpers.js";
 import { tryResolveSwappedAttachedStoreTarget } from "./storage.js";
+import {
+  type VectorGetMutableState,
+  tryApplyCustomGetColumns,
+} from "./get-custom-col-helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
   quoteSingleIdentifier,
@@ -17,21 +21,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 
-export interface VectorGetMutableState {
-  resolvedTable: { safeTable: string; schema?: string; table: string };
-  table: string;
-  idColumn: string;
-  vectorColumn: string;
-  rawIdCol: string;
-  rawVectorCol: string;
-  vectorAlias: string;
-  sql: string;
-  lookupId: string | number;
-  matchedParam: string | number;
-  matchedByCastInt: boolean;
-  triedCustomColSwap?: boolean;
-  triedDefaultIdRemap?: boolean;
-}
+export { type VectorGetMutableState, tryApplyCustomGetColumns };
 
 export async function checkColumnsExist(
   adapter: SqliteAdapter,
@@ -84,80 +74,87 @@ export async function checkColumnsExist(
   }
 }
 
+async function lookupNumericStringIdVariants(
+  adapter: SqliteAdapter,
+  state: VectorGetMutableState,
+  lookupId: string,
+  initialRes: Awaited<ReturnType<typeof adapter.executeReadQuery>>,
+): Promise<Awaited<ReturnType<typeof adapter.executeReadQuery>>> {
+  const trimmedId = lookupId.trim();
+  if (
+    trimmedId === "" ||
+    /^0[xbo]/i.test(trimmedId) ||
+    !Number.isFinite(Number(trimmedId))
+  ) {
+    return initialRes;
+  }
+
+  const { sql, vectorColumn, vectorAlias, table, idColumn } = state;
+  let res = initialRes;
+  const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
+  const numId = Number(trimmedId);
+
+  if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
+    state.matchedParam = numId;
+    res = await adapter.executeReadQuery(sql, [numId]);
+    const canonicalStr = String(numId);
+    if ((!res.rows || res.rows.length === 0) && canonicalStr !== lookupId) {
+      state.matchedParam = canonicalStr;
+      res = await adapter.executeReadQuery(sql, [canonicalStr]);
+    }
+    if ((!res.rows || res.rows.length === 0) && Number.isInteger(numId)) {
+      const floatStr = `${canonicalStr}.0`;
+      if (floatStr !== lookupId) {
+        state.matchedParam = floatStr;
+        res = await adapter.executeReadQuery(sql, [floatStr]);
+      }
+    }
+    return res;
+  }
+
+  try {
+    const bigVal = BigInt(trimmedId);
+    if (bigVal >= -9223372036854775808n && bigVal <= 9223372036854775807n) {
+      const canonicalInt = bigVal.toString();
+      if (canonicalInt !== lookupId) {
+        state.matchedParam = canonicalInt;
+        res = await adapter.executeReadQuery(sql, [canonicalInt]);
+      }
+      if (!res.rows || res.rows.length === 0) {
+        const castSql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = CAST(? AS INTEGER) LIMIT 1`;
+        state.matchedParam = canonicalInt;
+        state.matchedByCastInt = true;
+        res = await adapter.executeReadQuery(castSql, [state.matchedParam]);
+      }
+    }
+  } catch {
+    // Not a valid BigInt
+  }
+  return res;
+}
+
 export async function runGetLookup(
   adapter: SqliteAdapter,
   state: VectorGetMutableState,
 ): Promise<Awaited<ReturnType<typeof adapter.executeReadQuery>>> {
   state.matchedByCastInt = false;
   state.matchedParam = state.lookupId;
-  const { sql, lookupId, vectorColumn, vectorAlias, table, idColumn } = state;
+  const { sql, lookupId } = state;
   let res = await adapter.executeReadQuery(sql, [lookupId]);
-  if ((!res.rows || res.rows.length === 0) && typeof lookupId === "number") {
+  if (res.rows && res.rows.length > 0) return res;
+
+  if (typeof lookupId === "number") {
     state.matchedParam = String(lookupId);
     res = await adapter.executeReadQuery(sql, [state.matchedParam]);
     if ((!res.rows || res.rows.length === 0) && Number.isInteger(lookupId)) {
       state.matchedParam = `${String(lookupId)}.0`;
       res = await adapter.executeReadQuery(sql, [state.matchedParam]);
     }
-  } else if (
-    (!res.rows || res.rows.length === 0) &&
-    typeof lookupId === "string"
-  ) {
-    const trimmedId = lookupId.trim();
-    if (
-      trimmedId !== "" &&
-      !/^0[xbo]/i.test(trimmedId) &&
-      Number.isFinite(Number(trimmedId))
-    ) {
-      const isIntegerLiteral = /^[+-]?\d+$/.test(trimmedId);
-      const numId = Number(trimmedId);
-      if (!isIntegerLiteral || Number.isSafeInteger(numId)) {
-        state.matchedParam = numId;
-        res = await adapter.executeReadQuery(sql, [numId]);
-        const canonicalStr = String(numId);
-        if (
-          (!res.rows || res.rows.length === 0) &&
-          canonicalStr !== lookupId
-        ) {
-          state.matchedParam = canonicalStr;
-          res = await adapter.executeReadQuery(sql, [canonicalStr]);
-        }
-        if (
-          (!res.rows || res.rows.length === 0) &&
-          Number.isInteger(numId)
-        ) {
-          const floatStr = `${canonicalStr}.0`;
-          if (floatStr !== lookupId) {
-            state.matchedParam = floatStr;
-            res = await adapter.executeReadQuery(sql, [floatStr]);
-          }
-        }
-      } else {
-        try {
-          const bigVal = BigInt(trimmedId);
-          if (
-            bigVal >= -9223372036854775808n &&
-            bigVal <= 9223372036854775807n
-          ) {
-            const canonicalInt = bigVal.toString();
-            if (canonicalInt !== lookupId) {
-              state.matchedParam = canonicalInt;
-              res = await adapter.executeReadQuery(sql, [canonicalInt]);
-            }
-            if (!res.rows || res.rows.length === 0) {
-              const castSql = `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = CAST(? AS INTEGER) LIMIT 1`;
-              state.matchedParam = canonicalInt;
-              state.matchedByCastInt = true;
-              res = await adapter.executeReadQuery(castSql, [
-                state.matchedParam,
-              ]);
-            }
-          }
-        } catch {
-          // Not a valid BigInt
-        }
-      }
-    }
+    return res;
+  }
+
+  if (typeof lookupId === "string") {
+    return lookupNumericStringIdVariants(adapter, state, lookupId, res);
   }
   return res;
 }
@@ -204,163 +201,29 @@ export async function tryApplySwappedTarget(
   return true;
 }
 
-export async function tryApplyCustomGetColumns(
-  adapter: SqliteAdapter,
-  state: VectorGetMutableState,
-): Promise<boolean> {
-  const canRemapDefaultId =
-    !state.triedDefaultIdRemap &&
-    state.rawIdCol.toLowerCase() === "id" &&
-    state.rawVectorCol.toLowerCase() !== "vector";
-  const canRemapStringId = typeof state.lookupId === "string";
-  const canSwapExistingCols =
-    !state.triedCustomColSwap &&
-    state.rawIdCol.toLowerCase() !== "id" &&
-    state.rawIdCol.toLowerCase() !== state.rawVectorCol.toLowerCase();
-  if (!canRemapDefaultId && !canRemapStringId && !canSwapExistingCols) {
-    return false;
+function applyRecoveredTextColumns(
+  rows: Record<string, unknown>[],
+  rowIndices: WeakMap<Record<string, unknown>, number>,
+  textRows: Record<string, unknown>[],
+  unsafeIntCols: string[],
+): void {
+  for (const row of rows) {
+    const rowIdx = rowIndices.get(row);
+    const textRow = rowIdx !== undefined ? textRows[rowIdx] : undefined;
+    if (!textRow) continue;
+    for (let idx = 0; idx < unsafeIntCols.length; idx++) {
+      const colName = unsafeIntCols[idx];
+      const textVal = textRow[`__mcp_u_${String(idx)}`];
+      if (
+        colName !== undefined &&
+        typeof row[colName] === "number" &&
+        !Number.isSafeInteger(row[colName]) &&
+        typeof textVal === "string"
+      ) {
+        row[colName] = textVal;
+      }
+    }
   }
-  try {
-    const schemaPrefix = state.resolvedTable.schema
-      ? `${quoteSingleIdentifier(state.resolvedTable.schema)}.`
-      : "";
-    const pragma = await adapter.executeReadQuery(
-      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(state.resolvedTable.table)})`,
-    );
-    if (
-      !pragma.rows ||
-      pragma.rows.length === 0 ||
-      pragma.rows[0]?.["name"] === undefined
-    ) {
-      return false;
-    }
-    const cols = pragma.rows.map((r) => String(r["name"]));
-    let hasImplicitRowid = false;
-    if (
-      ["rowid", "_rowid_", "oid"].includes(state.rawIdCol.toLowerCase()) &&
-      !cols.some((c) => c.toLowerCase() === state.rawIdCol.toLowerCase())
-    ) {
-      try {
-        await adapter.executeReadQuery(
-          `SELECT rowid FROM ${state.table} LIMIT 0`,
-        );
-        hasImplicitRowid = true;
-      } catch {
-        hasImplicitRowid = false;
-      }
-    }
-    const hasCol = (name: string): boolean =>
-      cols.some((c) => c.toLowerCase() === name.toLowerCase());
-    const hasIdOrRowidCol = (name: string): boolean =>
-      hasCol(name) ||
-      (hasImplicitRowid &&
-        ["rowid", "_rowid_", "oid"].includes(name.toLowerCase()));
-    const findCol = (name: string): string =>
-      cols.find((c) => c.toLowerCase() === name.toLowerCase()) ?? name;
-    const isPkCol = (name: string): boolean => {
-      if (
-        hasImplicitRowid &&
-        ["rowid", "_rowid_", "oid"].includes(name.toLowerCase())
-      ) {
-        return true;
-      }
-      const row = pragma.rows?.find(
-        (r) =>
-          typeof r["name"] === "string" &&
-          r["name"].toLowerCase() === name.toLowerCase(),
-      );
-      return row !== undefined && Number(row["pk"]) > 0;
-    };
-    const shouldSwapColOrder = (
-      idCandidate: string,
-      vecCandidate: string,
-    ): boolean =>
-      (isPkCol(vecCandidate) && !isPkCol(idCandidate)) ||
-      idCandidate.toLowerCase() === "vector" ||
-      vecCandidate.toLowerCase() === "id";
-
-    if (
-      canRemapDefaultId &&
-      hasCol(state.rawVectorCol) &&
-      hasCol("vector") &&
-      (!hasIdOrRowidCol(state.rawIdCol) ||
-        state.rawVectorCol.toLowerCase() !== "vector")
-    ) {
-      state.triedDefaultIdRemap = true;
-      state.rawIdCol = findCol(state.rawVectorCol);
-      state.rawVectorCol = findCol("vector");
-      state.idColumn = quoteSingleIdentifier(state.rawIdCol);
-      state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
-      state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
-      return true;
-    }
-
-    if (typeof state.lookupId === "string") {
-      if (
-        hasIdOrRowidCol(state.rawIdCol) &&
-        !hasCol(state.rawVectorCol) &&
-        hasCol(state.lookupId) &&
-        state.lookupId.toLowerCase() !== state.rawIdCol.toLowerCase()
-      ) {
-        const nextId = state.rawVectorCol;
-        const c1 = findCol(state.rawIdCol);
-        const c2 = findCol(state.lookupId);
-        if (shouldSwapColOrder(c1, c2)) {
-          state.rawIdCol = c2;
-          state.rawVectorCol = c1;
-        } else {
-          state.rawIdCol = c1;
-          state.rawVectorCol = c2;
-        }
-        state.idColumn = quoteSingleIdentifier(state.rawIdCol);
-        state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
-        state.lookupId = nextId;
-        state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
-        return true;
-      }
-      if (
-        !hasIdOrRowidCol(state.rawIdCol) &&
-        hasCol(state.rawVectorCol) &&
-        hasCol(state.lookupId) &&
-        state.lookupId.toLowerCase() !== state.rawVectorCol.toLowerCase()
-      ) {
-        const nextId = state.rawIdCol;
-        const c1 = findCol(state.rawVectorCol);
-        const c2 = findCol(state.lookupId);
-        if (shouldSwapColOrder(c1, c2)) {
-          state.rawIdCol = c2;
-          state.rawVectorCol = c1;
-        } else {
-          state.rawIdCol = c1;
-          state.rawVectorCol = c2;
-        }
-        state.idColumn = quoteSingleIdentifier(state.rawIdCol);
-        state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
-        state.lookupId = nextId;
-        state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
-        return true;
-      }
-    }
-
-    if (
-      canSwapExistingCols &&
-      hasCol(state.rawIdCol) &&
-      hasCol(state.rawVectorCol)
-    ) {
-      state.triedCustomColSwap = true;
-      const nextIdCol = findCol(state.rawVectorCol);
-      const nextVecCol = findCol(state.rawIdCol);
-      state.rawIdCol = nextIdCol;
-      state.rawVectorCol = nextVecCol;
-      state.idColumn = quoteSingleIdentifier(state.rawIdCol);
-      state.vectorColumn = quoteSingleIdentifier(state.rawVectorCol);
-      state.sql = `SELECT *, ${getVectorSelectExpression(state.vectorColumn)} as ${state.vectorAlias} FROM ${state.table} WHERE ${state.idColumn} = ? LIMIT 1`;
-      return true;
-    }
-  } catch {
-    // Ignore pragma errors
-  }
-  return false;
 }
 
 export async function recoverUnsafeIntTextColumns(
@@ -410,25 +273,12 @@ export async function recoverUnsafeIntTextColumns(
       `SELECT ${selectClause} FROM ${table}${whereClausePart}`,
       queryParams,
     );
-    const textRows = textRes.rows ?? [];
-    for (const row of rows) {
-      const rowIdx = rowIndices.get(row);
-      const textRow = rowIdx !== undefined ? textRows[rowIdx] : undefined;
-      if (textRow) {
-        for (let idx = 0; idx < unsafeIntCols.length; idx++) {
-          const colName = unsafeIntCols[idx];
-          const textVal = textRow[`__mcp_u_${String(idx)}`];
-          if (
-            colName !== undefined &&
-            typeof row[colName] === "number" &&
-            !Number.isSafeInteger(row[colName]) &&
-            typeof textVal === "string"
-          ) {
-            row[colName] = textVal;
-          }
-        }
-      }
-    }
+    applyRecoveredTextColumns(
+      rows,
+      rowIndices,
+      textRes.rows ?? [],
+      unsafeIntCols,
+    );
   } catch {
     // Fall back to row values as-is
   }

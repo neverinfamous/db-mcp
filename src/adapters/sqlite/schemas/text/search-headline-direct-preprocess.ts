@@ -142,21 +142,10 @@ function normalizeDirectHeadlineColumnInput(rawVal: unknown): unknown {
   return rawVal;
 }
 
-/** Direct MCP preprocessor for `sqlite_fts_headline`. */
-export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
-  if (
-    !isPlainZeroArgObject(raw) ||
-    !isRecord(raw) ||
-    hasDeepDirtyRegexValue(raw, false)
-  ) {
-    return INVALID_FTS_HEADLINE_INPUT;
-  }
-
-  const normalized = normalizeDirectFtsRecordKeys(
-    copySafeOwnRegexProps(raw),
-    FTS_HEADLINE_SNAKE_TO_CAMEL,
-  );
-
+function assignHeadlineDirectCoreAndMarkers(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   const tableVal = omitNullValue(
     pickDirectFtsAlias(
       normalized["table"],
@@ -201,7 +190,6 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     rawColumn !== undefined
       ? normalizeDirectHeadlineColumnInput(rawColumn)
       : undefined;
-
   const startSelVal = omitNullValue(
     pickDirectFtsAlias(
       normalized["startSel"],
@@ -219,6 +207,31 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
       normalized["stopTag"],
     ),
   );
+  if (tableVal !== undefined) rest["table"] = tableVal;
+  if (schemaVal !== undefined) rest["schema"] = schemaVal;
+  if (queryVal !== undefined) rest["query"] = queryVal;
+  if (columnVal !== undefined) rest["column"] = columnVal;
+  if (startSelVal !== undefined) rest["startSel"] = startSelVal;
+  if (stopSelVal !== undefined) rest["stopSel"] = stopSelVal;
+}
+
+/** Direct MCP preprocessor for `sqlite_fts_headline`. */
+export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
+  if (
+    !isPlainZeroArgObject(raw) ||
+    !isRecord(raw) ||
+    hasDeepDirtyRegexValue(raw, false)
+  ) {
+    return INVALID_FTS_HEADLINE_INPUT;
+  }
+
+  const normalized = normalizeDirectFtsRecordKeys(
+    copySafeOwnRegexProps(raw),
+    FTS_HEADLINE_SNAKE_TO_CAMEL,
+  );
+  const rest = omitFtsKeys(normalized, FTS_HEADLINE_CONSUMED_KEYS);
+  assignHeadlineDirectCoreAndMarkers(normalized, rest);
+
   const snippetWordsVal = normalizeDirectNegZero(
     omitNullValue(
       pickDirectFtsAlias(
@@ -254,14 +267,6 @@ export function preprocessFtsHeadlineDirectParams(raw: unknown): unknown {
     ),
   );
 
-  const rest = omitFtsKeys(normalized, FTS_HEADLINE_CONSUMED_KEYS);
-
-  if (tableVal !== undefined) rest["table"] = tableVal;
-  if (schemaVal !== undefined) rest["schema"] = schemaVal;
-  if (queryVal !== undefined) rest["query"] = queryVal;
-  if (columnVal !== undefined) rest["column"] = columnVal;
-  if (startSelVal !== undefined) rest["startSel"] = startSelVal;
-  if (stopSelVal !== undefined) rest["stopSel"] = stopSelVal;
   if (snippetWordsVal !== undefined) rest["snippetWords"] = snippetWordsVal;
   if (limitVal !== undefined) rest["limit"] = limitVal;
   if (offsetVal !== undefined) rest["offset"] = offsetVal;

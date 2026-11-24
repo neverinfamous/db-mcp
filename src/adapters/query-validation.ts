@@ -28,19 +28,10 @@ export {
   validateReadOnlySpatialFunctions,
 } from "./query-validation-lexing.js";
 
-/**
- * Validate query for safety (SQL injection prevention) using strict structural validation.
- * Strips comments and strings to reliably detect stacked queries and disallowed keywords.
- *
- * @param sql - SQL query to validate
- * @param isReadOnly - Whether to enforce read-only restrictions
- * @throws ValidationError if query violates safety rules
- */
-export function validateQuery(sql: string, isReadOnly: boolean): void {
-  if (!sql || sql.trim() === "") {
-    return; // Empty queries are validated elsewhere
-  }
-
+function stripSqlCommentsAndLiterals(sql: string): {
+  strippedStringsOnly: string;
+  strippedAll: string;
+} {
   let strippedStringsOnly = "";
   let strippedAll = "";
   let inString = false;
@@ -49,7 +40,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   let inLineComment = false;
 
   for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
+    const c = sql[i] ?? "";
     const next = sql[i + 1] || "";
 
     if (inBlockComment) {
@@ -70,38 +61,27 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       continue;
     }
     if (inString) {
-      if (c === stringChar) {
-        if (stringChar !== "]" && next === stringChar) {
-          if (stringChar !== "'") {
-            strippedStringsOnly += c;
-            strippedStringsOnly += next;
-          }
-          i++; // escape
-        } else {
-          inString = false;
-          if (stringChar !== "'") {
-            strippedStringsOnly += c;
-          }
-          strippedAll += c;
-        }
-      } else {
-        if (stringChar !== "'") {
-          strippedStringsOnly += c;
-        }
+      if (c !== stringChar) {
+        if (stringChar !== "'") strippedStringsOnly += c;
+        continue;
       }
-      continue;
-    }
-
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      inString = true;
-      stringChar = c === "[" ? "]" : c;
-      if (stringChar !== "'") {
-        strippedStringsOnly += c;
+      if (stringChar !== "]" && next === stringChar) {
+        if (stringChar !== "'") strippedStringsOnly += c + next;
+        i++; // escape
+        continue;
       }
+      inString = false;
+      if (stringChar !== "'") strippedStringsOnly += c;
       strippedAll += c;
       continue;
     }
-
+    if (c === "'" || c === '"' || c === "`" || c === "[") {
+      inString = true;
+      stringChar = c === "[" ? "]" : c;
+      if (stringChar !== "'") strippedStringsOnly += c;
+      strippedAll += c;
+      continue;
+    }
     if (c === "-" && next === "-") {
       inLineComment = true;
       i++;
@@ -112,14 +92,15 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       i++;
       continue;
     }
-
     strippedStringsOnly += c;
     strippedAll += c;
   }
 
-  // Security check for blocked pragmas that mutate state (after comment stripping)
-  const pragmaMatches = strippedStringsOnly.matchAll(PRAGMA_MATCH_PATTERN);
-  for (const match of pragmaMatches) {
+  return { strippedStringsOnly, strippedAll };
+}
+
+function assertNoBlockedPragmas(strippedStringsOnly: string): void {
+  for (const match of strippedStringsOnly.matchAll(PRAGMA_MATCH_PATTERN)) {
     if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
       throw new ValidationError(
         `Mutating PRAGMA '${match[1]}' is blocked for security`,
@@ -127,44 +108,146 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       );
     }
   }
+}
 
-  const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
-
+function checkStackedStatements(rootStmt: string): boolean {
   // [INVARIANT]: `strippedAll` has already removed all string literals, quoted
   // identifiers, and SQL comments, and `rootStmt` stripped leading semicolons.
   // SQLite statements cannot be stacked without an internal `;` token, so skip
   // the expensive PEG `sqliteParser` pass when no internal semicolon exists.
   const hasInternalSemicolon = rootStmt.replace(/[;\s]+$/, "").includes(";");
+  if (!hasInternalSemicolon) {
+    return false;
+  }
 
   let ast: unknown = null;
   let parseError = false;
-  if (hasInternalSemicolon) {
-    try {
-      ast = sqliteParser(rootStmt);
-    } catch {
-      parseError = true;
-    }
-
-    if (ast !== null && typeof ast === "object" && "statement" in ast) {
-      const stmt = ast.statement;
-      if (Array.isArray(stmt) && stmt.length > 1) {
-        throw new ValidationError(
-          "Multiple stacked statements are not allowed.",
-          "DB_DANGEROUS_PATTERN",
-        );
-      }
-    } else if (parseError) {
-      if (
-        !isSingleCreateTriggerStatement(rootStmt) &&
-        MULTIPLE_STMT_PATTERN.test(rootStmt)
-      ) {
-        throw new ValidationError(
-          "Multiple stacked statements are not allowed.",
-          "DB_DANGEROUS_PATTERN",
-        );
-      }
-    }
+  try {
+    ast = sqliteParser(rootStmt);
+  } catch {
+    parseError = true;
   }
+
+  if (ast !== null && typeof ast === "object" && "statement" in ast) {
+    if (Array.isArray(ast.statement) && ast.statement.length > 1) {
+      throw new ValidationError(
+        "Multiple stacked statements are not allowed.",
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
+    return false;
+  }
+
+  if (
+    parseError &&
+    !isSingleCreateTriggerStatement(rootStmt) &&
+    MULTIPLE_STMT_PATTERN.test(rootStmt)
+  ) {
+    throw new ValidationError(
+      "Multiple stacked statements are not allowed.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+  return parseError;
+}
+
+function assertReadOnlyQuerySafe(
+  effectiveStmt: string,
+  effectiveStringsOnly: string,
+): void {
+  const isSafeRead = SAFE_READ_PATTERN.test(effectiveStmt);
+  const writeMatch = WRITE_MATCH_PATTERN.exec(effectiveStmt);
+  const isExplain = /^\s*EXPLAIN\b/i.test(effectiveStmt);
+
+  if (writeMatch && !isExplain) {
+    throw new ValidationError(
+      `Read-only mode: ${writeMatch[1]?.toUpperCase() ?? "WRITE"} statements are not allowed`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+
+  // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '('),
+  // as well as argument-less mutating PRAGMAs (wal_checkpoint, optimize, incremental_vacuum, shrink_memory)
+  const pragmaTargetStringsOnly = effectiveStringsOnly.replace(
+    /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
+    "",
+  );
+  const isMutatingPragma =
+    /^\s*PRAGMA\s+[^=]+\s*(?:=|\()/i.test(pragmaTargetStringsOnly) ||
+    /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i.test(
+      pragmaTargetStringsOnly,
+    );
+
+  // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
+  const isReadOnlyPragmaFn =
+    /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
+      pragmaTargetStringsOnly,
+    );
+
+  if (isMutatingPragma && !isReadOnlyPragmaFn) {
+    throw new ValidationError(
+      `Read-only mode: mutating PRAGMA statements are not allowed`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+
+  if (!isSafeRead) {
+    throw new ValidationError(
+      `Read-only mode violation: statement contains disallowed keywords`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+}
+
+function assertWriteQueryAllowed(effectiveStmt: string): void {
+  if (/^\s*ATTACH\b/i.test(effectiveStmt)) {
+    throw new ValidationError(
+      "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+  if (/^\s*DETACH\b/i.test(effectiveStmt)) {
+    throw new ValidationError(
+      "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+  if (!DDL_PATTERN.test(effectiveStmt)) {
+    return;
+  }
+  const authCtx = getAuthContext();
+  if (
+    authCtx &&
+    authCtx.authenticated &&
+    !authCtx.scopes.includes("admin") &&
+    !authCtx.scopes.includes("full")
+  ) {
+    throw new ValidationError(
+      "DDL operations (CREATE, DROP, ALTER) require 'admin' or 'full' scope",
+      "DB_ADMIN_REQUIRED",
+    );
+  }
+}
+
+/**
+ * Validate query for safety (SQL injection prevention) using strict structural validation.
+ * Strips comments and strings to reliably detect stacked queries and disallowed keywords.
+ *
+ * @param sql - SQL query to validate
+ * @param isReadOnly - Whether to enforce read-only restrictions
+ * @throws ValidationError if query violates safety rules
+ */
+export function validateQuery(sql: string, isReadOnly: boolean): void {
+  if (!sql || sql.trim() === "") {
+    return; // Empty queries are validated elsewhere
+  }
+
+  const { strippedStringsOnly, strippedAll } =
+    stripSqlCommentsAndLiterals(sql);
+  assertNoBlockedPragmas(strippedStringsOnly);
+
+  const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
+  const parseError = checkStackedStatements(rootStmt);
 
   const effectiveStmt = /^WITH\b/i.test(rootStmt)
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
@@ -186,75 +269,9 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   }
 
   if (isReadOnly) {
-    const isSafeRead = SAFE_READ_PATTERN.test(effectiveStmt);
-    const writeMatch = WRITE_MATCH_PATTERN.exec(effectiveStmt);
-    const isExplain = /^\s*EXPLAIN\b/i.test(effectiveStmt);
-
-    if (writeMatch && !isExplain) {
-      throw new ValidationError(
-        `Read-only mode: ${writeMatch[1]?.toUpperCase() ?? "WRITE"} statements are not allowed`,
-        "DB_READ_ONLY_VIOLATION",
-      );
-    }
-
-    // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '('),
-    // as well as argument-less mutating PRAGMAs (wal_checkpoint, optimize, incremental_vacuum, shrink_memory)
-    const pragmaTargetStringsOnly = effectiveStringsOnly.replace(
-      /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
-      "",
-    );
-    const isMutatingPragma =
-      /^\s*PRAGMA\s+[^=]+\s*(?:=|\()/i.test(pragmaTargetStringsOnly) ||
-      /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i.test(
-        pragmaTargetStringsOnly,
-      );
-
-    // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
-    const isReadOnlyPragmaFn =
-      /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
-        pragmaTargetStringsOnly,
-      );
-
-    if (isMutatingPragma && !isReadOnlyPragmaFn) {
-      throw new ValidationError(
-        `Read-only mode: mutating PRAGMA statements are not allowed`,
-        "DB_READ_ONLY_VIOLATION",
-      );
-    }
-
-    if (!isSafeRead) {
-      throw new ValidationError(
-        `Read-only mode violation: statement contains disallowed keywords`,
-        "DB_READ_ONLY_VIOLATION",
-      );
-    }
+    assertReadOnlyQuerySafe(effectiveStmt, effectiveStringsOnly);
   } else {
-    if (/^\s*ATTACH\b/i.test(effectiveStmt)) {
-      throw new ValidationError(
-        "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
-        "DB_DANGEROUS_PATTERN",
-      );
-    }
-    if (/^\s*DETACH\b/i.test(effectiveStmt)) {
-      throw new ValidationError(
-        "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
-        "DB_DANGEROUS_PATTERN",
-      );
-    }
-    if (DDL_PATTERN.test(effectiveStmt)) {
-      const authCtx = getAuthContext();
-      if (
-        authCtx &&
-        authCtx.authenticated &&
-        !authCtx.scopes.includes("admin") &&
-        !authCtx.scopes.includes("full")
-      ) {
-        throw new ValidationError(
-          "DDL operations (CREATE, DROP, ALTER) require 'admin' or 'full' scope",
-          "DB_ADMIN_REQUIRED",
-        );
-      }
-    }
+    assertWriteQueryAllowed(effectiveStmt);
   }
 
   const match = UNSAFE_PATTERN.exec(strippedStringsOnly);

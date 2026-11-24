@@ -10,24 +10,15 @@
  */
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  FORBIDDEN_CORE_OWN_KEYS,
-  hasForbiddenCoreOwnKeys,
-} from "../core/queries-direct-preprocess.js";
-import { isNonPlainObject } from "../schema/tables-preprocess.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   applyNormalizeValidateTableShift,
   unwrapNormalizeValidateContainer,
 } from "./normalize-validate-codemode-helpers.js";
 import { INVALID_NORMALIZE_VALIDATE_INPUT } from "./normalize-validate-direct-preprocess.js";
+import { hasDisallowedObjectValue } from "./normalize-validate-dirty-guards.js";
 import {
   applyCodeModeDottedShorthands,
-  isMapInstance,
   isRegExpValue,
   isSetInstance,
 } from "./regex-codemode-helpers.js";
@@ -82,11 +73,6 @@ const VALIDATE_ALIAS_MAP: Readonly<Record<string, string>> = {
   maxInvalidRows: "maxInvalid", maxErrors: "maxInvalid",
 };
 
-const VALIDATE_REGEX_SLOT_KEYS = new Set([
-  "pattern", "type", "validationType", "validation_type", "format", "mode", "rule", "validator",
-  "customPattern", "custom_pattern", "regex", "regexp", "customRegex", "custom_regex", "expr", "expression",
-]);
-
 const EMPTY_STRING_FALLBACK_CANONICALS = new Set([
   "table", "column", "schema", "mode", "pattern",
   "customPattern", "customFlags", "limit", "offset", "maxInvalid",
@@ -96,120 +82,6 @@ const NORMALIZE_OPTIONAL_KEYS = ["schema", "conditions", "whereClause", "limit",
 const VALIDATE_OPTIONAL_KEYS = [
   "schema", "customPattern", "customFlags", "conditions", "whereClause", "limit", "offset", "maxInvalid",
 ] as const;
-
-function hasDisallowedObjectValue(
-  val: unknown,
-  allowRegExp = false,
-  allowTupleTailRegExp = false,
-  seen = new WeakSet(),
-): boolean {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
-    return true;
-  }
-  if (isRegExpValue(val)) {
-    return !allowRegExp;
-  }
-  if (isNonPlainObject(val)) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) return true;
-    seen.add(val);
-    try {
-      for (let i = 0; i < val.length; i++) {
-        if (
-          !Object.hasOwn(val, String(i)) ||
-          hasDisallowedObjectValue(
-            val[i],
-            allowRegExp ||
-              (allowTupleTailRegExp && i >= 1 && isRegExpValue(val[i])),
-            false,
-            seen,
-          )
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isSetInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) return true;
-    seen.add(val);
-    try {
-      let idx = 0;
-      for (const item of val) {
-        if (
-          hasDisallowedObjectValue(
-            item,
-            allowRegExp ||
-              (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)),
-            false,
-            seen,
-          )
-        ) {
-          return true;
-        }
-        idx++;
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isMapInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) return true;
-    seen.add(val);
-    try {
-      for (const [k, v] of val.entries()) {
-        if (
-          typeof k === "symbol" ||
-          typeof k === "function" ||
-          (typeof k === "object" && k !== null) ||
-          FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
-          hasDisallowedObjectValue(
-            v,
-            allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(String(k)),
-            false,
-            seen,
-          )
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    seen.add(val);
-    try {
-      return Object.entries(val).some(([key, entryVal]) =>
-        hasDisallowedObjectValue(
-          entryVal,
-          allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(key),
-          false,
-          seen,
-        ),
-      );
-    } finally {
-      seen.delete(val);
-    }
-  }
-  return true;
-}
 
 function unwrapSingleScalarOrRegExp(
   out: Record<string, unknown>,
@@ -236,6 +108,37 @@ function unwrapSingleScalarOrRegExp(
     typeof out[aliasKeyToDelete] !== "string"
   ) {
     Reflect.deleteProperty(out, aliasKeyToDelete);
+  }
+}
+
+function normalizeRegExpPatternSlots(
+  out: Record<string, unknown>,
+  targetField: "mode" | "pattern",
+): void {
+  const isEmptyFlagField = (k: string): boolean =>
+    out[k] === undefined ||
+    out[k] === null ||
+    (typeof out[k] === "string" && out[k].trim() === "");
+  for (const regexKey of ["pattern", "customPattern"] as const) {
+    const rawRegex = out[regexKey];
+    if (
+      rawRegex === null ||
+      typeof rawRegex !== "object" ||
+      !isRegExpValue(rawRegex)
+    ) {
+      continue;
+    }
+    const source = rawRegex.source;
+    const rxFlags = rawRegex.flags;
+    if (regexKey === "pattern" && targetField === "pattern") {
+      if (isEmptyFlagField("customPattern")) out["customPattern"] = source;
+      out["pattern"] = "custom";
+    } else {
+      out[regexKey] = source;
+    }
+    if (rxFlags !== "" && isEmptyFlagField("customFlags")) {
+      out["customFlags"] = rxFlags;
+    }
   }
 }
 
@@ -286,30 +189,7 @@ function normalizeCodeModeSharedCore(
   ]) {
     unwrapSingleScalarOrRegExp(out, k);
   }
-
-  for (const regexKey of ["pattern", "customPattern"] as const) {
-    const rawRegex = out[regexKey];
-    if (rawRegex !== null && typeof rawRegex === "object" && isRegExpValue(rawRegex)) {
-      const source = rawRegex.source;
-      const rxFlags = rawRegex.flags;
-      const isEmptyFlagField = (k: string): boolean =>
-        out[k] === undefined ||
-        out[k] === null ||
-        (typeof out[k] === "string" && out[k].trim() === "");
-      if (regexKey === "pattern" && targetField === "pattern") {
-        if (isEmptyFlagField("customPattern")) out["customPattern"] = source;
-        out["pattern"] = "custom";
-        if (rxFlags !== "" && isEmptyFlagField("customFlags")) {
-          out["customFlags"] = rxFlags;
-        }
-      } else {
-        out[regexKey] = source;
-        if (rxFlags !== "" && isEmptyFlagField("customFlags")) {
-          out["customFlags"] = rxFlags;
-        }
-      }
-    }
-  }
+  normalizeRegExpPatternSlots(out, targetField);
 
   applyCodeModeDottedShorthands(out, false);
   applyNormalizeValidateTableShift(out, targetField);

@@ -18,22 +18,19 @@ import {
 } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { normalizeParams } from "../../../../codemode/normalization/index.js";
+import { isMapValue, isSetValue } from "../json-helpers/helpers.js";
 
 export function unwrapJsonTupleOrMapParams(
   params: unknown,
   methodName: string,
 ): unknown {
-  const isSetVal = (v: unknown): v is Iterable<unknown> =>
-    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
-  const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
-    v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
-  if (isMapVal(params)) {
+  if (isMapValue(params)) {
     return Object.fromEntries(params.entries());
   }
   let tupleArr: unknown[] | undefined;
   if (Array.isArray(params)) {
     tupleArr = params;
-  } else if (isSetVal(params)) {
+  } else if (isSetValue(params)) {
     tupleArr = Array.from(params);
   } else if (
     isRecord(params) &&
@@ -43,9 +40,9 @@ export function unwrapJsonTupleOrMapParams(
     const tblVal = params["table"];
     if (Array.isArray(tblVal)) {
       tupleArr = tblVal;
-    } else if (isSetVal(tblVal)) {
+    } else if (isSetValue(tblVal)) {
       tupleArr = Array.from(tblVal);
-    } else if (isMapVal(tblVal)) {
+    } else if (isMapValue(tblVal)) {
       return Object.fromEntries(tblVal.entries());
     }
   }
@@ -53,8 +50,8 @@ export function unwrapJsonTupleOrMapParams(
   if (tupleArr.length === 0) return {};
   if (tupleArr.length === 1) {
     const single = tupleArr[0];
-    if (isMapVal(single)) return Object.fromEntries(single.entries());
-    if (Array.isArray(single) || isSetVal(single)) {
+    if (isMapValue(single)) return Object.fromEntries(single.entries());
+    if (Array.isArray(single) || isSetValue(single)) {
       return unwrapJsonTupleOrMapParams(single, methodName);
     }
     if (isRecord(single)) {
@@ -133,11 +130,9 @@ export function isRowidAlias(
 
 export function unwrapSinglePathParam(params: unknown): unknown {
   if (!isRecord(params)) return params;
-  const rawPath =
-    params["path"] instanceof Set ||
-    Object.prototype.toString.call(params["path"]) === "[object Set]"
-      ? Array.from(params["path"] as Iterable<unknown>)
-      : params["path"];
+  const rawPath = isSetValue(params["path"])
+    ? Array.from(params["path"])
+    : params["path"];
   if (
     Array.isArray(rawPath) &&
     rawPath.length === 1 &&
@@ -179,11 +174,9 @@ export function unwrapSingleStringFields(
   if (!isRecord(params)) return params;
   let updated: Record<string, unknown> | undefined;
   for (const key of keys) {
-    const rawVal =
-      params[key] instanceof Set ||
-      Object.prototype.toString.call(params[key]) === "[object Set]"
-        ? Array.from(params[key] as Iterable<unknown>)
-        : params[key];
+    const rawVal = isSetValue(params[key])
+      ? Array.from(params[key])
+      : params[key];
     if (
       Array.isArray(rawVal) &&
       rawVal.length === 1 &&
@@ -244,6 +237,53 @@ export function splitLastUnquotedDot(
   };
 }
 
+async function resolveSingleNormalizedCondition(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  resolvedTarget: { table: string; safeTable: string; schema?: string },
+  condColumn: string,
+  allowSwappedSchema: boolean,
+  resolvedColMap: Map<string, string>,
+): Promise<void> {
+  const rawCondCol = quoteTableColumn(
+    condColumn,
+    resolvedTarget.table,
+    resolvedTarget.schema,
+  );
+  try {
+    const resolvedCondCol = await validateColumnExists(
+      adapter,
+      rawTable,
+      condColumn,
+      allowSwappedSchema,
+    );
+    if (
+      resolvedCondCol.toLowerCase() ===
+        unquoteIdentifier(condColumn).toLowerCase() ||
+      resolvedCondCol.toLowerCase() ===
+        unquoteIdentifier(rawCondCol).toLowerCase()
+    ) {
+      resolvedColMap.set(condColumn, resolvedCondCol);
+    }
+  } catch (colErr: unknown) {
+    if (!isRowidAlias(condColumn, resolvedTarget.table, resolvedTarget.schema)) {
+      throw colErr;
+    }
+    try {
+      const safeRowidCol = quoteTableColumn(
+        condColumn,
+        resolvedTarget.table,
+        resolvedTarget.schema,
+      );
+      await adapter.executeReadQuery(
+        `SELECT ${safeRowidCol} FROM ${resolvedTarget.safeTable} LIMIT 0`,
+      );
+    } catch {
+      throw colErr;
+    }
+  }
+}
+
 export async function resolveNormalizedConditions<
   T extends { column: string; isExpression?: boolean | undefined },
 >(
@@ -255,50 +295,22 @@ export async function resolveNormalizedConditions<
 ): Promise<T[] | undefined> {
   if (!conditions) return undefined;
   const resolvedColMap = new Map<string, string>();
-  for (const cond of conditions) {
-    if (!cond.isExpression) {
-      const rawCondCol = quoteTableColumn(
-        cond.column,
-        resolvedTarget.table,
-        resolvedTarget.schema,
-      );
-      try {
-        const resolvedCondCol = await validateColumnExists(
+  const nonExprConditions = conditions.filter((c) => !c.isExpression);
+
+  await nonExprConditions.reduce<Promise<void>>(
+    (chain, cond) =>
+      chain.then(() =>
+        resolveSingleNormalizedCondition(
           adapter,
           rawTable,
+          resolvedTarget,
           cond.column,
           allowSwappedSchema,
-        );
-        if (
-          resolvedCondCol.toLowerCase() ===
-            unquoteIdentifier(cond.column).toLowerCase() ||
-          resolvedCondCol.toLowerCase() ===
-            unquoteIdentifier(rawCondCol).toLowerCase()
-        ) {
-          resolvedColMap.set(cond.column, resolvedCondCol);
-        }
-      } catch (colErr: unknown) {
-        if (
-          isRowidAlias(cond.column, resolvedTarget.table, resolvedTarget.schema)
-        ) {
-          try {
-            const safeRowidCol = quoteTableColumn(
-              cond.column,
-              resolvedTarget.table,
-              resolvedTarget.schema,
-            );
-            await adapter.executeReadQuery(
-              `SELECT ${safeRowidCol} FROM ${resolvedTarget.safeTable} LIMIT 0`,
-            );
-          } catch {
-            throw colErr;
-          }
-        } else {
-          throw colErr;
-        }
-      }
-    }
-  }
+          resolvedColMap,
+        ),
+      ),
+    Promise.resolve(),
+  );
   return normalizeConvenienceConditions(
     conditions,
     resolvedTarget.table,

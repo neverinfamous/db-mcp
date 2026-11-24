@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
-import { getNativeDatabase } from "../../../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../../utils/errors/index.js";
@@ -17,20 +16,360 @@ import {
   isSameFileOrRealpath,
 } from "./vacuum-into.js";
 import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
-import { isRecord } from "../../../../../utils/type-guards.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { stripSqlCommentsAndLiterals } from "./restore-helpers.js";
 import {
-  stripSqlCommentsAndLiterals,
-  quoteColumnIdentifier,
-  formatSqlValue,
   writeToStream,
   hasTrailingLineComment,
   collectDumpTableMetadata,
   validateCleanSchemaIdentifier,
-} from "./restore-helpers.js";
+  dumpSingleTableData,
+  type DumpTableDescriptor,
+} from "./dump-helpers.js";
 
 const INVALID_DUMP_SCHEMA_SUGGESTION =
   "Specify a valid schema name (e.g., 'main', 'temp', or an attached database name).";
+
+function dumpValidationError(
+  message: string,
+  outputPath: string,
+  code?: string,
+  suggestion?: string,
+): Record<string, unknown> {
+  const err = new ValidationError(
+    message,
+    code,
+    suggestion !== undefined ? { suggestion } : undefined,
+  );
+  return { ...formatHandlerError(err), path: outputPath };
+}
+
+async function validateDumpSchema(
+  adapter: SqliteAdapter,
+  outputPath: string,
+  schema: string | undefined,
+): Promise<
+  | { ok: true; targetSchema: string }
+  | { ok: false; errorResponse: Record<string, unknown> }
+> {
+  if (schema === undefined) return { ok: true, targetSchema: "main" };
+
+  let cleanSchema: string;
+  try {
+    cleanSchema = validateCleanSchemaIdentifier(schema, INVALID_DUMP_SCHEMA_SUGGESTION);
+  } catch (e: unknown) {
+    return { ok: false, errorResponse: { ...formatHandlerError(e), path: outputPath } };
+  }
+
+  const lowerSchema = cleanSchema.toLowerCase();
+  if (lowerSchema !== "main" && lowerSchema !== "temp") {
+    const dbList = await adapter.executeQuery("PRAGMA database_list");
+    if (!(dbList.rows ?? []).some((r) => rowString(r, "name").toLowerCase() === lowerSchema)) {
+      return {
+        ok: false,
+        errorResponse: {
+          ...formatHandlerError(
+            new ResourceNotFoundError(
+              `Database schema '${cleanSchema}' is not attached or does not exist`,
+              "DATABASE_NOT_FOUND",
+              { resourceType: "database", resourceName: cleanSchema },
+            ),
+          ),
+          path: outputPath,
+        },
+      };
+    }
+  }
+  return { ok: true, targetSchema: cleanSchema };
+}
+
+async function validateDumpTarget(
+  adapter: SqliteAdapter,
+  outputPath: string,
+  schema: string | undefined,
+): Promise<
+  | { ok: true; resolvedPath: string; targetSchema: string }
+  | { ok: false; errorResponse: Record<string, unknown> }
+> {
+  const pathOutcome = resolveSafeOutputPath(adapter, outputPath);
+  if ("error" in pathOutcome) {
+    return { ok: false, errorResponse: { ...pathOutcome.error, path: outputPath } };
+  }
+  const { resolvedPath } = pathOutcome;
+  if (isSameFileOrRealpath(resolvedPath, nodePath.resolve(adapter.getConfiguredPath()))) {
+    return {
+      ok: false,
+      errorResponse: dumpValidationError("Cannot dump to the currently active database file.", outputPath),
+    };
+  }
+  if (/\.(db|sqlite|sqlite3|csv|tsv)$/i.test(resolvedPath)) {
+    return {
+      ok: false,
+      errorResponse: dumpValidationError(
+        "Output file must be a SQL dump file (.sql), not a binary database or CSV file.",
+        outputPath,
+        "INVALID_DUMP_FILE",
+        "Specify an output path ending in '.sql' for SQL text dumps, or use sqlite_backup / sqlite_vacuum_into for binary database backups.",
+      ),
+    };
+  }
+  const dir = nodePath.dirname(resolvedPath);
+  try {
+    if (!fs.statSync(dir).isDirectory()) throw new Error("Parent is not a directory");
+  } catch {
+    return {
+      ok: false,
+      errorResponse: dumpValidationError(
+        "Target parent directory does not exist",
+        outputPath,
+        "DIRECTORY_NOT_FOUND",
+        "Create the target directory before initiating SQL dump.",
+      ),
+    };
+  }
+  const targetStats = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+  if (targetStats !== undefined) {
+    return {
+      ok: false,
+      errorResponse: targetStats.isDirectory()
+        ? dumpValidationError("Output path is a directory. SQL Dump requires a file path.", outputPath, "IS_DIRECTORY")
+        : dumpValidationError(
+            "Output file already exists",
+            outputPath,
+            "FILE_ALREADY_EXISTS",
+            "The specified output file already exists. Specify a different file path or remove the existing file.",
+          ),
+    };
+  }
+
+  const schemaCheck = await validateDumpSchema(adapter, outputPath, schema);
+  if (!schemaCheck.ok) return schemaCheck;
+  return { ok: true, resolvedPath, targetSchema: schemaCheck.targetSchema };
+}
+
+async function waitForStreamReady(
+  stream: fs.WriteStream,
+  getStreamError: () => Error | null,
+): Promise<void> {
+  await new Promise<void>((resolve, reject): void => {
+    const existingErr = getStreamError();
+    if (existingErr) {
+      reject(existingErr);
+      return;
+    }
+    const onReady = (): void => {
+      stream.removeListener("error", onError);
+      resolve();
+    };
+    const onError = (err: Error): void => {
+      stream.removeListener("ready", onReady);
+      reject(err);
+    };
+    stream.once("ready", onReady);
+    stream.once("error", onError);
+  });
+}
+
+async function finishDumpStream(
+  stream: fs.WriteStream,
+  getStreamError: () => Error | null,
+): Promise<void> {
+  await new Promise<void>((resolve, reject): void => {
+    const existingErr = getStreamError();
+    if (existingErr) {
+      reject(existingErr);
+      return;
+    }
+    stream.end((err: Error | null | undefined): void => {
+      const activeErr = err ?? getStreamError();
+      if (activeErr) {
+        reject(activeErr);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+async function cleanupFailedDump(
+  stream: fs.WriteStream,
+  resolvedPath: string,
+): Promise<void> {
+  await new Promise<void>((resolve) => {
+    if (stream.closed || stream.destroyed) {
+      resolve();
+      return;
+    }
+    stream.once("close", () => resolve());
+    stream.destroy();
+  });
+  try {
+    if (fs.existsSync(resolvedPath)) fs.unlinkSync(resolvedPath);
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+async function exportSchemaObjects(
+  stream: fs.WriteStream,
+  targetSchema: string,
+  runSchemaQuery: (sql: string, qParams?: unknown[]) => ReturnType<SqliteAdapter["executeQuery"]>,
+): Promise<{ tables: DumpTableDescriptor[]; deferredTriggerDdl: string[] }> {
+  const lowerTargetSchema = targetSchema.toLowerCase();
+  const isMainSchema = lowerTargetSchema === "main";
+  const masterTable = isMainSchema
+    ? "sqlite_master"
+    : lowerTargetSchema === "temp"
+      ? "sqlite_temp_master"
+      : `${quoteSingleIdentifier(targetSchema)}.sqlite_master`;
+
+  const tableListResult = await runSchemaQuery("PRAGMA table_list");
+  const shadowTables = new Set<string>();
+  for (const r of tableListResult.rows ?? []) {
+    const rowSchema = r["schema"] !== undefined ? rowString(r, "schema") : "main";
+    if (((rowSchema === "" && isMainSchema) || rowSchema.toLowerCase() === lowerTargetSchema) && r["type"] === "shadow") {
+      shadowTables.add(rowString(r, "name"));
+    }
+  }
+
+  const schemaResult = await runSchemaQuery(
+    `SELECT type, name, sql FROM ${masterTable} WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 END, name`,
+  );
+
+  const tables: DumpTableDescriptor[] = [];
+  const deferredTriggerDdl: string[] = [];
+  for (const row of schemaResult.rows ?? []) {
+    const name = rowString(row, "name");
+    if (shadowTables.has(name)) continue;
+
+    const sqlStr = String(row["sql"]);
+    const type = rowString(row, "type");
+    const terminator = hasTrailingLineComment(sqlStr) ? "\n;\n" : ";\n";
+    if (type === "trigger") {
+      deferredTriggerDdl.push(`${sqlStr}${terminator}`);
+      continue;
+    }
+    stream.write(`${sqlStr}${terminator}`);
+    if (type !== "table") continue;
+
+    const cleanSql = stripSqlCommentsAndLiterals(sqlStr, false);
+    const isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanSql);
+    let shouldDumpData = !isVirtual;
+    if (isVirtual && /\bUSING\s+(FTS[345]?\b|RTREE\b|GEOPOLY\b|VEC0\b)/.test(cleanSql.toUpperCase())) {
+      shouldDumpData = !(/\bUSING\s+FTS[45]\b/i.test(cleanSql) && /\bCONTENT\s*=\s*(?:''|"")/i.test(sqlStr));
+    }
+    if (shouldDumpData) {
+      const isFts = isVirtual && /\bUSING\s+FTS[345]?\b/i.test(cleanSql);
+      tables.push({ name, isWithoutRowid: /\bWITHOUT\s+ROWID\b/i.test(cleanSql), isVirtual, isFts });
+    }
+  }
+
+  const systemTablesResult = await runSchemaQuery(
+    `SELECT name FROM ${masterTable} WHERE type = 'table' AND (name = 'sqlite_sequence' OR name LIKE 'sqlite\\_stat%' ESCAPE '\\') ORDER BY name`,
+  );
+  for (const r of systemTablesResult.rows ?? []) {
+    tables.push({ name: rowString(r, "name"), isWithoutRowid: false });
+  }
+  return { tables, deferredTriggerDdl };
+}
+
+async function writeFullDumpToStream(
+  adapter: SqliteAdapter,
+  stream: fs.WriteStream,
+  getStreamError: () => Error | null,
+  targetSchema: string,
+  progress: ReturnType<typeof buildProgressContext>,
+): Promise<void> {
+  await waitForStreamReady(stream, getStreamError);
+  stream.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
+  await sendProgress(progress, 2, 4, "Exporting schema...");
+
+  const isMainSchema = targetSchema.toLowerCase() === "main";
+  const quotedTargetSchema = quoteSingleIdentifier(targetSchema);
+  const runSchemaQuery = (sql: string, qParams?: unknown[]): ReturnType<SqliteAdapter["executeQuery"]> =>
+    isMainSchema ? adapter.executeReadQuery(sql, qParams) : adapter.executeQuery(sql, qParams);
+
+  const { tables, deferredTriggerDdl } = await exportSchemaObjects(stream, targetSchema, runSchemaQuery);
+  const metadata =
+    tables.length > 0
+      ? await collectDumpTableMetadata(adapter, tables, targetSchema)
+      : {
+          pkColumnsByTable: new Map<string, string[]>(),
+          allColumnsByTable: new Map<string, string[]>(),
+          allColNamesLowerByTable: new Map<string, Set<string>>(),
+        };
+
+  await sendProgress(progress, 3, 4, "Exporting data...");
+  await tables.reduce<Promise<void>>(async (prev, tableObj) => {
+    await prev;
+    await dumpSingleTableData(adapter, stream, getStreamError, runSchemaQuery, tableObj, quotedTargetSchema, metadata);
+  }, Promise.resolve());
+
+  await deferredTriggerDdl.reduce<Promise<void>>(async (prev, triggerDdl) => {
+    await prev;
+    await writeToStream(stream, triggerDdl, getStreamError);
+  }, Promise.resolve());
+
+  await writeToStream(stream, "COMMIT;\n", getStreamError);
+  await finishDumpStream(stream, getStreamError);
+}
+
+async function handleDump(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input;
+  try {
+    // [INVARIANT] Gate Code Mode container/quote/snake_case/blank-canonical
+    // heuristics behind context.isCodeMode === true so direct MCP calls
+    // validate literally.
+    input = isCodeMode
+      ? SqlDumpCodeModeValidationSchema.parse(params)
+      : SqlDumpValidationSchema.parse(params);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  if (!adapter.isNativeBackend()) {
+    return {
+      ...dumpValidationError("SQL Dump is not available in WASM mode (no file system access).", input.outputPath),
+      success: false,
+      wasmLimitation: true,
+    };
+  }
+
+  const targetResult = await validateDumpTarget(adapter, input.outputPath, input.schema);
+  if (!targetResult.ok) return targetResult.errorResponse;
+
+  const progress = buildProgressContext(context);
+  const start = Date.now();
+  await sendProgress(progress, 1, 4, "Preparing dump file...");
+
+  const stream = fs.createWriteStream(targetResult.resolvedPath, { encoding: "utf8" });
+  let streamError: Error | null = null;
+  stream.on("error", (err) => {
+    streamError = err;
+  });
+  const getStreamError = (): Error | null => streamError;
+
+  try {
+    await writeFullDumpToStream(adapter, stream, getStreamError, targetResult.targetSchema, progress);
+  } catch (err) {
+    await cleanupFailedDump(stream, targetResult.resolvedPath);
+    const error = err instanceof Error ? err : new Error(String(err));
+    return { ...formatHandlerError(error), path: input.outputPath };
+  }
+
+  await sendProgress(progress, 4, 4, "Dump complete");
+  return {
+    success: true,
+    message: `Database successfully dumped to ${input.outputPath}`,
+    path: input.outputPath,
+    durationMs: Date.now() - start,
+  };
+}
 
 /**
  * Dump database to SQL text file
@@ -44,453 +383,7 @@ export function createDumpTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: SqlDumpOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("Dump Database to SQL Text"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      let input;
-      try {
-        // [INVARIANT] Gate Code Mode container/quote/snake_case/blank-canonical
-        // heuristics behind context.isCodeMode === true so direct MCP calls
-        // validate literally.
-        input = isCodeMode
-          ? SqlDumpCodeModeValidationSchema.parse(params)
-          : SqlDumpValidationSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      if (!adapter.isNativeBackend()) {
-        return {
-          ...formatHandlerError(
-            new ValidationError("SQL Dump is not available in WASM mode (no file system access)."),
-          ),
-          success: false,
-          wasmLimitation: true,
-          path: input.outputPath,
-        };
-      }
-
-      const pathOutcome = resolveSafeOutputPath(adapter, input.outputPath);
-      if ("error" in pathOutcome) {
-        return {
-          ...pathOutcome.error,
-          path: input.outputPath,
-        };
-      }
-      const { resolvedPath } = pathOutcome;
-
-      const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-      if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
-        return {
-          ...formatHandlerError(new ValidationError("Cannot dump to the currently active database file.")),
-          path: input.outputPath,
-        };
-      }
-
-      if (/\.(db|sqlite|sqlite3|csv|tsv)$/i.test(resolvedPath)) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "Output file must be a SQL dump file (.sql), not a binary database or CSV file.",
-              "INVALID_DUMP_FILE",
-              {
-                suggestion:
-                  "Specify an output path ending in '.sql' for SQL text dumps, or use sqlite_backup / sqlite_vacuum_into for binary database backups.",
-              },
-            ),
-          ),
-          path: input.outputPath,
-        };
-      }
-
-      const dir = nodePath.dirname(resolvedPath);
-      try {
-        if (!fs.statSync(dir).isDirectory()) throw new Error("Parent is not a directory");
-      } catch {
-        return {
-          ...formatHandlerError(
-            new ValidationError("Target parent directory does not exist", "DIRECTORY_NOT_FOUND", {
-              suggestion: "Create the target directory before initiating SQL dump.",
-            }),
-          ),
-          path: input.outputPath,
-        };
-      }
-
-      const targetStats = fs.statSync(resolvedPath, { throwIfNoEntry: false });
-      if (targetStats !== undefined) {
-        if (targetStats.isDirectory()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "Output path is a directory. SQL Dump requires a file path.",
-                "IS_DIRECTORY",
-              ),
-            ),
-            path: input.outputPath,
-          };
-        }
-        return {
-          ...formatHandlerError(
-            new ValidationError("Output file already exists", "FILE_ALREADY_EXISTS", {
-              suggestion: "The specified output file already exists. Specify a different file path or remove the existing file.",
-            }),
-          ),
-          path: input.outputPath,
-        };
-      }
-
-      let targetSchema = "main";
-      if (input.schema !== undefined) {
-        let cleanSchema: string;
-        try {
-          cleanSchema = validateCleanSchemaIdentifier(
-            input.schema,
-            INVALID_DUMP_SCHEMA_SUGGESTION,
-          );
-        } catch (e: unknown) {
-          return { ...formatHandlerError(e), path: input.outputPath };
-        }
-        const lowerSchema = cleanSchema.toLowerCase();
-        if (lowerSchema !== "main" && lowerSchema !== "temp") {
-          const dbList = await adapter.executeQuery("PRAGMA database_list");
-          if (!(dbList.rows ?? []).some((r) => rowString(r, "name").toLowerCase() === lowerSchema)) {
-            return {
-              ...formatHandlerError(
-                new ResourceNotFoundError(
-                  `Database schema '${cleanSchema}' is not attached or does not exist`,
-                  "DATABASE_NOT_FOUND",
-                  { resourceType: "database", resourceName: cleanSchema },
-                ),
-              ),
-              path: input.outputPath,
-            };
-          }
-        }
-        targetSchema = cleanSchema;
-      }
-
-      const progress = buildProgressContext(context);
-      const start = Date.now();
-      await sendProgress(progress, 1, 4, "Preparing dump file...");
-
-      const stream = fs.createWriteStream(resolvedPath, { encoding: "utf8" });
-      let streamError: Error | null = null;
-      stream.on("error", (err) => {
-        streamError = err;
-      });
-      const getStreamError = (): Error | null => streamError;
-
-      try {
-        await new Promise<void>((resolve, reject): void => {
-          if (streamError) {
-            reject(streamError);
-            return;
-          }
-          const onReady = (): void => {
-            stream.removeListener("error", onError);
-            resolve();
-          };
-          const onError = (err: Error): void => {
-            stream.removeListener("ready", onReady);
-            reject(err);
-          };
-          stream.once("ready", onReady);
-          stream.once("error", onError);
-        });
-
-        stream.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
-        await sendProgress(progress, 2, 4, "Exporting schema...");
-
-        const lowerTargetSchema = targetSchema.toLowerCase();
-        const isMainSchema = lowerTargetSchema === "main";
-        const quotedTargetSchema = quoteSingleIdentifier(targetSchema);
-        const masterTable = isMainSchema
-          ? "sqlite_master"
-          : lowerTargetSchema === "temp"
-            ? "sqlite_temp_master"
-            : `${quotedTargetSchema}.sqlite_master`;
-        const runSchemaQuery = (sql: string, qParams?: unknown[]): ReturnType<typeof adapter.executeQuery> =>
-          isMainSchema ? adapter.executeReadQuery(sql, qParams) : adapter.executeQuery(sql, qParams);
-
-        const tables: { name: string; isWithoutRowid: boolean; isVirtual?: boolean; isFts?: boolean }[] = [];
-        const tableListResult = await runSchemaQuery("PRAGMA table_list");
-        const shadowTables = new Set<string>();
-        for (const r of tableListResult.rows ?? []) {
-          const rowSchema = r["schema"] !== undefined ? rowString(r, "schema") : "main";
-          if (((rowSchema === "" && isMainSchema) || rowSchema.toLowerCase() === lowerTargetSchema) && r["type"] === "shadow") {
-            shadowTables.add(rowString(r, "name"));
-          }
-        }
-
-        const schemaResult = await runSchemaQuery(
-          `SELECT type, name, sql FROM ${masterTable} WHERE type IN ('table', 'index', 'view', 'trigger') AND sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 END, name`,
-        );
-
-        const rows = schemaResult.rows ?? [];
-        const n = rows.length;
-        const deferredTriggerDdl: string[] = [];
-        for (let i = 0; i < n; i++) {
-          const row = rows[i];
-          if (row) {
-            const name = rowString(row, "name");
-            if (shadowTables.has(name)) continue;
-
-            const sqlStr = String(row["sql"]);
-            const type = rowString(row, "type");
-            const terminator = hasTrailingLineComment(sqlStr) ? "\n;\n" : ";\n";
-            if (type === "trigger") {
-              deferredTriggerDdl.push(`${sqlStr}${terminator}`);
-              continue;
-            }
-            stream.write(`${sqlStr}${terminator}`);
-            if (type === "table") {
-              const cleanSql = stripSqlCommentsAndLiterals(sqlStr, false);
-              const isVirtual = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanSql);
-              let shouldDumpData = !isVirtual;
-
-              if (isVirtual) {
-                const upperSql = cleanSql.toUpperCase();
-                if (/\bUSING\s+(FTS[345]?\b|RTREE\b|GEOPOLY\b|VEC0\b)/.test(upperSql)) {
-                  shouldDumpData = !(
-                    /\bUSING\s+FTS[45]\b/i.test(cleanSql) &&
-                    /\bCONTENT\s*=\s*(?:''|"")/i.test(sqlStr)
-                  );
-                }
-              }
-
-              if (shouldDumpData) {
-                const isFts = isVirtual && /\bUSING\s+FTS[345]?\b/i.test(cleanSql);
-                tables.push({ name, isWithoutRowid: /\bWITHOUT\s+ROWID\b/i.test(cleanSql), isVirtual, isFts });
-              }
-            }
-          }
-        }
-
-        // Include system tables that contain user/schema state data
-        const systemTablesResult = await runSchemaQuery(
-          `SELECT name FROM ${masterTable} WHERE type = 'table' AND (name = 'sqlite_sequence' OR name LIKE 'sqlite\\_stat%' ESCAPE '\\') ORDER BY name`,
-        );
-        for (const r of systemTablesResult.rows ?? []) {
-          tables.push({ name: rowString(r, "name"), isWithoutRowid: false });
-        }
-
-        const { pkColumnsByTable, allColumnsByTable, allColNamesLowerByTable } =
-          tables.length > 0
-            ? await collectDumpTableMetadata(adapter, tables, targetSchema)
-            : {
-                pkColumnsByTable: new Map<string, string[]>(),
-                allColumnsByTable: new Map<string, string[]>(),
-                allColNamesLowerByTable: new Map<string, Set<string>>(),
-              };
-
-        await sendProgress(progress, 3, 4, "Exporting data...");
-
-        for (const tableObj of tables) {
-          const table = tableObj.name;
-          const quotedTable = quoteSingleIdentifier(table);
-          const qualifiedMainTable = `${quotedTargetSchema}.${quotedTable}`;
-
-          if (table === "sqlite_sequence" || table.startsWith("sqlite_stat")) {
-            const prefix = table.startsWith("sqlite_stat") ? "ANALYZE sqlite_master;\n" : "";
-            await writeToStream(stream, `${prefix}DELETE FROM ${quotedTable};\n`, getStreamError);
-          }
-
-          const lowerCols = allColNamesLowerByTable.get(table) ?? new Set<string>();
-          const rowidCol = !tableObj.isWithoutRowid
-            ? !lowerCols.has("rowid")
-              ? "rowid"
-              : !lowerCols.has("_rowid_")
-                ? "_rowid_"
-                : !lowerCols.has("oid")
-                  ? "oid"
-                  : null
-            : null;
-          let useRowid = rowidCol !== null;
-          const pkCols = pkColumnsByTable.get(table) ?? [];
-
-          const tableCols = allColumnsByTable.get(table);
-          const colsSelectStr =
-            tableCols && tableCols.length > 0
-              ? tableCols.map((c) => quoteColumnIdentifier(c)).join(", ")
-              : "*";
-
-          let lastRowid: number | bigint | null = null;
-          let lastPkVals: unknown[] | null = null;
-          let offset = 0;
-          const limit = 5000;
-          let hasMore = true;
-
-          const rowidAlias = `__sys_rowid_${Math.floor(Math.random() * 100000000)}`;
-
-          while (hasMore) {
-            let query: string;
-            const queryParams: unknown[] = [];
-
-            if (useRowid && rowidCol !== null) {
-              query = `SELECT ${rowidCol} as ${rowidAlias}, ${colsSelectStr} FROM ${qualifiedMainTable}`;
-              if (lastRowid !== null) {
-                query += ` WHERE ${rowidCol} > ?`;
-                queryParams.push(lastRowid);
-              }
-              query += ` ORDER BY ${rowidCol} ASC LIMIT ${limit}`;
-            } else if (
-              tableObj.isWithoutRowid &&
-              pkCols.length > 0 &&
-              (lastPkVals === null ||
-                lastPkVals.every((v) => v !== null && v !== undefined))
-            ) {
-              query = `SELECT ${colsSelectStr} FROM ${qualifiedMainTable}`;
-              if (lastPkVals?.length === pkCols.length) {
-                const cols = pkCols.map((c) => quoteColumnIdentifier(c)).join(", ");
-                const qs = pkCols.map(() => "?").join(", ");
-                query += ` WHERE (${cols}) > (${qs})`;
-                queryParams.push(...lastPkVals);
-              }
-              const order = pkCols.map((c) => `${quoteColumnIdentifier(c)} ASC`).join(", ");
-              query += ` ORDER BY ${order} LIMIT ${limit}`;
-            } else if (pkCols.length > 0) {
-              const order = pkCols.map((c) => `${quoteColumnIdentifier(c)} ASC`).join(", ");
-              query = `SELECT ${colsSelectStr} FROM ${qualifiedMainTable} ORDER BY ${order} LIMIT ${limit} OFFSET ${offset}`;
-            } else {
-              query = `SELECT ${colsSelectStr} FROM ${qualifiedMainTable} LIMIT ${limit} OFFSET ${offset}`;
-            }
-
-            let tableRows: Record<string, unknown>[] = [];
-
-            try {
-              const nativeDb = getNativeDatabase(adapter);
-              if (nativeDb) {
-                const stmt = nativeDb.prepare(query);
-                stmt.safeIntegers(true);
-                tableRows = (
-                  queryParams.length > 0 ? stmt.all(...queryParams) : stmt.all()
-                ).filter(isRecord);
-              } else {
-                const tableResult = await runSchemaQuery(query, queryParams);
-                tableRows = tableResult.rows ?? [];
-              }
-            } catch (queryErr) {
-              if (tableObj.isVirtual) {
-                hasMore = false;
-                break;
-              }
-              throw queryErr;
-            }
-
-            if (tableRows.length === 0) {
-              hasMore = false;
-              break;
-            }
-
-            let insertKeys: string | null = null;
-            let valuesInBatch = 0;
-            let cachedKeys: string[] | null = null;
-
-            const lastRow = tableRows[tableRows.length - 1];
-            if (lastRow) {
-              const lastRowidValue = lastRow[rowidAlias];
-              if (useRowid && (typeof lastRowidValue === "number" || typeof lastRowidValue === "bigint")) {
-                lastRowid = lastRowidValue;
-              } else if (useRowid) {
-                useRowid = false;
-              } else if (tableObj.isWithoutRowid && pkCols.length > 0) {
-                lastPkVals = pkCols.map((c) => lastRow[c]);
-              }
-            }
-
-            const includeFtsRowid = Boolean(tableObj.isFts && useRowid && rowidCol === "rowid");
-
-            for (const row of tableRows) {
-              cachedKeys ??= Object.keys(row).filter((k) => k !== rowidAlias);
-              const keys = cachedKeys;
-              if (keys.length === 0 && !includeFtsRowid) continue;
-
-              insertKeys ??= [
-                ...(includeFtsRowid ? [quoteColumnIdentifier("rowid")] : []),
-                ...keys.map((k) => quoteColumnIdentifier(k)),
-              ].join(", ");
-
-              if (valuesInBatch === 0) {
-                await writeToStream(stream, `INSERT INTO ${quotedTable} (${insertKeys}) VALUES `, getStreamError);
-              } else {
-                stream.write(", ");
-              }
-
-              let valStr = "(";
-              let valIdx = 0;
-              if (includeFtsRowid) {
-                valStr += formatSqlValue(row[rowidAlias]);
-                valIdx++;
-              }
-              for (const k of keys) {
-                if (valIdx > 0) valStr += ", ";
-                valStr += formatSqlValue(row[k]);
-                valIdx++;
-              }
-              valStr += ")";
-              stream.write(valStr);
-              valuesInBatch++;
-
-              if (valuesInBatch >= 500) {
-                await writeToStream(stream, ";\n", getStreamError);
-                valuesInBatch = 0;
-              }
-            }
-
-            if (valuesInBatch > 0) {
-              await writeToStream(stream, ";\n", getStreamError);
-            }
-            if (tableRows.length < limit) {
-              hasMore = false;
-            } else {
-              offset += limit;
-            }
-          }
-        }
-
-        for (const triggerDdl of deferredTriggerDdl) {
-          await writeToStream(stream, triggerDdl, getStreamError);
-        }
-        await writeToStream(stream, "COMMIT;\n", getStreamError);
-        await new Promise<void>((resolve, reject): void => {
-          if (streamError) {
-            reject(streamError);
-            return;
-          }
-          stream.end((err: Error | null | undefined): void => {
-            const activeErr = err ?? streamError;
-            if (activeErr) {
-              reject(activeErr);
-              return;
-            }
-            resolve();
-          });
-        });
-      } catch (err) {
-        await new Promise<void>((resolve) => {
-          if (stream.closed || stream.destroyed) {
-            resolve();
-            return;
-          }
-          stream.once("close", () => resolve());
-          stream.destroy();
-        });
-        try {
-          if (fs.existsSync(resolvedPath)) fs.unlinkSync(resolvedPath);
-        } catch {
-          // Ignore cleanup errors
-        }
-        const error = err instanceof Error ? err : new Error(String(err));
-        return { ...formatHandlerError(error), path: input.outputPath };
-      }
-
-      await sendProgress(progress, 4, 4, "Dump complete");
-      return {
-        success: true,
-        message: `Database successfully dumped to ${input.outputPath}`,
-        path: input.outputPath,
-        durationMs: Date.now() - start,
-      };
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handleDump(adapter, params, context),
   };
 }

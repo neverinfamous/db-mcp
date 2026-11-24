@@ -19,6 +19,7 @@ import {
   extractRawCodeModeTargetRefs,
   isUnsetCodeModeStr,
 } from "./basic-count-recovery.js";
+import { findFirstSequential } from "./async-helpers.js";
 import { resolveDottedWithOptionalSchema } from "./basic-count-target.js";
 import {
   resolveDottedTableAndColumn,
@@ -90,6 +91,115 @@ export async function prepareHistogramCodeModeCandidate(
   return { candidateParams, unsplitTableOrColumnInput };
 }
 
+interface HistogramRecoveredTarget {
+  effectiveTable: string;
+  effectiveColumn: string;
+  tableCheck: { schema: string; table: string };
+}
+
+async function tryValidateHistogramTable(
+  adapter: SqliteAdapter,
+  table: string,
+  column: string,
+): Promise<HistogramRecoveredTarget | undefined> {
+  try {
+    const tableCheck = await validateTableExists(adapter, table, true);
+    return { effectiveTable: table, effectiveColumn: column, tableCheck };
+  } catch {
+    return undefined;
+  }
+}
+
+async function recoverHistogramUnqualified(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  effectiveColumn: string,
+): Promise<HistogramRecoveredTarget | undefined> {
+  const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+    adapter,
+    `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+  );
+  if (resolvedSchemaDotted !== null) {
+    const direct = await tryValidateHistogramTable(
+      adapter,
+      resolvedSchemaDotted.table,
+      resolvedSchemaDotted.column,
+    );
+    if (direct !== undefined) return direct;
+  }
+  const splitCol =
+    splitDottedTableColumn(effectiveColumn) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
+  if (splitCol === null) return undefined;
+  return findFirstSequential(
+    [
+      `${effectiveTable}.${splitCol.table}`,
+      `${splitCol.table}.${effectiveTable}`,
+    ],
+    (candidate) =>
+      tryValidateHistogramTable(adapter, candidate, splitCol.column),
+  );
+}
+
+async function recoverHistogramDotted(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  effectiveColumn: string,
+): Promise<HistogramRecoveredTarget | undefined> {
+  const splitTbl =
+    splitDottedTableColumn(effectiveTable) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+  const dotIdx = effectiveTable.indexOf(".");
+  const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
+  const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
+  const swappedTbl = partA.includes(".")
+    ? `"${unquoteIdentifier(partB)}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
+    : `${partB}.${partA}`;
+
+  const swapped = await tryValidateHistogramTable(
+    adapter,
+    swappedTbl,
+    effectiveColumn,
+  );
+  if (swapped !== undefined) return swapped;
+
+  if (!effectiveColumn.includes(".")) {
+    const resolvedSwappedDotted = await resolveDottedTableAndColumn(
+      adapter,
+      `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
+    );
+    if (resolvedSwappedDotted !== null) {
+      const match = await tryValidateHistogramTable(
+        adapter,
+        resolvedSwappedDotted.table,
+        resolvedSwappedDotted.column,
+      );
+      if (match !== undefined) return match;
+    }
+    const prefixed = await tryValidateHistogramTable(
+      adapter,
+      `${effectiveColumn}.${partA}`,
+      partB,
+    );
+    if (prefixed !== undefined) return prefixed;
+  }
+
+  const split =
+    (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
+    splitDottedTableColumn(effectiveTable);
+  if (split !== null) {
+    const splitCheck = await tryValidateHistogramTable(adapter, split.table, split.column);
+    if (splitCheck !== undefined) {
+      await validateColumnExists(adapter, split.table, split.column);
+      await validateNumericColumn(adapter, split.table, split.column);
+      throw new ValidationError(
+        `buckets: Invalid input '${effectiveColumn}' (expected integer between 1 and 100 or a valid WHERE clause)`,
+      );
+    }
+  }
+  return undefined;
+}
+
 /** Code Mode swapped-schema / dotted-argument recovery for `sqlite_stats_histogram`. */
 export async function recoverHistogramCodeModeTableTarget(
   adapter: SqliteAdapter,
@@ -97,139 +207,35 @@ export async function recoverHistogramCodeModeTableTarget(
   initialColumn: string,
   unsplitTableOrColumnInput: string | undefined,
   tableErr: unknown,
-): Promise<{
-  effectiveTable: string;
-  effectiveColumn: string;
-  tableCheck: { schema: string; table: string };
-}> {
-  let effectiveTable = initialTable;
-  let effectiveColumn = initialColumn;
-
+): Promise<HistogramRecoveredTarget> {
   if (unsplitTableOrColumnInput !== undefined) {
-    let unsplitTableExists = false;
-    try {
-      await validateTableExists(adapter, unsplitTableOrColumnInput, true);
-      unsplitTableExists = true;
-    } catch {
-      // ignore
-    }
-    if (unsplitTableExists) {
+    const unsplitCheck = await tryValidateHistogramTable(
+      adapter,
+      unsplitTableOrColumnInput,
+      initialColumn,
+    );
+    if (unsplitCheck !== undefined) {
       throw new ValidationError(
         "column: Invalid input: expected string, received undefined",
       );
     }
   }
 
-  let recovered: { schema: string; table: string } | undefined;
-  if (!effectiveTable.includes(".") && effectiveColumn.includes(".")) {
-    const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+  let recovered: HistogramRecoveredTarget | undefined;
+  if (!initialTable.includes(".") && initialColumn.includes(".")) {
+    recovered = await recoverHistogramUnqualified(
       adapter,
-      `${unquoteIdentifier(effectiveTable)}.${effectiveColumn}`,
+      initialTable,
+      initialColumn,
     );
-    if (resolvedSchemaDotted !== null) {
-      try {
-        recovered = await validateTableExists(
-          adapter,
-          resolvedSchemaDotted.table,
-          true,
-        );
-        effectiveTable = resolvedSchemaDotted.table;
-        effectiveColumn = resolvedSchemaDotted.column;
-      } catch {
-        // ignore
-      }
-    }
-    const splitCol = !recovered
-      ? (splitDottedTableColumn(effectiveColumn) ??
-        splitDottedTableColumn(unquoteIdentifier(effectiveColumn)))
-      : null;
-    if (splitCol !== null) {
-      for (const candidate of [
-        `${effectiveTable}.${splitCol.table}`,
-        `${splitCol.table}.${effectiveTable}`,
-      ]) {
-        try {
-          recovered = await validateTableExists(adapter, candidate, true);
-          effectiveTable = candidate;
-          effectiveColumn = splitCol.column;
-          break;
-        } catch {
-          // ignore
-        }
-      }
-    }
   }
-
-  if (!recovered && effectiveTable.includes(".")) {
-    const splitTbl =
-      splitDottedTableColumn(effectiveTable) ??
-      splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-    const dotIdx = effectiveTable.indexOf(".");
-    const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-    const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-    const swappedTbl = partA.includes(".")
-      ? `"${unquoteIdentifier(partB)}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
-      : `${partB}.${partA}`;
-    try {
-      recovered = await validateTableExists(adapter, swappedTbl, true);
-      effectiveTable = swappedTbl;
-    } catch {
-      if (!effectiveColumn.includes(".")) {
-        const resolvedSwappedDotted = await resolveDottedTableAndColumn(
-          adapter,
-          `${unquoteIdentifier(effectiveColumn)}.${effectiveTable}`,
-        );
-        if (resolvedSwappedDotted !== null) {
-          try {
-            recovered = await validateTableExists(
-              adapter,
-              resolvedSwappedDotted.table,
-              true,
-            );
-            effectiveTable = resolvedSwappedDotted.table;
-            effectiveColumn = resolvedSwappedDotted.column;
-          } catch {
-            // ignore
-          }
-        }
-        if (!recovered) {
-          try {
-            recovered = await validateTableExists(
-              adapter,
-              `${effectiveColumn}.${partA}`,
-              true,
-            );
-            effectiveTable = `${effectiveColumn}.${partA}`;
-            effectiveColumn = partB;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
-    if (!recovered) {
-      const split =
-        (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
-        splitDottedTableColumn(effectiveTable);
-      if (split !== null) {
-        let splitTableExists = false;
-        try {
-          await validateTableExists(adapter, split.table, true);
-          splitTableExists = true;
-        } catch {
-          // ignore
-        }
-        if (splitTableExists) {
-          await validateColumnExists(adapter, split.table, split.column);
-          await validateNumericColumn(adapter, split.table, split.column);
-          throw new ValidationError(
-            `buckets: Invalid input '${effectiveColumn}' (expected integer between 1 and 100 or a valid WHERE clause)`,
-          );
-        }
-      }
-    }
+  if (recovered === undefined && initialTable.includes(".")) {
+    recovered = await recoverHistogramDotted(
+      adapter,
+      initialTable,
+      initialColumn,
+    );
   }
-
-  if (!recovered) throw tableErr;
-  return { effectiveTable, effectiveColumn, tableCheck: recovered };
+  if (recovered === undefined) throw tableErr;
+  return recovered;
 }

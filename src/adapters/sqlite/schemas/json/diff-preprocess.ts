@@ -15,7 +15,6 @@ import {
   isArrayBuffer,
   isRecord,
 } from "../../../../utils/type-guards.js";
-import { splitTopLevelCommaPaths } from "../../../../utils/validate-json-path.js";
 import {
   FORBIDDEN_CORE_OWN_KEYS,
   hasForbiddenCoreOwnKeys,
@@ -23,12 +22,13 @@ import {
 import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import { isDisallowedValueObject } from "../core/convenience-preprocess.js";
 import { promoteAliasGroups } from "./admin-collection-coercers.js";
-import {
-  hasSparseArrayDeep,
-  stripLeadingWhereSql,
-} from "./core-direct-guards.js";
+import { hasSparseArrayDeep } from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { preprocessJsonDiffDirectInput } from "./diff-direct-preprocess.js";
+import {
+  resolveDiffPathsField,
+  stripLeadingWhereInFilterSlots,
+} from "./diff-path-helpers.js";
 import { hasDirtyContainer } from "./validate-extract-preprocess.js";
 import { isMapLike, isSetLike } from "./validate-merge-preprocess.js";
 import {
@@ -300,84 +300,6 @@ function normalizeConditionContainers(safe: Record<string, unknown>): void {
   }
 }
 
-function stripLeadingWhereInFilterSlots(safe: Record<string, unknown>): void {
-  if (typeof safe["whereClause"] === "string") {
-    defineProp(safe, "whereClause", stripLeadingWhereSql(safe["whereClause"]));
-  }
-  if (typeof safe["conditions"] === "string") {
-    const condStr = safe["conditions"];
-    let parsedIsStructured = false;
-    try {
-      const parsed: unknown = JSON.parse(condStr);
-      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
-    } catch {
-      // Non-JSON string in conditions is treated as SQL WHERE clause
-    }
-    if (!parsedIsStructured && condStr.trim().length > 0) {
-      defineProp(safe, "conditions", stripLeadingWhereSql(condStr));
-    }
-  }
-}
-
-const DIRTY_PARSED_PATHS = Symbol("dirty-parsed-paths");
-
-function parsePathsInput(rawPaths: unknown): unknown {
-  let pathsVal: unknown = rawPaths;
-  if (isSetLike(pathsVal)) {
-    pathsVal = Array.from(pathsVal);
-  }
-  if (typeof pathsVal === "string") {
-    const trimmed = pathsVal.trim();
-    if (trimmed === "") {
-      return [];
-    }
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          if (hasDeepDirtyDiffValue(parsed)) {
-            return DIRTY_PARSED_PATHS;
-          }
-          return parsed;
-        }
-        return [trimmed];
-      } catch {
-        return [trimmed];
-      }
-    }
-    if (trimmed.includes(",")) {
-      return splitTopLevelCommaPaths(trimmed).filter((s) => s.length > 0);
-    }
-    return [trimmed];
-  }
-  return pathsVal;
-}
-
-function resolveDiffPathsField(safe: Record<string, unknown>): boolean {
-  if (safe["path1"] !== undefined && safe["path2"] !== undefined) {
-    Reflect.deleteProperty(safe, "paths");
-    return true;
-  }
-  if (
-    safe["path1"] === undefined &&
-    safe["path2"] === undefined &&
-    safe["paths"] !== undefined
-  ) {
-    const parsed = parsePathsInput(safe["paths"]);
-    if (parsed === DIRTY_PARSED_PATHS) {
-      return false;
-    }
-    if (Array.isArray(parsed) && parsed.length === 2) {
-      defineProp(safe, "path1", parsed[0]);
-      defineProp(safe, "path2", parsed[1]);
-      Reflect.deleteProperty(safe, "paths");
-    } else {
-      defineProp(safe, "paths", parsed);
-    }
-  }
-  return true;
-}
-
 /**
  * [INTENT] Pre-shift preparation for `sqlite_json_diff`:
  * - Delegates Direct MCP (`isCodeMode = false`) strictly to `preprocessJsonDiffDirectInput`
@@ -458,7 +380,7 @@ export function prepareJsonDiffForShift(
     mergeConditionStringIntoWhereClause(poly);
   }
   unwrapSingleStringArrayOrSetFields(poly);
-  if (!resolveDiffPathsField(poly)) {
+  if (!resolveDiffPathsField(poly, (v) => hasDeepDirtyDiffValue(v))) {
     return INVALID_JSON_CORE_INPUT;
   }
 

@@ -334,46 +334,10 @@ const resolveListVtablePositionals = (
   return { posPattern: undefined, posSchema: undefined };
 };
 
-/**
- * Normalize multi-argument Code Mode `sqlite.admin.listVirtualTables(...)` calls while
- * rejecting conflicting positional/options overrides, blank overrides, excess positionals,
- * `snake_case` collisions, dirty containers, and non-plain objects.
- */
-export function normalizeAdminListVirtualTablesArgs(
-  rawArgs: readonly unknown[],
-): Record<string, unknown> {
-  for (const raw of rawArgs) {
-    if (isDirtyAdminArgStrict(raw)) {
-      return { pattern: raw };
-    }
-  }
-  const unwrapped = rawArgs.map(unwrapCleanSlotStrict);
-  for (const item of unwrapped) {
-    if (isDirtyAdminArgStrict(item)) {
-      return { pattern: item };
-    }
-  }
-  const definedArgs = unwrapped.filter((a) => a !== undefined && a !== null);
-  if (definedArgs.length === 0) {
-    return {};
-  }
-
-  const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
-  const mergedOpts = mergeListVtableOptionRecords(records);
-
-  if (positionals.length > 2) {
-    throw new ValidationError(
-      "Too many positional arguments for method: listVirtualTables. Expected at most 'pattern' and 'schema' plus an optional options object.",
-    );
-  }
-  const stringPositionals: string[] = [];
-  for (const pos of positionals) {
-    if (typeof pos !== "string") {
-      return { ...mergedOpts, pattern: pos };
-    }
-    stringPositionals.push(pos);
-  }
-
+const applyListVtablePositionals = (
+  stringPositionals: readonly string[],
+  mergedOpts: Record<string, unknown>,
+): Record<string, unknown> => {
   const { posPattern, posSchema } = resolveListVtablePositionals(
     stringPositionals,
     mergedOpts,
@@ -432,4 +396,47 @@ export function normalizeAdminListVirtualTablesArgs(
   assignIfUnset(mergedOpts, "pattern", posPattern, false);
   assignIfUnset(mergedOpts, "schema", posSchema, false);
   return mergedOpts;
+};
+
+/**
+ * Normalize multi-argument Code Mode `sqlite.admin.listVirtualTables(...)` calls while
+ * rejecting conflicting positional/options overrides, blank overrides, excess positionals,
+ * `snake_case` collisions, dirty containers, and non-plain objects.
+ */
+export function normalizeAdminListVirtualTablesArgs(
+  rawArgs: readonly unknown[],
+): Record<string, unknown> {
+  for (const raw of rawArgs) {
+    if (isDirtyAdminArgStrict(raw)) {
+      return { pattern: raw };
+    }
+  }
+  const unwrapped = rawArgs.map(unwrapCleanSlotStrict);
+  for (const item of unwrapped) {
+    if (isDirtyAdminArgStrict(item)) {
+      return { pattern: item };
+    }
+  }
+  const definedArgs = unwrapped.filter((a) => a !== undefined && a !== null);
+  if (definedArgs.length === 0) {
+    return {};
+  }
+
+  const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
+  const mergedOpts = mergeListVtableOptionRecords(records);
+
+  if (positionals.length > 2) {
+    throw new ValidationError(
+      "Too many positional arguments for method: listVirtualTables. Expected at most 'pattern' and 'schema' plus an optional options object.",
+    );
+  }
+  const stringPositionals: string[] = [];
+  for (const pos of positionals) {
+    if (typeof pos !== "string") {
+      return { ...mergedOpts, pattern: pos };
+    }
+    stringPositionals.push(pos);
+  }
+
+  return applyListVtablePositionals(stringPositionals, mergedOpts);
 }

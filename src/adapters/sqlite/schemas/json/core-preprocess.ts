@@ -22,6 +22,7 @@ import {
   isUnsetOrBlank,
   resolveFilterAliasesAndSyntax,
 } from "../core/convenience-preprocess.js";
+import { isSetLike } from "../schema-container-guards.js";
 import {
   INVALID_CORE_UPSERT_BATCH_INPUT,
   applySchemaToTable,
@@ -226,12 +227,8 @@ export const coerceOptionalJsonRegistrationConditions = (
       ? INVALID_JSON_CORE_INPUT
       : normalizeConditions(fromMap);
   }
-  if (
-    typeof val === "object" &&
-    (val instanceof Set ||
-      Object.prototype.toString.call(val) === "[object Set]")
-  ) {
-    return normalizeConditions(Array.from(val as Iterable<unknown>));
+  if (isSetLike(val)) {
+    return normalizeConditions(Array.from(val));
   }
   return normalizeConditions(val);
 };

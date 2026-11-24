@@ -12,11 +12,65 @@ import { loadCsvExtension, loadSpatialite } from "./extensions.js";
 import { SchemaManager } from "../sqlite/schema-manager.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 
+interface SqliteVersionRow {
+  "sqlite_version()": string;
+}
+
 /**
  * Connect to a SQLite database using better-sqlite3
  */
 function isSqliteConfig(cfg: DatabaseConfig): cfg is SqliteConfig {
   return cfg.type === "sqlite";
+}
+
+async function openNativeDatabase(
+  sqliteConfig: SqliteConfig,
+  filePath: string,
+  log: ModuleLogger,
+): Promise<BetterSqliteDb> {
+  if (sqliteConfig.options?.encryptionKey) {
+    const DatabaseDriver = (await import("better-sqlite3-multiple-ciphers"))
+      .default;
+    const db = new DatabaseDriver(filePath, {
+      readonly: false,
+      fileMustExist: false,
+    });
+    const escapedKey = sqliteConfig.options.encryptionKey.replace(/"/g, '""');
+    db.pragma(`key = "${escapedKey}"`);
+    log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
+      code: "SQLITE_CONNECT_ENCRYPTED",
+    });
+    return db;
+  }
+
+  const DatabaseDriver = (await import("better-sqlite3")).default;
+  const db = new DatabaseDriver(filePath, {
+    readonly: false,
+    fileMustExist: false,
+  });
+  log.info(`Connected to SQLite database (native): ${filePath}`, {
+    code: "SQLITE_CONNECT",
+  });
+  return db;
+}
+
+function runInitializationSql(
+  db: BetterSqliteDb,
+  initializationSql: string[] | undefined,
+  log: ModuleLogger,
+): void {
+  if (!initializationSql || !Array.isArray(initializationSql)) {
+    return;
+  }
+  for (const sql of initializationSql) {
+    db.exec(sql);
+  }
+  log.info(
+    `Executed ${initializationSql.length} initialization SQL statements`,
+    {
+      code: "SQLITE_INIT_SQL",
+    },
+  );
 }
 
 export async function connectNativeDb(
@@ -37,47 +91,12 @@ export async function connectNativeDb(
 
   const sqliteConfig = config;
 
-  let db: BetterSqliteDb;
-
   try {
     // SECURITY: operator-controlled only, never from user input
     const filePath =
       sqliteConfig.filePath ?? sqliteConfig.connectionString ?? ":memory:";
+    const db = await openNativeDatabase(sqliteConfig, filePath, log);
 
-    // Create database connection
-    if (sqliteConfig.options?.encryptionKey) {
-      // Use SQLCipher driver if encryption key is provided
-      const DatabaseDriver = (await import("better-sqlite3-multiple-ciphers"))
-        .default;
-      db = new DatabaseDriver(filePath, {
-        readonly: false,
-        fileMustExist: false,
-      });
-
-      // Apply the encryption key immediately
-      const escapedKey = sqliteConfig.options.encryptionKey.replace(
-        /"/g,
-        '""',
-      );
-      db.pragma(`key = "${escapedKey}"`);
-
-      log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
-        code: "SQLITE_CONNECT_ENCRYPTED",
-      });
-    } else {
-      // Use standard driver
-      const DatabaseDriver = (await import("better-sqlite3")).default;
-      db = new DatabaseDriver(filePath, {
-        readonly: false,
-        fileMustExist: false,
-      });
-
-      log.info(`Connected to SQLite database (native): ${filePath}`, {
-        code: "SQLITE_CONNECT",
-      });
-    }
-
-    // Apply options
     applyOptions(db, sqliteConfig.options, log);
 
     autoEnableWal(
@@ -87,32 +106,16 @@ export async function connectNativeDb(
       log,
     );
 
-    // Detect JSONB support based on SQLite version
     detectAndSetJsonbSupport(() => {
-      const versionResult = db.prepare("SELECT sqlite_version()").get() as
-        | { "sqlite_version()": string }
-        | undefined;
+      const versionResult = db
+        .prepare<unknown[], SqliteVersionRow>("SELECT sqlite_version()")
+        .get();
       return versionResult?.["sqlite_version()"] ?? "0.0.0";
     }, log);
 
-    if (
-      sqliteConfig.initializationSql &&
-      Array.isArray(sqliteConfig.initializationSql)
-    ) {
-      for (const sql of sqliteConfig.initializationSql) {
-        db.exec(sql);
-      }
-      log.info(
-        `Executed ${sqliteConfig.initializationSql.length} initialization SQL statements`,
-        {
-          code: "SQLITE_INIT_SQL",
-        },
-      );
-    }
+    runInitializationSql(db, sqliteConfig.initializationSql, log);
 
-    // Initialize SchemaManager with the adapter as the executor
     const schemaManager = new SchemaManager(adapter);
-
     return { db, schemaManager, sqliteConfig };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);

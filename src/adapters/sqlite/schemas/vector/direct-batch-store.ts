@@ -11,7 +11,6 @@ import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js
 import { resolveAliasesMoved } from "../../types.js";
 import {
   BATCH_ITEM_ALIASES,
-  stripUndefinedAliases,
   VECTOR_BATCH_STORE_ALIASES,
 } from "./batch-store-aliases.js";
 import {
@@ -29,39 +28,14 @@ import {
   hasInvalidDirectInputValue,
   hasUnsafeContainerKeys,
   hasUnsafePlainKeys,
-  parseDirectMetadataString,
-  STRICT_DECIMAL_INT_RE,
 } from "./direct-strict-guards.js";
-
-const BATCH_TOP_ITEMS_KEYS = new Set([
-  "items",
-  "rows",
-  "vectors",
-  "data",
-  "records",
-  "entries",
-  "batch",
-]);
-
-const DIRECT_ITEM_BINARY_VECTOR_KEYS = new Set([
-  "vector",
-  "vec",
-  "v",
-  "embedding",
-  "values",
-]);
-
-function toDirectDictId(key: string): string | number {
-  const trimmed = key.trim();
-  if (trimmed === "" || !STRICT_DECIMAL_INT_RE.test(trimmed)) {
-    return key;
-  }
-  const num = Number(trimmed);
-  if (!Number.isSafeInteger(num)) {
-    return key;
-  }
-  return Object.is(num, -0) ? 0 : num;
-}
+import {
+  BATCH_TOP_ITEMS_KEYS,
+  DIRECT_ITEM_BINARY_VECTOR_KEYS,
+  coerceDirectBatchObjectItem,
+  coerceDirectBatchTupleItem,
+  toDirectDictId,
+} from "./direct-batch-item-helpers.js";
 
 function coerceDirectBatchItem(
   rawItem: unknown,
@@ -84,7 +58,6 @@ function coerceDirectBatchItem(
     }
     return rawItem;
   }
-
   if (
     rawItem === null ||
     typeof rawItem !== "object" ||
@@ -97,191 +70,20 @@ function coerceDirectBatchItem(
       ? INVALID_VECTOR_INPUT
       : rawItem;
   }
-
   if (Array.isArray(rawItem)) {
-    if (hasUnsafeContainerKeys(rawItem, true)) {
-      return INVALID_VECTOR_INPUT;
-    }
-    if (rawItem.length < 2 || rawItem.length > 3) {
-      return rawItem;
-    }
-    for (let i = 0; i < rawItem.length; i++) {
-      if (!(i in rawItem)) return INVALID_VECTOR_INPUT;
-    }
-    seen.add(rawItem);
-    try {
-      const idVal: unknown = rawItem[0];
-      const vecVal: unknown = rawItem[1];
-      const metaVal: unknown = rawItem.length === 3 ? rawItem[2] : undefined;
-      if (
-        hasInvalidDirectInputValue(idVal, { allowedBinaryKeys: new Set(), seen }) ||
-        hasInvalidDirectInputValue(vecVal, {
-          allowedBinaryKeys: new Set(),
-          allowBinaryHere: true,
-          seen,
-        })
-      ) {
-        return INVALID_VECTOR_INPUT;
-      }
-      let normalizedMeta: unknown;
-      if (metaVal !== undefined && metaVal !== null) {
-        if (typeof metaVal === "string") {
-          const parsedMeta = parseDirectMetadataString(metaVal);
-          if (parsedMeta === INVALID_VECTOR_INPUT) return INVALID_VECTOR_INPUT;
-          normalizedMeta = parsedMeta;
-        } else if (
-          !isPlainZeroArgObject(metaVal) ||
-          hasInvalidDirectInputValue(metaVal, {
-            allowedBinaryKeys: new Set(),
-            insideMetadata: true,
-            seen,
-          })
-        ) {
-          return INVALID_VECTOR_INPUT;
-        } else {
-          normalizedMeta = metaVal;
-        }
-      }
-      return {
-        id: idVal,
-        vector: vecVal,
-        ...(normalizedMeta !== undefined ? { metadata: normalizedMeta } : {}),
-      };
-    } finally {
-      seen.delete(rawItem);
-    }
+    return coerceDirectBatchTupleItem(rawItem, seen);
   }
-
   if (!isPlainZeroArgObject(rawItem) || hasUnsafePlainKeys(rawItem)) {
     return INVALID_VECTOR_INPUT;
   }
-  if (
-    hasBlankOrEmptyCanonicalOverride(rawItem, BATCH_ITEM_ALIASES, [
-      "id",
-      "vector",
-      "metadata",
-    ])
-  ) {
-    return INVALID_VECTOR_INPUT;
-  }
-
-  seen.add(rawItem);
-  try {
-    const moved = resolveAliasesMoved(rawItem, BATCH_ITEM_ALIASES);
-    if (!isPlainZeroArgObject(moved)) return moved;
-    const itemRecord = stripUndefinedAliases(moved, BATCH_ITEM_ALIASES);
-
-    if ("metadata" in itemRecord) {
-      const rawMeta = itemRecord["metadata"];
-      if (rawMeta === null || rawMeta === undefined) {
-        Reflect.deleteProperty(itemRecord, "metadata");
-      } else if (typeof rawMeta === "string") {
-        const parsedMeta = parseDirectMetadataString(rawMeta);
-        if (parsedMeta === INVALID_VECTOR_INPUT) return INVALID_VECTOR_INPUT;
-        itemRecord["metadata"] = parsedMeta;
-      } else if (
-        !isPlainZeroArgObject(rawMeta) ||
-        hasInvalidDirectInputValue(rawMeta, {
-          allowedBinaryKeys: new Set(),
-          insideMetadata: true,
-          seen,
-        })
-      ) {
-        return INVALID_VECTOR_INPUT;
-      }
-    }
-
-    for (const [k, v] of Object.entries(itemRecord)) {
-      if (k === "metadata") continue;
-      if (
-        hasInvalidDirectInputValue(v, {
-          allowedBinaryKeys: DIRECT_ITEM_BINARY_VECTOR_KEYS,
-          allowBinaryHere: k === "vector",
-          seen,
-        })
-      ) {
-        return INVALID_VECTOR_INPUT;
-      }
-    }
-    return itemRecord;
-  } finally {
-    seen.delete(rawItem);
-  }
+  return coerceDirectBatchObjectItem(rawItem, seen);
 }
 
-function coerceDirectBatchItems(
-  rawItems: unknown,
+function coerceDirectBatchDictItems(
+  rawItems: Record<string, unknown>,
+  entries: [string, unknown][],
   seen: WeakSet<object>,
-  fromJson = false,
 ): unknown {
-  if (typeof rawItems === "string") {
-    if (fromJson) return INVALID_VECTOR_INPUT;
-    const trimmed = rawItems.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        return coerceDirectBatchItems(parsed, seen, true);
-      } catch {
-        return rawItems;
-      }
-    }
-    return rawItems;
-  }
-
-  if (
-    rawItems === null ||
-    typeof rawItems !== "object" ||
-    isVectorSetInstance(rawItems) ||
-    isMapInstance(rawItems) ||
-    isVectorTypedArrayOrBinary(rawItems) ||
-    seen.has(rawItems)
-  ) {
-    return typeof rawItems === "object" && rawItems !== null
-      ? INVALID_VECTOR_INPUT
-      : rawItems;
-  }
-
-  if (Array.isArray(rawItems)) {
-    if (hasUnsafeContainerKeys(rawItems, true)) {
-      return INVALID_VECTOR_INPUT;
-    }
-    for (let i = 0; i < rawItems.length; i++) {
-      if (!(i in rawItems)) return INVALID_VECTOR_INPUT;
-    }
-    seen.add(rawItems);
-    try {
-      const coerced: unknown[] = [];
-      for (const item of rawItems) {
-        const nextItem = coerceDirectBatchItem(item, seen);
-        if (nextItem === INVALID_VECTOR_INPUT) {
-          return INVALID_VECTOR_INPUT;
-        }
-        coerced.push(nextItem);
-      }
-      return coerced;
-    } finally {
-      seen.delete(rawItems);
-    }
-  }
-
-  if (!isPlainZeroArgObject(rawItems) || hasUnsafePlainKeys(rawItems)) {
-    return INVALID_VECTOR_INPUT;
-  }
-  const aliased = resolveAliasesMoved(rawItems, BATCH_ITEM_ALIASES);
-  if (
-    isPlainZeroArgObject(aliased) &&
-    ("id" in aliased || "vector" in aliased)
-  ) {
-    return INVALID_VECTOR_INPUT;
-  }
-  const entries = Object.entries(rawItems);
-  if (entries.length === 0) {
-    return INVALID_VECTOR_INPUT;
-  }
-
   seen.add(rawItems);
   try {
     const expanded: unknown[] = [];
@@ -310,6 +112,78 @@ function coerceDirectBatchItems(
   } finally {
     seen.delete(rawItems);
   }
+}
+
+function coerceDirectBatchItems(
+  rawItems: unknown,
+  seen: WeakSet<object>,
+  fromJson = false,
+): unknown {
+  if (typeof rawItems === "string") {
+    if (fromJson) return INVALID_VECTOR_INPUT;
+    const trimmed = rawItems.trim();
+    if (
+      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+      (trimmed.startsWith("{") && trimmed.endsWith("}"))
+    ) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return coerceDirectBatchItems(parsed, seen, true);
+      } catch {
+        return rawItems;
+      }
+    }
+    return rawItems;
+  }
+  if (
+    rawItems === null ||
+    typeof rawItems !== "object" ||
+    isVectorSetInstance(rawItems) ||
+    isMapInstance(rawItems) ||
+    isVectorTypedArrayOrBinary(rawItems) ||
+    seen.has(rawItems)
+  ) {
+    return typeof rawItems === "object" && rawItems !== null
+      ? INVALID_VECTOR_INPUT
+      : rawItems;
+  }
+  if (Array.isArray(rawItems)) {
+    if (hasUnsafeContainerKeys(rawItems, true)) {
+      return INVALID_VECTOR_INPUT;
+    }
+    for (let i = 0; i < rawItems.length; i++) {
+      if (!(i in rawItems)) return INVALID_VECTOR_INPUT;
+    }
+    seen.add(rawItems);
+    try {
+      const coerced: unknown[] = [];
+      for (const item of rawItems) {
+        const nextItem = coerceDirectBatchItem(item, seen);
+        if (nextItem === INVALID_VECTOR_INPUT) {
+          return INVALID_VECTOR_INPUT;
+        }
+        coerced.push(nextItem);
+      }
+      return coerced;
+    } finally {
+      seen.delete(rawItems);
+    }
+  }
+  if (!isPlainZeroArgObject(rawItems) || hasUnsafePlainKeys(rawItems)) {
+    return INVALID_VECTOR_INPUT;
+  }
+  const aliased = resolveAliasesMoved(rawItems, BATCH_ITEM_ALIASES);
+  if (
+    isPlainZeroArgObject(aliased) &&
+    ("id" in aliased || "vector" in aliased)
+  ) {
+    return INVALID_VECTOR_INPUT;
+  }
+  const entries = Object.entries(rawItems);
+  if (entries.length === 0) {
+    return INVALID_VECTOR_INPUT;
+  }
+  return coerceDirectBatchDictItems(rawItems, entries, seen);
 }
 
 function preprocessDirectBatchStoreParams(val: unknown): unknown {

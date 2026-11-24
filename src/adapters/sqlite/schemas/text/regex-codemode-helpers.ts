@@ -6,124 +6,26 @@
  */
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
-import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
-import {
-  FORBIDDEN_CORE_OWN_KEYS,
-  hasForbiddenCoreOwnKeys,
-} from "../core/queries-direct-preprocess.js";
-import { isNonPlainObject } from "../schema/tables-preprocess.js";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { copySafeOwnRegexProps } from "./regex-direct-preprocess.js";
+import {
+  hasDirtyCodeModeValue,
+  isMapInstance,
+  isRegExpValue,
+  isSetInstance,
+} from "./regex-dirty-guards.js";
 
-const PATTERN_REGEXP_KEYS = new Set(["pattern", "regex", "regexp", "expr", "expression"]);
+export {
+  hasDirtyCodeModeValue,
+  isMapInstance,
+  isRegExpValue,
+  isSetInstance,
+};
 
 const HAS_COLUMN_OPT_KEYS = [
   "column", "columnName", "column_name", "col", "field",
   "columns", "columnNames", "cols", "fields",
 ] as const;
-
-export const isSetInstance = (val: unknown): val is Set<unknown> =>
-  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
-
-export const isMapInstance = (val: unknown): val is Map<unknown, unknown> =>
-  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
-
-export const isRegExpValue = (val: unknown): val is RegExp =>
-  val instanceof RegExp ||
-  Object.prototype.toString.call(val) === "[object RegExp]" ||
-  (typeof val === "object" &&
-    val !== null &&
-    "source" in val &&
-    typeof val.source === "string" &&
-    "flags" in val &&
-    typeof val.flags === "string");
-
-export function hasDirtyCodeModeValue(
-  val: unknown,
-  allowRegExp = false,
-  seen = new WeakSet(),
-  allowTupleTailRegExp = false,
-): boolean {
-  if (val === null || val === undefined) return false;
-  if (typeof val === "symbol" || typeof val === "function") return true;
-  if (typeof val !== "object") return false;
-  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
-  if (allowRegExp && isRegExpValue(val)) return false;
-  if (isNonPlainObject(val)) return true;
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) return true;
-    seen.add(val);
-    try {
-      for (let i = 0; i < val.length; i++) {
-        if (
-          !Object.hasOwn(val, String(i)) ||
-          hasDirtyCodeModeValue(
-            val[i],
-            allowRegExp || (allowTupleTailRegExp && i >= 1 && isRegExpValue(val[i])),
-            seen,
-            false,
-          )
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isSetInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) return true;
-    seen.add(val);
-    try {
-      let idx = 0;
-      for (const item of val) {
-        if (hasDirtyCodeModeValue(item, allowRegExp || (allowTupleTailRegExp && idx >= 1 && isRegExpValue(item)), seen, false)) {
-          return true;
-        }
-        idx++;
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isMapInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) return true;
-    seen.add(val);
-    try {
-      for (const [k, v] of val.entries()) {
-        if (
-          typeof k === "symbol" ||
-          typeof k === "function" ||
-          (typeof k === "object" && k !== null) ||
-          FORBIDDEN_CORE_OWN_KEYS.has(String(k)) ||
-          hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(String(k)), seen, false)
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    seen.add(val);
-    try {
-      for (const [k, v] of Object.entries(val)) {
-        if (hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(k), seen, false)) return true;
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  return true;
-}
 
 export function splitUnquotedBySep(input: string, sep: "." | ","): string[] {
   const parts: string[] = [];
@@ -264,6 +166,42 @@ function mapPositionalRegexTuple(
   return out;
 }
 
+function extractRegexTableContainerTarget(
+  params: Record<string, unknown>,
+):
+  | { kind: "map"; unwrapped: unknown }
+  | { kind: "tuple"; tupleArr?: unknown[]; extraProps?: Record<string, unknown> } {
+  const tblKey = ["table", "tableName", "table_name", "tbl"].find(
+    (k) => k in params,
+  );
+  if (tblKey === undefined) return { kind: "tuple" };
+  const tblVal = params[tblKey];
+  const rest = Object.fromEntries(
+    Object.entries(params).filter(([k]) => k !== tblKey),
+  );
+  const hasRest = Object.keys(rest).length > 0;
+  const arr = Array.isArray(tblVal)
+    ? tblVal
+    : isSetInstance(tblVal)
+      ? Array.from(tblVal)
+      : undefined;
+  if (arr !== undefined && (arr.length > 1 || !hasRest)) {
+    return {
+      kind: "tuple",
+      tupleArr: arr,
+      ...(hasRest ? { extraProps: rest } : {}),
+    };
+  }
+  if (isMapInstance(tblVal)) {
+    const mapObj = mapToCleanRecord(tblVal);
+    return {
+      kind: "map",
+      unwrapped: hasRest ? { ...mapObj, ...rest } : mapObj,
+    };
+  }
+  return { kind: "tuple" };
+}
+
 export function unwrapCodeModeRegexContainer(
   params: unknown,
   canonicalMethod: "regexExtract" | "regexMatch",
@@ -279,31 +217,12 @@ export function unwrapCodeModeRegexContainer(
   } else if (isSetInstance(params)) {
     tupleArr = Array.from(params);
   } else if (isRecord(params)) {
-    const tblKey = ["table", "tableName", "table_name", "tbl"].find(
-      (k) => k in params,
-    );
-    if (tblKey !== undefined) {
-      const tblVal = params[tblKey];
-      const rest = Object.fromEntries(
-        Object.entries(params).filter(([k]) => k !== tblKey),
-      );
-      const hasRest = Object.keys(rest).length > 0;
-      const arr = Array.isArray(tblVal)
-        ? tblVal
-        : isSetInstance(tblVal)
-          ? Array.from(tblVal)
-          : undefined;
-      if (arr !== undefined && (arr.length > 1 || !hasRest)) {
-        tupleArr = arr;
-        if (hasRest) extraProps = rest;
-      } else if (isMapInstance(tblVal)) {
-        const mapObj = mapToCleanRecord(tblVal);
-        return {
-          unwrapped: hasRest ? { ...mapObj, ...rest } : mapObj,
-          isPositionalTuple: false,
-        };
-      }
+    const extracted = extractRegexTableContainerTarget(params);
+    if (extracted.kind === "map") {
+      return { unwrapped: extracted.unwrapped, isPositionalTuple: false };
     }
+    tupleArr = extracted.tupleArr;
+    extraProps = extracted.extraProps;
   }
   if (tupleArr === undefined) {
     return { unwrapped: params, isPositionalTuple: false };
@@ -347,87 +266,97 @@ export function unwrapCodeModeRegexContainer(
   };
 }
 
+function splitUnquotedTableDots(rawTblTrimmed: string): string[] {
+  let dotParts = splitUnquotedBySep(rawTblTrimmed, ".").filter((p) => p !== "");
+  if (
+    dotParts.length === 1 &&
+    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+  ) {
+    dotParts = splitUnquotedBySep(
+      unquoteIdentifier(rawTblTrimmed),
+      ".",
+    ).filter((p) => p !== "");
+  }
+  return dotParts;
+}
+
+function shiftRegexPatternFromTableDot(out: Record<string, unknown>): void {
+  const isPatternEmptyOrTyped =
+    out["pattern"] === undefined ||
+    out["pattern"] === null ||
+    typeof out["pattern"] === "number" ||
+    typeof out["pattern"] === "bigint" ||
+    typeof out["pattern"] === "boolean";
+  if (
+    !isPatternEmptyOrTyped ||
+    typeof out["table"] !== "string" ||
+    out["column"] === undefined ||
+    out["column"] === null
+  ) {
+    return;
+  }
+  const dotParts = splitUnquotedTableDots(out["table"].trim());
+  const explicitSchema =
+    typeof out["schema"] === "string"
+      ? unquoteIdentifier(out["schema"].trim()).toLowerCase()
+      : "";
+  const firstPartLower = dotParts[0]
+    ? unquoteIdentifier(dotParts[0]).toLowerCase()
+    : "";
+  const isSchemaQualified =
+    dotParts.length === 2 &&
+    (["main", "temp"].includes(firstPartLower) ||
+      (explicitSchema !== "" && firstPartLower === explicitSchema));
+  if (
+    isSchemaQualified ||
+    (dotParts.length !== 2 && dotParts.length !== 3) ||
+    !dotParts[0] ||
+    !dotParts[1]
+  ) {
+    return;
+  }
+  if (
+    (typeof out["pattern"] === "number" ||
+      typeof out["pattern"] === "bigint") &&
+    (out["groupIndex"] === undefined || out["groupIndex"] === null)
+  ) {
+    out["groupIndex"] = out["pattern"];
+  } else if (
+    typeof out["pattern"] === "boolean" &&
+    (out["invertMatch"] === undefined || out["invertMatch"] === null)
+  ) {
+    out["invertMatch"] = out["pattern"];
+  }
+  const shiftedPattern = out["column"];
+  out["table"] =
+    dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+  out["column"] = dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+  if (
+    shiftedPattern !== null &&
+    typeof shiftedPattern === "object" &&
+    isRegExpValue(shiftedPattern)
+  ) {
+    out["pattern"] = shiftedPattern.source;
+    const rxFlags = shiftedPattern.flags;
+    if (
+      rxFlags !== "" &&
+      (out["flags"] === undefined ||
+        out["flags"] === null ||
+        (typeof out["flags"] === "string" && out["flags"].trim() === ""))
+    ) {
+      out["flags"] = rxFlags;
+    }
+  } else {
+    out["pattern"] = shiftedPattern;
+  }
+}
+
 export function applyCodeModeDottedShorthands(
   out: Record<string, unknown>,
   isPositionalTuple: boolean,
 ): void {
-  if (
-    isPositionalTuple &&
-    (out["pattern"] === undefined ||
-      out["pattern"] === null ||
-      typeof out["pattern"] === "number" ||
-      typeof out["pattern"] === "bigint" ||
-      typeof out["pattern"] === "boolean") &&
-    typeof out["table"] === "string" &&
-    out["column"] !== undefined &&
-    out["column"] !== null
-  ) {
-    const rawTblTrimmed = out["table"].trim();
-    let dotParts = splitUnquotedBySep(rawTblTrimmed, ".").filter((p) => p !== "");
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedBySep(
-        unquoteIdentifier(rawTblTrimmed),
-        ".",
-      ).filter((p) => p !== "");
-    }
-    const explicitSchema =
-      typeof out["schema"] === "string"
-        ? unquoteIdentifier(out["schema"].trim()).toLowerCase()
-        : "";
-    const firstPartLower = dotParts[0]
-      ? unquoteIdentifier(dotParts[0]).toLowerCase()
-      : "";
-    const isSchemaQualified =
-      dotParts.length === 2 &&
-      (["main", "temp"].includes(firstPartLower) ||
-        (explicitSchema !== "" && firstPartLower === explicitSchema));
-    if (
-      !isSchemaQualified &&
-      (dotParts.length === 2 || dotParts.length === 3) &&
-      dotParts[0] &&
-      dotParts[1]
-    ) {
-      if (
-        (typeof out["pattern"] === "number" ||
-          typeof out["pattern"] === "bigint") &&
-        (out["groupIndex"] === undefined || out["groupIndex"] === null)
-      ) {
-        out["groupIndex"] = out["pattern"];
-      } else if (
-        typeof out["pattern"] === "boolean" &&
-        (out["invertMatch"] === undefined || out["invertMatch"] === null)
-      ) {
-        out["invertMatch"] = out["pattern"];
-      }
-      const shiftedPattern = out["column"];
-      out["table"] =
-        dotParts.length === 2
-          ? dotParts[0]
-          : `${dotParts[0]}.${dotParts[1]}`;
-      out["column"] =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
-      if (
-        shiftedPattern !== null &&
-        typeof shiftedPattern === "object" &&
-        isRegExpValue(shiftedPattern)
-      ) {
-        out["pattern"] = shiftedPattern.source;
-        const rxFlags = shiftedPattern.flags;
-        if (
-          rxFlags !== "" &&
-          (out["flags"] === undefined ||
-            out["flags"] === null ||
-            (typeof out["flags"] === "string" && out["flags"].trim() === ""))
-        ) {
-          out["flags"] = rxFlags;
-        }
-      } else {
-        out["pattern"] = shiftedPattern;
-      }
-    }
+  if (isPositionalTuple) {
+    shiftRegexPatternFromTableDot(out);
   }
   if (out["table"] === undefined || out["table"] === null) {
     let candidateCol: string | undefined;
@@ -468,16 +397,7 @@ export function applyCodeModeDottedShorthands(
     typeof out["table"] === "string" &&
     out["table"].includes(".")
   ) {
-    const rawTableStr = out["table"].trim();
-    let tblParts = splitUnquotedBySep(rawTableStr, ".").filter((p) => p !== "");
-    if (
-      tblParts.length === 1 &&
-      unquoteIdentifier(rawTableStr) !== rawTableStr
-    ) {
-      tblParts = splitUnquotedBySep(unquoteIdentifier(rawTableStr), ".").filter(
-        (p) => p !== "",
-      );
-    }
+    const tblParts = splitUnquotedTableDots(out["table"].trim());
     if (
       tblParts.length === 2 &&
       tblParts[0] &&

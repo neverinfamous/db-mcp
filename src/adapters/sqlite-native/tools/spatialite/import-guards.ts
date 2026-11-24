@@ -335,6 +335,32 @@ function hasUnsafeGeoFeatureObject(
   return false;
 }
 
+function hasUnsafeFeaturesArray(
+  features: unknown[],
+  seen: WeakSet<object>,
+  rejectBigIntAndNonFinite: boolean,
+): boolean {
+  if (
+    seen.has(features) ||
+    hasExtraContainerProperties(features, true) ||
+    Object.getOwnPropertySymbols(features).length > 0
+  ) {
+    return true;
+  }
+  seen.add(features);
+  for (const item of features) {
+    const invalid = isPlainZeroArgObject(item)
+      ? hasUnsafeGeoFeatureObject(item, seen, rejectBigIntAndNonFinite)
+      : hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite);
+    if (invalid) {
+      seen.delete(features);
+      return true;
+    }
+  }
+  seen.delete(features);
+  return false;
+}
+
 function hasUnsafeGeoRecord(
   obj: Record<string, unknown>,
   rejectBigIntAndNonFinite: boolean,
@@ -346,37 +372,11 @@ function hasUnsafeGeoRecord(
   if (obj["type"] === "FeatureCollection") {
     seen.add(obj);
     for (const [k, v] of Object.entries(obj)) {
-      if (k === "features" && Array.isArray(v)) {
-        if (
-          seen.has(v) ||
-          hasExtraContainerProperties(v, true) ||
-          Object.getOwnPropertySymbols(v).length > 0
-        ) {
-          seen.delete(obj);
-          return true;
-        }
-        seen.add(v);
-        for (const item of v) {
-          if (isPlainZeroArgObject(item)) {
-            if (
-              hasUnsafeGeoFeatureObject(item, seen, rejectBigIntAndNonFinite)
-            ) {
-              seen.delete(v);
-              seen.delete(obj);
-              return true;
-            }
-          } else if (
-            hasUnsafeStrictNestedValue(item, seen, rejectBigIntAndNonFinite)
-          ) {
-            seen.delete(v);
-            seen.delete(obj);
-            return true;
-          }
-        }
-        seen.delete(v);
-      } else if (
-        hasUnsafeStrictNestedValue(v, seen, rejectBigIntAndNonFinite)
-      ) {
+      const invalid =
+        k === "features" && Array.isArray(v)
+          ? hasUnsafeFeaturesArray(v, seen, rejectBigIntAndNonFinite)
+          : hasUnsafeStrictNestedValue(v, seen, rejectBigIntAndNonFinite);
+      if (invalid) {
         seen.delete(obj);
         return true;
       }

@@ -142,14 +142,10 @@ export function getPragmaValue(
 const MAX_INT32 = 2147483647;
 const MIN_INT32 = -2147483648;
 
-/**
- * Validate and format a PRAGMA write value for SQL execution.
- */
-export function validateAndFormatPragmaValue(
-  pragmaInput: string,
-  basePragmaName: string,
-  value: string | number | boolean,
-): string | number {
+function unwrapPragmaStringValue(value: string | number | boolean): {
+  strTrimmed: string;
+  strLower: string;
+} {
   const rawTrimmed = typeof value === "string" ? value.trim() : "";
   const isBalancedQuoted =
     rawTrimmed.length >= 2 &&
@@ -162,7 +158,104 @@ export function validateAndFormatPragmaValue(
   const strTrimmed = isBalancedQuoted
     ? rawTrimmed.slice(1, -1).trim()
     : rawTrimmed;
-  const strLower = strTrimmed.toLowerCase();
+  return { strTrimmed, strLower: strTrimmed.toLowerCase() };
+}
+
+function validateModePragmaValue(
+  pragmaInput: string,
+  value: string | number | boolean,
+  strTrimmed: string,
+  strLower: string,
+  maxInt: number,
+  validStrings: ReadonlySet<string>,
+  message: string,
+  suggestion: string,
+): string | number {
+  const isValidNum =
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= maxInt;
+  const isValidStr =
+    typeof value === "string" && validStrings.has(strLower);
+  if (!isValidNum && !isValidStr) {
+    throw new ValidationError(
+      `Invalid value for PRAGMA '${pragmaInput}'. ${message}`,
+      "VALIDATION_ERROR",
+      { suggestion },
+    );
+  }
+  return typeof value === "number" ? value : `'${strTrimmed}'`;
+}
+
+function parseNumericPragmaInt(
+  value: string | number | boolean,
+  strTrimmed: string,
+  allowNegative: boolean,
+): number {
+  if (typeof value === "number") return value;
+  const pattern = allowNegative ? /^-?\d+$/ : /^\d+$/;
+  return typeof value === "string" && pattern.test(strTrimmed)
+    ? Number(strTrimmed)
+    : NaN;
+}
+
+function validateNonNegativePragmaInt(
+  pragmaInput: string,
+  value: string | number | boolean,
+  strTrimmed: string,
+  maxAllowed?: number,
+): number {
+  const numVal = parseNumericPragmaInt(value, strTrimmed, false);
+  if (!Number.isSafeInteger(numVal) || numVal < 0) {
+    throw new ValidationError(
+      `Invalid value for PRAGMA '${pragmaInput}'. Must be a non-negative integer`,
+      "VALIDATION_ERROR",
+      { suggestion: "Provide a non-negative integer value" },
+    );
+  }
+  if (maxAllowed !== undefined && numVal > maxAllowed) {
+    throw new ValidationError(
+      `Invalid value for PRAGMA '${pragmaInput}'. Exceeds maximum 32-bit signed integer (${maxAllowed})`,
+      "VALIDATION_ERROR",
+      { suggestion: `Provide an integer between 0 and ${maxAllowed}` },
+    );
+  }
+  return numVal;
+}
+
+function validateSignedInt32Pragma(
+  pragmaInput: string,
+  value: string | number | boolean,
+  strTrimmed: string,
+): number {
+  const numVal = parseNumericPragmaInt(value, strTrimmed, true);
+  if (!Number.isSafeInteger(numVal)) {
+    throw new ValidationError(
+      `Invalid value for PRAGMA '${pragmaInput}'. Must be an integer`,
+      "VALIDATION_ERROR",
+      { suggestion: "Provide an integer value" },
+    );
+  }
+  if (numVal < MIN_INT32 || numVal > MAX_INT32) {
+    throw new ValidationError(
+      `Invalid value for PRAGMA '${pragmaInput}'. Must be a 32-bit signed integer (${MIN_INT32} to ${MAX_INT32})`,
+      "VALIDATION_ERROR",
+      { suggestion: `Provide an integer between ${MIN_INT32} and ${MAX_INT32}` },
+    );
+  }
+  return Object.is(numVal, -0) ? 0 : numVal;
+}
+
+/**
+ * Validate and format a PRAGMA write value for SQL execution.
+ */
+export function validateAndFormatPragmaValue(
+  pragmaInput: string,
+  basePragmaName: string,
+  value: string | number | boolean,
+): string | number {
+  const { strTrimmed, strLower } = unwrapPragmaStringValue(value);
 
   switch (basePragmaName) {
     case "journal_mode": {
@@ -170,157 +263,48 @@ export function validateAndFormatPragmaValue(
         throw new ValidationError(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be one of: DELETE, TRUNCATE, PERSIST, MEMORY, WAL, OFF`,
           "VALIDATION_ERROR",
-          {
-            suggestion:
-              "Provide a valid journal_mode (e.g., 'WAL' or 'DELETE')",
-          },
+          { suggestion: "Provide a valid journal_mode (e.g., 'WAL' or 'DELETE')" },
         );
       }
       return `'${strTrimmed}'`;
     }
-    case "synchronous": {
-      const isValidNum =
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value <= 3;
-      const isValidStr =
-        typeof value === "string" && VALID_SYNCHRONOUS_MODES.has(strLower);
-      if (!isValidNum && !isValidStr) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be 0-3 or one of: OFF, NORMAL, FULL, EXTRA`,
-          "VALIDATION_ERROR",
-          {
-            suggestion:
-              "Provide a valid synchronous mode (e.g., 'NORMAL', 'FULL', or 1)",
-          },
-        );
-      }
-      return typeof value === "number" ? value : `'${strTrimmed}'`;
-    }
-    case "temp_store": {
-      const isValidNum =
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        value >= 0 &&
-        value <= 2;
-      const isValidStr =
-        typeof value === "string" && VALID_TEMP_STORES.has(strLower);
-      if (!isValidNum && !isValidStr) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be 0-2 or one of: DEFAULT, FILE, MEMORY`,
-          "VALIDATION_ERROR",
-          {
-            suggestion:
-              "Provide a valid temp_store mode (e.g., 'DEFAULT', 'FILE', or 'MEMORY')",
-          },
-        );
-      }
-      return typeof value === "number" ? value : `'${strTrimmed}'`;
-    }
-    case "foreign_keys": {
-      if (typeof value === "boolean") {
-        return value ? 1 : 0;
-      }
-      const isValidNum =
-        typeof value === "number" && (value === 0 || value === 1);
-      const isValidStr =
-        typeof value === "string" && VALID_FOREIGN_KEYS.has(strLower);
-      if (!isValidNum && !isValidStr) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be a boolean, 0, 1, 'ON', or 'OFF'`,
-          "VALIDATION_ERROR",
-          { suggestion: "Provide a boolean (true/false), 1/0, or 'ON'/'OFF'" },
-        );
-      }
-      return typeof value === "number" ? value : `'${strTrimmed}'`;
-    }
+    case "synchronous":
+      return validateModePragmaValue(
+        pragmaInput, value, strTrimmed, strLower, 3, VALID_SYNCHRONOUS_MODES,
+        "Must be 0-3 or one of: OFF, NORMAL, FULL, EXTRA",
+        "Provide a valid synchronous mode (e.g., 'NORMAL', 'FULL', or 1)",
+      );
+    case "temp_store":
+      return validateModePragmaValue(
+        pragmaInput, value, strTrimmed, strLower, 2, VALID_TEMP_STORES,
+        "Must be 0-2 or one of: DEFAULT, FILE, MEMORY",
+        "Provide a valid temp_store mode (e.g., 'DEFAULT', 'FILE', or 'MEMORY')",
+      );
+    case "foreign_keys":
+      if (typeof value === "boolean") return value ? 1 : 0;
+      return validateModePragmaValue(
+        pragmaInput, value, strTrimmed, strLower, 1, VALID_FOREIGN_KEYS,
+        "Must be a boolean, 0, 1, 'ON', or 'OFF'",
+        "Provide a boolean (true/false), 1/0, or 'ON'/'OFF'",
+      );
     case "page_size": {
-      const numVal =
-        typeof value === "number"
-          ? value
-          : typeof value === "string" && /^\d+$/.test(strTrimmed)
-            ? Number(strTrimmed)
-            : NaN;
+      const numVal = parseNumericPragmaInt(value, strTrimmed, false);
       if (!Number.isSafeInteger(numVal) || !VALID_PAGE_SIZES.has(numVal)) {
         throw new ValidationError(
           `Invalid value for PRAGMA '${pragmaInput}'. Must be a power of 2 between 512 and 65536`,
           "VALIDATION_ERROR",
-          {
-            suggestion:
-              "Provide a valid page size (512, 1024, 2048, 4096, 8192, 16384, 32768, or 65536)",
-          },
+          { suggestion: "Provide a valid page size (512, 1024, 2048, 4096, 8192, 16384, 32768, or 65536)" },
         );
       }
       return numVal;
     }
-    case "mmap_size": {
-      const numVal =
-        typeof value === "number"
-          ? value
-          : typeof value === "string" && /^\d+$/.test(strTrimmed)
-            ? Number(strTrimmed)
-            : NaN;
-      if (!Number.isSafeInteger(numVal) || numVal < 0) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be a non-negative integer`,
-          "VALIDATION_ERROR",
-          { suggestion: "Provide a non-negative integer value" },
-        );
-      }
-      return numVal;
-    }
+    case "mmap_size":
+      return validateNonNegativePragmaInt(pragmaInput, value, strTrimmed);
     case "busy_timeout":
-    case "wal_autocheckpoint": {
-      const numVal =
-        typeof value === "number"
-          ? value
-          : typeof value === "string" && /^\d+$/.test(strTrimmed)
-            ? Number(strTrimmed)
-            : NaN;
-      if (!Number.isSafeInteger(numVal) || numVal < 0) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be a non-negative integer`,
-          "VALIDATION_ERROR",
-          { suggestion: "Provide a non-negative integer value" },
-        );
-      }
-      if (numVal > MAX_INT32) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Exceeds maximum 32-bit signed integer (${MAX_INT32})`,
-          "VALIDATION_ERROR",
-          {
-            suggestion: `Provide an integer between 0 and ${MAX_INT32}`,
-          },
-        );
-      }
-      return numVal;
-    }
+    case "wal_autocheckpoint":
+      return validateNonNegativePragmaInt(pragmaInput, value, strTrimmed, MAX_INT32);
     case "cache_size":
-    default: {
-      const numVal =
-        typeof value === "number"
-          ? value
-          : typeof value === "string" && /^-?\d+$/.test(strTrimmed)
-            ? Number(strTrimmed)
-            : NaN;
-      if (!Number.isSafeInteger(numVal)) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be an integer`,
-          "VALIDATION_ERROR",
-          { suggestion: "Provide an integer value" },
-        );
-      }
-      if (numVal < MIN_INT32 || numVal > MAX_INT32) {
-        throw new ValidationError(
-          `Invalid value for PRAGMA '${pragmaInput}'. Must be a 32-bit signed integer (${MIN_INT32} to ${MAX_INT32})`,
-          "VALIDATION_ERROR",
-          {
-            suggestion: `Provide an integer between ${MIN_INT32} and ${MAX_INT32}`,
-          },
-        );
-      }
-      return Object.is(numVal, -0) ? 0 : numVal;
-    }
+    default:
+      return validateSignedInt32Pragma(pragmaInput, value, strTrimmed);
   }
 }

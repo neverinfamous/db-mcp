@@ -283,21 +283,10 @@ export function preprocessFtsRebuildDirectParams(raw: unknown): unknown {
   return rest;
 }
 
-/** Direct MCP preprocessor for `sqlite_fts_search`. */
-export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
-  if (
-    !isPlainZeroArgObject(raw) ||
-    !isRecord(raw) ||
-    hasDeepDirtyRegexValue(raw, false)
-  ) {
-    return INVALID_FTS_SEARCH_INPUT;
-  }
-
-  const normalized = normalizeDirectFtsRecordKeys(
-    copySafeOwnRegexProps(raw),
-    FTS_SEARCH_SNAKE_TO_CAMEL,
-  );
-
+function assignDirectFtsSearchCoreFields(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   const tableVal = pickDirectFtsAlias(
     normalized["table"],
     normalized["tableName"],
@@ -312,7 +301,6 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     normalized["alias"],
   );
   const schemaVal = pickedSchema === null ? undefined : pickedSchema;
-
   const queryVal = pickDirectFtsAlias(
     normalized["query"],
     normalized["search"],
@@ -322,7 +310,6 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     normalized["text"],
     normalized["match"],
   );
-
   const rawColumns = pickDirectFtsAlias(
     normalized["columns"],
     normalized["cols"],
@@ -337,6 +324,16 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
       ? normalizeDirectFtsColumnsInput(rawColumns)
       : undefined;
 
+  if (tableVal !== undefined && tableVal !== null) rest["table"] = tableVal;
+  if (schemaVal !== undefined) rest["schema"] = schemaVal;
+  if (queryVal !== undefined && queryVal !== null) rest["query"] = queryVal;
+  if (columnsVal !== undefined) rest["columns"] = columnsVal;
+}
+
+function assignDirectFtsSearchOptionFields(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   const cursorVal = omitNullValue(normalized["cursor"]);
   const highlightVal = omitNullValue(
     pickDirectFtsAlias(
@@ -374,14 +371,6 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
     omitNullValue(pickDirectFtsAlias(normalized["offset"], normalized["skip"])),
   );
 
-  const rest = omitFtsKeys(normalized, FTS_SEARCH_CONSUMED_KEYS);
-
-  if (tableVal !== undefined && tableVal !== null) {
-    rest["table"] = tableVal;
-  }
-  if (schemaVal !== undefined) rest["schema"] = schemaVal;
-  if (queryVal !== undefined && queryVal !== null) rest["query"] = queryVal;
-  if (columnsVal !== undefined) rest["columns"] = columnsVal;
   if (cursorVal !== undefined) rest["cursor"] = cursorVal;
   if (highlightVal !== undefined) rest["highlight"] = highlightVal;
   if (includeRowDataVal !== undefined) {
@@ -390,6 +379,24 @@ export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
   if (includeFacetsVal !== undefined) rest["includeFacets"] = includeFacetsVal;
   if (limitVal !== undefined) rest["limit"] = limitVal;
   if (offsetVal !== undefined) rest["offset"] = offsetVal;
+}
 
+/** Direct MCP preprocessor for `sqlite_fts_search`. */
+export function preprocessFtsSearchDirectParams(raw: unknown): unknown {
+  if (
+    !isPlainZeroArgObject(raw) ||
+    !isRecord(raw) ||
+    hasDeepDirtyRegexValue(raw, false)
+  ) {
+    return INVALID_FTS_SEARCH_INPUT;
+  }
+
+  const normalized = normalizeDirectFtsRecordKeys(
+    copySafeOwnRegexProps(raw),
+    FTS_SEARCH_SNAKE_TO_CAMEL,
+  );
+  const rest = omitFtsKeys(normalized, FTS_SEARCH_CONSUMED_KEYS);
+  assignDirectFtsSearchCoreFields(normalized, rest);
+  assignDirectFtsSearchOptionFields(normalized, rest);
   return rest;
 }

@@ -121,6 +121,105 @@ export const UNSAFE_PATTERN = new RegExp(
   "i",
 );
 
+function skipSqlWhitespace(sql: string, idx: number): number {
+  let i = idx;
+  while (i < sql.length && /\s/.test(sql[i] ?? "")) i++;
+  return i;
+}
+
+function skipQuotedOrIdentifierAt(sql: string, startIdx: number): number | null {
+  let i = skipSqlWhitespace(sql, startIdx);
+  if (i >= sql.length) return null;
+  const ch = sql[i];
+  if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
+    const closeCh = ch === "[" ? "]" : ch;
+    i++;
+    while (i < sql.length) {
+      if (sql[i] === closeCh) {
+        if (closeCh !== "]" && sql[i + 1] === closeCh) {
+          i += 2;
+          continue;
+        }
+        return i + 1;
+      }
+      i++;
+    }
+    return null;
+  }
+  const identStart = i;
+  while (
+    i < sql.length &&
+    /[A-Za-z0-9_$\u0080-\uFFFF]/.test(sql[i] ?? "")
+  ) {
+    i++;
+  }
+  return i > identStart ? i : null;
+}
+
+function skipBalancedParensAt(sql: string, startIdx: number): number | null {
+  if (sql[startIdx] !== "(") return null;
+  let i = startIdx;
+  let depth = 0;
+  let inStr = false;
+  let strClose = "";
+  while (i < sql.length) {
+    const c = sql[i];
+    if (inStr) {
+      if (c === strClose) {
+        if (strClose !== "]" && sql[i + 1] === strClose) {
+          i++;
+        } else {
+          inStr = false;
+        }
+      }
+      i++;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`" || c === "[") {
+      inStr = true;
+      strClose = c === "[" ? "]" : c;
+    } else if (c === "(") {
+      depth++;
+    } else if (c === ")") {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return null;
+}
+
+function advanceCteClause(
+  trimmed: string,
+  upper: string,
+  startIdx: number,
+): number | null {
+  let i: number | null = skipQuotedOrIdentifierAt(trimmed, startIdx);
+  if (i === null) return null;
+
+  i = skipSqlWhitespace(trimmed, i);
+
+  // Optional column list: (col1, col2, ...)
+  if (trimmed[i] === "(") {
+    i = skipBalancedParensAt(trimmed, i);
+    if (i === null) return null;
+    i = skipSqlWhitespace(trimmed, i);
+  }
+
+  if (!/^AS\b/.test(upper.slice(i))) return null;
+  i = skipSqlWhitespace(trimmed, i + 2);
+
+  // Optional [NOT] MATERIALIZED (SQLite 3.35+)
+  if (/^NOT\b/.test(upper.slice(i))) {
+    i = skipSqlWhitespace(trimmed, i + 3);
+  }
+  if (/^MATERIALIZED\b/.test(upper.slice(i))) {
+    i = skipSqlWhitespace(trimmed, i + 12);
+  }
+
+  return skipBalancedParensAt(trimmed, i);
+}
+
 /**
  * Extract the main SQL statement that follows a leading `WITH [RECURSIVE]` CTE clause.
  * Expects comments to already be stripped from `sql`.
@@ -133,103 +232,16 @@ export function extractMainStatementAfterWith(sql: string): string | null {
     return null;
   }
 
-  let i = 4; // skip "WITH"
-  while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
+  let i = skipSqlWhitespace(trimmed, 4); // skip "WITH"
   if (/^RECURSIVE\b/.test(upper.slice(i))) {
     i += 9;
   }
 
-  const skipQuotedOrIdentifier = (): boolean => {
-    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-    if (i >= trimmed.length) return false;
-    const ch = trimmed[i];
-    if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      const closeCh = ch === "[" ? "]" : ch;
-      i++;
-      while (i < trimmed.length) {
-        if (trimmed[i] === closeCh) {
-          if (closeCh !== "]" && trimmed[i + 1] === closeCh) {
-            i += 2;
-            continue;
-          }
-          i++;
-          return true;
-        }
-        i++;
-      }
-      return false;
-    }
-    const start = i;
-    while (
-      i < trimmed.length &&
-      /[A-Za-z0-9_$\u0080-\uFFFF]/.test(trimmed[i] ?? "")
-    ) {
-      i++;
-    }
-    return i > start;
-  };
-
-  const skipBalancedParens = (): boolean => {
-    if (trimmed[i] !== "(") return false;
-    let depth = 0;
-    let inStr = false;
-    let strClose = "";
-    while (i < trimmed.length) {
-      const c = trimmed[i];
-      if (inStr) {
-        if (c === strClose) {
-          if (strClose !== "]" && trimmed[i + 1] === strClose) {
-            i++;
-          } else {
-            inStr = false;
-          }
-        }
-      } else if (c === "'" || c === '"' || c === "`" || c === "[") {
-        inStr = true;
-        strClose = c === "[" ? "]" : c;
-      } else if (c === "(") {
-        depth++;
-      } else if (c === ")") {
-        depth--;
-        if (depth === 0) {
-          i++;
-          return true;
-        }
-      }
-      i++;
-    }
-    return false;
-  };
-
   while (i < trimmed.length) {
-    if (!skipQuotedOrIdentifier()) return null;
+    const nextIdx = advanceCteClause(trimmed, upper, i);
+    if (nextIdx === null) return null;
 
-    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-
-    // Optional column list: (col1, col2, ...)
-    if (trimmed[i] === "(") {
-      if (!skipBalancedParens()) return null;
-      while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-    }
-
-    if (!/^AS\b/.test(upper.slice(i))) return null;
-    i += 2;
-    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-
-    // Optional [NOT] MATERIALIZED (SQLite 3.35+)
-    if (/^NOT\b/.test(upper.slice(i))) {
-      i += 3;
-      while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-    }
-    if (/^MATERIALIZED\b/.test(upper.slice(i))) {
-      i += 12;
-      while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-    }
-
-    if (!skipBalancedParens()) return null;
-
-    while (i < trimmed.length && /\s/.test(trimmed[i] ?? "")) i++;
-
+    i = skipSqlWhitespace(trimmed, nextIdx);
     if (trimmed[i] === ",") {
       i++;
       continue;

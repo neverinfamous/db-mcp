@@ -104,6 +104,70 @@ const LIST_TABLES_ALIAS_MAP: Record<string, string> = {
   alias: "schema",
 };
 
+const cleanListTablesRecord = (
+  resolved: Record<string, unknown>,
+): Record<string, unknown> => {
+  const rec: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(resolved)) {
+    if (k !== "__proto__") {
+      defineSafeProp(rec, k, v);
+    }
+  }
+  stripNullFields(rec, [
+    "excludeSystemTables",
+    "includeSystemTables",
+    "includeSystem",
+    "limit",
+    "offset",
+    "search",
+    "schema",
+    ...Object.keys(LIST_TABLES_ALIAS_MAP),
+  ]);
+  for (const snakeAlias of [
+    "table_name",
+    "exclude_system",
+    "exclude_system_tables",
+    "include_system_tables",
+    "include_system",
+  ]) {
+    if (snakeAlias in rec) {
+      Reflect.deleteProperty(rec, snakeAlias);
+    }
+  }
+  const unpackedSearch = isSetLike(rec["search"])
+    ? Array.from(rec["search"])
+    : rec["search"];
+  if (
+    rec["schema"] === undefined &&
+    Array.isArray(unpackedSearch) &&
+    unpackedSearch.length === 2 &&
+    typeof unpackedSearch[0] === "string" &&
+    typeof unpackedSearch[1] === "string"
+  ) {
+    rec["schema"] = unpackedSearch[0];
+    rec["search"] = unpackedSearch[1];
+  }
+  for (const k of ["schema", "search"] as const) {
+    const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
+    if (
+      Array.isArray(kVal) &&
+      kVal.length === 1 &&
+      typeof kVal[0] === "string"
+    ) {
+      rec[k] = kVal[0];
+    }
+  }
+  if (rec["excludeSystemTables"] === undefined) {
+    const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
+    if (inc !== undefined) {
+      const coerced = coerceBoolean(inc);
+      rec["excludeSystemTables"] =
+        typeof coerced === "boolean" ? !coerced : coerced;
+    }
+  }
+  return rec;
+};
+
 export const preprocessListTablesInput = (val: unknown): unknown => {
   if (val === undefined || val === null) return {};
   if (isNonPlainObject(val) || hasDeepDirtySchemaValue(val, true)) {
@@ -124,68 +188,7 @@ export const preprocessListTablesInput = (val: unknown): unknown => {
     }
   }
   const resolved = resolveAliasesMoved(safeInput, LIST_TABLES_ALIAS_MAP);
-  if (isRecord(resolved)) {
-    const rec: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(resolved)) {
-      if (k !== "__proto__") {
-        defineSafeProp(rec, k, v);
-      }
-    }
-    stripNullFields(rec, [
-      "excludeSystemTables",
-      "includeSystemTables",
-      "includeSystem",
-      "limit",
-      "offset",
-      "search",
-      "schema",
-      ...Object.keys(LIST_TABLES_ALIAS_MAP),
-    ]);
-    for (const snakeAlias of [
-      "table_name",
-      "exclude_system",
-      "exclude_system_tables",
-      "include_system_tables",
-      "include_system",
-    ]) {
-      if (snakeAlias in rec) {
-        Reflect.deleteProperty(rec, snakeAlias);
-      }
-    }
-    const unpackedSearch = isSetLike(rec["search"])
-      ? Array.from(rec["search"])
-      : rec["search"];
-    if (
-      rec["schema"] === undefined &&
-      Array.isArray(unpackedSearch) &&
-      unpackedSearch.length === 2 &&
-      typeof unpackedSearch[0] === "string" &&
-      typeof unpackedSearch[1] === "string"
-    ) {
-      rec["schema"] = unpackedSearch[0];
-      rec["search"] = unpackedSearch[1];
-    }
-    for (const k of ["schema", "search"] as const) {
-      const kVal = isSetLike(rec[k]) ? Array.from(rec[k]) : rec[k];
-      if (
-        Array.isArray(kVal) &&
-        kVal.length === 1 &&
-        typeof kVal[0] === "string"
-      ) {
-        rec[k] = kVal[0];
-      }
-    }
-    if (rec["excludeSystemTables"] === undefined) {
-      const inc = rec["includeSystemTables"] ?? rec["includeSystem"];
-      if (inc !== undefined) {
-        const coerced = coerceBoolean(inc);
-        rec["excludeSystemTables"] =
-          typeof coerced === "boolean" ? !coerced : coerced;
-      }
-    }
-    return rec;
-  }
-  return resolved;
+  return isRecord(resolved) ? cleanListTablesRecord(resolved) : resolved;
 };
 
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())

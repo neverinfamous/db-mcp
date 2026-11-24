@@ -174,6 +174,28 @@ const copyCleanPlainRecord = (
   return out;
 };
 
+const parseDirectMergeDataJson = (
+  safe: Record<string, unknown>,
+  rawData: string,
+): boolean => {
+  const trimmed = rawData.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) {
+    return true;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
+      if (!isSafeDirectJsonPayload(parsed)) {
+        return false;
+      }
+      defineDirectProp(safe, "mergeData", copyCleanPlainRecord(parsed));
+    }
+  } catch {
+    // Malformed JSON string flows to Zod for "mergeData must be a JSON object"
+  }
+  return true;
+};
+
 const sanitizeDirectMergeDataSlot = (
   safe: Record<string, unknown>,
 ): boolean => {
@@ -185,22 +207,7 @@ const sanitizeDirectMergeDataSlot = (
     return true;
   }
   if (typeof rawData === "string") {
-    const trimmed = rawData.trim();
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
-          if (!isSafeDirectJsonPayload(parsed)) {
-            return false;
-          }
-          defineDirectProp(safe, "mergeData", copyCleanPlainRecord(parsed));
-          return true;
-        }
-      } catch {
-        // Malformed JSON string flows to Zod for "mergeData must be a JSON object"
-      }
-    }
-    return true;
+    return parseDirectMergeDataJson(safe, rawData);
   }
   if (isPlainZeroArgObject(rawData) && isRecord(rawData)) {
     if (!isSafeDirectJsonPayload(rawData, new WeakSet([safe]))) {

@@ -115,6 +115,66 @@ export function toTriggerBackups(
   return backups;
 }
 
+function formatRestoredViewSql(rawSql: string, dbName: string): string {
+  const dbNameLower = dbName.toLowerCase();
+  if (dbNameLower === "temp") {
+    return !/CREATE\s+TEMP(?:ORARY)?\s+VIEW/i.test(rawSql)
+      ? rawSql.replace(/CREATE\s+VIEW/i, "CREATE TEMP VIEW")
+      : rawSql;
+  }
+  const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const schemaPrefixPattern = new RegExp(
+    `CREATE\\s+VIEW\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:"${escapedDb}"|'${escapedDb}'|\`${escapedDb}\`|\\[${escapedDb}\\]|${escapedDb})\\.)?`,
+    "i",
+  );
+  return rawSql.replace(
+    schemaPrefixPattern,
+    () => `CREATE VIEW ${quoteSingleIdentifier(dbName)}.`,
+  );
+}
+
+function formatRestoredTriggers(
+  rows: readonly Record<string, unknown>[],
+  dbName: string,
+): TriggerBackup[] {
+  const dbNameLower = dbName.toLowerCase();
+  return toTriggerBackups(rows).map((t) => {
+    if (dbNameLower !== "temp") {
+      const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const triggerPrefixPattern = new RegExp(
+        `CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:"${escapedDb}"|'${escapedDb}'|\`${escapedDb}\`|\\[${escapedDb}\\]|${escapedDb})\\.)?`,
+        "i",
+      );
+      return {
+        name: t.name,
+        sql: t.sql.replace(
+          triggerPrefixPattern,
+          () => `CREATE TRIGGER ${quoteSingleIdentifier(dbName)}.`,
+        ),
+      };
+    }
+    return !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(t.sql)
+      ? { name: t.name, sql: t.sql.replace(/CREATE\s+TRIGGER/i, "CREATE TEMP TRIGGER") }
+      : t;
+  });
+}
+
+async function collectShadowingTempTriggers(
+  adapter: SqliteAdapter,
+  actualViewName: string,
+): Promise<TriggerBackup[]> {
+  const tempShadowCheck = await adapter.executeQuery(
+    `SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
+    [actualViewName],
+  );
+  if ((tempShadowCheck.rows?.length ?? 0) > 0) return [];
+  const tempTriggerRes = await adapter.executeQuery(
+    `SELECT name, sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`,
+    [actualViewName],
+  );
+  return tempTriggerRes.rows ? formatRestoredTriggers(tempTriggerRes.rows, "temp") : [];
+}
+
 /**
  * Backup an existing view and its triggers before dropping it for `replace: true`.
  */
@@ -132,97 +192,23 @@ export async function backupAndDropExistingView(
   let originalSql: string | null = null;
   let originalTriggers: TriggerBackup[] = [];
   let didDrop = false;
-  const targetDbLower = targetDb.toLowerCase();
 
   const checkQuery = `SELECT '${targetDb.replace(/'/g, "''")}' as db, sql FROM ${targetMaster} WHERE type='view' AND name=? COLLATE NOCASE`;
-  const queryParams = [actualViewName];
+  const res = await adapter.executeQuery(checkQuery, [actualViewName]);
+  const firstRow = res.rows?.[0];
+  if (firstRow && typeof firstRow["sql"] === "string") {
+    const dbName = String(firstRow["db"]);
+    originalSql = formatRestoredViewSql(firstRow["sql"], dbName);
 
-  const res = await adapter.executeQuery(checkQuery, queryParams);
-  if (
-    res.rows &&
-    res.rows.length > 0 &&
-    typeof res.rows[0]?.["sql"] === "string"
-  ) {
-    const dbName = String(res.rows[0]["db"]);
-    const dbNameLower = dbName.toLowerCase();
-    let sqlToRestore = res.rows[0]["sql"];
-
-    if (
-      dbNameLower === "temp" &&
-      !/CREATE\s+TEMP(?:ORARY)?\s+VIEW/i.test(sqlToRestore)
-    ) {
-      sqlToRestore = sqlToRestore.replace(
-        /CREATE\s+VIEW/i,
-        "CREATE TEMP VIEW",
-      );
-    } else if (dbNameLower !== "temp") {
-      const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const schemaPrefixPattern = new RegExp(
-        `CREATE\\s+VIEW\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:"${escapedDb}"|'${escapedDb}'|\`${escapedDb}\`|\\[${escapedDb}\\]|${escapedDb})\\.)?`,
-        "i",
-      );
-      sqlToRestore = sqlToRestore.replace(
-        schemaPrefixPattern,
-        () => `CREATE VIEW ${quoteSingleIdentifier(dbName)}.`,
-      );
-    }
-    originalSql = sqlToRestore;
-
-    const triggerQuery = `SELECT name, sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
-    const triggerParams = [actualViewName];
-
-    const triggerRes = await adapter.executeQuery(triggerQuery, triggerParams);
+    const triggerRes = await adapter.executeQuery(
+      `SELECT name, sql FROM ${targetMaster} WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`,
+      [actualViewName],
+    );
     if (triggerRes.rows) {
-      originalTriggers = toTriggerBackups(triggerRes.rows).map((t) => {
-        if (dbNameLower !== "temp") {
-          const escapedDb = dbName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const triggerPrefixPattern = new RegExp(
-            `CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:(?:"${escapedDb}"|'${escapedDb}'|\`${escapedDb}\`|\\[${escapedDb}\\]|${escapedDb})\\.)?`,
-            "i",
-          );
-          return {
-            name: t.name,
-            sql: t.sql.replace(
-              triggerPrefixPattern,
-              () => `CREATE TRIGGER ${quoteSingleIdentifier(dbName)}.`,
-            ),
-          };
-        }
-        return !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(t.sql)
-          ? {
-              name: t.name,
-              sql: t.sql.replace(/CREATE\s+TRIGGER/i, "CREATE TEMP TRIGGER"),
-            }
-          : t;
-      });
+      originalTriggers = formatRestoredTriggers(triggerRes.rows, dbName);
     }
-
-    if (targetDbLower !== "temp") {
-      const tempShadowCheck = await adapter.executeQuery(
-        `SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
-        triggerParams,
-      );
-      if ((tempShadowCheck.rows?.length ?? 0) === 0) {
-        const tempTriggerQuery = `SELECT name, sql FROM sqlite_temp_master WHERE type='trigger' AND tbl_name=? COLLATE NOCASE`;
-        const tempTriggerRes = await adapter.executeQuery(
-          tempTriggerQuery,
-          triggerParams,
-        );
-        if (tempTriggerRes.rows) {
-          const tempTriggers = toTriggerBackups(tempTriggerRes.rows).map((t) =>
-            !/CREATE\s+TEMP(?:ORARY)?\s+TRIGGER/i.test(t.sql)
-              ? {
-                  name: t.name,
-                  sql: t.sql.replace(
-                    /CREATE\s+TRIGGER/i,
-                    "CREATE TEMP TRIGGER",
-                  ),
-                }
-              : t,
-          );
-          originalTriggers.push(...tempTriggers);
-        }
-      }
+    if (targetDb.toLowerCase() !== "temp") {
+      originalTriggers.push(...(await collectShadowingTempTriggers(adapter, actualViewName)));
     }
 
     await adapter.executeQuery(`DROP VIEW IF EXISTS ${qualifiedTarget}`);

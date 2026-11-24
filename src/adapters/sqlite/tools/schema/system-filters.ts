@@ -208,41 +208,11 @@ export function stripRedundantColumnQualifier(
   return undefined;
 }
 
-export function formatIndexColumn(
-  rawCol: string,
-  tableColumnsLower: Set<string>,
-  actualTableName?: string,
-  targetSchema?: string,
-): { sql: string; exprSql: string; columnName?: string } {
-  const trimmed = rawCol.trim();
-  if (trimmed === "" || trimmed.includes("\0")) {
-    throw new ValidationError(
-      "Invalid index column: column name cannot be empty or contain null bytes",
-    );
-  }
-  if (isEntirelyQuotedIdentifier(trimmed)) {
-    const unquoted = unquoteIdentifier(trimmed);
-    if (unquoted.trim() === "") {
-      throw new ValidationError(
-        "Invalid index column: column name cannot be empty or whitespace",
-      );
-    }
-    const stripped = stripRedundantColumnQualifier(
-      unquoted,
-      tableColumnsLower,
-      actualTableName,
-      targetSchema,
-    );
-    const resolvedCol =
-      stripped !== undefined &&
-      (tableColumnsLower.size === 0 ||
-        tableColumnsLower.has(stripped.toLowerCase()))
-        ? stripped
-        : unquoted;
-    const quoted = quoteSingleIdentifier(resolvedCol);
-    return { sql: quoted, exprSql: quoted, columnName: resolvedCol };
-  }
-
+function extractIndexColumnModifiers(trimmed: string): {
+  working: string;
+  dirSuffix: string;
+  collateSuffix: string;
+} {
   let working = trimmed;
   let dirSuffix = "";
   let collateSuffix = "";
@@ -269,31 +239,72 @@ export function formatIndexColumn(
     }
   }
 
-  if (isEntirelyQuotedIdentifier(working)) {
-    const unquoted = unquoteIdentifier(working);
-    if (unquoted.trim() === "") {
-      throw new ValidationError(
-        "Invalid index column: column name cannot be empty or whitespace",
-      );
-    }
-    const stripped = stripRedundantColumnQualifier(
-      unquoted,
+  return { working, dirSuffix, collateSuffix };
+}
+
+function resolveQuotedIndexColumn(
+  quotedInput: string,
+  tableColumnsLower: Set<string>,
+  actualTableName: string | undefined,
+  targetSchema: string | undefined,
+  suffixes: string,
+): { sql: string; exprSql: string; columnName: string } {
+  const unquoted = unquoteIdentifier(quotedInput);
+  if (unquoted.trim() === "") {
+    throw new ValidationError(
+      "Invalid index column: column name cannot be empty or whitespace",
+    );
+  }
+  const stripped = stripRedundantColumnQualifier(
+    unquoted,
+    tableColumnsLower,
+    actualTableName,
+    targetSchema,
+  );
+  const resolvedCol =
+    stripped !== undefined &&
+    (tableColumnsLower.size === 0 ||
+      tableColumnsLower.has(stripped.toLowerCase()))
+      ? stripped
+      : unquoted;
+  const quoted = quoteSingleIdentifier(resolvedCol);
+  return { sql: `${quoted}${suffixes}`, exprSql: quoted, columnName: resolvedCol };
+}
+
+export function formatIndexColumn(
+  rawCol: string,
+  tableColumnsLower: Set<string>,
+  actualTableName?: string,
+  targetSchema?: string,
+): { sql: string; exprSql: string; columnName?: string } {
+  const trimmed = rawCol.trim();
+  if (trimmed === "" || trimmed.includes("\0")) {
+    throw new ValidationError(
+      "Invalid index column: column name cannot be empty or contain null bytes",
+    );
+  }
+  if (isEntirelyQuotedIdentifier(trimmed)) {
+    return resolveQuotedIndexColumn(
+      trimmed,
       tableColumnsLower,
       actualTableName,
       targetSchema,
+      "",
     );
-    const resolvedCol =
-      stripped !== undefined &&
-      (tableColumnsLower.size === 0 ||
-        tableColumnsLower.has(stripped.toLowerCase()))
-        ? stripped
-        : unquoted;
-    const quoted = quoteSingleIdentifier(resolvedCol);
-    return {
-      sql: `${quoted}${collateSuffix}${dirSuffix}`,
-      exprSql: quoted,
-      columnName: resolvedCol,
-    };
+  }
+
+  const { working, dirSuffix, collateSuffix } =
+    extractIndexColumnModifiers(trimmed);
+  const suffixes = `${collateSuffix}${dirSuffix}`;
+
+  if (isEntirelyQuotedIdentifier(working)) {
+    return resolveQuotedIndexColumn(
+      working,
+      tableColumnsLower,
+      actualTableName,
+      targetSchema,
+      suffixes,
+    );
   }
 
   // Strip redundant table/schema qualifier (e.g. "users.email", "main.users.email", "dot.users.email")
@@ -306,11 +317,7 @@ export function formatIndexColumn(
   );
   if (strippedCol !== undefined) {
     const quoted = quoteSingleIdentifier(strippedCol);
-    return {
-      sql: `${quoted}${collateSuffix}${dirSuffix}`,
-      exprSql: quoted,
-      columnName: strippedCol,
-    };
+    return { sql: `${quoted}${suffixes}`, exprSql: quoted, columnName: strippedCol };
   }
 
   if (
@@ -330,11 +337,7 @@ export function formatIndexColumn(
       !/^current_(?:timestamp|date|time)$/i.test(working))
   ) {
     const quoted = quoteSingleIdentifier(working);
-    return {
-      sql: `${quoted}${collateSuffix}${dirSuffix}`,
-      exprSql: quoted,
-      columnName: working,
-    };
+    return { sql: `${quoted}${suffixes}`, exprSql: quoted, columnName: working };
   }
 
   if (
@@ -348,10 +351,7 @@ export function formatIndexColumn(
   }
 
   validateSafeExpression(working, "index column");
-  return {
-    sql: `${working}${collateSuffix}${dirSuffix}`,
-    exprSql: working,
-  };
+  return { sql: `${working}${suffixes}`, exprSql: working };
 }
 
 // [INVARIANT] Collect virtual-table shadow tables via both pragma_table_list

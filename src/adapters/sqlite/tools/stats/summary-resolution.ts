@@ -99,14 +99,13 @@ function buildColumnTypeMap(
 
 const isUnknownArray = (val: unknown): val is unknown[] => Array.isArray(val);
 
-export async function resolveSummaryTargetAndColumns(
+async function parseSummaryInput(
   adapter: SqliteAdapter,
   params: unknown,
-  isCodeMode = false,
-): Promise<ResolvedSummaryTarget> {
+  isCodeMode: boolean,
+): Promise<SummaryStatsInput> {
   // [INVARIANT] Gate Code Mode positional, container, snake_case, and
   // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-  let input: SummaryStatsInput;
   if (isCodeMode) {
     if (hasDeepDirtyStatsValue(params, true)) {
       SummaryStatsCodeModeValidationSchema.parse(INVALID_STATS_INPUT);
@@ -114,202 +113,309 @@ export async function resolveSummaryTargetAndColumns(
     const unwrappedRaw = unwrapStatsTupleOrMapParams(params, "statsSummary");
     const candidateParams =
       isRecord(unwrappedRaw) && unwrappedRaw !== params ? unwrappedRaw : params;
-    input = SummaryStatsCodeModeValidationSchema.parse(candidateParams);
-  } else {
-    let candidateParams: unknown = params;
-    const { hasTable, schemaHint, firstDottedCol } =
-      extractDirectSummaryDottedContext(params);
-    if (!hasTable && firstDottedCol !== undefined) {
-      const directPre = preprocessSummaryDirectParams(params);
-      if (isRecord(directPre) && isUnknownArray(directPre["columns"])) {
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          firstDottedCol,
-          schemaHint,
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            columns: [split.column, ...directPre["columns"].slice(1)],
-          };
-        }
+    return SummaryStatsCodeModeValidationSchema.parse(candidateParams);
+  }
+  let candidateParams: unknown = params;
+  const { hasTable, schemaHint, firstDottedCol } =
+    extractDirectSummaryDottedContext(params);
+  if (!hasTable && firstDottedCol !== undefined) {
+    const directPre = preprocessSummaryDirectParams(params);
+    if (isRecord(directPre) && isUnknownArray(directPre["columns"])) {
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        firstDottedCol,
+        schemaHint,
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          columns: [split.column, ...directPre["columns"].slice(1)],
+        };
       }
     }
-    input = SummaryStatsValidationSchema.parse(candidateParams);
   }
+  return SummaryStatsValidationSchema.parse(candidateParams);
+}
 
-  let tableName = input.table;
-  let effectiveColumns = input.columns;
-  let tableCheck: { schema: string; table: string };
-  let explicitOutputTableName: string | undefined;
-
+async function resolveSummaryTableAndSchema(
+  adapter: SqliteAdapter,
+  input: SummaryStatsInput,
+  isCodeMode: boolean,
+): Promise<{
+  tableName: string;
+  explicitOutputTableName: string | undefined;
+  tableCheck: { schema: string; table: string };
+  effectiveColumns: string[] | undefined;
+}> {
   if (input.schema !== undefined) {
     const explicitRes = await resolveSummaryExplicitSchemaTarget(
       adapter,
       input.schema,
-      tableName,
-      effectiveColumns,
+      input.table,
+      input.columns,
       isCodeMode,
     );
-    tableName = explicitRes.tableName;
-    explicitOutputTableName = explicitRes.outputTableName;
-    tableCheck = explicitRes.tableCheck;
-    effectiveColumns = explicitRes.effectiveColumns;
-  } else {
-    try {
-      tableCheck = await validateTableExists(adapter, tableName, isCodeMode);
-    } catch (tableErr: unknown) {
-      if (!isCodeMode) {
-        throw tableErr;
-      }
-      const recovered = await recoverSummaryCodeModeTableTarget(
-        adapter,
-        tableName,
-        effectiveColumns,
-        tableErr,
-      );
-      tableName = recovered.tableName;
-      effectiveColumns = recovered.effectiveColumns;
-      tableCheck = recovered.tableCheck;
-    }
+    return {
+      tableName: explicitRes.tableName,
+      explicitOutputTableName: explicitRes.outputTableName,
+      tableCheck: explicitRes.tableCheck,
+      effectiveColumns: explicitRes.effectiveColumns,
+    };
   }
-  let table = formatStatTable(tableName, tableCheck);
+  try {
+    const tableCheck = await validateTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    return {
+      tableName: input.table,
+      explicitOutputTableName: undefined,
+      tableCheck,
+      effectiveColumns: input.columns,
+    };
+  } catch (tableErr: unknown) {
+    if (!isCodeMode) throw tableErr;
+    const recovered = await recoverSummaryCodeModeTableTarget(
+      adapter,
+      input.table,
+      input.columns,
+      tableErr,
+    );
+    return {
+      tableName: recovered.tableName,
+      explicitOutputTableName: undefined,
+      tableCheck: recovered.tableCheck,
+      effectiveColumns: recovered.effectiveColumns,
+    };
+  }
+}
 
-  let tableColumns = await fetchSummaryTableColumns(
-    adapter,
-    tableCheck,
-    tableName,
-  );
-  let columnTypeMap = buildColumnTypeMap(tableColumns);
-
-  const parsedInputTbl = parseTableReference(tableName);
+async function tryRecoverSummaryFirstColAsSchema(
+  adapter: SqliteAdapter,
+  inputSchema: string | undefined,
+  initialTableName: string,
+  initialTableCheck: { schema: string; table: string },
+  initialColumns: string[] | undefined,
+  initialTableColumns: { name: string; type: string; hidden: number }[],
+  initialColumnTypeMap: Map<
+    string,
+    { canonicalName: string; type: string; hidden: number }
+  >,
+  isCodeMode: boolean,
+): Promise<{
+  tableName: string;
+  tableCheck: { schema: string; table: string };
+  effectiveColumns: string[] | undefined;
+  tableColumns: { name: string; type: string; hidden: number }[];
+  columnTypeMap: Map<
+    string,
+    { canonicalName: string; type: string; hidden: number }
+  >;
+}> {
+  const parsedInputTbl = parseTableReference(initialTableName);
   const hasExplicitSchemaPrefix =
-    input.schema !== undefined ||
+    inputSchema !== undefined ||
     (parsedInputTbl.schema !== undefined &&
       parsedInputTbl.schema !== "" &&
-      parsedInputTbl.schema.toLowerCase() === tableCheck.schema.toLowerCase());
-  if (
+      parsedInputTbl.schema.toLowerCase() ===
+        initialTableCheck.schema.toLowerCase());
+  const firstCol = initialColumns?.[0];
+  const shouldTry =
     isCodeMode &&
     !hasExplicitSchemaPrefix &&
-    effectiveColumns !== undefined &&
-    effectiveColumns.length >= 1
-  ) {
-    const firstCol = effectiveColumns[0];
-    if (
-      firstCol !== undefined &&
-      !firstCol.includes(".") &&
-      !columnTypeMap.has(firstCol.toLowerCase()) &&
-      !["rowid", "oid", "_rowid_", "*"].includes(firstCol.toLowerCase())
-    ) {
-      if (tableCheck.schema.toLowerCase() === firstCol.toLowerCase()) {
-        tableName = `${fmtIdentifierPart(tableCheck.schema)}.${fmtIdentifierPart(tableCheck.table)}`;
-        table = formatStatTable(tableName, tableCheck);
-        effectiveColumns =
-          effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-      } else {
-        try {
-          const cand = `${fmtIdentifierPart(firstCol)}.${fmtIdentifierPart(tableName)}`;
-          const altCheck = await validateTableExists(adapter, cand);
-          tableName = cand;
-          tableCheck = altCheck;
-          table = formatStatTable(tableName, tableCheck);
-          effectiveColumns =
-            effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-          tableColumns = await fetchSummaryTableColumns(
-            adapter,
-            tableCheck,
-            tableName,
-          );
-          columnTypeMap = buildColumnTypeMap(tableColumns);
-        } catch {
-          // ignore
-        }
-      }
-    }
+    initialColumns !== undefined &&
+    initialColumns.length >= 1 &&
+    firstCol !== undefined &&
+    !firstCol.includes(".") &&
+    !initialColumnTypeMap.has(firstCol.toLowerCase()) &&
+    !["rowid", "oid", "_rowid_", "*"].includes(firstCol.toLowerCase());
+  if (!shouldTry) {
+    return {
+      tableName: initialTableName,
+      tableCheck: initialTableCheck,
+      effectiveColumns: initialColumns,
+      tableColumns: initialTableColumns,
+      columnTypeMap: initialColumnTypeMap,
+    };
   }
+  const restCols =
+    initialColumns.length > 1 ? initialColumns.slice(1) : undefined;
+  if (initialTableCheck.schema.toLowerCase() === firstCol.toLowerCase()) {
+    return {
+      tableName: `${fmtIdentifierPart(initialTableCheck.schema)}.${fmtIdentifierPart(initialTableCheck.table)}`,
+      tableCheck: initialTableCheck,
+      effectiveColumns: restCols,
+      tableColumns: initialTableColumns,
+      columnTypeMap: initialColumnTypeMap,
+    };
+  }
+  try {
+    const cand = `${fmtIdentifierPart(firstCol)}.${fmtIdentifierPart(initialTableName)}`;
+    const altCheck = await validateTableExists(adapter, cand);
+    const tableColumns = await fetchSummaryTableColumns(adapter, altCheck, cand);
+    return {
+      tableName: cand,
+      tableCheck: altCheck,
+      effectiveColumns: restCols,
+      tableColumns,
+      columnTypeMap: buildColumnTypeMap(tableColumns),
+    };
+  } catch {
+    return {
+      tableName: initialTableName,
+      tableCheck: initialTableCheck,
+      effectiveColumns: initialColumns,
+      tableColumns: initialTableColumns,
+      columnTypeMap: initialColumnTypeMap,
+    };
+  }
+}
 
-  const isFtsTable = tableColumns.some(
-    (c) =>
-      c.hidden === 1 &&
-      c.name.toLowerCase() === tableCheck.table.toLowerCase(),
-  );
+function appendWildcardSummaryColumns(
+  tableColumns: { name: string; type: string; hidden: number }[],
+  seenWildcardCols: Set<string>,
+  resolvedCols: ResolvedSummaryColumn[],
+): void {
+  for (const c of tableColumns) {
+    if (c.hidden === 1 || !isNumericType(c.type)) continue;
+    const lower = c.name.toLowerCase();
+    if (seenWildcardCols.has(lower)) continue;
+    seenWildcardCols.add(lower);
+    resolvedCols.push({
+      outputName: c.name,
+      sqlCol: c.name,
+      type: c.type.toLowerCase(),
+      hidden: c.hidden,
+      isExplicit: false,
+    });
+  }
+}
+
+async function resolveExplicitSummaryColumns(
+  adapter: SqliteAdapter,
+  tableName: string,
+  tableCheck: { schema: string; table: string },
+  effectiveColumns: string[],
+  tableColumns: { name: string; type: string; hidden: number }[],
+  columnTypeMap: Map<
+    string,
+    { canonicalName: string; type: string; hidden: number }
+  >,
+  isCodeMode: boolean,
+): Promise<ResolvedSummaryColumn[]> {
   const isWildcardColumn = (col: string): boolean =>
     !columnTypeMap.has("*") &&
     (col === "*" ||
       (!/["'`\]]\s*$/.test(col) &&
         extractBareColumnName(col, tableCheck.table, tableCheck.schema) ===
           "*"));
-
-  let resolvedCols: ResolvedSummaryColumn[];
-  if (effectiveColumns !== undefined) {
-    const explicitColsToValidate = effectiveColumns.filter(
-      (c) => !isWildcardColumn(c),
-    );
-    const validatedCols =
-      explicitColsToValidate.length > 0
-        ? await validateColumnsExist(
-            adapter,
-            tableName,
-            explicitColsToValidate,
-            isCodeMode,
-          )
-        : [];
-    const seenWildcardCols = new Set<string>(
-      validatedCols.map((c) => c.toLowerCase()),
-    );
-    let validatedIdx = 0;
-    resolvedCols = [];
-    for (const rawInputCol of effectiveColumns) {
-      if (isWildcardColumn(rawInputCol)) {
-        for (const c of tableColumns) {
-          if (c.hidden !== 1 && isNumericType(c.type)) {
-            const lower = c.name.toLowerCase();
-            if (!seenWildcardCols.has(lower)) {
-              seenWildcardCols.add(lower);
-              resolvedCols.push({
-                outputName: c.name,
-                sqlCol: c.name,
-                type: c.type.toLowerCase(),
-                hidden: c.hidden,
-                isExplicit: false,
-              });
-            }
-          }
-        }
-        continue;
-      }
-      const rawColName = validatedCols[validatedIdx++] ?? rawInputCol;
-      const isRowid = ["rowid", "oid", "_rowid_"].includes(
-        rawColName.toLowerCase(),
-      );
-      const matched = columnTypeMap.get(rawColName.toLowerCase());
-      const canonicalName = matched?.canonicalName ?? rawColName;
-      resolvedCols.push({
-        outputName: canonicalName,
-        sqlCol: canonicalName,
-        type: matched?.type ?? (isRowid ? "integer" : ""),
-        hidden: matched?.hidden ?? 0,
-        isExplicit: true,
-      });
+  const explicitColsToValidate = effectiveColumns.filter(
+    (c) => !isWildcardColumn(c),
+  );
+  const validatedCols =
+    explicitColsToValidate.length > 0
+      ? await validateColumnsExist(
+          adapter,
+          tableName,
+          explicitColsToValidate,
+          isCodeMode,
+        )
+      : [];
+  const seenWildcardCols = new Set<string>(
+    validatedCols.map((c) => c.toLowerCase()),
+  );
+  let validatedIdx = 0;
+  const resolvedCols: ResolvedSummaryColumn[] = [];
+  for (const rawInputCol of effectiveColumns) {
+    if (isWildcardColumn(rawInputCol)) {
+      appendWildcardSummaryColumns(tableColumns, seenWildcardCols, resolvedCols);
+      continue;
     }
-  } else {
-    resolvedCols = tableColumns
-      .filter((c) => c.hidden !== 1 && isNumericType(c.type))
-      .map((c) => ({
-        outputName: c.name,
-        sqlCol: c.name,
-        type: c.type.toLowerCase(),
-        hidden: c.hidden,
-        isExplicit: false,
-      }));
+    const rawColName = validatedCols[validatedIdx++] ?? rawInputCol;
+    const isRowid = ["rowid", "oid", "_rowid_"].includes(
+      rawColName.toLowerCase(),
+    );
+    const matched = columnTypeMap.get(rawColName.toLowerCase());
+    const canonicalName = matched?.canonicalName ?? rawColName;
+    resolvedCols.push({
+      outputName: canonicalName,
+      sqlCol: canonicalName,
+      type: matched?.type ?? (isRowid ? "integer" : ""),
+      hidden: matched?.hidden ?? 0,
+      isExplicit: true,
+    });
   }
+  return resolvedCols;
+}
+
+export async function resolveSummaryTargetAndColumns(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<ResolvedSummaryTarget> {
+  const input = await parseSummaryInput(adapter, params, isCodeMode);
+  const initialTarget = await resolveSummaryTableAndSchema(
+    adapter,
+    input,
+    isCodeMode,
+  );
+  const initialTableColumns = await fetchSummaryTableColumns(
+    adapter,
+    initialTarget.tableCheck,
+    initialTarget.tableName,
+  );
+  const {
+    tableName,
+    tableCheck,
+    effectiveColumns,
+    tableColumns,
+    columnTypeMap,
+  } = await tryRecoverSummaryFirstColAsSchema(
+    adapter,
+    input.schema,
+    initialTarget.tableName,
+    initialTarget.tableCheck,
+    initialTarget.effectiveColumns,
+    initialTableColumns,
+    buildColumnTypeMap(initialTableColumns),
+    isCodeMode,
+  );
+
+  const table = formatStatTable(tableName, tableCheck);
+  const isFtsTable = tableColumns.some(
+    (c) =>
+      c.hidden === 1 &&
+      c.name.toLowerCase() === tableCheck.table.toLowerCase(),
+  );
+
+  const resolvedCols =
+    effectiveColumns !== undefined
+      ? await resolveExplicitSummaryColumns(
+          adapter,
+          tableName,
+          tableCheck,
+          effectiveColumns,
+          tableColumns,
+          columnTypeMap,
+          isCodeMode,
+        )
+      : tableColumns
+          .filter((c) => c.hidden !== 1 && isNumericType(c.type))
+          .map((c) => ({
+            outputName: c.name,
+            sqlCol: c.name,
+            type: c.type.toLowerCase(),
+            hidden: c.hidden,
+            isExplicit: false,
+          }));
 
   return {
     input,
     tableName,
-    outputTableName: explicitOutputTableName ?? tableName,
+    outputTableName: initialTarget.explicitOutputTableName ?? tableName,
     table,
     tableCheck,
     isFtsTable,

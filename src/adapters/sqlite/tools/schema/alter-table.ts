@@ -12,43 +12,103 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
-import {
-  parseTableReference,
-  quoteSingleIdentifier,
-} from "../../../../utils/index.js";
-import {
-  enrichAlterTableError,
-  parseAddColumnDefinition,
-} from "./column-definition-validation.js";
-import {
-  formatHandlerError,
-  ValidationError,
-  ResourceNotFoundError,
-  ConflictError,
-  suggestColumnName,
-} from "../../../../utils/errors/index.js";
-import {
-  databaseNotFoundError,
-  dottedNameSuggestion,
-  isEntirelyQuotedIdentifier,
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
-  validateTargetIdentifier,
-} from "./system-filters.js";
+import { enrichAlterTableError } from "./column-definition-validation.js";
+import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   AlterTableSchema,
   AlterTableValidationSchema,
   AlterTableCodeModeValidationSchema,
   AlterTableOutputSchema,
 } from "../../schemas/schema.js";
-import { rowString } from "../../../../utils/row-accessors.js";
 import {
-  formatDefaultValue,
-  getTableColumnNames,
-  normalizeSingleIdentifier,
-  resolveAlterColumnInput,
-  resolveAlterTableTarget,
-} from "./alter-table-helpers.js";
+  buildAddColumnOperation,
+  buildDropColumnOperation,
+  buildRenameColumnOperation,
+  buildRenameTableOperation,
+  resolveAlterTargetWithDottedFallback,
+  type AlterOperationResult,
+  type AlterTableParsedInput,
+} from "./alter-table-ops-helpers.js";
+
+async function dispatchAlterOperation(
+  adapter: SqliteAdapter,
+  input: AlterTableParsedInput,
+  isCodeMode: boolean,
+): Promise<{
+  opResult: AlterOperationResult;
+  actualTableName: string;
+}> {
+  const target = await resolveAlterTargetWithDottedFallback(
+    adapter,
+    input,
+    isCodeMode,
+  );
+  const actualTableName = target.actualTableName;
+
+  switch (input.operation) {
+    case "add_column":
+      return {
+        opResult: await buildAddColumnOperation(adapter, input, target),
+        actualTableName,
+      };
+    case "rename_column":
+      return {
+        opResult: await buildRenameColumnOperation(adapter, input, target),
+        actualTableName,
+      };
+    case "drop_column":
+      return {
+        opResult: await buildDropColumnOperation(adapter, input, target),
+        actualTableName,
+      };
+    case "rename_table":
+      return {
+        opResult: await buildRenameTableOperation(adapter, input, target),
+        actualTableName,
+      };
+  }
+}
+
+async function handleAlterTable(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: AlterTableParsedInput;
+  try {
+    // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
+    // behind context.isCodeMode === true so direct MCP calls validate literally.
+    input = isCodeMode
+      ? AlterTableCodeModeValidationSchema.parse(params)
+      : AlterTableValidationSchema.parse(params);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), sql: "" };
+  }
+
+  let sql = "";
+  let actualTableName = input.table;
+  let droppedColTarget = "";
+  try {
+    const dispatched = await dispatchAlterOperation(adapter, input, isCodeMode);
+    actualTableName = dispatched.actualTableName;
+    sql = dispatched.opResult.sql;
+    droppedColTarget = dispatched.opResult.droppedColTarget ?? "";
+
+    await adapter.executeQuery(sql);
+
+    // Invalidate schema cache after DDL
+    adapter.clearSchemaCache();
+
+    return {
+      success: true,
+      message: dispatched.opResult.message,
+      sql,
+    };
+  } catch (error: unknown) {
+    return enrichAlterTableError(error, sql, actualTableName, droppedColTarget);
+  }
+}
 
 export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -60,435 +120,7 @@ export function createAlterTableTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: AlterTableOutputSchema,
     requiredScopes: ["admin"],
     annotations: destructive("Alter Table"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      let input;
-      try {
-        // [INVARIANT] Gate Code Mode positional/container/alias/swapping heuristics
-        // behind context.isCodeMode === true so direct MCP calls validate literally.
-        input = isCodeMode
-          ? AlterTableCodeModeValidationSchema.parse(params)
-          : AlterTableValidationSchema.parse(params);
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), sql: "" };
-      }
-
-      let sql = "";
-      let actualTableName = input.table;
-      let droppedColTarget = "";
-      try {
-        let target;
-        try {
-          target = await resolveAlterTableTarget(
-            adapter,
-            input.table,
-            input.schema,
-            input.operation,
-            isCodeMode,
-          );
-        } catch (err: unknown) {
-          const canSplitDottedTableCol =
-            isCodeMode &&
-            !isEntirelyQuotedIdentifier(input.table.trim()) &&
-            input.table.includes(".") &&
-            ((input.operation === "drop_column" && !input.column) ||
-              (input.operation === "rename_column" &&
-                Boolean(input.column) &&
-                !input.newName) ||
-              (input.operation === "add_column" &&
-                Boolean(input.column) &&
-                !input.type));
-          if (canSplitDottedTableCol) {
-            const lastDot = input.table.lastIndexOf(".");
-            if (lastDot > 0 && lastDot < input.table.length - 1) {
-              const tablePrefix = input.table.slice(0, lastDot);
-              const colSuffix = input.table.slice(lastDot + 1);
-              try {
-                target = await resolveAlterTableTarget(
-                  adapter,
-                  tablePrefix,
-                  input.schema,
-                  input.operation,
-                  isCodeMode,
-                );
-                if (input.operation === "drop_column") {
-                  input.column = colSuffix;
-                } else if (input.operation === "rename_column") {
-                  input.newName = input.column;
-                  input.column = colSuffix;
-                } else {
-                  input.type = input.column;
-                  input.column = colSuffix;
-                }
-              } catch {
-                throw err;
-              }
-            } else {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
-        actualTableName = target.actualTableName;
-        const {
-          resolvedTableInput,
-          resolvedSchema,
-          schemaPrefix,
-          quotedTable,
-          searchOrder,
-        } = target;
-
-        let message = "";
-
-        switch (input.operation) {
-          case "add_column": {
-            if (!input.column) {
-              throw new ValidationError(
-                "'column' is required for add_column operation",
-              );
-            }
-            if (!input.type) {
-              throw new ValidationError(
-                "'type' is required for add_column operation",
-              );
-            }
-
-            const existingCols = await getTableColumnNames(
-              adapter,
-              schemaPrefix,
-              actualTableName,
-            );
-            const colStr = resolveAlterColumnInput(
-              input.column,
-              actualTableName,
-              existingCols,
-              resolvedSchema,
-            );
-            if (
-              existingCols.some((c) => c.toLowerCase() === colStr.toLowerCase())
-            ) {
-              throw new ConflictError(
-                `Column '${colStr}' already exists in table '${resolvedTableInput}'`,
-                "COLUMN_EXISTS",
-              );
-            }
-
-            // Validates the type plus any inline column constraints SQLite allows in
-            // ADD COLUMN (NOT NULL, CHECK, COLLATE, REFERENCES, VIRTUAL generated).
-            // PRIMARY KEY / UNIQUE / STORED generated columns are SQLITE_LIMITATION errors.
-            const {
-              definition: safeType,
-              hasInlineNotNull,
-              isGenerated,
-            } = parseAddColumnDefinition(input.type);
-
-            if (isGenerated && input.defaultValue !== undefined) {
-              throw new ValidationError(
-                "Cannot specify 'defaultValue' on a generated column in SQLite.",
-                "SQLITE_LIMITATION",
-              );
-            }
-
-            const isNotNull = !input.nullable || hasInlineNotNull;
-
-            // NOT NULL without default or with NULL default is not allowed (except on generated columns)
-            const isNullDefault =
-              input.defaultValue === undefined ||
-              input.defaultValue === null ||
-              (typeof input.defaultValue === "string" &&
-                input.defaultValue.trim().toUpperCase() === "NULL");
-            if (isNotNull && isNullDefault && !isGenerated) {
-              throw new ValidationError(
-                "Cannot add a NOT NULL column without a non-null default value. Provide a valid 'defaultValue' or set 'nullable' to true.",
-                "SQLITE_LIMITATION",
-              );
-            }
-
-            const quotedCol = quoteSingleIdentifier(colStr);
-            const parts = [
-              `ALTER TABLE ${quotedTable} ADD COLUMN ${quotedCol} ${safeType}`,
-            ];
-            if (isNotNull && !hasInlineNotNull) parts.push("NOT NULL");
-            if (input.defaultValue !== undefined) {
-              const formattedDefault = await formatDefaultValue(
-                input.defaultValue,
-                adapter,
-              );
-              if (typeof input.defaultValue === "string") {
-                const normalized = input.defaultValue.toUpperCase().trim();
-                const isSpecialDate =
-                  /^(CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_TIME)$/.test(
-                    normalized,
-                  );
-
-                // SQLite prohibits adding a column with CURRENT_TIMESTAMP, CURRENT_DATE, or CURRENT_TIME
-                // as well as any other non-constant expression.
-                const trimmedFormattedDefault = formattedDefault.trim();
-                if (
-                  isSpecialDate ||
-                  (trimmedFormattedDefault.startsWith("(") &&
-                    trimmedFormattedDefault.endsWith(")") &&
-                    !trimmedFormattedDefault.startsWith("'"))
-                ) {
-                  throw new ValidationError(
-                    "Cannot add a column with a non-constant default value expression (including CURRENT_TIMESTAMP) using ALTER TABLE in SQLite.",
-                    "SQLITE_LIMITATION",
-                  );
-                }
-
-                if (
-                  !isSpecialDate &&
-                  !trimmedFormattedDefault.startsWith("(") &&
-                  normalized.includes("NOW") &&
-                  !trimmedFormattedDefault.startsWith("'")
-                ) {
-                  throw new ValidationError(
-                    "Cannot add a column with a non-constant default value expression using ALTER TABLE in SQLite.",
-                    "SQLITE_LIMITATION",
-                  );
-                }
-              }
-              parts.push(`DEFAULT ${formattedDefault}`);
-            }
-            sql = parts.join(" ");
-            message = `Column '${colStr}' added to table '${resolvedTableInput}'`;
-            break;
-          }
-
-          case "rename_column": {
-            if (!input.column) {
-              throw new ValidationError(
-                "'column' is required for rename_column operation",
-              );
-            }
-            if (!input.newName) {
-              throw new ValidationError(
-                "'newName' is required for rename_column operation",
-              );
-            }
-            const colNames = await getTableColumnNames(
-              adapter,
-              schemaPrefix,
-              actualTableName,
-            );
-            const renameColStr = resolveAlterColumnInput(
-              input.column,
-              actualTableName,
-              colNames,
-              resolvedSchema,
-            );
-            const newNameStr = resolveAlterColumnInput(
-              input.newName,
-              actualTableName,
-              colNames,
-              resolvedSchema,
-            );
-
-            const sourceCol = colNames.find(
-              (c) => c.toLowerCase() === renameColStr.toLowerCase(),
-            );
-            if (!sourceCol) {
-              throw new ResourceNotFoundError(
-                `Column '${renameColStr}' does not exist in table '${resolvedTableInput}'`,
-                "COLUMN_NOT_FOUND",
-                {
-                  suggestion: suggestColumnName(renameColStr, colNames),
-                  resourceType: "column",
-                  resourceName: renameColStr,
-                },
-              );
-            }
-
-            // Check target name doesn't already exist (or is identical to current name)
-            if (
-              sourceCol === newNameStr ||
-              colNames.some(
-                (c) =>
-                  c.toLowerCase() === newNameStr.toLowerCase() &&
-                  c.toLowerCase() !== sourceCol.toLowerCase(),
-              )
-            ) {
-              throw new ConflictError(
-                `Column '${newNameStr}' already exists in table '${resolvedTableInput}'`,
-                "COLUMN_EXISTS",
-              );
-            }
-
-            const oldCol = quoteSingleIdentifier(sourceCol);
-            const newCol = quoteSingleIdentifier(newNameStr);
-            sql = `ALTER TABLE ${quotedTable} RENAME COLUMN ${oldCol} TO ${newCol}`;
-            message = `Column '${renameColStr}' renamed to '${newNameStr}' in table '${resolvedTableInput}'`;
-            break;
-          }
-
-          case "drop_column": {
-            if (!input.column) {
-              throw new ValidationError(
-                "'column' is required for drop_column operation",
-              );
-            }
-            const dropColNames = await getTableColumnNames(
-              adapter,
-              schemaPrefix,
-              actualTableName,
-            );
-            const dropColStr = resolveAlterColumnInput(
-              input.column,
-              actualTableName,
-              dropColNames,
-              resolvedSchema,
-            );
-
-            const matchedDropCol = dropColNames.find(
-              (c) => c.toLowerCase() === dropColStr.toLowerCase(),
-            );
-            if (!matchedDropCol) {
-              throw new ResourceNotFoundError(
-                `Column '${dropColStr}' does not exist in table '${resolvedTableInput}'`,
-                "COLUMN_NOT_FOUND",
-                {
-                  suggestion: suggestColumnName(dropColStr, dropColNames),
-                  resourceType: "column",
-                  resourceName: dropColStr,
-                },
-              );
-            }
-            droppedColTarget = matchedDropCol;
-
-            // Cannot drop the last column
-            if (dropColNames.length <= 1) {
-              throw new ValidationError(
-                "Cannot drop the only column in a table. Drop the table instead.",
-                "SQLITE_LIMITATION",
-              );
-            }
-
-            const dropCol = quoteSingleIdentifier(matchedDropCol);
-            sql = `ALTER TABLE ${quotedTable} DROP COLUMN ${dropCol}`;
-            message = `Column '${dropColStr}' dropped from table '${resolvedTableInput}'`;
-            break;
-          }
-
-          case "rename_table": {
-            if (!input.newName) {
-              throw new ValidationError(
-                "'newName' is required for rename_table operation",
-              );
-            }
-
-            try {
-              validateTargetIdentifier(input.newName, "New table");
-            } catch (error: unknown) {
-              const truncatedNew =
-                input.newName.length > 50
-                  ? input.newName.substring(0, 50) + "..."
-                  : input.newName;
-              throw new ValidationError(
-                `Invalid new table name '${truncatedNew}': ${error instanceof Error ? error.message : "invalid identifier"}`,
-              );
-            }
-
-            let rawNewTable = input.newName;
-            const entirelyQuotedNew = isEntirelyQuotedIdentifier(
-              rawNewTable.trim(),
-            );
-            const parsedNew = parseTableReference(rawNewTable);
-            if (
-              !entirelyQuotedNew &&
-              parsedNew.schema !== undefined &&
-              parsedNew.schema !== ""
-            ) {
-              if (
-                parsedNew.schema.toLowerCase() === resolvedSchema?.toLowerCase()
-              ) {
-                rawNewTable = parsedNew.table;
-              } else if (
-                searchOrder.some(
-                  (d) => d.toLowerCase() === parsedNew.schema?.toLowerCase(),
-                )
-              ) {
-                throw new ValidationError(
-                  `Cannot rename table across schemas ('${resolvedSchema ?? "main"}' to '${parsedNew.schema}') in SQLite.`,
-                  "SQLITE_LIMITATION",
-                );
-              } else {
-                // Unquoted `prefix.name` where prefix is not attached: reject instead of
-                // silently creating a table literally named "prefix.name".
-                throw databaseNotFoundError(
-                  parsedNew.schema,
-                  dottedNameSuggestion(parsedNew.schema, parsedNew.table),
-                );
-              }
-            }
-
-            const newTableNameStr = normalizeSingleIdentifier(
-              rawNewTable,
-              "new table name",
-            );
-
-            const quotedNewTableCheck = quoteSingleIdentifier(newTableNameStr);
-            if (
-              isSpatialiteSystemTable(quotedNewTableCheck) ||
-              isSpatialiteSystemView(quotedNewTableCheck) ||
-              newTableNameStr.toLowerCase().startsWith("sqlite_")
-            ) {
-              throw new ValidationError(
-                `Cannot rename table to system table name '${newTableNameStr}'`,
-                "SYSTEM_TABLE_PROTECTED",
-              );
-            }
-
-            // Check new name doesn't exist as a table/view/index (including case-variant of current table)
-            const newTableCheck = await adapter.executeReadQuery(
-              `SELECT name, type FROM ${schemaPrefix}sqlite_master WHERE type IN ('table', 'view', 'index') AND name COLLATE NOCASE = ?`,
-              [newTableNameStr],
-            );
-            const conflictRow = newTableCheck.rows?.find(
-              (r) =>
-                rowString(r, "name").toLowerCase() ===
-                newTableNameStr.toLowerCase(),
-            );
-            if (conflictRow !== undefined) {
-              const rawConflictType = rowString(conflictRow, "type");
-              const conflictType =
-                rawConflictType !== "" ? rawConflictType : "table";
-              const conflictLabel =
-                conflictType.charAt(0).toUpperCase() + conflictType.slice(1);
-              throw new ConflictError(
-                `${conflictLabel} '${rowString(conflictRow, "name")}' already exists`,
-                "TABLE_EXISTS",
-                {
-                  suggestion: `Tables, views, and indexes share one namespace in SQLite. Choose a different newName or drop the existing ${conflictType} first.`,
-                },
-              );
-            }
-
-            const newTable = quoteSingleIdentifier(newTableNameStr);
-            sql = `ALTER TABLE ${quotedTable} RENAME TO ${newTable}`;
-            message = `Table '${resolvedTableInput}' renamed to '${newTableNameStr}'`;
-            break;
-          }
-        }
-
-        await adapter.executeQuery(sql);
-
-        // Invalidate schema cache after DDL
-        adapter.clearSchemaCache();
-
-        return {
-          success: true,
-          message,
-          sql,
-        };
-      } catch (error: unknown) {
-        return enrichAlterTableError(
-          error,
-          sql,
-          actualTableName,
-          droppedColTarget,
-        );
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleAlterTable(adapter, params, context),
   };
 }

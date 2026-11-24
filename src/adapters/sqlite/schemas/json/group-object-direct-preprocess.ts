@@ -182,15 +182,9 @@ function normalizeDirectGroupObjectFilters(
   return true;
 }
 
-/** Direct MCP preprocessor for `sqlite_json_group_object`. */
-export const preprocessJsonGroupObjectDirectInput = (
-  rawVal: unknown,
-): unknown => {
-  const safe = extractTopLevelDirectRecord(rawVal, GROUP_OBJECT_NULLABLE_KEYS);
-  if (typeof safe === "symbol") {
-    return INVALID_JSON_CORE_INPUT;
-  }
-
+const promoteDirectGroupObjectAliases = (
+  safe: Record<string, unknown>,
+): void => {
   promoteAliasGroupCanonicalWins(safe, "table", JSON_GROUP_OBJECT_TABLE_ALIASES);
   promoteAliasGroupCanonicalWins(
     safe,
@@ -229,27 +223,31 @@ export const preprocessJsonGroupObjectDirectInput = (
     JSON_GROUP_OBJECT_OFFSET_ALIASES,
   );
   disambiguateDirectGenericColumnAliases(safe);
+};
 
-  const scalarKeys = [
-    "table",
-    "schema",
-    "keyColumn",
-    "valueColumn",
-    "groupByColumn",
-    "aggregateFunction",
-    "whereClause",
-  ] as const;
-  for (const sk of scalarKeys) {
+const DIRECT_GROUP_OBJECT_SCALAR_KEYS = [
+  "table",
+  "schema",
+  "keyColumn",
+  "valueColumn",
+  "groupByColumn",
+  "aggregateFunction",
+  "whereClause",
+] as const;
+
+const validateDirectGroupObjectScalars = (
+  safe: Record<string, unknown>,
+): boolean => {
+  for (const sk of DIRECT_GROUP_OBJECT_SCALAR_KEYS) {
     if (Array.isArray(safe[sk])) {
-      return INVALID_JSON_CORE_INPUT;
+      return false;
     }
   }
-
   if (
     !validateDirectScalarAndUnknownKeys(
       safe,
       [
-        ...scalarKeys,
+        ...DIRECT_GROUP_OBJECT_SCALAR_KEYS,
         "allowExpressions",
         "limit",
         "offset",
@@ -257,29 +255,42 @@ export const preprocessJsonGroupObjectDirectInput = (
       GROUP_OBJECT_CANONICAL_KEYS,
     )
   ) {
-    return INVALID_JSON_CORE_INPUT;
+    return false;
   }
-
   if (
     Object.hasOwn(safe, "allowExpressions") &&
     typeof safe["allowExpressions"] === "object"
   ) {
+    return false;
+  }
+  for (const intKey of ["limit", "offset"] as const) {
+    if (!Object.hasOwn(safe, intKey)) continue;
+    const v = safe[intKey];
+    if (typeof v === "object" || typeof v === "boolean") {
+      return false;
+    }
+    if (typeof v === "number" && Object.is(v, -0)) {
+      defineDirectProp(safe, intKey, 0);
+    }
+  }
+  return true;
+};
+
+/** Direct MCP preprocessor for `sqlite_json_group_object`. */
+export const preprocessJsonGroupObjectDirectInput = (
+  rawVal: unknown,
+): unknown => {
+  const safe = extractTopLevelDirectRecord(rawVal, GROUP_OBJECT_NULLABLE_KEYS);
+  if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  for (const intKey of ["limit", "offset"] as const) {
-    if (Object.hasOwn(safe, intKey)) {
-      const v = safe[intKey];
-      if (typeof v === "object" || typeof v === "boolean") {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      if (typeof v === "number" && Object.is(v, -0)) {
-        defineDirectProp(safe, intKey, 0);
-      }
-    }
-  }
+  promoteDirectGroupObjectAliases(safe);
 
-  if (!normalizeDirectGroupObjectFilters(safe)) {
+  if (
+    !validateDirectGroupObjectScalars(safe) ||
+    !normalizeDirectGroupObjectFilters(safe)
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
 

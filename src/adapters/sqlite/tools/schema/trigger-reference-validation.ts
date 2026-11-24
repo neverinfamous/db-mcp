@@ -23,6 +23,82 @@ interface PseudoRowReference {
 /** Implicit rowid aliases are always addressable on rowid tables. */
 const ROWID_ALIASES = new Set(["rowid", "oid", "_rowid_"]);
 
+function consumeLineComment(sql: string, start: number): { text: string; next: number } {
+  let i = start;
+  let out = "";
+  while (i < sql.length && sql[i] !== "\n") {
+    out += " ";
+    i++;
+  }
+  return { text: out, next: i };
+}
+
+function consumeBlockComment(sql: string, start: number): { text: string; next: number } {
+  let i = start + 2;
+  let out = "  ";
+  while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) {
+    out += " ";
+    i++;
+  }
+  if (i < sql.length) {
+    out += "  ";
+    i += 2;
+  }
+  return { text: out, next: i };
+}
+
+function consumeSingleQuotedLiteral(sql: string, start: number): { text: string; next: number } {
+  let i = start + 1;
+  let out = "'";
+  while (i < sql.length) {
+    if (sql[i] !== "'") {
+      out += " ";
+      i++;
+      continue;
+    }
+    if (sql[i + 1] === "'") {
+      out += "  ";
+      i += 2;
+      continue;
+    }
+    break;
+  }
+  if (i < sql.length) {
+    out += "'";
+    i++;
+  }
+  return { text: out, next: i };
+}
+
+function consumeQuotedIdentifier(
+  sql: string,
+  start: number,
+  openChar: string,
+): { text: string; next: number } {
+  const close = openChar === "[" ? "]" : openChar;
+  let i = start + 1;
+  let out = openChar;
+  while (i < sql.length) {
+    const ch = sql[i] ?? "";
+    if (ch !== close) {
+      out += ch;
+      i++;
+      continue;
+    }
+    if (close !== "]" && sql[i + 1] === close) {
+      out += ch + ch;
+      i += 2;
+      continue;
+    }
+    break;
+  }
+  if (i < sql.length) {
+    out += close;
+    i++;
+  }
+  return { text: out, next: i };
+}
+
 /**
  * Replace string-literal contents and comments with spaces so that pattern
  * matching only sees SQL tokens. Quoted identifiers are preserved.
@@ -34,67 +110,27 @@ function maskLiteralsAndComments(sql: string): string {
     const c = sql[i] ?? "";
     const next = sql[i + 1] ?? "";
     if (c === "-" && next === "-") {
-      while (i < sql.length && sql[i] !== "\n") {
-        out += " ";
-        i++;
-      }
+      const res = consumeLineComment(sql, i);
+      out += res.text;
+      i = res.next;
       continue;
     }
     if (c === "/" && next === "*") {
-      out += "  ";
-      i += 2;
-      while (i < sql.length && !(sql[i] === "*" && sql[i + 1] === "/")) {
-        out += " ";
-        i++;
-      }
-      if (i < sql.length) {
-        out += "  ";
-        i += 2;
-      }
+      const res = consumeBlockComment(sql, i);
+      out += res.text;
+      i = res.next;
       continue;
     }
     if (c === "'") {
-      out += "'";
-      i++;
-      while (i < sql.length) {
-        if (sql[i] === "'") {
-          if (sql[i + 1] === "'") {
-            out += "  ";
-            i += 2;
-            continue;
-          }
-          break;
-        }
-        out += " ";
-        i++;
-      }
-      if (i < sql.length) {
-        out += "'";
-        i++;
-      }
+      const res = consumeSingleQuotedLiteral(sql, i);
+      out += res.text;
+      i = res.next;
       continue;
     }
     if (c === '"' || c === "`" || c === "[") {
-      const close = c === "[" ? "]" : c;
-      out += c;
-      i++;
-      while (i < sql.length) {
-        const ch = sql[i] ?? "";
-        if (ch === close) {
-          if (close !== "]" && sql[i + 1] === close) {
-            out += ch + ch;
-            i += 2;
-            continue;
-          }
-          break;
-        }
-        out += ch;
-        i++;
-      }
-      if (i < sql.length) {
-        out += close;
-        i++;
-      }
+      const res = consumeQuotedIdentifier(sql, i, c);
+      out += res.text;
+      i = res.next;
       continue;
     }
     out += c;

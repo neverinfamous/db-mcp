@@ -7,6 +7,294 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetOrMap } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
+import {
+  cleanTextSchemaStr,
+  getTextQualifiedColParts,
+  hasTextColumnOpt,
+  isTextBooleanArg,
+  isTextNumericArg,
+  isTextSchemaIdentifier,
+  isTextSinglePartIdent,
+  stripTextQuotes,
+} from "./helpers.js";
+
+const PHONETIC_WHERE_RE =
+  /(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i;
+const PHONETIC_ALGO_RE = /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i;
+const PHONETIC_REST_KEYS = [
+  "algorithm",
+  "conditions",
+  "limit",
+  "offset",
+  "includeRowData",
+] as const;
+
+interface PhoneticPrefixAnalysis {
+  hasSchemaTableOptionsOnly: boolean;
+  hasSchemaTableColOptionsOnly: boolean;
+  isSwappedKnownSchema: boolean;
+  hasLeadingSchema: boolean;
+  hasOneArgQualifiedCol: boolean;
+  hasPositionalSearch: boolean;
+  startIdx: number;
+}
+
+function isPhoneticMethod(
+  methodName: string,
+  scopedKey: string | undefined,
+): boolean {
+  return (
+    methodName === "phoneticMatch" ||
+    scopedKey === "text.phoneticMatch" ||
+    methodName === "phonetic" ||
+    scopedKey === "text.phonetic"
+  );
+}
+
+function isPhoneticWhereString(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const trimmed = v.trim();
+  if (
+    (trimmed.startsWith("[") &&
+      trimmed.endsWith("]") &&
+      trimmed.includes("{")) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return true;
+  }
+  return !/[;]|--|\/\*/.test(v) && PHONETIC_WHERE_RE.test(v);
+}
+
+function isPhoneticAlgoStr(v: unknown): boolean {
+  return typeof v === "string" && PHONETIC_ALGO_RE.test(v.trim());
+}
+
+function isValidPhoneticLimitStr(v: string, afterSlice: unknown[]): boolean {
+  if (!isTextNumericArg(v)) return false;
+  const n = Number(stripTextQuotes(v));
+  if (!Number.isInteger(n) || n < 1 || n > 1000) return false;
+  if (typeof afterSlice[0] === "string" && isPhoneticAlgoStr(afterSlice[0])) {
+    return false;
+  }
+  return afterSlice.filter((later) => isTextNumericArg(later)).length < 2;
+}
+
+function hasPhoneticSearchOpt(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    !("operator" in v || "op" in v) &&
+    ("search" in v ||
+      "query" in v ||
+      "searchTerm" in v ||
+      "search_term" in v ||
+      "term" in v ||
+      "pattern" in v ||
+      "text" in v ||
+      "value" in v)
+  );
+}
+
+function checkPhoneticLeadingSchema(args: unknown[]): boolean {
+  if (
+    args.length < 4 ||
+    !isTextSinglePartIdent(args[0]) ||
+    !isTextSinglePartIdent(args[1]) ||
+    typeof args[2] !== "string" ||
+    typeof args[3] !== "string"
+  ) {
+    return false;
+  }
+  if (
+    ["main", "temp"].includes(cleanTextSchemaStr(args[0])) ||
+    ["main", "temp"].includes(cleanTextSchemaStr(args[1]))
+  ) {
+    return true;
+  }
+  if (
+    args.length < 5 ||
+    (!isTextSchemaIdentifier(args[0]) && !isTextSchemaIdentifier(args[1]))
+  ) {
+    return false;
+  }
+  const tail = args.slice(4);
+  const whereOk =
+    !isPhoneticWhereString(args[3]) ||
+    tail.some(
+      (v) =>
+        Array.isArray(v) ||
+        isRecord(v) ||
+        isSetOrMap(v) ||
+        isPhoneticWhereString(v),
+    );
+  const boolOk =
+    !isTextBooleanArg(args[3]) || tail.some((v) => isTextBooleanArg(v));
+  const limitOk = !isValidPhoneticLimitStr(args[3], tail);
+  const algoOk =
+    !isPhoneticAlgoStr(args[3]) ||
+    (typeof args[4] === "string" && isPhoneticAlgoStr(args[4]));
+  return whereOk && boolOk && limitOk && algoOk;
+}
+
+function checkPhoneticOneArgQualifiedCol(
+  args: unknown[],
+  hasLeadingSchema: boolean,
+): boolean {
+  if (hasLeadingSchema || args.length < 2 || typeof args[0] !== "string") {
+    return false;
+  }
+  const firstArgDotParts = getTextQualifiedColParts(args[0]);
+  const isTwoPartBuiltInSchema =
+    firstArgDotParts.length === 2 &&
+    ["main", "temp"].includes(cleanTextSchemaStr(firstArgDotParts[0] ?? ""));
+  if (isTwoPartBuiltInSchema || firstArgDotParts.length < 2) return false;
+
+  if (args.length === 2) {
+    return (
+      typeof args[1] === "string" ||
+      (isRecord(args[1]) &&
+        !hasTextColumnOpt(args[1]) &&
+        hasPhoneticSearchOpt(args[1]))
+    );
+  }
+  if (typeof args[1] !== "string") return false;
+  const third = args[2];
+  return (
+    (isPhoneticAlgoStr(third) &&
+      !(typeof args[3] === "string" && isPhoneticAlgoStr(args[3]))) ||
+    typeof third === "number" ||
+    typeof third === "bigint" ||
+    (typeof third === "string" &&
+      isValidPhoneticLimitStr(third, args.slice(3))) ||
+    (isTextBooleanArg(third) &&
+      !args.slice(3).some((v) => isTextBooleanArg(v))) ||
+    isPhoneticWhereString(third) ||
+    Array.isArray(third) ||
+    (isRecord(third) &&
+      !(
+        args.length === 3 &&
+        !hasTextColumnOpt(third) &&
+        hasPhoneticSearchOpt(third)
+      )) ||
+    third === undefined ||
+    third === null
+  );
+}
+
+function analyzePhoneticPrefix(args: unknown[]): PhoneticPrefixAnalysis {
+  const hasSchemaTableOptionsOnly =
+    args.length === 3 &&
+    isTextSinglePartIdent(args[0]) &&
+    isTextSinglePartIdent(args[1]) &&
+    hasTextColumnOpt(args[2]) &&
+    (isTextSchemaIdentifier(args[0]) || isTextSchemaIdentifier(args[1]));
+
+  const hasSchemaTableColOptionsOnly =
+    args.length === 4 &&
+    isTextSinglePartIdent(args[0]) &&
+    isTextSinglePartIdent(args[1]) &&
+    typeof args[2] === "string" &&
+    !isPhoneticWhereString(args[2]) &&
+    !isTextBooleanArg(args[2]) &&
+    !isTextNumericArg(args[2]) &&
+    isRecord(args[3]) &&
+    !hasTextColumnOpt(args[3]) &&
+    hasPhoneticSearchOpt(args[3]) &&
+    (isTextSchemaIdentifier(args[0]) || isTextSchemaIdentifier(args[1]));
+
+  const isSwappedKnownSchema =
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    ["main", "temp"].includes(cleanTextSchemaStr(args[1])) &&
+    !["main", "temp"].includes(cleanTextSchemaStr(args[0]));
+
+  const hasLeadingSchema =
+    hasSchemaTableOptionsOnly ||
+    hasSchemaTableColOptionsOnly ||
+    checkPhoneticLeadingSchema(args);
+
+  const hasOneArgQualifiedCol = checkPhoneticOneArgQualifiedCol(
+    args,
+    hasLeadingSchema,
+  );
+  const hasPositionalSearch = hasOneArgQualifiedCol
+    ? typeof args[1] === "string"
+    : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
+
+  let startIdx = 3;
+  if (hasSchemaTableOptionsOnly) startIdx = 2;
+  else if (hasSchemaTableColOptionsOnly) startIdx = 3;
+  else if (hasLeadingSchema) startIdx = 4;
+  else if (hasOneArgQualifiedCol) startIdx = hasPositionalSearch ? 2 : 1;
+
+  return {
+    hasSchemaTableOptionsOnly,
+    hasSchemaTableColOptionsOnly,
+    isSwappedKnownSchema,
+    hasLeadingSchema,
+    hasOneArgQualifiedCol,
+    hasPositionalSearch,
+    startIdx,
+  };
+}
+
+function appendPhoneticFallback(mapping: string[]): void {
+  const fallback = PHONETIC_REST_KEYS.find((k) => !mapping.includes(k));
+  if (fallback !== undefined) mapping.push(fallback);
+}
+
+function buildPhoneticDynamicMapping(
+  args: unknown[],
+  info: PhoneticPrefixAnalysis,
+): string[] {
+  const pair: [string, string] = info.isSwappedKnownSchema
+    ? ["table", "schema"]
+    : ["schema", "table"];
+  let dynamicMapping: string[];
+  if (info.hasSchemaTableOptionsOnly) dynamicMapping = [...pair];
+  else if (info.hasSchemaTableColOptionsOnly)
+    dynamicMapping = [...pair, "column"];
+  else if (info.hasLeadingSchema)
+    dynamicMapping = [...pair, "column", "search"];
+  else if (info.hasOneArgQualifiedCol)
+    dynamicMapping = info.hasPositionalSearch
+      ? ["column", "search"]
+      : ["column"];
+  else dynamicMapping = ["table", "column", "search"];
+
+  for (let i = info.startIdx; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) {
+      appendPhoneticFallback(dynamicMapping);
+    } else if (
+      isTextBooleanArg(arg) &&
+      !dynamicMapping.includes("includeRowData")
+    ) {
+      dynamicMapping.push("includeRowData");
+    } else if (isTextNumericArg(arg)) {
+      if (!dynamicMapping.includes("limit")) dynamicMapping.push("limit");
+      else if (!dynamicMapping.includes("offset")) dynamicMapping.push("offset");
+      else appendPhoneticFallback(dynamicMapping);
+    } else if (
+      (Array.isArray(arg) ||
+        isRecord(arg) ||
+        isSetOrMap(arg) ||
+        isPhoneticWhereString(arg)) &&
+      !dynamicMapping.includes("conditions")
+    ) {
+      dynamicMapping.push("conditions");
+    } else if (
+      typeof arg === "string" &&
+      !dynamicMapping.includes("algorithm")
+    ) {
+      dynamicMapping.push("algorithm");
+    } else if (!dynamicMapping.includes("conditions")) {
+      dynamicMapping.push("conditions");
+    } else {
+      appendPhoneticFallback(dynamicMapping);
+    }
+  }
+  return dynamicMapping;
+}
 
 export function normalizeTextPhonetic(
   state: PositionalNormalizationState,
@@ -14,316 +302,18 @@ export function normalizeTextPhonetic(
   scopedKey: string | undefined,
   _groupName?: string,
 ): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
-
-  if (
-    methodName === "phoneticMatch" ||
-    scopedKey === "text.phoneticMatch" ||
-    methodName === "phonetic" ||
-    scopedKey === "text.phonetic"
-  ) {
-    const splitUnquotedDotsLocal = (ref: string): string[] => {
-      const parts: string[] = [];
-      let current = "";
-      let inQuote: string | null = null;
-      for (let idx = 0; idx < ref.length; idx++) {
-        const ch = ref[idx] ?? "";
-        if (inQuote !== null) {
-          current += ch;
-          if (inQuote === "[") {
-            if (ch === "]") inQuote = null;
-          } else if (ch === inQuote) {
-            if (ref[idx + 1] === inQuote) {
-              current += ref[idx + 1] ?? "";
-              idx++;
-            } else {
-              inQuote = null;
-            }
-          }
-        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-          inQuote = ch;
-          current += ch;
-        } else if (ch === ".") {
-          parts.push(current.trim());
-          current = "";
-        } else {
-          current += ch;
-        }
-      }
-      parts.push(current.trim());
-      return parts;
-    };
-    const cleanSchemaStr = (s: string): string =>
-      s
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-    const isWhereString = (v: unknown): boolean => {
-      if (typeof v !== "string") return false;
-      const trimmed = v.trim();
-      if (
-        (trimmed.startsWith("[") &&
-          trimmed.endsWith("]") &&
-          trimmed.includes("{")) ||
-        (trimmed.startsWith("{") && trimmed.endsWith("}"))
-      ) {
-        return true;
-      }
-      return (
-        !/[;]|--|\/\*/.test(v) &&
-        (/(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i.test(
-          v,
-        ))
-      );
-    };
-    const isNumericArg = (v: unknown): boolean => {
-      if (typeof v === "number" || typeof v === "bigint") return true;
-      if (typeof v === "string") {
-        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
-        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
-      }
-      return false;
-    };
-    const isBooleanArg = (v: unknown): boolean =>
-      typeof v === "boolean" ||
-      (typeof v === "string" && /^(true|false)$/i.test(v.trim()));
-    const isSchemaIdentifier = (s: string): boolean => {
-      const cleaned = cleanSchemaStr(s);
-      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
-    };
-    const isAlgorithmStr = (v: unknown): boolean =>
-      typeof v === "string" &&
-      /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i.test(v.trim());
-    const isValidLimitStringArg = (
-      v: string,
-      afterSlice: unknown[],
-    ): boolean => {
-      if (!isNumericArg(v)) return false;
-      const n = Number(v.trim().replace(/^["'`]+|["'`]+$/g, "").trim());
-      if (!Number.isInteger(n) || n < 1 || n > 1000) return false;
-      if (typeof afterSlice[0] === "string" && isAlgorithmStr(afterSlice[0])) {
-        return false;
-      }
-      if (afterSlice.filter((later) => isNumericArg(later)).length >= 2) {
-        return false;
-      }
-      return true;
-    };
-    const hasColumnOpt = (v: unknown): boolean =>
-      isRecord(v) &&
-      ("column" in v ||
-        "columnName" in v ||
-        "column_name" in v ||
-        "col" in v ||
-        "field" in v ||
-        "columns" in v ||
-        "columnNames" in v ||
-        "column_names" in v ||
-        "cols" in v ||
-        "fields" in v);
-    const hasSearchOpt = (v: unknown): boolean =>
-      isRecord(v) &&
-      !("operator" in v || "op" in v) &&
-      ("search" in v ||
-        "query" in v ||
-        "searchTerm" in v ||
-        "search_term" in v ||
-        "term" in v ||
-        "pattern" in v ||
-        "text" in v ||
-        "value" in v);
-    const isSinglePartIdentifier = (v: unknown): v is string =>
-      typeof v === "string" &&
-      splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
-    const hasSchemaTableOptionsOnly =
-      args.length === 3 &&
-      isSinglePartIdentifier(args[0]) &&
-      isSinglePartIdentifier(args[1]) &&
-      hasColumnOpt(args[2]) &&
-      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
-    const hasSchemaTableColOptionsOnly =
-      args.length === 4 &&
-      isSinglePartIdentifier(args[0]) &&
-      isSinglePartIdentifier(args[1]) &&
-      typeof args[2] === "string" &&
-      !isWhereString(args[2]) &&
-      !isBooleanArg(args[2]) &&
-      !isNumericArg(args[2]) &&
-      isRecord(args[3]) &&
-      !hasColumnOpt(args[3]) &&
-      hasSearchOpt(args[3]) &&
-      (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1]));
-    const isSwappedKnownSchema =
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[1])) &&
-      !["main", "temp"].includes(cleanSchemaStr(args[0]));
-    const hasLeadingSchema =
-      hasSchemaTableOptionsOnly ||
-      hasSchemaTableColOptionsOnly ||
-      (args.length >= 4 &&
-        isSinglePartIdentifier(args[0]) &&
-        isSinglePartIdentifier(args[1]) &&
-        typeof args[2] === "string" &&
-        typeof args[3] === "string" &&
-        (["main", "temp"].includes(cleanSchemaStr(args[0])) ||
-          ["main", "temp"].includes(cleanSchemaStr(args[1])) ||
-          (args.length >= 5 &&
-            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
-            (!isWhereString(args[3]) ||
-              args
-                .slice(4)
-                .some(
-                  (v) =>
-                    Array.isArray(v) ||
-                    isRecord(v) ||
-                    isSetOrMap(v) ||
-                    isWhereString(v),
-                )) &&
-            (!isBooleanArg(args[3]) ||
-              args.slice(4).some((v) => isBooleanArg(v))) &&
-            !isValidLimitStringArg(args[3], args.slice(4)) &&
-            (!isAlgorithmStr(args[3]) ||
-              (typeof args[4] === "string" && isAlgorithmStr(args[4]))))));
-    const firstArgDotParts = (() => {
-      if (hasLeadingSchema || typeof args[0] !== "string") return [];
-      const trimmedFirst = args[0].trim();
-      const rawParts = splitUnquotedDotsLocal(trimmedFirst).filter(
-        (p) => p !== "",
-      );
-      if (
-        rawParts.length === 1 &&
-        trimmedFirst.includes(".") &&
-        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
-          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
-          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
-          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
-      ) {
-        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
-          (p) => p !== "",
-        );
-      }
-      return rawParts;
-    })();
-    const isTwoPartBuiltInSchema =
-      firstArgDotParts.length === 2 &&
-      ["main", "temp"].includes(cleanSchemaStr(firstArgDotParts[0] ?? ""));
-    const hasOneArgQualifiedCol =
-      !hasLeadingSchema &&
-      !isTwoPartBuiltInSchema &&
-      args.length >= 2 &&
-      firstArgDotParts.length >= 2 &&
-      ((args.length === 2 &&
-        (typeof args[1] === "string" ||
-          (isRecord(args[1]) &&
-            !hasColumnOpt(args[1]) &&
-            hasSearchOpt(args[1])))) ||
-        (args.length >= 3 &&
-          typeof args[1] === "string" &&
-          ((isAlgorithmStr(args[2]) &&
-            !(typeof args[3] === "string" && isAlgorithmStr(args[3]))) ||
-            typeof args[2] === "number" ||
-            typeof args[2] === "bigint" ||
-            (typeof args[2] === "string" &&
-              isValidLimitStringArg(args[2], args.slice(3))) ||
-            (isBooleanArg(args[2]) &&
-              !args.slice(3).some((v) => isBooleanArg(v))) ||
-            isWhereString(args[2]) ||
-            Array.isArray(args[2]) ||
-            (isRecord(args[2]) &&
-              !(
-                args.length === 3 &&
-                !hasColumnOpt(args[2]) &&
-                hasSearchOpt(args[2])
-              )) ||
-            args[2] === undefined ||
-            args[2] === null)));
-    const hasPositionalSearch = hasOneArgQualifiedCol
-      ? typeof args[1] === "string"
-      : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
-    const startIdx = hasSchemaTableOptionsOnly
-      ? 2
-      : hasSchemaTableColOptionsOnly
-        ? 3
-        : hasLeadingSchema
-          ? 4
-          : hasOneArgQualifiedCol
-            ? hasPositionalSearch
-              ? 2
-              : 1
-            : 3;
-
-    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
-      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? isSwappedKnownSchema
-          ? ["table", "schema"]
-          : ["schema", "table"]
-        : hasSchemaTableColOptionsOnly
-          ? isSwappedKnownSchema
-            ? ["table", "schema", "column"]
-            : ["schema", "table", "column"]
-          : hasLeadingSchema
-            ? isSwappedKnownSchema
-              ? ["table", "schema", "column", "search"]
-              : ["schema", "table", "column", "search"]
-            : hasOneArgQualifiedCol
-              ? hasPositionalSearch
-                ? ["column", "search"]
-                : ["column"]
-              : ["table", "column", "search"];
-      const restKeys = [
-        "algorithm",
-        "conditions",
-        "limit",
-        "offset",
-        "includeRowData",
-      ];
-      for (let i = startIdx; i < args.length; i++) {
-        const arg = args[i];
-        if (arg === undefined) {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
-        } else if (
-          isBooleanArg(arg) &&
-          !dynamicMapping.includes("includeRowData")
-        ) {
-          dynamicMapping.push("includeRowData");
-        } else if (isNumericArg(arg)) {
-          if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
-          } else {
-            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-            if (fallback !== undefined) dynamicMapping.push(fallback);
-          }
-        } else if (
-          (Array.isArray(arg) ||
-            isRecord(arg) ||
-            isSetOrMap(arg) ||
-            isWhereString(arg)) &&
-          !dynamicMapping.includes("conditions")
-        ) {
-          dynamicMapping.push("conditions");
-        } else if (
-          typeof arg === "string" &&
-          !dynamicMapping.includes("algorithm")
-        ) {
-          dynamicMapping.push("algorithm");
-        } else if (!dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
-        } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
-        }
-      }
-      effectiveParamMapping = dynamicMapping;
-    }
+  if (!isPhoneticMethod(methodName, scopedKey)) {
+    return undefined;
   }
 
-  state.args = args;
-  state.effectiveParamMapping = effectiveParamMapping;
+  const { args } = state;
+  const info = analyzePhoneticPrefix(args);
+  if (
+    info.hasLeadingSchema ||
+    info.hasOneArgQualifiedCol ||
+    args.length >= 4
+  ) {
+    state.effectiveParamMapping = buildPhoneticDynamicMapping(args, info);
+  }
   return undefined;
 }

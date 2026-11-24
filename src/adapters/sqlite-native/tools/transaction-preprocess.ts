@@ -134,6 +134,69 @@ const unwrapSingleFieldValue = (
   return val;
 };
 
+const hasForbiddenMapKey = (mapVal: Iterable<[PropertyKey, unknown]>): boolean => {
+  for (const [k] of mapVal) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") {
+      return true;
+    }
+  }
+  return false;
+};
+
+const mergeTxRecordEntries = (
+  merged: Record<string, unknown>,
+  unwrappedItem: Record<string, unknown>,
+): void => {
+  for (const [k, v] of Object.entries(unwrappedItem)) {
+    if (v !== undefined || !(k in merged)) {
+      defineOwnProp(merged, k, v);
+    }
+  }
+};
+
+const shouldAssignStringPrimary = (
+  merged: Record<string, unknown>,
+  unwrappedItem: unknown,
+  primaryKey: string,
+): unwrappedItem is string =>
+  typeof unwrappedItem === "string" &&
+  (merged[primaryKey] === undefined ||
+    (typeof merged[primaryKey] === "string" &&
+      !hasNonEmptyUnquotedString(merged[primaryKey])));
+
+const mergeTxCollectionItem = (
+  merged: Record<string, unknown>,
+  item: unknown,
+  primaryKey: string,
+): boolean => {
+  if (isRecord(item) && hasOwnProtoKey(item)) {
+    return false;
+  }
+  if (isMapInstance(item) && hasForbiddenMapKey(item)) {
+    return false;
+  }
+  const unwrappedItem = isMapInstance(item) ? Object.fromEntries(item) : item;
+  if (isRecord(unwrappedItem)) {
+    if (hasOwnProtoKey(unwrappedItem)) {
+      return false;
+    }
+    mergeTxRecordEntries(merged, unwrappedItem);
+    return true;
+  }
+  if (shouldAssignStringPrimary(merged, unwrappedItem, primaryKey)) {
+    merged[primaryKey] = unwrappedItem;
+    return true;
+  }
+  if (
+    unwrappedItem !== undefined &&
+    unwrappedItem !== null &&
+    merged[primaryKey] === undefined
+  ) {
+    merged[primaryKey] = unwrappedItem;
+  }
+  return true;
+};
+
 const unwrapTxCollectionInput = (
   rawVal: unknown,
   primaryKey: string,
@@ -159,41 +222,8 @@ const unwrapTxCollectionInput = (
     }
     const merged: Record<string, unknown> = {};
     for (const item of topList) {
-      if (isRecord(item) && hasOwnProtoKey(item)) {
+      if (!mergeTxCollectionItem(merged, item, primaryKey)) {
         return INVALID_TX_INPUT;
-      }
-      if (isMapInstance(item)) {
-        for (const [k] of item) {
-          if (k === "__proto__" || k === "constructor" || k === "prototype") {
-            return INVALID_TX_INPUT;
-          }
-        }
-      }
-      const unwrappedItem = isMapInstance(item)
-        ? Object.fromEntries(item)
-        : item;
-      if (isRecord(unwrappedItem)) {
-        if (hasOwnProtoKey(unwrappedItem)) {
-          return INVALID_TX_INPUT;
-        }
-        for (const [k, v] of Object.entries(unwrappedItem)) {
-          if (v !== undefined || !(k in merged)) {
-            defineOwnProp(merged, k, v);
-          }
-        }
-      } else if (
-        typeof unwrappedItem === "string" &&
-        (merged[primaryKey] === undefined ||
-          (typeof merged[primaryKey] === "string" &&
-            !hasNonEmptyUnquotedString(merged[primaryKey])))
-      ) {
-        merged[primaryKey] = unwrappedItem;
-      } else if (
-        unwrappedItem !== undefined &&
-        unwrappedItem !== null &&
-        merged[primaryKey] === undefined
-      ) {
-        merged[primaryKey] = unwrappedItem;
       }
     }
     return merged;

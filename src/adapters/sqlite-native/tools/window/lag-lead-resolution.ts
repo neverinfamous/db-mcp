@@ -32,36 +32,21 @@ export interface ResolvedNativeLagLeadTarget {
   sanitizedPartition: string;
 }
 
-export async function resolveNativeLagLeadTarget(
+async function resolveLagLeadTableCheck(
   adapter: NativeSqliteAdapter,
-  params: unknown,
-  isCodeMode = false,
-): Promise<ResolvedNativeLagLeadTarget> {
-  const sqliteAdapter = asSqliteAdapter(adapter);
-  let input: WindowLagLeadInput;
-  let unsplitTableCandidate: string | undefined;
-  let unsplitMissingField: "column" | "orderBy" = "column";
-  let rawSelectColumnsWasSingleString = false;
-
-  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
-  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-  if (isCodeMode) {
-    const prepared = await prepareCodeModeLagLeadCandidate(adapter, params);
-    input = prepared.input;
-    unsplitTableCandidate = prepared.unsplitTableCandidate;
-    unsplitMissingField = prepared.unsplitMissingField;
-    rawSelectColumnsWasSingleString = prepared.rawSelectColumnsWasSingleString;
-  } else {
-    input = await prepareDirectStatsLagLeadCandidate(sqliteAdapter, params);
-  }
-
-  const normalizedDirection = input.direction.toLowerCase();
-  let tableCheck: { schema?: string; table: string };
-
+  input: WindowLagLeadInput,
+  unsplitTableCandidate: string | undefined,
+  unsplitMissingField: "column" | "orderBy",
+  rawSelectColumnsWasSingleString: boolean,
+  isCodeMode: boolean,
+): Promise<
+  | { kind: "recovered"; resolved: ResolvedNativeLagLeadTarget }
+  | { kind: "table"; tableCheck: { schema?: string; table: string } }
+> {
   if (input.schema !== undefined) {
     try {
       const explicitTarget = await resolveExplicitStatsSchemaTarget(
-        sqliteAdapter,
+        asSqliteAdapter(adapter),
         input.schema,
         input.table,
         input.column,
@@ -71,40 +56,71 @@ export async function resolveNativeLagLeadTarget(
       if (explicitTarget.effectiveColumn !== undefined) {
         input.column = explicitTarget.effectiveColumn;
       }
-      tableCheck = explicitTarget.tableCheck;
+      return { kind: "table", tableCheck: explicitTarget.tableCheck };
     } catch (schemaErr: unknown) {
       if (isCodeMode) {
-        return await recoverNativeLagLeadExplicitSchemaErr(
+        const resolved = await recoverNativeLagLeadExplicitSchemaErr(
           adapter,
           input.schema,
           unsplitTableCandidate,
           unsplitMissingField,
           schemaErr,
         );
+        return { kind: "recovered", resolved };
       }
       throw schemaErr;
     }
-  } else {
-    try {
-      tableCheck = await validateWindowTableExists(
-        adapter,
-        input.table,
-        isCodeMode,
-      );
-    } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
-      tableCheck = await recoverNativeLagLeadTableLookup(
-        adapter,
-        input,
-        unsplitTableCandidate,
-        unsplitMissingField,
-        rawSelectColumnsWasSingleString,
-        err,
-      );
-    }
   }
+  try {
+    const tableCheck = await validateWindowTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    return { kind: "table", tableCheck };
+  } catch (err: unknown) {
+    if (!isCodeMode) {
+      throw err;
+    }
+    const tableCheck = await recoverNativeLagLeadTableLookup(
+      adapter,
+      input,
+      unsplitTableCandidate,
+      unsplitMissingField,
+      rawSelectColumnsWasSingleString,
+      err,
+    );
+    return { kind: "table", tableCheck };
+  }
+}
+
+async function resolveLagLeadTableAndColumn(
+  adapter: NativeSqliteAdapter,
+  input: WindowLagLeadInput,
+  unsplitTableCandidate: string | undefined,
+  unsplitMissingField: "column" | "orderBy",
+  rawSelectColumnsWasSingleString: boolean,
+  isCodeMode: boolean,
+): Promise<
+  | { kind: "recovered"; resolved: ResolvedNativeLagLeadTarget }
+  | {
+      kind: "resolved";
+      tableCheck: { schema?: string; table: string };
+      resolvedCol: string;
+    }
+> {
+  const tableOutcome = await resolveLagLeadTableCheck(
+    adapter,
+    input,
+    unsplitTableCandidate,
+    unsplitMissingField,
+    rawSelectColumnsWasSingleString,
+    isCodeMode,
+  );
+  if (tableOutcome.kind === "recovered") {
+    return tableOutcome;
+  }
+  let { tableCheck } = tableOutcome;
 
   let resolvedCol: string;
   try {
@@ -128,6 +144,43 @@ export async function resolveNativeLagLeadTarget(
     resolvedCol = recovered.resolvedCol;
   }
 
+  return { kind: "resolved", tableCheck, resolvedCol };
+}
+
+export async function resolveNativeLagLeadTarget(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<ResolvedNativeLagLeadTarget> {
+  const sqliteAdapter = asSqliteAdapter(adapter);
+  let input: WindowLagLeadInput;
+  let unsplitTableCandidate: string | undefined;
+  let unsplitMissingField: "column" | "orderBy" = "column";
+  let rawSelectColumnsWasSingleString = false;
+
+  if (isCodeMode) {
+    const prepared = await prepareCodeModeLagLeadCandidate(adapter, params);
+    input = prepared.input;
+    unsplitTableCandidate = prepared.unsplitTableCandidate;
+    unsplitMissingField = prepared.unsplitMissingField;
+    rawSelectColumnsWasSingleString = prepared.rawSelectColumnsWasSingleString;
+  } else {
+    input = await prepareDirectStatsLagLeadCandidate(sqliteAdapter, params);
+  }
+
+  const normalizedDirection = input.direction.toLowerCase();
+  const targetOutcome = await resolveLagLeadTableAndColumn(
+    adapter,
+    input,
+    unsplitTableCandidate,
+    unsplitMissingField,
+    rawSelectColumnsWasSingleString,
+    isCodeMode,
+  );
+  if (targetOutcome.kind === "recovered") {
+    return targetOutcome.resolved;
+  }
+
   const orderByExpr = await validateOrderByColumns(
     adapter,
     input.table,
@@ -147,8 +200,8 @@ export async function resolveNativeLagLeadTarget(
   return {
     input,
     normalizedDirection,
-    tableCheck,
-    resolvedCol,
+    tableCheck: targetOutcome.tableCheck,
+    resolvedCol: targetOutcome.resolvedCol,
     orderByExpr,
     sanitizedPartition,
   };

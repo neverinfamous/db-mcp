@@ -9,37 +9,171 @@ import type { ToolDefinition, RequestContext } from "../../../../types/index.js"
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
-  ResourceNotFoundError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import { FtsHeadlineOutputSchema } from "../../schemas/fts.js";
-import { unwrapFtsHeadlineCodeModeContainer } from "../../schemas/text/search-headline-unwrap.js";
-import {
-  FtsHeadlineSchema,
-  FtsHeadlineValidationSchema,
-  FtsHeadlineCodeModeValidationSchema,
-} from "../../schemas/text.js";
+import { FtsHeadlineSchema } from "../../schemas/text.js";
 import { sanitizeCleanRow, sanitizeFtsQuery } from "./helpers.js";
 import {
   isFts5Available,
   isFts5UnavailableError,
   createFts5UnavailableError,
   throwFts5UnavailableError,
-  resolveFtsTableTarget,
-  verifyFts5Table,
-  isFtsAllColumnsWildcard,
-  resolveFtsColumn,
   handleFtsQueryError,
 } from "./fts-utils.js";
 import {
-  isPlainRecord,
-  isPositionalFtsMatchOrHeadlineInput,
-  resolveFtsTableOrQualifiedColumn,
   buildFtsSelectColumns,
   loadFtsTableTargetContext,
-  trySwapSecondArgAsFtsSchema,
-  resolveSwappedSchemaFallbackContext,
 } from "./fts-search-helpers.js";
-import { shiftPositionalFtsHeadlineParseFailure } from "./fts-match-headline-helpers.js";
+import {
+  parseHeadlineInput,
+  resolveHeadlineTargetWithFallback,
+  resolveHeadlineColumnIndices,
+  type HeadlineErrorState,
+  type HeadlineParsed,
+} from "./fts-headline-helpers.js";
+
+async function runHeadlineQuery(
+  adapter: SqliteAdapter,
+  input: HeadlineParsed,
+  targetCtx: Awaited<ReturnType<typeof loadFtsTableTargetContext>>,
+  createSql: string,
+  columnIndex: number,
+  snippetColumnIndex: number,
+): Promise<Record<string, unknown>> {
+  const sanitizedQuery = sanitizeFtsQuery(
+    input.query,
+    targetCtx.validColumnsSearch,
+  );
+  if (!sanitizedQuery && input.query.trim() !== "*") {
+    return { success: true, rowCount: 0, results: [] };
+  }
+  const queryEscaped = sanitizedQuery.replace(/'/g, "''");
+  const startSel = input.startSel.replace(/'/g, "''");
+  const stopSel = input.stopSel.replace(/'/g, "''");
+  const offset = input.offset ?? 0;
+  const offsetClause = offset > 0 ? ` OFFSET ${String(offset)}` : "";
+  const baseCols = buildFtsSelectColumns(
+    input.includeRowData,
+    targetCtx.validColumnsSearch,
+  );
+
+  // When columnsize=0 (contentless FTS5 without docsize shadow table), return NULL for snippet()
+  const isColumnSizeZero =
+    /\bcolumnsize\s*=\s*['"]?0['"]?(?:\s*,|\s*\))/i.test(createSql);
+  const highlightExpr = `highlight(${targetCtx.safeTableBaseName}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
+  const snippetExpr = isColumnSizeZero
+    ? "NULL"
+    : `snippet(${targetCtx.safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
+  const selectCols = `${baseCols}, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
+
+  const sql =
+    input.query.trim() === "*"
+      ? `SELECT ${baseCols}, NULL as headline, NULL as snippet, NULL as rank FROM ${targetCtx.safeTable} ORDER BY rowid LIMIT ${String(input.limit)}${offsetClause}`
+      : `SELECT ${selectCols} FROM ${targetCtx.safeTable} WHERE ${targetCtx.safeTableBaseName} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}${offsetClause}`;
+
+  const result = await adapter.executeReadQuery(sql, []);
+  if (result.rows) {
+    for (const row of result.rows) {
+      sanitizeCleanRow(row);
+    }
+  }
+  return {
+    success: true,
+    rowCount: result.rows?.length ?? 0,
+    results: result.rows ?? [],
+  };
+}
+
+async function executeFtsHeadline(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+  errState: HeadlineErrorState,
+): Promise<Record<string, unknown>> {
+  const { input, normalizedRaw, isPositionalFts } = await parseHeadlineInput(
+    adapter,
+    params,
+    isCodeMode,
+  );
+  errState.rawTableName = input.table;
+
+  if (!isFts5Available(adapter)) {
+    throwFts5UnavailableError();
+  }
+
+  const resolvedState = await resolveHeadlineTargetWithFallback(
+    adapter,
+    input,
+    normalizedRaw,
+    isCodeMode,
+    isPositionalFts,
+  );
+  errState.createSql = resolvedState.createSql;
+
+  const initialCtx = await loadFtsTableTargetContext(
+    adapter,
+    resolvedState.resolved,
+    resolvedState.createSql,
+  );
+  errState.rawTableName = initialCtx.resolved.displayTable;
+  errState.resolvedTarget = {
+    schema: resolvedState.resolved.schema,
+    table: resolvedState.resolved.table,
+  };
+
+  const { targetCtx, columnIndex, snippetColumnIndex } =
+    await resolveHeadlineColumnIndices(
+      adapter,
+      input,
+      normalizedRaw,
+      initialCtx,
+      resolvedState.effectiveColumn,
+      isPositionalFts,
+      errState,
+    );
+
+  return await runHeadlineQuery(
+    adapter,
+    input,
+    targetCtx,
+    errState.createSql,
+    columnIndex,
+    snippetColumnIndex,
+  );
+}
+
+async function handleFtsHeadline(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const errState: HeadlineErrorState = {
+    rawTableName: "",
+    createSql: "",
+  };
+  try {
+    return await executeFtsHeadline(
+      adapter,
+      params,
+      context.isCodeMode === true,
+      errState,
+    );
+  } catch (error: unknown) {
+    if (isFts5UnavailableError(error)) {
+      return formatHandlerError(createFts5UnavailableError());
+    }
+    return formatHandlerError(
+      await handleFtsQueryError(
+        error,
+        adapter,
+        errState.rawTableName,
+        errState.createSql,
+        errState.resolvedTarget,
+      ),
+    );
+  }
+}
 
 /**
  * FTS5 headline/snippet — highlighted search result excerpts
@@ -54,321 +188,7 @@ export function createFtsHeadlineTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FtsHeadlineOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("FTS Headline"),
-    handler: async (params: unknown, context: RequestContext) => {
-      let rawTableName = "";
-      let createSql = "";
-      let resolvedTarget: { schema: string; table: string } | undefined;
-      try {
-        const isCodeMode = context.isCodeMode === true;
-        const validationSchema = isCodeMode
-          ? FtsHeadlineCodeModeValidationSchema
-          : FtsHeadlineValidationSchema;
-        const isPositionalFts =
-          isCodeMode && isPositionalFtsMatchOrHeadlineInput(params);
-        const normalizedRaw =
-          isPositionalFts && !isPlainRecord(params)
-            ? unwrapFtsHeadlineCodeModeContainer(params)
-            : params;
-
-        let input: ReturnType<typeof FtsHeadlineValidationSchema.parse>;
-        try {
-          input = validationSchema.parse(normalizedRaw);
-        } catch (parseErr: unknown) {
-          if (isPositionalFts) {
-            input = await shiftPositionalFtsHeadlineParseFailure(
-              adapter,
-              normalizedRaw,
-              (val) => validationSchema.parse(val),
-              parseErr,
-            );
-          } else {
-            throw parseErr;
-          }
-        }
-        let effectiveColumn: string | undefined = input.column;
-        rawTableName = input.table;
-        const queryParams: unknown[] = [];
-
-        // Upfront FTS5 availability check
-        if (!isFts5Available(adapter)) {
-          throwFts5UnavailableError();
-        }
-
-        // Validate FTS table name and existence
-        let resolved: { schema: string; table: string; displayTable: string };
-        try {
-          resolved = await resolveFtsTableTarget(
-            adapter,
-            input.table,
-            input.schema,
-            isCodeMode,
-          );
-          createSql = await verifyFts5Table(
-            adapter,
-            resolved.displayTable,
-            resolved,
-          );
-        } catch (err: unknown) {
-          // Support attached-DB 3/4-arg positional call in Code Mode:
-          // ftsHeadline("attached_db", "fts_tbl", "query", ["col"])
-          if (
-            isPositionalFts &&
-            input.schema === undefined &&
-            typeof effectiveColumn === "string" &&
-            effectiveColumn.trim() !== ""
-          ) {
-            try {
-              const shiftedRes = await resolveFtsTableOrQualifiedColumn(
-                adapter,
-                input.query,
-                input.table,
-                true,
-              );
-              input.schema = shiftedRes.resolved.schema;
-              input.table = shiftedRes.resolved.table;
-              input.query = effectiveColumn;
-              if (
-                isPlainRecord(normalizedRaw) &&
-                typeof normalizedRaw["startSel"] === "string" &&
-                normalizedRaw["stopSel"] === undefined
-              ) {
-                effectiveColumn = normalizedRaw["startSel"];
-                input.startSel = "<b>";
-              } else if (shiftedRes.derivedColumn !== undefined) {
-                effectiveColumn = shiftedRes.derivedColumn;
-              } else {
-                effectiveColumn = undefined;
-              }
-              resolved = shiftedRes.resolved;
-              createSql = shiftedRes.createSql;
-            } catch {
-              throw err;
-            }
-          } else if (
-            isCodeMode &&
-            err instanceof ResourceNotFoundError &&
-            effectiveColumn === undefined &&
-            (input.table.includes(".") || (input.schema?.includes(".") ?? false))
-          ) {
-            // Support Code Mode 2-arg/3-arg qualified table.column call:
-            // ftsHeadline("fts_tbl.col", "query") or ftsHeadline("fts_tbl.col", "schema", { query })
-            try {
-              const derivedRes = await resolveFtsTableOrQualifiedColumn(
-                adapter,
-                input.table,
-                input.schema,
-                true,
-              );
-              if (derivedRes.derivedColumn === undefined) {
-                throw err;
-              }
-              input.schema = derivedRes.resolved.schema;
-              input.table = derivedRes.resolved.table;
-              effectiveColumn = derivedRes.derivedColumn;
-              resolved = derivedRes.resolved;
-              createSql = derivedRes.createSql;
-            } catch {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
-        let targetCtx = await loadFtsTableTargetContext(
-          adapter,
-          resolved,
-          createSql,
-        );
-        rawTableName = targetCtx.resolved.displayTable;
-        resolvedTarget = { schema: resolved.schema, table: resolved.table };
-
-        // Determine column index for highlight/snippet (default: 0, or '*' / 'table.*' for all-columns default)
-        let columnIndex = 0;
-        let snippetColumnIndex = -1;
-        if (
-          isPositionalFts &&
-          effectiveColumn !== undefined &&
-          input.schema === undefined
-        ) {
-          const swappedCtx = await trySwapSecondArgAsFtsSchema(
-            adapter,
-            input.table,
-            input.query,
-          );
-          if (swappedCtx !== undefined) {
-            targetCtx = swappedCtx;
-            resolved = swappedCtx.resolved;
-            resolvedTarget = { schema: resolved.schema, table: resolved.table };
-            rawTableName = resolved.displayTable;
-            createSql = swappedCtx.createSql;
-            input.schema = resolved.schema;
-            input.table = resolved.table;
-            input.query = effectiveColumn;
-            if (
-              isPlainRecord(normalizedRaw) &&
-              typeof normalizedRaw["startSel"] === "string" &&
-              normalizedRaw["stopSel"] === undefined
-            ) {
-              effectiveColumn = normalizedRaw["startSel"];
-              input.startSel = "<b>";
-            } else if (swappedCtx.derivedColumn !== undefined) {
-              effectiveColumn = swappedCtx.derivedColumn;
-            } else {
-              effectiveColumn = undefined;
-            }
-          }
-        }
-        if (
-          effectiveColumn &&
-          !isFtsAllColumnsWildcard(
-            effectiveColumn,
-            targetCtx.validColumnsSearch,
-            resolved.table,
-            resolved.schema || "main",
-          )
-        ) {
-          try {
-            const resolvedCol = resolveFtsColumn(
-              effectiveColumn,
-              targetCtx.validColumnsSearch,
-              resolved.table,
-              resolved.schema || "main",
-            );
-            columnIndex = resolvedCol.colIdx;
-            snippetColumnIndex = resolvedCol.colIdx;
-          } catch (colErr: unknown) {
-            if (
-              isPositionalFts &&
-              colErr instanceof ResourceNotFoundError &&
-              input.schema === undefined &&
-              effectiveColumn !== undefined
-            ) {
-              targetCtx = await resolveSwappedSchemaFallbackContext(
-                adapter,
-                input.table,
-                input.query,
-                true,
-                colErr,
-              );
-              resolved = targetCtx.resolved;
-              resolvedTarget = { schema: resolved.schema, table: resolved.table };
-              rawTableName = resolved.displayTable;
-              createSql = targetCtx.createSql;
-              input.schema = resolved.schema;
-              input.table = resolved.table;
-              input.query = effectiveColumn;
-              if (
-                isPlainRecord(normalizedRaw) &&
-                typeof normalizedRaw["startSel"] === "string" &&
-                normalizedRaw["stopSel"] === undefined
-              ) {
-                effectiveColumn = normalizedRaw["startSel"];
-                input.startSel = "<b>";
-              } else if (targetCtx.derivedColumn !== undefined) {
-                effectiveColumn = targetCtx.derivedColumn;
-              } else {
-                effectiveColumn = undefined;
-              }
-              if (
-                effectiveColumn !== undefined &&
-                !isFtsAllColumnsWildcard(
-                  effectiveColumn,
-                  targetCtx.validColumnsSearch,
-                  resolved.table,
-                  resolved.schema || "main",
-                )
-              ) {
-                const resolvedCol = resolveFtsColumn(
-                  effectiveColumn,
-                  targetCtx.validColumnsSearch,
-                  resolved.table,
-                  resolved.schema || "main",
-                );
-                columnIndex = resolvedCol.colIdx;
-                snippetColumnIndex = resolvedCol.colIdx;
-              }
-            } else {
-              throw colErr;
-            }
-          }
-        }
-
-        // Escape single quotes in query
-        const sanitizedQuery = sanitizeFtsQuery(
-          input.query,
-          targetCtx.validColumnsSearch,
-        );
-        if (!sanitizedQuery && input.query.trim() !== "*") {
-          return { success: true, rowCount: 0, results: [] };
-        }
-        const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-
-        // Escape markers for SQL
-        const startSel = input.startSel.replace(/'/g, "''");
-        const stopSel = input.stopSel.replace(/'/g, "''");
-        const offset = input.offset ?? 0;
-        const offsetClause = offset > 0 ? ` OFFSET ${String(offset)}` : "";
-        const baseCols = buildFtsSelectColumns(
-          input.includeRowData,
-          targetCtx.validColumnsSearch,
-        );
-
-        // Build SELECT with highlight() and snippet()
-        // When columnsize=0 (contentless FTS5 without docsize shadow table), SQLite's snippet()
-        // throws SQLITE_CORRUPT_VTAB ('database disk image is malformed'); return NULL instead.
-        const isColumnSizeZero =
-          /\bcolumnsize\s*=\s*['"]?0['"]?(?:\s*,|\s*\))/i.test(createSql);
-        const highlightExpr = `highlight(${targetCtx.safeTableBaseName}, ${String(columnIndex)}, '${startSel}', '${stopSel}')`;
-        const snippetExpr = isColumnSizeZero
-          ? "NULL"
-          : `snippet(${targetCtx.safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
-        const selectCols = `${baseCols}, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
-
-        // Handle wildcard query — return all rows without MATCH
-        if (input.query.trim() === "*") {
-          const wildcardSelect = `${baseCols}, NULL as headline, NULL as snippet, NULL as rank`;
-          const sql = `SELECT ${wildcardSelect} FROM ${targetCtx.safeTable} ORDER BY rowid LIMIT ${String(input.limit)}${offsetClause}`;
-          const result = await adapter.executeReadQuery(sql, queryParams);
-          if (result.rows) {
-            for (const row of result.rows) {
-              sanitizeCleanRow(row);
-            }
-          }
-          return {
-            success: true,
-            rowCount: result.rows?.length ?? 0,
-            results: result.rows ?? [],
-          };
-        }
-
-        const sql = `SELECT ${selectCols} FROM ${targetCtx.safeTable} WHERE ${targetCtx.safeTableBaseName} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}${offsetClause}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        if (result.rows) {
-          for (const row of result.rows) {
-            sanitizeCleanRow(row);
-          }
-        }
-
-        return {
-          success: true,
-          rowCount: result.rows?.length ?? 0,
-          results: result.rows ?? [],
-        };
-      } catch (error: unknown) {
-        if (isFts5UnavailableError(error)) {
-          return formatHandlerError(createFts5UnavailableError());
-        }
-        return formatHandlerError(
-          await handleFtsQueryError(
-            error,
-            adapter,
-            rawTableName,
-            createSql,
-            resolvedTarget,
-          ),
-        );
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleFtsHeadline(adapter, params, context),
   };
 }

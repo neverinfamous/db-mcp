@@ -4,27 +4,270 @@ import type {
 } from "../../../../types/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
-import {
-  buildWhereClause,
-  getWhereClause,
-  type WhereCondition,
-} from "../../../../utils/where-clause.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { WindowMovingAvgOutputSchema } from "../../../sqlite/schemas/index.js";
 import { MovingAverageSchema } from "./schemas.js";
 import {
-  validateColumnInTable,
+  buildNormalizedWindowWhere,
+  formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
 } from "./helpers.js";
 import { assertWindowDynamicNumericColumn } from "../../../sqlite/tools/stats/basic-count-target.js";
-import {
-  formatCellValue,
-  formatStatTable,
-} from "../../../sqlite/tools/stats/helpers.js";
+import { formatStatTable } from "../../../sqlite/tools/stats/helpers.js";
 import { resolveNativeMovingAvgTarget } from "./cumulative-target-resolver.js";
+
+function resolveMovingAvgFrameClause(
+  windowSize: number,
+  precedingArg: number | undefined,
+  followingArg: number | undefined,
+): string {
+  const preceding = precedingArg ?? windowSize - 1;
+  const following = followingArg ?? 0;
+  if (preceding > 0 && following > 0) {
+    return `ROWS BETWEEN ${preceding} PRECEDING AND ${following} FOLLOWING`;
+  }
+  if (preceding > 0 && following === 0) {
+    return `ROWS BETWEEN ${preceding} PRECEDING AND CURRENT ROW`;
+  }
+  if (preceding === 0 && following > 0) {
+    return `ROWS BETWEEN CURRENT ROW AND ${following} FOLLOWING`;
+  }
+  return `ROWS BETWEEN CURRENT ROW AND CURRENT ROW`;
+}
+
+function buildMovingAvgSql(opts: {
+  columns: string;
+  avgExpr: string;
+  qInternalAlias: string;
+  safeTable: string;
+  whereFragment: string;
+  outerOrderBy: string;
+  limit: number;
+  offset: number | undefined;
+  projectedColumns: string[] | undefined;
+  uniqueProjectedCols: string[];
+}): string {
+  const {
+    columns,
+    avgExpr,
+    qInternalAlias,
+    safeTable,
+    whereFragment,
+    outerOrderBy,
+    limit,
+    offset,
+    projectedColumns,
+    uniqueProjectedCols,
+  } = opts;
+  let innerSql = `
+                SELECT ${columns},
+                    ${avgExpr} as ${qInternalAlias}
+                FROM ${safeTable}${whereFragment} ${outerOrderBy} LIMIT ${limit}`;
+  if (offset !== undefined && offset > 0) {
+    innerSql += ` OFFSET ${offset}`;
+  }
+  if ((projectedColumns ?? []).length > 0) {
+    const outerCols = uniqueProjectedCols
+      .map((col) => {
+        const qc = quoteSingleIdentifier(col);
+        return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+      })
+      .concat([`${qInternalAlias} AS "moving_avg"`])
+      .join(", ");
+    return `SELECT ${outerCols} FROM (${innerSql})`;
+  }
+  return innerSql.replace(`as ${qInternalAlias}`, "as moving_avg");
+}
+
+function buildWindowFiniteExpr(safeCol: string): string {
+  const numericExpr = `(CASE WHEN typeof(${safeCol}) IN ('integer', 'real') THEN ${safeCol} WHEN typeof(${safeCol}) = 'text' AND trim(${safeCol}) != '' AND trim(${safeCol}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${safeCol} AS REAL) != 0.0 THEN CAST(${safeCol} AS REAL) WHEN typeof(${safeCol}) = 'text' AND trim(${safeCol}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
+  return `CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} END`;
+}
+
+async function queryMovingAvgWithOverflowFallback(
+  adapter: NativeSqliteAdapter,
+  makeQuery: (avgExpr: string) => string,
+  finiteExpr: string,
+  windowClause: string,
+  queryParams: unknown[],
+): Promise<Awaited<ReturnType<NativeSqliteAdapter["executeReadQuery"]>>> {
+  const result = await adapter.executeReadQuery(
+    makeQuery(`AVG(${finiteExpr}) ${windowClause}`),
+    queryParams,
+  );
+  if (
+    result.rows?.some(
+      (r) => typeof r["moving_avg"] === "number" && !Number.isFinite(r["moving_avg"]),
+    )
+  ) {
+    const scale = "9.332636185032189e-302";
+    return adapter.executeReadQuery(
+      makeQuery(`(AVG((${finiteExpr}) * ${scale}) ${windowClause} / ${scale})`),
+      queryParams,
+    );
+  }
+  return result;
+}
+
+function createMovingAvgQueryBuilder(
+  columns: string,
+  safeTable: string,
+  whereSqlRaw: string,
+  sanitizedPartition: string,
+  orderByExpr: string,
+  projectedColumns: string[] | undefined,
+  limit: number,
+  offset: number | undefined,
+): (avgExpr: string) => string {
+  const whereFragment = whereSqlRaw !== "" ? ` WHERE ${whereSqlRaw}` : "";
+  const outerOrderBy = sanitizedPartition
+    ? `ORDER BY ${sanitizedPartition}, ${orderByExpr}`
+    : `ORDER BY ${orderByExpr}`;
+  const uniqueProjectedCols = [
+    ...new Set(
+      (projectedColumns ?? []).filter((col) => col.toLowerCase() !== "moving_avg"),
+    ),
+  ];
+  const qInternalAlias = quoteSingleIdentifier(
+    pickSafeWindowAlias("_mcp_moving_avg_", projectedColumns),
+  );
+  return (avgExpr: string): string =>
+    buildMovingAvgSql({
+      columns,
+      avgExpr,
+      qInternalAlias,
+      safeTable,
+      whereFragment,
+      outerOrderBy,
+      limit,
+      offset,
+      projectedColumns,
+      uniqueProjectedCols,
+    });
+}
+
+async function prepareMovingAvgQueryContext(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<{
+  input: Awaited<ReturnType<typeof resolveNativeMovingAvgTarget>>["input"];
+  tableCheck: Awaited<ReturnType<typeof resolveNativeMovingAvgTarget>>["tableCheck"];
+  resolvedCol: string;
+  columns: string;
+  hint: string | undefined;
+  safeCol: string;
+  safeTable: string;
+  finiteExpr: string;
+  whereSqlRaw: string;
+  queryParams: unknown[];
+  windowClause: string;
+  makeQuery: (avgExpr: string) => string;
+}> {
+  const queryParams: unknown[] = [];
+  const { input, tableCheck, resolvedCol, orderByExpr, sanitizedPartition } =
+    await resolveNativeMovingAvgTarget(adapter, params, isCodeMode);
+
+  const { columnList: columns, hint, projectedColumns } =
+    await resolveSelectColumns(adapter, input.table, input.selectColumns, resolvedCol, {
+      includeProjectedColumns: true,
+      allowSwappedSchema: isCodeMode,
+    });
+  const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
+  const frameClause = resolveMovingAvgFrameClause(
+    input.windowSize,
+    input.preceding,
+    input.following,
+  );
+  const safeCol = quoteSingleIdentifier(resolvedCol);
+  const safeTable = formatStatTable(input.table, {
+    schema: tableCheck.schema ?? "",
+    table: tableCheck.table,
+  });
+  const finiteExpr = buildWindowFiniteExpr(safeCol);
+
+  const { whereSql: whereSqlRaw, whereParams } = await buildNormalizedWindowWhere(
+    adapter,
+    input.table,
+    input,
+    isCodeMode,
+  );
+  queryParams.push(...whereParams);
+  const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ${frameClause})`;
+  const makeQuery = createMovingAvgQueryBuilder(
+    columns,
+    safeTable,
+    whereSqlRaw,
+    sanitizedPartition,
+    orderByExpr,
+    projectedColumns,
+    input.limit,
+    input.offset,
+  );
+  return {
+    input,
+    tableCheck,
+    resolvedCol,
+    columns,
+    hint,
+    safeCol,
+    safeTable,
+    finiteExpr,
+    whereSqlRaw,
+    queryParams,
+    windowClause,
+    makeQuery,
+  };
+}
+
+async function executeMovingAverageWindow(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const ctx = await prepareMovingAvgQueryContext(adapter, params, isCodeMode);
+  const result = await queryMovingAvgWithOverflowFallback(
+    adapter,
+    ctx.makeQuery,
+    ctx.finiteExpr,
+    ctx.windowClause,
+    ctx.queryParams,
+  );
+
+  await assertWindowDynamicNumericColumn(
+    asSqliteAdapter(adapter),
+    ctx.input.table,
+    ctx.tableCheck,
+    ctx.resolvedCol,
+    ctx.input.column,
+    ctx.safeTable,
+    ctx.safeCol,
+    `(${ctx.finiteExpr})`,
+    ctx.whereSqlRaw,
+    ctx.queryParams,
+    result.rows,
+    "moving_avg",
+  );
+
+  const response: Record<string, unknown> = {
+    success: true,
+    valueColumn: ctx.resolvedCol,
+    windowSize: ctx.input.windowSize,
+    ...(ctx.input.preceding !== undefined
+      ? { preceding: ctx.input.preceding }
+      : {}),
+    ...(ctx.input.following !== undefined
+      ? { following: ctx.input.following }
+      : {}),
+    rowCount: result.rows?.length ?? 0,
+    rows: formatWindowResultRows(result.rows),
+  };
+  if (ctx.hint) response["hint"] = ctx.hint;
+  return response;
+}
 
 /**
  * Moving average
@@ -42,189 +285,12 @@ export function createMovingAverageTool(
     annotations: readOnly("Window Moving Average"),
     requiredScopes: ["read"],
     handler: async (params: unknown, context: RequestContext) => {
-      const queryParams: unknown[] = [];
       try {
-        const isCodeMode = context.isCodeMode === true;
-        const {
-          input,
-          tableCheck,
-          resolvedCol,
-          orderByExpr,
-          sanitizedPartition,
-        } = await resolveNativeMovingAvgTarget(
+        return await executeMovingAverageWindow(
           adapter,
           params,
-          isCodeMode,
+          context.isCodeMode === true,
         );
-
-        const {
-          columnList: columns,
-          hint,
-          projectedColumns,
-        } = await resolveSelectColumns(
-          adapter,
-          input.table,
-          input.selectColumns,
-          resolvedCol,
-          { includeProjectedColumns: true, allowSwappedSchema: isCodeMode },
-        );
-        const partition = sanitizedPartition
-          ? `PARTITION BY ${sanitizedPartition}`
-          : "";
-        const preceding = input.preceding ?? input.windowSize - 1;
-        const following = input.following ?? 0;
-        let frameClause = "";
-        if (preceding > 0 && following > 0) {
-          frameClause = `ROWS BETWEEN ${preceding} PRECEDING AND ${following} FOLLOWING`;
-        } else if (preceding > 0 && following === 0) {
-          frameClause = `ROWS BETWEEN ${preceding} PRECEDING AND CURRENT ROW`;
-        } else if (preceding === 0 && following > 0) {
-          frameClause = `ROWS BETWEEN CURRENT ROW AND ${following} FOLLOWING`;
-        } else {
-          frameClause = `ROWS BETWEEN CURRENT ROW AND CURRENT ROW`;
-        }
-        const safeCol = quoteSingleIdentifier(resolvedCol);
-        const safeTable = formatStatTable(input.table, {
-          schema: tableCheck.schema ?? "",
-          table: tableCheck.table,
-        });
-        const numericExpr = `(CASE WHEN typeof(${safeCol}) IN ('integer', 'real') THEN ${safeCol} WHEN typeof(${safeCol}) = 'text' AND trim(${safeCol}) != '' AND trim(${safeCol}) NOT GLOB '*[^0-9.+-eE]*' AND CAST(${safeCol} AS REAL) != 0.0 THEN CAST(${safeCol} AS REAL) WHEN typeof(${safeCol}) = 'text' AND trim(${safeCol}) IN ('0', '0.0', '-0', '+0', '-0.0', '+0.0') THEN 0.0 ELSE NULL END)`;
-        const finiteExpr = `CASE WHEN ${numericExpr} > -9e999 AND ${numericExpr} < 9e999 THEN ${numericExpr} END`;
-
-        let whereSqlRaw = "";
-        let whereFragment = "";
-        if (input.conditions || ("whereClause" in input && input.whereClause)) {
-          let normalizedConditions: WhereCondition[] | undefined;
-          if (input.conditions && input.conditions.length > 0) {
-            normalizedConditions = [];
-            for (const cond of input.conditions) {
-              if (cond.isExpression) {
-                normalizedConditions.push(cond);
-              } else {
-                const resolvedCondCol = await validateColumnInTable(
-                  adapter,
-                  input.table,
-                  cond.column,
-                  isCodeMode,
-                );
-                if (/^(rowid|_rowid_|oid)$/i.test(resolvedCondCol)) {
-                  normalizedConditions.push({
-                    ...cond,
-                    column: resolvedCondCol.toLowerCase(),
-                    isExpression: true,
-                  });
-                } else {
-                  normalizedConditions.push({
-                    ...cond,
-                    column: quoteSingleIdentifier(resolvedCondCol),
-                  });
-                }
-              }
-            }
-          }
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            normalizedConditions,
-            getWhereClause(input),
-          );
-          if (whereSql !== "") {
-            whereSqlRaw = whereSql;
-            whereFragment = ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        const outerOrderBy = sanitizedPartition
-          ? `ORDER BY ${sanitizedPartition}, ${orderByExpr}`
-          : `ORDER BY ${orderByExpr}`;
-
-        const uniqueProjectedCols = [
-          ...new Set(
-            (projectedColumns ?? []).filter(
-              (col) => col.toLowerCase() !== "moving_avg",
-            ),
-          ),
-        ];
-        const internalAlias = pickSafeWindowAlias(
-          "_mcp_moving_avg_",
-          projectedColumns,
-        );
-        const qInternalAlias = quoteSingleIdentifier(internalAlias);
-
-        const buildQuery = (avgExpr: string): string => {
-          let innerSql = `
-                SELECT ${columns},
-                    ${avgExpr} as ${qInternalAlias}
-                FROM ${safeTable}${whereFragment} ${outerOrderBy} LIMIT ${input.limit}`;
-          if (input.offset !== undefined && input.offset > 0) {
-            innerSql += ` OFFSET ${input.offset}`;
-          }
-          if ((projectedColumns ?? []).length > 0) {
-            const outerCols = uniqueProjectedCols
-              .map((col) => {
-                const qc = quoteSingleIdentifier(col);
-                return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-              })
-              .concat([`${qInternalAlias} AS "moving_avg"`])
-              .join(", ");
-            return `SELECT ${outerCols} FROM (${innerSql})`;
-          }
-          return innerSql.replace(`as ${qInternalAlias}`, "as moving_avg");
-        };
-
-        const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ${frameClause})`;
-        let result = await adapter.executeReadQuery(
-          buildQuery(`AVG(${finiteExpr}) ${windowClause}`),
-          queryParams,
-        );
-
-        if (
-          result.rows?.some(
-            (r) =>
-              typeof r["moving_avg"] === "number" &&
-              !Number.isFinite(r["moving_avg"]),
-          )
-        ) {
-          const scale = "9.332636185032189e-302"; // 2^-1000 (lossless IEEE-754 mantissa scaling)
-          result = await adapter.executeReadQuery(
-            buildQuery(
-              `(AVG((${finiteExpr}) * ${scale}) ${windowClause} / ${scale})`,
-            ),
-            queryParams,
-          );
-        }
-
-        await assertWindowDynamicNumericColumn(
-          asSqliteAdapter(adapter),
-          input.table,
-          tableCheck,
-          resolvedCol,
-          input.column,
-          safeTable,
-          safeCol,
-          `(${finiteExpr})`,
-          whereSqlRaw,
-          queryParams,
-          result.rows,
-          "moving_avg",
-        );
-
-        const response: Record<string, unknown> = {
-          success: true,
-          valueColumn: resolvedCol,
-          windowSize: input.windowSize,
-          ...(input.preceding !== undefined ? { preceding: input.preceding } : {}),
-          ...(input.following !== undefined ? { following: input.following } : {}),
-          rowCount: result.rows?.length ?? 0,
-          rows:
-            result.rows?.map((row) => {
-              const formattedRow: Record<string, unknown> = {};
-              for (const key in row) {
-                formattedRow[key] = formatCellValue(row[key]);
-              }
-              return formattedRow;
-            }) ?? [],
-        };
-        if (hint) response["hint"] = hint;
-        return response;
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

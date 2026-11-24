@@ -4,7 +4,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 
 import {
@@ -54,6 +57,92 @@ async function getPragmaValue(
 // sqlite_stats_detect_bloat
 // =============================================================================
 
+async function handleDetectBloatRisk(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    // [INVARIANT] Gate Map/Set/Array/JSON-string/snake_case/blank-override heuristics
+    // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+    const isCodeMode = context.isCodeMode === true;
+    const input = isCodeMode
+      ? DetectBloatCodeModeValidationSchema.parse(params)
+      : DetectBloatValidationSchema.parse(params);
+    const { limit, includeZeroRisk } = input;
+    const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
+    const excludeSystem =
+      input.excludeSystemTables ??
+      input.excludeSystem ??
+      (rawIncludeSys !== undefined ? !rawIncludeSys : true);
+
+    const [pageSize, totalPages, freePages, journalMode, avRaw] =
+      await Promise.all([
+        getPragmaNumber(adapter, "page_size"),
+        getPragmaNumber(adapter, "page_count"),
+        getPragmaNumber(adapter, "freelist_count"),
+        getPragmaValue(adapter, "journal_mode"),
+        getPragmaNumber(adapter, "auto_vacuum"),
+      ]);
+    const autoVacuum =
+      (["none", "full", "incremental"] as const)[avRaw] ?? "none";
+
+    const totalSizeBytes = totalPages * pageSize;
+    const dbFragPct =
+      totalPages > 0
+        ? Math.round((freePages / totalPages) * 10000) / 100
+        : 0;
+
+    let tables = await gatherTableBloat(
+      adapter,
+      pageSize,
+      totalSizeBytes,
+      dbFragPct,
+      autoVacuum,
+      journalMode,
+      excludeSystem,
+    );
+
+    const totalAnalyzed = tables.length;
+    const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
+
+    if (!includeZeroRisk) {
+      tables = tables.filter((t) => t.riskScore > 0);
+    }
+    tables.sort(
+      (a, b) =>
+        b.riskScore - a.riskScore ||
+        b.sizeBytes - a.sizeBytes ||
+        a.name.localeCompare(b.name),
+    );
+    tables = tables.slice(0, limit);
+
+    const summary =
+      highRiskCount === 0
+        ? `No high-risk bloat detected across ${String(totalAnalyzed)} tables (db fragmentation: ${String(dbFragPct)}%)`
+        : `${String(highRiskCount)} table(s) at elevated bloat risk out of ${String(totalAnalyzed)} analyzed (db fragmentation: ${String(dbFragPct)}%)`;
+
+    return {
+      success: true,
+      database: {
+        totalSizeBytes,
+        pageSize,
+        totalPages,
+        freePages,
+        fragmentationPct: dbFragPct,
+        journalMode,
+        autoVacuum,
+      },
+      tables,
+      highRiskCount,
+      totalAnalyzed,
+      summary,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
 export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_detect_bloat_risk",
@@ -67,87 +156,8 @@ export function createDetectBloatRiskTool(adapter: SqliteAdapter): ToolDefinitio
     outputSchema: PerformanceDetectBloatOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Detect Bloat Risk"),
-    handler: async (params: unknown, context: RequestContext) => {
-      try {
-        // [INVARIANT] Gate Map/Set/Array/JSON-string/snake_case/blank-override heuristics
-        // behind context.isCodeMode === true so Direct MCP validates literal inputs strictly.
-        const isCodeMode = context.isCodeMode === true;
-        const input = isCodeMode
-          ? DetectBloatCodeModeValidationSchema.parse(params)
-          : DetectBloatValidationSchema.parse(params);
-        const { limit, includeZeroRisk } = input;
-        const rawIncludeSys = input.includeSystemTables ?? input.includeSystem;
-        const excludeSystem =
-          input.excludeSystemTables ??
-          input.excludeSystem ??
-          (rawIncludeSys !== undefined ? !rawIncludeSys : true);
-
-        // Database-level metrics
-        const pageSize = await getPragmaNumber(adapter, "page_size");
-        const totalPages = await getPragmaNumber(adapter, "page_count");
-        const freePages = await getPragmaNumber(adapter, "freelist_count");
-        const journalMode = await getPragmaValue(adapter, "journal_mode");
-        const avRaw = await getPragmaNumber(adapter, "auto_vacuum");
-        const autoVacuum =
-          (["none", "full", "incremental"] as const)[avRaw] ?? "none";
-
-        const totalSizeBytes = totalPages * pageSize;
-        const dbFragPct =
-          totalPages > 0
-            ? Math.round((freePages / totalPages) * 10000) / 100
-            : 0;
-
-        let tables = await gatherTableBloat(
-          adapter,
-          pageSize,
-          totalSizeBytes,
-          dbFragPct,
-          autoVacuum,
-          journalMode,
-          excludeSystem,
-        );
-
-        const totalAnalyzed = tables.length;
-
-        const highRiskCount = tables.filter((t) => t.riskScore >= 60).length;
-
-        if (!includeZeroRisk) {
-          tables = tables.filter((t) => t.riskScore > 0);
-        }
-
-        tables.sort(
-          (a, b) =>
-            b.riskScore - a.riskScore ||
-            b.sizeBytes - a.sizeBytes ||
-            a.name.localeCompare(b.name),
-        );
-        tables = tables.slice(0, limit);
-
-        const summary =
-          highRiskCount === 0
-            ? `No high-risk bloat detected across ${String(totalAnalyzed)} tables (db fragmentation: ${String(dbFragPct)}%)`
-            : `${String(highRiskCount)} table(s) at elevated bloat risk out of ${String(totalAnalyzed)} analyzed (db fragmentation: ${String(dbFragPct)}%)`;
-
-        return {
-          success: true,
-          database: {
-            totalSizeBytes,
-            pageSize,
-            totalPages,
-            freePages,
-            fragmentationPct: dbFragPct,
-            journalMode,
-            autoVacuum,
-          },
-          tables,
-          highRiskCount,
-          totalAnalyzed,
-          summary,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleDetectBloatRisk(adapter, params, context),
   };
 }
 
@@ -168,6 +178,68 @@ interface TableBloatEntry {
   recommendations: string[];
 }
 
+function extractIncludedTableNames(
+  rows: Record<string, unknown>[],
+  excludeSystem: boolean,
+  virtualTables: Set<string>,
+  shadowTables: Set<string>,
+): string[] {
+  const names: string[] = [];
+  for (const r of rows) {
+    const name = rowString(r, "name");
+    if (
+      !isExcludedSystemOrShadowTable(
+        name,
+        excludeSystem,
+        virtualTables,
+        shadowTables,
+      )
+    ) {
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+async function gatherFallbackTableBloat(
+  adapter: SqliteAdapter,
+  pageSize: number,
+  totalSizeBytes: number,
+  dbFragPct: number,
+  autoVacuum: string,
+  journalMode: string,
+  excludeSystem: boolean,
+  virtualTables: Set<string>,
+  shadowTables: Set<string>,
+): Promise<TableBloatEntry[]> {
+  const result = await adapter.executeReadQuery(
+    `SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
+  );
+  const fallbackTables = extractIncludedTableNames(
+    result.rows ?? [],
+    excludeSystem,
+    virtualTables,
+    shadowTables,
+  );
+  const rowCounts = await batchSafeRowCounts(adapter, fallbackTables);
+  const effectivePageSize = pageSize > 0 ? pageSize : 4096;
+
+  return fallbackTables.map((name) => {
+    const rc = rowCounts.get(name) ?? 0;
+    const est = rc * 100;
+    return scoreBloat(
+      name,
+      est,
+      Math.max(1, Math.ceil(est / effectivePageSize)),
+      rc,
+      totalSizeBytes,
+      dbFragPct,
+      autoVacuum,
+      journalMode,
+    );
+  });
+}
+
 async function gatherTableBloat(
   adapter: SqliteAdapter,
   pageSize: number,
@@ -177,15 +249,13 @@ async function gatherTableBloat(
   journalMode: string,
   excludeSystem: boolean,
 ): Promise<TableBloatEntry[]> {
-  const tables: TableBloatEntry[] = [];
   const { virtualTables, shadowTables } =
     await collectVirtualAndShadowTables(adapter, "main.");
 
-  const buildDbstatQuery = (dbstatSource: string): string =>
-    `WITH tree_sizes AS (
-       SELECT name, SUM(pgsize) as bytes, COUNT(pgsize) as pages FROM ${dbstatSource} GROUP BY name COLLATE NOCASE
+  const dbstatQuery = `WITH tree_sizes AS (
+       SELECT name, SUM(pgsize) as bytes, COUNT(pgsize) as pages FROM main.dbstat GROUP BY name COLLATE NOCASE
      )
-     SELECT m.name, 
+     SELECT m.name,
             COALESCE(MAX(t.bytes), 0) + COALESCE(SUM(i_s.bytes), 0) as size_bytes,
             COALESCE(MAX(t.pages), 0) + COALESCE(SUM(i_s.pages), 0) as page_count
      FROM main.sqlite_master m
@@ -196,28 +266,18 @@ async function gatherTableBloat(
      GROUP BY m.name ORDER BY size_bytes DESC`;
 
   try {
-    const dbstatResult = await adapter.executeReadQuery(
-      buildDbstatQuery("main.dbstat"),
+    const dbstatResult = await adapter.executeReadQuery(dbstatQuery);
+    const dbstatRows = dbstatResult.rows ?? [];
+    const targetTables = extractIncludedTableNames(
+      dbstatRows,
+      excludeSystem,
+      virtualTables,
+      shadowTables,
     );
-
-    const targetTables: string[] = [];
-    for (const r of dbstatResult.rows ?? []) {
-      const name = rowString(r, "name");
-      if (
-        !isExcludedSystemOrShadowTable(
-          name,
-          excludeSystem,
-          virtualTables,
-          shadowTables,
-        )
-      ) {
-        targetTables.push(name);
-      }
-    }
-
     const rowCounts = await batchSafeRowCounts(adapter, targetTables);
+    const tables: TableBloatEntry[] = [];
 
-    for (const row of dbstatResult.rows ?? []) {
+    for (const row of dbstatRows) {
       const name = rowString(row, "name");
       if (
         isExcludedSystemOrShadowTable(
@@ -229,66 +289,59 @@ async function gatherTableBloat(
       ) {
         continue;
       }
-      const sizeBytes = toNum(row["size_bytes"]);
-      const pc = toNum(row["page_count"]);
-      const rc = rowCounts.get(name) ?? 0;
       tables.push(
         scoreBloat(
           name,
-          sizeBytes,
-          pc,
-          rc,
+          toNum(row["size_bytes"]),
+          toNum(row["page_count"]),
+          rowCounts.get(name) ?? 0,
           totalSizeBytes,
           dbFragPct,
           autoVacuum,
           journalMode,
         ),
       );
+    }
+    return tables;
+  } catch {
+    return await gatherFallbackTableBloat(
+      adapter,
+      pageSize,
+      totalSizeBytes,
+      dbFragPct,
+      autoVacuum,
+      journalMode,
+      excludeSystem,
+      virtualTables,
+      shadowTables,
+    );
+  }
+}
+
+async function fetchBatchRowCounts(
+  adapter: SqliteAdapter,
+  batch: string[],
+  rowCounts: Map<string, number>,
+): Promise<void> {
+  const queryParts = batch.map(
+    (t) =>
+      `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`,
+  );
+  try {
+    const countResult = await adapter.executeReadQuery(
+      queryParts.join(" UNION ALL "),
+    );
+    for (const row of countResult.rows ?? []) {
+      rowCounts.set(rowString(row, "tableName"), toNum(row["cnt"]));
     }
   } catch {
-    // Fallback when dbstat is unavailable
-    const result = await adapter.executeReadQuery(
-      `SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
+    const entries = await Promise.all(
+      batch.map(async (t) => [t, await safeRowCount(adapter, t)] as const),
     );
-
-    const fallbackTables: string[] = [];
-    for (const r of result.rows ?? []) {
-      const name = rowString(r, "name");
-      if (
-        !isExcludedSystemOrShadowTable(
-          name,
-          excludeSystem,
-          virtualTables,
-          shadowTables,
-        )
-      ) {
-        fallbackTables.push(name);
-      }
-    }
-
-    const rowCounts = await batchSafeRowCounts(adapter, fallbackTables);
-
-    const effectivePageSize = pageSize > 0 ? pageSize : 4096;
-
-    for (const name of fallbackTables) {
-      const rc = rowCounts.get(name) ?? 0;
-      const est = rc * 100;
-      tables.push(
-        scoreBloat(
-          name,
-          est,
-          Math.max(1, Math.ceil(est / effectivePageSize)),
-          rc,
-          totalSizeBytes,
-          dbFragPct,
-          autoVacuum,
-          journalMode,
-        ),
-      );
+    for (const [t, cnt] of entries) {
+      rowCounts.set(t, cnt);
     }
   }
-
-  return tables;
 }
 
 async function batchSafeRowCounts(
@@ -297,26 +350,15 @@ async function batchSafeRowCounts(
 ): Promise<Map<string, number>> {
   const rowCounts = new Map<string, number>();
   const BATCH_SIZE = 50;
-
+  const batches: string[][] = [];
   for (let i = 0; i < tables.length; i += BATCH_SIZE) {
-    const batch = tables.slice(i, i + BATCH_SIZE);
-    const queryParts = batch.map(
-      (t) =>
-        `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(t)}`,
-    );
-    const query = queryParts.join(" UNION ALL ");
-    try {
-      const countResult = await adapter.executeReadQuery(query);
-      for (const row of countResult.rows ?? []) {
-        rowCounts.set(rowString(row, "tableName"), toNum(row["cnt"]));
-      }
-    } catch {
-      for (const t of batch) {
-        rowCounts.set(t, await safeRowCount(adapter, t));
-      }
-    }
+    batches.push(tables.slice(i, i + BATCH_SIZE));
   }
-
+  await batches.reduce<Promise<void>>(
+    (chain, batch) =>
+      chain.then(() => fetchBatchRowCounts(adapter, batch, rowCounts)),
+    Promise.resolve(),
+  );
   return rowCounts;
 }
 

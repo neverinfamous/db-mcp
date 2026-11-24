@@ -11,6 +11,7 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { isMapLike, isSetLike } from "../schema-container-guards.js";
 import {
   FORBIDDEN_EXPLAIN_OWN_KEYS,
   INVALID_EXPLAIN_DIRECT_INPUT,
@@ -18,6 +19,10 @@ import {
   hasForbiddenExplainOwnKeys,
   preprocessExplainDirectInput,
 } from "./explain-direct-preprocess.js";
+import {
+  hasDirtyCodeModeValue,
+  isNumericTypedArray,
+} from "./explain-dirty-guards.js";
 
 export { INVALID_EXPLAIN_DIRECT_INPUT, preprocessExplainDirectInput };
 
@@ -25,9 +30,6 @@ export { INVALID_EXPLAIN_DIRECT_INPUT, preprocessExplainDirectInput };
 export const INVALID_EXPLAIN_CODE_MODE_INPUT = Symbol.for(
   "db-mcp.invalid-explain-code-mode-input",
 );
-
-const MIN_SQLITE_INT64 = -9223372036854775808n;
-const MAX_SQLITE_INT64 = 9223372036854775807n;
 
 const EXPLAIN_CODE_MODE_QUERY_KEYS = [
   "query",
@@ -46,190 +48,6 @@ const EXPLAIN_CODE_MODE_PARAM_KEYS = [
   "queryParams",
   "query_params",
 ] as const;
-
-const isIterableObject = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" && val !== null && Symbol.iterator in val;
-
-const isSetInstance = (val: unknown): val is object & Iterable<unknown> => {
-  if (val instanceof Set) return true;
-  if (typeof val !== "object" || val === null) return false;
-  try {
-    Set.prototype.values.call(val);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const isMapInstance = (val: unknown): val is object & Iterable<unknown> => {
-  if (val instanceof Map) return true;
-  if (typeof val !== "object" || val === null) return false;
-  try {
-    Map.prototype.entries.call(val);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const getValidDateTimestamp = (val: unknown): number | undefined => {
-  if (typeof val !== "object" || val === null) return undefined;
-  try {
-    return Date.prototype.getTime.call(val);
-  } catch {
-    return undefined;
-  }
-};
-
-const isArrayBufferInstance = (val: unknown): boolean => {
-  if (val instanceof ArrayBuffer) return true;
-  if (typeof val !== "object" || val === null) return false;
-  try {
-    const desc = Object.getOwnPropertyDescriptor(
-      ArrayBuffer.prototype,
-      "byteLength",
-    );
-    return typeof desc?.get === "function" && typeof desc.get.call(val) === "number";
-  } catch {
-    return false;
-  }
-};
-
-const isUint8ArrayLike = (val: unknown): boolean =>
-  val instanceof Uint8Array ||
-  (ArrayBuffer.isView(val) &&
-    Object.prototype.toString.call(val) === "[object Uint8Array]");
-
-const isDataViewLike = (val: unknown): boolean =>
-  val instanceof DataView ||
-  (ArrayBuffer.isView(val) &&
-    Object.prototype.toString.call(val) === "[object DataView]");
-
-const isNumericTypedArray = (
-  val: unknown,
-): val is ArrayBufferView & Iterable<unknown> =>
-  ArrayBuffer.isView(val) &&
-  !isDataViewLike(val) &&
-  !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-  !isUint8ArrayLike(val) &&
-  isIterableObject(val);
-
-const hasDirtyCodeModeValue = (
-  val: unknown,
-  seen: WeakSet<object>,
-): boolean => {
-  if (
-    val === null ||
-    val === undefined ||
-    typeof val === "string" ||
-    typeof val === "boolean"
-  ) {
-    return false;
-  }
-  if (typeof val === "number") {
-    return !Number.isFinite(val);
-  }
-  if (typeof val === "bigint") {
-    return val < MIN_SQLITE_INT64 || val > MAX_SQLITE_INT64;
-  }
-  if (typeof val === "symbol" || typeof val === "function") {
-    return true;
-  }
-  if (typeof val !== "object") {
-    return true;
-  }
-  if (seen.has(val) || hasForbiddenExplainOwnKeys(val)) {
-    return true;
-  }
-
-  const dateTs = getValidDateTimestamp(val);
-  if (dateTs !== undefined) {
-    return Number.isNaN(dateTs) || hasExtraContainerProperties(val, false);
-  }
-  if (isArrayBufferInstance(val) || isDataViewLike(val)) {
-    return hasExtraContainerProperties(val, false);
-  }
-  if (ArrayBuffer.isView(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    if (isNumericTypedArray(val)) {
-      for (const item of val) {
-        if (hasDirtyCodeModeValue(item, seen)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    for (let i = 0; i < val.length; i++) {
-      if (!Object.hasOwn(val, String(i)) || hasDirtyCodeModeValue(val[i], seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isSetInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (hasDirtyCodeModeValue(item, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isMapInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length < 2) {
-        seen.delete(val);
-        return true;
-      }
-      const rawKey: unknown = entry[0];
-      const entryVal: unknown = entry[1];
-      if (
-        typeof rawKey !== "string" ||
-        FORBIDDEN_EXPLAIN_OWN_KEYS.has(rawKey) ||
-        hasDirtyCodeModeValue(entryVal, seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (!isPlainZeroArgObject(val) || !isRecord(val)) {
-    return true;
-  }
-  seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
-    if (
-      FORBIDDEN_EXPLAIN_OWN_KEYS.has(k) ||
-      hasDirtyCodeModeValue(v, seen)
-    ) {
-      seen.delete(val);
-      return true;
-    }
-  }
-  seen.delete(val);
-  return false;
-};
 
 const extractCleanCodeModeMapRecord = (
   mapVal: object & Iterable<unknown>,
@@ -272,7 +90,7 @@ export const coerceExplainCodeModeString = (val: unknown): unknown => {
     }
     return val.length === 1 && typeof val[0] === "string" ? val[0] : val;
   }
-  if (isSetInstance(val)) {
+  if (isSetLike(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
       hasForbiddenExplainOwnKeys(val) ||
@@ -295,7 +113,7 @@ export const coerceExplainCodeModeBindParams = (val: unknown): unknown => {
   if (typeof val === "symbol" || typeof val === "function") {
     return INVALID_EXPLAIN_CODE_MODE_INPUT;
   }
-  if (isSetInstance(val)) {
+  if (isSetLike(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
       hasForbiddenExplainOwnKeys(val) ||
@@ -305,7 +123,7 @@ export const coerceExplainCodeModeBindParams = (val: unknown): unknown => {
     }
     return Array.from(val);
   }
-  if (isMapInstance(val)) {
+  if (isMapLike(val)) {
     return extractCleanCodeModeMapRecord(val);
   }
   if (Array.isArray(val)) {
@@ -380,8 +198,8 @@ const isEmptyCodeModeParams = (val: unknown): boolean => {
   if (val === undefined || val === null) return true;
   if (typeof val === "string") return val.trim() === "";
   if (Array.isArray(val)) return val.length === 0;
-  if (isSetInstance(val)) return Array.from(val).length === 0;
-  if (isMapInstance(val)) return Array.from(val).length === 0;
+  if (isSetLike(val)) return Array.from(val).length === 0;
+  if (isMapLike(val)) return Array.from(val).length === 0;
   if (isNumericTypedArray(val)) {
     return Array.from(val).length === 0;
   }
@@ -405,7 +223,7 @@ export const preprocessExplainCodeModeInput = (rawVal: unknown): unknown => {
   }
   const seen = new WeakSet();
   let rawObj: Record<string, unknown>;
-  if (isMapInstance(rawVal)) {
+  if (isMapLike(rawVal)) {
     if (hasDirtyCodeModeValue(rawVal, seen)) {
       return INVALID_EXPLAIN_CODE_MODE_INPUT;
     }

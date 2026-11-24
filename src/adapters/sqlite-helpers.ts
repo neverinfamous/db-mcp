@@ -11,13 +11,7 @@ import {
 } from "./sqlite/json-utils.js";
 import type { ModuleLogger } from "../utils/logger/index.js";
 import { ValidationError } from "../utils/errors/index.js";
-
-function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  return (
-    value instanceof ArrayBuffer ||
-    Object.prototype.toString.call(value) === "[object ArrayBuffer]"
-  );
-}
+import { isArrayBuffer } from "../utils/type-guards.js";
 
 function isDate(value: unknown): value is Date {
   return (
@@ -52,6 +46,68 @@ function decodeSerializedUint8Array(data: unknown): Uint8Array {
 const MIN_SQLITE_INT64 = -9223372036854775808n;
 const MAX_SQLITE_INT64 = 9223372036854775807n;
 
+function stringifyParamObject(p: object): string {
+  try {
+    return JSON.stringify(
+      p,
+      function (this: unknown, key: string, val: unknown) {
+        const orig: unknown =
+          typeof this === "object" && this !== null
+            ? Reflect.get(this, key)
+            : val;
+        if (typeof orig === "number" && !Number.isFinite(orig)) {
+          throw new ValidationError(
+            `Invalid numeric value (${String(orig)}) in query parameters: must be a finite number`,
+            "VALIDATION_ERROR",
+          );
+        }
+        if (isDate(orig) && Number.isNaN(orig.getTime())) {
+          throw new ValidationError(
+            "Invalid Date value in query parameters",
+            "VALIDATION_ERROR",
+          );
+        }
+        return val;
+      },
+    );
+  } catch (err: unknown) {
+    if (err instanceof ValidationError) {
+      throw err;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ValidationError(
+      `Invalid object value in query parameters: ${msg}`,
+      "VALIDATION_ERROR",
+    );
+  }
+}
+
+function normalizeObjectParamValue(p: object): unknown {
+  if (Buffer.isBuffer(p)) {
+    return new Uint8Array(p);
+  }
+  if (isArrayBuffer(p)) {
+    return new Uint8Array(p);
+  }
+  if (ArrayBuffer.isView(p)) {
+    return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+  }
+  if (
+    "buffer" in p &&
+    "byteLength" in p &&
+    "byteOffset" in p &&
+    isArrayBuffer(p.buffer) &&
+    typeof p.byteOffset === "number" &&
+    typeof p.byteLength === "number"
+  ) {
+    return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+  }
+  if ("type" in p && p.type === "Buffer" && "data" in p) {
+    return decodeSerializedUint8Array(p.data);
+  }
+  return stringifyParamObject(p);
+}
+
 function normalizeSingleParamValue(p: unknown): unknown {
   if (p === null || p === undefined) return null;
   if (typeof p === "boolean") return p ? 1 : 0;
@@ -83,65 +139,9 @@ function normalizeSingleParamValue(p: unknown): unknown {
     }
     return p.toISOString();
   }
-
   if (typeof p === "object" && !(p instanceof Uint8Array)) {
-    if (Buffer.isBuffer(p)) {
-      return new Uint8Array(p);
-    }
-    if (isArrayBuffer(p)) {
-      return new Uint8Array(p);
-    }
-    if (ArrayBuffer.isView(p)) {
-      return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
-    }
-    if (
-      "buffer" in p &&
-      "byteLength" in p &&
-      "byteOffset" in p &&
-      isArrayBuffer(p.buffer) &&
-      typeof p.byteOffset === "number" &&
-      typeof p.byteLength === "number"
-    ) {
-      return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
-    }
-    if ("type" in p && p.type === "Buffer" && "data" in p) {
-      return decodeSerializedUint8Array(p.data);
-    }
-    try {
-      return JSON.stringify(
-        p,
-        function (this: unknown, key: string, val: unknown) {
-          const orig: unknown =
-            typeof this === "object" && this !== null
-              ? Reflect.get(this, key)
-              : val;
-          if (typeof orig === "number" && !Number.isFinite(orig)) {
-            throw new ValidationError(
-              `Invalid numeric value (${String(orig)}) in query parameters: must be a finite number`,
-              "VALIDATION_ERROR",
-            );
-          }
-          if (isDate(orig) && Number.isNaN(orig.getTime())) {
-            throw new ValidationError(
-              "Invalid Date value in query parameters",
-              "VALIDATION_ERROR",
-            );
-          }
-          return val;
-        },
-      );
-    } catch (err: unknown) {
-      if (err instanceof ValidationError) {
-        throw err;
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new ValidationError(
-        `Invalid object value in query parameters: ${msg}`,
-        "VALIDATION_ERROR",
-      );
-    }
+    return normalizeObjectParamValue(p);
   }
-
   return p;
 }
 

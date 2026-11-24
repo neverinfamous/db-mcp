@@ -177,6 +177,158 @@ export function parseWktGeometry(rawWkt: string):
   };
 }
 
+function normalizeBufferDescriptor(
+  finalValue: object,
+  key: string,
+): { success: true; value: Buffer } | { success: false; error: string } {
+  if (!("data" in finalValue)) {
+    return {
+      success: false,
+      error: `Invalid buffer data format for column: '${key}': missing data`,
+    };
+  }
+  if (Array.isArray(finalValue.data)) {
+    const validBytes = finalValue.data.every(
+      (n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 255,
+    );
+    if (!validBytes) {
+      return {
+        success: false,
+        error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)`,
+      };
+    }
+    return { success: true, value: Buffer.from(finalValue.data) };
+  }
+  if (typeof finalValue.data === "string") {
+    const cleanBase64 = finalValue.data.replace(/\s+/g, "");
+    const isBase64 =
+      /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) &&
+      (cleanBase64.length % 4 === 0 ||
+        cleanBase64.length % 4 === 2 ||
+        cleanBase64.length % 4 === 3);
+    if (!isBase64) {
+      return {
+        success: false,
+        error: `Invalid buffer data format for column: '${key}': invalid base64`,
+      };
+    }
+    return { success: true, value: Buffer.from(cleanBase64, "base64") };
+  }
+  return {
+    success: false,
+    error: `Invalid buffer data format for column: '${key}'`,
+  };
+}
+
+function normalizeObjectColumnValue(
+  finalValue: object,
+  key: string,
+): { success: true; value: unknown } | { success: false; error: string } {
+  if (Buffer.isBuffer(finalValue)) {
+    return { success: true, value: finalValue };
+  }
+  if (isArrayBuffer(finalValue)) {
+    return { success: true, value: Buffer.from(finalValue) };
+  }
+  if (ArrayBuffer.isView(finalValue)) {
+    return {
+      success: true,
+      value: Buffer.from(
+        finalValue.buffer,
+        finalValue.byteOffset,
+        finalValue.byteLength,
+      ),
+    };
+  }
+  if (Object.prototype.toString.call(finalValue) === "[object Uint8Array]") {
+    const arr: unknown = finalValue;
+    if (ArrayBuffer.isView(arr)) {
+      return {
+        success: true,
+        value: Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength),
+      };
+    }
+    return { success: true, value: finalValue };
+  }
+  if ("type" in finalValue && finalValue.type === "Buffer") {
+    return normalizeBufferDescriptor(finalValue, key);
+  }
+  if (
+    finalValue instanceof Date ||
+    Object.prototype.toString.call(finalValue) === "[object Date]"
+  ) {
+    const timeValue =
+      finalValue instanceof Date
+        ? finalValue.getTime()
+        : Date.prototype.getTime.call(finalValue);
+    if (isNaN(timeValue)) {
+      return {
+        success: false,
+        error: `Invalid date value for column: '${key}'`,
+      };
+    }
+    return {
+      success: true,
+      value:
+        finalValue instanceof Date
+          ? finalValue.toISOString()
+          : Date.prototype.toISOString.call(finalValue),
+    };
+  }
+  try {
+    const jsonVal = JSON.stringify(finalValue, (_k, v: unknown) => {
+      if (typeof v === "bigint") {
+        if (v < MIN_SQLITE_INT64 || v > MAX_SQLITE_INT64) {
+          throw new Error("BigInt exceeds 64-bit signed integer range");
+        }
+        return v.toString();
+      }
+      if (typeof v === "number" && Object.is(v, -0)) {
+        return 0;
+      }
+      return v;
+    });
+    return { success: true, value: jsonVal };
+  } catch (e) {
+    return {
+      success: false,
+      error: `Invalid JSON for column '${key}': ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+}
+
+function normalizeAdditionalColumnValue(
+  value: unknown,
+  key: string,
+): { success: true; value: unknown } | { success: false; error: string } {
+  let finalValue = value === undefined ? null : value;
+  if (typeof finalValue === "number") {
+    if (!Number.isFinite(finalValue)) {
+      return {
+        success: false,
+        error: `Invalid numeric value for column '${key}': must be a finite number`,
+      };
+    }
+    if (Object.is(finalValue, -0)) {
+      finalValue = 0;
+    }
+    return { success: true, value: finalValue };
+  }
+  if (
+    typeof finalValue === "bigint" &&
+    (finalValue < MIN_SQLITE_INT64 || finalValue > MAX_SQLITE_INT64)
+  ) {
+    return {
+      success: false,
+      error: `Invalid numeric value for column '${key}': BigInt exceeds 64-bit signed integer range`,
+    };
+  }
+  if (finalValue !== null && typeof finalValue === "object") {
+    return normalizeObjectColumnValue(finalValue, key);
+  }
+  return { success: true, value: finalValue };
+}
+
 /**
  * Process and validate `additionalData` columns and values for parameterized INSERT.
  */
@@ -216,138 +368,11 @@ export function processAdditionalData(
     seenColumns.add(lowerCol);
     columns.push(colInfo.sqlIdent);
     placeholders.push("?");
-    let finalValue = value;
-    if (finalValue === undefined) {
-      finalValue = null;
+    const normalized = normalizeAdditionalColumnValue(value, key);
+    if (!normalized.success) {
+      return normalized;
     }
-    if (typeof finalValue === "number") {
-      if (!Number.isFinite(finalValue)) {
-        return {
-          success: false,
-          error: `Invalid numeric value for column '${key}': must be a finite number`,
-        };
-      }
-      if (Object.is(finalValue, -0)) {
-        finalValue = 0;
-      }
-    }
-    if (
-      typeof finalValue === "bigint" &&
-      (finalValue < MIN_SQLITE_INT64 || finalValue > MAX_SQLITE_INT64)
-    ) {
-      return {
-        success: false,
-        error: `Invalid numeric value for column '${key}': BigInt exceeds 64-bit signed integer range`,
-      };
-    }
-    if (finalValue !== null && typeof finalValue === "object") {
-      if (Buffer.isBuffer(finalValue)) {
-        // leave as is
-      } else if (isArrayBuffer(finalValue)) {
-        finalValue = Buffer.from(finalValue);
-      } else if (ArrayBuffer.isView(finalValue)) {
-        finalValue = Buffer.from(
-          finalValue.buffer,
-          finalValue.byteOffset,
-          finalValue.byteLength,
-        );
-      } else if (
-        Object.prototype.toString.call(finalValue) === "[object Uint8Array]"
-      ) {
-        // Fallback for strange realms
-        const arr = finalValue as unknown;
-        if (ArrayBuffer.isView(arr)) {
-          finalValue = Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength);
-        }
-      } else if (
-        finalValue !== null &&
-        typeof finalValue === "object" &&
-        "type" in finalValue &&
-        finalValue.type === "Buffer"
-      ) {
-        if (!("data" in finalValue)) {
-          return {
-            success: false,
-            error: `Invalid buffer data format for column: '${key}': missing data`,
-          };
-        }
-        if (Array.isArray(finalValue.data)) {
-          if (
-            !finalValue.data.every(
-              (n) =>
-                typeof n === "number" &&
-                Number.isInteger(n) &&
-                n >= 0 &&
-                n <= 255,
-            )
-          ) {
-            return {
-              success: false,
-              error: `Invalid buffer data format for column: '${key}': data array must contain only bytes (0-255)`,
-            };
-          }
-          finalValue = Buffer.from(finalValue.data);
-        } else if (typeof finalValue.data === "string") {
-          const cleanBase64 = finalValue.data.replace(/\s+/g, "");
-          const isBase64 =
-            /^[A-Za-z0-9+/_-]*={0,2}$/.test(cleanBase64) &&
-            (cleanBase64.length % 4 === 0 ||
-              cleanBase64.length % 4 === 2 ||
-              cleanBase64.length % 4 === 3);
-          if (!isBase64) {
-            return {
-              success: false,
-              error: `Invalid buffer data format for column: '${key}': invalid base64`,
-            };
-          }
-          finalValue = Buffer.from(cleanBase64, "base64");
-        } else {
-          return {
-            success: false,
-            error: `Invalid buffer data format for column: '${key}'`,
-          };
-        }
-      } else if (
-        finalValue instanceof Date ||
-        Object.prototype.toString.call(finalValue) === "[object Date]"
-      ) {
-        const timeValue =
-          finalValue instanceof Date
-            ? finalValue.getTime()
-            : Date.prototype.getTime.call(finalValue);
-        if (isNaN(timeValue)) {
-          return {
-            success: false,
-            error: `Invalid date value for column: '${key}'`,
-          };
-        }
-        finalValue =
-          finalValue instanceof Date
-            ? finalValue.toISOString()
-            : Date.prototype.toISOString.call(finalValue);
-      } else {
-        try {
-          finalValue = JSON.stringify(finalValue, (_k, v: unknown) => {
-            if (typeof v === "bigint") {
-              if (v < MIN_SQLITE_INT64 || v > MAX_SQLITE_INT64) {
-                throw new Error("BigInt exceeds 64-bit signed integer range");
-              }
-              return v.toString();
-            }
-            if (typeof v === "number" && Object.is(v, -0)) {
-              return 0;
-            }
-            return v;
-          });
-        } catch (e) {
-          return {
-            success: false,
-            error: `Invalid JSON for column '${key}': ${e instanceof Error ? e.message : String(e)}`,
-          };
-        }
-      }
-    }
-    insertParams.push(finalValue);
+    insertParams.push(normalized.value);
   }
   return { success: true };
 }

@@ -23,79 +23,18 @@ import {
   hasForbiddenCoreOwnKeys,
 } from "./queries-direct-preprocess.js";
 
-export { INVALID_CORE_QUERY_INPUT };
+import {
+  isIterableArrayBufferView,
+  isMapLike,
+  isSetLike,
+} from "../schema-container-guards.js";
+import {
+  coerceBoolean,
+  coerceNumber,
+  nullToUndefined,
+} from "./queries-scalar-coercion.js";
 
-const isSetValue = (val: unknown): val is object & Iterable<unknown> =>
-  val instanceof Set || Object.prototype.toString.call(val) === "[object Set]";
-
-const isMapValue = (
-  val: unknown,
-): val is object & Iterable<[unknown, unknown]> =>
-  val instanceof Map || Object.prototype.toString.call(val) === "[object Map]";
-
-/** Convert JSON `null` to `undefined` for optional schema fields. */
-export const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
-
-/** Coerce numeric strings (preserving hex/octal/binary rejection), safe BigInts, `-0`, and `null`. */
-export const coerceNumber = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "bigint") {
-    if (
-      val >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      val <= BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      return Number(val);
-    }
-    return val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val
-      .trim()
-      .replace(/^([`"'])(.*)\1$/, "$2")
-      .trim();
-    if (trimmed === "") return undefined;
-    if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
-    const num = Number(trimmed);
-    if (Number.isNaN(num)) return val;
-    return Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
-
-/** Coerce boolean-like strings, `0`/`1` numbers/BigInts, and `null`. */
-export const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "") return undefined;
-    if (lower === "true" || lower === "1" || lower === "yes" || lower === "on")
-      return true;
-    if (
-      lower === "false" ||
-      lower === "0" ||
-      lower === "no" ||
-      lower === "off"
-    )
-      return false;
-  }
-  return val;
-};
+export { INVALID_CORE_QUERY_INPUT, coerceBoolean, coerceNumber, nullToUndefined };
 
 /** Check for cyclic references, Symbol keys, or forbidden prototype-pollution own keys. */
 export const hasUnsafeCodeModeGraph = (
@@ -114,7 +53,7 @@ export const hasUnsafeCodeModeGraph = (
   if (hasForbiddenCoreOwnKeys(val)) {
     return true;
   }
-  if (isSetValue(val)) {
+  if (isSetLike(val)) {
     if (hasExtraContainerProperties(val, false)) {
       return true;
     }
@@ -128,7 +67,7 @@ export const hasUnsafeCodeModeGraph = (
     seen.delete(val);
     return false;
   }
-  if (isMapValue(val)) {
+  if (isMapLike(val)) {
     if (hasExtraContainerProperties(val, false)) {
       return true;
     }
@@ -232,13 +171,43 @@ const extractSafeMapRecord = (
   return copy;
 };
 
+const coerceBindParamJsonString = (val: string): unknown => {
+  const trimmed = val.trim();
+  if (
+    !(trimmed.startsWith("[") && trimmed.endsWith("]")) &&
+    !(trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return val;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return hasUnsafeCodeModeGraph(parsed, new WeakSet())
+        ? INVALID_CORE_QUERY_INPUT
+        : parsed;
+    }
+    if (isRecord(parsed)) {
+      if (
+        hasForbiddenCoreOwnKeys(parsed) ||
+        hasUnsafeCodeModeGraph(parsed, new WeakSet())
+      ) {
+        return INVALID_CORE_QUERY_INPUT;
+      }
+      return parsed;
+    }
+  } catch {
+    // Leave as original string so Zod rejects invalid JSON string for params
+  }
+  return val;
+};
+
 /**
  * Normalize SQL bind parameters from arrays, plain objects, clean Sets/Maps,
  * non-byte TypedArrays, or JSON-encoded strings while rejecting dirty/unsafe objects.
  */
 export const coerceBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (isSetValue(val)) {
+  if (isSetLike(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
       hasForbiddenCoreOwnKeys(val) ||
@@ -248,7 +217,7 @@ export const coerceBindParams = (val: unknown): unknown => {
     }
     return Array.from(val);
   }
-  if (isMapValue(val)) {
+  if (isMapLike(val)) {
     return extractSafeMapRecord(val);
   }
   if (Array.isArray(val)) {
@@ -265,7 +234,8 @@ export const coerceBindParams = (val: unknown): unknown => {
     if (
       !(val instanceof DataView) &&
       !(typeof Buffer !== "undefined" && Buffer.isBuffer(val)) &&
-      !(val instanceof Uint8Array)
+      !(val instanceof Uint8Array) &&
+      isIterableArrayBufferView(val)
     ) {
       if (
         hasExtraContainerProperties(val, true) ||
@@ -273,7 +243,7 @@ export const coerceBindParams = (val: unknown): unknown => {
       ) {
         return INVALID_CORE_QUERY_INPUT;
       }
-      return Array.from(val as unknown as ArrayLike<unknown>);
+      return Array.from<unknown>(val);
     }
     return INVALID_CORE_QUERY_INPUT;
   }
@@ -290,31 +260,7 @@ export const coerceBindParams = (val: unknown): unknown => {
     return val;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return hasUnsafeCodeModeGraph(parsed, new WeakSet())
-            ? INVALID_CORE_QUERY_INPUT
-            : parsed;
-        }
-        if (isRecord(parsed)) {
-          if (
-            hasForbiddenCoreOwnKeys(parsed) ||
-            hasUnsafeCodeModeGraph(parsed, new WeakSet())
-          ) {
-            return INVALID_CORE_QUERY_INPUT;
-          }
-          return parsed;
-        }
-      } catch {
-        // Leave as original string so Zod rejects invalid JSON string for params
-      }
-    }
+    return coerceBindParamJsonString(val);
   }
   return val;
 };
@@ -334,7 +280,7 @@ export const extractSafeCoreQueryRecord = (rawVal: unknown): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (isMapValue(rawVal)) {
+  if (isMapLike(rawVal)) {
     return extractSafeMapRecord(rawVal);
   }
   if (isPlainZeroArgObject(rawVal)) {

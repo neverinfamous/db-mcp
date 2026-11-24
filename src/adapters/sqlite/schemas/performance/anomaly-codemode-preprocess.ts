@@ -11,7 +11,6 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
-import { normalizeConditions } from "../where.js";
 import {
   FORBIDDEN_ANOMALY_OWN_KEYS,
   defineCleanAnomalyProp,
@@ -23,6 +22,7 @@ import {
   extractCleanCodeModeMap,
   hasDirtyCodeModeRoot,
 } from "./anomaly-codemode-dirty-guards.js";
+import { unwrapCodeModeWhereSlots } from "./anomaly-codemode-where-helpers.js";
 
 const parseSafeJson = (
   raw: string,
@@ -107,6 +107,99 @@ const pickCodeModeAlias = (
   }
 };
 
+const unwrapCodeModeTableTuple = (normalized: Record<string, unknown>): void => {
+  if (!Array.isArray(normalized["table"])) return;
+  const tblArr = normalized["table"] as unknown[];
+  if (tblArr.length === 1) {
+    defineCleanAnomalyProp(normalized, "table", tblArr[0]);
+    return;
+  }
+  if (
+    tblArr.length < 2 ||
+    !tblArr.every((item): item is string => typeof item === "string")
+  ) {
+    return;
+  }
+  const firstStr = tblArr[0] ?? "";
+  const cleanFirst = unquoteIdentifier(firstStr).trim().toLowerCase();
+  if (
+    tblArr.length === 2 &&
+    ["main", "temp"].includes(cleanFirst) &&
+    normalized["schema"] === undefined
+  ) {
+    defineCleanAnomalyProp(normalized, "schema", firstStr);
+    defineCleanAnomalyProp(normalized, "table", tblArr[1]);
+    return;
+  }
+  if (
+    normalized["column"] !== undefined ||
+    normalized["columns"] !== undefined
+  ) {
+    return;
+  }
+  const unqFirst = unquoteIdentifier(firstStr.trim());
+  const splitFirst =
+    splitDottedTableColumn(firstStr.trim()) ??
+    (unqFirst !== firstStr.trim() ? splitDottedTableColumn(unqFirst) : null);
+  if (splitFirst !== null) {
+    defineCleanAnomalyProp(normalized, "columns", tblArr);
+    Reflect.deleteProperty(normalized, "table");
+  } else if (tblArr.length === 2) {
+    defineCleanAnomalyProp(normalized, "table", firstStr);
+    defineCleanAnomalyProp(normalized, "column", tblArr[1]);
+  } else {
+    defineCleanAnomalyProp(normalized, "table", firstStr);
+    defineCleanAnomalyProp(normalized, "columns", tblArr.slice(1));
+  }
+};
+
+const inferAnomalyTableFromColumns = (
+  normalized: Record<string, unknown>,
+): void => {
+  const hasExplicitTable =
+    typeof normalized["table"] === "string" &&
+    unquoteIdentifier(normalized["table"]).trim() !== "";
+  if (hasExplicitTable || normalized["table"] !== undefined) return;
+  if (typeof normalized["column"] === "string") {
+    const rawCol = normalized["column"].trim();
+    const unqCol = unquoteIdentifier(rawCol);
+    const split =
+      splitDottedTableColumn(rawCol) ??
+      (unqCol !== rawCol ? splitDottedTableColumn(unqCol) : null);
+    if (split !== null) {
+      defineCleanAnomalyProp(normalized, "table", split.table);
+      defineCleanAnomalyProp(normalized, "column", split.column);
+    }
+    return;
+  }
+  if (
+    Array.isArray(normalized["columns"]) &&
+    normalized["columns"].length > 0 &&
+    typeof normalized["columns"][0] === "string"
+  ) {
+    const firstCol = normalized["columns"][0].trim();
+    const unqFirst = unquoteIdentifier(firstCol);
+    const split =
+      splitDottedTableColumn(firstCol) ??
+      (unqFirst !== firstCol ? splitDottedTableColumn(unqFirst) : null);
+    if (split !== null) {
+      defineCleanAnomalyProp(normalized, "table", split.table);
+    } else if (normalized["columns"].length === 1) {
+      defineCleanAnomalyProp(normalized, "table", normalized["columns"][0]);
+      Reflect.deleteProperty(normalized, "columns");
+    } else if (
+      normalized["columns"].every((item) => typeof item === "string")
+    ) {
+      defineCleanAnomalyProp(normalized, "table", normalized["columns"][0]);
+      defineCleanAnomalyProp(
+        normalized,
+        "columns",
+        normalized["columns"].slice(1),
+      );
+    }
+  }
+};
+
 const unwrapCodeModeColumnsAndTable = (
   normalized: Record<string, unknown>,
 ): boolean => {
@@ -121,46 +214,7 @@ const unwrapCodeModeColumnsAndTable = (
   ) {
     defineCleanAnomalyProp(normalized, "schema", normalized["schema"][0]);
   }
-  if (Array.isArray(normalized["table"])) {
-    const tblArr = normalized["table"] as unknown[];
-    if (tblArr.length === 1) {
-      defineCleanAnomalyProp(normalized, "table", tblArr[0]);
-    } else if (
-      tblArr.length >= 2 &&
-      tblArr.every((item): item is string => typeof item === "string")
-    ) {
-      const firstStr = tblArr[0] ?? "";
-      const cleanFirst = unquoteIdentifier(firstStr).trim().toLowerCase();
-      if (
-        tblArr.length === 2 &&
-        ["main", "temp"].includes(cleanFirst) &&
-        normalized["schema"] === undefined
-      ) {
-        defineCleanAnomalyProp(normalized, "schema", firstStr);
-        defineCleanAnomalyProp(normalized, "table", tblArr[1]);
-      } else if (
-        normalized["column"] === undefined &&
-        normalized["columns"] === undefined
-      ) {
-        const unqFirst = unquoteIdentifier(firstStr.trim());
-        const splitFirst =
-          splitDottedTableColumn(firstStr.trim()) ??
-          (unqFirst !== firstStr.trim()
-            ? splitDottedTableColumn(unqFirst)
-            : null);
-        if (splitFirst !== null) {
-          defineCleanAnomalyProp(normalized, "columns", tblArr);
-          Reflect.deleteProperty(normalized, "table");
-        } else if (tblArr.length === 2) {
-          defineCleanAnomalyProp(normalized, "table", firstStr);
-          defineCleanAnomalyProp(normalized, "column", tblArr[1]);
-        } else {
-          defineCleanAnomalyProp(normalized, "table", firstStr);
-          defineCleanAnomalyProp(normalized, "columns", tblArr.slice(1));
-        }
-      }
-    }
-  }
+  unwrapCodeModeTableTuple(normalized);
 
   if (
     typeof normalized["columns"] === "string" &&
@@ -216,135 +270,7 @@ const unwrapCodeModeColumnsAndTable = (
       }
     }
   }
-
-  const hasExplicitTable =
-    typeof normalized["table"] === "string" &&
-    unquoteIdentifier(normalized["table"]).trim() !== "";
-  if (!hasExplicitTable && normalized["table"] === undefined) {
-    if (typeof normalized["column"] === "string") {
-      const rawCol = normalized["column"].trim();
-      const unqCol = unquoteIdentifier(rawCol);
-      const split =
-        splitDottedTableColumn(rawCol) ??
-        (unqCol !== rawCol ? splitDottedTableColumn(unqCol) : null);
-      if (split !== null) {
-        defineCleanAnomalyProp(normalized, "table", split.table);
-        defineCleanAnomalyProp(normalized, "column", split.column);
-      }
-    } else if (
-      Array.isArray(normalized["columns"]) &&
-      normalized["columns"].length > 0 &&
-      typeof normalized["columns"][0] === "string"
-    ) {
-      const firstCol = normalized["columns"][0].trim();
-      const unqFirst = unquoteIdentifier(firstCol);
-      const split =
-        splitDottedTableColumn(firstCol) ??
-        (unqFirst !== firstCol ? splitDottedTableColumn(unqFirst) : null);
-      if (split !== null) {
-        defineCleanAnomalyProp(normalized, "table", split.table);
-      } else if (normalized["columns"].length === 1) {
-        defineCleanAnomalyProp(normalized, "table", normalized["columns"][0]);
-        Reflect.deleteProperty(normalized, "columns");
-      } else if (
-        normalized["columns"].every((item) => typeof item === "string")
-      ) {
-        defineCleanAnomalyProp(normalized, "table", normalized["columns"][0]);
-        defineCleanAnomalyProp(
-          normalized,
-          "columns",
-          normalized["columns"].slice(1),
-        );
-      }
-    }
-  }
-  return true;
-};
-
-const unwrapCodeModeWhereSlots = (
-  normalized: Record<string, unknown>,
-): boolean => {
-  for (const condAlias of ["condition", "filter"] as const) {
-    if (!Object.hasOwn(normalized, condAlias)) continue;
-    if (normalized["conditions"] === undefined) {
-      defineCleanAnomalyProp(normalized, "conditions", normalized[condAlias]);
-    }
-    Reflect.deleteProperty(normalized, condAlias);
-  }
-  const whereAlias = normalized["where"] ?? normalized["where_clause"];
-  if (normalized["whereClause"] === undefined && whereAlias !== undefined) {
-    defineCleanAnomalyProp(normalized, "whereClause", whereAlias);
-  }
-  Reflect.deleteProperty(normalized, "where");
-  Reflect.deleteProperty(normalized, "where_clause");
-
-  if (typeof normalized["conditions"] === "string") {
-    const parsedCond = parseSafeJson(normalized["conditions"]);
-    if (parsedCond.ok) {
-      if (parsedCond.forbidden) return false;
-      if (!Array.isArray(parsedCond.value) && !isRecord(parsedCond.value)) {
-        if (normalized["whereClause"] === undefined) {
-          defineCleanAnomalyProp(normalized, "whereClause", normalized["conditions"]);
-        }
-        Reflect.deleteProperty(normalized, "conditions");
-      }
-    } else {
-      if (normalized["whereClause"] === undefined) {
-        defineCleanAnomalyProp(normalized, "whereClause", normalized["conditions"]);
-      }
-      Reflect.deleteProperty(normalized, "conditions");
-    }
-  } else if (normalized["whereClause"] !== undefined) {
-    if (
-      Array.isArray(normalized["whereClause"]) ||
-      isAnomalySetLike(normalized["whereClause"]) ||
-      isAnomalyMapLike(normalized["whereClause"]) ||
-      isRecord(normalized["whereClause"])
-    ) {
-      if (normalized["conditions"] === undefined) {
-        defineCleanAnomalyProp(normalized, "conditions", normalized["whereClause"]);
-      }
-      Reflect.deleteProperty(normalized, "whereClause");
-    } else if (
-      typeof normalized["whereClause"] === "string" &&
-      normalized["conditions"] === undefined
-    ) {
-      const trimmedWhere = normalized["whereClause"].trim();
-      if (
-        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
-        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
-      ) {
-        const parsedWhere = parseSafeJson(trimmedWhere);
-        if (parsedWhere.ok) {
-          if (parsedWhere.forbidden) return false;
-          if (Array.isArray(parsedWhere.value) || isRecord(parsedWhere.value)) {
-            defineCleanAnomalyProp(normalized, "conditions", parsedWhere.value);
-            Reflect.deleteProperty(normalized, "whereClause");
-          }
-        }
-      }
-    }
-  }
-
-  if (normalized["conditions"] !== undefined) {
-    if (isAnomalyMapLike(normalized["conditions"])) {
-      const mapObj = extractCleanCodeModeMap(normalized["conditions"]);
-      if (mapObj === null) {
-        return false;
-      }
-      defineCleanAnomalyProp(
-        normalized,
-        "conditions",
-        normalizeConditions(mapObj),
-      );
-    } else {
-      defineCleanAnomalyProp(
-        normalized,
-        "conditions",
-        normalizeConditions(normalized["conditions"]),
-      );
-    }
-  }
+  inferAnomalyTableFromColumns(normalized);
   return true;
 };
 

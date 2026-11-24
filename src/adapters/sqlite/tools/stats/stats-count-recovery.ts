@@ -22,6 +22,7 @@ import {
   extractRawCodeModeTargetRefs,
   isUnsetCodeModeStr,
 } from "./basic-count-recovery.js";
+import { findFirstSequential } from "./async-helpers.js";
 import {
   resolveDottedTableAndColumn,
   splitDottedTableColumn,
@@ -63,6 +64,219 @@ export async function prepareStatsCountCodeModeCandidate(
   return params;
 }
 
+interface CountRecoveredTarget {
+  effectiveTable: string;
+  normalizedInputCol: string | undefined;
+  tableCheck: { schema: string; table: string };
+}
+
+async function tryValidateCountTarget(
+  adapter: SqliteAdapter,
+  table: string,
+  column: string | undefined,
+): Promise<CountRecoveredTarget | undefined> {
+  try {
+    const tableCheck = await validateTableExists(adapter, table, true);
+    if (column !== undefined && column !== "*" && column !== "1") {
+      await validateColumnExists(adapter, table, column);
+    }
+    return { effectiveTable: table, normalizedInputCol: column, tableCheck };
+  } catch {
+    return undefined;
+  }
+}
+
+async function recoverCountUnqualifiedWithCol(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  initialColVal: string,
+): Promise<CountRecoveredTarget | undefined> {
+  const directCandidate = await findFirstSequential(
+    [
+      `${effectiveTable}.${initialColVal}`,
+      `${initialColVal}.${effectiveTable}`,
+    ],
+    (cand) => tryValidateCountTarget(adapter, cand, undefined),
+  );
+  if (directCandidate !== undefined) return directCandidate;
+  if (!initialColVal.includes(".")) return undefined;
+
+  const resolvedSchemaDotted = await resolveDottedTableAndColumn(
+    adapter,
+    `${unquoteIdentifier(effectiveTable)}.${initialColVal}`,
+  );
+  if (resolvedSchemaDotted !== null) {
+    const match = await tryValidateCountTarget(
+      adapter,
+      resolvedSchemaDotted.table,
+      resolvedSchemaDotted.column,
+    );
+    if (match !== undefined) return match;
+  }
+
+  const splitCol =
+    splitDottedTableColumn(initialColVal) ??
+    splitDottedTableColumn(unquoteIdentifier(initialColVal));
+  if (splitCol === null) return undefined;
+  return findFirstSequential(
+    [
+      `${effectiveTable}.${splitCol.table}`,
+      `${splitCol.table}.${effectiveTable}`,
+    ],
+    (cand) => tryValidateCountTarget(adapter, cand, splitCol.column),
+  );
+}
+
+async function recoverCountSwappedDottedCol(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  normalizedInputCol: string,
+  partA: string,
+  partB: string,
+): Promise<CountRecoveredTarget | undefined> {
+  const resolvedSwappedDotted = await resolveDottedTableAndColumn(
+    adapter,
+    `${unquoteIdentifier(normalizedInputCol)}.${effectiveTable}`,
+  );
+  if (resolvedSwappedDotted !== null) {
+    const match = await tryValidateCountTarget(
+      adapter,
+      resolvedSwappedDotted.table,
+      resolvedSwappedDotted.column,
+    );
+    if (match !== undefined) return match;
+  }
+  try {
+    const tableCheck = await validateTableExists(
+      adapter,
+      `${normalizedInputCol}.${partA}`,
+      true,
+    );
+    return {
+      effectiveTable: `${normalizedInputCol}.${partA}`,
+      normalizedInputCol: partB,
+      tableCheck,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function checkSpeculativeCountSchemaCombine(
+  adapter: SqliteAdapter,
+  params: unknown,
+  candidateParams: unknown,
+  partA: string,
+  partB: string,
+  normalizedInputCol: string | undefined,
+): Promise<void> {
+  if (
+    typeof params !== "object" ||
+    params === null ||
+    Reflect.get(params, "_speculativeSchemaCombine") !== true
+  ) {
+    return;
+  }
+  let partAExists = false;
+  try {
+    await validateTableExists(adapter, partA, true);
+    partAExists = true;
+  } catch {
+    // ignore
+  }
+  if (!partAExists) return;
+  const preSpec = preprocessStatsCountInput(candidateParams);
+  StatsCountCodeModeValidationSchema.parse({
+    ...(isRecord(preSpec) ? preSpec : {}),
+    table: partA,
+    column: partB,
+    distinct: normalizedInputCol,
+  });
+}
+
+async function recoverCountCombinedDottedTable(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+): Promise<CountRecoveredTarget | undefined> {
+  let split =
+    (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
+    splitDottedTableColumn(effectiveTable) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+  if (split === null) return undefined;
+
+  let candTbl: { schema: string; table: string } | undefined;
+  try {
+    candTbl = await validateTableExists(adapter, split.table, true);
+  } catch {
+    const innerSplit = splitDottedTableColumn(unquoteIdentifier(split.column));
+    if (innerSplit !== null) {
+      const combinedTable = `${split.table}.${innerSplit.table}`;
+      try {
+        candTbl = await validateTableExists(adapter, combinedTable, true);
+        split = { table: combinedTable, column: innerSplit.column };
+      } catch {
+        // ignore
+      }
+    }
+  }
+  if (candTbl === undefined) return undefined;
+  try {
+    if (split.column !== "*" && split.column !== "1") {
+      await validateColumnExists(adapter, split.table, split.column);
+    }
+    return {
+      effectiveTable: split.table,
+      normalizedInputCol: split.column,
+      tableCheck: candTbl,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function recoverCountDottedTable(
+  adapter: SqliteAdapter,
+  params: unknown,
+  candidateParams: unknown,
+  effectiveTable: string,
+  normalizedInputCol: string | undefined,
+): Promise<CountRecoveredTarget | undefined> {
+  const splitTbl =
+    splitDottedTableColumn(effectiveTable) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+  const dotIdx = effectiveTable.indexOf(".");
+  const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
+  const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
+  const swapped = `${partB}.${partA}`;
+  try {
+    const tableCheck = await validateTableExists(adapter, swapped, true);
+    return { effectiveTable: swapped, normalizedInputCol, tableCheck };
+  } catch {
+    if (normalizedInputCol !== undefined && !normalizedInputCol.includes(".")) {
+      const match = await recoverCountSwappedDottedCol(
+        adapter,
+        effectiveTable,
+        normalizedInputCol,
+        partA,
+        partB,
+      );
+      if (match !== undefined) return match;
+    }
+  }
+  await checkSpeculativeCountSchemaCombine(
+    adapter,
+    params,
+    candidateParams,
+    partA,
+    partB,
+    normalizedInputCol,
+  );
+  if (normalizedInputCol === undefined) {
+    return recoverCountCombinedDottedTable(adapter, effectiveTable);
+  }
+  return undefined;
+}
+
 /** Code Mode swapped-schema / dotted-argument recovery for `sqlite_stats_count`. */
 export async function recoverStatsCountCodeModeTableTarget(
   adapter: SqliteAdapter,
@@ -71,214 +285,30 @@ export async function recoverStatsCountCodeModeTableTarget(
   initialTable: string,
   initialCol: string | undefined,
   tableErr: unknown,
-): Promise<{
-  effectiveTable: string;
-  normalizedInputCol: string | undefined;
-  tableCheck: { schema: string; table: string };
-}> {
-  let effectiveTable = initialTable;
-  let normalizedInputCol = initialCol;
-  let recovered: { schema: string; table: string } | undefined;
-
+): Promise<CountRecoveredTarget> {
+  let recovered: CountRecoveredTarget | undefined;
   if (
-    normalizedInputCol !== undefined &&
-    normalizedInputCol !== "*" &&
-    normalizedInputCol !== "1" &&
-    !effectiveTable.includes(".")
+    initialCol !== undefined &&
+    initialCol !== "*" &&
+    initialCol !== "1" &&
+    !initialTable.includes(".")
   ) {
-    const initialColVal = normalizedInputCol;
-    for (const candidate of [
-      `${effectiveTable}.${initialColVal}`,
-      `${initialColVal}.${effectiveTable}`,
-    ]) {
-      try {
-        recovered = await validateTableExists(adapter, candidate, true);
-        effectiveTable = candidate;
-        normalizedInputCol = undefined;
-        break;
-      } catch {
-        // try next candidate
-      }
-    }
-    if (!recovered && initialColVal.includes(".")) {
-      const resolvedSchemaDotted = await resolveDottedTableAndColumn(
-        adapter,
-        `${unquoteIdentifier(effectiveTable)}.${initialColVal}`,
-      );
-      if (resolvedSchemaDotted !== null) {
-        try {
-          const candTbl = await validateTableExists(
-            adapter,
-            resolvedSchemaDotted.table,
-            true,
-          );
-          if (
-            resolvedSchemaDotted.column !== "*" &&
-            resolvedSchemaDotted.column !== "1"
-          ) {
-            await validateColumnExists(
-              adapter,
-              resolvedSchemaDotted.table,
-              resolvedSchemaDotted.column,
-            );
-          }
-          recovered = candTbl;
-          effectiveTable = resolvedSchemaDotted.table;
-          normalizedInputCol = resolvedSchemaDotted.column;
-        } catch {
-          // ignore
-        }
-      }
-      const splitCol = !recovered
-        ? (splitDottedTableColumn(initialColVal) ??
-          splitDottedTableColumn(unquoteIdentifier(initialColVal)))
-        : null;
-      if (splitCol !== null) {
-        for (const candidate of [
-          `${effectiveTable}.${splitCol.table}`,
-          `${splitCol.table}.${effectiveTable}`,
-        ]) {
-          try {
-            const candTbl = await validateTableExists(adapter, candidate, true);
-            if (splitCol.column !== "*" && splitCol.column !== "1") {
-              await validateColumnExists(adapter, candidate, splitCol.column);
-            }
-            recovered = candTbl;
-            effectiveTable = candidate;
-            normalizedInputCol = splitCol.column;
-            break;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
-  } else if (effectiveTable.includes(".")) {
-    const splitTbl =
-      splitDottedTableColumn(effectiveTable) ??
-      splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-    const dotIdx = effectiveTable.indexOf(".");
-    const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
-    const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
-    const swapped = `${partB}.${partA}`;
-    try {
-      recovered = await validateTableExists(adapter, swapped, true);
-      effectiveTable = swapped;
-    } catch {
-      if (
-        normalizedInputCol !== undefined &&
-        !normalizedInputCol.includes(".")
-      ) {
-        const resolvedSwappedDotted = await resolveDottedTableAndColumn(
-          adapter,
-          `${unquoteIdentifier(normalizedInputCol)}.${effectiveTable}`,
-        );
-        if (resolvedSwappedDotted !== null) {
-          try {
-            const candTbl = await validateTableExists(
-              adapter,
-              resolvedSwappedDotted.table,
-              true,
-            );
-            if (
-              resolvedSwappedDotted.column !== "*" &&
-              resolvedSwappedDotted.column !== "1"
-            ) {
-              await validateColumnExists(
-                adapter,
-                resolvedSwappedDotted.table,
-                resolvedSwappedDotted.column,
-              );
-            }
-            recovered = candTbl;
-            effectiveTable = resolvedSwappedDotted.table;
-            normalizedInputCol = resolvedSwappedDotted.column;
-          } catch {
-            // ignore
-          }
-        }
-        if (!recovered) {
-          try {
-            recovered = await validateTableExists(
-              adapter,
-              `${normalizedInputCol}.${partA}`,
-              true,
-            );
-            effectiveTable = `${normalizedInputCol}.${partA}`;
-            normalizedInputCol = partB;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
-    if (
-      !recovered &&
-      typeof params === "object" &&
-      params !== null &&
-      Reflect.get(params, "_speculativeSchemaCombine") === true
-    ) {
-      let partAExists = false;
-      try {
-        await validateTableExists(adapter, partA, true);
-        partAExists = true;
-      } catch {
-        // ignore
-      }
-      if (partAExists) {
-        const preSpec = preprocessStatsCountInput(candidateParams);
-        StatsCountCodeModeValidationSchema.parse({
-          ...(isRecord(preSpec) ? preSpec : {}),
-          table: partA,
-          column: partB,
-          distinct: normalizedInputCol,
-        });
-      }
-    }
-    if (!recovered && normalizedInputCol === undefined) {
-      let split =
-        (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
-        splitDottedTableColumn(effectiveTable) ??
-        splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-      if (split !== null) {
-        let candTbl: { schema: string; table: string } | undefined;
-        try {
-          candTbl = await validateTableExists(adapter, split.table, true);
-        } catch {
-          const innerSplit = splitDottedTableColumn(
-            unquoteIdentifier(split.column),
-          );
-          if (innerSplit !== null) {
-            const combinedTable = `${split.table}.${innerSplit.table}`;
-            try {
-              candTbl = await validateTableExists(adapter, combinedTable, true);
-              split = {
-                table: combinedTable,
-                column: innerSplit.column,
-              };
-            } catch {
-              // ignore
-            }
-          }
-        }
-        if (candTbl !== undefined) {
-          try {
-            if (split.column !== "*" && split.column !== "1") {
-              await validateColumnExists(adapter, split.table, split.column);
-            }
-            recovered = candTbl;
-            effectiveTable = split.table;
-            normalizedInputCol = split.column;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
+    recovered = await recoverCountUnqualifiedWithCol(
+      adapter,
+      initialTable,
+      initialCol,
+    );
+  } else if (initialTable.includes(".")) {
+    recovered = await recoverCountDottedTable(
+      adapter,
+      params,
+      candidateParams,
+      initialTable,
+      initialCol,
+    );
   }
-
-  if (!recovered) throw tableErr;
-  return { effectiveTable, normalizedInputCol, tableCheck: recovered };
+  if (recovered === undefined) throw tableErr;
+  return recovered;
 }
 
 /** Code Mode fallback when a schema name was passed in `column` (`statsCount(table, schema)`). */

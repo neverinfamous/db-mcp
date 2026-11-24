@@ -6,9 +6,12 @@ import {
   getRequiredScopeForTool,
   scopesGrantToolAccess,
 } from "../auth/scopes/enforcement.js";
+import { hasAdminScope, hasReadScope } from "../auth/scopes/validation.js";
 import { InsufficientScopeError } from "../auth/errors.js";
 
 const patchedScopeHandlers = new WeakSet();
+
+type McpRequestHandler = (req: unknown, extra: unknown) => Promise<unknown>;
 
 function buildStructuredToolError(rawError: string): {
   success: false;
@@ -49,7 +52,8 @@ function buildStructuredToolError(rawError: string): {
       error: rawError.replace(/^MCP error -32602: /, ""),
       code: "OUTPUT_VALIDATION_ERROR",
       category: ErrorCategory.VALIDATION,
-      suggestion: "Verify the tool returned valid structuredContent matching outputSchema.",
+      suggestion:
+        "Verify the tool returned valid structuredContent matching outputSchema.",
       recoverable: false,
     };
   }
@@ -67,47 +71,195 @@ function buildStructuredToolError(rawError: string): {
   return null;
 }
 
+function patchToolErrorResult(result: unknown): void {
+  if (result === null || typeof result !== "object") return;
+  const content: unknown = Reflect.get(result, "content");
+  if (!Array.isArray(content) || content.length === 0) return;
+
+  const firstContent: unknown = content[0];
+  if (firstContent === null || typeof firstContent !== "object") return;
+
+  const typeVal: unknown = Reflect.get(firstContent, "type");
+  const textVal: unknown = Reflect.get(firstContent, "text");
+  if (typeVal !== "text" || typeof textVal !== "string") return;
+
+  const structured = buildStructuredToolError(textVal);
+  if (structured === null) return;
+
+  Reflect.set(firstContent, "text", JSON.stringify(structured, null, 2));
+  Reflect.set(result, "structuredContent", structured);
+  if ("isError" in result) {
+    Reflect.set(result, "isError", true);
+  }
+}
+
+function isCreateToolErrorFn(fn: unknown): fn is (msg: string) => unknown {
+  return typeof fn === "function";
+}
+
+function isMcpRequestHandler(fn: unknown): fn is McpRequestHandler {
+  return typeof fn === "function";
+}
+
 /**
  * Patches the McpServer's createToolError method to enforce deterministic DbMcpError formatting
  * for SDK-boundary validation and dispatch errors.
  */
 export function applyErrorPatch(mcpServer: McpServer): void {
-  const originalCreateToolError: unknown = Reflect.get(mcpServer, "createToolError");
-  const isCreateToolErrorFn = (fn: unknown): fn is (msg: string) => unknown =>
-    typeof fn === "function";
+  const originalCreateToolError: unknown = Reflect.get(
+    mcpServer,
+    "createToolError",
+  );
+  if (!isCreateToolErrorFn(originalCreateToolError)) return;
 
-  if (isCreateToolErrorFn(originalCreateToolError)) {
-    const typedOriginal = originalCreateToolError;
-    const boundCreateToolError = typedOriginal.bind(mcpServer);
-    Reflect.set(mcpServer, "createToolError", function (errorMessage: string) {
-      const result: unknown = boundCreateToolError(errorMessage);
-      if (result !== null && typeof result === "object") {
-        const content: unknown = Reflect.get(result, "content");
-        if (Array.isArray(content) && content.length > 0) {
-          const firstContent: unknown = content[0];
-          if (firstContent !== null && typeof firstContent === "object") {
-            const typeVal: unknown = Reflect.get(firstContent, "type");
-            const textVal: unknown = Reflect.get(firstContent, "text");
-            if (typeVal === "text" && typeof textVal === "string") {
-              const structured = buildStructuredToolError(textVal);
-              if (structured !== null) {
-                Reflect.set(
-                  firstContent,
-                  "text",
-                  JSON.stringify(structured, null, 2),
-                );
-                Reflect.set(result, "structuredContent", structured);
-                if ("isError" in result) {
-                  Reflect.set(result, "isError", true);
-                }
-              }
-            }
-          }
-        }
+  const boundCreateToolError = originalCreateToolError.bind(mcpServer);
+  Reflect.set(mcpServer, "createToolError", function (errorMessage: string) {
+    const result: unknown = boundCreateToolError(errorMessage);
+    patchToolErrorResult(result);
+    return result;
+  });
+}
+
+function wrapToolsListHandler(original: McpRequestHandler): McpRequestHandler {
+  return async (request, extra) => {
+    const result: unknown = await original(request, extra);
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      result !== null &&
+      typeof result === "object" &&
+      "tools" in result &&
+      Array.isArray(result.tools)
+    ) {
+      result.tools = result.tools.filter((t: { name: string }) =>
+        scopesGrantToolAccess(authCtx.scopes, t.name),
+      );
+    }
+    return result;
+  };
+}
+
+function wrapToolsCallHandler(original: McpRequestHandler): McpRequestHandler {
+  return async (request, extra) => {
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      request !== null &&
+      typeof request === "object" &&
+      "params" in request &&
+      request.params !== null &&
+      typeof request.params === "object" &&
+      "name" in request.params &&
+      typeof request.params.name === "string"
+    ) {
+      const toolName = request.params.name;
+      if (!scopesGrantToolAccess(authCtx.scopes, toolName)) {
+        const requiredScope = getRequiredScopeForTool(toolName);
+        throw new InsufficientScopeError([requiredScope], authCtx.scopes);
       }
-      return result;
-    });
-  }
+    }
+    return original(request, extra);
+  };
+}
+
+function wrapResourcesListHandler(
+  original: McpRequestHandler,
+): McpRequestHandler {
+  return async (request, extra) => {
+    const result: unknown = await original(request, extra);
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      result !== null &&
+      typeof result === "object" &&
+      "resources" in result &&
+      Array.isArray(result.resources)
+    ) {
+      const admin = hasAdminScope(authCtx.scopes);
+      const read = hasReadScope(authCtx.scopes);
+      result.resources = result.resources.filter((r: { uri?: string }) =>
+        r.uri === "sqlite://audit" ? admin : read,
+      );
+    }
+    return result;
+  };
+}
+
+function wrapResourceTemplatesListHandler(
+  original: McpRequestHandler,
+): McpRequestHandler {
+  return async (request, extra) => {
+    const result: unknown = await original(request, extra);
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      result !== null &&
+      typeof result === "object" &&
+      "resourceTemplates" in result &&
+      Array.isArray(result.resourceTemplates) &&
+      !hasReadScope(authCtx.scopes)
+    ) {
+      result.resourceTemplates = [];
+    }
+    return result;
+  };
+}
+
+function wrapResourcesReadHandler(
+  original: McpRequestHandler,
+): McpRequestHandler {
+  return async (request, extra) => {
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      request !== null &&
+      typeof request === "object" &&
+      "params" in request &&
+      request.params !== null &&
+      typeof request.params === "object" &&
+      "uri" in request.params &&
+      typeof request.params.uri === "string"
+    ) {
+      const isAdminRes = request.params.uri === "sqlite://audit";
+      if (isAdminRes && !hasAdminScope(authCtx.scopes)) {
+        throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+      }
+      if (!hasReadScope(authCtx.scopes)) {
+        throw new InsufficientScopeError(["read"], authCtx.scopes);
+      }
+    }
+    return original(request, extra);
+  };
+}
+
+function wrapPromptsListHandler(
+  original: McpRequestHandler,
+): McpRequestHandler {
+  return async (request, extra) => {
+    const result: unknown = await original(request, extra);
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      result !== null &&
+      typeof result === "object" &&
+      "prompts" in result &&
+      Array.isArray(result.prompts) &&
+      !hasReadScope(authCtx.scopes)
+    ) {
+      result.prompts = [];
+    }
+    return result;
+  };
+}
+
+function wrapPromptsGetHandler(original: McpRequestHandler): McpRequestHandler {
+  return async (request, extra) => {
+    const authCtx = getAuthContext();
+    if (authCtx && !hasReadScope(authCtx.scopes)) {
+      throw new InsufficientScopeError(["read"], authCtx.scopes);
+    }
+    return original(request, extra);
+  };
 }
 
 /**
@@ -129,19 +281,12 @@ export function applyScopePatches(mcpServer: McpServer): void {
     );
   }
 
-  const isMcpHandler = (
-    fn: unknown,
-  ): fn is (req: unknown, extra: unknown) => Promise<unknown> =>
-    typeof fn === "function";
-
   const patchHandler = (
     method: string,
-    wrap: (
-      original: (req: unknown, extra: unknown) => Promise<unknown>,
-    ) => (req: unknown, extra: unknown) => Promise<unknown>,
+    wrap: (original: McpRequestHandler) => McpRequestHandler,
   ): void => {
     const current: unknown = handlers.get(method);
-    if (!isMcpHandler(current) || patchedScopeHandlers.has(current)) {
+    if (!isMcpRequestHandler(current) || patchedScopeHandlers.has(current)) {
       return;
     }
     const wrapped = wrap(current);
@@ -149,166 +294,11 @@ export function applyScopePatches(mcpServer: McpServer): void {
     handlers.set(method, wrapped);
   };
 
-  // Monkey-patch tools/list
-  patchHandler("tools/list", (original) => async (request, extra) => {
-    const result: unknown = await original(request, extra);
-    const authCtx = getAuthContext();
-    if (
-      authCtx &&
-      result !== null &&
-      typeof result === "object" &&
-      "tools" in result &&
-      Array.isArray(result.tools)
-    ) {
-      result.tools = result.tools.filter((t: { name: string }) =>
-        scopesGrantToolAccess(authCtx.scopes, t.name),
-      );
-    }
-    return result;
-  });
-
-  // Monkey-patch tools/call ahead of SDK validateToolInput()
-  patchHandler("tools/call", (original) => async (request, extra) => {
-    const authCtx = getAuthContext();
-    if (
-      authCtx &&
-      request !== null &&
-      typeof request === "object" &&
-      "params" in request &&
-      request.params !== null &&
-      typeof request.params === "object" &&
-      "name" in request.params &&
-      typeof request.params.name === "string"
-    ) {
-      const toolName = request.params.name;
-      if (!scopesGrantToolAccess(authCtx.scopes, toolName)) {
-        const requiredScope = getRequiredScopeForTool(toolName);
-        throw new InsufficientScopeError([requiredScope], authCtx.scopes);
-      }
-    }
-    return original(request, extra);
-  });
-
-  // Monkey-patch resources/list
-  patchHandler("resources/list", (original) => async (request, extra) => {
-    const result: unknown = await original(request, extra);
-    const authCtx = getAuthContext();
-    if (
-      authCtx &&
-      result !== null &&
-      typeof result === "object" &&
-      "resources" in result &&
-      Array.isArray(result.resources)
-    ) {
-      const hasAdmin =
-        authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
-      const hasRead =
-        authCtx.scopes.includes("read") ||
-        authCtx.scopes.includes("write") ||
-        hasAdmin;
-      result.resources = result.resources.filter((r: { uri?: string }) => {
-        const isAdminRes = r.uri === "sqlite://audit";
-        if (isAdminRes) return hasAdmin;
-        return hasRead;
-      });
-    }
-    return result;
-  });
-
-  // Monkey-patch resources/templates/list
-  patchHandler(
-    "resources/templates/list",
-    (original) => async (request, extra) => {
-      const result: unknown = await original(request, extra);
-      const authCtx = getAuthContext();
-      if (
-        authCtx &&
-        result !== null &&
-        typeof result === "object" &&
-        "resourceTemplates" in result &&
-        Array.isArray(result.resourceTemplates)
-      ) {
-        const hasRead =
-          authCtx.scopes.includes("read") ||
-          authCtx.scopes.includes("write") ||
-          authCtx.scopes.includes("admin") ||
-          authCtx.scopes.includes("full");
-        if (!hasRead) {
-          result.resourceTemplates = [];
-        }
-      }
-      return result;
-    },
-  );
-
-  // Monkey-patch resources/read
-  patchHandler("resources/read", (original) => async (request, extra) => {
-    const authCtx = getAuthContext();
-    if (
-      authCtx &&
-      request !== null &&
-      typeof request === "object" &&
-      "params" in request &&
-      request.params !== null &&
-      typeof request.params === "object" &&
-      "uri" in request.params
-    ) {
-      const uri = request.params.uri;
-      if (typeof uri === "string") {
-        const hasAdmin =
-          authCtx.scopes.includes("admin") || authCtx.scopes.includes("full");
-        const hasRead =
-          authCtx.scopes.includes("read") ||
-          authCtx.scopes.includes("write") ||
-          hasAdmin;
-        const isAdminRes = uri === "sqlite://audit";
-
-        if (isAdminRes && !hasAdmin) {
-          throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
-        } else if (!hasRead) {
-          throw new InsufficientScopeError(["read"], authCtx.scopes);
-        }
-      }
-    }
-    return original(request, extra);
-  });
-
-  // Monkey-patch prompts/list
-  patchHandler("prompts/list", (original) => async (request, extra) => {
-    const result: unknown = await original(request, extra);
-    const authCtx = getAuthContext();
-    if (
-      authCtx &&
-      result !== null &&
-      typeof result === "object" &&
-      "prompts" in result &&
-      Array.isArray(result.prompts)
-    ) {
-      const hasRead =
-        authCtx.scopes.includes("read") ||
-        authCtx.scopes.includes("write") ||
-        authCtx.scopes.includes("admin") ||
-        authCtx.scopes.includes("full");
-      if (!hasRead) {
-        result.prompts = [];
-      }
-    }
-    return result;
-  });
-
-  // Monkey-patch prompts/get
-  patchHandler("prompts/get", (original) => async (request, extra) => {
-    const authCtx = getAuthContext();
-    if (authCtx) {
-      const hasRead =
-        authCtx.scopes.includes("read") ||
-        authCtx.scopes.includes("write") ||
-        authCtx.scopes.includes("admin") ||
-        authCtx.scopes.includes("full");
-      if (!hasRead) {
-        throw new InsufficientScopeError(["read"], authCtx.scopes);
-      }
-    }
-    return original(request, extra);
-  });
+  patchHandler("tools/list", wrapToolsListHandler);
+  patchHandler("tools/call", wrapToolsCallHandler);
+  patchHandler("resources/list", wrapResourcesListHandler);
+  patchHandler("resources/templates/list", wrapResourceTemplatesListHandler);
+  patchHandler("resources/read", wrapResourcesReadHandler);
+  patchHandler("prompts/list", wrapPromptsListHandler);
+  patchHandler("prompts/get", wrapPromptsGetHandler);
 }

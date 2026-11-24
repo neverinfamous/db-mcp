@@ -18,15 +18,19 @@ import {
 } from "./query-analysis-direct-preprocess.js";
 import { coerceSingleString } from "./schema-coercers.js";
 
+function isMapInstance(val: unknown): val is Map<unknown, unknown> {
+  return (
+    val instanceof Map ||
+    Object.prototype.toString.call(val) === "[object Map]"
+  );
+}
+
 export function hasForbiddenContainerKey(rawVal: unknown): boolean {
   if (typeof rawVal !== "object" || rawVal === null) {
     return false;
   }
-  if (
-    rawVal instanceof Map ||
-    Object.prototype.toString.call(rawVal) === "[object Map]"
-  ) {
-    for (const [k] of (rawVal as Map<unknown, unknown>).entries()) {
+  if (isMapInstance(rawVal)) {
+    for (const [k] of rawVal.entries()) {
       if (
         typeof k === "symbol" ||
         (typeof k === "string" && FORBIDDEN_SPATIAL_OWN_KEYS.has(k))

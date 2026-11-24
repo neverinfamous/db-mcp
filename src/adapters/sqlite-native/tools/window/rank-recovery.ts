@@ -157,6 +157,157 @@ export async function recoverNativeRankExplicitSchemaErr(
   throw schemaErr;
 }
 
+const RANK_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+
+interface RankTableCheck {
+  schema?: string;
+  table: string;
+}
+
+const findFirstValidRankCandidate = async <T extends { table: string }>(
+  adapter: NativeSqliteAdapter,
+  candidates: readonly T[],
+): Promise<{ candidate: T; check: RankTableCheck } | undefined> =>
+  candidates.reduce<
+    Promise<{ candidate: T; check: RankTableCheck } | undefined>
+  >(async (accPromise, cand) => {
+    const prev = await accPromise;
+    if (prev !== undefined) {
+      return prev;
+    }
+    const check = await tryValidateWindowTable(adapter, cand.table);
+    return check ? { candidate: cand, check } : undefined;
+  }, Promise.resolve(undefined));
+
+const tryRecoverDottedRankTable = async (
+  adapter: NativeSqliteAdapter,
+  input: WindowRankInput,
+): Promise<RankTableCheck | undefined> => {
+  const swappedRes = await tryResolveNativeWindowDottedSwappedOrSchemaCol(
+    adapter,
+    input.table,
+    input.orderBy,
+  );
+  if (swappedRes) {
+    input.table = swappedRes.resolvedTable;
+    if (swappedRes.swappedCol !== undefined) {
+      input.orderBy = swappedRes.swappedCol;
+    }
+    return swappedRes.tableCheck;
+  }
+  const splitTbl =
+    splitDottedTableColumn(input.table) ??
+    splitDottedTableColumn(unquoteIdentifier(input.table));
+  if (splitTbl === null) {
+    return undefined;
+  }
+  const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+  if (input.partitionBy === undefined && RANK_IDENT_RE.test(cleanOrderSchema)) {
+    const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
+    const candCheck = await tryValidateWindowTable(adapter, schemaTableCandidate);
+    if (candCheck) {
+      input.table = schemaTableCandidate;
+      input.orderBy = splitTbl.column;
+      return candCheck;
+    }
+  }
+  if (
+    input.partitionBy !== undefined &&
+    RANK_IDENT_RE.test(unquoteIdentifier(splitTbl.table))
+  ) {
+    const recombinedTable = `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`;
+    const recombinedCheck = await tryValidateWindowTable(adapter, recombinedTable);
+    if (recombinedCheck) {
+      input.table = recombinedTable;
+      input.orderBy = input.partitionBy;
+      input.partitionBy = undefined;
+      return recombinedCheck;
+    }
+  }
+  const splitRes = await resolveNativeWindowSplitTableOrSwapped(
+    adapter,
+    splitTbl.table,
+  );
+  if (splitRes === undefined) {
+    return undefined;
+  }
+  input.partitionBy ??= input.orderBy;
+  input.orderBy = splitTbl.column;
+  input.table = splitRes.resolvedTable;
+  return splitRes.tableCheck;
+};
+
+const tryRecoverRankPartitionSwap = async (
+  adapter: NativeSqliteAdapter,
+  input: WindowRankInput,
+  cleanSchemaCandidate: string,
+): Promise<RankTableCheck | undefined> => {
+  if (input.partitionBy === undefined || input.partitionBy.trim() === "") {
+    return undefined;
+  }
+  const rawPartition = input.partitionBy;
+  const cleanPartSchema = unquoteIdentifier(rawPartition.trim());
+  const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
+  const candidates: { table: string; orderBy?: string }[] = [
+    ...(RANK_IDENT_RE.test(cleanSchemaCandidate)
+      ? [
+          { table: `${cleanSchemaCandidate}.${rawPartition.trim()}` },
+          {
+            table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`,
+            orderBy: rawPartition,
+          },
+        ]
+      : []),
+    ...(RANK_IDENT_RE.test(cleanPartSchema)
+      ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }]
+      : []),
+    ...(RANK_IDENT_RE.test(cleanOrderSchema)
+      ? [
+          {
+            table: `${cleanOrderSchema}.${input.table.trim()}`,
+            orderBy: rawPartition,
+          },
+        ]
+      : []),
+  ];
+  const match = await findFirstValidRankCandidate(adapter, candidates);
+  if (match === undefined) {
+    return undefined;
+  }
+  input.table = match.candidate.table;
+  if (match.candidate.orderBy !== undefined) {
+    input.orderBy = match.candidate.orderBy;
+  }
+  input.partitionBy = undefined;
+  return match.check;
+};
+
+const tryRecoverRankDottedOrder = async (
+  adapter: NativeSqliteAdapter,
+  input: WindowRankInput,
+  cleanSchemaCandidate: string,
+): Promise<RankTableCheck | undefined> => {
+  if (!RANK_IDENT_RE.test(cleanSchemaCandidate) || !input.orderBy.includes(".")) {
+    return undefined;
+  }
+  const splitOrder =
+    splitDottedTableColumn(input.orderBy) ??
+    splitDottedTableColumn(unquoteIdentifier(input.orderBy));
+  if (splitOrder === null) {
+    return undefined;
+  }
+  const match = await findFirstValidRankCandidate(adapter, [
+    { table: `${cleanSchemaCandidate}.${splitOrder.table}` },
+    { table: `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}` },
+  ]);
+  if (match === undefined) {
+    return undefined;
+  }
+  input.table = match.candidate.table;
+  input.orderBy = splitOrder.column;
+  return match.check;
+};
+
 /**
  * Recover Code Mode table lookup failures caused by dotted or swapped args.
  */
@@ -165,7 +316,7 @@ export async function recoverNativeRankTableLookup(
   input: WindowRankInput,
   unsplitTableCandidate: string | undefined,
   err: unknown,
-): Promise<{ schema?: string; table: string }> {
+): Promise<RankTableCheck> {
   if (
     unsplitTableCandidate !== undefined &&
     (await tryValidateWindowTable(adapter, unsplitTableCandidate)) !== undefined
@@ -175,126 +326,28 @@ export async function recoverNativeRankTableLookup(
       "VALIDATION_ERROR",
     );
   }
-  const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
   if (input.table.includes(".")) {
-    const swappedRes = await tryResolveNativeWindowDottedSwappedOrSchemaCol(
-      adapter,
-      input.table,
-      input.orderBy,
-    );
-    if (swappedRes) {
-      input.table = swappedRes.resolvedTable;
-      if (swappedRes.swappedCol !== undefined) {
-        input.orderBy = swappedRes.swappedCol;
-      }
-      return swappedRes.tableCheck;
-    }
-    const splitTbl =
-      splitDottedTableColumn(input.table) ??
-      splitDottedTableColumn(unquoteIdentifier(input.table));
-    const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
-    if (
-      splitTbl !== null &&
-      input.partitionBy === undefined &&
-      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
-    ) {
-      const schemaTableCandidate = `${cleanOrderSchema}.${splitTbl.table}`;
-      const candCheck = await tryValidateWindowTable(
-        adapter,
-        schemaTableCandidate,
-      );
-      if (candCheck) {
-        input.table = schemaTableCandidate;
-        input.orderBy = splitTbl.column;
-        return candCheck;
-      }
-    }
-    if (
-      splitTbl !== null &&
-      input.partitionBy !== undefined &&
-      /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(unquoteIdentifier(splitTbl.table))
-    ) {
-      const recombinedTable = `${unquoteIdentifier(splitTbl.table)}.${quoteSingleIdentifier(`${unquoteIdentifier(splitTbl.column)}.${unquoteIdentifier(input.orderBy.trim())}`)}`;
-      const recombinedCheck = await tryValidateWindowTable(
-        adapter,
-        recombinedTable,
-      );
-      if (recombinedCheck) {
-        input.table = recombinedTable;
-        input.orderBy = input.partitionBy;
-        input.partitionBy = undefined;
-        return recombinedCheck;
-      }
-    }
-    if (splitTbl !== null) {
-      const splitRes = await resolveNativeWindowSplitTableOrSwapped(
-        adapter,
-        splitTbl.table,
-      );
-      if (splitRes !== undefined) {
-        input.partitionBy ??= input.orderBy;
-        input.orderBy = splitTbl.column;
-        input.table = splitRes.resolvedTable;
-        return splitRes.tableCheck;
-      }
+    const dottedCheck = await tryRecoverDottedRankTable(adapter, input);
+    if (dottedCheck !== undefined) {
+      return dottedCheck;
     }
   }
-  if (input.partitionBy !== undefined && input.partitionBy.trim() !== "") {
-    const rawPartition = input.partitionBy;
-    const cleanPartSchema = unquoteIdentifier(rawPartition.trim());
-    const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
-    const candidates: { table: string; orderBy?: string }[] = [
-      ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate)
-        ? [
-            { table: `${cleanSchemaCandidate}.${rawPartition.trim()}` },
-            {
-              table: `${cleanSchemaCandidate}.${input.orderBy.trim()}`,
-              orderBy: rawPartition,
-            },
-          ]
-        : []),
-      ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanPartSchema)
-        ? [{ table: `${cleanPartSchema}.${input.table.trim()}` }]
-        : []),
-      ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
-        ? [
-            {
-              table: `${cleanOrderSchema}.${input.table.trim()}`,
-              orderBy: rawPartition,
-            },
-          ]
-        : []),
-    ];
-    for (const cand of candidates) {
-      const check = await tryValidateWindowTable(adapter, cand.table);
-      if (check) {
-        input.table = cand.table;
-        if (cand.orderBy !== undefined) input.orderBy = cand.orderBy;
-        input.partitionBy = undefined;
-        return check;
-      }
-    }
+  const cleanSchemaCandidate = unquoteIdentifier(input.table.trim());
+  const swappedCheck = await tryRecoverRankPartitionSwap(
+    adapter,
+    input,
+    cleanSchemaCandidate,
+  );
+  if (swappedCheck !== undefined) {
+    return swappedCheck;
   }
-  if (
-    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanSchemaCandidate) &&
-    input.orderBy.includes(".")
-  ) {
-    const splitOrder =
-      splitDottedTableColumn(input.orderBy) ??
-      splitDottedTableColumn(unquoteIdentifier(input.orderBy));
-    if (splitOrder !== null) {
-      for (const cand of [
-        `${cleanSchemaCandidate}.${splitOrder.table}`,
-        `${unquoteIdentifier(splitOrder.table)}.${input.table.trim()}`,
-      ]) {
-        const check = await tryValidateWindowTable(adapter, cand);
-        if (check) {
-          input.table = cand;
-          input.orderBy = splitOrder.column;
-          return check;
-        }
-      }
-    }
+  const orderSplitCheck = await tryRecoverRankDottedOrder(
+    adapter,
+    input,
+    cleanSchemaCandidate,
+  );
+  if (orderSplitCheck !== undefined) {
+    return orderSplitCheck;
   }
   throw err;
 }
@@ -307,7 +360,7 @@ export async function recoverNativeRankOrderByErr(
   input: WindowRankInput,
   orderErr: unknown,
 ): Promise<{
-  tableCheck?: { schema?: string; table: string };
+  tableCheck?: RankTableCheck;
   orderByExpr: string;
 }> {
   if (
@@ -319,26 +372,24 @@ export async function recoverNativeRankOrderByErr(
     const cleanOrderSchema = unquoteIdentifier(input.orderBy.trim());
     const cleanTableSchema = unquoteIdentifier(input.table.trim());
     const candidates = [
-      ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOrderSchema)
-        ? [`${cleanOrderSchema}.${input.table.trim()}`]
+      ...(RANK_IDENT_RE.test(cleanOrderSchema)
+        ? [{ table: `${cleanOrderSchema}.${input.table.trim()}` }]
         : []),
-      ...(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanTableSchema)
-        ? [`${cleanTableSchema}.${input.orderBy.trim()}`]
+      ...(RANK_IDENT_RE.test(cleanTableSchema)
+        ? [{ table: `${cleanTableSchema}.${input.orderBy.trim()}` }]
         : []),
     ];
-    for (const cand of candidates) {
-      const check = await tryValidateWindowTable(adapter, cand);
-      if (check) {
-        input.table = cand;
-        input.orderBy = rawPart;
-        input.partitionBy = undefined;
-        const orderByExpr = await validateOrderByColumns(
-          adapter,
-          input.table,
-          input.orderBy,
-        );
-        return { tableCheck: check, orderByExpr };
-      }
+    const match = await findFirstValidRankCandidate(adapter, candidates);
+    if (match !== undefined) {
+      input.table = match.candidate.table;
+      input.orderBy = rawPart;
+      input.partitionBy = undefined;
+      const orderByExpr = await validateOrderByColumns(
+        adapter,
+        input.table,
+        input.orderBy,
+      );
+      return { tableCheck: match.check, orderByExpr };
     }
   }
   throw orderErr;

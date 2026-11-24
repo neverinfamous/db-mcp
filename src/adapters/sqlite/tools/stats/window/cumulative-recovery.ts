@@ -41,6 +41,117 @@ export interface PreparedCumulativeCodeMode<TInput> {
   rawSelectColumnsWasSingleString: boolean;
 }
 
+async function splitCumulativeRefWithDb(
+  adapter: SqliteAdapter,
+  rawVal: string,
+  schemaHint: unknown,
+): Promise<{ table: string; column: string } | null> {
+  const dbSplit = await resolveDottedWithOptionalSchema(
+    adapter,
+    rawVal.trim(),
+    schemaHint,
+  );
+  return dbSplit ?? splitRowNumberDottedRef(rawVal);
+}
+
+async function splitCumulativeOrderRefWithDb(
+  adapter: SqliteAdapter,
+  rawVal: string,
+  schemaHint: unknown,
+): Promise<{ table: string; column: string } | null> {
+  const trimmed = rawVal.trim();
+  const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
+  const modSuffix = modMatch?.[1];
+  const baseRef = modMatch
+    ? trimmed.slice(0, modMatch.index).trim()
+    : trimmed;
+  const dbSplit = await resolveDottedWithOptionalSchema(
+    adapter,
+    baseRef,
+    schemaHint,
+  );
+  if (dbSplit !== null) {
+    return {
+      table: dbSplit.table,
+      column: modSuffix ? `${dbSplit.column} ${modSuffix}` : dbSplit.column,
+    };
+  }
+  return splitRowNumberDottedRef(rawVal);
+}
+
+async function resolveCumulativeCandidateSplits(
+  adapter: SqliteAdapter,
+  rec: Record<string, unknown>,
+): Promise<{
+  unsplitTableCandidate: string | undefined;
+  unsplitMissingField: "column" | "orderBy";
+}> {
+  let unsplitTableCandidate: string | undefined;
+  let unsplitMissingField: "column" | "orderBy" = "column";
+
+  const isTableUnset = isUnsetIdent(rec["table"]);
+  const isColumnUnset = isUnsetIdent(rec["column"]);
+  const isOrderUnset = isUnsetIdent(rec["orderBy"]);
+
+  if (typeof rec["table"] === "string" && isColumnUnset) {
+    const split = await splitCumulativeRefWithDb(
+      adapter,
+      rec["table"],
+      rec["schema"],
+    );
+    if (split !== null) {
+      unsplitTableCandidate = rec["table"];
+      unsplitMissingField = "column";
+      rec["table"] = split.table;
+      rec["column"] = split.column;
+    }
+  } else if (typeof rec["column"] === "string" && isTableUnset) {
+    const split = await splitCumulativeRefWithDb(
+      adapter,
+      rec["column"],
+      rec["schema"],
+    );
+    if (split !== null) {
+      rec["table"] = split.table;
+      rec["column"] = split.column;
+    }
+  } else if (
+    typeof rec["table"] === "string" &&
+    !isColumnUnset &&
+    isOrderUnset
+  ) {
+    const split = await splitCumulativeRefWithDb(
+      adapter,
+      rec["table"],
+      rec["schema"],
+    );
+    if (split !== null) {
+      unsplitTableCandidate = rec["table"];
+      unsplitMissingField = "orderBy";
+      rec["table"] = split.table;
+      rec["orderBy"] = rec["column"];
+      rec["column"] = split.column;
+    }
+  }
+
+  if (
+    typeof rec["orderBy"] === "string" &&
+    !rec["orderBy"].includes(",") &&
+    isUnsetIdent(rec["table"])
+  ) {
+    const split = await splitCumulativeOrderRefWithDb(
+      adapter,
+      rec["orderBy"],
+      rec["schema"],
+    );
+    if (split !== null) {
+      rec["table"] = split.table;
+      rec["orderBy"] = split.column;
+    }
+  }
+  return { unsplitTableCandidate, unsplitMissingField };
+}
+
 /**
  * Prepare and validate Code Mode inputs for `windowRunningTotal` / `windowMovingAvg`.
  */
@@ -86,87 +197,8 @@ export async function prepareCodeModeStatsCumulativeCandidate(
   }
 
   const rec: Record<string, unknown> = { ...pre };
-  let unsplitTableCandidate: string | undefined;
-  let unsplitMissingField: "column" | "orderBy" = "column";
-
-  const splitRefWithDb = async (
-    rawVal: string,
-  ): Promise<{ table: string; column: string } | null> => {
-    const dbSplit = await resolveDottedWithOptionalSchema(
-      adapter,
-      rawVal.trim(),
-      rec["schema"],
-    );
-    return dbSplit ?? splitRowNumberDottedRef(rawVal);
-  };
-
-  const splitOrderRefWithDb = async (
-    rawVal: string,
-  ): Promise<{ table: string; column: string } | null> => {
-    const trimmed = rawVal.trim();
-    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-    const modSuffix = modMatch?.[1];
-    const baseRef = modMatch
-      ? trimmed.slice(0, modMatch.index).trim()
-      : trimmed;
-    const dbSplit = await resolveDottedWithOptionalSchema(
-      adapter,
-      baseRef,
-      rec["schema"],
-    );
-    if (dbSplit !== null) {
-      return {
-        table: dbSplit.table,
-        column: modSuffix ? `${dbSplit.column} ${modSuffix}` : dbSplit.column,
-      };
-    }
-    return splitRowNumberDottedRef(rawVal);
-  };
-
-  const isTableUnset = isUnsetIdent(rec["table"]);
-  const isColumnUnset = isUnsetIdent(rec["column"]);
-  const isOrderUnset = isUnsetIdent(rec["orderBy"]);
-
-  if (typeof rec["table"] === "string" && isColumnUnset) {
-    const split = await splitRefWithDb(rec["table"]);
-    if (split !== null) {
-      unsplitTableCandidate = rec["table"];
-      unsplitMissingField = "column";
-      rec["table"] = split.table;
-      rec["column"] = split.column;
-    }
-  } else if (typeof rec["column"] === "string" && isTableUnset) {
-    const split = await splitRefWithDb(rec["column"]);
-    if (split !== null) {
-      rec["table"] = split.table;
-      rec["column"] = split.column;
-    }
-  } else if (
-    typeof rec["table"] === "string" &&
-    !isColumnUnset &&
-    isOrderUnset
-  ) {
-    const split = await splitRefWithDb(rec["table"]);
-    if (split !== null) {
-      unsplitTableCandidate = rec["table"];
-      unsplitMissingField = "orderBy";
-      rec["table"] = split.table;
-      rec["orderBy"] = rec["column"];
-      rec["column"] = split.column;
-    }
-  }
-
-  if (
-    typeof rec["orderBy"] === "string" &&
-    !rec["orderBy"].includes(",") &&
-    isUnsetIdent(rec["table"])
-  ) {
-    const split = await splitOrderRefWithDb(rec["orderBy"]);
-    if (split !== null) {
-      rec["table"] = split.table;
-      rec["orderBy"] = split.column;
-    }
-  }
+  const { unsplitTableCandidate, unsplitMissingField } =
+    await resolveCumulativeCandidateSplits(adapter, rec);
 
   const expanded =
     methodName === "windowMovingAvg"

@@ -24,6 +24,7 @@ import {
   unwrapManageTableFields,
   unwrapManageTargetFields,
 } from "./tables-manage-preprocess.js";
+import { normalizeCreateTriggerRecord } from "./triggers-create-helpers.js";
 
 const stripBlankAliases = (
   rec: Record<string, unknown>,
@@ -289,94 +290,12 @@ export const preprocessCreateTriggerInput = (val: unknown): unknown => {
   }
   const safeInput = copySafeOwnProps(unwrapped);
   const resolved = resolveAliasesMoved(safeInput, CREATE_TRIGGER_ALIAS_MAP);
-  if (isRecord(resolved)) {
-    const rec = copySafeOwnProps(resolved);
-    stripNullFields(rec, [
-      "name",
-      "table",
-      "schema",
-      "timing",
-      "event",
-      "body",
-      "columns",
-      "whenClause",
-      "forEachRow",
-      "ifNotExists",
-      "temporary",
-      ...Object.keys(CREATE_TRIGGER_ALIAS_MAP),
-    ]);
-    for (const snakeAlias of [
-      "trigger_name",
-      "table_name",
-      "update_columns",
-      "when_clause",
-      "where_clause",
-      "for_each_row",
-      "if_not_exists",
-    ]) {
-      if (snakeAlias in rec) {
-        Reflect.deleteProperty(rec, snakeAlias);
-      }
-    }
-    unwrapManageTargetFields(rec, "name", [
-      "name",
-      "triggerName",
-      "trigger",
-      "schema",
-      "database",
-      "db",
-      "alias",
-      "timing",
-      "event",
-      "body",
-      "action",
-      "sql",
-      "statement",
-      "statements",
-      "whenClause",
-      "when",
-      "where",
-      "whereClause",
-      "condition",
-      "forEachRow",
-      "ifNotExists",
-      "temporary",
-      "temp",
-    ]);
-    unwrapManageTableFields(rec, ["table", "tableName", "tbl"]);
-    stripBlankAliases(rec, "table", ["tableName", "tbl"]);
-    stripBlankAliases(rec, "name", ["triggerName", "trigger"]);
-    stripBlankAliases(rec, "schema", ["database", "db", "alias"]);
-    stripBlankAliases(rec, "whenClause", [
-      "when",
-      "where",
-      "whereClause",
-      "condition",
-    ]);
-    stripBlankAliases(rec, "body", [
-      "action",
-      "sql",
-      "statement",
-      "statements",
-    ]);
-    const rawCols = rec["columns"];
-    const hasNonEmptyCols =
-      (Array.isArray(rawCols) && rawCols.length > 0) ||
-      (typeof rawCols === "string" && rawCols.trim() !== "");
-    if (hasNonEmptyCols) {
-      for (const k of ["updateColumns", "cols", "column", "col"]) {
-        const aliasVal = rec[k];
-        if (
-          (Array.isArray(aliasVal) && aliasVal.length === 0) ||
-          (typeof aliasVal === "string" && aliasVal.trim() === "")
-        ) {
-          Reflect.deleteProperty(rec, k);
-        }
-      }
-    }
-    return rec;
-  }
-  return resolved;
+  return isRecord(resolved)
+    ? normalizeCreateTriggerRecord(
+        copySafeOwnProps(resolved),
+        Object.keys(CREATE_TRIGGER_ALIAS_MAP),
+      )
+    : resolved;
 };
 
 const DROP_TRIGGER_ALIAS_MAP: Record<string, string> = {

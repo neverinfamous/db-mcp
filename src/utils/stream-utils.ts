@@ -25,14 +25,25 @@ export async function streamResultRows(
   const effectiveChunkSize = Math.max(1, chunkSize);
   const totalChunks = Math.ceil(rows.length / effectiveChunkSize);
 
-  for (let i = 0; i < totalChunks; i++) {
-    const start = i * effectiveChunkSize;
+  const emitChunk = async (chunkIndex: number): Promise<void> => {
+    if (chunkIndex >= totalChunks) {
+      return;
+    }
+    const start = chunkIndex * effectiveChunkSize;
     const end = Math.min(start + effectiveChunkSize, rows.length);
     const chunk = rows.slice(start, end);
 
     // Send the chunk as the progress message payload
-    await sendProgress(ctx, i + 1, totalChunks, JSON.stringify(chunk));
-  }
+    await sendProgress(
+      ctx,
+      chunkIndex + 1,
+      totalChunks,
+      JSON.stringify(chunk),
+    );
+    await emitChunk(chunkIndex + 1);
+  };
+
+  await emitChunk(0);
 
   return totalChunks;
 }

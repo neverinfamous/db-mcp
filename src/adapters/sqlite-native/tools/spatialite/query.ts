@@ -38,6 +38,87 @@ import {
   validateReadOnlySpatialFunctions,
 } from "../../../query-validation.js";
 
+function coerceSpatialBindParam(value: unknown): unknown {
+  if (typeof value === "number" && Number.isSafeInteger(value)) {
+    return BigInt(Object.is(value, -0) ? 0 : value);
+  }
+  return value;
+}
+
+function buildSpatialBindParams(
+  params: unknown[] | Record<string, unknown> | undefined,
+): unknown[] | Record<string, unknown> | undefined {
+  if (Array.isArray(params)) {
+    return params.map(coerceSpatialBindParam);
+  }
+  if (params === undefined) {
+    return undefined;
+  }
+  return Object.fromEntries(
+    Object.entries(params).map(([k, v]) => [k, coerceSpatialBindParam(v)]),
+  );
+}
+
+function formatSpatialQueryCatchError(error: unknown): Record<string, unknown> {
+  const msg = error instanceof Error ? error.message : String(error);
+  const errCode =
+    typeof error === "object" && error !== null && "code" in error
+      ? error.code
+      : undefined;
+  if (
+    msg.includes("does not return data") ||
+    errCode === "DB_READ_ONLY_VIOLATION" ||
+    msg.includes("Read-only mode")
+  ) {
+    return {
+      success: false,
+      error:
+        "This tool only supports SELECT queries. Use sqlite_write_query for INSERT/UPDATE/DELETE statements.",
+      code: "QUERY_NOT_SELECT",
+      category: "validation" as const,
+      recoverable: false,
+    };
+  }
+  return { ...formatHandlerError(error) };
+}
+
+function prepareSpatialReadSql(rawQuery: string, limit: number): {
+  finalQuery: string;
+  isLimitable: boolean;
+} {
+  let finalQuery = stripSqlComments(rawQuery).replace(/^[\s;]+|[\s;]+$/g, "");
+  if (finalQuery.length === 0) {
+    throw new ValidationError(
+      "Query cannot be empty. Provide a valid SELECT query.",
+      "VALIDATION_ERROR",
+    );
+  }
+
+  // Pre-validate unwrapped query so CTE writes (WITH ... DELETE/INSERT/UPDATE),
+  // stacked statements, mutating PRAGMAs, and mutating SpatiaLite functions are caught before subquery wrapping.
+  validateQuery(finalQuery, true);
+  validateReadOnlySpatialFunctions(finalQuery);
+
+  if (!hasBalancedParentheses(finalQuery)) {
+    throw new ValidationError(
+      "Invalid query: unbalanced parentheses or unclosed literal in SQL query",
+      "VALIDATION_ERROR",
+      { details: { sql: finalQuery } },
+    );
+  }
+
+  const cleanUpper = finalQuery.toUpperCase();
+  const isLimitable =
+    cleanUpper.startsWith("SELECT") ||
+    cleanUpper.startsWith("WITH") ||
+    cleanUpper.startsWith("VALUES");
+
+  if (isLimitable) {
+    finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${limit}`;
+  }
+  return { finalQuery, isLimitable };
+}
+
 /**
  * Execute spatial query
  */
@@ -61,66 +142,15 @@ export function createSpatialQueryTool(
           : SpatialQueryValidationSchema.parse(params);
 
         ensureSpatialite(adapter);
-
-        let finalQuery = stripSqlComments(input.query).replace(
-          /^[\s;]+|[\s;]+$/g,
-          "",
+        const { finalQuery, isLimitable } = prepareSpatialReadSql(
+          input.query,
+          input.limit,
         );
-
-        if (finalQuery.length === 0) {
-          return formatHandlerError(
-            new ValidationError(
-              "Query cannot be empty. Provide a valid SELECT query.",
-              "VALIDATION_ERROR",
-            ),
-          );
-        }
-
-        // Pre-validate unwrapped query so CTE writes (WITH ... DELETE/INSERT/UPDATE),
-        // stacked statements, mutating PRAGMAs, and mutating SpatiaLite functions are caught before subquery wrapping.
-        validateQuery(finalQuery, true);
-        validateReadOnlySpatialFunctions(finalQuery);
-
-        if (!hasBalancedParentheses(finalQuery)) {
-          throw new ValidationError(
-            "Invalid query: unbalanced parentheses or unclosed literal in SQL query",
-            "VALIDATION_ERROR",
-            { details: { sql: finalQuery } },
-          );
-        }
-
-        const cleanUpper = finalQuery.toUpperCase();
-
-        const isLimitable =
-          cleanUpper.startsWith("SELECT") ||
-          cleanUpper.startsWith("WITH") ||
-          cleanUpper.startsWith("VALUES");
-
-        if (isLimitable) {
-          finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${input.limit}`;
-        }
-
-        // better-sqlite3 binds JS `number` via sqlite3_bind_double (SQLITE_FLOAT),
-        // which causes SpatiaLite C functions (MakePoint, GeomFromText, SetSRID, ST_PointN)
-        // that strictly check sqlite3_value_type == SQLITE_INTEGER for SRID/index args to return NULL.
-        // Coercing safe integer JS numbers to BigInt binds them as SQLITE_INTEGER while
-        // nativeExecuteRead's normalizeSafeIntegerRow converts safe integer outputs back to Number.
-        const coerceSpatialParam = (v: unknown): unknown =>
-          typeof v === "number" && Number.isSafeInteger(v)
-            ? BigInt(Object.is(v, -0) ? 0 : v)
-            : v;
-        const spatialParams = Array.isArray(input.params)
-          ? input.params.map(coerceSpatialParam)
-          : input.params !== undefined
-            ? Object.fromEntries(
-                Object.entries(input.params).map(([k, v]) => [
-                  k,
-                  coerceSpatialParam(v),
-                ]),
-              )
-            : undefined;
-
-        const result = await adapter.executeReadQuery(finalQuery, spatialParams);
+        const spatialParams = buildSpatialBindParams(input.params);
+        const result = await adapter.executeReadQuery(
+          finalQuery,
+          spatialParams,
+        );
         const rows =
           !isLimitable && Array.isArray(result.rows)
             ? result.rows.slice(0, input.limit)
@@ -132,19 +162,7 @@ export function createSpatialQueryTool(
           rows,
         };
       } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        const errCode = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-        if (msg.includes("does not return data") || errCode === "DB_READ_ONLY_VIOLATION" || msg.includes("Read-only mode")) {
-          return {
-            success: false,
-            error:
-              "This tool only supports SELECT queries. Use sqlite_write_query for INSERT/UPDATE/DELETE statements.",
-            code: "QUERY_NOT_SELECT",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-        return formatHandlerError(error);
+        return formatSpatialQueryCatchError(error);
       }
     },
   };

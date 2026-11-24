@@ -50,6 +50,35 @@ const matchesResolvedTable = (
 const normTableName = (t: string): string =>
   unquoteIdentifier(t.trim()).trim().toLowerCase();
 
+async function applyDirectDottedColumnSplit(
+  adapter: SqliteAdapter,
+  copy: Record<string, unknown>,
+  key: "column" | "column2" | "groupColumn",
+  dottedVal: string | undefined,
+  resolvedTable: string,
+  schemaHint: string | undefined,
+  fallbackStrip: boolean,
+): Promise<void> {
+  if (dottedVal === undefined) return;
+  const splitCol = await resolveDottedWithOptionalSchema(
+    adapter,
+    dottedVal,
+    schemaHint,
+    false,
+  );
+  if (
+    splitCol !== null &&
+    normTableName(splitCol.table) === normTableName(resolvedTable)
+  ) {
+    copy[key] = splitCol.column;
+    return;
+  }
+  if (fallbackStrip) {
+    const stripped = matchesResolvedTable(dottedVal, resolvedTable);
+    if (stripped !== undefined) copy[key] = stripped;
+  }
+}
+
 async function prepareDirectHypothesisCandidate(
   adapter: SqliteAdapter,
   params: unknown,
@@ -66,22 +95,13 @@ async function prepareDirectHypothesisCandidate(
       directPre["schema"].trim() !== ""
         ? directPre["schema"]
         : undefined;
-    const dottedCol =
-      typeof directPre["column"] === "string" &&
-      directPre["column"].includes(".")
-        ? directPre["column"]
+    const pickDotted = (key: string): string | undefined =>
+      typeof directPre[key] === "string" && directPre[key].includes(".")
+        ? directPre[key]
         : undefined;
-    const dottedCol2 =
-      typeof directPre["column2"] === "string" &&
-      directPre["column2"].includes(".")
-        ? directPre["column2"]
-        : undefined;
-    const dottedGroupCol =
-      typeof directPre["groupColumn"] === "string" &&
-      directPre["groupColumn"].includes(".")
-        ? directPre["groupColumn"]
-        : undefined;
-
+    const dottedCol = pickDotted("column");
+    const dottedCol2 = pickDotted("column2");
+    const dottedGroupCol = pickDotted("groupColumn");
     const firstDotted = dottedCol ?? dottedCol2 ?? dottedGroupCol;
     if (firstDotted !== undefined) {
       const split = await resolveDottedWithOptionalSchema(
@@ -91,56 +111,34 @@ async function prepareDirectHypothesisCandidate(
         false,
       );
       if (split !== null) {
-        const copy: Record<string, unknown> = { ...directPre };
-        copy["table"] = split.table;
-        if (dottedCol !== undefined) {
-          const splitCol1 = await resolveDottedWithOptionalSchema(
-            adapter,
-            dottedCol,
-            schemaHint,
-            false,
-          );
-          if (
-            splitCol1 !== null &&
-            normTableName(splitCol1.table) === normTableName(split.table)
-          ) {
-            copy["column"] = splitCol1.column;
-          }
-        }
-        if (dottedCol2 !== undefined) {
-          const splitCol2 = await resolveDottedWithOptionalSchema(
-            adapter,
-            dottedCol2,
-            schemaHint,
-            false,
-          );
-          if (
-            splitCol2 !== null &&
-            normTableName(splitCol2.table) === normTableName(split.table)
-          ) {
-            copy["column2"] = splitCol2.column;
-          } else {
-            const stripped = matchesResolvedTable(dottedCol2, split.table);
-            if (stripped !== undefined) copy["column2"] = stripped;
-          }
-        }
-        if (dottedGroupCol !== undefined) {
-          const splitGrp = await resolveDottedWithOptionalSchema(
-            adapter,
-            dottedGroupCol,
-            schemaHint,
-            false,
-          );
-          if (
-            splitGrp !== null &&
-            normTableName(splitGrp.table) === normTableName(split.table)
-          ) {
-            copy["groupColumn"] = splitGrp.column;
-          } else {
-            const stripped = matchesResolvedTable(dottedGroupCol, split.table);
-            if (stripped !== undefined) copy["groupColumn"] = stripped;
-          }
-        }
+        const copy: Record<string, unknown> = { ...directPre, table: split.table };
+        await applyDirectDottedColumnSplit(
+          adapter,
+          copy,
+          "column",
+          dottedCol,
+          split.table,
+          schemaHint,
+          false,
+        );
+        await applyDirectDottedColumnSplit(
+          adapter,
+          copy,
+          "column2",
+          dottedCol2,
+          split.table,
+          schemaHint,
+          true,
+        );
+        await applyDirectDottedColumnSplit(
+          adapter,
+          copy,
+          "groupColumn",
+          dottedGroupCol,
+          split.table,
+          schemaHint,
+          true,
+        );
         candidateParams = copy;
       }
     }
@@ -150,6 +148,76 @@ async function prepareDirectHypothesisCandidate(
     input: HypothesisValidationSchema.parse(candidateParams),
     rawExpectedMeanInput,
   };
+}
+
+async function resolveHypothesisTableState(
+  adapter: SqliteAdapter,
+  input: HypothesisInput,
+  isCodeMode: boolean,
+  unsplitTableCandidate: string | undefined,
+): Promise<{
+  effectiveTable: string;
+  effectiveColumn: string;
+  effectiveColumn2: string | undefined;
+  effectiveGroupColumn: string | undefined;
+  tableCheck: { schema: string; table: string };
+}> {
+  if (input.schema !== undefined) {
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        adapter,
+        input.schema,
+        input.table,
+        input.column,
+        isCodeMode,
+      );
+      return {
+        effectiveTable: explicitTarget.effectiveTable,
+        effectiveColumn: explicitTarget.effectiveColumn ?? input.column,
+        effectiveColumn2: input.column2,
+        effectiveGroupColumn: input.groupColumn,
+        tableCheck: explicitTarget.tableCheck,
+      };
+    } catch (schemaErr: unknown) {
+      if (isCodeMode) {
+        return await recoverHypothesisExplicitSchemaErr(
+          adapter,
+          input.schema,
+          unsplitTableCandidate,
+          schemaErr,
+        );
+      }
+      throw schemaErr;
+    }
+  }
+  try {
+    const tableCheck = await validateTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    return {
+      effectiveTable: input.table,
+      effectiveColumn: input.column,
+      effectiveColumn2: input.column2,
+      effectiveGroupColumn: input.groupColumn,
+      tableCheck,
+    };
+  } catch (err: unknown) {
+    if (!isCodeMode) throw err;
+    return recoverHypothesisTableLookup(
+      adapter,
+      input,
+      {
+        effectiveTable: input.table,
+        effectiveColumn: input.column,
+        effectiveColumn2: input.column2,
+        effectiveGroupColumn: input.groupColumn,
+      },
+      unsplitTableCandidate,
+      err,
+    );
+  }
 }
 
 export async function resolveHypothesisInputAndTarget(
@@ -174,67 +242,18 @@ export async function resolveHypothesisInputAndTarget(
     rawExpectedMeanInput = prepared.rawExpectedMeanInput;
   }
 
-  let effectiveTable = input.table;
-  let effectiveColumn = input.column;
-  let effectiveColumn2 = input.column2;
-  let effectiveGroupColumn = input.groupColumn;
-  let tableCheck: { schema: string; table: string };
-
-  if (input.schema !== undefined) {
-    try {
-      const explicitTarget = await resolveExplicitStatsSchemaTarget(
-        adapter,
-        input.schema,
-        effectiveTable,
-        effectiveColumn,
-        isCodeMode,
-      );
-      effectiveTable = explicitTarget.effectiveTable;
-      if (explicitTarget.effectiveColumn !== undefined) {
-        effectiveColumn = explicitTarget.effectiveColumn;
-      }
-      tableCheck = explicitTarget.tableCheck;
-    } catch (schemaErr: unknown) {
-      if (isCodeMode) {
-        return await recoverHypothesisExplicitSchemaErr(
-          adapter,
-          input.schema,
-          unsplitTableCandidate,
-          schemaErr,
-        );
-      }
-      throw schemaErr;
-    }
-  } else {
-    try {
-      tableCheck = await validateTableExists(
-        adapter,
-        effectiveTable,
-        isCodeMode,
-      );
-    } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
-      const recovered = await recoverHypothesisTableLookup(
-        adapter,
-        input,
-        {
-          effectiveTable,
-          effectiveColumn,
-          effectiveColumn2,
-          effectiveGroupColumn,
-        },
-        unsplitTableCandidate,
-        err,
-      );
-      effectiveTable = recovered.effectiveTable;
-      effectiveColumn = recovered.effectiveColumn;
-      effectiveColumn2 = recovered.effectiveColumn2;
-      effectiveGroupColumn = recovered.effectiveGroupColumn;
-      tableCheck = recovered.tableCheck;
-    }
-  }
+  const {
+    effectiveTable,
+    effectiveColumn,
+    effectiveColumn2,
+    effectiveGroupColumn,
+    tableCheck,
+  } = await resolveHypothesisTableState(
+    adapter,
+    input,
+    isCodeMode,
+    unsplitTableCandidate,
+  );
 
   const colsToValidate = [effectiveColumn];
   if (input.testType === "ttest_two") {

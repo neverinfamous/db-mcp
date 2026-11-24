@@ -77,6 +77,10 @@ export interface McpServerConfig {
  * Layers may carry an incomplete `audit` block (e.g. only `redact`), which is
  * merged with defaults and validated by `resolveServerConfig`.
  */
-export type McpServerConfigLayer = Omit<Partial<McpServerConfig>, "audit"> & {
+export type McpServerConfigLayer = Omit<
+  Partial<McpServerConfig>,
+  "audit" | "oauth"
+> & {
   audit?: Partial<AuditConfig>;
+  oauth?: Partial<OAuthConfig>;
 };

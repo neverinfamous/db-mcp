@@ -47,6 +47,77 @@ export function buildTextTransformValueExpr(quotedCol: string): string {
   return `CASE WHEN typeof(${quotedCol}) = 'blob' THEN CAST(${quotedCol} AS TEXT) ELSE ${quotedCol} END`;
 }
 
+async function fetchSelectTableRows(
+  adapter: SqliteAdapter,
+  tableCheck: { schema: string; table: string },
+): Promise<Record<string, unknown>[]> {
+  const lowerTable = tableCheck.table.toLowerCase();
+  const isTempSystemTable =
+    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
+  const pragmaQuery =
+    tableCheck.schema && !isTempSystemTable
+      ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_xinfo(${quoteSingleIdentifier(tableCheck.table)})`
+      : `PRAGMA table_xinfo(${quoteSingleIdentifier(tableCheck.table)})`;
+
+  try {
+    const tableInfo = await adapter.executeReadQuery(pragmaQuery);
+    return (tableInfo.rows ?? []).filter((r) => Number(r["hidden"] ?? 0) !== 1);
+  } catch {
+    return [];
+  }
+}
+
+function formatPrimaryKeyExpr(pkCols: Record<string, unknown>[]): string {
+  const formatPkCol = (c: Record<string, unknown> | undefined): string => {
+    const pkCol = quoteSingleIdentifier(
+      typeof c?.["name"] === "string" ? c["name"] : "",
+    );
+    return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) WHEN typeof(${pkCol}) = 'integer' AND (${pkCol} > 9007199254740991 OR ${pkCol} < -9007199254740991) THEN CAST(${pkCol} AS TEXT) ELSE ${pkCol} END`;
+  };
+  return pkCols.length === 1
+    ? formatPkCol(pkCols[0])
+    : `json_array(${pkCols.map((c) => formatPkCol(c)).join(", ")})`;
+}
+
+function expandWildcardSelectCols(
+  selectCols: string,
+  tableRows: Record<string, unknown>[],
+): string {
+  if (!selectCols.startsWith("*, ") || tableRows.length === 0) {
+    return selectCols;
+  }
+  const expandedCols = tableRows
+    .filter(
+      (r): r is Record<string, unknown> & { name: string } =>
+        typeof r["name"] === "string",
+    )
+    .map((r) => formatTextColumnValueExpr(quoteSingleIdentifier(r.name)));
+  return expandedCols.length > 0
+    ? `${expandedCols.join(", ")}, ${selectCols.slice(3)}`
+    : selectCols;
+}
+
+function isMissingRowidError(err: unknown, rowidAlias: string): boolean {
+  if (
+    err instanceof Error &&
+    (err.message.includes(`no such column: ${rowidAlias}`) ||
+      err.message.includes(`Column '${rowidAlias}' not found`) ||
+      err.message.includes("no such column: rowid") ||
+      err.message.includes("Column 'rowid' not found"))
+  ) {
+    return true;
+  }
+  return (
+    isDbMcpError(err) &&
+    err.code === "COLUMN_NOT_FOUND" &&
+    err.details !== undefined &&
+    err.details !== null &&
+    "resourceName" in err.details &&
+    (err.details["resourceName"] === rowidAlias ||
+      err.details["resourceName"] === "rowid")
+  );
+}
+
 /**
  * Build SELECT SQL with an unshadowed rowid or WITHOUT ROWID primary key fallback.
  */
@@ -56,24 +127,7 @@ export async function buildRegexSelectSql(
   tableCheck: { schema: string; table: string },
   selectCols: string,
 ): Promise<string> {
-  const lowerTable = tableCheck.table.toLowerCase();
-  const isTempSystemTable =
-    lowerTable === "sqlite_temp_master" || lowerTable === "sqlite_temp_schema";
-  const pragmaQuery =
-    tableCheck.schema && !isTempSystemTable
-      ? `PRAGMA ${quoteSingleIdentifier(tableCheck.schema)}.table_xinfo(${quoteSingleIdentifier(tableCheck.table)})`
-      : `PRAGMA table_xinfo(${quoteSingleIdentifier(tableCheck.table)})`;
-
-  let tableRows: Record<string, unknown>[];
-  try {
-    const tableInfo = await adapter.executeReadQuery(pragmaQuery);
-    tableRows = (tableInfo.rows ?? []).filter(
-      (r) => Number(r["hidden"] ?? 0) !== 1,
-    );
-  } catch {
-    tableRows = [];
-  }
-
+  const tableRows = await fetchSelectTableRows(adapter, tableCheck);
   const pkCols = tableRows
     .filter((r) => "pk" in r && Number(r["pk"]) > 0)
     .sort((a, b) => Number(a["pk"]) - Number(b["pk"]));
@@ -98,71 +152,29 @@ export async function buildRegexSelectSql(
   const outRowidAlias = hasUserMcpRowidCol
     ? "__mcp_internal_rowid_99__"
     : "__mcp_rowid__";
-
-  const formatPkExpr = (): string => {
-    const formatPkCol = (c: Record<string, unknown> | undefined): string => {
-      const pkCol = quoteSingleIdentifier(
-        typeof c?.["name"] === "string" ? c["name"] : "",
-      );
-      return `CASE WHEN typeof(${pkCol}) = 'blob' THEN quote(${pkCol}) WHEN typeof(${pkCol}) = 'integer' AND (${pkCol} > 9007199254740991 OR ${pkCol} < -9007199254740991) THEN CAST(${pkCol} AS TEXT) ELSE ${pkCol} END`;
-    };
-    return pkCols.length === 1
-      ? formatPkCol(pkCols[0])
-      : `json_array(${pkCols.map((c) => formatPkCol(c)).join(", ")})`;
-  };
-
-  let effectiveSelectCols = selectCols;
-  if (selectCols.startsWith("*, ") && tableRows.length > 0) {
-    const expandedCols = tableRows
-      .filter(
-        (r): r is Record<string, unknown> & { name: string } =>
-          typeof r["name"] === "string",
-      )
-      .map((r) => formatTextColumnValueExpr(quoteSingleIdentifier(r.name)));
-    if (expandedCols.length > 0) {
-      effectiveSelectCols = `${expandedCols.join(", ")}, ${selectCols.slice(3)}`;
-    }
-  }
-
+  const effectiveSelectCols = expandWildcardSelectCols(selectCols, tableRows);
   const unshadowedAlias = ROWID_ALIASES.find(
     (alias) => !userNonPkCols.has(alias),
   );
   if (unshadowedAlias === undefined) {
-    if (pkCols.length > 0) {
-      return `SELECT ${formatPkExpr()} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`;
-    }
-    return `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
+    return pkCols.length > 0
+      ? `SELECT ${formatPrimaryKeyExpr(pkCols)} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`
+      : `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
   }
-  const rowidAlias = unshadowedAlias;
-  const rowidExpr = `CASE WHEN typeof(${rowidAlias}) = 'integer' AND (${rowidAlias} > 9007199254740991 OR ${rowidAlias} < -9007199254740991) THEN CAST(${rowidAlias} AS TEXT) ELSE ${rowidAlias} END`;
 
+  const rowidExpr = `CASE WHEN typeof(${unshadowedAlias}) = 'integer' AND (${unshadowedAlias} > 9007199254740991 OR ${unshadowedAlias} < -9007199254740991) THEN CAST(${unshadowedAlias} AS TEXT) ELSE ${unshadowedAlias} END`;
   try {
     await adapter.executeReadQuery(
-      `SELECT ${rowidAlias} FROM ${tableSql} LIMIT 1`,
+      `SELECT ${unshadowedAlias} FROM ${tableSql} LIMIT 1`,
     );
     return `SELECT ${rowidExpr} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`;
   } catch (err: unknown) {
-    const isRowidError =
-      (err instanceof Error &&
-        (err.message.includes(`no such column: ${rowidAlias}`) ||
-          err.message.includes(`Column '${rowidAlias}' not found`) ||
-          err.message.includes("no such column: rowid") ||
-          err.message.includes("Column 'rowid' not found"))) ||
-      (isDbMcpError(err) &&
-        err.code === "COLUMN_NOT_FOUND" &&
-        err.details !== undefined &&
-        err.details !== null &&
-        "resourceName" in err.details &&
-        (err.details["resourceName"] === rowidAlias ||
-          err.details["resourceName"] === "rowid"));
-    if (!isRowidError) {
+    if (!isMissingRowidError(err, unshadowedAlias)) {
       throw err;
     }
-
-    if (pkCols.length > 0) {
-      return `SELECT ${formatPkExpr()} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`;
-    }
-    return `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
+    return pkCols.length > 0
+      ? `SELECT ${formatPrimaryKeyExpr(pkCols)} as ${outRowidAlias}, ${effectiveSelectCols} FROM ${tableSql}`
+      : `SELECT ${effectiveSelectCols} FROM ${tableSql}`;
   }
 }
 

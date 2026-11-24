@@ -80,6 +80,115 @@ export {
   type ExistsInput,
 };
 
+const NULLABLE_FILTER_KEYS = [
+  "column",
+  "columnName",
+  "distinct",
+  "conditions",
+  "whereClause",
+  "schema",
+  "tableName",
+  "idColumn",
+  "rowId",
+  "limit",
+  "selectColumns",
+  "returnColumns",
+  "select",
+  "columns",
+  "cols",
+  "fields",
+  "columnNames",
+  "maxResults",
+  "maxRows",
+] as const;
+
+const stripNullAndSplitFilterColumn = (
+  target: Record<string, unknown>,
+): void => {
+  if (
+    target["tableName"] !== undefined &&
+    typeof target["tableName"] !== "string"
+  ) {
+    Reflect.deleteProperty(target, "tableName");
+  }
+  for (const key of NULLABLE_FILTER_KEYS) {
+    if (target[key] === null) {
+      Reflect.deleteProperty(target, key);
+    }
+  }
+  if (target["table"] === undefined && typeof target["column"] === "string") {
+    const split =
+      splitDottedTableColumn(target["column"]) ??
+      splitDottedTableColumn(unquoteIdentifier(target["column"]));
+    if (split !== null) {
+      target["table"] = split.table;
+      target["column"] = split.column;
+    }
+  }
+};
+
+const tryParseConvenienceWhereJson = (
+  trimmedWhere: string,
+): unknown[] | Record<string, unknown> | undefined => {
+  if (
+    !(
+      (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+      (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
+    )
+  ) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmedWhere);
+    return Array.isArray(parsed) || isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const normalizeFilterWhereAndConditions = (
+  target: Record<string, unknown>,
+): void => {
+  if (typeof target["conditions"] === "string") {
+    try {
+      const parsed: unknown = JSON.parse(target["conditions"]);
+      if (!Array.isArray(parsed) && !isRecord(parsed)) {
+        target["whereClause"] = target["conditions"];
+        Reflect.deleteProperty(target, "conditions");
+      }
+    } catch {
+      target["whereClause"] = target["conditions"];
+      Reflect.deleteProperty(target, "conditions");
+    }
+  } else if (target["whereClause"] !== undefined) {
+    if (
+      Array.isArray(target["whereClause"]) ||
+      isRecord(target["whereClause"])
+    ) {
+      target["conditions"] = target["whereClause"];
+      Reflect.deleteProperty(target, "whereClause");
+    } else if (
+      typeof target["whereClause"] === "string" &&
+      target["conditions"] === undefined
+    ) {
+      const parsed = tryParseConvenienceWhereJson(target["whereClause"].trim());
+      if (parsed !== undefined) {
+        target["conditions"] = parsed;
+        Reflect.deleteProperty(target, "whereClause");
+      }
+    }
+  }
+  if (typeof target["whereClause"] === "string") {
+    if (/^\s*where\s*$/i.test(target["whereClause"])) {
+      target["whereClause"] = "";
+    } else if (/^\s*where(?:\s+\S|\s*\()/i.test(target["whereClause"])) {
+      target["whereClause"] = target["whereClause"]
+        .replace(/^\s*where(?:\s+|(?=\())/i, "")
+        .trim();
+    }
+  }
+};
+
 export const preprocessFilterParams = (
   val: unknown,
   extraAliases?: Record<string, string>,
@@ -98,115 +207,35 @@ export const preprocessFilterParams = (
     ...extraAliases,
   };
   const resolved = resolveAliases(val, aliases);
-  if (isRecord(resolved)) {
-    const target: Record<string, unknown> = { ...resolved };
-    const unpackedTable = coerceSetToArray(target["table"]);
-    if (
-      target["schema"] === undefined &&
-      Array.isArray(unpackedTable) &&
-      unpackedTable.length === 2 &&
-      typeof unpackedTable[0] === "string" &&
-      typeof unpackedTable[1] === "string"
-    ) {
-      target["schema"] = unpackedTable[0];
-      target["table"] = unpackedTable[1];
-    }
-    unwrapSingleStringIdentifiers(target, [
-      "table",
-      "tableName",
-      "schema",
-      "column",
-      "columnName",
-      "column1",
-      "column2",
-      "idColumn",
-    ]);
-    if (target["tableName"] !== undefined && typeof target["tableName"] !== "string") {
-      delete target["tableName"];
-    }
-    if (target["column"] === null) delete target["column"];
-    if (target["columnName"] === null) delete target["columnName"];
-    if (target["distinct"] === null) delete target["distinct"];
-    if (target["conditions"] === null) delete target["conditions"];
-    if (target["whereClause"] === null) delete target["whereClause"];
-    if (target["schema"] === null) delete target["schema"];
-    if (target["tableName"] === null) delete target["tableName"];
-    if (target["idColumn"] === null) delete target["idColumn"];
-    if (target["rowId"] === null) delete target["rowId"];
-    if (target["limit"] === null) delete target["limit"];
-    if (target["selectColumns"] === null) delete target["selectColumns"];
-    if (target["returnColumns"] === null) delete target["returnColumns"];
-    if (target["select"] === null) delete target["select"];
-    if (target["columns"] === null) delete target["columns"];
-    if (target["cols"] === null) delete target["cols"];
-    if (target["fields"] === null) delete target["fields"];
-    if (target["columnNames"] === null) delete target["columnNames"];
-    if (target["maxResults"] === null) delete target["maxResults"];
-    if (target["maxRows"] === null) delete target["maxRows"];
-    if (
-      target["table"] === undefined &&
-      typeof target["column"] === "string"
-    ) {
-      const split =
-        splitDottedTableColumn(target["column"]) ??
-        splitDottedTableColumn(unquoteIdentifier(target["column"]));
-      if (split !== null) {
-        target["table"] = split.table;
-        target["column"] = split.column;
-      }
-    }
-    applySchemaToTable(target);
-    if (typeof target["conditions"] === "string") {
-      try {
-        const parsed = JSON.parse(target["conditions"]) as unknown;
-        if (!Array.isArray(parsed) && !isRecord(parsed)) {
-          target["whereClause"] = target["conditions"];
-          delete target["conditions"];
-        }
-      } catch {
-        target["whereClause"] = target["conditions"];
-        delete target["conditions"];
-      }
-    } else if (target["whereClause"] !== undefined) {
-      if (
-        Array.isArray(target["whereClause"]) ||
-        isRecord(target["whereClause"])
-      ) {
-        target["conditions"] = target["whereClause"];
-        delete target["whereClause"];
-      } else if (
-        typeof target["whereClause"] === "string" &&
-        target["conditions"] === undefined
-      ) {
-        const trimmedWhere = target["whereClause"].trim();
-        if (
-          (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
-          (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
-        ) {
-          try {
-            const parsed = JSON.parse(trimmedWhere) as unknown;
-            if (Array.isArray(parsed) || isRecord(parsed)) {
-              target["conditions"] = parsed;
-              delete target["whereClause"];
-            }
-          } catch {
-            // Leave as SQL whereClause (e.g. bracketed identifier `[col] = 1`)
-          }
-        }
-      }
-    }
-    if (typeof target["whereClause"] === "string") {
-      if (/^\s*where\s*$/i.test(target["whereClause"])) {
-        target["whereClause"] = "";
-      } else if (/^\s*where(?:\s+\S|\s*\()/i.test(target["whereClause"])) {
-        target["whereClause"] = target["whereClause"]
-          .replace(/^\s*where(?:\s+|(?=\())/i, "")
-          .trim();
-      }
-    }
-    return target;
+  if (!isRecord(resolved)) {
+    return resolved;
   }
-  return resolved;
+  const target: Record<string, unknown> = { ...resolved };
+  const unpackedTable = coerceSetToArray(target["table"]);
+  if (
+    target["schema"] === undefined &&
+    Array.isArray(unpackedTable) &&
+    unpackedTable.length === 2 &&
+    typeof unpackedTable[0] === "string" &&
+    typeof unpackedTable[1] === "string"
+  ) {
+    target["schema"] = unpackedTable[0];
+    target["table"] = unpackedTable[1];
+  }
+  unwrapSingleStringIdentifiers(target, [
+    "table",
+    "tableName",
+    "schema",
+    "column",
+    "columnName",
+    "column1",
+    "column2",
+    "idColumn",
+  ]);
+  stripNullAndSplitFilterColumn(target);
+  applySchemaToTable(target);
+  normalizeFilterWhereAndConditions(target);
+  return target;
 };
 
 const coerceOptionalRegistrationConditions = (val: unknown): unknown =>

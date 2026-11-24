@@ -9,33 +9,26 @@ import type {
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   formatHandlerError,
-  ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import { write } from "../../../../utils/annotations.js";
-import {
-  validateIdentifier,
-  sanitizeIdentifier,
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { coerceSingleString } from "./schema-coercers.js";
 import {
   CreateSpatialTableCodeModeValidationSchema,
   CreateSpatialTableSchema,
   CreateSpatialTableValidationSchema,
-  VALID_GEOMETRY_TYPES,
-  VALID_COLUMN_TYPES,
 } from "./schemas.js";
 import { ensureSpatialite } from "./loader.js";
 import { SpatialiteCreateTableOutputSchema } from "../../../sqlite/schemas/index.js";
+import { verifyExistingSpatialTable } from "./table-helpers.js";
 import {
-  RESERVED_SPATIAL_COLUMNS,
-  normalizeSpatialTableName,
-  normalizeSpatialColumnName,
-  verifyExistingSpatialTable,
-} from "./table-helpers.js";
-import { getKnownSchemas } from "./analysis-targets.js";
+  buildSpatialAdditionalColumnDefs,
+  executeAtomicSpatialTableCreation,
+  resolveCreateTableAndGeomColumn,
+  validateCreateTableExplicitSchema,
+  validateSpatialTableAndGeometrySpec,
+} from "./table-create-helpers.js";
 
 const GEOM_COL_KEY_CANDIDATES = [
   "geometryColumn",
@@ -74,6 +67,124 @@ function hasExplicitCodeModeGeometryColumn(rawParams: unknown): boolean {
   });
 }
 
+async function validateAndCheckSpatialTableCreate(
+  adapter: NativeSqliteAdapter,
+  input: ReturnType<typeof CreateSpatialTableValidationSchema.parse>,
+  tableName: string,
+  geometryColumn: string,
+  isCodeMode: boolean,
+): Promise<
+  | {
+      ok: true;
+      geometryType: string;
+      dimension: string;
+      columns: string[];
+    }
+  | { ok: false; response: Record<string, unknown> | ErrorResponse }
+> {
+  const specCheck = validateSpatialTableAndGeometrySpec(
+    tableName,
+    input.geometryType,
+    geometryColumn,
+    input.dimension,
+    isCodeMode,
+  );
+  if (!specCheck.ok) {
+    return specCheck;
+  }
+  const colsCheck = buildSpatialAdditionalColumnDefs(
+    input.additionalColumns,
+    tableName,
+    geometryColumn,
+    isCodeMode,
+  );
+  if (!colsCheck.ok) {
+    return colsCheck;
+  }
+  const existingCheckResult = await verifyExistingSpatialTable(adapter, {
+    tableName,
+    geometryColumn,
+    geometryType: specCheck.geometryType,
+    dimension: specCheck.dimension,
+    srid: input.srid,
+    additionalColumns: input.additionalColumns,
+  });
+  if (existingCheckResult !== null) {
+    return { ok: false, response: existingCheckResult };
+  }
+  return {
+    ok: true,
+    geometryType: specCheck.geometryType,
+    dimension: specCheck.dimension,
+    columns: colsCheck.columns,
+  };
+}
+
+async function handleCreateSpatialTable(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    const input = isCodeMode
+      ? CreateSpatialTableCodeModeValidationSchema.parse(params)
+      : CreateSpatialTableValidationSchema.parse(params);
+
+    validateCreateTableExplicitSchema(input.schema, isCodeMode);
+    const rawGeometryColumnProvided = isCodeMode
+      ? hasExplicitCodeModeGeometryColumn(params)
+      : false;
+
+    ensureSpatialite(adapter);
+
+    const { tableName, geometryColumn } =
+      await resolveCreateTableAndGeomColumn(
+        adapter,
+        input.tableName,
+        input.geometryColumn,
+        isCodeMode,
+        rawGeometryColumnProvided,
+      );
+
+    const validated = await validateAndCheckSpatialTableCreate(
+      adapter,
+      input,
+      tableName,
+      geometryColumn,
+      isCodeMode,
+    );
+    if (!validated.ok) {
+      return validated.response;
+    }
+
+    const atomicFailure = await executeAtomicSpatialTableCreation(
+      adapter,
+      tableName,
+      geometryColumn,
+      validated.geometryType,
+      validated.dimension,
+      input.srid,
+      validated.columns,
+    );
+    if (atomicFailure !== null) {
+      return atomicFailure;
+    }
+
+    return {
+      success: true,
+      message: `Spatial table '${tableName}' created`,
+      tableName,
+      geometryColumn,
+      geometryType: validated.geometryType,
+      dimension: validated.dimension,
+      srid: input.srid,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
 /**
  * Create spatial table
  */
@@ -89,333 +200,7 @@ export function createSpatialTableTool(
     outputSchema: SpatialiteCreateTableOutputSchema,
     requiredScopes: ["write"],
     annotations: write("SpatiaLite Create Table"),
-    handler: async (params: unknown, context: RequestContext) => {
-      try {
-        const isCodeMode = context.isCodeMode === true;
-        const input = isCodeMode
-          ? CreateSpatialTableCodeModeValidationSchema.parse(params)
-          : CreateSpatialTableValidationSchema.parse(params);
-
-        if (input.schema !== undefined) {
-          const trimmedSchema = input.schema.trim();
-          const normSchema = (
-            isCodeMode
-              ? unquoteIdentifier(trimmedSchema).trim()
-              : trimmedSchema
-          ).toLowerCase();
-          if (trimmedSchema === "" || normSchema === "") {
-            throw new ValidationError(
-              "Invalid identifier: schema cannot be empty.",
-              "VALIDATION_ERROR",
-            );
-          }
-          if (normSchema !== "main") {
-            throw new ValidationError(
-              `Invalid identifier "${trimmedSchema}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
-              "VALIDATION_ERROR",
-            );
-          }
-        }
-
-        const rawGeometryColumnProvided = isCodeMode
-          ? hasExplicitCodeModeGeometryColumn(params)
-          : false;
-
-        ensureSpatialite(adapter);
-
-        let rawGeomColInput = input.geometryColumn;
-        let tableName = normalizeSpatialTableName(input.tableName);
-        const parsedTableRef = parseTableReference(tableName);
-        if (
-          parsedTableRef.schema !== undefined &&
-          parsedTableRef.schema.toLowerCase() !== "main"
-        ) {
-          const schemaLower = parsedTableRef.schema.toLowerCase();
-          const knownSchemas =
-            schemaLower === "temp"
-              ? ["main", "temp"]
-              : await getKnownSchemas(adapter);
-          if (
-            isCodeMode &&
-            !knownSchemas.includes(schemaLower) &&
-            parsedTableRef.table.trim() !== "" &&
-            !parsedTableRef.table.includes(".") &&
-            (!rawGeometryColumnProvided ||
-              normalizeSpatialColumnName(
-                rawGeomColInput,
-                parsedTableRef.schema,
-              ).toLowerCase() === parsedTableRef.table.toLowerCase())
-          ) {
-            tableName = parsedTableRef.schema;
-            rawGeomColInput = parsedTableRef.table;
-          } else {
-            throw new ValidationError(
-              `Invalid identifier "${tableName}": SpatiaLite spatial tables are only supported in the 'main' schema.`,
-              "VALIDATION_ERROR",
-            );
-          }
-        }
-        const geometryColumn = normalizeSpatialColumnName(
-          rawGeomColInput,
-          tableName,
-        );
-
-        // Use canonical identifier validation (CWE-89 remediation)
-        try {
-          validateIdentifier(tableName);
-        } catch (e) {
-          return {
-            success: false,
-            error: e instanceof Error ? e.message : "Invalid table name",
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        const geometryType = (
-          isCodeMode
-            ? unquoteIdentifier(input.geometryType.trim()).trim()
-            : input.geometryType.trim()
-        ).toUpperCase();
-        if (!(VALID_GEOMETRY_TYPES as readonly string[]).includes(geometryType)) {
-          return {
-            success: false,
-            error: `Invalid geometry type: '${input.geometryType.substring(0, 50)}'. Must be one of: ${VALID_GEOMETRY_TYPES.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        // Validate geometry column name (CWE-89 remediation — M-1a)
-        try {
-          validateIdentifier(geometryColumn);
-        } catch (e) {
-          return {
-            success: false,
-            error:
-              e instanceof Error ? e.message : "Invalid geometry column name",
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        if (RESERVED_SPATIAL_COLUMNS.has(geometryColumn.toLowerCase())) {
-          return {
-            success: false,
-            error: `Geometry column cannot be named '${geometryColumn}' as it is reserved for the primary key or SQLite rowid.`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        // Validate dimension
-        const validDimensions = ["XY", "XYZ", "XYM", "XYZM", "2D", "3D"];
-        let dimension = (
-          isCodeMode
-            ? unquoteIdentifier(input.dimension.trim()).trim()
-            : input.dimension.trim()
-        ).toUpperCase();
-        if (!validDimensions.includes(dimension)) {
-          return {
-            success: false,
-            error: `Invalid dimension: '${input.dimension.substring(0, 50)}'. Must be one of: ${validDimensions.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        // Normalize 2D/3D to XY/XYZ because AddGeometryColumn only accepts XY/XYZ/XYM/XYZM
-        if (dimension === "2D") dimension = "XY";
-        if (dimension === "3D") dimension = "XYZ";
-
-        // Validate and build additional column definitions early
-        const columns = ["id INTEGER PRIMARY KEY AUTOINCREMENT"];
-        const seenColumns = new Set<string>(RESERVED_SPATIAL_COLUMNS);
-        seenColumns.add(geometryColumn.toLowerCase());
-
-        for (const col of input.additionalColumns) {
-          const colName = normalizeSpatialColumnName(col.name, tableName);
-          const lowerName = colName.toLowerCase();
-          if (seenColumns.has(lowerName)) {
-            return {
-              success: false,
-              error: `Additional column name '${colName}' is a duplicate or conflicts with reserved names.`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
-          }
-          seenColumns.add(lowerName);
-          try {
-            validateIdentifier(colName);
-          } catch (e) {
-            return {
-              success: false,
-              error: e instanceof Error ? e.message : "Invalid column name",
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
-          }
-
-          const colTypeRaw = (
-            isCodeMode
-              ? unquoteIdentifier(col.type.trim()).trim()
-              : col.type.trim()
-          )
-            .toUpperCase()
-            .replace(/^DOUBLE\s+PRECISION\b/, "DOUBLE")
-            .replace(/^CHARACTER\s+VARYING\b/, "VARCHAR");
-          const typeMatch = /^([A-Z]+)\s*(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?$/.exec(
-            colTypeRaw,
-          );
-          const baseType = typeMatch?.[1] ?? "";
-
-          if (
-            !typeMatch ||
-            !(VALID_COLUMN_TYPES as readonly string[]).includes(baseType)
-          ) {
-            return {
-              success: false,
-              error: `Invalid column type: '${col.type.substring(0, 50)}'. Must be a valid type (e.g., ${VALID_COLUMN_TYPES.join(", ")}) optionally with size/precision.`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
-          }
-
-          columns.push(`${sanitizeIdentifier(colName)} ${colTypeRaw}`);
-        }
-
-        const existingCheckResult = await verifyExistingSpatialTable(adapter, {
-          tableName,
-          geometryColumn,
-          geometryType,
-          dimension,
-          srid: input.srid,
-          additionalColumns: input.additionalColumns,
-        });
-        if (existingCheckResult !== null) {
-          return existingCheckResult;
-        }
-
-        // Ensure atomicity (use savepoint if already inside an active transaction)
-        let wasInTransaction = false;
-        const savepointName = "spatialite_create_table";
-        const rollbackAtomic = (): void => {
-          try {
-            if (!wasInTransaction) {
-              adapter.rollbackTransaction();
-            } else {
-              adapter.rollbackToSavepoint(savepointName);
-              adapter.releaseSavepoint(savepointName);
-            }
-          } catch {
-            // Transaction may have already been rolled back
-          }
-        };
-        const commitAtomic = (): void => {
-          if (!wasInTransaction) {
-            adapter.commitTransaction();
-          } else {
-            adapter.releaseSavepoint(savepointName);
-          }
-        };
-
-        try {
-          adapter.beginTransaction();
-        } catch (e: unknown) {
-          if (e instanceof Error && e.message.includes("within a transaction")) {
-            wasInTransaction = true;
-            adapter.savepoint(savepointName);
-          } else {
-            throw e;
-          }
-        }
-
-        try {
-          // Create base table
-          await adapter.executeWriteQuery(
-            `CREATE TABLE ${sanitizeIdentifier(tableName)} (${columns.join(", ")})`,
-          );
-
-          // Add geometry column using SpatiaLite
-          // NOTE: AddGeometryColumn is a SELECT function, must use executeReadQuery
-          const addResult = await adapter.executeReadQuery(
-            `SELECT AddGeometryColumn(?, ?, CAST(? AS INTEGER), ?, ?) as res`,
-            [tableName, geometryColumn, input.srid, geometryType, dimension],
-          );
-
-          const successVal = addResult.rows?.[0]?.["res"];
-          if (successVal === 0) {
-            rollbackAtomic();
-            if (input.srid !== 4326 && input.srid !== -1 && input.srid !== 0) {
-              const sridCheck = await adapter.executeReadQuery(
-                `SELECT 1 FROM spatial_ref_sys WHERE srid = ? LIMIT 1`,
-                [input.srid],
-              );
-              if (!sridCheck.rows || sridCheck.rows.length === 0) {
-                return {
-                  success: false,
-                  error: `Invalid SRID ${String(input.srid)}: not found in spatial_ref_sys.`,
-                  code: "VALIDATION_ERROR",
-                  category: "validation" as const,
-                  suggestion:
-                    "Use a valid EPSG SRID from spatial_ref_sys (e.g., 4326 for WGS84, 3857 for Web Mercator, or -1 for undefined Cartesian).",
-                  recoverable: false,
-                };
-              }
-            }
-            return {
-              success: false,
-              error: `Failed to create geometry column '${geometryColumn}'. Table creation rolled back.`,
-              code: "SPATIALITE_CREATE_FAILED",
-              category: "internal" as const,
-              recoverable: false,
-            };
-          }
-
-          // Verify the geometry column was created on main table
-          const verifyResult = await adapter.executeReadQuery(
-            `SELECT name FROM pragma_table_info(?, 'main') WHERE LOWER(name) = LOWER(?)`,
-            [tableName, geometryColumn],
-          );
-          if (!verifyResult.rows || verifyResult.rows.length === 0) {
-            rollbackAtomic();
-            return {
-              success: false,
-              error: `Failed to verify geometry column '${geometryColumn}'.`,
-              code: "SPATIALITE_CREATE_FAILED",
-              category: "internal" as const,
-              recoverable: false,
-            };
-          }
-
-          commitAtomic();
-          adapter.clearSchemaCache();
-          adapter.emit("schemaChanged");
-        } catch (e) {
-          rollbackAtomic();
-          throw e;
-        }
-
-        return {
-          success: true,
-          message: `Spatial table '${tableName}' created`,
-          tableName,
-          geometryColumn,
-          geometryType,
-          dimension,
-          srid: input.srid,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleCreateSpatialTable(adapter, params, context),
   };
 }

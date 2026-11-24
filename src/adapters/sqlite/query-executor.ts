@@ -5,7 +5,7 @@
  * All functions operate on a sql.js Database instance passed as an argument.
  */
 
-import type { Database } from "sql.js";
+import type { Database, Statement } from "sql.js";
 import type { QueryResult, ColumnInfo } from "../../types/index.js";
 import {
   DbMcpError,
@@ -19,11 +19,87 @@ import { ErrorCategory } from "../../utils/errors/categories.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
 import { normalizeSqliteParams } from "../sqlite-helpers.js";
+import { isRecord } from "../../utils/type-guards.js";
 
 const RETURNING_REGEX = /\bRETURNING\b/i;
 const INSERT_REGEX = /^\s*INSERT\s/i;
 
 const log = createModuleLogger("SQLITE");
+
+function inferResourceType(code: string | undefined): string {
+  if (code?.startsWith("TABLE_")) return "table";
+  if (code?.startsWith("VIEW_")) return "view";
+  if (code?.startsWith("INDEX_")) return "index";
+  if (code?.startsWith("TRIGGER_")) return "trigger";
+  if (
+    code?.startsWith("DATABASE_") ||
+    code === "TOO_MANY_ATTACHED_DATABASES" ||
+    code === "DB_LOCKED"
+  ) {
+    return "database";
+  }
+  return "resource";
+}
+
+function unquoteMatchedResourceName(match: RegExpMatchArray | null | undefined): string {
+  const rawMatchedName = match?.[2] ?? match?.[1];
+  if (rawMatchedName === undefined) return "unknown";
+  const quoteChar = match?.[1];
+  if (quoteChar === '"') return rawMatchedName.replace(/""/g, '"');
+  if (quoteChar === "'") return rawMatchedName.replace(/''/g, "'");
+  return rawMatchedName;
+}
+
+function throwResourceNotFoundIfMatched(
+  match: ReturnType<typeof findSuggestion>,
+  improvedMessage: string,
+  details: Record<string, unknown>,
+  cause: Error | undefined,
+): void {
+  if (match?.code === "TABLE_NOT_FOUND" || match?.code === "OBJECT_NOT_FOUND") {
+    const tableName = match.match?.[2] ?? "unknown";
+    throw new ResourceNotFoundError(
+      match.code === "OBJECT_NOT_FOUND"
+        ? "Object not found"
+        : `Table '${tableName}' not found`,
+      match.code,
+      {
+        resourceType: match.code === "OBJECT_NOT_FOUND" ? "object" : "table",
+        resourceName: tableName,
+        details,
+        suggestion: match.suggestion,
+        cause,
+      },
+    );
+  }
+  if (match?.code === "COLUMN_NOT_FOUND") {
+    const colName = match.match?.[2] ?? "unknown";
+    throw new ResourceNotFoundError(
+      `Column '${colName}' not found`,
+      "COLUMN_NOT_FOUND",
+      {
+        resourceType: "column",
+        resourceName: colName,
+        details,
+        suggestion: match.suggestion,
+        cause,
+      },
+    );
+  }
+  if (match?.category === ErrorCategory.RESOURCE) {
+    throw new ResourceNotFoundError(
+      improvedMessage,
+      match.code ?? "RESOURCE_NOT_FOUND",
+      {
+        resourceType: inferResourceType(match.code),
+        resourceName: unquoteMatchedResourceName(match.match),
+        details,
+        suggestion: match.suggestion,
+        cause,
+      },
+    );
+  }
+}
 
 /**
  * Helper to translate raw SQLite errors into typed db-mcp errors with better messages.
@@ -39,80 +115,13 @@ export function translateSqliteError(
   }
   const message = error instanceof Error ? error.message : String(error);
   const match = findSuggestion(message);
-
-  // Truncate massive SQL strings to prevent error payload bloat
-  const truncatedSql = sql.length > 2000 ? sql.slice(0, 2000) + "... [truncated]" : sql;
-
-  // Extract table/column names if possible for better error messages
+  const truncatedSql =
+    sql.length > 2000 ? sql.slice(0, 2000) + "... [truncated]" : sql;
   const improvedMessage = `${operation} failed: ${message}`;
   const details: Record<string, unknown> = { sql: truncatedSql };
+  const cause = error instanceof Error ? error : undefined;
 
-  if (match?.code === "TABLE_NOT_FOUND" || match?.code === "OBJECT_NOT_FOUND") {
-    const tableName = match.match?.[2] ?? "unknown";
-    throw new ResourceNotFoundError(
-      match?.code === "OBJECT_NOT_FOUND" ? "Object not found" : `Table '${tableName}' not found`,
-      match.code,
-      {
-        resourceType: match?.code === "OBJECT_NOT_FOUND" ? "object" : "table",
-        resourceName: tableName,
-        details,
-        suggestion: match.suggestion,
-        cause: error instanceof Error ? error : undefined,
-      },
-    );
-  }
-
-  if (match?.code === "COLUMN_NOT_FOUND") {
-    const colName = match.match?.[2] ?? "unknown";
-    throw new ResourceNotFoundError(
-      `Column '${colName}' not found`,
-      "COLUMN_NOT_FOUND",
-      {
-        resourceType: "column",
-        resourceName: colName,
-        details,
-        suggestion: match.suggestion,
-        cause: error instanceof Error ? error : undefined,
-      },
-    );
-  }
-
-  if (match?.category === ErrorCategory.RESOURCE) {
-    let resourceType = "resource";
-    if (match.code?.startsWith("TABLE_")) resourceType = "table";
-    else if (match.code?.startsWith("VIEW_")) resourceType = "view";
-    else if (match.code?.startsWith("INDEX_")) resourceType = "index";
-    else if (match.code?.startsWith("TRIGGER_")) resourceType = "trigger";
-    else if (
-      match.code?.startsWith("DATABASE_") ||
-      match.code === "TOO_MANY_ATTACHED_DATABASES" ||
-      match.code === "DB_LOCKED"
-    )
-      resourceType = "database";
-
-    const rawMatchedName = match.match?.[2] ?? match.match?.[1];
-    const quoteChar = match.match?.[1];
-    const resourceName =
-      rawMatchedName !== undefined
-        ? quoteChar === '"'
-          ? rawMatchedName.replace(/""/g, '"')
-          : quoteChar === "'"
-            ? rawMatchedName.replace(/''/g, "'")
-            : rawMatchedName
-        : "unknown";
-
-    throw new ResourceNotFoundError(
-      improvedMessage,
-      match?.code ?? "RESOURCE_NOT_FOUND",
-      {
-        resourceType,
-        resourceName,
-        details,
-        suggestion: match.suggestion,
-        cause: error instanceof Error ? error : undefined,
-      },
-    );
-  }
+  throwResourceNotFoundIfMatched(match, improvedMessage, details, cause);
 
   const loggerToUse = overrideLog ?? log;
   loggerToUse.error(`${operation} failed: ${message}`, {
@@ -120,30 +129,108 @@ export function translateSqliteError(
   });
 
   if (match?.category === ErrorCategory.VALIDATION) {
-    throw new ValidationError(improvedMessage, match?.code ?? "VALIDATION_ERROR", {
+    throw new ValidationError(improvedMessage, match.code ?? "VALIDATION_ERROR", {
       suggestion: match.suggestion,
       details,
-      cause: error instanceof Error ? error : undefined,
+      cause,
     });
   }
 
   if (match?.category === ErrorCategory.CONNECTION) {
-    throw new ConnectionError(improvedMessage, match?.code ?? "CONNECTION_ERROR", {
+    throw new ConnectionError(improvedMessage, match.code ?? "CONNECTION_ERROR", {
       suggestion: match.suggestion,
       details,
-      cause: error instanceof Error ? error : undefined,
+      cause,
     });
   }
 
   throw new QueryError(improvedMessage, match?.code ?? "DB_QUERY_FAILED", {
     sql: truncatedSql,
-    cause: error instanceof Error ? error : undefined,
+    cause,
     suggestion: match?.suggestion,
   });
 }
 
 /** sql.js binding parameter types */
-type SqlJsParams = (string | number | null | Uint8Array)[] | Record<string, string | number | null | Uint8Array> | undefined;
+type SqlJsValue = string | number | null | Uint8Array;
+type SqlJsParams = SqlJsValue[] | Record<string, SqlJsValue> | undefined;
+
+function toSqlJsValue(val: unknown): SqlJsValue {
+  if (val === null || val === undefined) return null;
+  if (
+    typeof val === "string" ||
+    typeof val === "number" ||
+    val instanceof Uint8Array
+  ) {
+    return val;
+  }
+  if (typeof val === "bigint") {
+    return val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      val <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(val)
+      : val.toString();
+  }
+  if (typeof val === "boolean") return val ? 1 : 0;
+  if (typeof val === "symbol") return val.toString();
+  if (typeof val === "object") return JSON.stringify(val);
+  return "";
+}
+
+function toSqlJsParams(
+  params?: unknown[] | Record<string, unknown>,
+): SqlJsParams {
+  const normalized = normalizeSqliteParams(params);
+  if (normalized === undefined) return undefined;
+  if (Array.isArray(normalized)) {
+    return normalized.map(toSqlJsValue);
+  }
+  if (isRecord(normalized)) {
+    const out: Record<string, SqlJsValue> = {};
+    for (const [k, v] of Object.entries(normalized)) {
+      out[k] = toSqlJsValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function buildRowFromValues(
+  cols: readonly string[],
+  values: readonly unknown[],
+): Record<string, unknown> {
+  const rowObj: Record<string, unknown> = {};
+  for (let j = 0; j < cols.length; j++) {
+    const col = cols[j];
+    if (col === undefined) continue;
+    const val = values[j];
+    rowObj[col] = val instanceof Uint8Array ? Buffer.from(val) : val;
+  }
+  return rowObj;
+}
+
+function collectStatementRows(
+  stmt: Statement,
+  maxRows?: number,
+): Record<string, unknown>[] {
+  const rows: Record<string, unknown>[] = [];
+  const colNames = stmt.getColumnNames();
+  do {
+    if (maxRows === undefined || rows.length < maxRows) {
+      rows.push(buildRowFromValues(colNames, stmt.get()));
+    }
+  } while (stmt.step());
+  return rows;
+}
+
+function readLastInsertId(db: Database): number | undefined {
+  try {
+    const rowidResult = db.exec("SELECT last_insert_rowid()");
+    const firstRow = rowidResult[0]?.values[0];
+    return firstRow ? Number(firstRow[0]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Convert sql.js query results to row objects.
@@ -156,25 +243,10 @@ export function rowsFromSqlJsResult(result: {
   const numRows = result.values.length;
   const rows = new Array<Record<string, unknown>>(numRows);
   const cols = result.columns;
-  const numCols = cols.length;
 
   for (let i = 0; i < numRows; i++) {
-    const rowObj: Record<string, unknown> = {};
     const rowValues = result.values[i];
-    if (rowValues) {
-      for (let j = 0; j < numCols; j++) {
-        const col = cols[j];
-        if (col !== undefined) {
-          const val = rowValues[j];
-          if (val instanceof Uint8Array) {
-            rowObj[col] = Buffer.from(val);
-          } else {
-            rowObj[col] = val;
-          }
-        }
-      }
-    }
-    rows[i] = rowObj;
+    rows[i] = rowValues ? buildRowFromValues(cols, rowValues) : {};
   }
   return rows;
 }
@@ -190,9 +262,9 @@ export function executeRead(
   const start = Date.now();
 
   try {
-    const normalizedParams = normalizeSqliteParams(params) as SqlJsParams;
+    const normalizedParams = toSqlJsParams(params);
     const stmt = db.prepare(sql, normalizedParams);
-    
+
     try {
       if (!stmt.step()) {
         return Promise.resolve({
@@ -205,26 +277,7 @@ export function executeRead(
         name,
         type: "unknown",
       }));
-      
-      const rows: Record<string, unknown>[] = [];
-      const colNames = stmt.getColumnNames();
-      
-      do {
-        const row = stmt.get();
-        const rowObj: Record<string, unknown> = {};
-        for (let j = 0; j < colNames.length; j++) {
-          const col = colNames[j];
-          if (col !== undefined) {
-            const val = row[j];
-            if (val instanceof Uint8Array) {
-              rowObj[col] = Buffer.from(val);
-            } else {
-              rowObj[col] = val;
-            }
-          }
-        }
-        rows.push(rowObj);
-      } while (stmt.step());
+      const rows = collectStatementRows(stmt);
 
       return Promise.resolve({
         rows,
@@ -252,54 +305,28 @@ export function executeWrite(
   const start = Date.now();
 
   try {
-    const normalizedParams = normalizeSqliteParams(params) as SqlJsParams;
-    const rows: Record<string, unknown>[] = [];
+    const normalizedParams = toSqlJsParams(params);
+    let rows: Record<string, unknown>[] = [];
     let lastInsertId: number | undefined;
     const stmt = db.prepare(sql, normalizedParams);
 
     try {
       if (RETURNING_REGEX.test(sql)) {
         if (stmt.step()) {
-          const colNames = stmt.getColumnNames();
-          do {
-            if (rows.length < 50) {
-              const row = stmt.get();
-              const rowObj: Record<string, unknown> = {};
-              for (let j = 0; j < colNames.length; j++) {
-                const col = colNames[j];
-                if (col !== undefined) {
-                  const val = row[j];
-                  if (val instanceof Uint8Array) {
-                    rowObj[col] = Buffer.from(val);
-                  } else {
-                    rowObj[col] = val;
-                  }
-                }
-              }
-              rows.push(rowObj);
-            }
-          } while (stmt.step());
+          rows = collectStatementRows(stmt, 50);
         }
       } else {
         stmt.step();
       }
 
       if (INSERT_REGEX.test(sql) && !RETURNING_REGEX.test(sql)) {
-        try {
-          const rowidResult = db.exec("SELECT last_insert_rowid()");
-          if (rowidResult[0]?.values[0]) {
-            lastInsertId = Number(rowidResult[0].values[0][0]);
-          }
-        } catch {
-          // Ignore if not supported
-        }
+        lastInsertId = readLastInsertId(db);
       }
     } finally {
       stmt.free();
     }
 
     const changes = db.getRowsModified();
-
     const result: QueryResult = {
       rows,
       rowsAffected: changes,
@@ -327,7 +354,7 @@ export function executeGeneral(
   const start = Date.now();
 
   try {
-    const normalizedParams = normalizeSqliteParams(params) as SqlJsParams;
+    const normalizedParams = toSqlJsParams(params);
     if (normalizedParams !== undefined) {
       const stmt = db.prepare(sql, normalizedParams);
       try {
@@ -337,24 +364,8 @@ export function executeGeneral(
             executionTimeMs: Date.now() - start,
           });
         }
-
-        const rows: Record<string, unknown>[] = [];
-        const colNames = stmt.getColumnNames();
-        do {
-          const row = stmt.get();
-          const rowObj: Record<string, unknown> = {};
-          for (let j = 0; j < colNames.length; j++) {
-            const col = colNames[j];
-            if (col !== undefined) {
-              const val = row[j];
-              rowObj[col] = val instanceof Uint8Array ? Buffer.from(val) : val;
-            }
-          }
-          rows.push(rowObj);
-        } while (stmt.step());
-
         return Promise.resolve({
-          rows,
+          rows: collectStatementRows(stmt),
           executionTimeMs: Date.now() - start,
         });
       } finally {
@@ -363,14 +374,6 @@ export function executeGeneral(
     }
 
     const results = db.exec(sql);
-
-    if (results.length === 0) {
-      return Promise.resolve({
-        rowsAffected: db.getRowsModified(),
-        executionTimeMs: Date.now() - start,
-      });
-    }
-
     const firstResult = results[0];
     if (!firstResult) {
       return Promise.resolve({
@@ -379,10 +382,8 @@ export function executeGeneral(
       });
     }
 
-    const rows = rowsFromSqlJsResult(firstResult);
-
     return Promise.resolve({
-      rows,
+      rows: rowsFromSqlJsResult(firstResult),
       executionTimeMs: Date.now() - start,
     });
   } catch (error: unknown) {

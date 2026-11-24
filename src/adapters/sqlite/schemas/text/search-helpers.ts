@@ -3,19 +3,36 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isSetLike } from "../schema-container-guards.js";
+import {
+  deriveTableFromQualifiedColumn,
+  qualifyWithSchema,
+  splitUnquotedDots,
+  stripSurroundingQuotes,
+  unwrapSingleColumnValue,
+} from "./search-qualify-helpers.js";
+
+export {
+  deriveTableFromQualifiedColumn,
+  qualifyWithSchema,
+  splitUnquotedDots,
+  stripSurroundingQuotes,
+  unwrapSingleColumnValue,
+};
 
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : val;
 
 export const unwrapSingleElement = (val: unknown): unknown => {
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
     return arr.length === 1 ? arr[0] : val;
   }
-  return Array.isArray(val) && val.length === 1 ? (val as unknown[])[0] : val;
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    return items.length === 1 ? items[0] : val;
+  }
+  return val;
 };
 
 export const coerceNumber = (rawVal: unknown): unknown => {
@@ -122,19 +139,22 @@ export const isBinaryBufferOrView = (
 
 export const coerceNumberArray = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (Array.isArray(val)) return (val as unknown[]).map(coerceNumber);
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>).map(coerceNumber);
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    return items.map(coerceNumber);
+  }
+  if (isSetLike(val)) {
+    return Array.from(val).map(coerceNumber);
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (trimmed === "") return [];
     try {
       const parsed: unknown = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) return (parsed as unknown[]).map(coerceNumber);
+      if (Array.isArray(parsed)) {
+        const items: readonly unknown[] = parsed;
+        return items.map(coerceNumber);
+      }
     } catch {
       /* ignore */
     }
@@ -185,9 +205,6 @@ export const coerceNumberArray = (val: unknown): unknown => {
   return val;
 };
 
-export const stripSurroundingQuotes = (s: string): string =>
-  s.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
-
 export const coerceTechniques = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "string") {
@@ -215,18 +232,41 @@ export const coerceTechniques = (val: unknown): unknown => {
     }
     return [stripSurroundingQuotes(trimmed).toLowerCase()];
   }
-  if (
-    Array.isArray(val) ||
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>).map((item) =>
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    return items.map((item) =>
+      typeof item === "string"
+        ? stripSurroundingQuotes(item).toLowerCase()
+        : String(item),
+    );
+  }
+  if (isSetLike(val)) {
+    return Array.from(val).map((item) =>
       typeof item === "string"
         ? stripSurroundingQuotes(item).toLowerCase()
         : String(item),
     );
   }
   return val;
+};
+
+const tryParseWhereJsonString = (
+  wc: string,
+): unknown[] | Record<string, unknown> | undefined => {
+  const trimmedWhere = wc.trim();
+  const looksJson =
+    (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
+    (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"));
+  if (!looksJson) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(trimmedWhere);
+    if (Array.isArray(parsed) || isRecord(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // Leave as SQL whereClause
+  }
+  return undefined;
 };
 
 export const normalizeWherePolymorphism = (res: Record<string, unknown>): void => {
@@ -240,7 +280,7 @@ export const normalizeWherePolymorphism = (res: Record<string, unknown>): void =
     const trimmed = res["conditions"].trim();
     if (trimmed !== "") {
       try {
-        const parsed = JSON.parse(trimmed) as unknown;
+        const parsed: unknown = JSON.parse(trimmed);
         if (Array.isArray(parsed) || isRecord(parsed)) {
           res["conditions"] = parsed;
         } else {
@@ -257,28 +297,17 @@ export const normalizeWherePolymorphism = (res: Record<string, unknown>): void =
     if (
       Array.isArray(wc) ||
       isRecord(wc) ||
-      wc instanceof Set ||
-      Object.prototype.toString.call(wc) === "[object Set]" ||
+      isSetLike(wc) ||
       wc instanceof Map ||
       Object.prototype.toString.call(wc) === "[object Map]"
     ) {
       res["conditions"] = wc;
       delete res["whereClause"];
     } else if (typeof wc === "string" && res["conditions"] === undefined) {
-      const trimmedWhere = wc.trim();
-      if (
-        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
-        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
-      ) {
-        try {
-          const parsed = JSON.parse(trimmedWhere) as unknown;
-          if (Array.isArray(parsed) || isRecord(parsed)) {
-            res["conditions"] = parsed;
-            delete res["whereClause"];
-          }
-        } catch {
-          // Leave as SQL whereClause
-        }
+      const parsed = tryParseWhereJsonString(wc);
+      if (parsed !== undefined) {
+        res["conditions"] = parsed;
+        delete res["whereClause"];
       }
     }
   }
@@ -298,157 +327,4 @@ export const pickAliasValue = (...vals: unknown[]): unknown => {
     vals.find((v) => v !== undefined && v !== null) ??
     vals.find((v) => v !== undefined)
   );
-};
-
-export const splitUnquotedDots = (ref: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: string | null = null;
-  for (let i = 0; i < ref.length; i++) {
-    const ch = ref[i] ?? "";
-    if (inQuote !== null) {
-      current += ch;
-      if (inQuote === "[") {
-        if (ch === "]") inQuote = null;
-      } else if (ch === inQuote) {
-        if (ref[i + 1] === inQuote) {
-          current += ref[i + 1] ?? "";
-          i++;
-        } else {
-          inQuote = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      inQuote = ch;
-      current += ch;
-    } else if (ch === ".") {
-      parts.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-};
-
-export const qualifyWithSchema = (
-  rawSchema: unknown,
-  rawIdentifier: unknown,
-): unknown => {
-  if (
-    typeof rawSchema === "string" &&
-    typeof rawIdentifier === "string" &&
-    rawIdentifier.trim() !== "" &&
-    splitUnquotedDots(rawIdentifier.trim()).length === 1
-  ) {
-    const sTrim = stripSurroundingQuotes(rawSchema.trim()).trim();
-    const tTrim = rawIdentifier.trim();
-    if (sTrim === "") return `"".${tTrim}`;
-    const isSimpleSchema = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(sTrim);
-    const isSimpleTable = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tTrim);
-    const isQuotedTable =
-      (tTrim.startsWith('"') && tTrim.endsWith('"')) ||
-      (tTrim.startsWith("`") && tTrim.endsWith("`")) ||
-      (tTrim.startsWith("'") && tTrim.endsWith("'")) ||
-      (tTrim.startsWith("[") && tTrim.endsWith("]"));
-    if (isSimpleSchema && (isSimpleTable || isQuotedTable)) {
-      return `${sTrim}.${tTrim}`;
-    }
-    const qSchema = `"${sTrim.replace(/"/g, '""')}"`;
-    const qTable = isQuotedTable ? tTrim : `"${tTrim.replace(/"/g, '""')}"`;
-    return `${qSchema}.${qTable}`;
-  }
-  return rawIdentifier;
-};
-
-export const unwrapSingleColumnValue = (rawCol: unknown): unknown => {
-  if (
-    rawCol instanceof Set ||
-    Object.prototype.toString.call(rawCol) === "[object Set]"
-  ) {
-    const arr = Array.from(rawCol as Iterable<unknown>);
-    if (arr.length === 1 && typeof arr[0] === "string") return arr[0];
-  } else if (
-    Array.isArray(rawCol) &&
-    rawCol.length === 1 &&
-    typeof rawCol[0] === "string"
-  ) {
-    return rawCol[0];
-  } else if (typeof rawCol === "string") {
-    const trimmed = rawCol.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (
-          Array.isArray(parsed) &&
-          parsed.length === 1 &&
-          typeof parsed[0] === "string"
-        ) {
-          return parsed[0];
-        }
-      } catch {
-        // Preserve bracket-quoted identifier (e.g., "[col]")
-      }
-    }
-  }
-  return rawCol;
-};
-
-const splitIdentifierDots = (s: string): string[] => {
-  const trimmed = s.trim();
-  const parts = splitUnquotedDots(trimmed);
-  if (parts.length === 1 && stripSurroundingQuotes(trimmed) !== trimmed) {
-    return splitUnquotedDots(stripSurroundingQuotes(trimmed).trim());
-  }
-  return parts;
-};
-
-export const deriveTableFromQualifiedColumn = (
-  rawTable: unknown,
-  column: unknown,
-): { table: unknown; column: unknown } => {
-  if (
-    (rawTable === undefined || rawTable === null) &&
-    typeof column === "string" &&
-    column.includes(".")
-  ) {
-    const dotParts = splitIdentifierDots(column);
-    if (
-      dotParts.length >= 2 &&
-      dotParts.every((p) => p !== undefined && p !== "")
-    ) {
-      return {
-        table: dotParts.slice(0, -1).join("."),
-        column: dotParts[dotParts.length - 1],
-      };
-    }
-  }
-  if (
-    (column === undefined || column === null) &&
-    typeof rawTable === "string" &&
-    rawTable.includes(".")
-  ) {
-    const dotParts = splitIdentifierDots(rawTable);
-    if (
-      dotParts.length === 2 &&
-      dotParts[0] &&
-      dotParts[1] &&
-      !["main", "temp"].includes(
-        stripSurroundingQuotes(dotParts[0]).toLowerCase(),
-      )
-    ) {
-      return { table: dotParts[0], column: dotParts[1] };
-    }
-    if (
-      dotParts.length >= 3 &&
-      dotParts.every((p) => p !== undefined && p !== "")
-    ) {
-      return {
-        table: dotParts.slice(0, -1).join("."),
-        column: dotParts[dotParts.length - 1],
-      };
-    }
-  }
-  return { table: rawTable, column };
 };

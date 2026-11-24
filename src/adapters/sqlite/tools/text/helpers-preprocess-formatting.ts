@@ -14,16 +14,16 @@ import {
   TRIM_PARAM_ALIASES,
   CASE_PARAM_ALIASES,
   SUBSTRING_PARAM_ALIASES,
+  isSetInstance,
+  resolveQualifiedTableColumnSplit,
   splitUnquotedDots,
   unwrapTextTupleOrMapParams,
   preprocessTextToolParams,
 } from "./helpers-preprocess-core.js";
 
 function isTupleOrWrappedTableInput(params: unknown): boolean {
-  const isSetLike = (v: unknown): v is Iterable<unknown> =>
-    v instanceof Set || Object.prototype.toString.call(v) === "[object Set]";
   const getCollectionLen = (v: unknown): number | undefined =>
-    Array.isArray(v) ? v.length : isSetLike(v) ? Array.from(v).length : undefined;
+    Array.isArray(v) ? v.length : isSetInstance(v) ? Array.from(v).length : undefined;
   if (getCollectionLen(params) !== undefined) {
     return true;
   }
@@ -38,6 +38,37 @@ function isTupleOrWrappedTableInput(params: unknown): boolean {
   return false;
 }
 
+function applyShiftedRegexPatternValue(
+  result: Record<string, unknown>,
+  shiftedPattern: unknown,
+): void {
+  const isRegExpLike =
+    typeof shiftedPattern === "object" &&
+    shiftedPattern !== null &&
+    (shiftedPattern instanceof RegExp ||
+      Object.prototype.toString.call(shiftedPattern) === "[object RegExp]" ||
+      ("source" in shiftedPattern &&
+        typeof shiftedPattern.source === "string" &&
+        "flags" in shiftedPattern &&
+        typeof shiftedPattern.flags === "string"));
+
+  if (!isRegExpLike) {
+    result["pattern"] = shiftedPattern;
+    return;
+  }
+
+  result["pattern"] = String(Reflect.get(shiftedPattern, "source"));
+  const rxFlags = String(Reflect.get(shiftedPattern, "flags"));
+  if (
+    rxFlags !== "" &&
+    (result["flags"] === undefined ||
+      result["flags"] === null ||
+      (typeof result["flags"] === "string" && result["flags"].trim() === ""))
+  ) {
+    result["flags"] = rxFlags;
+  }
+}
+
 /**
  * Preprocess parameters for regex tools (snake_case, aliases, conditions/whereClause polymorphism).
  */
@@ -49,89 +80,68 @@ export function preprocessRegexParams(
   const unwrapped = unwrapTextTupleOrMapParams(params, methodName);
   const result = preprocessTextToolParams(unwrapped, REGEX_PARAM_ALIASES);
   if (
-    isRecord(result) &&
-    isPositionalTuple &&
-    (result["pattern"] === undefined ||
-      result["pattern"] === null ||
-      typeof result["pattern"] === "number" ||
-      typeof result["pattern"] === "bigint" ||
-      typeof result["pattern"] === "boolean") &&
-    typeof result["table"] === "string" &&
-    result["column"] !== undefined &&
-    result["column"] !== null
+    !isRecord(result) ||
+    !isPositionalTuple ||
+    (result["pattern"] !== undefined &&
+      result["pattern"] !== null &&
+      typeof result["pattern"] !== "number" &&
+      typeof result["pattern"] !== "bigint" &&
+      typeof result["pattern"] !== "boolean") ||
+    typeof result["table"] !== "string" ||
+    result["column"] === undefined ||
+    result["column"] === null
   ) {
-    const rawTblTrimmed = result["table"].trim();
-    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-        (p) => p !== "",
-      );
-    }
-    const explicitSchema =
-      typeof result["schema"] === "string"
-        ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
-        : "";
-    const firstPartLower = dotParts[0]
-      ? unquoteIdentifier(dotParts[0]).toLowerCase()
-      : "";
-    const isSchemaQualified =
-      dotParts.length === 2 &&
-      (["main", "temp"].includes(firstPartLower) ||
-        (explicitSchema !== "" && firstPartLower === explicitSchema));
-    if (
-      !isSchemaQualified &&
-      (dotParts.length === 2 || dotParts.length === 3) &&
-      dotParts[0] &&
-      dotParts[1]
-    ) {
-      if (
-        (typeof result["pattern"] === "number" ||
-          typeof result["pattern"] === "bigint") &&
-        (result["groupIndex"] === undefined || result["groupIndex"] === null)
-      ) {
-        result["groupIndex"] = result["pattern"];
-      } else if (
-        typeof result["pattern"] === "boolean" &&
-        (result["invertMatch"] === undefined || result["invertMatch"] === null)
-      ) {
-        result["invertMatch"] = result["pattern"];
-      }
-      const shiftedPattern = result["column"];
-      result["table"] =
-        dotParts.length === 2
-          ? dotParts[0]
-          : `${dotParts[0]}.${dotParts[1]}`;
-      result["column"] =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
-      if (
-        typeof shiftedPattern === "object" &&
-        (shiftedPattern instanceof RegExp ||
-          Object.prototype.toString.call(shiftedPattern) ===
-            "[object RegExp]" ||
-          ("source" in shiftedPattern &&
-            typeof shiftedPattern.source === "string" &&
-            "flags" in shiftedPattern &&
-            typeof shiftedPattern.flags === "string"))
-      ) {
-        result["pattern"] = String(Reflect.get(shiftedPattern, "source"));
-        const rxFlags = String(Reflect.get(shiftedPattern, "flags"));
-        if (
-          rxFlags !== "" &&
-          (result["flags"] === undefined ||
-            result["flags"] === null ||
-            (typeof result["flags"] === "string" &&
-              result["flags"].trim() === ""))
-        ) {
-          result["flags"] = rxFlags;
-        }
-      } else {
-        result["pattern"] = shiftedPattern;
-      }
-    }
+    return result;
   }
+
+  const rawTblTrimmed = result["table"].trim();
+  let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
+  if (
+    dotParts.length === 1 &&
+    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
+  ) {
+    dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
+      (p) => p !== "",
+    );
+  }
+  const explicitSchema =
+    typeof result["schema"] === "string"
+      ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
+      : "";
+  const firstPartLower = dotParts[0]
+    ? unquoteIdentifier(dotParts[0]).toLowerCase()
+    : "";
+  const isSchemaQualified =
+    dotParts.length === 2 &&
+    (["main", "temp"].includes(firstPartLower) ||
+      (explicitSchema !== "" && firstPartLower === explicitSchema));
+  if (
+    isSchemaQualified ||
+    (dotParts.length !== 2 && dotParts.length !== 3) ||
+    !dotParts[0] ||
+    !dotParts[1]
+  ) {
+    return result;
+  }
+
+  if (
+    (typeof result["pattern"] === "number" ||
+      typeof result["pattern"] === "bigint") &&
+    (result["groupIndex"] === undefined || result["groupIndex"] === null)
+  ) {
+    result["groupIndex"] = result["pattern"];
+  } else if (
+    typeof result["pattern"] === "boolean" &&
+    (result["invertMatch"] === undefined || result["invertMatch"] === null)
+  ) {
+    result["invertMatch"] = result["pattern"];
+  }
+  const shiftedPattern = result["column"];
+  result["table"] =
+    dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
+  result["column"] =
+    dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
+  applyShiftedRegexPatternValue(result, shiftedPattern);
   return result;
 }
 
@@ -191,8 +201,8 @@ export function preprocessConcatParams(params: unknown): unknown {
   const isDottedColumnsArrayOrSet = (v: unknown): boolean => {
     const arr = Array.isArray(v)
       ? v
-      : v instanceof Set || Object.prototype.toString.call(v) === "[object Set]"
-        ? Array.from(v as Iterable<unknown>)
+      : isSetInstance(v)
+        ? Array.from(v)
         : undefined;
     return (
       arr !== undefined &&
@@ -203,8 +213,13 @@ export function preprocessConcatParams(params: unknown): unknown {
     );
   };
   if (isDottedColumnsArrayOrSet(params)) {
+    const cols = Array.isArray(params)
+      ? params
+      : isSetInstance(params)
+        ? Array.from(params)
+        : [];
     return preprocessTextToolParams(
-      { columns: Array.from(params as Iterable<unknown>) },
+      { columns: cols },
       CONCAT_PARAM_ALIASES,
     );
   }
@@ -364,49 +379,6 @@ export function preprocessTrimParams(params: unknown): unknown {
 /**
  * Preprocess parameters for sqlite_text_case.
  */
-function resolveQualifiedTableColumnSplit(
-  result: Record<string, unknown>,
-): { resolvedTable: string; resolvedCol: string } | undefined {
-  if (typeof result["table"] !== "string") {
-    return undefined;
-  }
-  const rawTblTrimmed = result["table"].trim();
-  let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-  if (
-    dotParts.length === 1 &&
-    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-  ) {
-    dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-      (p) => p !== "",
-    );
-  }
-  // [INVARIANT] When an explicit schema was prepended onto `table` (`schema.table`),
-  // never misinterpret `dotParts[0]` as `table` and `dotParts[1]` as `column`.
-  const explicitSchema =
-    typeof result["schema"] === "string"
-      ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
-      : "";
-  const isQualifiedTableCol =
-    (dotParts.length === 2 &&
-      dotParts[0] !== undefined &&
-      dotParts[1] !== undefined &&
-      !["main", "temp"].includes(
-        unquoteIdentifier(dotParts[0]).toLowerCase(),
-      ) &&
-      (explicitSchema === "" ||
-        unquoteIdentifier(dotParts[0]).toLowerCase() !== explicitSchema)) ||
-    (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-  if (!isQualifiedTableCol || !dotParts[0] || !dotParts[1]) {
-    return undefined;
-  }
-  return {
-    resolvedTable:
-      dotParts.length === 2 ? dotParts[0] : dotParts.slice(0, -1).join("."),
-    resolvedCol:
-      dotParts.length === 2 ? dotParts[1] : (dotParts[dotParts.length - 1] ?? ""),
-  };
-}
-
 export function preprocessCaseParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "case");
   const result = preprocessTextToolParams(unwrapped, CASE_PARAM_ALIASES);

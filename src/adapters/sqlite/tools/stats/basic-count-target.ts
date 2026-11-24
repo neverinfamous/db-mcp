@@ -107,6 +107,97 @@ export async function resolveExplicitStatsSchemaTarget(
   };
 }
 
+interface DynamicColumnPragmaState {
+  isFtsTable: boolean;
+  declType: string;
+}
+
+async function inspectDynamicColumnPragma(
+  adapter: SqliteAdapter,
+  schemaName: string,
+  tableName: string,
+  resolvedCol: string,
+  includeHidden: boolean,
+): Promise<DynamicColumnPragmaState | null> {
+  const cols = includeHidden ? "name, type, hidden" : "name, type";
+  const pragmaQuery =
+    schemaName !== ""
+      ? `SELECT ${cols} FROM pragma_table_xinfo(?, ?)`
+      : `SELECT ${cols} FROM pragma_table_xinfo(?)`;
+  const pragmaParams: unknown[] =
+    schemaName !== "" ? [tableName, schemaName] : [tableName];
+
+  let pragmaRows: Record<string, unknown>[];
+  try {
+    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
+    pragmaRows = pragmaRes.rows ?? [];
+  } catch {
+    return null;
+  }
+
+  const matchedRow = pragmaRows.find(
+    (r) =>
+      typeof r["name"] === "string" &&
+      r["name"].toLowerCase() === resolvedCol.toLowerCase(),
+  );
+  if (matchedRow === undefined && /^(rowid|_rowid_|oid)$/i.test(resolvedCol)) {
+    return null;
+  }
+  const declType =
+    typeof matchedRow?.["type"] === "string"
+      ? matchedRow["type"].trim().toLowerCase()
+      : "";
+  if (declType !== "" && declType !== "any") {
+    return null;
+  }
+
+  const isFtsTable =
+    includeHidden &&
+    pragmaRows.some(
+      (r) =>
+        Number(r["hidden"] ?? 0) === 1 &&
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === tableName.toLowerCase(),
+    );
+  return { isFtsTable, declType };
+}
+
+function throwNonNumericColumnError(
+  requestedColumn: string,
+  effectiveTable: string,
+): never {
+  throw new ValidationError(
+    `Column '${requestedColumn}' in table '${effectiveTable}' is not numeric (type: text). This operation requires a numeric column.`,
+    "VALIDATION_ERROR",
+    {
+      suggestion:
+        "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
+      details: {
+        resourceType: "column",
+        resourceName: requestedColumn,
+        tableName: effectiveTable,
+      },
+    },
+  );
+}
+
+async function isUnfilteredDynamicColumnNonNumeric(
+  adapter: SqliteAdapter,
+  sql: string,
+  isFtsTable: boolean,
+  declType: string,
+): Promise<boolean> {
+  try {
+    const unfilteredRes = await adapter.executeReadQuery(sql);
+    const uRow = unfilteredRes.rows?.[0];
+    const uCnt = Number(uRow?.["ucnt"] ?? 0);
+    const uNonnum = Number(uRow?.["unonnum"] ?? 0);
+    return uCnt === 0 && (uNonnum > 0 || (isFtsTable && declType === ""));
+  } catch {
+    return isFtsTable && declType === "";
+  }
+}
+
 /**
  * When an aggregate query on a column with empty/dynamic declared type (`""` or `"any"`,
  * such as FTS5 columns, computed VIEW expressions, or untyped columns) yields 0 numeric
@@ -127,82 +218,31 @@ export async function assertDynamicNumericColumn(
   whereClauseSql: string,
   nonnumCount: number,
 ): Promise<void> {
-  const pragmaQuery = tableCheck.schema
-    ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
-    : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
-  const pragmaParams: unknown[] = tableCheck.schema
-    ? [tableCheck.table, tableCheck.schema]
-    : [tableCheck.table];
-
-  let pragmaRows: Record<string, unknown>[];
-  try {
-    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-    pragmaRows = pragmaRes.rows ?? [];
-  } catch {
-    return;
-  }
-
-  const matchedRow = pragmaRows.find(
-    (r) =>
-      typeof r["name"] === "string" &&
-      r["name"].toLowerCase() === resolvedCol.toLowerCase(),
+  const state = await inspectDynamicColumnPragma(
+    adapter,
+    tableCheck.schema,
+    tableCheck.table,
+    resolvedCol,
+    true,
   );
-  if (
-    matchedRow === undefined &&
-    /^(rowid|_rowid_|oid)$/i.test(resolvedCol)
-  ) {
+  if (state === null) {
     return;
   }
-  const declType =
-    typeof matchedRow?.["type"] === "string"
-      ? matchedRow["type"].trim().toLowerCase()
-      : "";
-  if (declType !== "" && declType !== "any") {
-    return;
-  }
-
-  const isFtsTable = pragmaRows.some(
-    (r) =>
-      Number(r["hidden"] ?? 0) === 1 &&
-      typeof r["name"] === "string" &&
-      r["name"].toLowerCase() === tableCheck.table.toLowerCase(),
-  );
 
   let isNonNumeric = nonnumCount > 0;
   if (!isNonNumeric && whereClauseSql !== "") {
-    try {
-      const unfilteredRes = await adapter.executeReadQuery(
-        `SELECT COUNT(CASE WHEN typeof(${quotedCol}) IN ('integer', 'real') AND ${quotedCol} > -9e999 AND ${quotedCol} < 9e999 THEN 1 END) as ucnt, COUNT(CASE WHEN typeof(${quotedCol}) IN ('text', 'blob') THEN 1 END) as unonnum FROM ${safeTable}`,
-      );
-      const uRow = unfilteredRes.rows?.[0];
-      const uCnt = Number(uRow?.["ucnt"] ?? 0);
-      const uNonnum = Number(uRow?.["unonnum"] ?? 0);
-      if (uCnt === 0 && (uNonnum > 0 || (isFtsTable && declType === ""))) {
-        isNonNumeric = true;
-      }
-    } catch {
-      if (isFtsTable && declType === "") {
-        isNonNumeric = true;
-      }
-    }
-  } else if (!isNonNumeric && isFtsTable && declType === "") {
+    isNonNumeric = await isUnfilteredDynamicColumnNonNumeric(
+      adapter,
+      `SELECT COUNT(CASE WHEN typeof(${quotedCol}) IN ('integer', 'real') AND ${quotedCol} > -9e999 AND ${quotedCol} < 9e999 THEN 1 END) as ucnt, COUNT(CASE WHEN typeof(${quotedCol}) IN ('text', 'blob') THEN 1 END) as unonnum FROM ${safeTable}`,
+      state.isFtsTable,
+      state.declType,
+    );
+  } else if (!isNonNumeric && state.isFtsTable && state.declType === "") {
     isNonNumeric = true;
   }
 
   if (isNonNumeric) {
-    throw new ValidationError(
-      `Column '${requestedColumn}' in table '${effectiveTable}' is not numeric (type: text). This operation requires a numeric column.`,
-      "VALIDATION_ERROR",
-      {
-        suggestion:
-          "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
-        details: {
-          resourceType: "column",
-          resourceName: requestedColumn,
-          tableName: effectiveTable,
-        },
-      },
-    );
+    throwNonNumericColumnError(requestedColumn, effectiveTable);
   }
 }
 
@@ -291,37 +331,14 @@ export async function assertGroupByDynamicNumericColumn(
   whereClauseSql: string,
   whereParams: unknown[],
 ): Promise<void> {
-  const pragmaQuery = tableCheck.schema
-    ? "SELECT name, type FROM pragma_table_xinfo(?, ?)"
-    : "SELECT name, type FROM pragma_table_xinfo(?)";
-  const pragmaParams: unknown[] = tableCheck.schema
-    ? [tableCheck.table, tableCheck.schema]
-    : [tableCheck.table];
-
-  let pragmaRows: Record<string, unknown>[];
-  try {
-    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-    pragmaRows = pragmaRes.rows ?? [];
-  } catch {
-    return;
-  }
-
-  const matchedRow = pragmaRows.find(
-    (r) =>
-      typeof r["name"] === "string" &&
-      r["name"].toLowerCase() === resolvedCol.toLowerCase(),
+  const state = await inspectDynamicColumnPragma(
+    adapter,
+    tableCheck.schema,
+    tableCheck.table,
+    resolvedCol,
+    false,
   );
-  if (
-    matchedRow === undefined &&
-    /^(rowid|_rowid_|oid)$/i.test(resolvedCol)
-  ) {
-    return;
-  }
-  const declType =
-    typeof matchedRow?.["type"] === "string"
-      ? matchedRow["type"].trim().toLowerCase()
-      : "";
-  if (declType !== "" && declType !== "any") {
+  if (state === null) {
     return;
   }
 
@@ -375,36 +392,14 @@ export async function assertWindowDynamicNumericColumn(
     return;
   }
 
-  const schemaName = tableCheck.schema ?? "";
-  const pragmaQuery =
-    schemaName !== ""
-      ? "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)"
-      : "SELECT name, type, hidden FROM pragma_table_xinfo(?)";
-  const pragmaParams: unknown[] =
-    schemaName !== "" ? [tableCheck.table, schemaName] : [tableCheck.table];
-
-  let pragmaRows: Record<string, unknown>[];
-  try {
-    const pragmaRes = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
-    pragmaRows = pragmaRes.rows ?? [];
-  } catch {
-    return;
-  }
-
-  const matchedRow = pragmaRows.find(
-    (r) =>
-      typeof r["name"] === "string" &&
-      r["name"].toLowerCase() === resolvedCol.toLowerCase(),
+  const state = await inspectDynamicColumnPragma(
+    adapter,
+    tableCheck.schema ?? "",
+    tableCheck.table,
+    resolvedCol,
+    true,
   );
-  if (matchedRow === undefined && /^(rowid|_rowid_|oid)$/i.test(resolvedCol)) {
-    return;
-  }
-
-  const declType =
-    typeof matchedRow?.["type"] === "string"
-      ? matchedRow["type"].trim().toLowerCase()
-      : "";
-  if (declType !== "" && declType !== "any") {
+  if (state === null) {
     return;
   }
 
@@ -419,47 +414,19 @@ export async function assertWindowDynamicNumericColumn(
   }
   const nonnumCount = Number(countRes.rows?.[0]?.["nonnum_count"] ?? 0);
 
-  const isFtsTable = pragmaRows.some(
-    (r) =>
-      Number(r["hidden"] ?? 0) === 1 &&
-      typeof r["name"] === "string" &&
-      r["name"].toLowerCase() === tableCheck.table.toLowerCase(),
-  );
-
   let isNonNumeric = nonnumCount > 0;
   if (!isNonNumeric && whereClauseSql !== "") {
-    try {
-      const unfilteredRes = await adapter.executeReadQuery(
-        `SELECT COUNT(${finiteExpr}) as ucnt, COUNT(CASE WHEN ${safeCol} IS NOT NULL AND (${finiteExpr}) IS NULL THEN 1 END) as unonnum FROM ${safeTable}`,
-      );
-      const uRow = unfilteredRes.rows?.[0];
-      const uCnt = Number(uRow?.["ucnt"] ?? 0);
-      const uNonnum = Number(uRow?.["unonnum"] ?? 0);
-      if (uCnt === 0 && (uNonnum > 0 || (isFtsTable && declType === ""))) {
-        isNonNumeric = true;
-      }
-    } catch {
-      if (isFtsTable && declType === "") {
-        isNonNumeric = true;
-      }
-    }
-  } else if (!isNonNumeric && isFtsTable && declType === "") {
+    isNonNumeric = await isUnfilteredDynamicColumnNonNumeric(
+      adapter,
+      `SELECT COUNT(${finiteExpr}) as ucnt, COUNT(CASE WHEN ${safeCol} IS NOT NULL AND (${finiteExpr}) IS NULL THEN 1 END) as unonnum FROM ${safeTable}`,
+      state.isFtsTable,
+      state.declType,
+    );
+  } else if (!isNonNumeric && state.isFtsTable && state.declType === "") {
     isNonNumeric = true;
   }
 
   if (isNonNumeric) {
-    throw new ValidationError(
-      `Column '${requestedColumn}' in table '${effectiveTable}' is not numeric (type: text). This operation requires a numeric column.`,
-      "VALIDATION_ERROR",
-      {
-        suggestion:
-          "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
-        details: {
-          resourceType: "column",
-          resourceName: requestedColumn,
-          tableName: effectiveTable,
-        },
-      },
-    );
+    throwNonNumericColumnError(requestedColumn, effectiveTable);
   }
 }

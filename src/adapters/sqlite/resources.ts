@@ -247,6 +247,63 @@ function createHealthResource(adapter: SqliteAdapter): ResourceDefinition {
   };
 }
 
+const PRAGMA_GROUPS: Record<string, readonly string[]> = {
+  storage: ["page_size", "page_count", "max_page_count", "auto_vacuum"],
+  performance: [
+    "cache_size",
+    "mmap_size",
+    "temp_store",
+    "journal_mode",
+    "synchronous",
+  ],
+  safety: ["foreign_keys", "secure_delete", "locking_mode"],
+  behavior: ["wal_autocheckpoint", "busy_timeout", "encoding"],
+};
+
+const PRAGMA_DESCRIPTIONS: Record<string, string> = {
+  page_size: "Database page size in bytes",
+  page_count: "Current number of pages",
+  max_page_count: "Maximum allowed number of pages",
+  auto_vacuum: "Auto-vacuum mode (0=none, 1=full, 2=incremental)",
+  cache_size: "Suggested max number of database disk pages in memory",
+  mmap_size: "Max bytes that can be memory-mapped",
+  temp_store:
+    "Where to store temporary tables (0=default, 1=file, 2=memory)",
+  journal_mode:
+    "Transaction journal mode (e.g., DELETE, TRUNCATE, PERSIST, MEMORY, WAL)",
+  synchronous: "Sync disk writes (0=OFF, 1=NORMAL, 2=FULL, 3=EXTRA)",
+  foreign_keys: "Foreign key constraint enforcement",
+  secure_delete: "Overwrite deleted content with zeros",
+  locking_mode: "Connection locking mode (NORMAL or EXCLUSIVE)",
+  wal_autocheckpoint: "WAL auto-checkpoint size in pages",
+  busy_timeout: "Milliseconds to wait for a lock",
+  encoding: "Text encoding used by the database",
+};
+
+async function readMetaPragma(
+  adapter: SqliteAdapter,
+  pragma: string,
+): Promise<[string, unknown]> {
+  try {
+    const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+    if (pragma === "database_list") {
+      return [
+        pragma,
+        (result.rows ?? []).map((r) => ({
+          ...r,
+          file:
+            typeof r["file"] === "string" && r["file"].length > 0
+              ? "<redacted>"
+              : "",
+        })),
+      ];
+    }
+    return [pragma, result.rows?.[0] ?? null];
+  } catch {
+    return [pragma, null];
+  }
+}
+
 /**
  * Database metadata
  */
@@ -258,7 +315,6 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
     mimeType: "text/yaml",
     annotations: LOW_PRIORITY,
     handler: async () => {
-      // Get various pragma values
       const pragmas = [
         "database_list",
         "page_count",
@@ -269,28 +325,13 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
         "wal_autocheckpoint",
       ];
 
+      const entries = await Promise.all(
+        pragmas.map((pragma) => readMetaPragma(adapter, pragma)),
+      );
       const meta: Record<string, unknown> = {
         adapter: adapter.getInfo(),
+        ...Object.fromEntries(entries),
       };
-
-      for (const pragma of pragmas) {
-        try {
-          const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-          if (pragma === "database_list") {
-            meta[pragma] = (result.rows ?? []).map((r) => ({
-              ...r,
-              file:
-                typeof r["file"] === "string" && r["file"].length > 0
-                  ? "<redacted>"
-                  : "",
-            }));
-          } else {
-            meta[pragma] = result.rows?.[0] ?? null;
-          }
-        } catch {
-          meta[pragma] = null;
-        }
-      }
 
       const yamlText = yaml.stringify(meta);
       return yaml.stringify({
@@ -354,6 +395,27 @@ function createCompileOptionsResource(
   };
 }
 
+async function readPragmaSetting(
+  adapter: SqliteAdapter,
+  category: string,
+  pragma: string,
+): Promise<[string, { value: unknown; category: string; description: string }]> {
+  const description = PRAGMA_DESCRIPTIONS[pragma] ?? "";
+  try {
+    const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
+    return [
+      pragma,
+      {
+        value: result.rows?.[0]?.[pragma] ?? null,
+        category,
+        description,
+      },
+    ];
+  } catch {
+    return [pragma, { value: null, category, description }];
+  }
+}
+
 /**
  * Curated PRAGMA configuration snapshot
  */
@@ -365,62 +427,11 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
     mimeType: "text/yaml",
     annotations: ASSISTANT_FOCUSED,
     handler: async () => {
-      // Group PRAGMAs by category
-      const pragmaGroups = {
-        storage: ["page_size", "page_count", "max_page_count", "auto_vacuum"],
-        performance: [
-          "cache_size",
-          "mmap_size",
-          "temp_store",
-          "journal_mode",
-          "synchronous",
-        ],
-        safety: ["foreign_keys", "secure_delete", "locking_mode"],
-        behavior: ["wal_autocheckpoint", "busy_timeout", "encoding"],
-      };
-
-      const settings: Record<
-        string,
-        { value: unknown; category: string; description: string }
-      > = {};
-      const descriptions: Record<string, string> = {
-        page_size: "Database page size in bytes",
-        page_count: "Current number of pages",
-        max_page_count: "Maximum allowed number of pages",
-        auto_vacuum: "Auto-vacuum mode (0=none, 1=full, 2=incremental)",
-        cache_size: "Suggested max number of database disk pages in memory",
-        mmap_size: "Max bytes that can be memory-mapped",
-        temp_store:
-          "Where to store temporary tables (0=default, 1=file, 2=memory)",
-        journal_mode:
-          "Transaction journal mode (e.g., DELETE, TRUNCATE, PERSIST, MEMORY, WAL)",
-        synchronous: "Sync disk writes (0=OFF, 1=NORMAL, 2=FULL, 3=EXTRA)",
-        foreign_keys: "Foreign key constraint enforcement",
-        secure_delete: "Overwrite deleted content with zeros",
-        locking_mode: "Connection locking mode (NORMAL or EXCLUSIVE)",
-        wal_autocheckpoint: "WAL auto-checkpoint size in pages",
-        busy_timeout: "Milliseconds to wait for a lock",
-        encoding: "Text encoding used by the database",
-      };
-
-      for (const [category, pragmas] of Object.entries(pragmaGroups)) {
-        for (const pragma of pragmas) {
-          try {
-            const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-            settings[pragma] = {
-              value: result.rows?.[0]?.[pragma] ?? null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          } catch {
-            settings[pragma] = {
-              value: null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          }
-        }
-      }
+      const queries = Object.entries(PRAGMA_GROUPS).flatMap(
+        ([category, pragmas]) =>
+          pragmas.map((pragma) => readPragmaSetting(adapter, category, pragma)),
+      );
+      const settings = Object.fromEntries(await Promise.all(queries));
 
       const payload = {
         settings,

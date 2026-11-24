@@ -75,6 +75,22 @@ const extractPlainOrWrappedMapRecord = (
   return safe;
 };
 
+const unwrapStringBracketArray = (raw: string): unknown => {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    return raw;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // Literal non-JSON bracketed string stays unchanged
+  }
+  return raw;
+};
+
 /** Unwrap clean 1-element string Array/Set containers (and optional 2-element `[schema, table]`). */
 const unwrapIdentifierContainers = (
   target: Record<string, unknown>,
@@ -87,17 +103,7 @@ const unwrapIdentifierContainers = (
       continue;
     }
     if (typeof raw === "string") {
-      const trimmed = raw.trim();
-      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) {
-            raw = parsed;
-          }
-        } catch {
-          // Literal non-JSON bracketed string stays unchanged
-        }
-      }
+      raw = unwrapStringBracketArray(raw);
       if (typeof raw === "string") {
         continue;
       }

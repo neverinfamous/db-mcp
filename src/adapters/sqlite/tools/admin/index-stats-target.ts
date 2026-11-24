@@ -47,74 +47,73 @@ function tableNotFound(tableName: string): ResourceNotFoundError {
   );
 }
 
-/**
- * Resolve schema list and optional table filter for `sqlite_index_stats`.
- */
-export async function resolveIndexStatsTarget(
+async function resolveSchemaOnlyIndexTarget(
   adapter: SqliteAdapter,
-  targetTable: string | undefined,
   targetSchema: string | undefined,
+): Promise<{ schemas: string[]; tableNameStr: string | undefined }> {
+  if (targetSchema === undefined) {
+    const dbsResult = await adapter.executeQuery("pragma database_list");
+    return {
+      schemas: (dbsResult.rows ?? []).map((row) => rowString(row, "name")),
+      tableNameStr: undefined,
+    };
+  }
+
+  const rawSchema = validateAdminSchemaIdentifier(targetSchema);
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  const matchedDb = dbNames.find(
+    (n) => n.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (!matchedDb) {
+    throw databaseNotFound(rawSchema);
+  }
+  return { schemas: [matchedDb], tableNameStr: undefined };
+}
+
+async function resolveQualifiedIndexTarget(
+  adapter: SqliteAdapter,
+  targetTable: string,
+  targetSchema: string,
   isCodeMode: boolean,
 ): Promise<{ schemas: string[]; tableNameStr: string | undefined }> {
-  if (targetTable === undefined) {
-    if (targetSchema === undefined) {
-      const dbsResult = await adapter.executeQuery("pragma database_list");
-      return {
-        schemas: (dbsResult.rows ?? []).map((row) => rowString(row, "name")),
-        tableNameStr: undefined,
-      };
-    }
-
-    const rawSchema = validateAdminSchemaIdentifier(targetSchema);
-    const dbNames = await getAttachedDatabaseNames(adapter);
-    const matchedDb = dbNames.find(
-      (n) => n.toLowerCase() === rawSchema.toLowerCase(),
-    );
-    if (!matchedDb) {
-      throw databaseNotFound(rawSchema);
-    }
-    return { schemas: [matchedDb], tableNameStr: undefined };
+  const {
+    targetSchema: resolvedSchema,
+    actualTarget,
+    displayTarget,
+    dbNames,
+  } = await resolveAdminTarget(adapter, targetTable, targetSchema, isCodeMode);
+  const rawSchema =
+    resolvedSchema ?? validateAdminSchemaIdentifier(targetSchema);
+  const matchedDb = dbNames.find(
+    (n) => n.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (!matchedDb) {
+    throw databaseNotFound(rawSchema);
   }
-
-  if (targetSchema !== undefined) {
-    const {
-      targetSchema: resolvedSchema,
-      actualTarget,
-      displayTarget,
-      dbNames,
-    } = await resolveAdminTarget(
+  const qualifiedLookup = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(actualTarget)}`;
+  try {
+    const resolved = await validateTableExists(
       adapter,
-      targetTable,
-      targetSchema,
+      qualifiedLookup,
       isCodeMode,
     );
-    const rawSchema =
-      resolvedSchema ?? validateAdminSchemaIdentifier(targetSchema);
-    const matchedDb = dbNames.find(
-      (n) => n.toLowerCase() === rawSchema.toLowerCase(),
-    );
-    if (!matchedDb) {
-      throw databaseNotFound(rawSchema);
+    if (
+      !isCodeMode &&
+      resolved.table.toLowerCase() !== actualTarget.toLowerCase()
+    ) {
+      throw new Error("Disallowed outer-quoted schema split in direct mode");
     }
-    const qualifiedLookup = `${quoteSingleIdentifier(matchedDb)}.${quoteSingleIdentifier(actualTarget)}`;
-    try {
-      const resolved = await validateTableExists(
-        adapter,
-        qualifiedLookup,
-        isCodeMode,
-      );
-      if (
-        !isCodeMode &&
-        resolved.table.toLowerCase() !== actualTarget.toLowerCase()
-      ) {
-        throw new Error("Disallowed outer-quoted schema split in direct mode");
-      }
-      return { schemas: [resolved.schema], tableNameStr: resolved.table };
-    } catch {
-      throw tableNotFound(displayTarget);
-    }
+    return { schemas: [resolved.schema], tableNameStr: resolved.table };
+  } catch {
+    throw tableNotFound(displayTarget);
   }
+}
 
+async function resolveUnqualifiedIndexTarget(
+  adapter: SqliteAdapter,
+  targetTable: string,
+  isCodeMode: boolean,
+): Promise<{ schemas: string[]; tableNameStr: string | undefined }> {
   const trimmedTarget = targetTable.trim();
   const cleanTarget = unquoteIdentifier(trimmedTarget).trim();
   try {
@@ -148,8 +147,7 @@ export async function resolveIndexStatsTarget(
       err instanceof ResourceNotFoundError &&
       !isEntirelyQuotedIdentifier(trimmedTarget)
     ) {
-      const parsed = parseTableReference(trimmedTarget);
-      const schemaPrefix = parsed.schema;
+      const schemaPrefix = parseTableReference(trimmedTarget).schema;
       if (
         schemaPrefix !== undefined &&
         schemaPrefix !== "" &&
@@ -160,4 +158,27 @@ export async function resolveIndexStatsTarget(
     }
     throw err;
   }
+}
+
+/**
+ * Resolve schema list and optional table filter for `sqlite_index_stats`.
+ */
+export async function resolveIndexStatsTarget(
+  adapter: SqliteAdapter,
+  targetTable: string | undefined,
+  targetSchema: string | undefined,
+  isCodeMode: boolean,
+): Promise<{ schemas: string[]; tableNameStr: string | undefined }> {
+  if (targetTable === undefined) {
+    return resolveSchemaOnlyIndexTarget(adapter, targetSchema);
+  }
+  if (targetSchema !== undefined) {
+    return resolveQualifiedIndexTarget(
+      adapter,
+      targetTable,
+      targetSchema,
+      isCodeMode,
+    );
+  }
+  return resolveUnqualifiedIndexTarget(adapter, targetTable, isCodeMode);
 }

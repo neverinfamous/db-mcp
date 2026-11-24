@@ -58,6 +58,54 @@ export const extractCleanCodeModeMap = (
   return clean;
 };
 
+const hasDirtyCodeModeSetValue = (
+  val: object & Iterable<unknown>,
+  seen: WeakSet<object>,
+  allowConditionObjects: boolean,
+): boolean => {
+  if (hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const item of val) {
+    if (hasDirtyCodeModeValue(item, seen, allowConditionObjects)) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+};
+
+const hasDirtyCodeModeMapValue = (
+  val: object & Iterable<[unknown, unknown]>,
+  seen: WeakSet<object>,
+  allowConditionObjects: boolean,
+): boolean => {
+  if (!allowConditionObjects || hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const entry of val) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      seen.delete(val);
+      return true;
+    }
+    const mk: unknown = entry[0];
+    const mv: unknown = entry[1];
+    if (
+      (typeof mk !== "string" && typeof mk !== "number") ||
+      (typeof mk === "string" && FORBIDDEN_ANOMALY_OWN_KEYS.has(mk)) ||
+      hasDirtyCodeModeValue(mv, seen, true)
+    ) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+};
+
 const hasDirtyCodeModeValue = (
   val: unknown,
   seen: WeakSet<object>,
@@ -94,42 +142,10 @@ const hasDirtyCodeModeValue = (
     return false;
   }
   if (isAnomalySetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (hasDirtyCodeModeValue(item, seen, allowConditionObjects)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return hasDirtyCodeModeSetValue(val, seen, allowConditionObjects);
   }
   if (isAnomalyMapLike(val)) {
-    if (!allowConditionObjects || hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return true;
-      }
-      const mk: unknown = entry[0];
-      const mv: unknown = entry[1];
-      if (
-        (typeof mk !== "string" && typeof mk !== "number") ||
-        (typeof mk === "string" && FORBIDDEN_ANOMALY_OWN_KEYS.has(mk)) ||
-        hasDirtyCodeModeValue(mv, seen, true)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return hasDirtyCodeModeMapValue(val, seen, allowConditionObjects);
   }
   if (allowConditionObjects) {
     if (isDateVal(val)) {
@@ -159,6 +175,54 @@ const hasDirtyCodeModeValue = (
   return false;
 };
 
+const hasDirtyCodeModeRootMap = (
+  val: object & Iterable<[unknown, unknown]>,
+  seen: WeakSet<object>,
+): boolean => {
+  if (hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const entry of val) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      seen.delete(val);
+      return true;
+    }
+    const mk: unknown = entry[0];
+    const mv: unknown = entry[1];
+    if (
+      typeof mk !== "string" ||
+      FORBIDDEN_ANOMALY_OWN_KEYS.has(mk) ||
+      hasDirtyCodeModeValue(mv, seen, CODE_MODE_CONDITION_KEYS.has(mk))
+    ) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+};
+
+const hasDirtyCodeModeRootSequence = (
+  items: Iterable<unknown>,
+  container: object,
+  seen: WeakSet<object>,
+): boolean => {
+  seen.add(container);
+  for (const item of items) {
+    const dirty =
+      isPlainZeroArgObject(item) || isAnomalyMapLike(item)
+        ? hasDirtyCodeModeRoot(item, seen)
+        : hasDirtyCodeModeValue(item, seen, false);
+    if (dirty) {
+      seen.delete(container);
+      return true;
+    }
+  }
+  seen.delete(container);
+  return false;
+};
+
 /** Reject cycles, dirty containers, forbidden own keys, and non-plain objects at Code Mode root. */
 export const hasDirtyCodeModeRoot = (
   val: unknown,
@@ -171,69 +235,24 @@ export const hasDirtyCodeModeRoot = (
     return true;
   }
   if (isAnomalyMapLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return true;
-      }
-      const mk: unknown = entry[0];
-      const mv: unknown = entry[1];
-      if (
-        typeof mk !== "string" ||
-        FORBIDDEN_ANOMALY_OWN_KEYS.has(mk) ||
-        hasDirtyCodeModeValue(mv, seen, CODE_MODE_CONDITION_KEYS.has(mk))
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return hasDirtyCodeModeRootMap(val, seen);
   }
   if (isAnomalySetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      const dirty =
-        isPlainZeroArgObject(item) || isAnomalyMapLike(item)
-          ? hasDirtyCodeModeRoot(item, seen)
-          : hasDirtyCodeModeValue(item, seen, false);
-      if (dirty) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return (
+      hasExtraContainerProperties(val, false) ||
+      hasDirtyCodeModeRootSequence(val, val, seen)
+    );
   }
   if (Array.isArray(val)) {
     if (hasExtraContainerProperties(val, true)) {
       return true;
     }
-    seen.add(val);
     for (let i = 0; i < val.length; i++) {
       if (!Object.hasOwn(val, String(i))) {
-        seen.delete(val);
-        return true;
-      }
-      const item: unknown = val[i];
-      const dirty =
-        isPlainZeroArgObject(item) || isAnomalyMapLike(item)
-          ? hasDirtyCodeModeRoot(item, seen)
-          : hasDirtyCodeModeValue(item, seen, false);
-      if (dirty) {
-        seen.delete(val);
         return true;
       }
     }
-    seen.delete(val);
-    return false;
+    return hasDirtyCodeModeRootSequence(val, val, seen);
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return true;

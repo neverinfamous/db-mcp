@@ -164,26 +164,26 @@ export const coerceCodeModeBindParams = (val: unknown): unknown => {
     }
     return val;
   }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-        if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
-          if (hasForbiddenPerformanceOwnKeys(parsed)) {
-            return INVALID_PERFORMANCE_DIRECT_INPUT;
-          }
-          return parsed;
-        }
-      } catch {
-        // Leave as original string so Zod rejects invalid JSON string for parameters
+  if (typeof val !== "string") {
+    return val;
+  }
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed;
       }
+      if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
+        return hasForbiddenPerformanceOwnKeys(parsed)
+          ? INVALID_PERFORMANCE_DIRECT_INPUT
+          : parsed;
+      }
+    } catch {
+      // Leave as original string so Zod rejects invalid JSON string for parameters
     }
   }
   return val;
@@ -304,27 +304,37 @@ const coerceCodeModeQueryItem = (item: unknown): unknown => {
   return item;
 };
 
+const tryUnwrapJsonQueryArray = (
+  item: string,
+): unknown[] | typeof INVALID_PERFORMANCE_DIRECT_INPUT | undefined => {
+  const trimmed = item.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return unwrapCodeModeQueryItems(parsed);
+    }
+  } catch {
+    /* Fall through */
+  }
+  return undefined;
+};
+
 const unwrapCodeModeQueryItems = (
   items: readonly unknown[],
 ): unknown[] | typeof INVALID_PERFORMANCE_DIRECT_INPUT => {
   const out: unknown[] = [];
   for (const item of items) {
     if (typeof item === "string") {
-      const trimmed = item.trim();
-      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) {
-            const nested = unwrapCodeModeQueryItems(parsed);
-            if (nested === INVALID_PERFORMANCE_DIRECT_INPUT) {
-              return INVALID_PERFORMANCE_DIRECT_INPUT;
-            }
-            out.push(...nested);
-            continue;
-          }
-        } catch {
-          /* Fall through */
+      const nested = tryUnwrapJsonQueryArray(item);
+      if (nested !== undefined) {
+        if (nested === INVALID_PERFORMANCE_DIRECT_INPUT) {
+          return INVALID_PERFORMANCE_DIRECT_INPUT;
         }
+        out.push(...nested);
+        continue;
       }
     } else if (Array.isArray(item)) {
       if (

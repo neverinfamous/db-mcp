@@ -26,62 +26,20 @@ import {
   coerceSetToArray,
   unwrapSingleStringIdentifiers,
 } from "./upsert-and-batch-coercion.js";
+import {
+  DATE_ADD_ALIAS_MAP,
+  DATE_UNIT_ALIASES,
+  coerceDateUnit,
+  coerceSelectColumns,
+  splitUnquotedDots,
+} from "./datetime-alias-helpers.js";
 
-/** Canonical unit alias map for `sqlite_date_add` and `sqlite_date_diff`. */
-export const DATE_UNIT_ALIASES: Record<string, string> = {
-  day: "days",
-  days: "days",
-  d: "days",
-  month: "months",
-  months: "months",
-  year: "years",
-  years: "years",
-  y: "years",
-  hour: "hours",
-  hours: "hours",
-  h: "hours",
-  hr: "hours",
-  hrs: "hours",
-  minute: "minutes",
-  minutes: "minutes",
-  min: "minutes",
-  mins: "minutes",
-  second: "seconds",
-  seconds: "seconds",
-  sec: "seconds",
-  secs: "seconds",
-  s: "seconds",
-};
-
-/** Alias mapping passed to `resolveSwappedTableSchemaPair` for `sqlite_date_add`. */
-export const DATE_ADD_ALIAS_MAP: Record<string, string> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  columnName: "column",
-  column_name: "column",
-  col: "column",
-  field: "column",
-  maxResults: "limit",
-  max_results: "limit",
-  maxRows: "limit",
-  max_rows: "limit",
-  condition: "conditions",
-  filter: "conditions",
-  where: "whereClause",
-  where_clause: "whereClause",
-  select_columns: "selectColumns",
-  returnColumns: "selectColumns",
-  return_columns: "selectColumns",
-  select: "selectColumns",
-  cols: "selectColumns",
-  fields: "selectColumns",
-  columnNames: "selectColumns",
-  column_names: "selectColumns",
+export {
+  DATE_ADD_ALIAS_MAP,
+  DATE_UNIT_ALIASES,
+  coerceDateUnit,
+  coerceSelectColumns,
+  splitUnquotedDots,
 };
 
 const DATE_ADD_ALIAS_GROUPS: readonly AliasGroup[] = [
@@ -110,114 +68,6 @@ const DATE_ADD_ALIAS_GROUPS: readonly AliasGroup[] = [
     ],
   },
 ];
-
-/** Normalize unit strings (case-insensitive, outer quotes trimmed, singular/short aliases). */
-export const coerceDateUnit = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^([`"'])(.*)\1$/, "$2")
-      .trim()
-      .toLowerCase();
-    return DATE_UNIT_ALIASES[lower] ?? lower;
-  }
-  return val;
-};
-
-/** Coerce `selectColumns` / `columns` Set, JSON array string, CSV string, or single column string. */
-export const coerceSelectColumns = (val: unknown): unknown => {
-  const unpacked = coerceSetToArray(val);
-  if (typeof unpacked === "string") {
-    const trimmed = unpacked.trim();
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // fall through
-      }
-    }
-    if (trimmed.includes(",")) {
-      const parts: string[] = [];
-      let current = "";
-      let quoteChar: string | null = null;
-      let bracketDepth = 0;
-      let hasUnquotedComma = false;
-
-      for (let i = 0; i < trimmed.length; i++) {
-        const ch = trimmed[i] ?? "";
-        if (quoteChar !== null) {
-          current += ch;
-          if (ch === quoteChar) {
-            if (trimmed[i + 1] === quoteChar) {
-              current += trimmed[i + 1] ?? "";
-              i++;
-            } else {
-              quoteChar = null;
-            }
-          }
-          continue;
-        }
-        if (ch === '"' || ch === "'" || ch === "`") {
-          quoteChar = ch;
-          current += ch;
-        } else if (ch === "[") {
-          bracketDepth++;
-          current += ch;
-        } else if (ch === "]" && bracketDepth > 0) {
-          bracketDepth--;
-          current += ch;
-        } else if (ch === "," && bracketDepth === 0) {
-          hasUnquotedComma = true;
-          parts.push(current.trim());
-          current = "";
-        } else {
-          current += ch;
-        }
-      }
-
-      if (hasUnquotedComma) {
-        parts.push(current.trim());
-        return parts;
-      }
-    }
-    return [unpacked];
-  }
-  return unpacked;
-};
-
-/** Split an identifier path by dots outside SQL quotes/brackets. */
-export const splitUnquotedDots = (ref: string): string[] => {
-  const parts: string[] = [];
-  let current = "";
-  let inQuote: string | null = null;
-  for (let i = 0; i < ref.length; i++) {
-    const ch = ref[i] ?? "";
-    if (inQuote !== null) {
-      current += ch;
-      if (inQuote === "[") {
-        if (ch === "]") inQuote = null;
-      } else if (ch === inQuote) {
-        if (ref[i + 1] === inQuote) {
-          current += ref[i + 1] ?? "";
-          i++;
-        } else {
-          inQuote = null;
-        }
-      }
-    } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-      inQuote = ch;
-      current += ch;
-    } else if (ch === ".") {
-      parts.push(current.trim());
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current.trim());
-  return parts;
-};
 
 const ISO_DATE_PREFIX_REGEX = /^\d{4}-\d{2}-\d{2}/;
 const NUMERIC_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;

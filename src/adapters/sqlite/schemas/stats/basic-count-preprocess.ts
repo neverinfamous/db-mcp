@@ -235,20 +235,9 @@ const SCALAR_STATS_KEYS = [
   "whereClause",
 ] as const;
 
-function normalizeStatsInput(
-  raw: unknown,
-  methodName: "statsBasic" | "statsCount",
-  splitTableWhenColumnMissing: boolean,
-): unknown {
-  const unwrapped = unwrapStatsContainer(raw, methodName);
-  if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
-    return INVALID_STATS_INPUT;
-  }
-  if (!isRecord(unwrapped)) {
-    return unwrapped;
-  }
-
-  const preObj: Record<string, unknown> = { ...unwrapped };
+function promoteAndUnpackStatsContainerFields(
+  preObj: Record<string, unknown>,
+): void {
   for (const [snakeKey, camelKey] of Object.entries(SNAKE_ALIAS_MAP)) {
     if (!(snakeKey in preObj)) continue;
     const snakeVal = preObj[snakeKey];
@@ -271,7 +260,6 @@ function normalizeStatsInput(
     }
     Reflect.deleteProperty(preObj, snakeKey);
   }
-
   const unpackedTbl = isSetValue(preObj["table"])
     ? Array.from(preObj["table"])
     : preObj["table"];
@@ -288,35 +276,14 @@ function normalizeStatsInput(
     preObj["schema"] = unpackedTbl[0];
     preObj["table"] = unpackedTbl[1];
   }
-
   for (const key of SCALAR_STATS_KEYS) {
     if (key in preObj) {
       preObj[key] = unwrapSingleStatsValue(preObj[key]);
     }
   }
+}
 
-  const moved = resolveAliasesMoved(preObj, STATS_ALIAS_MAP);
-  if (!isRecord(moved)) {
-    return moved;
-  }
-  const obj: Record<string, unknown> = { ...moved };
-
-  // [INVARIANT] Strip leftover blank string aliases when canonical field already
-  // holds a non-blank string, while preserving non-string invalid alias types.
-  for (const [aliasKey, canonicalKey] of Object.entries(STATS_ALIAS_MAP)) {
-    const aliasVal = obj[aliasKey];
-    const canonicalVal = obj[canonicalKey];
-    if (
-      aliasVal === null ||
-      (typeof aliasVal === "string" &&
-        aliasVal.trim() === "" &&
-        typeof canonicalVal === "string" &&
-        canonicalVal.trim() !== "")
-    ) {
-      Reflect.deleteProperty(obj, aliasKey);
-    }
-  }
-
+function normalizeStatsWhereFields(obj: Record<string, unknown>): void {
   if (isNonPlainStatsObject(obj["conditions"])) {
     obj["conditions"] = INVALID_STATS_INPUT;
   }
@@ -332,7 +299,6 @@ function normalizeStatsInput(
       Reflect.deleteProperty(obj, condAlias);
     }
   }
-
   if ("where" in obj) {
     const whereVal = obj["where"];
     if (whereVal === null || whereVal === undefined) {
@@ -350,7 +316,6 @@ function normalizeStatsInput(
       Reflect.deleteProperty(obj, "where");
     }
   }
-
   const rawWhereObj =
     typeof obj["whereClause"] === "object" &&
     obj["whereClause"] !== null &&
@@ -381,12 +346,32 @@ function normalizeStatsInput(
   ) {
     obj["conditions"] = rawWhereObj;
   }
+}
 
+function stripStatsAliasesAndSplitDots(
+  obj: Record<string, unknown>,
+  splitTableWhenColumnMissing: boolean,
+): void {
+  // [INVARIANT] Strip leftover blank string aliases when canonical field already
+  // holds a non-blank string, while preserving non-string invalid alias types.
+  for (const [aliasKey, canonicalKey] of Object.entries(STATS_ALIAS_MAP)) {
+    const aliasVal = obj[aliasKey];
+    const canonicalVal = obj[canonicalKey];
+    if (
+      aliasVal === null ||
+      (typeof aliasVal === "string" &&
+        aliasVal.trim() === "" &&
+        typeof canonicalVal === "string" &&
+        canonicalVal.trim() !== "")
+    ) {
+      Reflect.deleteProperty(obj, aliasKey);
+    }
+  }
+  normalizeStatsWhereFields(obj);
   const isUnsetIdent = (v: unknown): boolean =>
     v === undefined ||
     v === null ||
     (typeof v === "string" && v.trim() === "");
-
   if (
     splitTableWhenColumnMissing &&
     typeof obj["table"] === "string" &&
@@ -408,7 +393,28 @@ function normalizeStatsInput(
       obj["column"] = split.column;
     }
   }
+}
 
+function normalizeStatsInput(
+  raw: unknown,
+  methodName: "statsBasic" | "statsCount",
+  splitTableWhenColumnMissing: boolean,
+): unknown {
+  const unwrapped = unwrapStatsContainer(raw, methodName);
+  if (unwrapped === INVALID_STATS_INPUT || isNonPlainStatsObject(unwrapped)) {
+    return INVALID_STATS_INPUT;
+  }
+  if (!isRecord(unwrapped)) {
+    return unwrapped;
+  }
+  const preObj: Record<string, unknown> = { ...unwrapped };
+  promoteAndUnpackStatsContainerFields(preObj);
+  const moved = resolveAliasesMoved(preObj, STATS_ALIAS_MAP);
+  if (!isRecord(moved)) {
+    return moved;
+  }
+  const obj: Record<string, unknown> = { ...moved };
+  stripStatsAliasesAndSplitDots(obj, splitTableWhenColumnMissing);
   return obj;
 }
 

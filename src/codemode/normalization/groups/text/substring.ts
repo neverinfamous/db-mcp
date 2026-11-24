@@ -7,17 +7,44 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetOrMap } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
+import {
+  cleanTextSchemaStr,
+  hasTextColumnOpt,
+  isTextColIdentifier,
+  isTextNumericArg,
+  isTextQualifiedColRef,
+  isTextSchemaIdentifier,
+  isTextSinglePartIdent,
+} from "./helpers.js";
 
-export function normalizeTextSubstring(
-  state: PositionalNormalizationState,
+const SUBSTRING_WHERE_RE =
+  /[a-zA-Z0-9_"'\s)\]]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i;
+const SUBSTRING_START_KEYS = [
+  "start",
+  "startIndex",
+  "start_index",
+  "startPos",
+  "start_pos",
+  "from",
+  "index",
+  "position",
+  "pos",
+] as const;
+const SUBSTRING_REST_KEYS = ["length", "conditions", "limit", "offset"] as const;
+
+interface SubstringPrefixAnalysis {
+  hasSchemaTableOptionsOnly: boolean;
+  hasLeadingSchema: boolean;
+  hasOneArgQualifiedCol: boolean;
+  hasPositionalStart: boolean;
+  startIdx: number;
+}
+
+function isSubstringMethod(
   methodName: string,
   scopedKey: string | undefined,
-  _groupName?: string,
-): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
-
-  if (
+): boolean {
+  return (
     methodName === "substring" ||
     scopedKey === "text.substring" ||
     methodName === "textSubstring" ||
@@ -26,244 +53,177 @@ export function normalizeTextSubstring(
     scopedKey === "text.substr" ||
     methodName === "textSubstr" ||
     scopedKey === "text.textSubstr"
-  ) {
-    const isColIdentifier = (v: unknown): v is string =>
-      typeof v === "string" &&
-      /^(?:[a-zA-Z_][a-zA-Z0-9_.]*[a-zA-Z0-9]|[a-zA-Z_]|"[^"]+"|'[^']+'|`[^`]+`|\[[^\]]+\])$/.test(
-        v.trim(),
-      );
-    const splitUnquotedDotsLocal = (ref: string): string[] => {
-      const parts: string[] = [];
-      let current = "";
-      let inQuote: string | null = null;
-      for (let idx = 0; idx < ref.length; idx++) {
-        const ch = ref[idx] ?? "";
-        if (inQuote !== null) {
-          current += ch;
-          if (inQuote === "[") {
-            if (ch === "]") inQuote = null;
-          } else if (ch === inQuote) {
-            if (ref[idx + 1] === inQuote) {
-              current += ref[idx + 1] ?? "";
-              idx++;
-            } else {
-              inQuote = null;
-            }
-          }
-        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-          inQuote = ch;
-          current += ch;
-        } else if (ch === ".") {
-          parts.push(current.trim());
-          current = "";
-        } else {
-          current += ch;
-        }
-      }
-      parts.push(current.trim());
-      return parts;
-    };
-    const cleanSchemaStr = (s: string): string =>
-      s
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-    const isWhereString = (v: unknown): boolean => {
-      if (typeof v !== "string") return false;
-      const trimmed = v.trim();
-      if (
-        (trimmed.startsWith("[") &&
-          trimmed.endsWith("]") &&
-          trimmed.includes("{")) ||
-        (trimmed.startsWith("{") && trimmed.endsWith("}"))
-      ) {
-        return true;
-      }
-      return (
-        !/[;]|--|\/\*/.test(v) &&
-        /[a-zA-Z0-9_"'\s)\]]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-          v,
-        )
-      );
-    };
-    const isNumericArg = (v: unknown): boolean => {
-      if (typeof v === "number" || typeof v === "bigint") return true;
-      if (typeof v === "string") {
-        const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
-        return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
-      }
-      return false;
-    };
-    const isSchemaIdentifier = (s: string): boolean => {
-      const cleaned = cleanSchemaStr(s);
-      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
-    };
-    const hasColumnOpt = (v: unknown): boolean =>
-      isRecord(v) &&
-      ("column" in v ||
-        "columnName" in v ||
-        "column_name" in v ||
-        "col" in v ||
-        "field" in v ||
-        "columns" in v ||
-        "columnNames" in v ||
-        "column_names" in v ||
-        "cols" in v ||
-        "fields" in v);
-    const hasStartOpt = (v: unknown): boolean =>
-      isRecord(v) &&
-      ("start" in v ||
-        "startIndex" in v ||
-        "start_index" in v ||
-        "startPos" in v ||
-        "start_pos" in v ||
-        "from" in v ||
-        "index" in v ||
-        "position" in v ||
-        "pos" in v);
-    const isSinglePartIdentifier = (v: unknown): v is string =>
-      typeof v === "string" &&
-      splitUnquotedDotsLocal(v.trim()).filter((p) => p !== "").length === 1;
-    const isQualifiedColRef = (s: string): boolean => {
-      const trimmed = s.trim();
-      let parts = splitUnquotedDotsLocal(trimmed).filter((p) => p !== "");
-      if (
-        parts.length === 1 &&
-        trimmed.includes(".") &&
-        ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-          (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-          (trimmed.startsWith("`") && trimmed.endsWith("`")) ||
-          (trimmed.startsWith("[") && trimmed.endsWith("]")))
-      ) {
-        parts = splitUnquotedDotsLocal(trimmed.slice(1, -1).trim()).filter(
-          (p) => p !== "",
-        );
-      }
-      if (parts.length < 2) return false;
-      if (
-        parts.length === 2 &&
-        ["main", "temp"].includes(cleanSchemaStr(parts[0] ?? ""))
-      ) {
-        return false;
-      }
-      return true;
-    };
-    const isTableIdentifierArg = (v: unknown): v is string =>
-      typeof v === "string" &&
-      v.trim() !== "" &&
-      !isNumericArg(v) &&
-      !isWhereString(v);
-    const hasMainOrTempPair =
-      isTableIdentifierArg(args[0]) &&
-      isTableIdentifierArg(args[1]) &&
-      ((isSinglePartIdentifier(args[0]) &&
-        ["main", "temp"].includes(cleanSchemaStr(args[0]))) ||
-        (isSinglePartIdentifier(args[1]) &&
-          ["main", "temp"].includes(cleanSchemaStr(args[1]))));
-    const hasSchemaTableOptionsOnly =
-      args.length === 3 &&
-      hasColumnOpt(args[2]) &&
-      (hasMainOrTempPair ||
-        (isSinglePartIdentifier(args[0]) &&
-          isSinglePartIdentifier(args[1]) &&
-          (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
-          hasStartOpt(args[2])));
-    const hasLeadingSchema =
-      hasSchemaTableOptionsOnly ||
-      (args.length >= 4 &&
-        typeof args[2] === "string" &&
-        !isNumericArg(args[2]) &&
-        !isWhereString(args[2]) &&
-        ((hasMainOrTempPair &&
-          (isNumericArg(args[3]) || isRecord(args[3]))) ||
-          (isSinglePartIdentifier(args[0]) &&
-            isSinglePartIdentifier(args[1]) &&
-            (isSchemaIdentifier(args[0]) || isSchemaIdentifier(args[1])) &&
-            isColIdentifier(args[2]) &&
-            (isNumericArg(args[3]) || hasStartOpt(args[3])))));
-    const hasOneArgQualifiedCol =
-      !hasLeadingSchema &&
-      args.length >= 2 &&
-      typeof args[0] === "string" &&
-      isQualifiedColRef(args[0]) &&
-      (isNumericArg(args[1]) ||
-        (args.length === 2 &&
-          isRecord(args[1]) &&
-          !hasColumnOpt(args[1]) &&
-          hasStartOpt(args[1])));
-    const hasPositionalStart = hasOneArgQualifiedCol
-      ? isNumericArg(args[1])
-      : !hasSchemaTableOptionsOnly &&
-        (!hasLeadingSchema || isNumericArg(args[3]));
-    const startIdx = hasSchemaTableOptionsOnly
-      ? 2
-      : hasLeadingSchema
-        ? hasPositionalStart
-          ? 4
-          : 3
-        : hasOneArgQualifiedCol
-          ? hasPositionalStart
-            ? 2
-            : 1
-          : 3;
+  );
+}
 
-    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
-      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? ["schema", "table"]
-        : hasLeadingSchema
-          ? hasPositionalStart
-            ? ["schema", "table", "column", "start"]
-            : ["schema", "table", "column"]
-          : hasOneArgQualifiedCol
-            ? hasPositionalStart
-              ? ["column", "start"]
-              : ["column"]
-            : ["table", "column", "start"];
-      const restKeys = ["length", "conditions", "limit", "offset"];
-      for (let i = startIdx; i < args.length; i++) {
-        const arg = args[i];
-        if (
-          (arg === undefined || arg === null) &&
-          i === startIdx &&
-          hasPositionalStart &&
-          !dynamicMapping.includes("length")
-        ) {
-          dynamicMapping.push("length");
-        } else if (
-          (Array.isArray(arg) ||
-            isRecord(arg) ||
-            isSetOrMap(arg) ||
-            isWhereString(arg)) &&
-          !dynamicMapping.includes("conditions")
-        ) {
-          dynamicMapping.push("conditions");
-        } else if (isNumericArg(arg)) {
-          if (
-            !dynamicMapping.includes("length") &&
-            !dynamicMapping.includes("conditions")
-          ) {
-            dynamicMapping.push("length");
-          } else if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
-          } else {
-            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-            if (fallback !== undefined) dynamicMapping.push(fallback);
-          }
-        } else if (!dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
-        } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
-        }
-      }
-      effectiveParamMapping = dynamicMapping;
-    }
+function isSubstringWhereString(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const trimmed = v.trim();
+  if (
+    (trimmed.startsWith("[") &&
+      trimmed.endsWith("]") &&
+      trimmed.includes("{")) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return true;
+  }
+  return !/[;]|--|\/\*/.test(v) && SUBSTRING_WHERE_RE.test(v);
+}
+
+function hasSubstringStartOpt(v: unknown): boolean {
+  return isRecord(v) && SUBSTRING_START_KEYS.some((k) => k in v);
+}
+
+function isTableIdentifierArg(v: unknown): v is string {
+  return (
+    typeof v === "string" &&
+    v.trim() !== "" &&
+    !isTextNumericArg(v) &&
+    !isSubstringWhereString(v)
+  );
+}
+
+function analyzeSubstringPrefix(args: unknown[]): SubstringPrefixAnalysis {
+  const hasMainOrTempPair =
+    isTableIdentifierArg(args[0]) &&
+    isTableIdentifierArg(args[1]) &&
+    ((isTextSinglePartIdent(args[0]) &&
+      ["main", "temp"].includes(cleanTextSchemaStr(args[0]))) ||
+      (isTextSinglePartIdent(args[1]) &&
+        ["main", "temp"].includes(cleanTextSchemaStr(args[1]))));
+
+  const hasSchemaTableOptionsOnly =
+    args.length === 3 &&
+    hasTextColumnOpt(args[2]) &&
+    (hasMainOrTempPair ||
+      (isTextSinglePartIdent(args[0]) &&
+        isTextSinglePartIdent(args[1]) &&
+        (isTextSchemaIdentifier(args[0]) || isTextSchemaIdentifier(args[1])) &&
+        hasSubstringStartOpt(args[2])));
+
+  const hasLeadingSchema =
+    hasSchemaTableOptionsOnly ||
+    (args.length >= 4 &&
+      typeof args[2] === "string" &&
+      !isTextNumericArg(args[2]) &&
+      !isSubstringWhereString(args[2]) &&
+      ((hasMainOrTempPair &&
+        (isTextNumericArg(args[3]) || isRecord(args[3]))) ||
+        (isTextSinglePartIdent(args[0]) &&
+          isTextSinglePartIdent(args[1]) &&
+          (isTextSchemaIdentifier(args[0]) ||
+            isTextSchemaIdentifier(args[1])) &&
+          isTextColIdentifier(args[2]) &&
+          (isTextNumericArg(args[3]) || hasSubstringStartOpt(args[3])))));
+
+  const hasOneArgQualifiedCol =
+    !hasLeadingSchema &&
+    args.length >= 2 &&
+    typeof args[0] === "string" &&
+    isTextQualifiedColRef(args[0]) &&
+    (isTextNumericArg(args[1]) ||
+      (args.length === 2 &&
+        isRecord(args[1]) &&
+        !hasTextColumnOpt(args[1]) &&
+        hasSubstringStartOpt(args[1])));
+
+  const hasPositionalStart = hasOneArgQualifiedCol
+    ? isTextNumericArg(args[1])
+    : !hasSchemaTableOptionsOnly &&
+      (!hasLeadingSchema || isTextNumericArg(args[3]));
+
+  let startIdx = 3;
+  if (hasSchemaTableOptionsOnly) startIdx = 2;
+  else if (hasLeadingSchema) startIdx = hasPositionalStart ? 4 : 3;
+  else if (hasOneArgQualifiedCol) startIdx = hasPositionalStart ? 2 : 1;
+
+  return {
+    hasSchemaTableOptionsOnly,
+    hasLeadingSchema,
+    hasOneArgQualifiedCol,
+    hasPositionalStart,
+    startIdx,
+  };
+}
+
+function appendSubstringFallback(mapping: string[]): void {
+  const fallback = SUBSTRING_REST_KEYS.find((k) => !mapping.includes(k));
+  if (fallback !== undefined) mapping.push(fallback);
+}
+
+function buildSubstringDynamicMapping(
+  args: unknown[],
+  info: SubstringPrefixAnalysis,
+): string[] {
+  let dynamicMapping: string[];
+  if (info.hasSchemaTableOptionsOnly) dynamicMapping = ["schema", "table"];
+  else if (info.hasLeadingSchema) {
+    dynamicMapping = info.hasPositionalStart
+      ? ["schema", "table", "column", "start"]
+      : ["schema", "table", "column"];
+  } else if (info.hasOneArgQualifiedCol) {
+    dynamicMapping = info.hasPositionalStart ? ["column", "start"] : ["column"];
+  } else {
+    dynamicMapping = ["table", "column", "start"];
   }
 
-  state.args = args;
-  state.effectiveParamMapping = effectiveParamMapping;
+  for (let i = info.startIdx; i < args.length; i++) {
+    const arg = args[i];
+    if (
+      (arg === undefined || arg === null) &&
+      i === info.startIdx &&
+      info.hasPositionalStart &&
+      !dynamicMapping.includes("length")
+    ) {
+      dynamicMapping.push("length");
+    } else if (
+      (Array.isArray(arg) ||
+        isRecord(arg) ||
+        isSetOrMap(arg) ||
+        isSubstringWhereString(arg)) &&
+      !dynamicMapping.includes("conditions")
+    ) {
+      dynamicMapping.push("conditions");
+    } else if (isTextNumericArg(arg)) {
+      if (
+        !dynamicMapping.includes("length") &&
+        !dynamicMapping.includes("conditions")
+      ) {
+        dynamicMapping.push("length");
+      } else if (!dynamicMapping.includes("limit")) {
+        dynamicMapping.push("limit");
+      } else if (!dynamicMapping.includes("offset")) {
+        dynamicMapping.push("offset");
+      } else {
+        appendSubstringFallback(dynamicMapping);
+      }
+    } else if (!dynamicMapping.includes("conditions")) {
+      dynamicMapping.push("conditions");
+    } else {
+      appendSubstringFallback(dynamicMapping);
+    }
+  }
+  return dynamicMapping;
+}
+
+export function normalizeTextSubstring(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  _groupName?: string,
+): Record<string, unknown> | undefined {
+  if (!isSubstringMethod(methodName, scopedKey)) {
+    return undefined;
+  }
+
+  const { args } = state;
+  const info = analyzeSubstringPrefix(args);
+  if (
+    info.hasLeadingSchema ||
+    info.hasOneArgQualifiedCol ||
+    args.length >= 4
+  ) {
+    state.effectiveParamMapping = buildSubstringDynamicMapping(args, info);
+  }
   return undefined;
 }

@@ -108,6 +108,64 @@ const extractDirtyCheckedMapRecord = (
   return out;
 };
 
+const hasDirtyConditionSetBind = (
+  val: object & Iterable<unknown>,
+  seen: WeakSet<object>,
+  allowBindableObject: boolean,
+  allowArrayBind: boolean,
+  allowContainers: boolean,
+): boolean => {
+  if (
+    !allowContainers ||
+    !allowBindableObject ||
+    !allowArrayBind ||
+    hasExtraContainerProperties(val, false)
+  ) {
+    return true;
+  }
+  seen.add(val);
+  let dirty = false;
+  for (const item of val) {
+    if (hasDirtyConditionBindValue(item, seen, true, false, allowContainers)) {
+      dirty = true;
+      break;
+    }
+  }
+  seen.delete(val);
+  return dirty;
+};
+
+const hasDirtyConditionArrayBind = (
+  val: unknown[],
+  seen: WeakSet<object>,
+  allowBindableObject: boolean,
+  allowArrayBind: boolean,
+  allowContainers: boolean,
+): boolean => {
+  if (hasExtraContainerProperties(val, true)) {
+    return true;
+  }
+  seen.add(val);
+  let dirty = false;
+  for (let i = 0; i < val.length; i++) {
+    if (
+      !(i in val) ||
+      hasDirtyConditionBindValue(
+        val[i],
+        seen,
+        allowBindableObject && allowArrayBind,
+        false,
+        allowContainers,
+      )
+    ) {
+      dirty = true;
+      break;
+    }
+  }
+  seen.delete(val);
+  return dirty;
+};
+
 /**
  * Return `true` when a condition bind value contains disallowed non-plain objects,
  * non-byte TypedArrays, dirty containers/Dates/Buffers, Symbols, functions, cycles,
@@ -132,29 +190,17 @@ export const hasDirtyConditionBindValue = (
   if (typeof val !== "object") {
     return false;
   }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (hasForbiddenCoreOwnKeys(val) || isMapLike(val)) {
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val) || isMapLike(val)) {
     return true;
   }
   if (isSetLike(val)) {
-    if (!allowContainers || !allowBindableObject || !allowArrayBind) {
-      return true;
-    }
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    let dirty = false;
-    for (const item of val) {
-      if (hasDirtyConditionBindValue(item, seen, true, false, allowContainers)) {
-        dirty = true;
-        break;
-      }
-    }
-    seen.delete(val);
-    return dirty;
+    return hasDirtyConditionSetBind(
+      val,
+      seen,
+      allowBindableObject,
+      allowArrayBind,
+      allowContainers,
+    );
   }
   if (allowBindableObject) {
     const specialDirty = isDirtyBindableObject(val);
@@ -163,28 +209,13 @@ export const hasDirtyConditionBindValue = (
     }
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    let dirty = false;
-    for (let i = 0; i < val.length; i++) {
-      if (
-        !(i in val) ||
-        hasDirtyConditionBindValue(
-          val[i],
-          seen,
-          allowBindableObject && allowArrayBind,
-          false,
-          allowContainers,
-        )
-      ) {
-        dirty = true;
-        break;
-      }
-    }
-    seen.delete(val);
-    return dirty;
+    return hasDirtyConditionArrayBind(
+      val,
+      seen,
+      allowBindableObject,
+      allowArrayBind,
+      allowContainers,
+    );
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return true;
@@ -237,6 +268,82 @@ const isOperatorDescriptorRecord = (val: unknown): val is Record<string, unknown
   );
 };
 
+const isDirtyConditionArrayElement = (
+  item: unknown,
+  seen: WeakSet<object>,
+  allowContainers: boolean,
+): boolean => {
+  if (typeof item !== "object" || item === null || seen.has(item)) {
+    return true;
+  }
+  if (isMapLike(item)) {
+    if (!allowContainers) {
+      return true;
+    }
+    const mapped = extractDirtyCheckedMapRecord(item);
+    if (mapped === null) {
+      return true;
+    }
+    seen.add(item);
+    const itemDirty = hasDirtyConditionObjectItem(mapped, seen, allowContainers);
+    seen.delete(item);
+    return itemDirty;
+  }
+  return (
+    Array.isArray(item) ||
+    isSetLike(item) ||
+    !isPlainZeroArgObject(item) ||
+    !isRecord(item) ||
+    hasForbiddenCoreOwnKeys(item) ||
+    hasDirtyConditionObjectItem(item, seen, allowContainers)
+  );
+};
+
+const hasDirtyConditionPayloadArray = (
+  val: unknown[],
+  seen: WeakSet<object>,
+  allowContainers: boolean,
+): boolean => {
+  if (hasExtraContainerProperties(val, true)) {
+    return true;
+  }
+  seen.add(val);
+  let dirty = false;
+  for (let i = 0; i < val.length; i++) {
+    if (
+      !(i in val) ||
+      isDirtyConditionArrayElement(val[i], seen, allowContainers)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
+  seen.delete(val);
+  return dirty;
+};
+
+const hasDirtyConditionStringPayload = (
+  val: string,
+  seen: WeakSet<object>,
+  allowContainers: boolean,
+): boolean => {
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed) || isRecord(parsed)) {
+        return hasDirtyConditionPayload(parsed, seen, allowContainers);
+      }
+    } catch {
+      // Non-JSON string is treated as raw SQL WHERE expression
+    }
+  }
+  return false;
+};
+
 /**
  * Return `true` when a condition payload (including JSON-encoded `{...}`/`[...]`)
  * contains dirty containers, cycles, non-plain objects, or forbidden own keys.
@@ -250,21 +357,7 @@ export const hasDirtyConditionPayload = (
     return false;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed) || isRecord(parsed)) {
-          return hasDirtyConditionPayload(parsed, seen, allowContainers);
-        }
-      } catch {
-        // Non-JSON string is treated as raw SQL WHERE expression
-      }
-    }
-    return false;
+    return hasDirtyConditionStringPayload(val, seen, allowContainers);
   }
   if (typeof val === "symbol" || typeof val === "function") {
     return true;
@@ -272,10 +365,7 @@ export const hasDirtyConditionPayload = (
   if (typeof val !== "object") {
     return false;
   }
-  if (seen.has(val)) {
-    return true;
-  }
-  if (hasForbiddenCoreOwnKeys(val)) {
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
     return true;
   }
   if (isSetLike(val)) {
@@ -283,8 +373,7 @@ export const hasDirtyConditionPayload = (
       return true;
     }
     seen.add(val);
-    const items = Array.from(val);
-    const dirty = hasDirtyConditionPayload(items, seen, allowContainers);
+    const dirty = hasDirtyConditionPayload(Array.from(val), seen, allowContainers);
     seen.delete(val);
     return dirty;
   }
@@ -302,62 +391,7 @@ export const hasDirtyConditionPayload = (
     return dirty;
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    let dirty = false;
-    for (let i = 0; i < val.length; i++) {
-      if (!(i in val)) {
-        dirty = true;
-        break;
-      }
-      const item: unknown = val[i];
-      if (typeof item !== "object" || item === null) {
-        dirty = true;
-        break;
-      }
-      if (seen.has(item)) {
-        dirty = true;
-        break;
-      }
-      if (isMapLike(item)) {
-        if (!allowContainers) {
-          dirty = true;
-          break;
-        }
-        const mapped = extractDirtyCheckedMapRecord(item);
-        if (mapped === null) {
-          dirty = true;
-          break;
-        }
-        seen.add(item);
-        const itemDirty = hasDirtyConditionObjectItem(
-          mapped,
-          seen,
-          allowContainers,
-        );
-        seen.delete(item);
-        if (itemDirty) {
-          dirty = true;
-          break;
-        }
-        continue;
-      }
-      if (
-        Array.isArray(item) ||
-        isSetLike(item) ||
-        !isPlainZeroArgObject(item) ||
-        !isRecord(item) ||
-        hasForbiddenCoreOwnKeys(item) ||
-        hasDirtyConditionObjectItem(item, seen, allowContainers)
-      ) {
-        dirty = true;
-        break;
-      }
-    }
-    seen.delete(val);
-    return dirty;
+    return hasDirtyConditionPayloadArray(val, seen, allowContainers);
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return true;

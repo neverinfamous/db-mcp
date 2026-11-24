@@ -6,208 +6,22 @@
  * with `tools/` or `codemode/`.
  */
 
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import { isMapLike, isSetLike } from "../schema-container-guards.js";
 import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-  isRecord,
-} from "../../../../utils/type-guards.js";
+  FORBIDDEN_RISK_OWN_KEYS,
+  INVALID_RISK_DIRECT_INPUT,
+  defineCleanRiskProperty as defineCleanProperty,
+  hasDeepDirtyRiskValue,
+  preprocessDetectRiskDirectInput,
+} from "./detectors-dirty-helpers.js";
 
-/** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values. */
-export const INVALID_RISK_DIRECT_INPUT = Symbol.for(
-  "db-mcp.invalid-risk-direct-input",
-);
+export { INVALID_RISK_DIRECT_INPUT, preprocessDetectRiskDirectInput };
 
 /** Sentinel emitted when Code Mode preprocessing rejects non-plain objects, cycles, or dirty containers. */
 export const INVALID_RISK_CODE_MODE_INPUT = Symbol.for(
   "db-mcp.invalid-risk-code-mode-input",
 );
-
-const FORBIDDEN_RISK_OWN_KEYS = new Set<string>([
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
-
-const DIRECT_RISK_DOC_KEYS = new Set<string>([
-  "limit",
-  "maxTables",
-  "maxResults",
-  "maxRows",
-  "excludeSystemTables",
-  "excludeSystem",
-  "includeSystemTables",
-  "includeSystem",
-  "includeZeroRisk",
-  "includeZero",
-]);
-
-const hasForbiddenRiskOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_RISK_OWN_KEYS.has(key),
-  );
-
-const defineCleanProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-};
-
-const isSetLike = (val: unknown): val is object & Iterable<unknown> => {
-  if (val instanceof Set) return true;
-  if (typeof val !== "object" || val === null) return false;
-  try {
-    Set.prototype.values.call(val);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const isMapLike = (val: unknown): val is object & Iterable<unknown> => {
-  if (val instanceof Map) return true;
-  if (typeof val !== "object" || val === null) return false;
-  try {
-    Map.prototype.entries.call(val);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const hasDeepDirtyRiskValue = (
-  val: unknown,
-  allowCodeModeContainers: boolean,
-  seen: WeakSet<object> = new WeakSet(),
-): boolean => {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val !== "object") {
-    return (
-      typeof val === "symbol" ||
-      typeof val === "function" ||
-      (!allowCodeModeContainers && typeof val === "bigint") ||
-      (typeof val === "number" && !Number.isFinite(val))
-    );
-  }
-  if (seen.has(val) || hasForbiddenRiskOwnKeys(val)) {
-    return true;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    for (let i = 0; i < val.length; i++) {
-      if (
-        !Object.hasOwn(val, String(i)) ||
-        hasDeepDirtyRiskValue(val[i], allowCodeModeContainers, seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (allowCodeModeContainers && isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (hasDeepDirtyRiskValue(item, true, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (allowCodeModeContainers && isMapLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return true;
-      }
-      const k: unknown = entry[0];
-      const v: unknown = entry[1];
-      if (
-        typeof k !== "string" ||
-        FORBIDDEN_RISK_OWN_KEYS.has(k) ||
-        hasDeepDirtyRiskValue(v, true, seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    seen.add(val);
-    const dirty = Object.entries(val).some(
-      ([k, v]) =>
-        FORBIDDEN_RISK_OWN_KEYS.has(k) ||
-        hasDeepDirtyRiskValue(v, allowCodeModeContainers, seen),
-    );
-    seen.delete(val);
-    return dirty;
-  }
-  return true;
-};
-
-/**
- * Direct MCP preprocessor for `sqlite_detect_bloat_risk` and `sqlite_detect_schema_risks`.
- * Rejects non-plain objects, containers, Symbols, own `__proto__`/`constructor`/`prototype`,
- * BigInt, functions, sparse arrays, cycles, and non-finite numbers, while omitting `null` on
- * documented optional fields and resolving documented aliases only when canonical keys are `undefined`.
- */
-export const preprocessDetectRiskDirectInput = (rawVal: unknown): unknown => {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (
-    !isPlainZeroArgObject(rawVal) ||
-    !isRecord(rawVal) ||
-    hasDeepDirtyRiskValue(rawVal, false)
-  ) {
-    return INVALID_RISK_DIRECT_INPUT;
-  }
-  const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
-    if (DIRECT_RISK_DOC_KEYS.has(k) && (v === null || v === undefined)) {
-      continue;
-    }
-    defineCleanProperty(clean, k, v);
-  }
-  if (clean["limit"] === undefined) {
-    const aliasLimit =
-      clean["maxTables"] ?? clean["maxResults"] ?? clean["maxRows"];
-    if (aliasLimit !== undefined) {
-      defineCleanProperty(clean, "limit", aliasLimit);
-    }
-  }
-  if (
-    clean["includeZeroRisk"] === undefined &&
-    clean["includeZero"] !== undefined
-  ) {
-    defineCleanProperty(clean, "includeZeroRisk", clean["includeZero"]);
-  }
-  return clean;
-};
 
 const extractCleanMapRecord = (mapVal: object & Iterable<unknown>): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
@@ -245,21 +59,9 @@ const isRiskNumArg = (v: unknown): boolean => {
   return u !== "" && !isRiskBoolStr(v) && /^-?\d+$/.test(u);
 };
 
-const unwrapRiskPositionalArray = (
+const splitRiskPositionalItems = (
   arr: unknown[],
-  seen: WeakSet<object>,
-): unknown => {
-  if (arr.length === 0) return {};
-  if (arr.length === 1) {
-    const first = arr[0];
-    if (first === null || first === undefined) return {};
-    if (typeof first === "object" || typeof first === "string") {
-      return unwrapRiskDetectorInternal(first, seen);
-    }
-    return typeof first === "boolean"
-      ? { includeZeroRisk: first }
-      : { limit: first };
-  }
+): { mergedOpts: Record<string, unknown>; posItems: unknown[] } => {
   const mergedOpts: Record<string, unknown> = {};
   const posItems: unknown[] = [];
   for (let item of arr) {
@@ -281,6 +83,13 @@ const unwrapRiskPositionalArray = (
       posItems.push(item);
     }
   }
+  return { mergedOpts, posItems };
+};
+
+const mapRiskPositionalArgs = (
+  posItems: unknown[],
+  mergedOpts: Record<string, unknown>,
+): Record<string, unknown> => {
   const boolKeys = ["includeZeroRisk", "excludeSystemTables"];
   const defaultRest = ["limit", "includeZeroRisk", "excludeSystemTables"];
   const dynamicMapping: string[] = [];
@@ -332,7 +141,95 @@ const unwrapRiskPositionalArray = (
       defineCleanProperty(out, k, posItems[i]);
     }
   }
-  return unwrapRiskDetectorInternal(out, seen);
+  return out;
+};
+
+const unwrapRiskPositionalArray = (
+  arr: unknown[],
+  seen: WeakSet<object>,
+): unknown => {
+  if (arr.length === 0) return {};
+  if (arr.length === 1) {
+    const first = arr[0];
+    if (first === null || first === undefined) return {};
+    if (typeof first === "object" || typeof first === "string") {
+      return unwrapRiskDetectorInternal(first, seen);
+    }
+    return typeof first === "boolean"
+      ? { includeZeroRisk: first }
+      : { limit: first };
+  }
+  const { mergedOpts, posItems } = splitRiskPositionalItems(arr);
+  return unwrapRiskDetectorInternal(mapRiskPositionalArgs(posItems, mergedOpts), seen);
+};
+
+const tryUnwrapRiskJsonString = (
+  trimmed: string,
+  seen: WeakSet<object>,
+): unknown => {
+  if (
+    !(trimmed.startsWith("{") && trimmed.endsWith("}")) &&
+    !(trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    return undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (hasDeepDirtyRiskValue(parsed, true)) {
+      return INVALID_RISK_CODE_MODE_INPUT;
+    }
+    if (
+      Array.isArray(parsed) ||
+      (typeof parsed === "object" && parsed !== null)
+    ) {
+      return unwrapRiskDetectorInternal(parsed, seen);
+    }
+  } catch {
+    // Leave as string
+  }
+  return undefined;
+};
+
+const normalizeRiskPlainObject = (
+  raw: Record<string, unknown>,
+  seen: WeakSet<object>,
+): unknown => {
+  if (Object.keys(raw).length === 1 && typeof raw["limit"] === "string") {
+    const unwrappedLimit = tryUnwrapRiskJsonString(raw["limit"].trim(), seen);
+    if (unwrappedLimit !== undefined) return unwrappedLimit;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
+      letter.toUpperCase(),
+    );
+    if (FORBIDDEN_RISK_OWN_KEYS.has(camelKey)) {
+      return INVALID_RISK_CODE_MODE_INPUT;
+    }
+    if (!Object.hasOwn(out, camelKey) || k === camelKey) {
+      defineCleanProperty(out, camelKey, v);
+    }
+  }
+  const isEmptyVal = (v: unknown): boolean =>
+    v === undefined ||
+    v === null ||
+    (typeof v === "string" && unquoteRiskStr(v) === "") ||
+    (Array.isArray(v) && v.length === 0) ||
+    (isSetLike(v) && Array.from(v).length === 0);
+  if (isEmptyVal(out["limit"])) {
+    const fallbackLimit = [
+      out["maxTables"],
+      out["maxResults"],
+      out["maxRows"],
+    ].find((v) => !isEmptyVal(v));
+    if (fallbackLimit !== undefined) {
+      defineCleanProperty(out, "limit", fallbackLimit);
+    }
+  }
+  if (isEmptyVal(out["includeZeroRisk"]) && !isEmptyVal(out["includeZero"])) {
+    defineCleanProperty(out, "includeZeroRisk", out["includeZero"]);
+  }
+  return out;
 };
 
 const unwrapRiskDetectorInternal = (
@@ -358,88 +255,14 @@ const unwrapRiskDetectorInternal = (
       if (!isPlainZeroArgObject(val) || !isRecord(val)) {
         return INVALID_RISK_CODE_MODE_INPUT;
       }
-      const raw = val;
-      if (Object.keys(raw).length === 1 && typeof raw["limit"] === "string") {
-        const trimmedLimit = raw["limit"].trim();
-        if (
-          (trimmedLimit.startsWith("{") && trimmedLimit.endsWith("}")) ||
-          (trimmedLimit.startsWith("[") && trimmedLimit.endsWith("]"))
-        ) {
-          try {
-            const parsed: unknown = JSON.parse(trimmedLimit);
-            if (hasDeepDirtyRiskValue(parsed, true)) {
-              return INVALID_RISK_CODE_MODE_INPUT;
-            }
-            if (
-              Array.isArray(parsed) ||
-              (typeof parsed === "object" && parsed !== null)
-            ) {
-              return unwrapRiskDetectorInternal(parsed, seen);
-            }
-          } catch {
-            // Leave as string so Zod reports validation error
-          }
-        }
-      }
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(raw)) {
-        const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        if (FORBIDDEN_RISK_OWN_KEYS.has(camelKey)) {
-          return INVALID_RISK_CODE_MODE_INPUT;
-        }
-        if (!Object.hasOwn(out, camelKey) || k === camelKey) {
-          defineCleanProperty(out, camelKey, v);
-        }
-      }
-      const isEmptyVal = (v: unknown): boolean =>
-        v === undefined ||
-        v === null ||
-        (typeof v === "string" && unquoteRiskStr(v) === "") ||
-        (Array.isArray(v) && v.length === 0) ||
-        (isSetLike(v) && Array.from(v).length === 0);
-      if (isEmptyVal(out["limit"])) {
-        const fallbackLimit = [
-          out["maxTables"],
-          out["maxResults"],
-          out["maxRows"],
-        ].find((v) => !isEmptyVal(v));
-        if (fallbackLimit !== undefined) {
-          defineCleanProperty(out, "limit", fallbackLimit);
-        }
-      }
-      if (isEmptyVal(out["includeZeroRisk"])) {
-        if (!isEmptyVal(out["includeZero"])) {
-          defineCleanProperty(out, "includeZeroRisk", out["includeZero"]);
-        }
-      }
-      return out;
+      return normalizeRiskPlainObject(val, seen);
     } finally {
       seen.delete(val);
     }
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (hasDeepDirtyRiskValue(parsed, true)) {
-          return INVALID_RISK_CODE_MODE_INPUT;
-        }
-        if (
-          Array.isArray(parsed) ||
-          (typeof parsed === "object" && parsed !== null)
-        ) {
-          return unwrapRiskDetectorInternal(parsed, seen);
-        }
-      } catch {
-        // Fall through
-      }
-    }
+    const parsedJson = tryUnwrapRiskJsonString(val.trim(), seen);
+    if (parsedJson !== undefined) return parsedJson;
     return isRiskBoolStr(val) ? { includeZeroRisk: val } : { limit: val };
   }
   return val;

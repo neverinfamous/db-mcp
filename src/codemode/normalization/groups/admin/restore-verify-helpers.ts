@@ -187,6 +187,27 @@ const assertAndApplyRestoreBoolPositional = (
   }
 };
 
+const resolveBlankTrailingRestoreArg = (
+  positionals: readonly unknown[],
+  posPath: string,
+  posAllow: unknown,
+): unknown => {
+  const firstNonBlankIdx = positionals.indexOf(posPath);
+  let resolvedAllow = posAllow;
+  for (let i = firstNonBlankIdx + 1; i < positionals.length; i++) {
+    if (!isBlankLiteral(positionals[i])) {
+      continue;
+    }
+    if (resolvedAllow !== undefined) {
+      throw new ValidationError(
+        "Conflicting positional 'sourcePath' values: specify only one sourcePath or ensure they match",
+      );
+    }
+    resolvedAllow = positionals[i];
+  }
+  return resolvedAllow;
+};
+
 const resolveRestorePathAndBoolPositionals = (
   positionals: readonly unknown[],
   mergedOpts: Record<string, unknown>,
@@ -221,18 +242,11 @@ const resolveRestorePathAndBoolPositionals = (
     posPath = nonBlankPaths[0];
     if (typeof posPath === "string") {
       if (pathCandidates.length > nonBlankPaths.length) {
-        const firstNonBlankIdx = positionals.indexOf(posPath);
-        for (let i = firstNonBlankIdx + 1; i < positionals.length; i++) {
-          if (isBlankLiteral(positionals[i])) {
-            if (posAllow === undefined) {
-              posAllow = positionals[i];
-            } else {
-              throw new ValidationError(
-                "Conflicting positional 'sourcePath' values: specify only one sourcePath or ensure they match",
-              );
-            }
-          }
-        }
+        posAllow = resolveBlankTrailingRestoreArg(
+          positionals,
+          posPath,
+          posAllow,
+        );
       }
       assertPathOptionsMatch(posPath, mergedOpts, RESTORE_PATH_KEYS, "sourcePath");
     }

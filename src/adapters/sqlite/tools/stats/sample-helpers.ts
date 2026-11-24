@@ -1,6 +1,9 @@
-import { extractBareColumnName } from "./helpers.js";
+import { extractBareColumnName, validateColumnsExist } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import type { StatsSampleInput } from "../../schemas/stats.js";
 
@@ -71,16 +74,10 @@ export async function fetchTableColumns(
   return cols;
 }
 
-export function filterLongContentColumns(
+function classifySampleColumns(
   cols: { name: string; type?: string }[],
-  table: string,
   resolvedStrataCol: string | undefined,
-): {
-  columnList: string;
-  projectedCols: string[];
-  hasWildcard: boolean;
-  hint: string | undefined;
-} {
+): { included: string[]; excluded: string[] } {
   const excluded: string[] = [];
   const included: string[] = [];
 
@@ -108,6 +105,20 @@ export function filterLongContentColumns(
       included.push(c.name);
     }
   }
+  return { included, excluded };
+}
+
+export function filterLongContentColumns(
+  cols: { name: string; type?: string }[],
+  table: string,
+  resolvedStrataCol: string | undefined,
+): {
+  columnList: string;
+  projectedCols: string[];
+  hasWildcard: boolean;
+  hint: string | undefined;
+} {
+  const { included, excluded } = classifySampleColumns(cols, resolvedStrataCol);
 
   if (included.length > 10) {
     throw new ValidationError(
@@ -159,4 +170,136 @@ export function filterLongContentColumns(
     hasWildcard: true,
     hint: undefined,
   };
+}
+
+export interface SampleProjection {
+  columnList: string;
+  projectedCols: string[];
+  hasWildcard: boolean;
+  hint: string | undefined;
+  outputTableName: string;
+}
+
+function appendWildcardColumns(
+  cachedWildcardCols: { name: string; type?: string }[] | undefined,
+  seenCols: Set<string>,
+  projectedCols: string[],
+  innerParts: string[],
+): boolean {
+  if (cachedWildcardCols === undefined || cachedWildcardCols.length === 0) {
+    return false;
+  }
+  for (const wc of cachedWildcardCols) {
+    const lowerWc = wc.name.toLowerCase();
+    if (seenCols.has(lowerWc)) continue;
+    seenCols.add(lowerWc);
+    projectedCols.push(wc.name);
+    const quotedWc = quoteSingleIdentifier(wc.name);
+    innerParts.push(`${quotedWc} AS ${quotedWc}`);
+  }
+  return true;
+}
+
+function buildExplicitSampleProjection(
+  trimmedCols: string[],
+  resolvedSelectCols: string[],
+  tableCheck: { schema: string; table: string },
+  cachedWildcardCols: { name: string; type?: string }[] | undefined,
+): { columnList: string; projectedCols: string[]; hasWildcard: boolean } {
+  const projectedCols: string[] = [];
+  let hasWildcard = false;
+  let resolvedIdx = 0;
+  const seenCols = new Set<string>();
+  const innerParts: string[] = [];
+
+  for (const trimmed of trimmedCols) {
+    if (isWildcardColumn(trimmed, tableCheck)) {
+      const expanded = appendWildcardColumns(
+        cachedWildcardCols,
+        seenCols,
+        projectedCols,
+        innerParts,
+      );
+      if (!expanded && !hasWildcard) {
+        hasWildcard = true;
+        innerParts.push("*");
+      }
+      continue;
+    }
+    const resolvedCol =
+      resolvedSelectCols[resolvedIdx++] ??
+      extractBareColumnName(trimmed, tableCheck.table, tableCheck.schema);
+    const lowerCol = resolvedCol.toLowerCase();
+    if (seenCols.has(lowerCol)) continue;
+    seenCols.add(lowerCol);
+    projectedCols.push(resolvedCol);
+    const quotedCol = quoteSingleIdentifier(resolvedCol);
+    innerParts.push(`${quotedCol} AS ${quotedCol}`);
+  }
+  return { columnList: innerParts.join(", "), projectedCols, hasWildcard };
+}
+
+export async function resolveSampleProjection(
+  adapter: SqliteAdapter,
+  input: StatsSampleInput,
+  tableCheck: { schema: string; table: string },
+  initialOutputTableName: string,
+  resolvedStrataCol: string | undefined,
+  isCodeMode: boolean,
+): Promise<SampleProjection> {
+  let outputTableName = initialOutputTableName;
+  let resolvedSelectCols: string[] = [];
+
+  if (input.selectColumns && input.selectColumns.length > 0) {
+    const trimmedCols = input.selectColumns.map((c) => c.trim());
+    const colsToValidate = trimmedCols.filter(
+      (c) => !isWildcardColumn(c, tableCheck),
+    );
+    if (colsToValidate.length > 0) {
+      try {
+        resolvedSelectCols = await validateColumnsExist(
+          adapter,
+          input.table,
+          colsToValidate,
+          isCodeMode,
+        );
+      } catch (selectErr: unknown) {
+        const isSwappedSchemaOnly =
+          isCodeMode &&
+          colsToValidate.length === 1 &&
+          tableCheck.schema !== "" &&
+          unquoteIdentifier(colsToValidate[0] ?? "").toLowerCase() ===
+            tableCheck.schema.toLowerCase();
+        if (!isSwappedSchemaOnly) throw selectErr;
+        input.table = `${tableCheck.schema}.${tableCheck.table}`;
+        outputTableName = input.table;
+        Reflect.deleteProperty(input, "selectColumns");
+      }
+    }
+  }
+
+  if (input.selectColumns && input.selectColumns.length > 0) {
+    const trimmedCols = input.selectColumns.map((c) => c.trim());
+    const needsWildcardLookup = trimmedCols.some((c) =>
+      isWildcardColumn(c, tableCheck),
+    );
+    const cachedWildcardCols = needsWildcardLookup
+      ? await fetchTableColumns(adapter, input.table, tableCheck)
+      : undefined;
+    const explicit = buildExplicitSampleProjection(
+      trimmedCols,
+      resolvedSelectCols,
+      tableCheck,
+      cachedWildcardCols,
+    );
+    return { ...explicit, hint: undefined, outputTableName };
+  }
+
+  const cols = await fetchTableColumns(adapter, input.table, tableCheck);
+  const filtered = filterLongContentColumns(
+    cols,
+    outputTableName,
+    resolvedStrataCol,
+  );
+  return { ...filtered, outputTableName };
 }

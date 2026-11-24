@@ -104,6 +104,31 @@ export function stripInternalConditionMapMarker(val: unknown): unknown {
  * Run strict vector preprocessing + WHERE normalization + JSON string condition
  * container validation for vector tools that support `conditions`/`whereClause`.
  */
+function hasInvalidJsonWhereField(out: Record<string, unknown>): boolean {
+  for (const whereKey of ["conditions", "whereClause"] as const) {
+    const rawWhere = out[whereKey];
+    if (typeof rawWhere !== "string") continue;
+    const trimmed = rawWhere.trim();
+    const looksJson =
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"));
+    if (!looksJson) continue;
+    try {
+      const parsedWhere: unknown = JSON.parse(trimmed);
+      if (
+        typeof parsedWhere === "object" &&
+        parsedWhere !== null &&
+        hasInvalidVectorInputValue(parsedWhere)
+      ) {
+        return true;
+      }
+    } catch {
+      // Allow invalid JSON / SQL whereClause to proceed to Zod or SQL validation
+    }
+  }
+  return false;
+}
+
 export function preprocessStrictVectorWhereParams(
   val: unknown,
   options: {
@@ -136,30 +161,7 @@ export function preprocessStrictVectorWhereParams(
         return normalized;
       }
       const out = Object.fromEntries(Object.entries(normalized));
-      for (const whereKey of ["conditions", "whereClause"] as const) {
-        const rawWhere = out[whereKey];
-        if (typeof rawWhere === "string") {
-          const trimmed = rawWhere.trim();
-          if (
-            (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-            (trimmed.startsWith("[") && trimmed.endsWith("]"))
-          ) {
-            try {
-              const parsedWhere: unknown = JSON.parse(trimmed);
-              if (
-                typeof parsedWhere === "object" &&
-                parsedWhere !== null &&
-                hasInvalidVectorInputValue(parsedWhere)
-              ) {
-                return INVALID_VECTOR_INPUT;
-              }
-            } catch {
-              // Allow invalid JSON / SQL whereClause to proceed to Zod or SQL validation
-            }
-          }
-        }
-      }
-      return out;
+      return hasInvalidJsonWhereField(out) ? INVALID_VECTOR_INPUT : out;
     },
   });
 }

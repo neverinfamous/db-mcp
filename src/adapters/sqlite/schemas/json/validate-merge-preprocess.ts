@@ -114,6 +114,165 @@ export const preprocessJsonValidatePathInput = (
   return extracted;
 };
 
+const resolveMergeTableAndStringFields = (
+  extracted: Record<string, unknown>,
+): boolean => {
+  if (Object.hasOwn(extracted, "table")) {
+    const rawTable = extracted["table"];
+    const tableTuple = isSetLike(rawTable)
+      ? hasExtraContainerProperties(rawTable, false) ||
+        Object.getOwnPropertySymbols(rawTable).length > 0
+        ? INVALID_JSON_CORE_INPUT
+        : Array.from(rawTable)
+      : rawTable;
+    if (tableTuple === INVALID_JSON_CORE_INPUT) {
+      return false;
+    }
+    if (
+      (extracted["schema"] === undefined || extracted["schema"] === null) &&
+      Array.isArray(tableTuple) &&
+      tableTuple.length === 2 &&
+      typeof tableTuple[0] === "string" &&
+      typeof tableTuple[1] === "string"
+    ) {
+      if (
+        hasExtraContainerProperties(tableTuple, true) ||
+        Object.getOwnPropertySymbols(tableTuple).length > 0
+      ) {
+        return false;
+      }
+      extracted["schema"] = tableTuple[0];
+      extracted["table"] = tableTuple[1];
+    }
+  }
+
+  for (const field of ["table", "schema", "column"] as const) {
+    if (Object.hasOwn(extracted, field)) {
+      const unwrapped = unwrapSingleStringContainer(extracted[field]);
+      if (unwrapped === INVALID_JSON_CORE_INPUT) {
+        return false;
+      }
+      extracted[field] = unwrapped;
+    }
+  }
+
+  if (extracted["schema"] === null || extracted["schema"] === undefined) {
+    delete extracted["schema"];
+  }
+  applySchemaToTable(extracted, true);
+  if (
+    typeof extracted["schema"] === "string" &&
+    typeof extracted["table"] === "string" &&
+    extracted["table"].trim() !== ""
+  ) {
+    delete extracted["schema"];
+  }
+  return true;
+};
+
+const normalizeMergeDataPayload = (
+  extracted: Record<string, unknown>,
+): boolean => {
+  if (!Object.hasOwn(extracted, "mergeData")) {
+    return true;
+  }
+  const rawMergeData = extracted["mergeData"];
+  if (
+    rawMergeData !== undefined &&
+    rawMergeData !== null &&
+    typeof rawMergeData === "object" &&
+    !isSafeCodeModeMergePayload(rawMergeData, new WeakSet([extracted]))
+  ) {
+    return false;
+  }
+  const coercedData = coerceJsonMergeDataValidation(rawMergeData);
+  if (coercedData === INVALID_JSON_CORE_INPUT) {
+    return false;
+  }
+  if (
+    coercedData !== null &&
+    typeof coercedData === "object" &&
+    !isSafeCodeModeMergePayload(coercedData, new WeakSet([extracted]))
+  ) {
+    return false;
+  }
+  extracted["mergeData"] = coercedData;
+  return true;
+};
+
+const normalizeMergeFilterAndOptions = (
+  extracted: Record<string, unknown>,
+): boolean => {
+  if (extracted["conditions"] === null) delete extracted["conditions"];
+  if (extracted["whereClause"] === null) delete extracted["whereClause"];
+  if (Object.hasOwn(extracted, "conditions")) {
+    if (
+      hasDirtyConditionPayload(
+        extracted["conditions"],
+        new WeakSet([extracted]),
+        true,
+      ) ||
+      hasSparseArrayDeep(extracted["conditions"])
+    ) {
+      return false;
+    }
+    const sanitizedCond = sanitizeFilterField(extracted["conditions"]);
+    if (sanitizedCond === INVALID_JSON_CORE_INPUT) return false;
+    extracted["conditions"] = sanitizedCond;
+  }
+  if (Object.hasOwn(extracted, "whereClause")) {
+    if (
+      hasDirtyConditionPayload(
+        extracted["whereClause"],
+        new WeakSet([extracted]),
+        true,
+      ) ||
+      hasSparseArrayDeep(extracted["whereClause"])
+    ) {
+      return false;
+    }
+    const sanitizedWhere = sanitizeFilterField(extracted["whereClause"]);
+    if (sanitizedWhere === INVALID_JSON_CORE_INPUT) return false;
+    extracted["whereClause"] =
+      typeof sanitizedWhere === "string"
+        ? stripLeadingWhereSql(sanitizedWhere)
+        : sanitizedWhere;
+  }
+  if (typeof extracted["conditions"] === "string") {
+    let parsedIsStructured = false;
+    try {
+      const parsed: unknown = JSON.parse(extracted["conditions"]);
+      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
+    } catch {
+      // Plain SQL expression string flows into whereClause
+    }
+    if (!parsedIsStructured && extracted["conditions"].trim().length > 0) {
+      extracted["conditions"] = stripLeadingWhereSql(extracted["conditions"]);
+    }
+  }
+  applyConditionPolymorphism(extracted);
+  mergeConditionStringIntoWhereClause(extracted);
+
+  if (Object.hasOwn(extracted, "deep")) {
+    const rawDeep = extracted["deep"];
+    if (typeof rawDeep === "object" && rawDeep !== null) return false;
+    const coercedDeep = coerceOptionalJsonMergeBoolean(rawDeep);
+    if (coercedDeep === undefined) delete extracted["deep"];
+    else extracted["deep"] = coercedDeep;
+  }
+  if (Object.hasOwn(extracted, "expectedVersion")) {
+    const rawVersion = extracted["expectedVersion"];
+    if (rawVersion === null || rawVersion === undefined) {
+      delete extracted["expectedVersion"];
+    } else {
+      const coercedVersion = coerceOptionalExpectedVersion(rawVersion);
+      if (coercedVersion === INVALID_CORE_UPSERT_BATCH_INPUT) return false;
+      extracted["expectedVersion"] = coercedVersion;
+    }
+  }
+  return true;
+};
+
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_merge`.
  * Delegates Direct MCP (`isCodeMode = false`) to `preprocessJsonMergeDirectInput`.
@@ -152,163 +311,12 @@ export const preprocessJsonMergeInput = (
   );
   moveAliasesIntoCanonical(extracted, "deep", JSON_MERGE_DEEP_ALIASES);
 
-  if (Object.hasOwn(extracted, "table")) {
-    const rawTable = extracted["table"];
-    const tableTuple = isSetLike(rawTable)
-      ? hasExtraContainerProperties(rawTable, false) ||
-        Object.getOwnPropertySymbols(rawTable).length > 0
-        ? INVALID_JSON_CORE_INPUT
-        : Array.from(rawTable)
-      : rawTable;
-    if (tableTuple === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (
-      (extracted["schema"] === undefined || extracted["schema"] === null) &&
-      Array.isArray(tableTuple) &&
-      tableTuple.length === 2 &&
-      typeof tableTuple[0] === "string" &&
-      typeof tableTuple[1] === "string"
-    ) {
-      if (
-        hasExtraContainerProperties(tableTuple, true) ||
-        Object.getOwnPropertySymbols(tableTuple).length > 0
-      ) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      extracted["schema"] = tableTuple[0];
-      extracted["table"] = tableTuple[1];
-    }
-  }
-
-  for (const field of ["table", "schema", "column"] as const) {
-    if (Object.hasOwn(extracted, field)) {
-      const unwrapped = unwrapSingleStringContainer(extracted[field]);
-      if (unwrapped === INVALID_JSON_CORE_INPUT) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      extracted[field] = unwrapped;
-    }
-  }
-
-  if (extracted["schema"] === null || extracted["schema"] === undefined) {
-    delete extracted["schema"];
-  }
-  applySchemaToTable(extracted, true);
   if (
-    typeof extracted["schema"] === "string" &&
-    typeof extracted["table"] === "string" &&
-    extracted["table"].trim() !== ""
+    !resolveMergeTableAndStringFields(extracted) ||
+    !normalizeMergeDataPayload(extracted) ||
+    !normalizeMergeFilterAndOptions(extracted)
   ) {
-    delete extracted["schema"];
-  }
-
-  if (Object.hasOwn(extracted, "mergeData")) {
-    const rawMergeData = extracted["mergeData"];
-    if (
-      rawMergeData !== undefined &&
-      rawMergeData !== null &&
-      typeof rawMergeData === "object" &&
-      !isSafeCodeModeMergePayload(rawMergeData, new WeakSet([extracted]))
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const coercedData = coerceJsonMergeDataValidation(rawMergeData);
-    if (coercedData === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (
-      coercedData !== null &&
-      typeof coercedData === "object" &&
-      !isSafeCodeModeMergePayload(coercedData, new WeakSet([extracted]))
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    extracted["mergeData"] = coercedData;
-  }
-
-  if (extracted["conditions"] === null) {
-    delete extracted["conditions"];
-  }
-  if (extracted["whereClause"] === null) {
-    delete extracted["whereClause"];
-  }
-  if (Object.hasOwn(extracted, "conditions")) {
-    if (
-      hasDirtyConditionPayload(
-        extracted["conditions"],
-        new WeakSet([extracted]),
-        true,
-      ) ||
-      hasSparseArrayDeep(extracted["conditions"])
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const sanitizedCond = sanitizeFilterField(extracted["conditions"]);
-    if (sanitizedCond === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    extracted["conditions"] = sanitizedCond;
-  }
-  if (Object.hasOwn(extracted, "whereClause")) {
-    if (
-      hasDirtyConditionPayload(
-        extracted["whereClause"],
-        new WeakSet([extracted]),
-        true,
-      ) ||
-      hasSparseArrayDeep(extracted["whereClause"])
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const sanitizedWhere = sanitizeFilterField(extracted["whereClause"]);
-    if (sanitizedWhere === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    extracted["whereClause"] =
-      typeof sanitizedWhere === "string"
-        ? stripLeadingWhereSql(sanitizedWhere)
-        : sanitizedWhere;
-  }
-  if (typeof extracted["conditions"] === "string") {
-    let parsedIsStructured = false;
-    try {
-      const parsed: unknown = JSON.parse(extracted["conditions"]);
-      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
-    } catch {
-      // Plain SQL expression string flows into whereClause
-    }
-    if (!parsedIsStructured && extracted["conditions"].trim().length > 0) {
-      extracted["conditions"] = stripLeadingWhereSql(extracted["conditions"]);
-    }
-  }
-  applyConditionPolymorphism(extracted);
-  mergeConditionStringIntoWhereClause(extracted);
-
-  if (Object.hasOwn(extracted, "deep")) {
-    const rawDeep = extracted["deep"];
-    if (typeof rawDeep === "object" && rawDeep !== null) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const coercedDeep = coerceOptionalJsonMergeBoolean(rawDeep);
-    if (coercedDeep === undefined) {
-      delete extracted["deep"];
-    } else {
-      extracted["deep"] = coercedDeep;
-    }
-  }
-
-  if (Object.hasOwn(extracted, "expectedVersion")) {
-    const rawVersion = extracted["expectedVersion"];
-    if (rawVersion === null || rawVersion === undefined) {
-      delete extracted["expectedVersion"];
-    } else {
-      const coercedVersion = coerceOptionalExpectedVersion(rawVersion);
-      if (coercedVersion === INVALID_CORE_UPSERT_BATCH_INPUT) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      extracted["expectedVersion"] = coercedVersion;
-    }
+    return INVALID_JSON_CORE_INPUT;
   }
 
   return extracted;

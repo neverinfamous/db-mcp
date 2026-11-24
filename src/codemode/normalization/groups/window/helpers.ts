@@ -7,6 +7,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isSetLikeValue } from "../../primitives.js";
 
 export function isWindowWhereString(v: unknown): boolean {
   return (
@@ -28,16 +29,20 @@ export function isWindowNumericArg(v: unknown): boolean {
   return false;
 }
 
+export function extractWindowStringList(v: unknown): string[] {
+  const items = isSetLikeValue(v) ? Array.from(v) : Array.isArray(v) ? v : [];
+  return items.filter((item): item is string => typeof item === "string");
+}
+
 export function isWindowStringArray(v: unknown): boolean {
-  return (
-    (Array.isArray(v) &&
-      v.length > 0 &&
-      v.every((item) => typeof item === "string")) ||
-    ((v instanceof Set ||
-      Object.prototype.toString.call(v) === "[object Set]") &&
-      (v as Set<unknown>).size > 0 &&
-      Array.from(v as Set<unknown>).every((item) => typeof item === "string"))
-  );
+  if (Array.isArray(v)) {
+    return v.length > 0 && v.every((item) => typeof item === "string");
+  }
+  if (isSetLikeValue(v)) {
+    const arr = Array.from(v);
+    return arr.length > 0 && arr.every((item) => typeof item === "string");
+  }
+  return false;
 }
 
 export function isWindowDirectionOnly(v: unknown): boolean {

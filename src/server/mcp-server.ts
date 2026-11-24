@@ -314,17 +314,19 @@ export class DbMcpServer {
     }
 
     // Disconnect all adapters
-    for (const [id, adapter] of this.adapters) {
-      try {
-        await adapter.disconnect();
-        logger.info(`Disconnected adapter: ${id}`, { module: "SERVER" });
-      } catch (error: unknown) {
-        logger.error(`Error disconnecting adapter ${id}`, {
-          module: "SERVER",
-          error: error instanceof Error ? error : undefined,
-        });
-      }
-    }
+    await Promise.allSettled(
+      [...this.adapters.entries()].map(async ([id, adapter]) => {
+        try {
+          await adapter.disconnect();
+          logger.info(`Disconnected adapter: ${id}`, { module: "SERVER" });
+        } catch (error: unknown) {
+          logger.error(`Error disconnecting adapter ${id}`, {
+            module: "SERVER",
+            error: error instanceof Error ? error : undefined,
+          });
+        }
+      }),
+    );
 
     // Close audit logger
     if (this.auditLogger) {

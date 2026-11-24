@@ -16,48 +16,7 @@ import {
   unwrapTextTupleOrMapParams,
   preprocessTextToolParams,
 } from "./helpers-preprocess-core.js";
-
-function resolveQualifiedSearchTableSplit(
-  result: Record<string, unknown>,
-): { resolvedTable: string; resolvedCol: string } | undefined {
-  if (typeof result["table"] !== "string") {
-    return undefined;
-  }
-  const rawTblTrimmed = result["table"].trim();
-  let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-  if (
-    dotParts.length === 1 &&
-    unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-  ) {
-    dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-      (p) => p !== "",
-    );
-  }
-  // [INVARIANT] Never misinterpret an explicit `schema.table` prefix as `table.column`.
-  const explicitSchema =
-    typeof result["schema"] === "string"
-      ? unquoteIdentifier(result["schema"].trim()).toLowerCase()
-      : "";
-  const isQualifiedTableCol =
-    (dotParts.length === 2 &&
-      dotParts[0] !== undefined &&
-      dotParts[1] !== undefined &&
-      !["main", "temp"].includes(
-        unquoteIdentifier(dotParts[0]).toLowerCase(),
-      ) &&
-      (explicitSchema === "" ||
-        unquoteIdentifier(dotParts[0]).toLowerCase() !== explicitSchema)) ||
-    (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-  if (!isQualifiedTableCol || !dotParts[0] || !dotParts[1]) {
-    return undefined;
-  }
-  return {
-    resolvedTable:
-      dotParts.length === 2 ? dotParts[0] : dotParts.slice(0, -1).join("."),
-    resolvedCol:
-      dotParts.length === 2 ? dotParts[1] : (dotParts[dotParts.length - 1] ?? ""),
-  };
-}
+import { resolveQualifiedTableColumnSplit } from "./helpers-preprocess-conditions.js";
 
 /**
  * Preprocess parameters for sqlite_fuzzy_match.
@@ -66,7 +25,7 @@ export function preprocessFuzzyParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "fuzzyMatch");
   const result = preprocessTextToolParams(unwrapped, FUZZY_PARAM_ALIASES);
   if (isRecord(result)) {
-    const split = resolveQualifiedSearchTableSplit(result);
+    const split = resolveQualifiedTableColumnSplit(result);
     if (split !== undefined) {
       const { resolvedTable, resolvedCol } = split;
       if (result["column"] === undefined || result["column"] === null) {
@@ -111,7 +70,7 @@ export function preprocessPhoneticParams(params: unknown): unknown {
   const unwrapped = unwrapTextTupleOrMapParams(params, "phoneticMatch");
   const result = preprocessTextToolParams(unwrapped, PHONETIC_PARAM_ALIASES);
   if (isRecord(result)) {
-    const split = resolveQualifiedSearchTableSplit(result);
+    const split = resolveQualifiedTableColumnSplit(result);
     if (split !== undefined) {
       const { resolvedTable, resolvedCol } = split;
       if (result["column"] === undefined || result["column"] === null) {
@@ -206,6 +165,39 @@ export function preprocessNormalizeParams(params: unknown): unknown {
   return result;
 }
 
+function applyValidatePatternShift(
+  result: Record<string, unknown>,
+  shiftedPattern: unknown,
+): void {
+  const isRegExpLike =
+    typeof shiftedPattern === "object" &&
+    shiftedPattern !== null &&
+    (shiftedPattern instanceof RegExp ||
+      Object.prototype.toString.call(shiftedPattern) === "[object RegExp]" ||
+      ("source" in shiftedPattern &&
+        typeof shiftedPattern.source === "string" &&
+        "flags" in shiftedPattern &&
+        typeof shiftedPattern.flags === "string"));
+
+  if (!isRegExpLike) {
+    result["pattern"] = shiftedPattern;
+    return;
+  }
+
+  result["pattern"] = "custom";
+  result["customPattern"] = String(Reflect.get(shiftedPattern, "source"));
+  const rxFlags = String(Reflect.get(shiftedPattern, "flags"));
+  if (
+    rxFlags !== "" &&
+    (result["customFlags"] === undefined ||
+      result["customFlags"] === null ||
+      (typeof result["customFlags"] === "string" &&
+        result["customFlags"].trim() === ""))
+  ) {
+    result["customFlags"] = rxFlags;
+  }
+}
+
 /**
  * Preprocess parameters for sqlite_text_validate.
  */
@@ -214,41 +206,29 @@ export function preprocessValidateParams(params: unknown): unknown {
     unwrapTextTupleOrMapParams(params, "validate"),
     VALIDATE_PARAM_ALIASES,
   );
+  if (!isRecord(result)) return result;
+
+  const isEmptyPattern =
+    result["pattern"] === undefined ||
+    result["pattern"] === null ||
+    (typeof result["pattern"] === "string" && result["pattern"].trim() === "");
+  const isEmptyCustom =
+    result["customPattern"] === undefined ||
+    result["customPattern"] === null ||
+    (typeof result["customPattern"] === "string" &&
+      result["customPattern"].trim() === "");
+
   if (
-    isRecord(result) &&
-    (result["pattern"] === undefined ||
-      result["pattern"] === null ||
-      (typeof result["pattern"] === "string" &&
-        result["pattern"].trim() === "") ||
+    (isEmptyPattern ||
       typeof result["pattern"] === "number" ||
       typeof result["pattern"] === "bigint") &&
-    (result["customPattern"] === undefined ||
-      result["customPattern"] === null ||
-      (typeof result["customPattern"] === "string" &&
-        result["customPattern"].trim() === "")) &&
+    isEmptyCustom &&
     typeof result["table"] === "string" &&
     result["column"] !== undefined &&
     result["column"] !== null
   ) {
-    const rawTblTrimmed = result["table"].trim();
-    let dotParts = splitUnquotedDots(rawTblTrimmed).filter((p) => p !== "");
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedDots(unquoteIdentifier(rawTblTrimmed)).filter(
-        (p) => p !== "",
-      );
-    }
-    const isQualifiedTableCol =
-      (dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        !["main", "temp"].includes(
-          unquoteIdentifier(dotParts[0]).toLowerCase(),
-        )) ||
-      (dotParts.length >= 3 && dotParts.every((p) => p !== ""));
-    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
+    const split = resolveQualifiedTableColumnSplit(result);
+    if (split !== undefined) {
       if (
         (typeof result["pattern"] === "number" ||
           typeof result["pattern"] === "bigint") &&
@@ -257,49 +237,18 @@ export function preprocessValidateParams(params: unknown): unknown {
         result["limit"] = result["pattern"];
       }
       const shiftedPattern = result["column"];
-      result["table"] =
-        dotParts.length === 2
-          ? dotParts[0]
-          : dotParts.slice(0, -1).join(".");
-      result["column"] =
-        dotParts.length === 2
-          ? dotParts[1]
-          : (dotParts[dotParts.length - 1] ?? "");
-      if (
-        typeof shiftedPattern === "object" &&
-        (shiftedPattern instanceof RegExp ||
-          Object.prototype.toString.call(shiftedPattern) ===
-            "[object RegExp]" ||
-          ("source" in shiftedPattern &&
-            typeof shiftedPattern.source === "string" &&
-            "flags" in shiftedPattern &&
-            typeof shiftedPattern.flags === "string"))
-      ) {
-        result["pattern"] = "custom";
-        result["customPattern"] = String(
-          Reflect.get(shiftedPattern, "source"),
-        );
-        const rxFlags = String(Reflect.get(shiftedPattern, "flags"));
-        if (
-          rxFlags !== "" &&
-          (result["customFlags"] === undefined ||
-            result["customFlags"] === null ||
-            (typeof result["customFlags"] === "string" &&
-              result["customFlags"].trim() === ""))
-        ) {
-          result["customFlags"] = rxFlags;
-        }
-      } else {
-        result["pattern"] = shiftedPattern;
-      }
+      result["table"] = split.resolvedTable;
+      result["column"] = split.resolvedCol;
+      applyValidatePatternShift(result, shiftedPattern);
     }
   }
+
+  const nowEmptyPattern =
+    result["pattern"] === undefined ||
+    result["pattern"] === null ||
+    (typeof result["pattern"] === "string" && result["pattern"].trim() === "");
   if (
-    isRecord(result) &&
-    (result["pattern"] === undefined ||
-      result["pattern"] === null ||
-      (typeof result["pattern"] === "string" &&
-        result["pattern"].trim() === "")) &&
+    nowEmptyPattern &&
     typeof result["customPattern"] === "string" &&
     result["customPattern"] !== ""
   ) {

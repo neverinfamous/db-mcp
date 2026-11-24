@@ -296,41 +296,10 @@ function omitKeys(
   );
 }
 
-/**
- * Preprocess `sqlite_text_sentiment` Code Mode input before strict post-preprocess validation.
- */
-export function preprocessSentimentToolInput(rawVal: unknown): unknown {
-  if (hasCodeModeDirtySearchValue(rawVal, false)) {
-    return INVALID_SENTIMENT_INPUT;
-  }
-
-  const unwrapped = unwrapSentimentCodeModeContainer(rawVal);
-  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
-    return INVALID_SENTIMENT_INPUT;
-  }
-  if (!isRecord(unwrapped)) {
-    return unwrapped;
-  }
-
-  const normalized = normalizeCamelCaseKeys(copySafeOwnRegexProps(unwrapped));
-  const res: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(normalized)) {
-    if (v === null && SENTIMENT_OPTIONAL_NULLABLE_KEYS.has(k)) {
-      continue;
-    }
-    res[k] = v;
-  }
-  for (const numKey of ["limit", "maxResults", "maxRows", "topK", "offset", "skip"] as const) {
-    const numVal = res[numKey];
-    if (typeof numVal === "number" && Object.is(numVal, -0)) {
-      res[numKey] = 0;
-    }
-  }
-
+function populateSentimentAliasedFields(res: Record<string, unknown>): void {
   if (res["text"] !== undefined) {
     res["text"] = unwrapSingleColumnValue(res["text"]);
   }
-
   const rawSchema = unwrapSingleColumnValue(
     pickAliasValue(res["schema"], res["database"], res["db"], res["alias"]),
   );
@@ -349,7 +318,6 @@ export function preprocessSentimentToolInput(rawVal: unknown): unknown {
       res["fields"],
     ),
   );
-
   const derived =
     res["text"] === undefined
       ? deriveTableFromQualifiedColumn(
@@ -387,6 +355,40 @@ export function preprocessSentimentToolInput(rawVal: unknown): unknown {
     res["topK"],
   );
   res["offset"] = pickAliasValue(res["offset"], res["skip"]);
+}
+
+/**
+ * Preprocess `sqlite_text_sentiment` Code Mode input before strict post-preprocess validation.
+ */
+export function preprocessSentimentToolInput(rawVal: unknown): unknown {
+  if (hasCodeModeDirtySearchValue(rawVal, false)) {
+    return INVALID_SENTIMENT_INPUT;
+  }
+
+  const unwrapped = unwrapSentimentCodeModeContainer(rawVal);
+  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
+    return INVALID_SENTIMENT_INPUT;
+  }
+  if (!isRecord(unwrapped)) {
+    return unwrapped;
+  }
+
+  const normalized = normalizeCamelCaseKeys(copySafeOwnRegexProps(unwrapped));
+  const res: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(normalized)) {
+    if (v === null && SENTIMENT_OPTIONAL_NULLABLE_KEYS.has(k)) {
+      continue;
+    }
+    res[k] = v;
+  }
+  for (const numKey of ["limit", "maxResults", "maxRows", "topK", "offset", "skip"] as const) {
+    const numVal = res[numKey];
+    if (typeof numVal === "number" && Object.is(numVal, -0)) {
+      res[numKey] = 0;
+    }
+  }
+
+  populateSentimentAliasedFields(res);
 
   if (res["whereClause"] === undefined || res["whereClause"] === null) {
     delete res["whereClause"];

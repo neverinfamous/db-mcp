@@ -10,6 +10,7 @@ import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import { isUnknownArray } from "../schema-container-guards.js";
 import { copySafeOwnRegexProps } from "./regex-direct-preprocess.js";
 import {
   isMapInstance,
@@ -180,6 +181,82 @@ export function isDottedColumnsCollection(v: unknown): boolean {
   );
 }
 
+import {
+  expandCodeModeConditionRecord,
+  normalizeCodeModeSplitConcatWhere,
+} from "./split-concat-where-helpers.js";
+
+export { expandCodeModeConditionRecord, normalizeCodeModeSplitConcatWhere };
+
+function unwrapConcatTableWrapper(params: Record<string, unknown>): unknown {
+  const hasCols = [
+    "columns",
+    "columnNames",
+    "column_names",
+    "cols",
+    "fields",
+    "column",
+    "columnName",
+    "column_name",
+    "col",
+    "field",
+  ].some((k) => params[k] !== undefined && params[k] !== null);
+  if (hasCols) return undefined;
+  const rawTbl =
+    params["table"] ??
+    params["tableName"] ??
+    params["table_name"] ??
+    params["name"];
+  const isCommaOrJsonListStr =
+    typeof rawTbl === "string" &&
+    (rawTbl.includes(",") ||
+      (rawTbl.trim().startsWith("[") && rawTbl.trim().endsWith("]")));
+  if (!isDottedColumnsCollection(rawTbl) && !isCommaOrJsonListStr) {
+    return undefined;
+  }
+  const clone = copySafeOwnRegexProps(params);
+  clone["columns"] = rawTbl;
+  Reflect.deleteProperty(clone, "table");
+  Reflect.deleteProperty(clone, "tableName");
+  Reflect.deleteProperty(clone, "table_name");
+  Reflect.deleteProperty(clone, "name");
+  return clone;
+}
+
+function extractSplitConcatTableWrapper(params: Record<string, unknown>):
+  | { kind: "map"; unwrapped: unknown }
+  | { kind: "tuple"; tupleArr?: unknown[]; extraProps?: Record<string, unknown> } {
+  const tblKey = ["table", "tableName", "table_name", "tbl"].find(
+    (k) => k in params,
+  );
+  if (tblKey === undefined) return { kind: "tuple" };
+  const tblVal = params[tblKey];
+  const rest = Object.fromEntries(
+    Object.entries(params).filter(([k]) => k !== tblKey),
+  );
+  const hasRest = Object.keys(rest).length > 0;
+  const arr = Array.isArray(tblVal)
+    ? tblVal
+    : isSetInstance(tblVal)
+      ? Array.from(tblVal)
+      : undefined;
+  if (arr !== undefined && (arr.length > 1 || !hasRest)) {
+    return {
+      kind: "tuple",
+      tupleArr: arr,
+      ...(hasRest ? { extraProps: rest } : {}),
+    };
+  }
+  if (isMapInstance(tblVal)) {
+    const mapObj = mapToCleanRecord(tblVal);
+    return {
+      kind: "map",
+      unwrapped: hasRest ? { ...mapObj, ...rest } : mapObj,
+    };
+  }
+  return { kind: "tuple" };
+}
+
 /** Unwrap top-level or `table:`-wrapped `Array`/`Set`/`Map` tuples for Code Mode split/concat. */
 export function unwrapSplitConcatContainer(
   params: unknown,
@@ -189,72 +266,30 @@ export function unwrapSplitConcatContainer(
     return mapToCleanRecord(params);
   }
   if (mode === "concat" && isDottedColumnsCollection(params)) {
-    return { columns: Array.from(params as Iterable<unknown>) };
+    return {
+      columns: isSetInstance(params)
+        ? Array.from(params)
+        : isUnknownArray(params)
+          ? [...params]
+          : [],
+    };
   }
   if (mode === "concat" && isRecord(params)) {
-    const hasCols = [
-      "columns",
-      "columnNames",
-      "column_names",
-      "cols",
-      "fields",
-      "column",
-      "columnName",
-      "column_name",
-      "col",
-      "field",
-    ].some((k) => params[k] !== undefined && params[k] !== null);
-    if (!hasCols) {
-      const rawTbl =
-        params["table"] ??
-        params["tableName"] ??
-        params["table_name"] ??
-        params["name"];
-      const isCommaOrJsonListStr =
-        typeof rawTbl === "string" &&
-        (rawTbl.includes(",") ||
-          (rawTbl.trim().startsWith("[") && rawTbl.trim().endsWith("]")));
-      if (isDottedColumnsCollection(rawTbl) || isCommaOrJsonListStr) {
-        const clone = copySafeOwnRegexProps(params);
-        clone["columns"] = rawTbl;
-        Reflect.deleteProperty(clone, "table");
-        Reflect.deleteProperty(clone, "tableName");
-        Reflect.deleteProperty(clone, "table_name");
-        Reflect.deleteProperty(clone, "name");
-        return clone;
-      }
-    }
+    const wrapped = unwrapConcatTableWrapper(params);
+    if (wrapped !== undefined) return wrapped;
   }
 
   let tupleArr: unknown[] | undefined;
   let extraProps: Record<string, unknown> | undefined;
-  if (Array.isArray(params)) {
+  if (isUnknownArray(params)) {
     tupleArr = params;
   } else if (isSetInstance(params)) {
     tupleArr = Array.from(params);
   } else if (isRecord(params)) {
-    const tblKey = ["table", "tableName", "table_name", "tbl"].find(
-      (k) => k in params,
-    );
-    if (tblKey !== undefined) {
-      const tblVal = params[tblKey];
-      const rest = Object.fromEntries(
-        Object.entries(params).filter(([k]) => k !== tblKey),
-      );
-      const hasRest = Object.keys(rest).length > 0;
-      const arr = Array.isArray(tblVal)
-        ? tblVal
-        : isSetInstance(tblVal)
-          ? Array.from(tblVal)
-          : undefined;
-      if (arr !== undefined && (arr.length > 1 || !hasRest)) {
-        tupleArr = arr;
-        if (hasRest) extraProps = rest;
-      } else if (isMapInstance(tblVal)) {
-        const mapObj = mapToCleanRecord(tblVal);
-        return hasRest ? { ...mapObj, ...rest } : mapObj;
-      }
-    }
+    const extracted = extractSplitConcatTableWrapper(params);
+    if (extracted.kind === "map") return extracted.unwrapped;
+    tupleArr = extracted.tupleArr;
+    extraProps = extracted.extraProps;
   }
   if (tupleArr === undefined) return params;
   const mergeExtra = (res: unknown): unknown =>
@@ -278,25 +313,6 @@ export function unwrapSplitConcatContainer(
       ? mapPositionalSplitTuple(combinedArgs)
       : mapPositionalConcatTuple(combinedArgs),
   );
-}
-
-/** Expand condition object maps `{ id: 1 }` and single-entry arrays into canonical items. */
-export function expandCodeModeConditionRecord(
-  record: Record<string, unknown>,
-): Record<string, unknown>[] {
-  return Object.entries(record).map(([column, value]) => {
-    const normalizedVal = isSetInstance(value) ? Array.from(value) : value;
-    return {
-      column,
-      operator:
-        normalizedVal === null
-          ? "IS"
-          : Array.isArray(normalizedVal)
-            ? "IN"
-            : "=",
-      value: normalizedVal,
-    };
-  });
 }
 
 export function extractCodeModeCandidateColRef(
@@ -333,97 +349,4 @@ export function extractCodeModeCandidateColRef(
     if (commaParts[0]) return commaParts[0];
   }
   return undefined;
-}
-
-/** Normalize Code Mode `conditions` / `whereClause` polymorphism. */
-export function normalizeCodeModeSplitConcatWhere(
-  normalized: Record<string, unknown>,
-): void {
-  if (typeof normalized["conditions"] === "string") {
-    const trimmed = normalized["conditions"].trim();
-    if (trimmed !== "") {
-      try {
-        const parsed = JSON.parse(trimmed) as unknown;
-        if (Array.isArray(parsed) || isRecord(parsed)) {
-          normalized["conditions"] = parsed;
-        } else {
-          normalized["whereClause"] = normalized["conditions"];
-          Reflect.deleteProperty(normalized, "conditions");
-        }
-      } catch {
-        normalized["whereClause"] = normalized["conditions"];
-        Reflect.deleteProperty(normalized, "conditions");
-      }
-    }
-  } else if (normalized["whereClause"] !== undefined) {
-    const wc = normalized["whereClause"];
-    if (
-      Array.isArray(wc) ||
-      isRecord(wc) ||
-      isSetInstance(wc) ||
-      isMapInstance(wc)
-    ) {
-      normalized["conditions"] = wc;
-      Reflect.deleteProperty(normalized, "whereClause");
-    } else if (typeof wc === "string" && normalized["conditions"] === undefined) {
-      const trimmedWhere = wc.trim();
-      if (
-        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
-        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
-      ) {
-        try {
-          const parsed = JSON.parse(trimmedWhere) as unknown;
-          if (Array.isArray(parsed) || isRecord(parsed)) {
-            normalized["conditions"] = parsed;
-            Reflect.deleteProperty(normalized, "whereClause");
-          }
-        } catch {
-          /* leave as SQL whereClause */
-        }
-      }
-    }
-  }
-
-  if (isSetInstance(normalized["conditions"])) {
-    normalized["conditions"] = Array.from(normalized["conditions"]);
-  }
-  if (isMapInstance(normalized["conditions"])) {
-    normalized["conditions"] = mapToCleanRecord(normalized["conditions"]);
-  }
-
-  if (isRecord(normalized["conditions"])) {
-    const cond = normalized["conditions"];
-    normalized["conditions"] =
-      ("column" in cond || "field" in cond || "col" in cond) &&
-      ("operator" in cond || "op" in cond || "value" in cond || "val" in cond)
-        ? [cond]
-        : expandCodeModeConditionRecord(cond);
-  }
-
-  if (Array.isArray(normalized["conditions"])) {
-    normalized["conditions"] = normalized["conditions"].flatMap(
-      (item: unknown) => {
-        if (!isRecord(item)) return [item];
-        const hasExplicitCondField =
-          "column" in item ||
-          "field" in item ||
-          "col" in item ||
-          "operator" in item ||
-          "op" in item ||
-          "value" in item ||
-          "val" in item;
-        if (!hasExplicitCondField && Object.keys(item).length > 0) {
-          return expandCodeModeConditionRecord(item);
-        }
-        const copy: Record<string, unknown> = { ...item };
-        if (copy["column"] === undefined)
-          copy["column"] = copy["field"] ?? copy["col"];
-        if (copy["operator"] === undefined && copy["op"] !== undefined)
-          copy["operator"] = copy["op"];
-        if (copy["value"] === undefined && copy["val"] !== undefined)
-          copy["value"] = copy["val"];
-        return [copy];
-      },
-    );
-  }
 }

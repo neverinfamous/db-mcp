@@ -69,7 +69,10 @@ export function getConditionOptionKeys(
       return matched;
     }
   }
-  return new Set([
+  return new Set(DEFAULT_CONDITION_OPTION_KEYS);
+}
+
+const DEFAULT_CONDITION_OPTION_KEYS: readonly string[] = [
     "conditions",
     "condition",
     "filter",
@@ -355,5 +358,4 @@ export function getConditionOptionKeys(
     "vec",
     "vector",
     "includeVector",
-  ]);
-}
+];

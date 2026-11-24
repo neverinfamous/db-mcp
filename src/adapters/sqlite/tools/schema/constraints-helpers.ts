@@ -25,6 +25,81 @@ import {
   validateTargetIdentifier,
 } from "./system-filters.js";
 
+async function checkTableOrViewExistsAnywhere(
+  adapter: SqliteAdapter,
+  name: string,
+): Promise<boolean> {
+  const mainRes = await adapter.executeReadQuery(
+    "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+    [name],
+  );
+  if ((mainRes.rows?.length ?? 0) > 0) return true;
+  const tempRes = await adapter.executeReadQuery(
+    "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
+    [name],
+  );
+  return (tempRes.rows?.length ?? 0) > 0;
+}
+
+async function tryRecoverSwappedSchemaAndTable(
+  adapter: SqliteAdapter,
+  rawSchemaInput: string,
+  rawTableInput: string,
+  originalError: unknown,
+): Promise<{
+  resolvedInputSchema: string;
+  tableInput: string;
+  schemaInput: string;
+}> {
+  try {
+    validateTargetIdentifier(rawSchemaInput, "Table");
+    const swappedSchema = await resolveExplicitSchema(adapter, rawTableInput);
+    const parsedSwapped = parseTableReference(rawSchemaInput.trim());
+    const swappedLookupName =
+      isEntirelyQuotedIdentifier(rawSchemaInput.trim()) ||
+      parsedSwapped.schema === ""
+        ? unquoteIdentifier(rawSchemaInput.trim())
+        : parsedSwapped.table;
+    const checkRes = await adapter.executeReadQuery(
+      `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
+      [swappedLookupName],
+    );
+    const shouldSwap =
+      (checkRes.rows?.length ?? 0) > 0 ||
+      !(await checkTableOrViewExistsAnywhere(
+        adapter,
+        unquoteIdentifier(rawTableInput.trim()),
+      ));
+    if (shouldSwap) {
+      return {
+        resolvedInputSchema: swappedSchema,
+        tableInput: rawSchemaInput,
+        schemaInput: swappedSchema,
+      };
+    }
+    throw originalError;
+  } catch (swappedErr: unknown) {
+    if (swappedErr instanceof ResourceNotFoundError) {
+      try {
+        const schemaArgIsKnownTbl = await checkTableOrViewExistsAnywhere(
+          adapter,
+          unquoteIdentifier(rawSchemaInput.trim()),
+        );
+        const tableArgIsKnownTbl = await checkTableOrViewExistsAnywhere(
+          adapter,
+          unquoteIdentifier(rawTableInput.trim()),
+        );
+        if (schemaArgIsKnownTbl && !tableArgIsKnownTbl) {
+          throw swappedErr;
+        }
+      } catch (innerErr: unknown) {
+        if (innerErr === swappedErr) throw swappedErr;
+      }
+    }
+    throw originalError;
+  }
+}
+
 export async function resolveSwappedSchemaAndTable(
   adapter: SqliteAdapter,
   rawSchemaInput: string,
@@ -49,80 +124,12 @@ export async function resolveSwappedSchemaAndTable(
       error instanceof ValidationError &&
       error.message.includes("Schema name cannot contain unquoted dots");
     if (error instanceof ResourceNotFoundError || isUnquotedDotSchemaErr) {
-      try {
-        validateTargetIdentifier(rawSchemaInput, "Table");
-        const swappedSchema = await resolveExplicitSchema(
-          adapter,
-          rawTableInput,
-        );
-        const swappedTableCandidate = rawSchemaInput;
-        const parsedSwapped = parseTableReference(swappedTableCandidate.trim());
-        const swappedLookupName =
-          isEntirelyQuotedIdentifier(swappedTableCandidate.trim()) ||
-          parsedSwapped.schema === ""
-            ? unquoteIdentifier(swappedTableCandidate.trim())
-            : parsedSwapped.table;
-        const checkRes = await adapter.executeReadQuery(
-          `SELECT 1 FROM ${quoteSingleIdentifier(swappedSchema)}.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?`,
-          [swappedLookupName],
-        );
-        let shouldSwap = (checkRes.rows?.length ?? 0) > 0;
-        if (!shouldSwap) {
-          const unquotedTbl = unquoteIdentifier(rawTableInput.trim());
-          const mainRes = await adapter.executeReadQuery(
-            "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-            [unquotedTbl],
-          );
-          const tempRes = await adapter.executeReadQuery(
-            "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-            [unquotedTbl],
-          );
-          shouldSwap =
-            (mainRes.rows?.length ?? 0) === 0 &&
-            (tempRes.rows?.length ?? 0) === 0;
-        }
-        if (shouldSwap) {
-          return {
-            resolvedInputSchema: swappedSchema,
-            tableInput: swappedTableCandidate,
-            schemaInput: swappedSchema,
-          };
-        }
-        throw error;
-      } catch (swappedErr: unknown) {
-        if (swappedErr instanceof ResourceNotFoundError) {
-          try {
-            const unquotedSchemaAsTbl = unquoteIdentifier(rawSchemaInput.trim());
-            const unquotedTbl = unquoteIdentifier(rawTableInput.trim());
-            const sMain = await adapter.executeReadQuery(
-              "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-              [unquotedSchemaAsTbl],
-            );
-            const sTemp = await adapter.executeReadQuery(
-              "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-              [unquotedSchemaAsTbl],
-            );
-            const tMain = await adapter.executeReadQuery(
-              "SELECT 1 FROM main.sqlite_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-              [unquotedTbl],
-            );
-            const tTemp = await adapter.executeReadQuery(
-              "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name COLLATE NOCASE = ?",
-              [unquotedTbl],
-            );
-            const schemaArgIsKnownTbl =
-              (sMain.rows?.length ?? 0) > 0 || (sTemp.rows?.length ?? 0) > 0;
-            const tableArgIsKnownTbl =
-              (tMain.rows?.length ?? 0) > 0 || (tTemp.rows?.length ?? 0) > 0;
-            if (schemaArgIsKnownTbl && !tableArgIsKnownTbl) {
-              throw swappedErr;
-            }
-          } catch (innerErr: unknown) {
-            if (innerErr === swappedErr) throw swappedErr;
-          }
-        }
-        throw error;
-      }
+      return tryRecoverSwappedSchemaAndTable(
+        adapter,
+        rawSchemaInput,
+        rawTableInput,
+        error,
+      );
     }
     throw error;
   }
@@ -230,30 +237,115 @@ export async function collectUniqueIndexes(
     return [...grouped.values()];
   } catch {
     // Fallback if table-valued pragma functions aren't supported
-    const entries: UniqueIndexEntry[] = [];
     const indexResult = await adapter.executeReadQuery(
       `PRAGMA ${schemaPrefix}index_list(${quoteSingleIdentifier(tableName)})`,
     );
-    for (const indexRow of indexResult.rows ?? []) {
-      if (rowNumber(indexRow, "unique") !== SQLITE_PRAGMA_INDEX_UNIQUE) continue;
-      const indexName = rowString(indexRow, "name");
-      const infoResult = await adapter.executeReadQuery(
-        `PRAGMA ${schemaPrefix}index_info(${quoteSingleIdentifier(indexName)})`,
-      );
-      const columns = (infoResult.rows ?? [])
-        .sort((a, b) => rowNumber(a, "seqno") - rowNumber(b, "seqno"))
-        .map((row) =>
-          typeof row["name"] === "string" ? row["name"] : "<expression>",
+    const uniqueRows = (indexResult.rows ?? []).filter(
+      (indexRow) => rowNumber(indexRow, "unique") === SQLITE_PRAGMA_INDEX_UNIQUE,
+    );
+    return Promise.all(
+      uniqueRows.map(async (indexRow) => {
+        const indexName = rowString(indexRow, "name");
+        const infoResult = await adapter.executeReadQuery(
+          `PRAGMA ${schemaPrefix}index_info(${quoteSingleIdentifier(indexName)})`,
         );
-      entries.push({
-        name: indexName,
-        columns,
-        origin: toOrigin(rowString(indexRow, "origin")),
-        partial: rowNumber(indexRow, "partial") === 1,
-      });
-    }
-    return entries;
+        const columns = (infoResult.rows ?? [])
+          .sort((a, b) => rowNumber(a, "seqno") - rowNumber(b, "seqno"))
+          .map((row) =>
+            typeof row["name"] === "string" ? row["name"] : "<expression>",
+          );
+        return {
+          name: indexName,
+          columns,
+          origin: toOrigin(rowString(indexRow, "origin")),
+          partial: rowNumber(indexRow, "partial") === 1,
+        };
+      }),
+    );
   }
+}
+
+function skipCommentAndWhitespace(ddl: string, start: number): number {
+  let j = start;
+  while (j < ddl.length) {
+    const ch = ddl[j] ?? "";
+    const next = ddl[j + 1] ?? "";
+    if (ch === "-" && next === "-") {
+      j += 2;
+      while (j < ddl.length && ddl[j] !== "\n") j++;
+      j++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      j += 2;
+      while (j < ddl.length && !(ddl[j] === "*" && ddl[j + 1] === "/")) j++;
+      j = Math.min(ddl.length, j + 2);
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      j++;
+      continue;
+    }
+    break;
+  }
+  return j;
+}
+
+function skipQuotedLiteralInDdl(
+  ddl: string,
+  start: number,
+  openChar: string,
+): number {
+  const closeChar = openChar === "[" ? "]" : openChar;
+  let k = start + 1;
+  while (k < ddl.length) {
+    if (ddl[k] !== closeChar) {
+      k++;
+      continue;
+    }
+    if (closeChar !== "]" && ddl[k + 1] === closeChar) {
+      k += 2;
+      continue;
+    }
+    return k + 1;
+  }
+  return k;
+}
+
+function findCheckClosingParen(ddl: string, openParenIdx: number): number {
+  let parenCount = 1;
+  let k = openParenIdx + 1;
+  while (k < ddl.length && parenCount > 0) {
+    const ch = ddl[k] ?? "";
+    const next = ddl[k + 1] ?? "";
+    if (ch === "-" && next === "-") {
+      k += 2;
+      while (k < ddl.length && ddl[k] !== "\n") k++;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      k += 2;
+      while (k < ddl.length && !(ddl[k] === "*" && ddl[k + 1] === "/")) k++;
+      k += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      k = skipQuotedLiteralInDdl(ddl, k, ch);
+      continue;
+    }
+    if (ch === "(") parenCount++;
+    else if (ch === ")") parenCount--;
+    k++;
+  }
+  return parenCount === 0 ? k : -1;
+}
+
+function isCheckKeywordAt(ddl: string, i: number): boolean {
+  const prevChar = i > 0 ? (ddl[i - 1] ?? "") : "";
+  if (prevChar !== "" && /[a-zA-Z0-9_]/.test(prevChar)) return false;
+  if (ddl.slice(i, i + 5).toUpperCase() !== "CHECK") return false;
+  const charAfter = i + 5 < ddl.length ? (ddl[i + 5] ?? "") : "";
+  return charAfter === "" || !/[a-zA-Z0-9_]/.test(charAfter);
 }
 
 /**
@@ -263,152 +355,35 @@ export async function collectUniqueIndexes(
 export function parseCheckConstraints(ddl: string): string[] {
   const checks: string[] = [];
   let i = 0;
-  let inString = false;
-  let stringChar = "";
-  let inLineComment = false;
-  let inBlockComment = false;
 
   while (i < ddl.length) {
     const char = ddl[i] ?? "";
     const nextChar = i + 1 < ddl.length ? (ddl[i + 1] ?? "") : "";
 
-    if (inLineComment) {
-      if (char === "\n") {
-        inLineComment = false;
-      }
-      i++;
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (char === "*" && nextChar === "/") {
-        inBlockComment = false;
-        i += 2;
-        continue;
-      }
-      i++;
-      continue;
-    }
-
-    if (inString) {
-      if (char === stringChar) {
-        if (stringChar !== "]" && nextChar === stringChar) {
-          i += 2; // skip escaped quote
-          continue;
-        }
-        inString = false;
-      }
-      i++;
-      continue;
-    }
-
-    // Check for comment start
     if (char === "-" && nextChar === "-") {
-      inLineComment = true;
       i += 2;
+      while (i < ddl.length && ddl[i] !== "\n") i++;
       continue;
     }
     if (char === "/" && nextChar === "*") {
-      inBlockComment = true;
+      i += 2;
+      while (i < ddl.length && !(ddl[i] === "*" && ddl[i + 1] === "/")) i++;
       i += 2;
       continue;
     }
-
-    // Check for string / identifier start
     if (char === "'" || char === '"' || char === "`" || char === "[") {
-      inString = true;
-      stringChar = char === "[" ? "]" : char;
-      i++;
+      i = skipQuotedLiteralInDdl(ddl, i, char);
       continue;
     }
 
-    // Outside comments and strings: look for \bCHECK\b
-    const prevChar = i > 0 ? (ddl[i - 1] ?? "") : "";
-    const isWordCharBefore = prevChar !== "" && /[a-zA-Z0-9_]/.test(prevChar);
-    if (!isWordCharBefore && ddl.slice(i, i + 5).toUpperCase() === "CHECK") {
-      const charAfter = i + 5 < ddl.length ? (ddl[i + 5] ?? "") : "";
-      const isWordCharAfter = charAfter !== "" && /[a-zA-Z0-9_]/.test(charAfter);
-      if (!isWordCharAfter) {
-        // Found CHECK keyword. Find the opening parenthesis '('
-        let j = i + 5;
-        let cInLineComment = false;
-        let cInBlockComment = false;
-        while (j < ddl.length) {
-          const char = ddl[j] ?? "";
-          const nextChar = j + 1 < ddl.length ? (ddl[j + 1] ?? "") : "";
-          if (cInLineComment) {
-            if (char === "\n") cInLineComment = false;
-          } else if (cInBlockComment) {
-            if (char === "*" && nextChar === "/") {
-              cInBlockComment = false;
-              j++;
-            }
-          } else {
-            if (char === "-" && nextChar === "-") {
-              cInLineComment = true;
-              j++;
-            } else if (char === "/" && nextChar === "*") {
-              cInBlockComment = true;
-              j++;
-            } else if (!/\s/.test(char)) {
-              break;
-            }
-          }
-          j++;
-        }
-        if (j < ddl.length && ddl[j] === "(") {
-          let parenCount = 1;
-          let k = j + 1;
-          let pInString = false;
-          let pStringChar = "";
-          let pInLineComment = false;
-          let pInBlockComment = false;
-
-          while (k < ddl.length && parenCount > 0) {
-            const pChar = ddl[k] ?? "";
-            const pNextChar = k + 1 < ddl.length ? (ddl[k + 1] ?? "") : "";
-
-            if (pInLineComment) {
-              if (pChar === "\n") pInLineComment = false;
-            } else if (pInBlockComment) {
-              if (pChar === "*" && pNextChar === "/") {
-                pInBlockComment = false;
-                k++;
-              }
-            } else if (pInString) {
-              if (pChar === pStringChar) {
-                if (pStringChar !== "]" && pNextChar === pStringChar) {
-                  k += 2;
-                  continue;
-                }
-                pInString = false;
-              }
-              k++;
-              continue;
-            } else {
-              if (pChar === "-" && pNextChar === "-") {
-                pInLineComment = true;
-                k++;
-              } else if (pChar === "/" && pNextChar === "*") {
-                pInBlockComment = true;
-                k++;
-              } else if (pChar === "'" || pChar === '"' || pChar === "`" || pChar === "[") {
-                pInString = true;
-                pStringChar = pChar === "[" ? "]" : pChar;
-              } else if (pChar === "(") {
-                parenCount++;
-              } else if (pChar === ")") {
-                parenCount--;
-              }
-            }
-            k++;
-          }
-
-          if (parenCount === 0) {
-            checks.push(ddl.slice(j + 1, k - 1).trim());
-            i = k;
-            continue;
-          }
+    if (isCheckKeywordAt(ddl, i)) {
+      const openParenIdx = skipCommentAndWhitespace(ddl, i + 5);
+      if (openParenIdx < ddl.length && ddl[openParenIdx] === "(") {
+        const endIdx = findCheckClosingParen(ddl, openParenIdx);
+        if (endIdx !== -1) {
+          checks.push(ddl.slice(openParenIdx + 1, endIdx - 1).trim());
+          i = endIdx;
+          continue;
         }
       }
     }

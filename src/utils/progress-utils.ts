@@ -29,6 +29,15 @@ export interface ProgressContext {
   progressToken?: ProgressToken;
 }
 
+function isNotificationSender(value: unknown): value is NotificationSender {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "notification" in value &&
+    typeof value.notification === "function"
+  );
+}
+
 /**
  * Build a ProgressContext from RequestContext if progress fields are available.
  * Returns undefined if the context doesn't have progress support.
@@ -37,18 +46,12 @@ export function buildProgressContext(
   ctx: RequestContext | undefined,
 ): ProgressContext | undefined {
   if (
-    ctx &&
-    typeof ctx.server === "object" &&
-    ctx.server !== null &&
-    "notification" in ctx.server &&
-    typeof ctx.server.notification === "function"
+    ctx !== undefined &&
+    isNotificationSender(ctx.server) &&
+    ctx.progressToken !== undefined
   ) {
-    if (ctx.progressToken === undefined) {
-      return undefined;
-    }
-    
     return {
-      server: ctx.server as NotificationSender, // structurally validated above
+      server: ctx.server,
       progressToken: ctx.progressToken,
     };
   }

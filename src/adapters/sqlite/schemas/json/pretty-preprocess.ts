@@ -108,6 +108,54 @@ function isHandledNonPlainJsonObject(val: object): boolean {
   );
 }
 
+function isDirtyPrettyJsonSet(
+  val: object & Iterable<unknown>,
+  seen: WeakSet<object>,
+): boolean {
+  if (hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const item of val) {
+    if (isDirtyPrettyJsonValue(item, seen)) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+}
+
+function isDirtyPrettyJsonMap(
+  val: object & Iterable<[unknown, unknown]>,
+  seen: WeakSet<object>,
+): boolean {
+  if (hasExtraContainerProperties(val, false)) {
+    return true;
+  }
+  seen.add(val);
+  for (const entry of val) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      seen.delete(val);
+      return true;
+    }
+    const key: unknown = entry[0];
+    const itemVal: unknown = entry[1];
+    if (
+      typeof key === "symbol" ||
+      typeof key === "function" ||
+      (typeof key === "object" && key !== null) ||
+      FORBIDDEN_CORE_OWN_KEYS.has(String(key)) ||
+      isDirtyPrettyJsonValue(itemVal, seen)
+    ) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+}
+
 function isDirtyPrettyJsonValue(
   val: unknown,
   seen: WeakSet<object>,
@@ -162,44 +210,10 @@ function isDirtyPrettyJsonValue(
     return bad;
   }
   if (isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (isDirtyPrettyJsonValue(item, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return isDirtyPrettyJsonSet(val, seen);
   }
   if (isMapLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return true;
-      }
-      const key: unknown = entry[0];
-      const itemVal: unknown = entry[1];
-      if (
-        typeof key === "symbol" ||
-        typeof key === "function" ||
-        (typeof key === "object" && key !== null) ||
-        FORBIDDEN_CORE_OWN_KEYS.has(String(key)) ||
-        isDirtyPrettyJsonValue(itemVal, seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return isDirtyPrettyJsonMap(val, seen);
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return true;

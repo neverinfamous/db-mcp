@@ -21,11 +21,84 @@ import {
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { ConfigurationError } from "../../utils/errors/classes.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
+import { isRecord } from "../../utils/type-guards.js";
 import type { HttpTransportState } from "./types.js";
-import type { Response } from "express";
+import type { RequestHandler, Response } from "express";
 import { z } from "zod";
 
 const logger = createModuleLogger("HTTP");
+
+const JSON_RPC_BODY_SCHEMA = z
+  .object({
+    method: z.string().optional(),
+    params: z
+      .object({
+        name: z.string().optional(),
+        uri: z.string().optional(),
+      })
+      .catchall(z.unknown())
+      .optional(),
+  })
+  .catchall(z.unknown());
+
+type JsonRpcBody = z.infer<typeof JSON_RPC_BODY_SCHEMA>;
+
+function createStaticBearerMiddleware(
+  authToken: string,
+  publicPaths: string[],
+): RequestHandler {
+  const expectedDigest = createHash("sha256").update(authToken).digest();
+
+  return (req, res, next) => {
+    const isPublic =
+      req.path.startsWith("/.well-known/") ||
+      publicPaths.some((p) =>
+        p === "/"
+          ? req.path === "/"
+          : req.path === p || req.path.startsWith(`${p}/`),
+      );
+    if (isPublic) {
+      next();
+      return;
+    }
+
+    const token = extractBearerToken(req.headers.authorization);
+    if (token === null) {
+      res.setHeader(
+        "WWW-Authenticate",
+        'Bearer error="unauthorized", error_description="Bearer token required"',
+      );
+      res.status(401).json({
+        error: "unauthorized",
+        error_description: "Bearer token required",
+      });
+      return;
+    }
+
+    const actualDigest = createHash("sha256").update(token).digest();
+    if (!timingSafeEqual(actualDigest, expectedDigest)) {
+      res.setHeader(
+        "WWW-Authenticate",
+        'Bearer error="invalid_token", error_description="Invalid bearer token"',
+      );
+      res.status(401).json({
+        error: "invalid_token",
+        error_description: "Invalid bearer token",
+      });
+      return;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    req.auth = {
+      sub: "bearer-token",
+      scopes: ["admin"],
+      exp: nowSec + 3600,
+      iat: nowSec,
+    };
+    req.accessToken = token;
+    next();
+  };
+}
 
 // =============================================================================
 // Auth Middleware
@@ -38,7 +111,6 @@ const logger = createModuleLogger("HTTP");
  * Warns if no auth is configured.
  */
 export function applyAuthMiddleware(state: HttpTransportState): void {
-  // F-6: Warn when CORS wildcard is combined with auth — risky browser posture
   const corsOrigins = state.config.corsOrigins ?? [];
   const isPubliclyExposed =
     state.config.oauth.enabled ||
@@ -57,73 +129,17 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
     state.resourceServer &&
     state.app
   ) {
-    // Full OAuth 2.1 middleware
     const authMiddleware = createAuthMiddleware({
       tokenValidator: state.tokenValidator,
       resourceServer: state.resourceServer,
       publicPaths: ["/health", ...(state.config.oauth.publicPaths ?? [])],
     });
-
     state.app.use(authMiddleware);
   } else if (state.config.authToken && state.app) {
-    // Constant-time static bearer token authentication
-    const expectedDigest = createHash("sha256")
-      .update(state.config.authToken)
-      .digest();
-    const publicPaths = [
-      "/health",
-      ...(state.config.oauth.publicPaths ?? []),
-    ];
-
-    state.app.use((req, res, next) => {
-      const isPublic =
-        req.path.startsWith("/.well-known/") ||
-        publicPaths.some((p) =>
-          p === "/"
-            ? req.path === "/"
-            : req.path === p || req.path.startsWith(`${p}/`),
-        );
-      if (isPublic) {
-        next();
-        return;
-      }
-
-      const token = extractBearerToken(req.headers.authorization);
-      if (token === null) {
-        res.setHeader(
-          "WWW-Authenticate",
-          'Bearer error="unauthorized", error_description="Bearer token required"',
-        );
-        res.status(401).json({
-          error: "unauthorized",
-          error_description: "Bearer token required",
-        });
-        return;
-      }
-
-      const actualDigest = createHash("sha256").update(token).digest();
-      if (!timingSafeEqual(actualDigest, expectedDigest)) {
-        res.setHeader(
-          "WWW-Authenticate",
-          'Bearer error="invalid_token", error_description="Invalid bearer token"',
-        );
-        res.status(401).json({
-          error: "invalid_token",
-          error_description: "Invalid bearer token",
-        });
-        return;
-      }
-
-      const nowSec = Math.floor(Date.now() / 1000);
-      req.auth = {
-        sub: "bearer-token",
-        scopes: ["admin"],
-        exp: nowSec + 3600,
-        iat: nowSec,
-      };
-      req.accessToken = token;
-      next();
-    });
+    const publicPaths = ["/health", ...(state.config.oauth.publicPaths ?? [])];
+    state.app.use(
+      createStaticBearerMiddleware(state.config.authToken, publicPaths),
+    );
   } else if (state.app) {
     logger.warning(
       "No authentication configured for HTTP transport. " +
@@ -131,6 +147,133 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
       { code: "AUTH_NONE" },
     );
   }
+}
+
+function wrapListResponseScopeFilter(
+  res: Response,
+  rpcMethod: "tools/list" | "resources/list" | "prompts/list",
+  scopes: string[],
+): void {
+  const originalJson = res.json;
+
+  res.json = function (this: Response, data: unknown): Response {
+    if (isRecord(data) && isRecord(data["result"])) {
+      const result = data["result"];
+      if (rpcMethod === "tools/list" && Array.isArray(result["tools"])) {
+        result["tools"] = result["tools"].filter(
+          (tool: unknown) =>
+            isRecord(tool) &&
+            typeof tool["name"] === "string" &&
+            scopesGrantToolAccess(scopes, tool["name"]),
+        );
+      } else if (
+        rpcMethod === "resources/list" &&
+        Array.isArray(result["resources"])
+      ) {
+        result["resources"] = result["resources"].filter((resItem: unknown) => {
+          if (!isRecord(resItem) || typeof resItem["uri"] !== "string") {
+            return false;
+          }
+          return resItem["uri"].startsWith("sqlite://audit")
+            ? hasAdminScope(scopes)
+            : hasReadScope(scopes);
+        });
+      } else if (
+        rpcMethod === "prompts/list" &&
+        Array.isArray(result["prompts"]) &&
+        !hasReadScope(scopes)
+      ) {
+        result["prompts"] = [];
+      }
+    }
+    return originalJson.call(this, data);
+  };
+}
+
+function sendScopeDenied(
+  res: Response,
+  error: InsufficientScopeError,
+  payload: Record<string, unknown>,
+): void {
+  res.status(error.httpStatus);
+  if (error.wwwAuthenticate) {
+    res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
+  }
+  res.json(payload);
+}
+
+function enforceRpcCallScope(
+  res: Response,
+  rpcMethod: string | undefined,
+  body: JsonRpcBody | null,
+  scopes: string[],
+): boolean {
+  if (rpcMethod === "tools/call") {
+    const toolName = body?.params?.name;
+    if (!toolName || scopesGrantToolAccess(scopes, toolName)) {
+      return true;
+    }
+    const error = new InsufficientScopeError(`Tool access: ${toolName}`, scopes);
+    logger.warning(`Insufficient scope for tool: ${toolName}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      toolName,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `Access to tool '${toolName}' denied`,
+      tool: toolName,
+    });
+    return false;
+  }
+
+  if (rpcMethod === "resources/read") {
+    const resourceUri = body?.params?.uri ?? "";
+    const requiredScope = resourceUri.startsWith("sqlite://audit")
+      ? "admin"
+      : "read";
+    const hasAccess =
+      requiredScope === "admin"
+        ? hasAdminScope(scopes)
+        : hasReadScope(scopes);
+    if (hasAccess) return true;
+
+    const error = new InsufficientScopeError(
+      `Resource access: ${resourceUri}`,
+      scopes,
+    );
+    logger.warning(`Insufficient scope for resource: ${resourceUri}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      resourceUri,
+      requiredScope,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `Access to resource '${resourceUri}' requires '${requiredScope}' scope`,
+    });
+    return false;
+  }
+
+  if (rpcMethod === "prompts/get" && !hasReadScope(scopes)) {
+    const promptName = body?.params?.name ?? "unknown";
+    const error = new InsufficientScopeError(
+      `Prompt access: ${promptName}`,
+      scopes,
+    );
+    logger.warning(`Insufficient scope for prompt: ${promptName}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      promptName,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `Access to prompt '${promptName}' requires 'read' scope`,
+    });
+    return false;
+  }
+
+  return true;
 }
 
 /**
@@ -144,16 +287,6 @@ export function applyScopeEnforcementMiddleware(
   if (!state.app) return;
 
   state.app.use((req, res, next) => {
-    const jsonRpcBodySchema = z.object({
-      method: z.string().optional(),
-      params: z.object({
-        name: z.string().optional(),
-        uri: z.string().optional(),
-      }).catchall(z.unknown()).optional(),
-    }).catchall(z.unknown());
-
-    const parsedBody = jsonRpcBodySchema.safeParse(req.body);
-    const body = parsedBody.success ? parsedBody.data : null;
     if (req.method !== "POST") {
       next();
       return;
@@ -168,7 +301,6 @@ export function applyScopeEnforcementMiddleware(
       return;
     }
 
-    // F-3: Prevent scope enforcement bypass via JSON-RPC batching
     if (Array.isArray(req.body)) {
       res.status(400).json({
         error: "invalid_request",
@@ -177,155 +309,28 @@ export function applyScopeEnforcementMiddleware(
       return;
     }
 
-    // If req.auth is missing, it means auth is not configured (disabled).
-    // Simple bearer auth does set req.auth (with 'admin' scope) so it will bypass this.
-    // In the disabled case, scope enforcement does not apply.
     if (!req.auth) {
       next();
       return;
     }
 
+    const parsedBody = JSON_RPC_BODY_SCHEMA.safeParse(req.body);
+    const body = parsedBody.success ? parsedBody.data : null;
     const rpcMethod = body?.method;
 
-    if (rpcMethod === "tools/list" || rpcMethod === "resources/list" || rpcMethod === "prompts/list") {
-      const originalJson = res.json;
-      const scopes = req.auth.scopes;
-
-      const isRecord = (val: unknown): val is Record<string, unknown> =>
-        typeof val === "object" && val !== null && !Array.isArray(val);
-
-      res.json = function (this: Response, data: unknown): Response {
-        if (isRecord(data) && isRecord(data["result"])) {
-          if (rpcMethod === "tools/list" && Array.isArray(data["result"]["tools"])) {
-            data["result"]["tools"] = data["result"]["tools"].filter(
-              (tool: unknown) => {
-                if (isRecord(tool) && typeof tool["name"] === "string") {
-                  return scopesGrantToolAccess(scopes, tool["name"]);
-                }
-                return false;
-              },
-            );
-          } else if (rpcMethod === "resources/list" && Array.isArray(data["result"]["resources"])) {
-            data["result"]["resources"] = data["result"]["resources"].filter(
-              (resItem: unknown) => {
-                if (isRecord(resItem) && typeof resItem["uri"] === "string") {
-                  const resourceUri = resItem["uri"];
-                  const requiredScope = resourceUri.startsWith("sqlite://audit") ? "admin" : "read";
-                  return requiredScope === "admin" ? hasAdminScope(scopes) : hasReadScope(scopes);
-                }
-                return false;
-              },
-            );
-          } else if (rpcMethod === "prompts/list" && Array.isArray(data["result"]["prompts"])) {
-            if (!hasReadScope(scopes)) {
-              data["result"]["prompts"] = [];
-            }
-          }
-        }
-        return originalJson.call(this, data);
-      };
+    if (
+      rpcMethod === "tools/list" ||
+      rpcMethod === "resources/list" ||
+      rpcMethod === "prompts/list"
+    ) {
+      wrapListResponseScopeFilter(res, rpcMethod, req.auth.scopes);
       next();
       return;
     }
 
-    // M-2: Enforce scopes on tools/call (existing), resources/read, and prompts/get
-    if (rpcMethod === "tools/call") {
-      // Tool scope enforcement (existing behavior)
-      const toolName = body?.params?.name;
-      if (!toolName) {
-        next();
-        return;
-      }
-
-      const hasAccess = scopesGrantToolAccess(req.auth.scopes, toolName);
-
-      if (!hasAccess) {
-        const error = new InsufficientScopeError(
-          `Tool access: ${toolName}`,
-          req.auth.scopes,
-        );
-
-        logger.warning(`Insufficient scope for tool: ${toolName}`, {
-          code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-          toolName,
-          providedScopes: req.auth.scopes,
-        });
-
-        res.status(error.httpStatus);
-        if (error.wwwAuthenticate) {
-          res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
-        }
-        res.json({
-          error: "insufficient_scope",
-          error_description: `Access to tool '${toolName}' denied`,
-          tool: toolName,
-        });
-        return;
-      }
-    } else if (rpcMethod === "resources/read") {
-      // M-2: Resource scope enforcement — audit resources require admin, others require read
-      const resourceUri = body?.params?.uri ?? "";
-      const requiredScope = resourceUri.startsWith("sqlite://audit")
-        ? "admin"
-        : "read";
-      const hasAccess =
-        requiredScope === "admin"
-          ? hasAdminScope(req.auth.scopes)
-          : hasReadScope(req.auth.scopes);
-
-      if (!hasAccess) {
-        const error = new InsufficientScopeError(
-          `Resource access: ${resourceUri}`,
-          req.auth.scopes,
-        );
-
-        logger.warning(`Insufficient scope for resource: ${resourceUri}`, {
-          code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-          resourceUri,
-          requiredScope,
-          providedScopes: req.auth.scopes,
-        });
-
-        res.status(error.httpStatus);
-        if (error.wwwAuthenticate) {
-          res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
-        }
-        res.json({
-          error: "insufficient_scope",
-          error_description: `Access to resource '${resourceUri}' requires '${requiredScope}' scope`,
-        });
-        return;
-      }
-    } else if (rpcMethod === "prompts/get") {
-      // M-2: Prompt scope enforcement — prompts require read scope
-      const hasAccess = hasReadScope(req.auth.scopes);
-
-      if (!hasAccess) {
-        const promptName = body?.params?.name ?? "unknown";
-        const error = new InsufficientScopeError(
-          `Prompt access: ${promptName}`,
-          req.auth.scopes,
-        );
-
-        logger.warning(`Insufficient scope for prompt: ${promptName}`, {
-          code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-          promptName,
-          providedScopes: req.auth.scopes,
-        });
-
-        res.status(error.httpStatus);
-        if (error.wwwAuthenticate) {
-          res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
-        }
-        res.json({
-          error: "insufficient_scope",
-          error_description: `Access to prompt '${promptName}' requires 'read' scope`,
-        });
-        return;
-      }
+    if (enforceRpcCallScope(res, rpcMethod, body, req.auth.scopes)) {
+      next();
     }
-
-    next();
   });
 }
 

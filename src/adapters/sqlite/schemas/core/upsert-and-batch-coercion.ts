@@ -12,27 +12,15 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { coerceBoolean, coerceNumber } from "./queries.js";
+import { isMapLike, isSetLike } from "../schema-container-guards.js";
+import { parseColumnListString } from "./upsert-and-batch-list-helpers.js";
+
+export { parseColumnListString };
 
 /** Sentinel emitted when preprocessing detects disallowed non-plain objects or dirty containers. */
 export const INVALID_CORE_UPSERT_BATCH_INPUT = Symbol.for(
   "db-mcp.invalid-core-upsert-batch-input",
 );
-
-const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]") &&
-  Symbol.iterator in val &&
-  typeof Reflect.get(val, Symbol.iterator) === "function";
-
-const isMapLike = (val: unknown): val is object & Iterable<unknown> =>
-  typeof val === "object" &&
-  val !== null &&
-  (val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]") &&
-  Symbol.iterator in val &&
-  typeof Reflect.get(val, Symbol.iterator) === "function";
 
 /** Safely copy own string-keyed properties of a plain record, rejecting Symbols and own `__proto__`. */
 export const copySafePlainRecord = (
@@ -98,70 +86,6 @@ export const extractSafeMapRecord = (
     });
   }
   return copy;
-};
-
-/** Parse comma-separated or JSON-array column list strings into string arrays. */
-export const parseColumnListString = (raw: string): string[] | undefined => {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (
-        Array.isArray(parsed) &&
-        parsed.every((item): item is string => typeof item === "string")
-      ) {
-        return parsed;
-      }
-    } catch {
-      /* fall through */
-    }
-  }
-  if (trimmed.includes(",")) {
-    const parts: string[] = [];
-    let current = "";
-    let quoteChar: string | null = null;
-    let bracketDepth = 0;
-    let hasUnquotedComma = false;
-
-    for (let i = 0; i < trimmed.length; i++) {
-      const ch = trimmed[i] ?? "";
-      if (quoteChar !== null) {
-        current += ch;
-        if (ch === quoteChar) {
-          if (trimmed[i + 1] === quoteChar) {
-            current += trimmed[i + 1] ?? "";
-            i++;
-          } else {
-            quoteChar = null;
-          }
-        }
-        continue;
-      }
-      if (ch === '"' || ch === "'" || ch === "`") {
-        quoteChar = ch;
-        current += ch;
-      } else if (ch === "[") {
-        bracketDepth++;
-        current += ch;
-      } else if (ch === "]" && bracketDepth > 0) {
-        bracketDepth--;
-        current += ch;
-      } else if (ch === "," && bracketDepth === 0) {
-        hasUnquotedComma = true;
-        parts.push(current.trim());
-        current = "";
-      } else {
-        current += ch;
-      }
-    }
-
-    if (hasUnquotedComma && quoteChar === null && bracketDepth === 0) {
-      parts.push(current.trim());
-      const filtered = parts.filter(Boolean);
-      if (filtered.length > 0) return filtered;
-    }
-  }
-  return undefined;
 };
 
 /** Convert Set containers to plain arrays. */
@@ -388,6 +312,34 @@ export const coerceRowRecord = (val: unknown): unknown => {
 export const coerceOptionalRowRecord = (val: unknown): unknown =>
   val === null || val === undefined ? undefined : coerceRowRecord(val);
 
+const parseJsonBatchRows = (unpacked: string): unknown => {
+  const trimmed = unpacked.trim();
+  if (
+    !(trimmed.startsWith("[") && trimmed.endsWith("]")) &&
+    !(trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return unpacked;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => coerceRowRecord(item));
+    }
+    if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
+      const safe = copySafePlainRecord(parsed);
+      if (typeof safe === "symbol") {
+        return INVALID_CORE_UPSERT_BATCH_INPUT;
+      }
+      if (Object.keys(safe).length > 0) {
+        return [safe];
+      }
+    }
+  } catch {
+    // Leave as original string for Zod validation error
+  }
+  return unpacked;
+};
+
 /** Coerce batch rows from arrays, Sets, Maps, single row objects, or JSON strings. */
 export const coerceBatchRows = (val: unknown): unknown => {
   const unpacked = unwrapCleanListContainer(val);
@@ -416,30 +368,7 @@ export const coerceBatchRows = (val: unknown): unknown => {
       : INVALID_CORE_UPSERT_BATCH_INPUT;
   }
   if (typeof unpacked === "string") {
-    const trimmed = unpacked.trim();
-    if (
-      (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
-      (trimmed.startsWith("{") && trimmed.endsWith("}"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed.map((item) => coerceRowRecord(item));
-        }
-        if (isPlainZeroArgObject(parsed) && isRecord(parsed)) {
-          const safe = copySafePlainRecord(parsed);
-          if (typeof safe === "symbol") {
-            return INVALID_CORE_UPSERT_BATCH_INPUT;
-          }
-          if (Object.keys(safe).length > 0) {
-            return [safe];
-          }
-        }
-      } catch {
-        // Leave as original string for Zod validation error
-      }
-    }
-    return unpacked;
+    return parseJsonBatchRows(unpacked);
   }
   if (typeof unpacked === "object" && unpacked !== null) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;

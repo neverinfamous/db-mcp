@@ -120,6 +120,53 @@ const unpackSchemaTableTuple = (target: Record<string, unknown>): void => {
   }
 };
 
+const finalizeJsonbOrStorageFields = (
+  safe: Record<string, unknown>,
+  isCodeMode: boolean,
+): boolean => {
+  for (const idField of ["table", "schema", "column"] as const) {
+    if (!Object.hasOwn(safe, idField)) {
+      continue;
+    }
+    const unwrapped = coerceNullableStringPreservingBlank(safe[idField]);
+    if (unwrapped === INVALID_JSON_CORE_INPUT) {
+      return false;
+    }
+    if (unwrapped === undefined) {
+      Reflect.deleteProperty(safe, idField);
+    } else {
+      safe[idField] = unwrapped;
+    }
+  }
+
+  if (safe["schema"] === null || safe["schema"] === undefined) {
+    Reflect.deleteProperty(safe, "schema");
+  } else if (
+    typeof safe["schema"] === "string" &&
+    safe["schema"].trim() !== "" &&
+    typeof safe["table"] === "string" &&
+    safe["table"].trim() !== ""
+  ) {
+    applySchemaToTable(safe, isCodeMode);
+    Reflect.deleteProperty(safe, "schema");
+  }
+
+  for (const optKey of [
+    "conditions",
+    "whereClause",
+    "sampleSize",
+    "expectedVersion",
+  ] as const) {
+    if (
+      Object.hasOwn(safe, optKey) &&
+      (safe[optKey] === null || safe[optKey] === undefined)
+    ) {
+      Reflect.deleteProperty(safe, optKey);
+    }
+  }
+  return true;
+};
+
 export const prepareJsonbOrStorageRecord = (
   rawVal: unknown,
   _methodName: "jsonbConvert" | "storageInfo" | "normalizeColumn" | "securityScan",
@@ -179,48 +226,9 @@ export const prepareJsonbOrStorageRecord = (
     unpackSchemaTableTuple(safe);
   }
 
-  for (const idField of ["table", "schema", "column"] as const) {
-    if (!Object.hasOwn(safe, idField)) {
-      continue;
-    }
-    const unwrapped = coerceNullableStringPreservingBlank(safe[idField]);
-    if (unwrapped === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (unwrapped === undefined) {
-      Reflect.deleteProperty(safe, idField);
-    } else {
-      safe[idField] = unwrapped;
-    }
-  }
-
-  if (safe["schema"] === null || safe["schema"] === undefined) {
-    Reflect.deleteProperty(safe, "schema");
-  } else if (
-    typeof safe["schema"] === "string" &&
-    safe["schema"].trim() !== "" &&
-    typeof safe["table"] === "string" &&
-    safe["table"].trim() !== ""
-  ) {
-    applySchemaToTable(safe, isCodeMode);
-    Reflect.deleteProperty(safe, "schema");
-  }
-
-  for (const optKey of [
-    "conditions",
-    "whereClause",
-    "sampleSize",
-    "expectedVersion",
-  ] as const) {
-    if (
-      Object.hasOwn(safe, optKey) &&
-      (safe[optKey] === null || safe[optKey] === undefined)
-    ) {
-      Reflect.deleteProperty(safe, optKey);
-    }
-  }
-
-  return safe;
+  return finalizeJsonbOrStorageFields(safe, isCodeMode)
+    ? safe
+    : INVALID_JSON_CORE_INPUT;
 };
 
 const normalizeFilterSlot = (rawVal: unknown, marker: unknown): unknown => {

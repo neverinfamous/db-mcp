@@ -183,6 +183,18 @@ function normalizeCamelCaseKeys(
   return res;
 }
 
+function assignOptionalSearchField(
+  res: Record<string, unknown>,
+  key: string,
+  val: unknown,
+): void {
+  if (val !== undefined) {
+    res[key] = val;
+  } else {
+    Reflect.deleteProperty(res, key);
+  }
+}
+
 function preprocessCommonSearchAliases(val: unknown): unknown {
   if (hasNonPlainObjectValue(val)) {
     return INVALID_FUZZY_PHONETIC_INPUT;
@@ -239,36 +251,12 @@ function preprocessCommonSearchAliases(val: unknown): unknown {
   );
   const offset = pickAliasValue(res["offset"], res["skip"]);
 
-  if (rawSchema !== undefined) {
-    res["schema"] = rawSchema;
-  } else {
-    delete res["schema"];
-  }
-  if (table !== undefined) {
-    res["table"] = table;
-  } else {
-    delete res["table"];
-  }
-  if (column !== undefined) {
-    res["column"] = column;
-  } else {
-    delete res["column"];
-  }
-  if (search !== undefined) {
-    res["search"] = search;
-  } else {
-    delete res["search"];
-  }
-  if (limit !== undefined) {
-    res["limit"] = limit;
-  } else {
-    delete res["limit"];
-  }
-  if (offset !== undefined) {
-    res["offset"] = offset;
-  } else {
-    delete res["offset"];
-  }
+  assignOptionalSearchField(res, "schema", rawSchema);
+  assignOptionalSearchField(res, "table", table);
+  assignOptionalSearchField(res, "column", column);
+  assignOptionalSearchField(res, "search", search);
+  assignOptionalSearchField(res, "limit", limit);
+  assignOptionalSearchField(res, "offset", offset);
 
   if (res["whereClause"] === undefined || res["whereClause"] === null) {
     delete res["whereClause"];

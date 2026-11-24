@@ -71,28 +71,10 @@ const promoteCanonicalWins = (
   }
 };
 
-/**
- * Direct MCP preprocessor for `sqlite_detect_query_anomalies`.
- * Rejects non-plain objects, containers (`Set`/`Map`/tuples), Symbols, functions,
- * BigInt, non-finite numbers, own `__proto__`/`constructor`/`prototype` keys,
- * cyclic references, and blank canonical overrides while preserving literal
- * documented aliases and omitted-`table` dotted `column` resolution.
- */
-export const preprocessDetectAnomaliesDirectInput = (
-  rawVal: unknown,
-): unknown => {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (
-    !isPlainZeroArgObject(rawVal) ||
-    !isRecord(rawVal) ||
-    hasForbiddenAnomalyOwnKeys(rawVal)
-  ) {
-    return INVALID_ANOMALY_DIRECT_INPUT;
-  }
-
-  const seen = new WeakSet([rawVal]);
+const collectCleanDirectAnomalyEntries = (
+  rawVal: Record<string, unknown>,
+  seen: WeakSet<object>,
+): Record<string, unknown> | typeof INVALID_ANOMALY_DIRECT_INPUT => {
   const clean: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rawVal)) {
     if (FORBIDDEN_ANOMALY_OWN_KEYS.has(k)) {
@@ -140,7 +122,12 @@ export const preprocessDetectAnomaliesDirectInput = (
     }
     defineCleanAnomalyProp(clean, k, v);
   }
+  return clean;
+};
 
+const resolveDirectAnomalyTableAndFilters = (
+  clean: Record<string, unknown>,
+): void => {
   const hasExplicitTableSlot = TABLE_SLOT_KEYS.some((k) =>
     Object.hasOwn(clean, k),
   );
@@ -221,6 +208,33 @@ export const preprocessDetectAnomaliesDirectInput = (
       normalizeConditions(clean["conditions"]),
     );
   }
+};
 
+/**
+ * Direct MCP preprocessor for `sqlite_detect_query_anomalies`.
+ * Rejects non-plain objects, containers (`Set`/`Map`/tuples), Symbols, functions,
+ * BigInt, non-finite numbers, own `__proto__`/`constructor`/`prototype` keys,
+ * cyclic references, and blank canonical overrides while preserving literal
+ * documented aliases and omitted-`table` dotted `column` resolution.
+ */
+export const preprocessDetectAnomaliesDirectInput = (
+  rawVal: unknown,
+): unknown => {
+  if (rawVal === undefined) {
+    return {};
+  }
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenAnomalyOwnKeys(rawVal)
+  ) {
+    return INVALID_ANOMALY_DIRECT_INPUT;
+  }
+
+  const clean = collectCleanDirectAnomalyEntries(rawVal, new WeakSet([rawVal]));
+  if (typeof clean === "symbol") {
+    return clean;
+  }
+  resolveDirectAnomalyTableAndFilters(clean);
   return clean;
 };

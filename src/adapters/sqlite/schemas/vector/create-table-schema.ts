@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { isMapLike, isSetLike } from "../schema-container-guards.js";
 import { nullToUndefined } from "../text/search-helpers.js";
 import { coerceNumber, stripOuterQuotes } from "./helpers-coercion.js";
 import {
@@ -191,27 +192,18 @@ export const coerceVectorAdditionalColumns = (
     return splitVectorColumnDefStrings(trimmed);
   }
   if (typeof val === "object" && !Array.isArray(val)) {
-    if (
-      val instanceof Set ||
-      Object.prototype.toString.call(val) === "[object Set]"
-    ) {
+    if (isSetLike(val)) {
       return rejectCollections
         ? INVALID_VECTOR_INPUT
-        : Array.from(val as Iterable<unknown>);
+        : Array.from(val);
     }
-    if (
-      val instanceof Map ||
-      Object.prototype.toString.call(val) === "[object Map]"
-    ) {
+    if (isMapLike(val)) {
       return rejectCollections
         ? INVALID_VECTOR_INPUT
-        : Array.from(
-            (val as Map<unknown, unknown>).entries(),
-            ([name, type]) => ({
-              name,
-              type: type ?? "TEXT",
-            }),
-          );
+        : Array.from(val, ([name, type]) => ({
+            name,
+            type: type ?? "TEXT",
+          }));
     }
     if (!isPlainZeroArgObject(val) || hasInvalidVectorInputValue(val)) {
       return INVALID_VECTOR_INPUT;

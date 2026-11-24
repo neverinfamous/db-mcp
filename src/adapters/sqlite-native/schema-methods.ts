@@ -19,6 +19,160 @@ export async function getSchema(
   return { tables, indexes: [] };
 }
 
+function parseTableMetadataRow(
+  row: Record<string, unknown>,
+  safeTables: string[],
+  virtualTables: string[],
+  tableMap: Map<string, TableInfo>,
+): void {
+  const name = typeof row["name"] === "string" ? row["name"] : "";
+  const type =
+    typeof row["type"] === "string" && row["type"] === "view"
+      ? "view"
+      : "table";
+  const sql = typeof row["sql"] === "string" ? row["sql"] : "";
+
+  if (name.endsWith("_fts") || name.includes("_fts_")) return;
+
+  const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
+  const unquotedNoComments =
+    type === "table" && !isVirtual
+      ? sql.replace(
+          /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+          " ",
+        )
+      : "";
+  const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+  const tableOptionsSuffix =
+    lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
+  const strict = /\bSTRICT\b/i.test(tableOptionsSuffix);
+  const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix);
+
+  tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
+  if (isVirtual) {
+    virtualTables.push(name);
+  } else {
+    safeTables.push(name);
+  }
+}
+
+function appendNativeBatchedColumn(
+  row: Record<string, unknown>,
+  tableMap: Map<string, TableInfo>,
+  useRowString: boolean,
+): void {
+  const tableName = useRowString
+    ? rowString(row, "tableName")
+    : typeof row["tableName"] === "string"
+      ? row["tableName"]
+      : "";
+  const columnName = useRowString
+    ? rowStringOrNull(row, "columnName")
+    : typeof row["columnName"] === "string"
+      ? row["columnName"]
+      : null;
+  if (!columnName) return;
+
+  const tableInfo = tableMap.get(tableName);
+  if (!tableInfo) return;
+
+  tableInfo.columns ??= [];
+  tableInfo.columns.push({
+    name: columnName,
+    type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
+    nullable: row["notnull"] === 0,
+    primaryKey: row["pk"] === 1,
+  });
+}
+
+async function queryTableInfoFallback(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  tableMap: Map<string, TableInfo>,
+): Promise<void> {
+  try {
+    const result = await adapter.executeReadQuery(
+      `PRAGMA table_info(${quoteIdentifier(table)})`,
+    );
+    const tableInfo = tableMap.get(table);
+    if (!tableInfo) return;
+
+    tableInfo.columns ??= [];
+    for (const row of result.rows ?? []) {
+      tableInfo.columns.push({
+        name: typeof row["name"] === "string" ? row["name"] : "",
+        type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
+        nullable: row["notnull"] === 0,
+        primaryKey: row["pk"] === 1,
+      });
+    }
+  } catch {
+    // Ignore errors for individual broken tables/views or missing modules
+  }
+}
+
+async function populateSequentialTableInfos(
+  adapter: NativeSqliteAdapter,
+  tables: readonly string[],
+  tableMap: Map<string, TableInfo>,
+): Promise<void> {
+  await tables.reduce<Promise<void>>(
+    (prev, table) =>
+      prev.then(() => queryTableInfoFallback(adapter, table, tableMap)),
+    Promise.resolve(),
+  );
+}
+
+async function populateTableBatchColumns(
+  adapter: NativeSqliteAdapter,
+  batch: readonly string[],
+  tableMap: Map<string, TableInfo>,
+  useRowString: boolean,
+): Promise<void> {
+  if (batch.length === 0) return;
+
+  const placeholders = batch.map(() => "?").join(",");
+  try {
+    const batchedResult = await adapter.executeReadQuery(
+      `SELECT 
+         m.name as tableName, 
+         p.name as columnName, 
+         p.type as dataType, 
+         p."notnull", 
+         p.pk
+       FROM sqlite_master m
+       LEFT JOIN pragma_table_info(m.name) p
+       WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
+       ORDER BY m.name, p.cid`,
+      [...batch],
+    );
+
+    for (const row of batchedResult.rows ?? []) {
+      appendNativeBatchedColumn(row, tableMap, useRowString);
+    }
+  } catch {
+    await populateSequentialTableInfos(adapter, batch, tableMap);
+  }
+}
+
+async function populateVirtualTableBatches(
+  adapter: NativeSqliteAdapter,
+  virtualTables: readonly string[],
+  tableMap: Map<string, TableInfo>,
+): Promise<void> {
+  const V_BATCH_SIZE = 10;
+  const batches: string[][] = [];
+  for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
+    batches.push(virtualTables.slice(i, i + V_BATCH_SIZE));
+  }
+
+  await batches.reduce<Promise<void>>(
+    (prev, vBatch) =>
+      prev.then(() => populateTableBatchColumns(adapter, vBatch, tableMap, true)),
+    Promise.resolve(),
+  );
+}
+
 /**
  * List all tables
  */
@@ -40,151 +194,11 @@ export async function listTables(
   const tableMap = new Map<string, TableInfo>();
 
   for (const row of result.rows ?? []) {
-    const name = typeof row["name"] === "string" ? row["name"] : "";
-    const type = typeof row["type"] === "string" && row["type"] === "view" ? "view" : "table";
-    const sql = typeof row["sql"] === "string" ? row["sql"] : "";
-    
-    if (name.endsWith("_fts") || name.includes("_fts_")) continue;
-    
-    const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
-    const unquotedNoComments =
-      type === "table" && !isVirtual
-        ? sql.replace(
-            /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
-            " ",
-          )
-        : "";
-    const lastParenIdx = unquotedNoComments.lastIndexOf(")");
-    const tableOptionsSuffix =
-      lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
-    const strict = /\bSTRICT\b/i.test(tableOptionsSuffix);
-    const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix);
-    
-    tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
-    if (isVirtual) {
-      virtualTables.push(name);
-    } else {
-      safeTables.push(name);
-    }
+    parseTableMetadataRow(row, safeTables, virtualTables, tableMap);
   }
 
-  if (safeTables.length > 0) {
-    const placeholders = safeTables.map(() => "?").join(",");
-    
-    try {
-      const batchedResult = await adapter.executeReadQuery(
-        `SELECT 
-           m.name as tableName, 
-           p.name as columnName, 
-           p.type as dataType, 
-           p."notnull", 
-           p.pk
-         FROM sqlite_master m
-         LEFT JOIN pragma_table_info(m.name) p
-         WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
-         ORDER BY m.name, p.cid`,
-         safeTables
-      );
-
-      for (const row of batchedResult.rows ?? []) {
-        const tableName = typeof row["tableName"] === "string" ? row["tableName"] : "";
-        const columnName = typeof row["columnName"] === "string" ? row["columnName"] : null;
-        if (columnName) {
-          const tableInfo = tableMap.get(tableName);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            tableInfo.columns.push({
-              name: columnName,
-              type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
-              nullable: row["notnull"] === 0,
-              primaryKey: row["pk"] === 1,
-            });
-          }
-        }
-      }
-    } catch {
-      // Fallback to sequential queries if batched query fails (e.g., broken views)
-      for (const table of safeTables) {
-        try {
-          const result = await adapter.executeReadQuery(
-            `PRAGMA table_info(${quoteIdentifier(table)})`,
-          );
-          const tableInfo = tableMap.get(table);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            for (const row of result.rows ?? []) {
-              tableInfo.columns.push({
-                name: typeof row["name"] === "string" ? row["name"] : "",
-                type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
-                nullable: row["notnull"] === 0,
-                primaryKey: row["pk"] === 1,
-              });
-            }
-          }
-        } catch {
-          // Ignore errors for individual broken tables/views
-        }
-      }
-    }
-  }
-
-  const V_BATCH_SIZE = 10;
-  for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
-    const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
-    const placeholders = vBatch.map(() => "?").join(",");
-    
-    try {
-      const vBatchedResult = await adapter.executeReadQuery(
-        `SELECT 
-           m.name as tableName, 
-           p.name as columnName, 
-           p.type as dataType, 
-           p."notnull", 
-           p.pk
-         FROM sqlite_master m
-         LEFT JOIN pragma_table_info(m.name) p
-         WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
-         ORDER BY m.name, p.cid`,
-         vBatch
-      );
-      for (const row of vBatchedResult.rows ?? []) {
-        const tableName = rowString(row, "tableName");
-        const columnName = rowStringOrNull(row, "columnName");
-        if (columnName) {
-          const tableInfo = tableMap.get(tableName);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            tableInfo.columns.push({
-              name: columnName,
-              type: typeof row["dataType"] === "string" ? row["dataType"] : "UNKNOWN",
-              nullable: row["notnull"] === 0,
-              primaryKey: row["pk"] === 1,
-            });
-          }
-        }
-      }
-    } catch {
-      for (const vTable of vBatch) {
-        try {
-          const vResult = await adapter.executeReadQuery(`PRAGMA table_info(${quoteIdentifier(vTable)})`);
-          const tableInfo = tableMap.get(vTable);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            for (const row of vResult.rows ?? []) {
-              tableInfo.columns.push({
-                name: typeof row["name"] === "string" ? row["name"] : "",
-                type: typeof row["type"] === "string" ? row["type"] : "UNKNOWN",
-                nullable: row["notnull"] === 0,
-                primaryKey: row["pk"] === 1,
-              });
-            }
-          }
-        } catch {
-          // Ignore errors from missing virtual table modules
-        }
-      }
-    }
-  }
+  await populateTableBatchColumns(adapter, safeTables, tableMap, false);
+  await populateVirtualTableBatches(adapter, virtualTables, tableMap);
 
   return Array.from(tableMap.values());
 }

@@ -1,0 +1,290 @@
+/**
+ * Vector Metadata Target Dotted Fallback Helpers
+ *
+ * Extracted dotted table/schema/column resolution passes and attached-DB
+ * swapped-argument steppers for `resolveVectorMetadataTarget`.
+ */
+
+import { resolveVectorColumn } from "./storage.js";
+import {
+  getAttachedDatabaseNames,
+  extractDottedCandidatePairs,
+} from "./metadata-target-unqualified.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+
+type AdapterReadQueryFn = SqliteAdapter["executeReadQuery"];
+
+export interface MetadataTargetState {
+  resolvedTable: { safeTable: string; schema?: string; table: string };
+  vc: string | undefined;
+  rawVectorCol: string | undefined;
+  pragmaResult: Awaited<ReturnType<AdapterReadQueryFn>> | undefined;
+}
+
+export function hasMetadataPragmaRows(state: MetadataTargetState): boolean {
+  return Boolean(state.pragmaResult?.rows && state.pragmaResult.rows.length > 0);
+}
+
+async function applyResolvedTableAndCol(
+  adapter: SqliteAdapter,
+  state: MetadataTargetState,
+  schema: string,
+  table: string,
+  pragmaResult: Awaited<ReturnType<AdapterReadQueryFn>>,
+  colToResolve: string,
+): Promise<void> {
+  state.resolvedTable = {
+    safeTable: `${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(table)}`,
+    schema,
+    table,
+  };
+  state.pragmaResult = pragmaResult;
+  const vc = await resolveVectorColumn(adapter, state.resolvedTable, colToResolve);
+  state.vc = vc;
+  state.rawVectorCol = unquoteIdentifier(vc);
+}
+
+async function stepMatchRightSchemaPair(
+  adapter: SqliteAdapter,
+  state: MetadataTargetState,
+  allPairs: readonly [string, string][],
+  dbNames: readonly string[],
+  vectorColumnInput: string,
+  idx: number,
+): Promise<boolean> {
+  if (idx >= allPairs.length) return false;
+  const pair = allPairs[idx];
+  if (!pair) return false;
+  const [candTbl, candRight] = pair;
+  const matchedSchema = dbNames.find(
+    (n) => n.toLowerCase() === candRight.toLowerCase(),
+  );
+  if (matchedSchema !== undefined) {
+    const altPragma = await adapter.executeReadQuery(
+      `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
+    );
+    if (altPragma.rows && altPragma.rows.length > 0) {
+      await applyResolvedTableAndCol(
+        adapter,
+        state,
+        matchedSchema,
+        candTbl,
+        altPragma,
+        vectorColumnInput,
+      );
+      return true;
+    }
+  }
+  return stepMatchRightSchemaPair(
+    adapter,
+    state,
+    allPairs,
+    dbNames,
+    vectorColumnInput,
+    idx + 1,
+  );
+}
+
+async function stepMatchFixedSchemaPairs(
+  adapter: SqliteAdapter,
+  state: MetadataTargetState,
+  schema: string,
+  pairs: readonly [string, string][],
+  resolveColInput: (candCol: string) => string,
+  idx: number,
+): Promise<boolean> {
+  if (idx >= pairs.length) return false;
+  const pair = pairs[idx];
+  if (!pair) return false;
+  const [candTbl, candCol] = pair;
+  const altPragma = await adapter.executeReadQuery(
+    `PRAGMA ${quoteSingleIdentifier(schema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
+  );
+  if (altPragma.rows && altPragma.rows.length > 0) {
+    await applyResolvedTableAndCol(
+      adapter,
+      state,
+      schema,
+      candTbl,
+      altPragma,
+      resolveColInput(candCol),
+    );
+    return true;
+  }
+  return stepMatchFixedSchemaPairs(
+    adapter,
+    state,
+    schema,
+    pairs,
+    resolveColInput,
+    idx + 1,
+  );
+}
+
+interface UnqualifiedDottedCheck {
+  candTbl: string;
+  candCol: string;
+  foundDb: string;
+}
+
+async function stepUnqualifiedDottedChecks(
+  adapter: SqliteAdapter,
+  state: MetadataTargetState,
+  checks: readonly UnqualifiedDottedCheck[],
+  vectorColumnInput: string,
+  defaultColWhenSwapped: string | undefined,
+  idx: number,
+): Promise<boolean> {
+  if (idx >= checks.length) return false;
+  const item = checks[idx];
+  if (!item) return false;
+  const altPragma = await adapter.executeReadQuery(
+    `PRAGMA ${quoteSingleIdentifier(item.foundDb)}.table_xinfo(${quoteSingleIdentifier(item.candTbl)})`,
+  );
+  if (altPragma.rows && altPragma.rows.length > 0) {
+    const colToResolve =
+      defaultColWhenSwapped === undefined ||
+      state.rawVectorCol?.toLowerCase() === defaultColWhenSwapped.toLowerCase()
+        ? item.candCol
+        : vectorColumnInput;
+    await applyResolvedTableAndCol(
+      adapter,
+      state,
+      item.foundDb,
+      item.candTbl,
+      altPragma,
+      colToResolve,
+    );
+    return true;
+  }
+  return stepUnqualifiedDottedChecks(
+    adapter,
+    state,
+    checks,
+    vectorColumnInput,
+    defaultColWhenSwapped,
+    idx + 1,
+  );
+}
+
+function buildUnqualifiedSchemaChecks(
+  allPairs: readonly [string, string][],
+  dbNames: readonly string[],
+): UnqualifiedDottedCheck[] {
+  const searchSchemas = [
+    "temp",
+    "main",
+    ...dbNames.filter(
+      (n) => n.toLowerCase() !== "temp" && n.toLowerCase() !== "main",
+    ),
+  ];
+  const checks: UnqualifiedDottedCheck[] = [];
+  for (const [candTbl, candCol] of allPairs) {
+    for (const searchSchema of searchSchemas) {
+      const foundDb = dbNames.find(
+        (n) => n.toLowerCase() === searchSchema.toLowerCase(),
+      );
+      if (foundDb !== undefined) {
+        checks.push({ candTbl, candCol, foundDb });
+      }
+    }
+  }
+  return checks;
+}
+
+export async function resolveDottedSchemaMetadataFallback(
+  adapter: SqliteAdapter,
+  state: MetadataTargetState,
+  originalSchema: string,
+  originalTable: string,
+  vectorColumnInput: string,
+  defaultColWhenSwapped: string | undefined,
+): Promise<void> {
+  const fullDotted = `${originalSchema}.${originalTable}`;
+  const allPairs = extractDottedCandidatePairs(fullDotted);
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  const schemaFromResolved = dbNames.find(
+    (n) => n.toLowerCase() === originalSchema.toLowerCase(),
+  );
+  const schemaFromVecCol =
+    state.rawVectorCol !== undefined
+      ? dbNames.find(
+          (n) => n.toLowerCase() === state.rawVectorCol?.toLowerCase(),
+        )
+      : undefined;
+
+  if (
+    await stepMatchRightSchemaPair(
+      adapter,
+      state,
+      allPairs,
+      dbNames,
+      vectorColumnInput,
+      0,
+    )
+  ) {
+    return;
+  }
+
+  if (schemaFromVecCol !== undefined) {
+    const matched = await stepMatchFixedSchemaPairs(
+      adapter,
+      state,
+      schemaFromVecCol,
+      allPairs,
+      (candCol) => candCol,
+      0,
+    );
+    if (matched) return;
+  }
+
+  if (schemaFromResolved !== undefined && originalTable.includes(".")) {
+    const candidatePairs = extractDottedCandidatePairs(originalTable);
+    const matched = await stepMatchFixedSchemaPairs(
+      adapter,
+      state,
+      schemaFromResolved,
+      candidatePairs,
+      (candCol) =>
+        defaultColWhenSwapped === undefined ||
+        state.rawVectorCol?.toLowerCase() ===
+          defaultColWhenSwapped.toLowerCase()
+          ? candCol
+          : vectorColumnInput,
+      0,
+    );
+    if (matched) return;
+  }
+
+  if (schemaFromResolved === undefined) {
+    await stepUnqualifiedDottedChecks(
+      adapter,
+      state,
+      buildUnqualifiedSchemaChecks(allPairs, dbNames),
+      vectorColumnInput,
+      defaultColWhenSwapped,
+      0,
+    );
+  }
+}
+
+export async function stepSwappedColDottedPairs(
+  adapter: SqliteAdapter,
+  state: MetadataTargetState,
+  matchedSchema: string,
+  candidatePairs: readonly [string, string][],
+  idx: number,
+): Promise<boolean> {
+  return stepMatchFixedSchemaPairs(
+    adapter,
+    state,
+    matchedSchema,
+    candidatePairs,
+    (candCol) => candCol,
+    idx,
+  );
+}

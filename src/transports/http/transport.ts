@@ -19,7 +19,6 @@ import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import { DbMcpError } from "../../utils/errors/base.js";
 import { ErrorCategory } from "../../utils/errors/categories.js";
 import {
-  DEFAULT_MAX_BODY_BYTES,
   HTTP_REQUEST_TIMEOUT_MS,
   HTTP_KEEP_ALIVE_TIMEOUT_MS,
   HTTP_HEADERS_TIMEOUT_MS,
@@ -27,11 +26,10 @@ import {
   type HttpTransportState,
 } from "./types.js";
 import {
-  setupSecurityHeaders,
-  setupCors,
-  setupRateLimiting,
-  setupHostValidation,
-} from "./middleware.js";
+  configureBaseHttpMiddleware,
+  registerPublicStatusEndpoints,
+  registerAuthContextMiddleware,
+} from "./transport-helpers.js";
 import {
   setupStatelessEndpoints,
   setupStatefulEndpoints,
@@ -42,8 +40,6 @@ import {
   applyScopeEnforcementMiddleware,
 } from "./oauth.js";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
-import { runWithAuthContext } from "../../auth/auth-context.js";
-import type { AuthenticatedContext } from "../../auth/middleware/index.js";
 import { metrics } from "../../observability/metrics.js";
 
 const logger = createModuleLogger("HTTP");
@@ -108,65 +104,14 @@ export class HttpTransport {
     });
 
     this.state.mcpServer = server;
-
-    // Create Express app
     this.state.app = express();
 
-    // DNS rebinding protection — reject requests with unrecognized Host headers
-    // Note: We use our own setupHostValidation() instead of localhostHostValidation()
-    // to support dynamic ALLOWED_HOSTS for Docker service names.
+    configureBaseHttpMiddleware(this.state);
 
-    // Configure trust proxy (requires explicitly defined downstream IPs)
-    if (this.state.config.trustedProxyIps !== undefined) {
-      if (
-        Array.isArray(this.state.config.trustedProxyIps) &&
-        this.state.config.trustedProxyIps.length === 0
-      ) {
-        throw new DbMcpError(
-          "trustedProxyIps cannot be an empty array if specified",
-          "CONFIG_ERROR",
-          ErrorCategory.CONFIGURATION,
-        );
-      }
-      this.state.app.set("trust proxy", this.state.config.trustedProxyIps);
-    } else {
-      this.state.app.set("trust proxy", false);
-    }
-
-    // Security headers on all responses
-    setupSecurityHeaders(this.state);
-
-    // Track all HTTP 4xx/5xx responses (including Host/auth/rate-limit rejections)
-    this.state.app.use((_req, res, next) => {
-      res.on("finish", () => {
-        if (res.statusCode >= 400) {
-          metrics.recordHttpError(res.statusCode);
-        }
-      });
-      next();
-    });
-
-    // Host validation to protect against DNS rebinding
-    setupHostValidation(this.state);
-
-    // Configure CORS
-    setupCors(this.state);
-
-    // Rate limiting
-    setupRateLimiting(this.state);
-
-    // Body size enforcement via express.json limit
-    const maxBodyBytes =
-      this.state.config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-    const jsonMiddleware = express.json({ limit: maxBodyBytes });
-    this.state.app.use((req, res, next) => jsonMiddleware(req, res, next));
-
-    // Determine resource URI
     const resourceUri =
       this.state.config.resourceUri ??
       `http://localhost:${String(this.state.config.port)}`;
 
-    // Enforce authentication if HTTP is enabled and auth is not explicitly bypassed
     if (
       !this.state.config.oauth.enabled &&
       !this.state.config.authToken &&
@@ -179,7 +124,6 @@ export class HttpTransport {
       );
     }
 
-    // Set up OAuth if enabled
     if (this.state.config.oauth.enabled) {
       if (
         resourceUri.startsWith("http://") &&
@@ -193,46 +137,7 @@ export class HttpTransport {
       await setupOAuth(this.state, resourceUri);
     }
 
-    // Health check endpoint (always public, but detail is auth-gated)
-    this.state.app.get("/health", (req, res) => {
-      // Base response — always public for load balancer health probes
-      const response: Record<string, unknown> = {
-        status: "healthy",
-        timestamp: new Date().toISOString(),
-      };
-
-      // Detailed fields only for authenticated clients
-      if (req.auth) {
-        response["oauth"] = this.state.config.oauth.enabled;
-        response["mode"] = this.state.config.stateless
-          ? "stateless"
-          : "stateful";
-        response["activeSessions"] = this.state.transports.size;
-      }
-
-      res.json(response);
-    });
-
-    // Root endpoint - helpful information for browser visitors
-    this.state.app.get("/", (_req, res) => {
-      res.json({
-        name: "db-mcp",
-        description: "SQLite MCP Server with dual HTTP transport",
-        mode: this.state.config.stateless ? "stateless" : "stateful",
-        endpoints: {
-          "POST /mcp": "JSON-RPC requests (Streamable HTTP, MCP 2025-03-26)",
-          "GET /mcp":
-            this.state.config.stateless === true
-              ? "Not available in stateless mode"
-              : "SSE stream for server-to-client notifications",
-          "DELETE /mcp": "Session termination",
-          "GET /health": "Health check",
-        },
-        documentation: "https://github.com/neverinfamous/db-mcp",
-      });
-    });
-
-    // Apply auth middleware before MCP endpoints
+    registerPublicStatusEndpoints(this.state);
     applyAuthMiddleware(this.state);
     applyScopeEnforcementMiddleware(this.state);
 
@@ -243,47 +148,15 @@ export class HttpTransport {
       });
     }
 
-    // Bind authenticated context to AsyncLocalStorage for audit identity capture.
-    // Must be AFTER auth middleware (which sets req.auth) and BEFORE endpoint
-    const authEnabled =
-      (this.state.config.oauth?.enabled ?? false) ||
-      Boolean(this.state.config.authToken);
-    let lastNoAuthWarning = 0;
-    // lgtm[js/missing-rate-limiting]
-    this.state.app.use((req, _res, next) => {
-      const implicitAdmin = !req.auth && !authEnabled;
-      if (implicitAdmin) {
-        const now = Date.now();
-        if (now - lastNoAuthWarning > 60000) {
-          logger.warning(
-            "No-auth mode is granting implicit 'admin' scope. This is expected for local dev but dangerous in production.",
-            { module: "HTTP", ip: req.ip },
-          );
-          lastNoAuthWarning = now;
-        }
-      }
-      const authCtx: AuthenticatedContext = {
-        authenticated: !!req.auth || !authEnabled,
-        claims: req.auth,
-        scopes: req.auth?.scopes ?? (implicitAdmin ? ["admin"] : []),
-        clientIp: req.ip,
-      };
-      runWithAuthContext(authCtx, () => {
-        next();
-      });
-    });
+    registerAuthContextMiddleware(this.state);
 
-    // Set up MCP endpoints based on mode
     if (this.state.config.stateless) {
       await setupStatelessEndpoints(this.state);
     } else {
       this.sweepTimer = setupStatefulEndpoints(this.state);
     }
 
-    // Error handler
     this.state.app.use(oauthErrorHandler);
-
-    // 404 handler for unknown paths (must be last)
     this.state.app.use((_req: Request, res: Response) => {
       res.status(404).json({ error: "Not found" });
     });
@@ -358,21 +231,25 @@ export class HttpTransport {
     }
 
     // Close all active Streamable HTTP transports
-    for (const [sessionId, transport] of this.state.transports) {
-      try {
-        logger.debug("Closing transport", {
-          code: "HTTP_SESSION_CLEANUP",
-          sessionId,
-        });
-        await transport.close();
-      } catch (error: unknown) {
-        logger.error("Error closing transport", {
-          code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
-          sessionId,
-          error: error instanceof Error ? error : undefined,
-        });
-      }
-    }
+    await Promise.allSettled(
+      [...this.state.transports.entries()].map(
+        async ([sessionId, transport]) => {
+          try {
+            logger.debug("Closing transport", {
+              code: "HTTP_SESSION_CLEANUP",
+              sessionId,
+            });
+            await transport.close();
+          } catch (error: unknown) {
+            logger.error("Error closing transport", {
+              code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
+              sessionId,
+              error: error instanceof Error ? error : undefined,
+            });
+          }
+        },
+      ),
+    );
     this.state.transports.clear();
     this.state.sessionOwners.clear();
 

@@ -24,8 +24,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
-  TimeoutError,
-  ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
 import {
@@ -38,6 +37,11 @@ import {
   parseRegexMatchInput,
   resolveRegexTarget,
 } from "./regex-target.js";
+import {
+  resolveEffectiveRegexFlags,
+  buildRegexVmCode,
+  translateRegexVmError,
+} from "./regex-vm-helpers.js";
 
 export { createTextSplitTool } from "./split.js";
 
@@ -50,37 +54,8 @@ export function executeRegexSafely(
   flags = "",
   invertMatch = false,
 ): (boolean | string | null | undefined)[] {
-  if (!/^[gimsuy]*$/.test(flags)) {
-    throw new ValidationError(
-      `Invalid regex pattern or flags: Invalid flags supplied to RegExp constructor '${flags}'`,
-      "INVALID_REGEX_PATTERN",
-      { suggestion: "Check your regex pattern and flags for syntax errors." },
-    );
-  }
-  let effectiveFlags = flags;
-  if (!effectiveFlags.includes("u") && !effectiveFlags.includes("v")) {
-    const hasUnicodeEscape =
-      /(?<!\\)(?:\\\\)*\\(?:[pP]\{[^}]+\}|u\{[0-9a-fA-F]+\})/.test(pattern);
-    if (hasUnicodeEscape) {
-      try {
-        new RegExp(pattern, effectiveFlags + "u");
-        effectiveFlags += "u";
-      } catch {
-        // Leave effectiveFlags unchanged if valid without "u" or let VM report error
-      }
-    } else {
-      try {
-        new RegExp(pattern, effectiveFlags);
-      } catch {
-        try {
-          new RegExp(pattern, effectiveFlags + "u");
-          effectiveFlags += "u";
-        } catch {
-          // Leave effectiveFlags unchanged so VM reports the original error
-        }
-      }
-    }
-  }
+  const effectiveFlags = resolveEffectiveRegexFlags(pattern, flags);
+  const results: (boolean | string | null | undefined)[] = [];
   const context = vm.createContext({
     pattern,
     flags: effectiveFlags,
@@ -88,135 +63,171 @@ export function executeRegexSafely(
     groupIndex,
     matchLimit,
     invertMatch,
-    results: [],
+    results,
   });
 
-  const code =
-    operation === "match"
-      ? `
-      const regex = new RegExp(pattern, flags);
-      let count = 0;
-      for (let i = 0; i < values.length; i++) {
-        if (values[i] === null) {
-          results.push(false);
-          continue;
-        }
-        regex.lastIndex = 0;
-        const isMatch = regex.test(values[i]);
-        const finalMatch = invertMatch ? !isMatch : isMatch;
-        results.push(finalMatch);
-        if (finalMatch) {
-          count++;
-          if (count >= matchLimit) break;
-        }
-      }
-    `
-      : `
-      const regex = new RegExp(pattern, flags);
-      if (groupIndex > 0) {
-        const countRegex = new RegExp("(?:|" + pattern + ")", flags);
-        const countMatch = countRegex.exec("");
-        const maxGroupIndex = countMatch ? countMatch.length - 1 : 0;
-        if (groupIndex > maxGroupIndex) {
-          throw new Error("INVALID_GROUP_INDEX:" + String(maxGroupIndex));
-        }
-      }
-      let count = 0;
-      for (let i = 0; i < values.length; i++) {
-        if (values[i] === null) {
-          results.push(undefined);
-          continue;
-        }
-        regex.lastIndex = 0;
-        const match = regex.exec(values[i]);
-        if (match) {
-          results.push(match[groupIndex] !== undefined ? match[groupIndex] : null);
-          count++;
-          if (count >= matchLimit) break;
-        } else {
-          results.push(undefined);
-        }
-      }
-    `;
-
+  const code = buildRegexVmCode(operation);
   try {
     vm.runInContext(code, context, { timeout: 1000 });
-    return context["results"] as (boolean | string | null | undefined)[];
+    return results;
   } catch (err: unknown) {
-    const errorMsg =
-      err instanceof Error
-        ? err.message
-        : typeof err === "object" &&
-            err !== null &&
-            "message" in err &&
-            typeof err.message === "string"
-          ? err.message
-          : String(err);
-    if (/timed out/i.test(errorMsg)) {
-      throw new TimeoutError(
-        "Regex execution timed out. Pattern may be too complex (possible ReDoS).",
-        "REGEX_TIMEOUT",
-        { timeoutMs: 1000 },
-      );
-    }
-    if (errorMsg.startsWith("INVALID_GROUP_INDEX:")) {
-      const maxGroupStr = errorMsg.slice("INVALID_GROUP_INDEX:".length);
-      throw new ValidationError(
-        `Capture group index ${String(groupIndex)} exceeds the number of capture groups in pattern (max group index: ${maxGroupStr}).`,
-        "INVALID_GROUP_INDEX",
-        {
-          suggestion: `Use groupIndex between 0 and ${maxGroupStr}.`,
-        },
-      );
-    }
-    if (
-      /Invalid regular expression/i.test(errorMsg) ||
-      /Invalid flags/i.test(errorMsg)
-    ) {
-      // Strip V8's `/pattern/flags:` segment so DbMcpError path sanitization does not mistake it for a file path
-      const cleanErrorMsg = errorMsg.replace(
-        /Invalid regular expression:\s*\/.*\/[a-z]*:\s*/is,
-        "Invalid regular expression: ",
-      );
-      const hasInlineFlag = /\(\?[imsux-]+[:)]/.test(pattern);
-      throw new ValidationError(
-        `Invalid regex pattern or flags: ${cleanErrorMsg}`,
-        "INVALID_REGEX_PATTERN",
-        {
-          suggestion: hasInlineFlag
-            ? "JavaScript RegExp does not support inline modifiers like (?i). Remove them and pass flags (e.g., flags: 'i') instead."
-            : "Check your regex pattern and flags for syntax errors.",
-        },
-      );
-    }
-    throw err instanceof Error ? err : new Error(errorMsg);
+    translateRegexVmError(err, pattern, groupIndex);
   }
 }
 
-async function runChunkedRegexOperation(
+interface RegexChunkInput {
+  table: string;
+  column: string;
+  schema?: string | undefined;
+  pattern: string;
+  flags?: string | undefined;
+  groupIndex?: number | undefined;
+  invertMatch?: boolean | undefined;
+  conditions?: WhereCondition[] | undefined;
+  whereClause?: string | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
+  includeRowData?: boolean | undefined;
+}
+
+interface RegexChunkQueryConfig {
+  sql: string;
+  queryParams: unknown[];
+  colName: string;
+  regexColAlias: string;
+  existingColumns: ReadonlySet<string>;
+  input: RegexChunkInput;
+  operation: "extract" | "match";
+}
+
+interface RegexChunkState {
+  matches: Record<string, unknown>[];
+  matchesFound: number;
+  targetOffset: number;
+  totalMatchesNeeded: number;
+}
+
+function cleanMatchedRegexRow(
+  row: Record<string, unknown>,
+  evalItem: boolean | string | null | undefined,
+  colName: string,
+  regexColAlias: string,
+  existingColumns: ReadonlySet<string>,
+  operation: "extract" | "match",
+): Record<string, unknown> {
+  const cleanRow = { ...row };
+  if (cleanRow[regexColAlias] !== undefined) {
+    const colKey =
+      Object.keys(cleanRow).find(
+        (k) =>
+          k !== regexColAlias && k.toLowerCase() === colName.toLowerCase(),
+      ) ?? colName;
+    const isScalarOrBlob =
+      typeof cleanRow[colKey] === "number" ||
+      cleanRow[colKey] instanceof Uint8Array ||
+      (typeof Buffer !== "undefined" && Buffer.isBuffer(cleanRow[colKey]));
+    const shouldOverwrite =
+      (typeof cleanRow[regexColAlias] === "string" && isScalarOrBlob) ||
+      (cleanRow[colKey] === undefined && colKey.toLowerCase() !== "rowid");
+    if (shouldOverwrite) {
+      cleanRow[colKey] = cleanRow[regexColAlias];
+    }
+    Reflect.deleteProperty(cleanRow, regexColAlias);
+  }
+
+  if (cleanRow["__mcp_internal_rowid_99__"] !== undefined) {
+    cleanRow["rowid"] ??= cleanRow["__mcp_internal_rowid_99__"];
+    delete cleanRow["__mcp_internal_rowid_99__"];
+  } else if (
+    !existingColumns.has("__mcp_rowid__") &&
+    cleanRow["__mcp_rowid__"] !== undefined
+  ) {
+    cleanRow["rowid"] ??= cleanRow["__mcp_rowid__"];
+    delete cleanRow["__mcp_rowid__"];
+  }
+  sanitizeCleanRow(cleanRow);
+  return operation === "extract"
+    ? { ...cleanRow, extracted: evalItem }
+    : cleanRow;
+}
+
+const REGEX_CHUNK_SIZE = 10000;
+
+async function fetchNextRegexChunk(
   adapter: SqliteAdapter,
-  input: {
-    table: string;
-    column: string;
-    schema?: string | undefined;
-    pattern: string;
-    flags?: string | undefined;
-    groupIndex?: number | undefined;
-    invertMatch?: boolean | undefined;
-    conditions?: WhereCondition[] | undefined;
-    whereClause?: string | undefined;
-    limit?: number | undefined;
-    offset?: number | undefined;
-    includeRowData?: boolean | undefined;
-  },
+  cfg: RegexChunkQueryConfig,
+  state: RegexChunkState,
+  currentSqlOffset: number,
+): Promise<void> {
+  if (state.matchesFound >= state.totalMatchesNeeded) {
+    return;
+  }
+  const chunkSql =
+    cfg.sql +
+    ` LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(currentSqlOffset)}`;
+  const result = await adapter.executeReadQuery(chunkSql, cfg.queryParams);
+  const rawRows = result.rows ?? [];
+  if (rawRows.length === 0) {
+    return;
+  }
+
+  const values = extractCellStringValues(
+    rawRows,
+    cfg.colName,
+    cfg.regexColAlias,
+  );
+  const remainingNeeded = state.totalMatchesNeeded - state.matchesFound;
+  const evalResults = executeRegexSafely(
+    cfg.input.pattern,
+    values,
+    cfg.operation,
+    cfg.input.groupIndex ?? 0,
+    remainingNeeded,
+    cfg.input.flags ?? "",
+    cfg.input.invertMatch ?? false,
+  );
+
+  for (let i = 0; i < rawRows.length; i++) {
+    if (state.matchesFound >= state.totalMatchesNeeded) break;
+    const evalItem = evalResults[i];
+    const row = rawRows[i];
+    const isHit =
+      cfg.operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
+    if (!isHit || !row) continue;
+
+    state.matchesFound++;
+    if (state.matchesFound > state.targetOffset) {
+      state.matches.push(
+        cleanMatchedRegexRow(
+          row,
+          evalItem,
+          cfg.colName,
+          cfg.regexColAlias,
+          cfg.existingColumns,
+          cfg.operation,
+        ),
+      );
+    }
+  }
+
+  if (rawRows.length < REGEX_CHUNK_SIZE) {
+    return;
+  }
+  return fetchNextRegexChunk(
+    adapter,
+    cfg,
+    state,
+    currentSqlOffset + REGEX_CHUNK_SIZE,
+  );
+}
+
+async function prepareRegexChunkConfig(
+  adapter: SqliteAdapter,
+  input: RegexChunkInput,
   operation: "extract" | "match",
   rawParams: unknown,
   isCodeMode: boolean,
-): Promise<{
-  success: true;
-  rowCount: number;
-  matches: Record<string, unknown>[];
-}> {
+): Promise<RegexChunkQueryConfig> {
   const queryParams: unknown[] = [];
   const resolved = await resolveRegexTarget(
     adapter,
@@ -274,97 +285,76 @@ async function runChunkedRegexOperation(
     }
   }
 
+  return {
+    sql,
+    queryParams,
+    colName,
+    regexColAlias,
+    existingColumns,
+    input,
+    operation,
+  };
+}
+
+async function runChunkedRegexOperation(
+  adapter: SqliteAdapter,
+  input: RegexChunkInput,
+  operation: "extract" | "match",
+  rawParams: unknown,
+  isCodeMode: boolean,
+): Promise<{
+  success: true;
+  rowCount: number;
+  matches: Record<string, unknown>[];
+}> {
+  const chunkConfig = await prepareRegexChunkConfig(
+    adapter,
+    input,
+    operation,
+    rawParams,
+    isCodeMode,
+  );
+
   const targetLimit = input.limit ?? 100;
   const targetOffset = input.offset ?? 0;
-  const totalMatchesNeeded = targetOffset + targetLimit;
+  const state: RegexChunkState = {
+    matches: [],
+    matchesFound: 0,
+    targetOffset,
+    totalMatchesNeeded: targetOffset + targetLimit,
+  };
 
-  const matches: Record<string, unknown>[] = [];
-  let matchesFound = 0;
-  let currentSqlOffset = 0;
-  const chunkSize = 10000;
-
-  while (matchesFound < totalMatchesNeeded) {
-    const chunkSql =
-      sql + ` LIMIT ${String(chunkSize)} OFFSET ${String(currentSqlOffset)}`;
-    const result = await adapter.executeReadQuery(chunkSql, queryParams);
-    const rawRows = result.rows ?? [];
-    if (rawRows.length === 0) break;
-
-    const values = extractCellStringValues(rawRows, colName, regexColAlias);
-    const remainingNeeded = totalMatchesNeeded - matchesFound;
-    const evalResults = executeRegexSafely(
-      input.pattern,
-      values,
-      operation,
-      input.groupIndex ?? 0,
-      remainingNeeded,
-      input.flags ?? "",
-      input.invertMatch ?? false,
-    );
-
-    for (let i = 0; i < rawRows.length; i++) {
-      if (matchesFound >= totalMatchesNeeded) break;
-      const evalItem = evalResults[i];
-      const row = rawRows[i];
-      const isHit =
-        operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
-      if (isHit && row) {
-        matchesFound++;
-        if (matchesFound > targetOffset) {
-          const cleanRow = { ...row };
-          if (cleanRow[regexColAlias] !== undefined) {
-            const colKey =
-              Object.keys(cleanRow).find(
-                (k) =>
-                  k !== regexColAlias &&
-                  k.toLowerCase() === colName.toLowerCase(),
-              ) ?? colName;
-            if (
-              (typeof cleanRow[regexColAlias] === "string" &&
-                (typeof cleanRow[colKey] === "number" ||
-                  cleanRow[colKey] instanceof Uint8Array ||
-                  (typeof Buffer !== "undefined" &&
-                    Buffer.isBuffer(cleanRow[colKey])))) ||
-              (cleanRow[colKey] === undefined &&
-                colKey.toLowerCase() !== "rowid")
-            ) {
-              cleanRow[colKey] = cleanRow[regexColAlias];
-            }
-            Reflect.deleteProperty(cleanRow, regexColAlias);
-          }
-          if (cleanRow["__mcp_internal_rowid_99__"] !== undefined) {
-            if (cleanRow["rowid"] === undefined) {
-              cleanRow["rowid"] = cleanRow["__mcp_internal_rowid_99__"];
-            }
-            delete cleanRow["__mcp_internal_rowid_99__"];
-          } else if (
-            !existingColumns.has("__mcp_rowid__") &&
-            cleanRow["__mcp_rowid__"] !== undefined
-          ) {
-            if (cleanRow["rowid"] === undefined) {
-              cleanRow["rowid"] = cleanRow["__mcp_rowid__"];
-            }
-            delete cleanRow["__mcp_rowid__"];
-          }
-          sanitizeCleanRow(cleanRow);
-          matches.push(
-            operation === "extract"
-              ? { ...cleanRow, extracted: evalItem }
-              : cleanRow,
-          );
-        }
-      }
-    }
-
-    if (rawRows.length < chunkSize) break;
-    currentSqlOffset += chunkSize;
-  }
+  await fetchNextRegexChunk(adapter, chunkConfig, state, 0);
 
   return {
     success: true,
-    rowCount: matches.length,
-    matches,
+    rowCount: state.matches.length,
+    matches: state.matches,
   };
+}
+
+async function handleRegexTool(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+  operation: "extract" | "match",
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    const input =
+      operation === "extract"
+        ? parseRegexExtractInput(params, isCodeMode)
+        : parseRegexMatchInput(params, isCodeMode);
+    return await runChunkedRegexOperation(
+      adapter,
+      input,
+      operation,
+      params,
+      isCodeMode,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 /**
@@ -381,21 +371,8 @@ export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: RegexMatchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Regex Extract"),
-    handler: async (params: unknown, context: RequestContext) => {
-      try {
-        const isCodeMode = context.isCodeMode === true;
-        const input = parseRegexExtractInput(params, isCodeMode);
-        return await runChunkedRegexOperation(
-          adapter,
-          input,
-          "extract",
-          params,
-          isCodeMode,
-        );
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleRegexTool(adapter, params, context, "extract"),
   };
 }
 
@@ -412,20 +389,7 @@ export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: RegexMatchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Regex Match"),
-    handler: async (params: unknown, context: RequestContext) => {
-      try {
-        const isCodeMode = context.isCodeMode === true;
-        const input = parseRegexMatchInput(params, isCodeMode);
-        return await runChunkedRegexOperation(
-          adapter,
-          input,
-          "match",
-          params,
-          isCodeMode,
-        );
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleRegexTool(adapter, params, context, "match"),
   };
 }

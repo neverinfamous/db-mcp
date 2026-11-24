@@ -11,6 +11,155 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
+function registerServerInfoTool(
+  server: McpServer,
+  adaptersMap: Map<string, DatabaseAdapter>,
+  config: McpServerConfig,
+  toolFilter: ToolFilterConfig,
+): void {
+  const serverInfoOpts: Record<string, unknown> = {
+    title: "Server Info",
+    description:
+      "Get information about the db-mcp server and registered adapters",
+    icons: SERVER_ICONS,
+    annotations: READ_ONLY,
+  };
+
+  server.registerTool(
+    "server_info",
+    serverInfoOpts,
+    withToolMetrics("server_info", () => {
+      const authCtx = getAuthContext();
+      if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_info")) {
+        throw new InsufficientScopeError(["read"], authCtx.scopes);
+      }
+
+      const adapterInfo = [...adaptersMap.entries()].map(([id, adapter]) => ({
+        id,
+        ...adapter.getInfo(),
+      }));
+
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify(
+              {
+                name: config.name,
+                version: config.version,
+                transport: config.transport,
+                adapters: adapterInfo,
+                toolFilter: {
+                  raw: toolFilter.raw,
+                  enabledGroups: [...toolFilter.enabledGroups],
+                },
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    }),
+  );
+}
+
+function registerServerHealthTool(
+  server: McpServer,
+  adaptersMap: Map<string, DatabaseAdapter>,
+): void {
+  const healthOpts: Record<string, unknown> = {
+    title: "Server Health",
+    description: "Check health status of all database connections",
+    icons: SERVER_ICONS,
+    annotations: READ_ONLY,
+  };
+
+  server.registerTool(
+    "server_health",
+    healthOpts,
+    withToolMetrics("server_health", async () => {
+      const authCtx = getAuthContext();
+      if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_health")) {
+        throw new InsufficientScopeError(["read"], authCtx.scopes);
+      }
+
+      const entries = await Promise.all(
+        [...adaptersMap.entries()].map(async ([id, adapter]) => {
+          try {
+            return [id, await adapter.getHealth()] as const;
+          } catch (error: unknown) {
+            const rawMsg =
+              error instanceof Error ? error.message : "Unknown error";
+            return [
+              id,
+              {
+                connected: false,
+                error: rawMsg.replace(/(:[^:@/]+@)/g, ":***@"),
+              },
+            ] as const;
+          }
+        }),
+      );
+
+      const health: Record<string, unknown> = {
+        server: "healthy",
+        timestamp: new Date().toISOString(),
+        adapters: Object.fromEntries(entries),
+      };
+
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify(health, null, 2),
+          },
+        ],
+      };
+    }),
+  );
+}
+
+function registerListAdaptersTool(
+  server: McpServer,
+  adaptersMap: Map<string, DatabaseAdapter>,
+): void {
+  const listAdaptersOpts: Record<string, unknown> = {
+    title: "List Adapters",
+    description: "List all registered database adapters",
+    icons: SERVER_ICONS,
+    annotations: READ_ONLY,
+  };
+
+  server.registerTool(
+    "list_adapters",
+    listAdaptersOpts,
+    withToolMetrics("list_adapters", () => {
+      const authCtx = getAuthContext();
+      if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "list_adapters")) {
+        throw new InsufficientScopeError(["read"], authCtx.scopes);
+      }
+
+      const adapters = [...adaptersMap.values()].map((adapter) => ({
+        id: `${adapter.type}:default`,
+        type: adapter.type,
+        name: adapter.name,
+        version: adapter.version,
+        connected: adapter.isConnected(),
+      }));
+
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify(adapters, null, 2),
+          },
+        ],
+      };
+    }),
+  );
+}
+
 /**
  * Register built-in server tools (health, info, etc.)
  */
@@ -20,134 +169,9 @@ export function registerBuiltInTools(
   config: McpServerConfig,
   toolFilter: ToolFilterConfig,
 ): void {
-  // Build options with icons (SDK type doesn't include icons, so we cast)
-  const serverInfoOpts: Record<string, unknown> = {
-    title: "Server Info",
-    description:
-      "Get information about the db-mcp server and registered adapters",
-    icons: SERVER_ICONS,
-    annotations: READ_ONLY,
-  };
-
-  // Server info tool
-  server.registerTool("server_info", serverInfoOpts, withToolMetrics("server_info", () => {
-    const authCtx = getAuthContext();
-    if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_info")) {
-      throw new InsufficientScopeError(["read"], authCtx.scopes);
-    }
-
-    const adapterInfo = [];
-    for (const [id, adapter] of adaptersMap) {
-      adapterInfo.push({
-        id,
-        ...adapter.getInfo(),
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(
-            {
-              name: config.name,
-              version: config.version,
-              transport: config.transport,
-              adapters: adapterInfo,
-              toolFilter: {
-                raw: toolFilter.raw,
-                enabledGroups: [...toolFilter.enabledGroups],
-              },
-            },
-            null,
-            2,
-          ),
-        },
-      ],
-    };
-  }));
-
-  // Health check tool
-  const healthOpts: Record<string, unknown> = {
-    title: "Server Health",
-    description: "Check health status of all database connections",
-    icons: SERVER_ICONS,
-    annotations: READ_ONLY,
-  };
-
-  server.registerTool("server_health", healthOpts, withToolMetrics("server_health", async () => {
-    const authCtx = getAuthContext();
-    if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_health")) {
-      throw new InsufficientScopeError(["read"], authCtx.scopes);
-    }
-
-    const adaptersHealth: Record<string, unknown> = {};
-    const health: Record<string, unknown> = {
-      server: "healthy",
-      timestamp: new Date().toISOString(),
-      adapters: adaptersHealth,
-    };
-
-    for (const [id, adapter] of adaptersMap) {
-      try {
-        const adapterHealth = await adapter.getHealth();
-        adaptersHealth[id] = adapterHealth;
-      } catch (error: unknown) {
-        let errorMsg = error instanceof Error ? error.message : "Unknown error";
-        // Redact potential passwords in connection strings (e.g., protocol://user:password@host)
-        errorMsg = errorMsg.replace(/(:[^:@/]+@)/g, ":***@");
-
-        adaptersHealth[id] = {
-          connected: false,
-          error: errorMsg,
-        };
-      }
-    }
-
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(health, null, 2),
-        },
-      ],
-    };
-  }));
-
-  // List adapters tool
-  const listAdaptersOpts: Record<string, unknown> = {
-    title: "List Adapters",
-    description: "List all registered database adapters",
-    icons: SERVER_ICONS,
-    annotations: READ_ONLY,
-  };
-
-  server.registerTool("list_adapters", listAdaptersOpts, withToolMetrics("list_adapters", () => {
-    const authCtx = getAuthContext();
-    if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "list_adapters")) {
-      throw new InsufficientScopeError(["read"], authCtx.scopes);
-    }
-
-    const adapters = [];
-    for (const [, adapter] of adaptersMap) {
-      adapters.push({
-        id: `${adapter.type}:default`,
-        type: adapter.type,
-        name: adapter.name,
-        version: adapter.version,
-        connected: adapter.isConnected(),
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(adapters, null, 2),
-        },
-      ],
-    };
-  }));
+  registerServerInfoTool(server, adaptersMap, config, toolFilter);
+  registerServerHealthTool(server, adaptersMap);
+  registerListAdaptersTool(server, adaptersMap);
 
   // Map scopes so these tools don't fail closed
   registerToolScopes(

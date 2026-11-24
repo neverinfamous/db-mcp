@@ -1,9 +1,20 @@
 import {
-  hasExtraContainerProperties,
-  isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import {
+  hasDeepDirtySchemaValue,
+  hasDirtyCreateTableNode,
+  hasDirtyDefaultValue,
+  hasForbiddenSchemaOwnKeys,
+} from "./tables-dirty-guards.js";
+
+export {
+  hasDeepDirtySchemaValue,
+  hasDirtyCreateTableNode,
+  hasDirtyDefaultValue,
+  hasForbiddenSchemaOwnKeys,
+};
 
 export const INVALID_CREATE_TABLE_INPUT = Symbol.for(
   "db-mcp.invalid-create-table-input",
@@ -77,230 +88,6 @@ function stripBlankSearchAliases(rec: Record<string, unknown>): void {
     "tableName",
     "tbl",
   ]);
-}
-
-export function hasForbiddenSchemaOwnKeys(val: object): boolean {
-  return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.getOwnPropertyNames(val).some((key) =>
-      FORBIDDEN_SCHEMA_OWN_KEYS.has(key),
-    )
-  );
-}
-
-const isSetLikeLocal = (v: unknown): v is object & Iterable<unknown> => {
-  if (v instanceof Set) {
-    return true;
-  }
-  if (typeof v !== "object" || v === null) {
-    return false;
-  }
-  try {
-    Set.prototype.values.call(v);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const isMapLikeLocal = (v: unknown): v is Map<unknown, unknown> => {
-  if (v instanceof Map) {
-    return true;
-  }
-  if (typeof v !== "object" || v === null) {
-    return false;
-  }
-  try {
-    Map.prototype.entries.call(v);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-function isInvalidMapKey(key: unknown): boolean {
-  return (
-    typeof key !== "string" || FORBIDDEN_SCHEMA_OWN_KEYS.has(key)
-  );
-}
-
-function isCreateDefaultKey(key: unknown, allowContainers: boolean): boolean {
-  return (
-    key === "defaultValue" ||
-    (allowContainers && (key === "default" || key === "default_value"))
-  );
-}
-
-type DirtyMode = "schema" | "createTable" | "default";
-
-function hasDirtyNodeInternal(
-  val: unknown,
-  allowContainers: boolean,
-  mode: DirtyMode,
-  seen: WeakSet<object>,
-  defaultDepth: number,
-): boolean {
-  if (val === null || val === undefined) {
-    return false;
-  }
-  if (typeof val !== "object") {
-    if (typeof val === "symbol" || typeof val === "function") {
-      return true;
-    }
-    if (typeof val === "number") {
-      return !Number.isFinite(val);
-    }
-    if (typeof val === "bigint") {
-      return mode === "default"
-        ? !allowContainers && defaultDepth > 0
-        : !allowContainers;
-    }
-    return false;
-  }
-  if (seen.has(val) || hasForbiddenSchemaOwnKeys(val)) {
-    return true;
-  }
-  if (mode === "default") {
-    if (
-      val instanceof Date ||
-      Object.prototype.toString.call(val) === "[object Date]"
-    ) {
-      return hasExtraContainerProperties(val, false);
-    }
-    if (ArrayBuffer.isView(val) || isArrayBuffer(val)) {
-      return hasExtraContainerProperties(val, true);
-    }
-  }
-  const nextDepth = mode === "default" ? defaultDepth + 1 : 0;
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    try {
-      for (let i = 0; i < val.length; i++) {
-        if (
-          !Object.hasOwn(val, String(i)) ||
-          hasDirtyNodeInternal(val[i], allowContainers, mode, seen, nextDepth)
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isSetLikeLocal(val)) {
-    if (!allowContainers || hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    try {
-      for (const item of val) {
-        if (hasDirtyNodeInternal(item, allowContainers, mode, seen, nextDepth)) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isMapLikeLocal(val)) {
-    if (!allowContainers || hasExtraContainerProperties(val, false)) {
-      return true;
-    }
-    seen.add(val);
-    try {
-      for (const entry of val) {
-        if (!Array.isArray(entry) || entry.length !== 2) {
-          return true;
-        }
-        const key: unknown = entry[0];
-        if (isInvalidMapKey(key)) {
-          return true;
-        }
-        const childMode: DirtyMode =
-          mode === "createTable" && isCreateDefaultKey(key, allowContainers)
-            ? "default"
-            : mode;
-        const childDepth =
-          childMode === "default" && mode !== "default" ? 0 : nextDepth;
-        if (
-          hasDirtyNodeInternal(
-            entry[1],
-            allowContainers,
-            childMode,
-            seen,
-            childDepth,
-          )
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  if (isPlainZeroArgObject(val) && isRecord(val)) {
-    seen.add(val);
-    try {
-      for (const [k, v] of Object.entries(val)) {
-        if (FORBIDDEN_SCHEMA_OWN_KEYS.has(k)) {
-          return true;
-        }
-        const childMode: DirtyMode =
-          mode === "createTable" && isCreateDefaultKey(k, allowContainers)
-            ? "default"
-            : mode;
-        const childDepth =
-          childMode === "default" && mode !== "default" ? 0 : nextDepth;
-        if (
-          hasDirtyNodeInternal(v, allowContainers, childMode, seen, childDepth)
-        ) {
-          return true;
-        }
-      }
-      return false;
-    } finally {
-      seen.delete(val);
-    }
-  }
-  return true;
-}
-
-export function hasDirtyDefaultValue(
-  val: unknown,
-  allowContainers: boolean,
-  seen = new WeakSet(),
-  depth = 0,
-): boolean {
-  return hasDirtyNodeInternal(val, allowContainers, "default", seen, depth);
-}
-
-export function hasDeepDirtySchemaValue(
-  val: unknown,
-  allowContainers: boolean,
-  seen = new WeakSet(),
-): boolean {
-  return hasDirtyNodeInternal(val, allowContainers, "schema", seen, 0);
-}
-
-export function hasDirtyCreateTableNode(
-  val: unknown,
-  allowContainers: boolean,
-  isDefaultValue = false,
-  seen = new WeakSet(),
-): boolean {
-  return hasDirtyNodeInternal(
-    val,
-    allowContainers,
-    isDefaultValue ? "default" : "createTable",
-    seen,
-    0,
-  );
 }
 
 export function resolveDirectAliasesMoved(

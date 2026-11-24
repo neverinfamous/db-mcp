@@ -216,20 +216,7 @@ const SCALAR_STATS_KEYS = [
   "whereClause",
 ] as const;
 
-function normalizeStatsCodeModeInput(
-  raw: unknown,
-  methodName: "statsBasic" | "statsCount",
-  splitTableWhenColumnMissing: boolean,
-): unknown {
-  const unwrapped = unwrapStatsCodeModeContainer(raw, methodName);
-  if (unwrapped === INVALID_STATS_INPUT || hasDeepDirtyStatsValue(unwrapped, true)) {
-    return INVALID_STATS_INPUT;
-  }
-  if (!isRecord(unwrapped)) {
-    return unwrapped;
-  }
-
-  const preObj = copySafeOwnStatsProps(unwrapped);
+function promoteStatsSnakeAliases(preObj: Record<string, unknown>): void {
   for (const [snakeKey, camelKey] of Object.entries(SNAKE_ALIAS_MAP)) {
     if (!(snakeKey in preObj)) continue;
     const snakeVal = preObj[snakeKey];
@@ -252,7 +239,11 @@ function normalizeStatsCodeModeInput(
     }
     Reflect.deleteProperty(preObj, snakeKey);
   }
+}
 
+function unpackCodeModeTableTupleAndScalars(
+  preObj: Record<string, unknown>,
+): void {
   const unpackedTbl = isSetValue(preObj["table"])
     ? Array.from(preObj["table"])
     : preObj["table"];
@@ -269,20 +260,17 @@ function normalizeStatsCodeModeInput(
     preObj["schema"] = unpackedTbl[0];
     preObj["table"] = unpackedTbl[1];
   }
-
   for (const key of SCALAR_STATS_KEYS) {
     if (key in preObj) {
       preObj[key] = unwrapSingleStatsValue(preObj[key]);
     }
   }
+}
 
-  const moved = resolveAliasesMoved(preObj, STATS_ALIAS_MAP);
-  if (!isRecord(moved)) {
-    return moved;
-  }
-  const obj = copySafeOwnStatsProps(moved);
-
-  // Strip leftover blank/null aliases when canonical field holds a non-blank string
+function cleanupBlankAndSplitStatsRefs(
+  obj: Record<string, unknown>,
+  splitTableWhenColumnMissing: boolean,
+): void {
   for (const [aliasKey, canonicalKey] of Object.entries(STATS_ALIAS_MAP)) {
     const aliasVal = obj[aliasKey];
     const canonicalVal = obj[canonicalKey];
@@ -296,14 +284,11 @@ function normalizeStatsCodeModeInput(
       Reflect.deleteProperty(obj, aliasKey);
     }
   }
-
   normalizeWherePolymorphism(obj);
-
   const isUnsetIdent = (v: unknown): boolean =>
     v === undefined ||
     v === null ||
     (typeof v === "string" && v.trim() === "");
-
   if (
     splitTableWhenColumnMissing &&
     typeof obj["table"] === "string" &&
@@ -325,7 +310,29 @@ function normalizeStatsCodeModeInput(
       obj["column"] = split.column;
     }
   }
+}
 
+function normalizeStatsCodeModeInput(
+  raw: unknown,
+  methodName: "statsBasic" | "statsCount",
+  splitTableWhenColumnMissing: boolean,
+): unknown {
+  const unwrapped = unwrapStatsCodeModeContainer(raw, methodName);
+  if (unwrapped === INVALID_STATS_INPUT || hasDeepDirtyStatsValue(unwrapped, true)) {
+    return INVALID_STATS_INPUT;
+  }
+  if (!isRecord(unwrapped)) {
+    return unwrapped;
+  }
+  const preObj = copySafeOwnStatsProps(unwrapped);
+  promoteStatsSnakeAliases(preObj);
+  unpackCodeModeTableTupleAndScalars(preObj);
+  const moved = resolveAliasesMoved(preObj, STATS_ALIAS_MAP);
+  if (!isRecord(moved)) {
+    return moved;
+  }
+  const obj = copySafeOwnStatsProps(moved);
+  cleanupBlankAndSplitStatsRefs(obj, splitTableWhenColumnMissing);
   return obj;
 }
 

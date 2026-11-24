@@ -10,74 +10,44 @@ import {
   unwrapTableAndSchemaTargets,
 } from "./schema-common-aliases.js";
 
-export const resolveLagLeadAliases = (raw: unknown): unknown => {
-  const obj = toWindowAliasRecord(raw);
-  if (obj === null) return raw;
-  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
-  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
-  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
-  if (obj["valueColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["valueColumn"];
-  if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
-  if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
-  if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
-  if (obj["field"] !== undefined && obj["column"] === undefined) obj["column"] = obj["field"];
-  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
-  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
-  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
-  if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
-  if (obj["sortColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortColumn"];
-  const isOrderDir = (v: unknown): boolean =>
+const ORDER_DIR_RE =
+  /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i;
+
+function isOrderDirToken(v: unknown): boolean {
+  return (
     typeof v === "string" &&
-    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+    ORDER_DIR_RE.test(
       v
         .trim()
         .replace(/^["'`]|["'`]$/g, "")
         .trim(),
-    );
-  if (isOrderDir(obj["direction"])) {
-    obj["orderDirection"] ??= obj["direction"];
-    Reflect.deleteProperty(obj, "direction");
+    )
+  );
+}
+
+function applyFirstDefinedAlias(
+  obj: Record<string, unknown>,
+  targetKey: string,
+  aliases: readonly string[],
+): void {
+  if (obj[targetKey] !== undefined) return;
+  for (const alias of aliases) {
+    if (obj[alias] !== undefined) {
+      obj[targetKey] = obj[alias];
+      return;
+    }
   }
-  if (obj["operation"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["operation"];
-  if (obj["type"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["type"];
-  if (obj["method"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["method"];
-  if (obj["func"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["func"];
-  if (obj["function"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["function"];
-  if (obj["mode"] !== undefined && obj["direction"] === undefined) obj["direction"] = obj["mode"];
-  if (
-    obj["dir"] !== undefined &&
-    !isOrderDir(obj["dir"]) &&
-    obj["direction"] === undefined
-  ) {
-    obj["direction"] = obj["dir"];
+}
+
+function normalizeWhereAndConditionsAliases(
+  obj: Record<string, unknown>,
+): void {
+  if (obj["condition"] !== undefined && obj["conditions"] === undefined) {
+    obj["conditions"] = obj["condition"];
   }
-  if (obj["lagOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["lagOffset"];
-  if (obj["leadOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["leadOffset"];
-  if (obj["step"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["step"];
-  if (obj["shift"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["shift"];
-  if (obj["default"] !== undefined && obj["defaultValue"] === undefined) obj["defaultValue"] = obj["default"];
-  if (obj["fallback"] !== undefined && obj["defaultValue"] === undefined) obj["defaultValue"] = obj["fallback"];
-  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
-  if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
-  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
-  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
-  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
-  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
-  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
-  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
-  if (obj["cols"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["cols"];
-  if (obj["fields"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["fields"];
-  if (obj["columnNames"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columnNames"];
-  if (obj["selectColumn"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["selectColumn"];
-  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
-  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
-  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
-  if (obj["count"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["count"];
-  if (obj["maxResults"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxResults"];
-  if (obj["maxRows"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxRows"];
-  if (obj["skip"] !== undefined && obj["pageOffset"] === undefined) obj["pageOffset"] = obj["skip"];
-  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
-  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
+  if (obj["filter"] !== undefined && obj["conditions"] === undefined) {
+    obj["conditions"] = obj["filter"];
+  }
   if (obj["where"] !== undefined) {
     if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
       obj["whereClause"] = obj["where"];
@@ -101,16 +71,62 @@ export const resolveLagLeadAliases = (raw: unknown): unknown => {
       Reflect.deleteProperty(obj, "conditions");
     }
   }
+}
+
+export const resolveLagLeadAliases = (raw: unknown): unknown => {
+  const obj = toWindowAliasRecord(raw);
+  if (obj === null) return raw;
+  applyFirstDefinedAlias(obj, "table", ["tableName", "name", "tbl"]);
+  applyFirstDefinedAlias(obj, "column", [
+    "valueColumn", "targetColumn", "col", "columnName", "field",
+  ]);
+  applyFirstDefinedAlias(obj, "orderBy", [
+    "order", "sort", "sortBy", "orderColumn", "sortColumn",
+  ]);
+  if (isOrderDirToken(obj["direction"])) {
+    obj["orderDirection"] ??= obj["direction"];
+    Reflect.deleteProperty(obj, "direction");
+  }
+  applyFirstDefinedAlias(obj, "direction", [
+    "operation", "type", "method", "func", "function", "mode",
+  ]);
+  if (
+    obj["dir"] !== undefined &&
+    !isOrderDirToken(obj["dir"]) &&
+    obj["direction"] === undefined
+  ) {
+    obj["direction"] = obj["dir"];
+  }
+  applyFirstDefinedAlias(obj, "offset", [
+    "lagOffset", "leadOffset", "step", "shift",
+  ]);
+  applyFirstDefinedAlias(obj, "defaultValue", ["default", "fallback"]);
+  applyFirstDefinedAlias(obj, "partitionBy", [
+    "partition", "partitionColumn", "groupBy", "groupByColumn", "groupColumn",
+  ]);
+  applyFirstDefinedAlias(obj, "selectColumns", [
+    "columns", "select", "returnColumns", "cols", "fields", "columnNames", "selectColumn",
+  ]);
+  applyFirstDefinedAlias(obj, "limit", [
+    "n", "top", "max", "count", "maxResults", "maxRows",
+  ]);
+  if (obj["skip"] !== undefined && obj["pageOffset"] === undefined) {
+    obj["pageOffset"] = obj["skip"];
+  }
+  normalizeWhereAndConditionsAliases(obj);
   unwrapTableAndSchemaTargets(obj);
   obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const orderDir =
     obj["orderDirection"] ??
     obj["sortOrder"] ??
-    (isOrderDir(obj["dir"]) ? obj["dir"] : undefined);
+    (isOrderDirToken(obj["dir"]) ? obj["dir"] : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], orderDir);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
   obj["selectColumns"] = normalizeSelectColumnsInput(obj["selectColumns"]);
-  for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset", "pageOffset", "direction"]) {
+  for (const k of [
+    "partitionBy", "selectColumns", "whereClause", "conditions", "limit",
+    "offset", "pageOffset", "direction",
+  ]) {
     if (obj[k] === null) obj[k] = undefined;
   }
   deriveTableFromColumnOrOrderBy(obj);
@@ -119,99 +135,40 @@ export const resolveLagLeadAliases = (raw: unknown): unknown => {
 };
 
 export const resolveRunningTotalAliases = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
-  if (raw instanceof Set || Object.prototype.toString.call(raw) === "[object Set]") {
-    return raw;
-  }
-  const obj: Record<string, unknown> = {};
-  if (raw instanceof Map || Object.prototype.toString.call(raw) === "[object Map]") {
-    for (const [k, v] of (raw as Map<unknown, unknown>).entries()) {
-      obj[String(k)] = v;
-    }
-  } else {
-    Object.assign(obj, raw as Record<string, unknown>);
-  }
-  if (obj["tableName"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tableName"];
-  if (obj["name"] !== undefined && obj["table"] === undefined) obj["table"] = obj["name"];
-  if (obj["tbl"] !== undefined && obj["table"] === undefined) obj["table"] = obj["tbl"];
-  if (obj["valueColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["valueColumn"];
-  if (obj["targetColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["targetColumn"];
-  if (obj["col"] !== undefined && obj["column"] === undefined) obj["column"] = obj["col"];
-  if (obj["columnName"] !== undefined && obj["column"] === undefined) obj["column"] = obj["columnName"];
-  if (obj["field"] !== undefined && obj["column"] === undefined) obj["column"] = obj["field"];
-  if (obj["sumColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["sumColumn"];
-  if (obj["totalColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["totalColumn"];
-  if (obj["avgColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["avgColumn"];
-  if (obj["averageColumn"] !== undefined && obj["column"] === undefined) obj["column"] = obj["averageColumn"];
-  if (obj["order"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["order"];
-  if (obj["sort"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sort"];
-  if (obj["sortBy"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortBy"];
-  if (obj["orderColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["orderColumn"];
-  if (obj["sortColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["sortColumn"];
-  if (obj["partition"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partition"];
-  if (obj["groupBy"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupBy"];
-  if (obj["groupByColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupByColumn"];
-  if (obj["groupColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["groupColumn"];
-  if (obj["partitionColumn"] !== undefined && obj["partitionBy"] === undefined) obj["partitionBy"] = obj["partitionColumn"];
-  if (obj["columns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columns"];
-  if (obj["select"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["select"];
-  if (obj["returnColumns"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["returnColumns"];
-  if (obj["cols"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["cols"];
-  if (obj["fields"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["fields"];
-  if (obj["columnNames"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["columnNames"];
-  if (obj["selectColumn"] !== undefined && obj["selectColumns"] === undefined) obj["selectColumns"] = obj["selectColumn"];
-  if (obj["n"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["n"];
-  if (obj["top"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["top"];
-  if (obj["max"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["max"];
-  if (obj["count"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["count"];
-  if (obj["maxResults"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxResults"];
-  if (obj["maxRows"] !== undefined && obj["limit"] === undefined) obj["limit"] = obj["maxRows"];
-  if (obj["pageOffset"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["pageOffset"];
-  if (obj["skip"] !== undefined && obj["offset"] === undefined) obj["offset"] = obj["skip"];
-  if (obj["condition"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["condition"];
-  if (obj["filter"] !== undefined && obj["conditions"] === undefined) obj["conditions"] = obj["filter"];
-  if (obj["where"] !== undefined) {
-    if (typeof obj["where"] === "string" && obj["whereClause"] === undefined) {
-      obj["whereClause"] = obj["where"];
-    } else if (obj["conditions"] === undefined) {
-      obj["conditions"] = obj["where"];
-    }
-  }
-  if (typeof obj["whereClause"] === "object" && obj["whereClause"] !== null) {
-    if (obj["conditions"] === undefined) obj["conditions"] = obj["whereClause"];
-    Reflect.deleteProperty(obj, "whereClause");
-  }
-  if (typeof obj["conditions"] === "string" && obj["whereClause"] === undefined) {
-    try {
-      const parsed = JSON.parse(obj["conditions"]) as unknown;
-      if (typeof parsed !== "object" || parsed === null) {
-        obj["whereClause"] = obj["conditions"];
-        Reflect.deleteProperty(obj, "conditions");
-      }
-    } catch {
-      obj["whereClause"] = obj["conditions"];
-      Reflect.deleteProperty(obj, "conditions");
-    }
-  }
+  const obj = toWindowAliasRecord(raw);
+  if (obj === null) return raw;
+  applyFirstDefinedAlias(obj, "table", ["tableName", "name", "tbl"]);
+  applyFirstDefinedAlias(obj, "column", [
+    "valueColumn", "targetColumn", "col", "columnName", "field",
+    "sumColumn", "totalColumn", "avgColumn", "averageColumn",
+  ]);
+  applyFirstDefinedAlias(obj, "orderBy", [
+    "order", "sort", "sortBy", "orderColumn", "sortColumn",
+  ]);
+  applyFirstDefinedAlias(obj, "partitionBy", [
+    "partition", "groupBy", "groupByColumn", "groupColumn", "partitionColumn",
+  ]);
+  applyFirstDefinedAlias(obj, "selectColumns", [
+    "columns", "select", "returnColumns", "cols", "fields", "columnNames", "selectColumn",
+  ]);
+  applyFirstDefinedAlias(obj, "limit", [
+    "n", "top", "max", "count", "maxResults", "maxRows",
+  ]);
+  applyFirstDefinedAlias(obj, "offset", ["pageOffset", "skip"]);
+  normalizeWhereAndConditionsAliases(obj);
   unwrapTableAndSchemaTargets(obj);
   obj["orderBy"] = normalizeWindowClauseList(obj["orderBy"]);
   const dir =
     obj["direction"] ??
     obj["orderDirection"] ??
     obj["sortOrder"] ??
-    (typeof obj["dir"] === "string" &&
-    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      obj["dir"]
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim(),
-    )
-      ? obj["dir"]
-      : undefined);
+    (isOrderDirToken(obj["dir"]) ? obj["dir"] : undefined);
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   obj["partitionBy"] = normalizeWindowClauseList(obj["partitionBy"]);
   obj["selectColumns"] = normalizeSelectColumnsInput(obj["selectColumns"]);
-  for (const k of ["partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset"]) {
+  for (const k of [
+    "partitionBy", "selectColumns", "whereClause", "conditions", "limit", "offset",
+  ]) {
     if (obj[k] === null) obj[k] = undefined;
   }
   deriveTableFromColumnOrOrderBy(obj);
@@ -221,24 +178,13 @@ export const resolveRunningTotalAliases = (raw: unknown): unknown => {
 
 export const resolveMovingAverageAliases = (raw: unknown): unknown => {
   const base = resolveRunningTotalAliases(raw);
-  if (typeof base !== "object" || base === null || Array.isArray(base)) return base;
-  if (base instanceof Set || Object.prototype.toString.call(base) === "[object Set]") {
-    return base;
-  }
-  const obj = { ...(base as Record<string, unknown>) };
-  if (obj["window"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["window"];
-  if (obj["size"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["size"];
-  if (obj["period"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["period"];
-  if (obj["periods"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["periods"];
-  if (obj["span"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["span"];
-  if (obj["k"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["k"];
-  if (obj["length"] !== undefined && obj["windowSize"] === undefined) obj["windowSize"] = obj["length"];
-  if (obj["precedingRows"] !== undefined && obj["preceding"] === undefined) obj["preceding"] = obj["precedingRows"];
-  if (obj["before"] !== undefined && obj["preceding"] === undefined) obj["preceding"] = obj["before"];
-  if (obj["lookback"] !== undefined && obj["preceding"] === undefined) obj["preceding"] = obj["lookback"];
-  if (obj["followingRows"] !== undefined && obj["following"] === undefined) obj["following"] = obj["followingRows"];
-  if (obj["after"] !== undefined && obj["following"] === undefined) obj["following"] = obj["after"];
-  if (obj["lookahead"] !== undefined && obj["following"] === undefined) obj["following"] = obj["lookahead"];
+  const obj = toWindowAliasRecord(base);
+  if (obj === null) return base;
+  applyFirstDefinedAlias(obj, "windowSize", [
+    "window", "size", "period", "periods", "span", "k", "length",
+  ]);
+  applyFirstDefinedAlias(obj, "preceding", ["precedingRows", "before", "lookback"]);
+  applyFirstDefinedAlias(obj, "following", ["followingRows", "after", "lookahead"]);
   for (const k of ["windowSize", "preceding", "following"]) {
     if (obj[k] === null) obj[k] = undefined;
   }
@@ -248,12 +194,9 @@ export const resolveMovingAverageAliases = (raw: unknown): unknown => {
 export const resolveNtileAliases = (raw: unknown): unknown => {
   const copy = toWindowAliasRecord(raw);
   if (copy === null) return raw;
-  if (copy["numBuckets"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["numBuckets"];
-  if (copy["tiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["tiles"];
-  if (copy["bucketCount"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["bucketCount"];
-  if (copy["ntiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["ntiles"];
-  if (copy["quantiles"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["quantiles"];
-  if (copy["groups"] !== undefined && copy["buckets"] === undefined) copy["buckets"] = copy["groups"];
+  applyFirstDefinedAlias(copy, "buckets", [
+    "numBuckets", "tiles", "bucketCount", "ntiles", "quantiles", "groups",
+  ]);
   if (copy["n"] !== undefined && copy["buckets"] === undefined) {
     copy["buckets"] = copy["n"];
     Reflect.deleteProperty(copy, "n");
@@ -276,10 +219,12 @@ export const resolveNtileAliases = (raw: unknown): unknown => {
       copy["buckets"] = tmp;
     }
   }
-  const obj = resolveRowNumberAliases(copy) as Record<string, unknown>;
-  if (obj["valueColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["valueColumn"];
-  if (obj["targetColumn"] !== undefined && obj["orderBy"] === undefined) obj["orderBy"] = obj["targetColumn"];
-  const dir = obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
+  const resolvedBase = resolveRowNumberAliases(copy);
+  const obj = toWindowAliasRecord(resolvedBase);
+  if (obj === null) return resolvedBase;
+  applyFirstDefinedAlias(obj, "orderBy", ["valueColumn", "targetColumn"]);
+  const dir =
+    obj["direction"] ?? obj["orderDirection"] ?? obj["sortOrder"] ?? obj["dir"];
   obj["orderBy"] = appendOrderDirection(obj["orderBy"], dir);
   deriveTableFromOrderBy(obj);
   applySchemaQualification(obj);

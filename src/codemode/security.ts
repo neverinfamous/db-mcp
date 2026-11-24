@@ -17,6 +17,30 @@ import { SENSITIVE_KEY_PATTERN, redactObject } from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { sanitizePromptInjection } from "../utils/index.js";
 
+type JsLexMode =
+  | "normal"
+  | "single"
+  | "double"
+  | "template"
+  | "lineComment"
+  | "blockComment";
+
+function advanceQuotedLiteral(
+  code: string,
+  index: number,
+  quote: string,
+): { chunk: string; nextIndex: number; closed: boolean } {
+  const ch = code[index] ?? "";
+  if (ch === "\\" && index + 1 < code.length) {
+    return {
+      chunk: ch + (code[index + 1] ?? ""),
+      nextIndex: index + 1,
+      closed: false,
+    };
+  }
+  return { chunk: ch, nextIndex: index, closed: ch === quote };
+}
+
 /**
  * Strip JS line (`//`) and block (`/* ... *\/`) comments while preserving string
  * and template literals so URLs like `"https://..."` are not truncated and comment
@@ -24,27 +48,23 @@ import { sanitizePromptInjection } from "../utils/index.js";
  */
 function stripJsComments(code: string): string {
   let out = "";
-  let inSingle = false;
-  let inDouble = false;
-  let inTemplate = false;
-  let inLineComment = false;
-  let inBlockComment = false;
+  let mode: JsLexMode = "normal";
 
   for (let i = 0; i < code.length; i++) {
     const ch = code[i] ?? "";
     const next = code[i + 1] ?? "";
 
-    if (inLineComment) {
+    if (mode === "lineComment") {
       if (ch === "\n" || ch === "\r") {
-        inLineComment = false;
+        mode = "normal";
         out += ch;
       }
       continue;
     }
 
-    if (inBlockComment) {
+    if (mode === "blockComment") {
       if (ch === "*" && next === "/") {
-        inBlockComment = false;
+        mode = "normal";
         out += " ";
         i++;
       } else if (ch === "\n" || ch === "\r") {
@@ -53,66 +73,32 @@ function stripJsComments(code: string): string {
       continue;
     }
 
-    if (inSingle) {
-      out += ch;
-      if (ch === "\\") {
-        if (i + 1 < code.length) {
-          out += next;
-          i++;
-        }
-      } else if (ch === "'") {
-        inSingle = false;
-      }
-      continue;
-    }
-
-    if (inDouble) {
-      out += ch;
-      if (ch === "\\") {
-        if (i + 1 < code.length) {
-          out += next;
-          i++;
-        }
-      } else if (ch === '"') {
-        inDouble = false;
-      }
-      continue;
-    }
-
-    if (inTemplate) {
-      out += ch;
-      if (ch === "\\") {
-        if (i + 1 < code.length) {
-          out += next;
-          i++;
-        }
-      } else if (ch === "`") {
-        inTemplate = false;
-      }
+    if (mode === "single" || mode === "double" || mode === "template") {
+      const quote = mode === "single" ? "'" : mode === "double" ? '"' : "`";
+      const step = advanceQuotedLiteral(code, i, quote);
+      out += step.chunk;
+      i = step.nextIndex;
+      if (step.closed) mode = "normal";
       continue;
     }
 
     if (ch === "/" && next === "/") {
-      inLineComment = true;
+      mode = "lineComment";
       out += " ";
       i++;
       continue;
     }
 
     if (ch === "/" && next === "*") {
-      inBlockComment = true;
+      mode = "blockComment";
       out += " ";
       i++;
       continue;
     }
 
-    if (ch === "'") {
-      inSingle = true;
-    } else if (ch === '"') {
-      inDouble = true;
-    } else if (ch === "`") {
-      inTemplate = true;
-    }
+    if (ch === "'") mode = "single";
+    else if (ch === '"') mode = "double";
+    else if (ch === "`") mode = "template";
 
     out += ch;
   }

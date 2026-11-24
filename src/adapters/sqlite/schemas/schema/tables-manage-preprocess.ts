@@ -2,30 +2,17 @@ import {
   cleanSchemaStr,
   isMapLike,
   isSetLike,
+  isUnknownArray,
   mapToRecord,
 } from "./tables-preprocess.js";
+import {
+  isBoolLikeVal,
+  isPlainRecord,
+  isSchemaFirstPair,
+  unwrapListByTableParams,
+} from "./tables-manage-list-helpers.js";
 
-const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v) && !isSetLike(v);
-
-const isSchemaFirstPair = (s0: string, s1: string): boolean =>
-  ((s0 === "main" || s0 === "temp") && s1 !== "main" && s1 !== "temp") ||
-  (!s0.includes(".") && s1.includes("."));
-
-const isBoolLikeVal = (v: unknown): boolean =>
-  typeof v === "boolean" ||
-  v === 1 ||
-  v === 0 ||
-  v === 1n ||
-  v === 0n ||
-  (typeof v === "string" &&
-    ["true", "false", "1", "0", "yes", "no", "on", "off"].includes(
-      v
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim()
-        .toLowerCase(),
-    ));
+export { unwrapListByTableParams };
 
 export const unwrapDescribeTableParams = (val: unknown): unknown => {
   if (isMapLike(val)) {
@@ -95,6 +82,101 @@ export const unwrapDescribeTableParams = (val: unknown): unknown => {
   return val;
 };
 
+const extractDropTuple = (
+  val: unknown,
+  primaryKey: string,
+): unknown[] | undefined => {
+  if (isUnknownArray(val)) {
+    return val;
+  }
+  if (isSetLike(val)) {
+    return Array.from(val);
+  }
+  if (isPlainRecord(val) && Object.keys(val).length === 1 && primaryKey in val) {
+    const tVal = val[primaryKey];
+    if (isUnknownArray(tVal)) {
+      return tVal;
+    }
+    if (isSetLike(tVal)) {
+      return Array.from(tVal);
+    }
+  }
+  return undefined;
+};
+
+const unwrapDropThreeArgTuple = (
+  tupleArr: readonly unknown[],
+  primaryKey: string,
+): Record<string, unknown> | undefined => {
+  if (
+    isBoolLikeVal(tupleArr[0]) &&
+    typeof tupleArr[1] === "string" &&
+    typeof tupleArr[2] === "string"
+  ) {
+    return isSchemaFirstPair(
+      cleanSchemaStr(tupleArr[1]),
+      cleanSchemaStr(tupleArr[2]),
+    )
+      ? { ifExists: tupleArr[0], schema: tupleArr[1], [primaryKey]: tupleArr[2] }
+      : { ifExists: tupleArr[0], [primaryKey]: tupleArr[1], schema: tupleArr[2] };
+  }
+  if (
+    typeof tupleArr[0] === "string" &&
+    isBoolLikeVal(tupleArr[1]) &&
+    typeof tupleArr[2] === "string"
+  ) {
+    return isSchemaFirstPair(
+      cleanSchemaStr(tupleArr[0]),
+      cleanSchemaStr(tupleArr[2]),
+    )
+      ? { schema: tupleArr[0], ifExists: tupleArr[1], [primaryKey]: tupleArr[2] }
+      : { [primaryKey]: tupleArr[0], ifExists: tupleArr[1], schema: tupleArr[2] };
+  }
+  if (typeof tupleArr[0] === "string" && typeof tupleArr[1] === "string") {
+    return isSchemaFirstPair(
+      cleanSchemaStr(tupleArr[0]),
+      cleanSchemaStr(tupleArr[1]),
+    )
+      ? { schema: tupleArr[0], [primaryKey]: tupleArr[1], ifExists: tupleArr[2] }
+      : { [primaryKey]: tupleArr[0], schema: tupleArr[1], ifExists: tupleArr[2] };
+  }
+  return undefined;
+};
+
+const unwrapDropTwoArgTuple = (
+  tupleArr: readonly unknown[],
+  primaryKey: string,
+  aliasKeys: readonly string[],
+): Record<string, unknown> => {
+  if (isBoolLikeVal(tupleArr[0]) && typeof tupleArr[1] === "string") {
+    return { ifExists: tupleArr[0], [primaryKey]: tupleArr[1] };
+  }
+  if (typeof tupleArr[0] === "string" && isBoolLikeVal(tupleArr[1])) {
+    return { [primaryKey]: tupleArr[0], ifExists: tupleArr[1] };
+  }
+  if (typeof tupleArr[0] === "string" && typeof tupleArr[1] === "string") {
+    return isSchemaFirstPair(
+      cleanSchemaStr(tupleArr[0]),
+      cleanSchemaStr(tupleArr[1]),
+    )
+      ? { schema: tupleArr[0], [primaryKey]: tupleArr[1] }
+      : { [primaryKey]: tupleArr[0], schema: tupleArr[1] };
+  }
+  if (isPlainRecord(tupleArr[1])) {
+    const opts = isMapLike(tupleArr[1])
+      ? mapToRecord(tupleArr[1])
+      : tupleArr[1];
+    if (isBoolLikeVal(tupleArr[0])) {
+      return { ifExists: tupleArr[0], ...opts };
+    }
+    if (typeof tupleArr[0] === "string" && aliasKeys.some((k) => k in opts)) {
+      return { ...opts, schema: tupleArr[0] };
+    }
+    return { [primaryKey]: tupleArr[0], ...opts };
+  }
+  return { [primaryKey]: tupleArr[0], ifExists: tupleArr[1] };
+};
+
 export const unwrapDropObjectParams = (
   val: unknown,
   primaryKey: string,
@@ -110,130 +192,33 @@ export const unwrapDropObjectParams = (
   if (isMapLike(val)) {
     return mapToRecord(val);
   }
-  let tupleArr: unknown[] | undefined;
-  if (Array.isArray(val)) {
-    tupleArr = val;
-  } else if (isSetLike(val)) {
-    tupleArr = Array.from(val);
-  } else if (
+  if (
     isPlainRecord(val) &&
     Object.keys(val).length === 1 &&
-    primaryKey in val
+    primaryKey in val &&
+    isMapLike(val[primaryKey])
   ) {
-    const tVal = val[primaryKey];
-    if (isMapLike(tVal)) {
-      return mapToRecord(tVal);
-    }
-    if (Array.isArray(tVal)) {
-      tupleArr = tVal;
-    } else if (isSetLike(tVal)) {
-      tupleArr = Array.from(tVal);
-    }
+    return mapToRecord(val[primaryKey]);
   }
-  if (tupleArr !== undefined) {
-    if (tupleArr.length === 0) return {};
-    if (tupleArr.length === 1) {
-      const single = tupleArr[0];
-      if (isMapLike(single)) return mapToRecord(single);
-      if (Array.isArray(single) || isSetLike(single)) {
-        return unwrapDropObjectParams(single, primaryKey, aliasKeys, seen);
-      }
-      if (typeof single === "object" && single !== null) return single;
-      return { [primaryKey]: single };
-    }
-    if (tupleArr.length >= 3) {
-      if (
-        isBoolLikeVal(tupleArr[0]) &&
-        typeof tupleArr[1] === "string" &&
-        typeof tupleArr[2] === "string"
-      ) {
-        return isSchemaFirstPair(
-          cleanSchemaStr(tupleArr[1]),
-          cleanSchemaStr(tupleArr[2]),
-        )
-          ? {
-              ifExists: tupleArr[0],
-              schema: tupleArr[1],
-              [primaryKey]: tupleArr[2],
-            }
-          : {
-              ifExists: tupleArr[0],
-              [primaryKey]: tupleArr[1],
-              schema: tupleArr[2],
-            };
-      }
-      if (
-        typeof tupleArr[0] === "string" &&
-        isBoolLikeVal(tupleArr[1]) &&
-        typeof tupleArr[2] === "string"
-      ) {
-        return isSchemaFirstPair(
-          cleanSchemaStr(tupleArr[0]),
-          cleanSchemaStr(tupleArr[2]),
-        )
-          ? {
-              schema: tupleArr[0],
-              ifExists: tupleArr[1],
-              [primaryKey]: tupleArr[2],
-            }
-          : {
-              [primaryKey]: tupleArr[0],
-              ifExists: tupleArr[1],
-              schema: tupleArr[2],
-            };
-      }
-      if (
-        typeof tupleArr[0] === "string" &&
-        typeof tupleArr[1] === "string"
-      ) {
-        return isSchemaFirstPair(
-          cleanSchemaStr(tupleArr[0]),
-          cleanSchemaStr(tupleArr[1]),
-        )
-          ? {
-              schema: tupleArr[0],
-              [primaryKey]: tupleArr[1],
-              ifExists: tupleArr[2],
-            }
-          : {
-              [primaryKey]: tupleArr[0],
-              schema: tupleArr[1],
-              ifExists: tupleArr[2],
-            };
-      }
-    }
-    if (isBoolLikeVal(tupleArr[0]) && typeof tupleArr[1] === "string") {
-      return { ifExists: tupleArr[0], [primaryKey]: tupleArr[1] };
-    }
-    if (typeof tupleArr[0] === "string" && isBoolLikeVal(tupleArr[1])) {
-      return { [primaryKey]: tupleArr[0], ifExists: tupleArr[1] };
-    }
-    if (typeof tupleArr[0] === "string" && typeof tupleArr[1] === "string") {
-      return isSchemaFirstPair(
-        cleanSchemaStr(tupleArr[0]),
-        cleanSchemaStr(tupleArr[1]),
-      )
-        ? { schema: tupleArr[0], [primaryKey]: tupleArr[1] }
-        : { [primaryKey]: tupleArr[0], schema: tupleArr[1] };
-    }
-    if (isPlainRecord(tupleArr[1])) {
-      const opts = isMapLike(tupleArr[1])
-        ? mapToRecord(tupleArr[1])
-        : tupleArr[1];
-      if (isBoolLikeVal(tupleArr[0])) {
-        return { ifExists: tupleArr[0], ...opts };
-      }
-      if (
-        typeof tupleArr[0] === "string" &&
-        aliasKeys.some((k) => k in opts)
-      ) {
-        return { ...opts, schema: tupleArr[0] };
-      }
-      return { [primaryKey]: tupleArr[0], ...opts };
-    }
-    return { [primaryKey]: tupleArr[0], ifExists: tupleArr[1] };
+  const tupleArr = extractDropTuple(val, primaryKey);
+  if (tupleArr === undefined) {
+    return val;
   }
-  return val;
+  if (tupleArr.length === 0) return {};
+  if (tupleArr.length === 1) {
+    const single = tupleArr[0];
+    if (isMapLike(single)) return mapToRecord(single);
+    if (Array.isArray(single) || isSetLike(single)) {
+      return unwrapDropObjectParams(single, primaryKey, aliasKeys, seen);
+    }
+    if (typeof single === "object" && single !== null) return single;
+    return { [primaryKey]: single };
+  }
+  if (tupleArr.length >= 3) {
+    const three = unwrapDropThreeArgTuple(tupleArr, primaryKey);
+    if (three !== undefined) return three;
+  }
+  return unwrapDropTwoArgTuple(tupleArr, primaryKey, aliasKeys);
 };
 
 export const unwrapDropTableParams = (val: unknown): unknown =>
@@ -244,104 +229,6 @@ export const unwrapDropTableParams = (val: unknown): unknown =>
     "name",
     "tbl",
   ]);
-
-export const unwrapListByTableParams = (
-  val: unknown,
-  excludeKey: string,
-): unknown => {
-  if (isMapLike(val)) {
-    return mapToRecord(val);
-  }
-  let tupleArr: unknown[] | undefined;
-  if (Array.isArray(val)) {
-    tupleArr = val;
-  } else if (isSetLike(val)) {
-    tupleArr = Array.from(val);
-  } else if (
-    isPlainRecord(val) &&
-    Object.keys(val).length === 1 &&
-    "table" in val
-  ) {
-    const tVal = val["table"];
-    if (isMapLike(tVal)) {
-      return mapToRecord(tVal);
-    }
-    if (Array.isArray(tVal)) {
-      tupleArr = tVal;
-    } else if (isSetLike(tVal)) {
-      tupleArr = Array.from(tVal);
-    }
-  }
-  if (tupleArr !== undefined) {
-    if (tupleArr.length === 0) return {};
-    if (tupleArr.length === 1) {
-      const single = tupleArr[0];
-      if (isMapLike(single)) return mapToRecord(single);
-      if (Array.isArray(single) || isSetLike(single)) {
-        return unwrapListByTableParams(single, excludeKey);
-      }
-      if (typeof single === "object" && single !== null) return single;
-      if (isBoolLikeVal(single)) return { [excludeKey]: single };
-      const cleanSingle = cleanSchemaStr(single);
-      if (cleanSingle === "main" || cleanSingle === "temp") {
-        return { schema: single };
-      }
-      return { table: single };
-    }
-    const out: Record<string, unknown> = {};
-    const strItems: string[] = [];
-    for (const a of tupleArr) {
-      if (isMapLike(a)) {
-        Object.assign(out, mapToRecord(a));
-      } else if (isPlainRecord(a)) {
-        Object.assign(out, a);
-      } else if (isBoolLikeVal(a) && out[excludeKey] === undefined) {
-        out[excludeKey] = a;
-      } else if (typeof a === "string") {
-        strItems.push(a);
-      } else if (out["table"] === undefined) {
-        out["table"] = a;
-      }
-    }
-    if (strItems.length >= 2) {
-      if (
-        isSchemaFirstPair(
-          cleanSchemaStr(strItems[0]),
-          cleanSchemaStr(strItems[1]),
-        )
-      ) {
-        out["schema"] = strItems[0];
-        out["table"] = strItems[1];
-      } else {
-        out["table"] = strItems[0];
-        out["schema"] = strItems[1];
-      }
-    } else if (strItems.length === 1) {
-      const s0 = strItems[0] ?? "";
-      const clean0 = cleanSchemaStr(s0);
-      const hasTableKey = [
-        "table",
-        "tableName",
-        "table_name",
-        "name",
-        "tbl",
-      ].some((k) => k in out);
-      const hasSchemaKey = ["schema", "database", "db", "alias"].some(
-        (k) => k in out,
-      );
-      if (
-        !hasSchemaKey &&
-        (clean0 === "main" || clean0 === "temp" || hasTableKey)
-      ) {
-        out["schema"] = s0;
-      } else {
-        out["table"] = s0;
-      }
-    }
-    return out;
-  }
-  return val;
-};
 
 export const unwrapManageTargetFields = (
   rec: Record<string, unknown>,

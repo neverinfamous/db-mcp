@@ -90,40 +90,53 @@ export async function findDependentViewCandidates(
   droppedSchema: string | null,
   viewName: string,
 ): Promise<{ schema: string; name: string }[]> {
-  const candidates: { schema: string; name: string }[] = [];
   const needle = viewName.toLowerCase();
-  for (const dbName of dbNames) {
-    try {
-      const res = await adapter.executeQuery(
-        `SELECT name, sql FROM ${getMasterTableForSchema(dbName)} WHERE type = 'view'`,
-        [],
-      );
-      for (const row of res.rows ?? []) {
-        const name = typeof row["name"] === "string" ? row["name"] : "";
-        const sql = typeof row["sql"] === "string" ? row["sql"] : "";
-        if (name.length === 0 || !mentionsViewInSelectBody(sql, needle)) {
-          continue;
+  const perDbMatches = await Promise.all(
+    dbNames.map(async (dbName): Promise<{ schema: string; name: string }[]> => {
+      try {
+        const res = await adapter.executeQuery(
+          `SELECT name, sql FROM ${getMasterTableForSchema(dbName)} WHERE type = 'view'`,
+          [],
+        );
+        const matches: { schema: string; name: string }[] = [];
+        for (const row of res.rows ?? []) {
+          const name = typeof row["name"] === "string" ? row["name"] : "";
+          const sql = typeof row["sql"] === "string" ? row["sql"] : "";
+          if (name.length === 0 || !mentionsViewInSelectBody(sql, needle)) {
+            continue;
+          }
+          const isSelf =
+            name.toLowerCase() === needle &&
+            (droppedSchema === null ||
+              dbName.toLowerCase() === droppedSchema.toLowerCase());
+          if (!isSelf) {
+            matches.push({ schema: dbName, name });
+          }
         }
-        const isSelf =
-          name.toLowerCase() === needle &&
-          (droppedSchema === null ||
-            dbName.toLowerCase() === droppedSchema.toLowerCase());
-        if (isSelf) continue;
-        try {
-          await adapter.executeQuery(
-            `SELECT * FROM ${quoteSingleIdentifier(dbName)}.${quoteSingleIdentifier(name)} LIMIT 0`,
-            [],
-          );
-          candidates.push({ schema: dbName, name });
-        } catch {
-          // Already broken before this drop — not broken by this drop.
-        }
+        return matches;
+      } catch {
+        // Unreadable schema (e.g. detached mid-flight) — skip silently.
+        return [];
       }
-    } catch {
-      // Unreadable schema (e.g. detached mid-flight) — skip silently.
-    }
-  }
-  return candidates;
+    }),
+  );
+
+  const potential = perDbMatches.flat();
+  const checked = await Promise.all(
+    potential.map(async (cand) => {
+      try {
+        await adapter.executeQuery(
+          `SELECT * FROM ${quoteSingleIdentifier(cand.schema)}.${quoteSingleIdentifier(cand.name)} LIMIT 0`,
+          [],
+        );
+        return cand;
+      } catch {
+        // Already broken before this drop — not broken by this drop.
+        return null;
+      }
+    }),
+  );
+  return checked.filter((c): c is { schema: string; name: string } => c !== null);
 }
 
 /**
@@ -134,30 +147,30 @@ export async function probeBrokenViews(
   adapter: SqliteAdapter,
   candidates: readonly { schema: string; name: string }[],
 ): Promise<string[]> {
-  const broken: string[] = [];
-  for (const c of candidates) {
-    try {
-      await adapter.executeQuery(
-        `SELECT * FROM ${quoteSingleIdentifier(c.schema)}.${quoteSingleIdentifier(c.name)} LIMIT 0`,
-        [],
-      );
-    } catch {
-      const formattedSchema =
-        c.schema.length > 0 &&
-        c.schema.toLowerCase() !== "temp" &&
-        (c.schema.includes(".") || needsQuoting(c.schema))
-          ? quoteSingleIdentifier(c.schema)
-          : c.schema;
-      const formattedName =
-        c.name.includes(".") || needsQuoting(c.name)
-          ? quoteSingleIdentifier(c.name)
-          : c.name;
-      broken.push(
-        c.schema.toLowerCase() === "main"
+  const results = await Promise.all(
+    candidates.map(async (c): Promise<string | null> => {
+      try {
+        await adapter.executeQuery(
+          `SELECT * FROM ${quoteSingleIdentifier(c.schema)}.${quoteSingleIdentifier(c.name)} LIMIT 0`,
+          [],
+        );
+        return null;
+      } catch {
+        const formattedSchema =
+          c.schema.length > 0 &&
+          c.schema.toLowerCase() !== "temp" &&
+          (c.schema.includes(".") || needsQuoting(c.schema))
+            ? quoteSingleIdentifier(c.schema)
+            : c.schema;
+        const formattedName =
+          c.name.includes(".") || needsQuoting(c.name)
+            ? quoteSingleIdentifier(c.name)
+            : c.name;
+        return c.schema.toLowerCase() === "main"
           ? formattedName
-          : `${formattedSchema}.${formattedName}`,
-      );
-    }
-  }
-  return broken;
+          : `${formattedSchema}.${formattedName}`;
+      }
+    }),
+  );
+  return results.filter((name): name is string => name !== null);
 }

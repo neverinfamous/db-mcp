@@ -292,6 +292,49 @@ const isCondToken = (v: unknown): boolean =>
   ((isSetValue(v) || isMapValue(v)) && !isStringSet(v)) ||
   isWhereLikeString(v);
 
+function assignTopNRemainingTupleArgs(
+  out: Record<string, unknown>,
+  args: readonly unknown[],
+): void {
+  const used = new Set<string>();
+  const restKeys = [
+    "n",
+    "orderDirection",
+    "selectColumns",
+    "conditions",
+  ] as const;
+  for (let i = 2; i < args.length; i++) {
+    const arg = args[i];
+    if (isNumericToken(arg) && !used.has("n")) {
+      used.add("n");
+      out["n"] = arg;
+    } else if (isDirectionToken(arg) && !used.has("orderDirection")) {
+      used.add("orderDirection");
+      out["orderDirection"] = arg;
+    } else if (isSelectColsToken(arg) && !used.has("selectColumns")) {
+      used.add("selectColumns");
+      out["selectColumns"] = arg;
+    } else if (isCondToken(arg) && !used.has("conditions")) {
+      used.add("conditions");
+      out["conditions"] = arg;
+    } else {
+      const remaining = args.slice(i + 1);
+      const reserved = new Set<string>();
+      if (remaining.some(isNumericToken)) reserved.add("n");
+      if (remaining.some(isDirectionToken)) reserved.add("orderDirection");
+      if (remaining.some(isSelectColsToken)) reserved.add("selectColumns");
+      if (remaining.some(isCondToken)) reserved.add("conditions");
+      const fallback =
+        restKeys.find((k) => !used.has(k) && !reserved.has(k)) ??
+        restKeys.find((k) => !used.has(k));
+      if (fallback !== undefined) {
+        used.add(fallback);
+        out[fallback] = arg;
+      }
+    }
+  }
+}
+
 /**
  * Cycle-free positional tuple mapper for `sqlite_stats_top_n`, `sqlite_stats_distinct`, and `sqlite_stats_frequency`.
  */
@@ -350,43 +393,7 @@ export function mapTopNDistinctPositionalTuple(
   }
 
   if (args.length >= 3) {
-    const used = new Set<string>();
-    const restKeys = [
-      "n",
-      "orderDirection",
-      "selectColumns",
-      "conditions",
-    ] as const;
-    for (let i = 2; i < args.length; i++) {
-      const arg = args[i];
-      if (isNumericToken(arg) && !used.has("n")) {
-        used.add("n");
-        out["n"] = arg;
-      } else if (isDirectionToken(arg) && !used.has("orderDirection")) {
-        used.add("orderDirection");
-        out["orderDirection"] = arg;
-      } else if (isSelectColsToken(arg) && !used.has("selectColumns")) {
-        used.add("selectColumns");
-        out["selectColumns"] = arg;
-      } else if (isCondToken(arg) && !used.has("conditions")) {
-        used.add("conditions");
-        out["conditions"] = arg;
-      } else {
-        const remaining = args.slice(i + 1);
-        const reserved = new Set<string>();
-        if (remaining.some(isNumericToken)) reserved.add("n");
-        if (remaining.some(isDirectionToken)) reserved.add("orderDirection");
-        if (remaining.some(isSelectColsToken)) reserved.add("selectColumns");
-        if (remaining.some(isCondToken)) reserved.add("conditions");
-        const fallback =
-          restKeys.find((k) => !used.has(k) && !reserved.has(k)) ??
-          restKeys.find((k) => !used.has(k));
-        if (fallback !== undefined) {
-          used.add(fallback);
-          out[fallback] = arg;
-        }
-      }
-    }
+    assignTopNRemainingTupleArgs(out, args);
   }
   return out;
 }

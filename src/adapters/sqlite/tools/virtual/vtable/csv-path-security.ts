@@ -15,6 +15,34 @@ import {
 } from "../../../../../utils/index.js";
 import { getUnsafeWin32PathReason } from "../../../../../utils/validate-path.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
+import { getAuthContext } from "../../../../../auth/auth-context.js";
+
+/**
+ * Enforce admin/full scope at handler level for defense-in-depth against Code Mode bypass.
+ */
+export function checkCsvAdminScope(
+  errorMsg: string,
+): Record<string, unknown> | undefined {
+  const authCtx = getAuthContext();
+  if (!authCtx?.authenticated) {
+    return undefined;
+  }
+  const scopes = authCtx.scopes;
+  if (
+    Array.isArray(scopes) &&
+    !scopes.includes("admin") &&
+    !scopes.includes("full")
+  ) {
+    return {
+      success: false,
+      error: errorMsg,
+      code: "AUTHORIZATION_ERROR",
+      category: "authorization",
+      recoverable: false,
+    };
+  }
+  return undefined;
+}
 
 const DISALLOWED_CSV_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3", ".sql"]);
 
@@ -28,15 +56,7 @@ function assertNotSymlink(targetPath: string): void {
   }
 }
 
-/**
- * Enforce Win32/traversal/URI checks, direct `lstatSync` symlink rejection on
- * unresolved and resolved paths ahead of `realpathSync`/`ALLOWED_IO_ROOTS`,
- * sandbox directory boundaries, and CSV/TSV extension rules.
- */
-export function validateCsvFilePathSecurity(
-  adapter: SqliteAdapter,
-  rawFilePath: string,
-): void {
+function validateCsvPathSyntax(rawFilePath: string): void {
   if (rawFilePath.includes("\x00")) {
     throw new ValidationError(
       "Security: path must not contain null bytes.",
@@ -74,6 +94,18 @@ export function validateCsvFilePathSecurity(
   if (unsafeWin32Reason !== undefined) {
     throw new ValidationError(unsafeWin32Reason, "SECURITY_ERROR");
   }
+}
+
+/**
+ * Enforce Win32/traversal/URI checks, direct `lstatSync` symlink rejection on
+ * unresolved and resolved paths ahead of `realpathSync`/`ALLOWED_IO_ROOTS`,
+ * sandbox directory boundaries, and CSV/TSV extension rules.
+ */
+export function validateCsvFilePathSecurity(
+  adapter: SqliteAdapter,
+  rawFilePath: string,
+): void {
+  validateCsvPathSyntax(rawFilePath);
 
   // Reject symlinks via direct lstatSync BEFORE realpathSync / assertSafeIoPath / validateSameDirPath
   assertNotSymlink(rawFilePath);

@@ -7,7 +7,14 @@ import {
   computePowerOf2Scale,
   fetchOutliersWithRowid,
   resolveOutlierInputAndTarget,
+  type OutlierInput,
 } from "./outlier-helpers.js";
+import {
+  OUTLIER_MATH_INVALID_MSG as MATH_INVALID_MSG,
+  addIntBase,
+  analyzeOutlierPass1,
+  normZero,
+} from "./outlier-math.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -19,13 +26,389 @@ import {
   formatHandlerError,
   DbMcpError,
   ErrorCategory,
+  type ErrorResponse,
 } from "../../../../../utils/errors/index.js";
 import {
   OutlierSchema,
   StatsOutliersOutputSchema,
 } from "../../../schemas/stats.js";
 
-const normZero = (v: number): number => (Object.is(v, -0) ? 0 : v);
+interface OutlierContext {
+  adapter: SqliteAdapter;
+  input: OutlierInput;
+  safeTable: string;
+  safeColumn: string;
+  tableCheck: { schema: string; table: string };
+  conditions: string;
+  whereParams: unknown[];
+  effectiveMax: number;
+  queryLimit: number;
+  total: number;
+  minVal: number;
+  maxAbs: number;
+  isConstantColumn: boolean;
+  useIntShift: boolean;
+  valExpr: string;
+  intMin: string | null;
+  rawMean: unknown;
+}
+
+async function fetchDetectedOutliers(
+  ctx: OutlierContext,
+  exprLowerBound: number,
+  exprUpperBound: number,
+): Promise<{
+  actualTotalOutliers: number;
+  returnedOutliers: Awaited<ReturnType<typeof fetchOutliersWithRowid>>;
+  truncated: boolean;
+}> {
+  const countResult = await ctx.adapter.executeReadQuery(
+    `SELECT COUNT(*) as c FROM ${ctx.safeTable}
+     WHERE ${ctx.safeColumn} IS NOT NULL${ctx.conditions}
+       AND (${ctx.valExpr} < ? OR ${ctx.valExpr} > ?)`,
+    [...ctx.whereParams, exprLowerBound, exprUpperBound],
+  );
+  const actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
+  const outliers = await fetchOutliersWithRowid(
+    ctx.adapter,
+    ctx.safeTable,
+    ctx.safeColumn,
+    ctx.valExpr,
+    ctx.conditions,
+    ctx.whereParams,
+    exprLowerBound,
+    exprUpperBound,
+    ctx.queryLimit,
+    ctx.tableCheck,
+  );
+  const returnedOutliers = outliers.slice(0, ctx.effectiveMax);
+  const truncated = actualTotalOutliers > returnedOutliers.length;
+  return { actualTotalOutliers, returnedOutliers, truncated };
+}
+
+async function resolveZScoreScaledMean(
+  ctx: OutlierContext,
+  initialScale: number,
+): Promise<{ scale: number; scaledMean: number }> {
+  if (ctx.useIntShift) {
+    const shiftedStats = await ctx.adapter.executeReadQuery(
+      `SELECT AVG(${ctx.valExpr}) as shifted_mean,
+              MAX(ABS(${ctx.valExpr})) as shifted_max_abs
+       FROM ${ctx.safeTable} WHERE ${ctx.safeColumn} IS NOT NULL${ctx.conditions}`,
+      ctx.whereParams,
+    );
+    const sRow = shiftedStats.rows?.[0];
+    const scale = computePowerOf2Scale(Number(sRow?.["shifted_max_abs"] ?? 0));
+    return { scale, scaledMean: Number(sRow?.["shifted_mean"] ?? 0) / scale };
+  }
+
+  if (
+    ctx.rawMean !== null &&
+    ctx.rawMean !== undefined &&
+    Number.isFinite(Number(ctx.rawMean))
+  ) {
+    return {
+      scale: initialScale,
+      scaledMean: Number(ctx.rawMean) / initialScale,
+    };
+  }
+
+  const meanFallback = await ctx.adapter.executeReadQuery(
+    `SELECT AVG(CAST(${ctx.safeColumn} AS REAL) / ?) as scaled_mean
+     FROM ${ctx.safeTable} WHERE ${ctx.safeColumn} IS NOT NULL${ctx.conditions}`,
+    [initialScale, ...ctx.whereParams],
+  );
+  const fbVal = meanFallback.rows?.[0]?.["scaled_mean"];
+  if (fbVal === null || fbVal === undefined || !Number.isFinite(Number(fbVal))) {
+    throw new DbMcpError(
+      MATH_INVALID_MSG,
+      "MATH_INVALID_RESULT",
+      ErrorCategory.VALIDATION,
+    );
+  }
+  return { scale: initialScale, scaledMean: Number(fbVal) };
+}
+
+async function runZScoreOutliers(
+  ctx: OutlierContext,
+): Promise<Record<string, unknown>> {
+  const threshold = ctx.input.threshold ?? 3;
+  if (ctx.total === 1 || ctx.isConstantColumn) {
+    return {
+      success: true,
+      method: "zscore",
+      stats: {
+        mean: ctx.minVal,
+        stdDev: 0,
+        lowerBound: ctx.minVal,
+        upperBound: ctx.minVal,
+      },
+      outlierCount: 0,
+      totalRows: ctx.total,
+      outliers: [],
+    };
+  }
+
+  const { scale, scaledMean } = await resolveZScoreScaledMean(
+    ctx,
+    computePowerOf2Scale(ctx.maxAbs),
+  );
+  const pass2Result = await ctx.adapter.executeReadQuery(
+    `SELECT SUM(((${ctx.valExpr} / ?) - ?) * ((${ctx.valExpr} / ?) - ?)) / (COUNT(*) - 1) as scaled_variance
+     FROM ${ctx.safeTable} WHERE ${ctx.safeColumn} IS NOT NULL${ctx.conditions}`,
+    [scale, scaledMean, scale, scaledMean, ...ctx.whereParams],
+  );
+  const rawScaledVar = pass2Result.rows?.[0]?.["scaled_variance"];
+  if (rawScaledVar === null || rawScaledVar === undefined) {
+    throw new DbMcpError(
+      MATH_INVALID_MSG,
+      "MATH_INVALID_RESULT",
+      ErrorCategory.VALIDATION,
+    );
+  }
+
+  const exprMean = scaledMean * scale;
+  const stdDev = normZero(Math.sqrt(Math.max(0, Number(rawScaledVar))) * scale);
+  const exprLowerBound = exprMean - threshold * stdDev;
+  const exprUpperBound = exprMean + threshold * stdDev;
+  const mean = normZero(addIntBase(exprMean, ctx.useIntShift, ctx.intMin));
+  const lowerBound = normZero(
+    addIntBase(exprLowerBound, ctx.useIntShift, ctx.intMin),
+  );
+  const upperBound = normZero(
+    addIntBase(exprUpperBound, ctx.useIntShift, ctx.intMin),
+  );
+  if (
+    !Number.isFinite(mean) ||
+    !Number.isFinite(stdDev) ||
+    !Number.isFinite(lowerBound) ||
+    !Number.isFinite(upperBound)
+  ) {
+    throw new DbMcpError(
+      MATH_INVALID_MSG,
+      "MATH_INVALID_RESULT",
+      ErrorCategory.VALIDATION,
+    );
+  }
+
+  const { actualTotalOutliers, returnedOutliers, truncated } =
+    await fetchDetectedOutliers(ctx, exprLowerBound, exprUpperBound);
+  return {
+    success: true,
+    method: "zscore",
+    stats: { mean, stdDev, lowerBound, upperBound },
+    outlierCount: actualTotalOutliers,
+    totalRows: ctx.total,
+    outliers: returnedOutliers,
+    ...(truncated
+      ? { truncated: true, totalOutliers: actualTotalOutliers }
+      : {}),
+  };
+}
+
+async function runIqrOutliers(
+  ctx: OutlierContext,
+): Promise<Record<string, unknown>> {
+  const multiplier = ctx.input.threshold ?? 1.5;
+  const n = ctx.total;
+  if (n === 1 || ctx.isConstantColumn) {
+    return {
+      success: true,
+      method: "iqr",
+      stats: {
+        q1: ctx.minVal,
+        q3: ctx.minVal,
+        iqr: 0,
+        lowerBound: ctx.minVal,
+        upperBound: ctx.minVal,
+      },
+      outlierCount: 0,
+      totalRows: n,
+      outliers: [],
+    };
+  }
+
+  const q1Result = await ctx.adapter.executeReadQuery(
+    `SELECT ${ctx.valExpr} as value FROM ${ctx.safeTable}
+     WHERE ${ctx.safeColumn} IS NOT NULL${ctx.conditions}
+     ORDER BY ${ctx.safeColumn}
+     LIMIT 1 OFFSET ?`,
+    [...ctx.whereParams, Math.floor(n * 0.25)],
+  );
+  const q3Result = await ctx.adapter.executeReadQuery(
+    `SELECT ${ctx.valExpr} as value FROM ${ctx.safeTable}
+     WHERE ${ctx.safeColumn} IS NOT NULL${ctx.conditions}
+     ORDER BY ${ctx.safeColumn}
+     LIMIT 1 OFFSET ?`,
+    [...ctx.whereParams, Math.floor(n * 0.75)],
+  );
+
+  const exprQ1 = Number(q1Result.rows?.[0]?.["value"] ?? 0);
+  const exprQ3 = Number(q3Result.rows?.[0]?.["value"] ?? 0);
+  const iqr = normZero(exprQ3 - exprQ1);
+  const exprLowerBound = exprQ1 - multiplier * iqr;
+  const exprUpperBound = exprQ3 + multiplier * iqr;
+  const q1 = normZero(addIntBase(exprQ1, ctx.useIntShift, ctx.intMin));
+  const q3 = normZero(addIntBase(exprQ3, ctx.useIntShift, ctx.intMin));
+  const lowerBound = normZero(
+    addIntBase(exprLowerBound, ctx.useIntShift, ctx.intMin),
+  );
+  const upperBound = normZero(
+    addIntBase(exprUpperBound, ctx.useIntShift, ctx.intMin),
+  );
+  if (
+    !Number.isFinite(q1) ||
+    !Number.isFinite(q3) ||
+    !Number.isFinite(iqr) ||
+    !Number.isFinite(lowerBound) ||
+    !Number.isFinite(upperBound)
+  ) {
+    throw new DbMcpError(
+      MATH_INVALID_MSG,
+      "MATH_INVALID_RESULT",
+      ErrorCategory.VALIDATION,
+    );
+  }
+
+  const { actualTotalOutliers, returnedOutliers, truncated } =
+    await fetchDetectedOutliers(ctx, exprLowerBound, exprUpperBound);
+  return {
+    success: true,
+    method: "iqr",
+    stats: { q1, q3, iqr, lowerBound, upperBound },
+    outlierCount: actualTotalOutliers,
+    totalRows: n,
+    outliers: returnedOutliers,
+    ...(truncated
+      ? { truncated: true, totalOutliers: actualTotalOutliers }
+      : {}),
+  };
+}
+
+async function queryOutlierPass1Row(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  tableCheck: { schema: string; table: string },
+  resolvedCol: string,
+  requestedColumn: string,
+  safeTable: string,
+  safeColumn: string,
+  whereSql: string,
+  conditions: string,
+  whereParams: unknown[],
+): Promise<{ pass1Row: Record<string, unknown> | undefined; total: number }> {
+  const pass1Result = await adapter.executeReadQuery(
+    `SELECT COUNT(*) as total,
+            AVG(CAST(${safeColumn} AS REAL)) as mean,
+            MIN(CAST(${safeColumn} AS REAL)) as min_val,
+            MAX(CAST(${safeColumn} AS REAL)) as max_val,
+            MAX(ABS(CAST(${safeColumn} AS REAL))) as max_abs,
+            CAST(MIN(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_min,
+            CAST(MAX(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_max,
+            COUNT(CASE WHEN typeof(${safeColumn}) = 'real' THEN 1 END) as real_count
+     FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
+    whereParams,
+  );
+  const pass1Row = pass1Result.rows?.[0];
+  const total = Number(pass1Row?.["total"] ?? 0);
+  if (total === 0) {
+    await assertGroupByDynamicNumericColumn(
+      adapter,
+      effectiveTable,
+      tableCheck,
+      resolvedCol,
+      requestedColumn,
+      safeTable,
+      safeColumn,
+      whereSql,
+      whereParams,
+    );
+    throw new DbMcpError(
+      `Insufficient data in table '${effectiveTable}' for outlier detection (need at least 1 point, got 0)`,
+      "STATS_INSUFFICIENT_SAMPLE",
+      ErrorCategory.VALIDATION,
+    );
+  }
+  return { pass1Row, total };
+}
+
+async function executeOutlierTool(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown>> {
+  const isCodeMode = context.isCodeMode === true;
+  const {
+    input,
+    effectiveTable,
+    tableCheck,
+    resolvedCol,
+    hasExplicitLimit,
+    hasExplicitMaxOutliers,
+  } = await resolveOutlierInputAndTarget(adapter, params, isCodeMode);
+
+  const safeTable = formatStatTable(effectiveTable, tableCheck);
+  const safeColumn = quoteSingleIdentifier(resolvedCol);
+  const effectiveMax =
+    hasExplicitLimit && hasExplicitMaxOutliers
+      ? Math.min(input.limit, input.maxOutliers)
+      : hasExplicitLimit
+        ? Math.min(input.limit, 500)
+        : input.maxOutliers;
+  const { whereSql, whereParams } = await buildStatWhereClause(
+    adapter,
+    effectiveTable,
+    tableCheck.table,
+    input,
+    isCodeMode,
+  );
+  const conditions =
+    (whereSql !== "" ? ` AND (${whereSql})` : "") +
+    ` AND typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999`;
+
+  const { pass1Row, total } = await queryOutlierPass1Row(
+    adapter,
+    effectiveTable,
+    tableCheck,
+    resolvedCol,
+    input.column,
+    safeTable,
+    safeColumn,
+    whereSql,
+    conditions,
+    whereParams,
+  );
+
+  const analyzed = analyzeOutlierPass1(pass1Row, safeColumn);
+  const ctx: OutlierContext = {
+    adapter,
+    input,
+    safeTable,
+    safeColumn,
+    tableCheck,
+    conditions,
+    whereParams,
+    effectiveMax,
+    queryLimit: effectiveMax,
+    total,
+    ...analyzed,
+  };
+  return input.method === "zscore"
+    ? runZScoreOutliers(ctx)
+    : runIqrOutliers(ctx);
+}
+
+async function handleOutlierTool(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    return await executeOutlierTool(adapter, params, context);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 /**
  * Outlier detection using IQR or Z-score
@@ -40,378 +423,7 @@ export function createOutlierTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsOutliersOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Outlier Detection"),
-    handler: async (params: unknown, context: RequestContext) => {
-      try {
-        const {
-          input,
-          effectiveTable,
-          tableCheck,
-          resolvedCol,
-          hasExplicitLimit,
-          hasExplicitMaxOutliers,
-        } = await resolveOutlierInputAndTarget(
-          adapter,
-          params,
-          context.isCodeMode === true,
-        );
-
-        const safeTable = formatStatTable(effectiveTable, tableCheck);
-        const safeColumn = quoteSingleIdentifier(resolvedCol);
-
-        const effectiveMax =
-          hasExplicitLimit && hasExplicitMaxOutliers
-            ? Math.min(input.limit, input.maxOutliers)
-            : hasExplicitLimit
-              ? Math.min(input.limit, 500)
-              : input.maxOutliers;
-        const queryLimit = effectiveMax;
-
-        const { whereSql, whereParams } = await buildStatWhereClause(
-          adapter,
-          effectiveTable,
-          tableCheck.table,
-          input,
-          context.isCodeMode === true,
-        );
-
-        const conditions =
-          (whereSql !== "" ? ` AND (${whereSql})` : "") +
-          ` AND typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999`;
-
-        const pass1Result = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as total,
-                  AVG(CAST(${safeColumn} AS REAL)) as mean,
-                  MIN(CAST(${safeColumn} AS REAL)) as min_val,
-                  MAX(CAST(${safeColumn} AS REAL)) as max_val,
-                  MAX(ABS(CAST(${safeColumn} AS REAL))) as max_abs,
-                  CAST(MIN(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_min,
-                  CAST(MAX(CASE WHEN typeof(${safeColumn}) = 'integer' THEN ${safeColumn} END) AS TEXT) as int_max,
-                  COUNT(CASE WHEN typeof(${safeColumn}) = 'real' THEN 1 END) as real_count
-           FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-          whereParams,
-        );
-
-        const pass1Row = pass1Result.rows?.[0];
-        const total = Number(pass1Row?.["total"] ?? 0);
-
-        if (total === 0) {
-          await assertGroupByDynamicNumericColumn(
-            adapter,
-            effectiveTable,
-            tableCheck,
-            resolvedCol,
-            input.column,
-            safeTable,
-            safeColumn,
-            whereSql,
-            whereParams,
-          );
-          throw new DbMcpError(
-            `Insufficient data in table '${effectiveTable}' for outlier detection (need at least 1 point, got 0)`,
-            "STATS_INSUFFICIENT_SAMPLE",
-            ErrorCategory.VALIDATION,
-          );
-        }
-
-        const minVal = normZero(Number(pass1Row?.["min_val"] ?? 0));
-        const maxVal = normZero(Number(pass1Row?.["max_val"] ?? 0));
-        const maxAbs = normZero(Number(pass1Row?.["max_abs"] ?? 0));
-        if (
-          !Number.isFinite(minVal) ||
-          !Number.isFinite(maxVal) ||
-          !Number.isFinite(maxAbs)
-        ) {
-          throw new DbMcpError(
-            "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
-            "MATH_INVALID_RESULT",
-            ErrorCategory.VALIDATION,
-          );
-        }
-
-        const intMin =
-          typeof pass1Row?.["int_min"] === "string" &&
-          /^-?\d+$/.test(pass1Row["int_min"])
-            ? pass1Row["int_min"]
-            : null;
-        const intMax =
-          typeof pass1Row?.["int_max"] === "string" &&
-          /^-?\d+$/.test(pass1Row["int_max"])
-            ? pass1Row["int_max"]
-            : null;
-        const isConstantColumn =
-          (Number(pass1Row?.["real_count"] ?? 0) === 0 &&
-            intMin !== null &&
-            intMin === intMax) ||
-          (intMin === null && minVal === maxVal) ||
-          (Number(pass1Row?.["real_count"] ?? 0) > 0 &&
-            intMin !== null &&
-            intMin === intMax &&
-            minVal === maxVal &&
-            Number.isInteger(minVal) &&
-            BigInt(minVal).toString() === intMin);
-        const useIntShift =
-          intMin !== null &&
-          maxAbs >= 4503599627370496 &&
-          maxAbs <= 9223372036854775808 &&
-          maxVal - minVal <= 4503599627370496 &&
-          (minVal >= 0 || maxVal < 0);
-        const valExpr = useIntShift
-          ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${intMin}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} >= -9223372036854774784.0 AND ${safeColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn} AS INTEGER) - CAST('${intMin}' AS INTEGER) AS REAL) + (${safeColumn} - CAST(CAST(${safeColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`
-          : `CAST(${safeColumn} AS REAL)`;
-        const addIntBase = (exprVal: number): number => {
-          if (!useIntShift || intMin === null || !Number.isFinite(exprVal)) {
-            return exprVal;
-          }
-          const intPart = Math.trunc(exprVal);
-          if (!Number.isSafeInteger(intPart)) {
-            return Number(intMin) + exprVal;
-          }
-          const fracPart = exprVal - intPart;
-          return Number(BigInt(intMin) + BigInt(intPart)) + fracPart;
-        };
-
-        if (input.method === "zscore") {
-          const threshold = input.threshold ?? 3;
-
-          if (total === 1 || isConstantColumn) {
-            return {
-              success: true,
-              method: "zscore",
-              stats: {
-                mean: minVal,
-                stdDev: 0,
-                lowerBound: minVal,
-                upperBound: minVal,
-              },
-              outlierCount: 0,
-              totalRows: total,
-              outliers: [],
-            };
-          }
-
-          let scale = computePowerOf2Scale(maxAbs);
-          let scaledMean: number;
-          if (useIntShift) {
-            const shiftedStats = await adapter.executeReadQuery(
-              `SELECT AVG(${valExpr}) as shifted_mean,
-                      MAX(ABS(${valExpr})) as shifted_max_abs
-               FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-              whereParams,
-            );
-            const sRow = shiftedStats.rows?.[0];
-            const sMaxAbs = Number(sRow?.["shifted_max_abs"] ?? 0);
-            scale = computePowerOf2Scale(sMaxAbs);
-            scaledMean = Number(sRow?.["shifted_mean"] ?? 0) / scale;
-          } else {
-            const rawMean = pass1Row?.["mean"];
-            if (
-              rawMean !== null &&
-              rawMean !== undefined &&
-              Number.isFinite(Number(rawMean))
-            ) {
-              scaledMean = Number(rawMean) / scale;
-            } else {
-              const meanFallback = await adapter.executeReadQuery(
-                `SELECT AVG(CAST(${safeColumn} AS REAL) / ?) as scaled_mean
-                 FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-                [scale, ...whereParams],
-              );
-              const fbVal = meanFallback.rows?.[0]?.["scaled_mean"];
-              if (
-                fbVal === null ||
-                fbVal === undefined ||
-                !Number.isFinite(Number(fbVal))
-              ) {
-                throw new DbMcpError(
-                  "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
-                  "MATH_INVALID_RESULT",
-                  ErrorCategory.VALIDATION,
-                );
-              }
-              scaledMean = Number(fbVal);
-            }
-          }
-
-          const pass2Result = await adapter.executeReadQuery(
-            `SELECT SUM(((${valExpr} / ?) - ?) * ((${valExpr} / ?) - ?)) / (COUNT(*) - 1) as scaled_variance
-             FROM ${safeTable} WHERE ${safeColumn} IS NOT NULL${conditions}`,
-            [scale, scaledMean, scale, scaledMean, ...whereParams],
-          );
-
-          const rawScaledVar = pass2Result.rows?.[0]?.["scaled_variance"];
-          if (rawScaledVar === null || rawScaledVar === undefined) {
-            throw new DbMcpError(
-              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
-              "MATH_INVALID_RESULT",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const scaledVariance = Math.max(0, Number(rawScaledVar));
-          const exprMean = scaledMean * scale;
-          const stdDev = normZero(Math.sqrt(scaledVariance) * scale);
-
-          const exprLowerBound = exprMean - threshold * stdDev;
-          const exprUpperBound = exprMean + threshold * stdDev;
-          const mean = normZero(addIntBase(exprMean));
-          const lowerBound = normZero(addIntBase(exprLowerBound));
-          const upperBound = normZero(addIntBase(exprUpperBound));
-
-          if (
-            !Number.isFinite(mean) ||
-            !Number.isFinite(stdDev) ||
-            !Number.isFinite(lowerBound) ||
-            !Number.isFinite(upperBound)
-          ) {
-            throw new DbMcpError(
-              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
-              "MATH_INVALID_RESULT",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const countResult = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as c FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-               AND (${valExpr} < ? OR ${valExpr} > ?)`,
-            [...whereParams, exprLowerBound, exprUpperBound],
-          );
-          const actualTotalOutliers = Number(countResult.rows?.[0]?.["c"] ?? 0);
-
-          const outliers = await fetchOutliersWithRowid(
-            adapter,
-            safeTable,
-            safeColumn,
-            valExpr,
-            conditions,
-            whereParams,
-            exprLowerBound,
-            exprUpperBound,
-            queryLimit,
-            tableCheck,
-          );
-
-          const returnedOutliers = outliers.slice(0, effectiveMax);
-          const truncated = actualTotalOutliers > returnedOutliers.length;
-
-          return {
-            success: true,
-            method: "zscore",
-            stats: { mean, stdDev, lowerBound, upperBound },
-            outlierCount: actualTotalOutliers,
-            totalRows: total,
-            outliers: returnedOutliers,
-            ...(truncated
-              ? { truncated: true, totalOutliers: actualTotalOutliers }
-              : {}),
-          };
-        } else {
-          // IQR method
-          const multiplier = input.threshold ?? 1.5;
-          const n = total;
-
-          if (n === 1 || isConstantColumn) {
-            return {
-              success: true,
-              method: "iqr",
-              stats: {
-                q1: minVal,
-                q3: minVal,
-                iqr: 0,
-                lowerBound: minVal,
-                upperBound: minVal,
-              },
-              outlierCount: 0,
-              totalRows: n,
-              outliers: [],
-            };
-          }
-
-          const q1Idx = Math.floor(n * 0.25);
-          const q3Idx = Math.floor(n * 0.75);
-
-          const q1Result = await adapter.executeReadQuery(
-            `SELECT ${valExpr} as value FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-             ORDER BY ${safeColumn}
-             LIMIT 1 OFFSET ?`,
-            [...whereParams, q1Idx],
-          );
-
-          const q3Result = await adapter.executeReadQuery(
-            `SELECT ${valExpr} as value FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-             ORDER BY ${safeColumn}
-             LIMIT 1 OFFSET ?`,
-            [...whereParams, q3Idx],
-          );
-
-          const exprQ1 = Number(q1Result.rows?.[0]?.["value"] ?? 0);
-          const exprQ3 = Number(q3Result.rows?.[0]?.["value"] ?? 0);
-          const iqr = normZero(exprQ3 - exprQ1);
-
-          const exprLowerBound = exprQ1 - multiplier * iqr;
-          const exprUpperBound = exprQ3 + multiplier * iqr;
-          const q1 = normZero(addIntBase(exprQ1));
-          const q3 = normZero(addIntBase(exprQ3));
-          const lowerBound = normZero(addIntBase(exprLowerBound));
-          const upperBound = normZero(addIntBase(exprUpperBound));
-
-          if (
-            !Number.isFinite(q1) ||
-            !Number.isFinite(q3) ||
-            !Number.isFinite(iqr) ||
-            !Number.isFinite(lowerBound) ||
-            !Number.isFinite(upperBound)
-          ) {
-            throw new DbMcpError(
-              "Outlier calculation produced invalid numeric values (NaN or Infinity). The data may contain extreme values.",
-              "MATH_INVALID_RESULT",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const countResultOuter = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as c FROM ${safeTable}
-             WHERE ${safeColumn} IS NOT NULL${conditions}
-               AND (${valExpr} < ? OR ${valExpr} > ?)`,
-            [...whereParams, exprLowerBound, exprUpperBound],
-          );
-          const actualTotalOutliers = Number(
-            countResultOuter.rows?.[0]?.["c"] ?? 0,
-          );
-
-          const outliers = await fetchOutliersWithRowid(
-            adapter,
-            safeTable,
-            safeColumn,
-            valExpr,
-            conditions,
-            whereParams,
-            exprLowerBound,
-            exprUpperBound,
-            queryLimit,
-            tableCheck,
-          );
-
-          const returnedOutliers = outliers.slice(0, effectiveMax);
-          const truncated = actualTotalOutliers > returnedOutliers.length;
-
-          return {
-            success: true,
-            method: "iqr",
-            stats: { q1, q3, iqr, lowerBound, upperBound },
-            outlierCount: actualTotalOutliers,
-            totalRows: n,
-            outliers: returnedOutliers,
-            ...(truncated
-              ? { truncated: true, totalOutliers: actualTotalOutliers }
-              : {}),
-          };
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleOutlierTool(adapter, params, context),
   };
 }

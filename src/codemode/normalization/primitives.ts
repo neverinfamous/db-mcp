@@ -22,6 +22,73 @@ export {
   isSetOrMap,
 };
 
+export function isMapLikeValue(
+  val: unknown,
+): val is ReadonlyMap<unknown, unknown> {
+  return (
+    val !== null &&
+    typeof val === "object" &&
+    (val instanceof Map ||
+      Object.prototype.toString.call(val) === "[object Map]")
+  );
+}
+
+export function isSetLikeValue(val: unknown): val is ReadonlySet<unknown> {
+  return (
+    val !== null &&
+    typeof val === "object" &&
+    (val instanceof Set ||
+      Object.prototype.toString.call(val) === "[object Set]")
+  );
+}
+
+export function isUnknownArray(val: unknown): val is unknown[] {
+  return Array.isArray(val);
+}
+
+export function isStringArray(val: unknown): val is string[] {
+  return (
+    Array.isArray(val) && val.every((item) => typeof item === "string")
+  );
+}
+
+export function isNonBufferTypedArray(
+  val: unknown,
+): val is ArrayLike<number | bigint> & ArrayBufferView {
+  return (
+    ArrayBuffer.isView(val) &&
+    !(val instanceof DataView) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(val))
+  );
+}
+
+export function mapToRecord(
+  map: ReadonlyMap<unknown, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of map) {
+    Object.defineProperty(out, typeof k === "symbol" ? k : String(k), {
+      value: v,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+export function toStringArrayFromSetOrArray(val: unknown): string[] | undefined {
+  if (isStringArray(val)) return val;
+  if (!isSetLikeValue(val)) return undefined;
+  const arr = Array.from(val);
+  const strings: string[] = [];
+  for (const item of arr) {
+    if (typeof item !== "string") return undefined;
+    strings.push(item);
+  }
+  return strings;
+}
+
 const ZERO_ARG_METHODS = new Set([
   "activeLocks",
   "locks",
@@ -140,8 +207,7 @@ export function isDirtyMigrationMap(
 ): boolean {
   if (
     (groupName !== "migration" && groupName !== "geo") ||
-    typeof mapVal !== "object" ||
-    mapVal === null
+    !isMapLikeValue(mapVal)
   ) {
     return false;
   }
@@ -151,7 +217,7 @@ export function isDirtyMigrationMap(
   ) {
     return true;
   }
-  for (const [k, v] of mapVal as Iterable<[unknown, unknown]>) {
+  for (const [k, v] of mapVal) {
     if (
       typeof k === "symbol" ||
       typeof k === "function" ||
@@ -197,18 +263,39 @@ export function normalizeZeroArgSingle(
   return mergeZeroArgOptions([arg]);
 }
 
+const CASE_MODE_KEYS = [
+  "mode",
+  "caseMode",
+  "case",
+  "type",
+  "operation",
+  "action",
+  "format",
+  "to",
+  "direction",
+] as const;
+
+const isOrderDirString = (v: unknown): boolean =>
+  typeof v === "string" &&
+  /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
+    v
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim(),
+  );
+
+const hasAllEmptyCaseModeKeys = (target: Record<string, unknown>): boolean =>
+  CASE_MODE_KEYS.every(
+    (k) =>
+      target[k] === undefined ||
+      target[k] === null ||
+      (typeof target[k] === "string" && target[k].trim() === ""),
+  );
+
 export function applyMethodAliasDefaults(
   methodName: string,
   target: Record<string, unknown>,
 ): void {
-  const isOrderDirString = (v: unknown): boolean =>
-    typeof v === "string" &&
-    /^(?:(?:asc|desc)(?:\s+nulls\s+(?:first|last))?|nulls\s+(?:first|last))$/i.test(
-      v
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim(),
-    );
   if (
     (methodName === "lead" ||
       methodName === "windowLead" ||
@@ -240,15 +327,9 @@ export function applyMethodAliasDefaults(
     target["mode"] !== undefined ||
     target["rank"] !== undefined;
 
-  if (
-    (methodName === "lead" || methodName === "windowLead") &&
-    !hasDirectionKey
-  ) {
+  if ((methodName === "lead" || methodName === "windowLead") && !hasDirectionKey) {
     target["direction"] = "lead";
-  } else if (
-    (methodName === "lag" || methodName === "windowLag") &&
-    !hasDirectionKey
-  ) {
+  } else if ((methodName === "lag" || methodName === "windowLag") && !hasDirectionKey) {
     target["direction"] = "lag";
   } else if (
     (methodName === "denseRank" || methodName === "windowDenseRank") &&
@@ -266,47 +347,13 @@ export function applyMethodAliasDefaults(
   ) {
     target["rankType"] = "cume_dist";
   } else if (
-    (methodName === "upper" ||
-      methodName === "uppercase" ||
-      methodName === "toUpperCase") &&
-    [
-      "mode",
-      "caseMode",
-      "case",
-      "type",
-      "operation",
-      "action",
-      "format",
-      "to",
-      "direction",
-    ].every(
-      (k) =>
-        target[k] === undefined ||
-        target[k] === null ||
-        (typeof target[k] === "string" && target[k].trim() === ""),
-    )
+    (methodName === "upper" || methodName === "uppercase" || methodName === "toUpperCase") &&
+    hasAllEmptyCaseModeKeys(target)
   ) {
     target["mode"] = "upper";
   } else if (
-    (methodName === "lower" ||
-      methodName === "lowercase" ||
-      methodName === "toLowerCase") &&
-    [
-      "mode",
-      "caseMode",
-      "case",
-      "type",
-      "operation",
-      "action",
-      "format",
-      "to",
-      "direction",
-    ].every(
-      (k) =>
-        target[k] === undefined ||
-        target[k] === null ||
-        (typeof target[k] === "string" && target[k].trim() === ""),
-    )
+    (methodName === "lower" || methodName === "lowercase" || methodName === "toLowerCase") &&
+    hasAllEmptyCaseModeKeys(target)
   ) {
     target["mode"] = "lower";
   }

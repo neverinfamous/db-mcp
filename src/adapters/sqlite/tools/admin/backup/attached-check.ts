@@ -65,18 +65,29 @@ async function runPerTableFts4Fallback(
     return { isOk: false, messages: fallbackMessages };
   }
 
-  const errors: string[] = [];
-  errors.push(...(await checkSingleAttachedTable(adapter, alias, "sqlite_master")));
-
-  for (const row of masterRows) {
-    if (errors.length >= maxErrors) break;
-    const tableName = rowString(row, "name");
-    const sql = rowString(row, "sql");
-    // Skip contentless/external-content FTS3/FTS4 virtual tables whose inverted
-    // index cannot be verified by xIntegrity; their shadow tables are still checked.
-    if (isContentFts34Table(sql)) continue;
-    errors.push(...(await checkSingleAttachedTable(adapter, alias, tableName)));
-  }
+  const initialErrors = await checkSingleAttachedTable(
+    adapter,
+    alias,
+    "sqlite_master",
+  );
+  const errors = await masterRows.reduce<Promise<string[]>>(
+    async (accPromise, row) => {
+      const acc = await accPromise;
+      if (acc.length >= maxErrors) {
+        return acc;
+      }
+      const tableName = rowString(row, "name");
+      const sql = rowString(row, "sql");
+      // Skip contentless/external-content FTS3/FTS4 virtual tables whose inverted
+      // index cannot be verified by xIntegrity; their shadow tables are still checked.
+      if (isContentFts34Table(sql)) {
+        return acc;
+      }
+      acc.push(...(await checkSingleAttachedTable(adapter, alias, tableName)));
+      return acc;
+    },
+    Promise.resolve(initialErrors),
+  );
 
   if (errors.length > 0) {
     return { isOk: false, messages: errors.slice(0, maxErrors) };

@@ -146,21 +146,10 @@ function normalizeDirectBm25WeightsInput(rawWeights: unknown): unknown {
   return rawWeights;
 }
 
-/** Direct MCP preprocessor for `sqlite_fts_match_info`. */
-export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
-  if (
-    !isPlainZeroArgObject(raw) ||
-    !isRecord(raw) ||
-    hasDeepDirtyRegexValue(raw, false)
-  ) {
-    return INVALID_FTS_MATCH_INFO_INPUT;
-  }
-
-  const normalized = normalizeDirectFtsRecordKeys(
-    copySafeOwnRegexProps(raw),
-    FTS_MATCH_INFO_SNAKE_TO_CAMEL,
-  );
-
+function assignDirectFtsMatchInfoCoreFields(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   const tableVal = omitNullValue(
     pickDirectFtsAlias(
       normalized["table"],
@@ -205,6 +194,16 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
       ? normalizeDirectFtsColumnsInput(rawColumns)
       : undefined;
 
+  if (tableVal !== undefined) rest["table"] = tableVal;
+  if (schemaVal !== undefined) rest["schema"] = schemaVal;
+  if (queryVal !== undefined) rest["query"] = queryVal;
+  if (columnsVal !== undefined) rest["columns"] = columnsVal;
+}
+
+function assignDirectFtsMatchInfoOptionFields(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   const formatVal = omitNullValue(
     pickDirectFtsAlias(
       normalized["format"],
@@ -224,7 +223,6 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     rawBm25Weights !== undefined
       ? normalizeDirectBm25WeightsInput(rawBm25Weights)
       : undefined;
-
   const includeRowDataVal = omitNullValue(
     pickDirectFtsAlias(
       normalized["includeRowData"],
@@ -247,12 +245,6 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
     omitNullValue(pickDirectFtsAlias(normalized["offset"], normalized["skip"])),
   );
 
-  const rest = omitFtsKeys(normalized, FTS_MATCH_INFO_CONSUMED_KEYS);
-
-  if (tableVal !== undefined) rest["table"] = tableVal;
-  if (schemaVal !== undefined) rest["schema"] = schemaVal;
-  if (queryVal !== undefined) rest["query"] = queryVal;
-  if (columnsVal !== undefined) rest["columns"] = columnsVal;
   if (formatVal !== undefined) rest["format"] = formatVal;
   if (bm25WeightsVal !== undefined) rest["bm25Weights"] = bm25WeightsVal;
   if (includeRowDataVal !== undefined) {
@@ -260,6 +252,24 @@ export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
   }
   if (limitVal !== undefined) rest["limit"] = limitVal;
   if (offsetVal !== undefined) rest["offset"] = offsetVal;
+}
 
+/** Direct MCP preprocessor for `sqlite_fts_match_info`. */
+export function preprocessFtsMatchInfoDirectParams(raw: unknown): unknown {
+  if (
+    !isPlainZeroArgObject(raw) ||
+    !isRecord(raw) ||
+    hasDeepDirtyRegexValue(raw, false)
+  ) {
+    return INVALID_FTS_MATCH_INFO_INPUT;
+  }
+
+  const normalized = normalizeDirectFtsRecordKeys(
+    copySafeOwnRegexProps(raw),
+    FTS_MATCH_INFO_SNAKE_TO_CAMEL,
+  );
+  const rest = omitFtsKeys(normalized, FTS_MATCH_INFO_CONSUMED_KEYS);
+  assignDirectFtsMatchInfoCoreFields(normalized, rest);
+  assignDirectFtsMatchInfoOptionFields(normalized, rest);
   return rest;
 }

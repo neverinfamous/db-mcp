@@ -30,6 +30,217 @@ export interface ResolvedFtsCreateTarget {
   knownSchemasLower: ReadonlySet<string>;
 }
 
+async function resolveExplicitFtsSchemaParam(
+  adapter: SqliteAdapter,
+  inputSchema: string,
+  initialTargetTableName: string,
+  isCodeMode: boolean,
+): Promise<{ explicitSchema: string; targetTableName: string }> {
+  validateIdentifierReference(inputSchema.trim());
+  const cleanSchema = unquoteIdentifier(inputSchema.trim());
+  const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+  const knownSchemas = new Set<string>(["main", "temp"]);
+  for (const r of dbList.rows ?? []) {
+    if (typeof r["name"] === "string" && r["name"] !== "") {
+      knownSchemas.add(r["name"]);
+    }
+  }
+  let matchedSchema: string | undefined;
+  for (const s of knownSchemas) {
+    if (s.toLowerCase() === cleanSchema.toLowerCase()) {
+      matchedSchema = s;
+      break;
+    }
+  }
+  let targetTableName = initialTargetTableName;
+  if (
+    isCodeMode &&
+    matchedSchema === undefined &&
+    parseTableReference(targetTableName).schema === undefined
+  ) {
+    const cleanTargetCandidate = unquoteIdentifier(targetTableName);
+    for (const s of knownSchemas) {
+      if (s.toLowerCase() === cleanTargetCandidate.toLowerCase()) {
+        matchedSchema = s;
+        targetTableName = inputSchema.trim();
+        validateIdentifierReference(targetTableName);
+        break;
+      }
+    }
+  }
+  if (matchedSchema === undefined) {
+    validateAdminSchemaIdentifier(inputSchema);
+    throw new ResourceNotFoundError(
+      `Database schema '${cleanSchema}' does not exist`,
+      "DATABASE_NOT_FOUND",
+      {
+        suggestion: "Run PRAGMA database_list to see attached database schemas.",
+        details: { resourceType: "database", resourceName: cleanSchema },
+      },
+    );
+  }
+  return { explicitSchema: matchedSchema, targetTableName };
+}
+
+async function resolveCodeModeImplicitFtsSchema(
+  adapter: SqliteAdapter,
+  targetTableName: string,
+  effectiveContentTable: string,
+): Promise<{
+  explicitSchema: string | null;
+  targetTableName: string;
+  effectiveContentTable: string | undefined;
+}> {
+  const cleanCandidateSchema = unquoteIdentifier(targetTableName);
+  const cleanContentCandidate = unquoteIdentifier(effectiveContentTable);
+  const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+  let matchedAttachedSchema: string | undefined;
+  let matchedContentAsSchema: string | undefined;
+  for (const r of dbList.rows ?? []) {
+    if (typeof r["name"] === "string" && r["name"] !== "") {
+      if (r["name"].toLowerCase() === cleanCandidateSchema.toLowerCase()) {
+        matchedAttachedSchema = r["name"];
+      }
+      if (r["name"].toLowerCase() === cleanContentCandidate.toLowerCase()) {
+        matchedContentAsSchema = r["name"];
+      }
+    }
+  }
+  if (matchedAttachedSchema !== undefined) {
+    const candidateContentBase = unquoteIdentifier(effectiveContentTable);
+    const mainSourceCheck = await adapter.executeReadQuery(
+      "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
+      [candidateContentBase],
+    );
+    if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
+      validateIdentifierReference(effectiveContentTable);
+      return {
+        explicitSchema: matchedAttachedSchema,
+        targetTableName: effectiveContentTable,
+        effectiveContentTable: undefined,
+      };
+    }
+  } else if (matchedContentAsSchema !== undefined) {
+    const mainSourceCheck = await adapter.executeReadQuery(
+      "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
+      [cleanContentCandidate],
+    );
+    if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
+      return {
+        explicitSchema: matchedContentAsSchema,
+        targetTableName,
+        effectiveContentTable: undefined,
+      };
+    }
+  }
+  return {
+    explicitSchema: null,
+    targetTableName,
+    effectiveContentTable,
+  };
+}
+
+function buildQualifiedOrUnqualifiedTable(
+  explicitSchema: string | null,
+  baseName: string,
+): {
+  tSchema: string | null;
+  targetTableBaseName: string;
+  safeTargetTable: string;
+} {
+  if (explicitSchema !== null) {
+    return {
+      tSchema: explicitSchema,
+      targetTableBaseName: baseName,
+      safeTargetTable: `${quoteSingleIdentifier(explicitSchema)}.${quoteSingleIdentifier(baseName)}`,
+    };
+  }
+  return {
+    tSchema: null,
+    targetTableBaseName: baseName,
+    safeTargetTable: quoteSingleIdentifier(baseName),
+  };
+}
+
+async function resolveFtsTargetNameAndSchema(
+  adapter: SqliteAdapter,
+  targetTableName: string,
+  explicitSchema: string | null,
+  isCodeMode: boolean,
+): Promise<{
+  tSchema: string | null;
+  targetTableBaseName: string;
+  safeTargetTable: string;
+}> {
+  const targetParsed = parseTableReference(targetTableName);
+  if (targetParsed.schema !== undefined) {
+    if (targetParsed.schema !== "") {
+      const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+      const isRealSchema = (dbList.rows ?? []).some(
+        (r) =>
+          String(r["name"]).toLowerCase() ===
+          targetParsed.schema?.toLowerCase(),
+      );
+      if (isRealSchema) {
+        const tSchema = targetParsed.schema;
+        if (
+          explicitSchema !== null &&
+          tSchema.toLowerCase() !== explicitSchema.toLowerCase()
+        ) {
+          throw new ValidationError(
+            `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
+          );
+        }
+        return {
+          tSchema,
+          targetTableBaseName: targetParsed.table,
+          safeTargetTable: `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetParsed.table)}`,
+        };
+      }
+    }
+    return buildQualifiedOrUnqualifiedTable(
+      explicitSchema,
+      unquoteIdentifier(targetTableName),
+    );
+  }
+
+  const innerTargetParsed = isCodeMode
+    ? parseTableReference(unquoteIdentifier(targetTableName))
+    : { schema: undefined, table: targetParsed.table };
+  if (
+    innerTargetParsed.schema !== undefined &&
+    innerTargetParsed.schema !== "" &&
+    innerTargetParsed.table.trim() !== ""
+  ) {
+    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
+    const matchedInnerSchema = (dbList.rows ?? []).find(
+      (r) =>
+        typeof r["name"] === "string" &&
+        r["name"].toLowerCase() === innerTargetParsed.schema?.toLowerCase(),
+    );
+    if (
+      matchedInnerSchema !== undefined &&
+      typeof matchedInnerSchema["name"] === "string"
+    ) {
+      const tSchema = matchedInnerSchema["name"];
+      if (
+        explicitSchema !== null &&
+        tSchema.toLowerCase() !== explicitSchema.toLowerCase()
+      ) {
+        throw new ValidationError(
+          `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
+        );
+      }
+      return {
+        tSchema,
+        targetTableBaseName: innerTargetParsed.table,
+        safeTargetTable: `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(innerTargetParsed.table)}`,
+      };
+    }
+  }
+  return buildQualifiedOrUnqualifiedTable(explicitSchema, targetParsed.table);
+}
+
 export async function resolveFtsCreateTarget(
   adapter: SqliteAdapter,
   inputSchema: string | undefined,
@@ -42,177 +253,36 @@ export async function resolveFtsCreateTarget(
   let explicitSchema: string | null = null;
 
   if (inputSchema !== undefined) {
-    validateIdentifierReference(inputSchema.trim());
-    const cleanSchema = unquoteIdentifier(inputSchema.trim());
-    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
-    const knownSchemas = new Set<string>(["main", "temp"]);
-    for (const r of dbList.rows ?? []) {
-      if (typeof r["name"] === "string" && r["name"] !== "") {
-        knownSchemas.add(r["name"]);
-      }
-    }
-    let matchedSchema: string | undefined;
-    for (const s of knownSchemas) {
-      if (s.toLowerCase() === cleanSchema.toLowerCase()) {
-        matchedSchema = s;
-        break;
-      }
-    }
-    if (
-      isCodeMode &&
-      matchedSchema === undefined &&
-      parseTableReference(targetTableName).schema === undefined
-    ) {
-      const cleanTargetCandidate = unquoteIdentifier(targetTableName);
-      for (const s of knownSchemas) {
-        if (s.toLowerCase() === cleanTargetCandidate.toLowerCase()) {
-          matchedSchema = s;
-          targetTableName = inputSchema.trim();
-          validateIdentifierReference(targetTableName);
-          break;
-        }
-      }
-    }
-    if (matchedSchema === undefined) {
-      validateAdminSchemaIdentifier(inputSchema);
-      throw new ResourceNotFoundError(
-        `Database schema '${cleanSchema}' does not exist`,
-        "DATABASE_NOT_FOUND",
-        {
-          suggestion:
-            "Run PRAGMA database_list to see attached database schemas.",
-          details: { resourceType: "database", resourceName: cleanSchema },
-        },
-      );
-    }
-    explicitSchema = matchedSchema;
+    const explicitResolved = await resolveExplicitFtsSchemaParam(
+      adapter,
+      inputSchema,
+      targetTableName,
+      isCodeMode,
+    );
+    explicitSchema = explicitResolved.explicitSchema;
+    targetTableName = explicitResolved.targetTableName;
   } else if (
     isCodeMode &&
     effectiveContentTable &&
     parseTableReference(targetTableName).schema === undefined
   ) {
-    const cleanCandidateSchema = unquoteIdentifier(targetTableName);
-    const cleanContentCandidate = unquoteIdentifier(effectiveContentTable);
-    const dbList = await adapter.executeReadQuery("PRAGMA database_list");
-    let matchedAttachedSchema: string | undefined;
-    let matchedContentAsSchema: string | undefined;
-    for (const r of dbList.rows ?? []) {
-      if (typeof r["name"] === "string" && r["name"] !== "") {
-        if (r["name"].toLowerCase() === cleanCandidateSchema.toLowerCase()) {
-          matchedAttachedSchema = r["name"];
-        }
-        if (r["name"].toLowerCase() === cleanContentCandidate.toLowerCase()) {
-          matchedContentAsSchema = r["name"];
-        }
-      }
-    }
-    if (matchedAttachedSchema !== undefined) {
-      const candidateContentBase = unquoteIdentifier(effectiveContentTable);
-      const mainSourceCheck = await adapter.executeReadQuery(
-        "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
-        [candidateContentBase],
-      );
-      if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
-        explicitSchema = matchedAttachedSchema;
-        targetTableName = effectiveContentTable;
-        effectiveContentTable = undefined;
-        validateIdentifierReference(targetTableName);
-      }
-    } else if (matchedContentAsSchema !== undefined) {
-      const mainSourceCheck = await adapter.executeReadQuery(
-        "SELECT type FROM pragma_table_list WHERE LOWER(schema) = 'main' AND LOWER(name) = LOWER(?) AND type != 'virtual'",
-        [cleanContentCandidate],
-      );
-      if (!mainSourceCheck.rows || mainSourceCheck.rows.length === 0) {
-        explicitSchema = matchedContentAsSchema;
-        effectiveContentTable = undefined;
-      }
-    }
+    const implicitResolved = await resolveCodeModeImplicitFtsSchema(
+      adapter,
+      targetTableName,
+      effectiveContentTable,
+    );
+    explicitSchema = implicitResolved.explicitSchema;
+    targetTableName = implicitResolved.targetTableName;
+    effectiveContentTable = implicitResolved.effectiveContentTable;
   }
 
-  const targetParsed = parseTableReference(targetTableName);
-  let tSchema: string | null = null;
-  let targetTableBaseName = targetParsed.table;
-  let safeTargetTable = "";
-
-  if (targetParsed.schema !== undefined) {
-    if (targetParsed.schema !== "") {
-      const dbList = await adapter.executeReadQuery("PRAGMA database_list");
-      const isRealSchema = (dbList.rows ?? []).some(
-        (r) =>
-          String(r["name"]).toLowerCase() ===
-          targetParsed.schema?.toLowerCase(),
-      );
-      if (isRealSchema) {
-        tSchema = targetParsed.schema;
-        if (
-          explicitSchema !== null &&
-          tSchema.toLowerCase() !== explicitSchema.toLowerCase()
-        ) {
-          throw new ValidationError(
-            `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
-          );
-        }
-        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
-      } else {
-        targetTableBaseName = unquoteIdentifier(targetTableName);
-        if (explicitSchema !== null) {
-          tSchema = explicitSchema;
-          safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
-        } else {
-          safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
-        }
-      }
-    } else {
-      targetTableBaseName = unquoteIdentifier(targetTableName);
-      if (explicitSchema !== null) {
-        tSchema = explicitSchema;
-        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
-      } else {
-        safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
-      }
-    }
-  } else {
-    const innerTargetParsed = isCodeMode
-      ? parseTableReference(unquoteIdentifier(targetTableName))
-      : { schema: undefined, table: targetTableBaseName };
-    if (
-      innerTargetParsed.schema !== undefined &&
-      innerTargetParsed.schema !== "" &&
-      innerTargetParsed.table.trim() !== ""
-    ) {
-      const dbList = await adapter.executeReadQuery("PRAGMA database_list");
-      const matchedInnerSchema = (dbList.rows ?? []).find(
-        (r) =>
-          typeof r["name"] === "string" &&
-          r["name"].toLowerCase() === innerTargetParsed.schema?.toLowerCase(),
-      );
-      if (
-        matchedInnerSchema !== undefined &&
-        typeof matchedInnerSchema["name"] === "string"
-      ) {
-        tSchema = matchedInnerSchema["name"];
-        if (
-          explicitSchema !== null &&
-          tSchema.toLowerCase() !== explicitSchema.toLowerCase()
-        ) {
-          throw new ValidationError(
-            `FTS table '${targetTableName}' and schema '${explicitSchema}' must be in the same schema.`,
-          );
-        }
-        targetTableBaseName = innerTargetParsed.table;
-        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
-      }
-    }
-    if (safeTargetTable === "") {
-      if (explicitSchema !== null) {
-        tSchema = explicitSchema;
-        safeTargetTable = `${quoteSingleIdentifier(tSchema)}.${quoteSingleIdentifier(targetTableBaseName)}`;
-      } else {
-        safeTargetTable = quoteSingleIdentifier(targetTableBaseName);
-      }
-    }
-  }
+  const { tSchema, targetTableBaseName, safeTargetTable } =
+    await resolveFtsTargetNameAndSchema(
+      adapter,
+      targetTableName,
+      explicitSchema,
+      isCodeMode,
+    );
 
   if (targetTableBaseName.toLowerCase().startsWith("sqlite_")) {
     throw new ValidationError(

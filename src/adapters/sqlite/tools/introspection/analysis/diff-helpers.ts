@@ -4,6 +4,8 @@
  * Pure comparison helpers and raw endpoint inspection for sqlite_schema_diff.
  */
 
+import { isMap, isSet } from "node:util/types";
+
 export type DiffSection = "tables" | "views" | "indexes" | "triggers";
 export type Severity = "none" | "low" | "medium" | "high";
 
@@ -61,21 +63,12 @@ export function inspectRawDiffEndpoint(raw: unknown): {
       }
     }
   }
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    val = Array.from(val as Iterable<unknown>);
+  if (isSet(val)) {
+    val = Array.from(val);
   }
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
+  if (isMap(val)) {
     val = Object.fromEntries(
-      Array.from((val as Map<unknown, unknown>).entries(), ([k, v]) => [
-        String(k),
-        v,
-      ]),
+      Array.from(val.entries(), ([k, v]) => [String(k), v]),
     );
   }
   if (Array.isArray(val)) {

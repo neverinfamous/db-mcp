@@ -120,55 +120,61 @@ export async function isMigrationTableInitialized(
   return false;
 }
 
-/**
- * Validates migration SQL to prevent unauthorized commands
- */
-export function validateMigrationSql(sql: string): void {
+function replaceSqlTokenForValidation(
+  match: string,
+  s1: string | undefined,
+  s2: string | undefined,
+  s3: string | undefined,
+  s4: string | undefined,
+  comment: string | undefined,
+): string {
+  if (comment !== undefined) return " ";
+
+  // If it's an identifier (s2, s3, s4), check if it references the tracking table or blocked functions
+  if (s2 !== undefined || s3 !== undefined || s4 !== undefined) {
+    const identifier = match
+      .slice(1, -1)
+      .replace(/""/g, '"')
+      .replace(/``/g, "`")
+      .trim()
+      .toUpperCase();
+    if (identifier === MIGRATIONS_TABLE.toUpperCase()) {
+      throw new ValidationError(
+        `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
+      );
+    }
+    if (identifier === "LOAD_EXTENSION") {
+      throw new ValidationError(
+        `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`
+      );
+    }
+    return " __MCP_TOKEN__ ";
+  }
+
+  // If it's a string literal (s1), check if it references the tracking table and replace with token placeholder
+  if (s1 !== undefined) {
+    const literal = match
+      .slice(1, -1)
+      .replace(/''/g, "'")
+      .trim()
+      .toUpperCase();
+    if (literal === MIGRATIONS_TABLE.toUpperCase()) {
+      throw new ValidationError(
+        `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
+      );
+    }
+    return " __MCP_TOKEN__ ";
+  }
+
+  return match;
+}
+
+function stripSqlCommentsAndLiterals(sql: string): string {
   // Use a single tokenizer pass to safely remove string literals, quoted identifiers, and comments.
   // This prevents injection bypasses where a string literal contains a comment marker (e.g. '--').
   const cleanSql = sql.replace(
     /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
-    (match, s1, s2, s3, s4, comment) => {
-      if (comment !== undefined) return " ";
-      
-      // If it's an identifier (s2, s3, s4), check if it references the tracking table or blocked functions
-      if (s2 !== undefined || s3 !== undefined || s4 !== undefined) {
-        const identifier = match
-          .slice(1, -1)
-          .replace(/""/g, '"')
-          .replace(/``/g, "`")
-          .trim()
-          .toUpperCase();
-        if (identifier === MIGRATIONS_TABLE.toUpperCase()) {
-          throw new ValidationError(
-            `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
-          );
-        }
-        if (identifier === "LOAD_EXTENSION") {
-          throw new ValidationError(
-            `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`
-          );
-        }
-        return " __MCP_TOKEN__ ";
-      }
-      
-      // If it's a string literal (s1), check if it references the tracking table and replace with token placeholder
-      if (s1 !== undefined) {
-        const literal = match
-          .slice(1, -1)
-          .replace(/''/g, "'")
-          .trim()
-          .toUpperCase();
-        if (literal === MIGRATIONS_TABLE.toUpperCase()) {
-          throw new ValidationError(
-            `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
-          );
-        }
-        return " __MCP_TOKEN__ ";
-      }
-      
-      return match;
-    }
+    replaceSqlTokenForValidation,
   );
 
   if (cleanSql.includes("/*")) {
@@ -183,6 +189,10 @@ export function validateMigrationSql(sql: string): void {
     );
   }
 
+  return cleanSql;
+}
+
+function assertNoDisallowedMigrationCommands(cleanSql: string): void {
   const upperSql = cleanSql.toUpperCase();
   // Remove CASE ... END blocks so they don't interfere with BEGIN ... END trigger matching.
   // Use a loop to correctly handle nested CASE statements, never crossing statement semicolons (;).
@@ -226,6 +236,14 @@ export function validateMigrationSql(sql: string): void {
       `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`,
     );
   }
+}
+
+/**
+ * Validates migration SQL to prevent unauthorized commands
+ */
+export function validateMigrationSql(sql: string): void {
+  const cleanSql = stripSqlCommentsAndLiterals(sql);
+  assertNoDisallowedMigrationCommands(cleanSql);
 }
 
 /**

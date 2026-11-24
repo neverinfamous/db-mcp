@@ -8,10 +8,6 @@
 
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
-import {
   hasCodeModeDirtySearchValue,
   hasOwnProtoOrSymbols,
   unwrapAdvancedHybridContainer,
@@ -23,225 +19,28 @@ import {
   isBigIntTypedArray,
   isBinaryBufferOrView,
   isNumericTypedArray,
-  normalizeWherePolymorphism,
   pickAliasValue,
   qualifyWithSchema,
   unwrapSingleColumnValue,
 } from "./search-helpers.js";
+import {
+  ADVANCED_CONSUMED_ALIASES,
+  HYBRID_CONSUMED_ALIASES,
+  assignOrDelete,
+  cleanWhereKeys,
+  normalizeCamelCaseKeys,
+  omitKeys,
+  qualifyTableWithExplicitSchema,
+} from "./search-advanced-hybrid-aliases.js";
 
 export { INVALID_ADVANCED_HYBRID_INPUT };
 
-const ADVANCED_CONSUMED_ALIASES = [
-  "database",
-  "db",
-  "alias",
-  "tableName",
-  "name",
-  "tbl",
-  "columnName",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "cols",
-  "fields",
-  "query",
-  "search",
-  "term",
-  "q",
-  "text",
-  "value",
-  "technique",
-  "methods",
-  "method",
-  "threshold",
-  "minSimilarity",
-  "similarityThreshold",
-  "facets",
-  "returnFacets",
-  "maxResults",
-  "maxRows",
-  "topK",
-  "skip",
-  "condition",
-  "filter",
-  "where",
-] as const;
-
-const HYBRID_CONSUMED_ALIASES = [
-  "database",
-  "db",
-  "alias",
-  "tableName",
-  "name",
-  "tbl",
-  "searchTerm",
-  "search",
-  "text",
-  "term",
-  "q",
-  "vectorCol",
-  "vecCol",
-  "embeddingColumn",
-  "vecColumn",
-  "column",
-  "columnName",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "cols",
-  "fields",
-  "embedding",
-  "vec",
-  "vector",
-  "fts",
-  "ftsIndex",
-  "k",
-  "distanceMetric",
-  "similarityMetric",
-  "textWeight",
-  "vecWeight",
-  "embeddingWeight",
-  "maxResults",
-  "maxRows",
-  "topK",
-  "skip",
-  "condition",
-  "filter",
-  "where",
-] as const;
-
-function normalizeCamelCaseKeys(
-  val: Record<string, unknown>,
-): Record<string, unknown> {
-  const res: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val)) {
-    const camel = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
-    if (k === camel || !(camel in res)) {
-      res[camel] = v;
-    }
-  }
-  return res;
-}
-
-function omitKeys(
-  obj: Record<string, unknown>,
-  keys: readonly string[],
-): Record<string, unknown> {
-  const excluded = new Set(keys);
-  return Object.fromEntries(
-    Object.entries(obj).filter(([k, v]) => !excluded.has(k) && v !== undefined),
-  );
-}
-
-function assignOrDelete(
-  obj: Record<string, unknown>,
-  key: string,
-  val: unknown,
-): void {
-  if (val !== undefined) {
-    obj[key] = val;
-  } else {
-    Reflect.deleteProperty(obj, key);
-  }
-}
-
-function cleanWhereKeys(res: Record<string, unknown>): void {
-  if (res["whereClause"] === undefined || res["whereClause"] === null) {
-    delete res["whereClause"];
-  }
-  if (res["conditions"] === undefined || res["conditions"] === null) {
-    delete res["conditions"];
-  }
-  normalizeWherePolymorphism(res);
-  if (res["conditions"] === undefined || res["conditions"] === null) {
-    delete res["conditions"];
-  }
-  if (res["whereClause"] === undefined || res["whereClause"] === null) {
-    delete res["whereClause"];
-  }
-}
-
-function qualifyTableWithExplicitSchema(
+function resolveAdvancedSearchFields(
+  res: Record<string, unknown>,
   rawSchema: unknown,
-  rawTable: unknown,
-): unknown {
-  if (
-    typeof rawSchema === "string" &&
-    typeof rawTable === "string" &&
-    rawTable.trim() !== ""
-  ) {
-    const rawSchemaTrimmed = rawSchema.trim();
-    const rawSchemaUnquoted = unquoteIdentifier(rawSchemaTrimmed);
-    if (rawSchemaTrimmed === "" || rawSchemaUnquoted.trim() === "") {
-      return rawTable;
-    }
-    const rawTableTrimmed = rawTable.trim();
-    const rawTableUnquoted = unquoteIdentifier(rawTableTrimmed);
-    const parsed = parseTableReference(rawTableTrimmed);
-    if (parsed.schema === undefined) {
-      const isSimple =
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchemaUnquoted) &&
-        /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTableUnquoted);
-      return isSimple
-        ? `${rawSchemaUnquoted}.${rawTableUnquoted}`
-        : `"${rawSchemaUnquoted.replace(/"/g, '""')}"."${rawTableUnquoted.replace(/"/g, '""')}"`;
-    }
-    if (
-      parsed.schema === "" ||
-      parsed.schema.toLowerCase() !== rawSchemaUnquoted.toLowerCase()
-    ) {
-      return `"${rawSchemaUnquoted.replace(/"/g, '""')}"."${rawTableUnquoted.replace(/"/g, '""')}"`;
-    }
-    return rawTable;
-  }
-  return qualifyWithSchema(rawSchema, rawTable);
-}
-
-/**
- * Preprocess `sqlite_advanced_search` Code Mode input before strict post-preprocess validation.
- */
-export function preprocessAdvancedToolInput(rawVal: unknown): unknown {
-  if (
-    typeof rawVal === "symbol" ||
-    typeof rawVal === "function" ||
-    (typeof rawVal === "object" && rawVal !== null && hasOwnProtoOrSymbols(rawVal)) ||
-    hasCodeModeDirtySearchValue(rawVal, false)
-  ) {
-    return INVALID_ADVANCED_HYBRID_INPUT;
-  }
-  const val = unwrapAdvancedHybridContainer(rawVal, "advanced");
-  if (hasCodeModeDirtySearchValue(val, false)) {
-    return INVALID_ADVANCED_HYBRID_INPUT;
-  }
-  if (!isRecord(val)) {
-    return val;
-  }
-
-  const res = normalizeCamelCaseKeys(val);
-  promoteMissingStringAlias(res, "schema", ["database", "db", "alias"]);
-
-  const rawSchema = unwrapSingleColumnValue(res["schema"]);
-  const rawTable = unwrapSingleColumnValue(
-    pickAliasValue(res["table"], res["tableName"], res["name"], res["tbl"]),
-  );
-  const rawColumn = unwrapSingleColumnValue(
-    pickAliasValue(
-      res["column"],
-      res["columnName"],
-      res["col"],
-      res["field"],
-      res["columns"],
-      res["columnNames"],
-      res["cols"],
-      res["fields"],
-    ),
-  );
-  const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
-  const table = qualifyTableWithExplicitSchema(rawSchema, derived.table);
-  const column = derived.column;
-
+  table: unknown,
+  column: unknown,
+): void {
   const searchTerm = unwrapSingleColumnValue(
     pickAliasValue(
       res["searchTerm"],
@@ -287,24 +86,22 @@ export function preprocessAdvancedToolInput(rawVal: unknown): unknown {
   assignOrDelete(res, "includeFacets", includeFacets);
   assignOrDelete(res, "limit", limit);
   assignOrDelete(res, "offset", offset);
-
-  cleanWhereKeys(res);
-  return omitKeys(res, ADVANCED_CONSUMED_ALIASES);
 }
 
 /**
- * Preprocess `sqlite_hybrid_search` Code Mode input before strict post-preprocess validation.
+ * Preprocess `sqlite_advanced_search` Code Mode input before strict post-preprocess validation.
  */
-export function preprocessHybridToolInput(rawVal: unknown): unknown {
+export function preprocessAdvancedToolInput(rawVal: unknown): unknown {
   if (
     typeof rawVal === "symbol" ||
     typeof rawVal === "function" ||
-    (typeof rawVal === "object" && rawVal !== null && hasOwnProtoOrSymbols(rawVal))
+    (typeof rawVal === "object" && rawVal !== null && hasOwnProtoOrSymbols(rawVal)) ||
+    hasCodeModeDirtySearchValue(rawVal, false)
   ) {
     return INVALID_ADVANCED_HYBRID_INPUT;
   }
-  const val = unwrapAdvancedHybridContainer(rawVal, "hybrid");
-  if (hasCodeModeDirtySearchValue(val, true)) {
+  const val = unwrapAdvancedHybridContainer(rawVal, "advanced");
+  if (hasCodeModeDirtySearchValue(val, false)) {
     return INVALID_ADVANCED_HYBRID_INPUT;
   }
   if (!isRecord(val)) {
@@ -318,16 +115,30 @@ export function preprocessHybridToolInput(rawVal: unknown): unknown {
   const rawTable = unwrapSingleColumnValue(
     pickAliasValue(res["table"], res["tableName"], res["name"], res["tbl"]),
   );
-  const query = unwrapSingleColumnValue(
+  const rawColumn = unwrapSingleColumnValue(
     pickAliasValue(
-      res["query"],
-      res["searchTerm"],
-      res["search"],
-      res["text"],
-      res["term"],
-      res["q"],
+      res["column"],
+      res["columnName"],
+      res["col"],
+      res["field"],
+      res["columns"],
+      res["columnNames"],
+      res["cols"],
+      res["fields"],
     ),
   );
+  const derived = deriveTableFromQualifiedColumn(rawTable, rawColumn);
+  const table = qualifyTableWithExplicitSchema(rawSchema, derived.table);
+
+  resolveAdvancedSearchFields(res, rawSchema, table, derived.column);
+  cleanWhereKeys(res);
+  return omitKeys(res, ADVANCED_CONSUMED_ALIASES);
+}
+
+function resolveHybridVectorInputs(res: Record<string, unknown>): {
+  vectorColumn: unknown;
+  queryVector: unknown;
+} {
   let vectorColumn = unwrapSingleColumnValue(
     pickAliasValue(
       res["vectorColumn"],
@@ -373,11 +184,17 @@ export function preprocessHybridToolInput(rawVal: unknown): unknown {
       queryVector = res["vector"];
     }
   }
+  return { vectorColumn, queryVector };
+}
 
-  const derived = deriveTableFromQualifiedColumn(rawTable, vectorColumn);
-  const table = qualifyTableWithExplicitSchema(rawSchema, derived.table);
-  vectorColumn = derived.column;
-
+function assignHybridScalarOptions(
+  res: Record<string, unknown>,
+  rawSchema: unknown,
+  table: unknown,
+  query: unknown,
+  vectorColumn: unknown,
+  queryVector: unknown,
+): void {
   const rawFtsTable = unwrapSingleColumnValue(
     pickAliasValue(res["ftsTable"], res["fts"], res["ftsIndex"]),
   );
@@ -388,7 +205,6 @@ export function preprocessHybridToolInput(rawVal: unknown): unknown {
       ? rawSchema
       : undefined;
   const ftsTable = qualifyWithSchema(effectiveFtsSchema, rawFtsTable);
-
   const rrfK = pickAliasValue(res["rrfK"], res["k"]);
   const ftsWeight = pickAliasValue(res["ftsWeight"], res["textWeight"]);
   const vectorWeight = pickAliasValue(
@@ -423,7 +239,56 @@ export function preprocessHybridToolInput(rawVal: unknown): unknown {
   assignOrDelete(res, "metric", metric);
   assignOrDelete(res, "limit", limit);
   assignOrDelete(res, "offset", offset);
+}
 
+/**
+ * Preprocess `sqlite_hybrid_search` Code Mode input before strict post-preprocess validation.
+ */
+export function preprocessHybridToolInput(rawVal: unknown): unknown {
+  if (
+    typeof rawVal === "symbol" ||
+    typeof rawVal === "function" ||
+    (typeof rawVal === "object" && rawVal !== null && hasOwnProtoOrSymbols(rawVal))
+  ) {
+    return INVALID_ADVANCED_HYBRID_INPUT;
+  }
+  const val = unwrapAdvancedHybridContainer(rawVal, "hybrid");
+  if (hasCodeModeDirtySearchValue(val, true)) {
+    return INVALID_ADVANCED_HYBRID_INPUT;
+  }
+  if (!isRecord(val)) {
+    return val;
+  }
+
+  const res = normalizeCamelCaseKeys(val);
+  promoteMissingStringAlias(res, "schema", ["database", "db", "alias"]);
+
+  const rawSchema = unwrapSingleColumnValue(res["schema"]);
+  const rawTable = unwrapSingleColumnValue(
+    pickAliasValue(res["table"], res["tableName"], res["name"], res["tbl"]),
+  );
+  const query = unwrapSingleColumnValue(
+    pickAliasValue(
+      res["query"],
+      res["searchTerm"],
+      res["search"],
+      res["text"],
+      res["term"],
+      res["q"],
+    ),
+  );
+  const vecInputs = resolveHybridVectorInputs(res);
+  const derived = deriveTableFromQualifiedColumn(rawTable, vecInputs.vectorColumn);
+  const table = qualifyTableWithExplicitSchema(rawSchema, derived.table);
+
+  assignHybridScalarOptions(
+    res,
+    rawSchema,
+    table,
+    query,
+    derived.column,
+    vecInputs.queryVector,
+  );
   cleanWhereKeys(res);
   return omitKeys(res, HYBRID_CONSUMED_ALIASES);
 }

@@ -234,6 +234,72 @@ export function validateAggregateFunction(fn: string): void {
 // Safe Expression Validation (C-3)
 // =============================================================================
 
+function stripAndValidateExpressionSyntax(
+  expr: string,
+  param: string,
+): { strippedExpr: string; topLevelExpr: string } {
+  let inQuote: string | null = null;
+  let parenDepth = 0;
+  let strippedExpr = "";
+  let topLevelExpr = "";
+
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (inQuote !== null) {
+      if (ch === inQuote && i + 1 < expr.length && expr[i + 1] === inQuote) {
+        i++; // escaped quote
+        continue;
+      }
+      if (ch === inQuote || (inQuote === "[" && ch === "]")) {
+        inQuote = null;
+        strippedExpr += " ";
+        if (parenDepth === 0) topLevelExpr += " ";
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      inQuote = ch;
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth++;
+    } else if (ch === ")") {
+      parenDepth--;
+      if (parenDepth < 0) {
+        throw new ValidationError(
+          `Invalid ${param}: unbalanced parentheses in expression`,
+          "INVALID_EXPRESSION",
+        );
+      }
+    } else if (ch === "," && parenDepth === 0) {
+      throw new ValidationError(
+        `Invalid ${param}: multiple expressions or top-level commas are not allowed`,
+        "INVALID_EXPRESSION",
+      );
+    }
+    strippedExpr += ch ?? "";
+    if (parenDepth === 0 && ch !== "(" && ch !== ")") {
+      topLevelExpr += ch ?? "";
+    }
+  }
+
+  if (inQuote !== null) {
+    throw new ValidationError(
+      `Invalid ${param}: unclosed quote in expression`,
+      "INVALID_EXPRESSION",
+    );
+  }
+  if (parenDepth !== 0) {
+    throw new ValidationError(
+      `Invalid ${param}: unbalanced parentheses in expression`,
+      "INVALID_EXPRESSION",
+    );
+  }
+
+  return { strippedExpr, topLevelExpr };
+}
+
 /**
  * Validate a SQL expression for safe interpolation into SQL.
  * Used when allowExpressions=true in JSON aggregations.
@@ -256,66 +322,10 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  // Verify balanced quotes and parentheses while stripping literals in a single pass
-  let inQuote: string | null = null;
-  let parenDepth = 0;
-  let strippedExpr = "";
-  let topLevelExpr = "";
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i];
-    if (inQuote !== null) {
-      if (ch === inQuote) {
-        if (i + 1 < expr.length && expr[i + 1] === inQuote) {
-          i++; // escaped quote
-        } else {
-          inQuote = null;
-          strippedExpr += " ";
-          if (parenDepth === 0) topLevelExpr += " ";
-        }
-      } else if (inQuote === "[" && ch === "]") {
-        inQuote = null;
-        strippedExpr += " ";
-        if (parenDepth === 0) topLevelExpr += " ";
-      }
-    } else {
-      if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
-        inQuote = ch;
-      } else {
-        if (ch === "(") {
-          parenDepth++;
-        } else if (ch === ")") {
-          parenDepth--;
-          if (parenDepth < 0) {
-            throw new ValidationError(
-              `Invalid ${param}: unbalanced parentheses in expression`,
-              "INVALID_EXPRESSION",
-            );
-          }
-        } else if (ch === "," && parenDepth === 0) {
-          throw new ValidationError(
-            `Invalid ${param}: multiple expressions or top-level commas are not allowed`,
-            "INVALID_EXPRESSION",
-          );
-        }
-        strippedExpr += ch ?? "";
-        if (parenDepth === 0 && ch !== "(" && ch !== ")") {
-          topLevelExpr += ch ?? "";
-        }
-      }
-    }
-  }
-  if (inQuote !== null) {
-    throw new ValidationError(
-      `Invalid ${param}: unclosed quote in expression`,
-      "INVALID_EXPRESSION",
-    );
-  }
-  if (parenDepth !== 0) {
-    throw new ValidationError(
-      `Invalid ${param}: unbalanced parentheses in expression`,
-      "INVALID_EXPRESSION",
-    );
-  }
+  const { strippedExpr, topLevelExpr } = stripAndValidateExpressionSyntax(
+    expr,
+    param,
+  );
   if (/\bas\b/i.test(topLevelExpr)) {
     throw new ValidationError(
       `Invalid ${param}: column aliases (AS) are not allowed in ${param}`,
@@ -323,7 +333,6 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  // Disallow forbidden SQL keywords
   if (
     /\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table|pragma|attach|detach|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|replace|explain|over|filter|window)\b/i.test(
       strippedExpr,
@@ -339,7 +348,6 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  // Disallow dangerous SQLite functions
   if (
     /\b(load_extension|randomblob|zeroblob|fts3_tokenizer|writefile|readfile)\s*\(/i.test(
       strippedExpr,
@@ -351,7 +359,6 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  // Disallow aggregate functions inside scalar column extraction expressions
   if (
     /\b(count|sum|avg|min|max|group_concat|total|json_group_array|json_group_object)\s*\(/i.test(
       strippedExpr,
@@ -367,7 +374,6 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  // Check for semi-colons, comments
   if (/[;]|(--)|(\/\*)|(\*\/)/.test(strippedExpr)) {
     throw new ValidationError(
       `Invalid ${param}: contains forbidden characters (;, --, /*)`,

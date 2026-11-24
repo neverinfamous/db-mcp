@@ -1,4 +1,4 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
+import { buildWhereClause, type WhereCondition } from "../../../../utils/where-clause.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
@@ -29,6 +29,107 @@ import {
   normalizeJulianDiffValue,
 } from "./datetime-context.js";
 
+function appendDateWhereAndLimit(
+  baseQuery: string,
+  target: { safeTable: string; schema: string; table: string },
+  resolvedColMap: ReadonlyMap<string, string>,
+  conditions: WhereCondition[] | undefined,
+  whereClause: string | undefined,
+  limit: number | null | undefined,
+  queryParams: unknown[],
+): string {
+  let query = baseQuery;
+  const normalizedConditions =
+    conditions !== undefined
+      ? normalizeConvenienceConditions(
+          conditions,
+          target.table,
+          resolvedColMap,
+          target.schema,
+        )
+      : undefined;
+  const { sql: whereSql, params: whereParams } = buildWhereClause(
+    normalizedConditions,
+    whereClause,
+  );
+  if (whereSql !== "") {
+    query += ` WHERE ${whereSql}`;
+    queryParams.push(...whereParams);
+  }
+  if (limit !== undefined && limit !== null) {
+    query += ` LIMIT ${limit}`;
+  }
+  return query;
+}
+
+async function handleDateAdd(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: z.infer<typeof DateAddDirectPostPreprocessSchema>;
+  try {
+    // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/scalar
+    // coercions behind context.isCodeMode === true so Direct MCP validates literally.
+    const candidateParams = isCodeMode
+      ? await preprocessDateMathParams(adapter, params)
+      : params;
+    input = isCodeMode
+      ? DateAddCodeModeValidationSchema.parse(candidateParams)
+      : DateAddValidationSchema.parse(candidateParams);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  const { table, column, amount, unit, limit, selectColumns } = input;
+  const tableError = await validateConvenienceTableExists(
+    adapter,
+    table,
+    isCodeMode,
+  );
+  if (tableError) return tableError;
+
+  const queryParams: unknown[] = [];
+  try {
+    const ctx = await prepareDateMathContext(
+      adapter,
+      table,
+      [column],
+      selectColumns,
+      input.conditions,
+      isCodeMode,
+    );
+    const formattedColumn = formatDateOperand(
+      column,
+      ctx.target.table,
+      ctx.resolvedColMap,
+      ctx.target.schema,
+    );
+    const modifier = `${amount > 0 ? "+" : ""}${amount} ${unit}`;
+    const baseQuery = `SELECT ${ctx.selectCols}datetime(${formattedColumn}, 'auto', '${modifier}') as date_add_result FROM ${ctx.target.safeTable}`;
+    const query = appendDateWhereAndLimit(
+      baseQuery,
+      ctx.target,
+      ctx.resolvedColMap,
+      input.conditions,
+      input.whereClause,
+      limit,
+      queryParams,
+    );
+
+    const result = await adapter.executeReadQuery(query, queryParams);
+    return {
+      success: true,
+      rows: result.rows,
+      count: result.rows?.length ?? 0,
+      executionTimeMs: result.executionTimeMs,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
 /**
  * Add time to a date column
  */
@@ -41,103 +142,98 @@ export function createDateAddTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DateMathOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Date/Time Add"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      let input: z.infer<typeof DateAddDirectPostPreprocessSchema>;
-      try {
-        // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/scalar
-        // coercions behind context.isCodeMode === true so Direct MCP validates literally.
-        const candidateParams = isCodeMode
-          ? await preprocessDateMathParams(adapter, params)
-          : params;
-        input = isCodeMode
-          ? DateAddCodeModeValidationSchema.parse(candidateParams)
-          : DateAddValidationSchema.parse(candidateParams);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      const { table, column, amount, unit, limit, selectColumns } = input;
-
-      const tableError = await validateConvenienceTableExists(
-        adapter,
-        table,
-        isCodeMode,
-      );
-      if (tableError) return tableError;
-
-      let target: { safeTable: string; schema: string; table: string };
-      let formattedColumn: string;
-      let selectCols: string;
-      let resolvedColMap: Map<string, string>;
-      try {
-        const ctx = await prepareDateMathContext(
-          adapter,
-          table,
-          [column],
-          selectColumns,
-          input.conditions,
-          isCodeMode,
-        );
-        target = ctx.target;
-        selectCols = ctx.selectCols;
-        resolvedColMap = ctx.resolvedColMap;
-        formattedColumn = formatDateOperand(
-          column,
-          target.table,
-          resolvedColMap,
-          target.schema,
-        );
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      // Map unit to SQLite modifier
-      const modifier = `${amount > 0 ? "+" : ""}${amount} ${unit}`;
-
-      const queryParams: unknown[] = [];
-      let query = `SELECT ${selectCols}datetime(${formattedColumn}, 'auto', '${modifier}') as date_add_result FROM ${target.safeTable}`;
-
-      try {
-        const normalizedConditions =
-          input.conditions !== undefined
-            ? normalizeConvenienceConditions(
-                input.conditions,
-                target.table,
-                resolvedColMap,
-                target.schema,
-              )
-            : undefined;
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          normalizedConditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          query += ` WHERE ${whereSql}`;
-          queryParams.push(...whereParams);
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      if (limit !== undefined && limit !== null) {
-        query += ` LIMIT ${limit}`;
-      }
-
-      try {
-        const result = await adapter.executeReadQuery(query, queryParams);
-
-        return {
-          success: true,
-          rows: result.rows,
-          count: result.rows?.length ?? 0,
-          executionTimeMs: result.executionTimeMs,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleDateAdd(adapter, params, context),
   };
+}
+
+function getDiffUnitMultiplier(
+  unit: "days" | "hours" | "minutes" | "seconds",
+): number {
+  if (unit === "hours") return 24;
+  if (unit === "minutes") return 24 * 60;
+  if (unit === "seconds") return 24 * 60 * 60;
+  return 1;
+}
+
+async function handleDateDiff(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: z.infer<typeof DateDiffDirectPostPreprocessSchema>;
+  try {
+    // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/scalar
+    // coercions behind context.isCodeMode === true so Direct MCP validates literally.
+    const candidateParams = isCodeMode
+      ? await preprocessDateMathParams(adapter, params)
+      : params;
+    input = isCodeMode
+      ? DateDiffCodeModeValidationSchema.parse(candidateParams)
+      : DateDiffValidationSchema.parse(candidateParams);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  const { table, column1, column2, unit, limit, selectColumns } = input;
+  const tableError = await validateConvenienceTableExists(
+    adapter,
+    table,
+    isCodeMode,
+  );
+  if (tableError) return tableError;
+
+  const queryParams: unknown[] = [];
+  try {
+    const ctx = await prepareDateMathContext(
+      adapter,
+      table,
+      [column1, column2],
+      selectColumns,
+      input.conditions,
+      isCodeMode,
+    );
+    const quotedCol1 = formatDateOperand(
+      column1,
+      ctx.target.table,
+      ctx.resolvedColMap,
+      ctx.target.schema,
+    );
+    const quotedCol2 = formatDateOperand(
+      column2,
+      ctx.target.table,
+      ctx.resolvedColMap,
+      ctx.target.schema,
+    );
+    const multiplier = getDiffUnitMultiplier(unit);
+    const diffExpr = `(julianday(${quotedCol1}, 'auto') - julianday(${quotedCol2}, 'auto')) * ${multiplier}`;
+    const baseQuery = `SELECT ${ctx.selectCols}${diffExpr} as date_diff_result FROM ${ctx.target.safeTable}`;
+    const query = appendDateWhereAndLimit(
+      baseQuery,
+      ctx.target,
+      ctx.resolvedColMap,
+      input.conditions,
+      input.whereClause,
+      limit,
+      queryParams,
+    );
+
+    const result = await adapter.executeReadQuery(query, queryParams);
+    const normalizedRows = result.rows?.map((row) => ({
+      ...row,
+      date_diff_result: normalizeJulianDiffValue(row["date_diff_result"], unit),
+    }));
+
+    return {
+      success: true,
+      rows: normalizedRows,
+      count: normalizedRows?.length ?? 0,
+      executionTimeMs: result.executionTimeMs,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 /**
@@ -152,119 +248,7 @@ export function createDateDiffTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: DateMathOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Date/Time Diff"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      let input: z.infer<typeof DateDiffDirectPostPreprocessSchema>;
-      try {
-        // [INVARIANT] Gate Code Mode container/swapped-schema/omitted-table/scalar
-        // coercions behind context.isCodeMode === true so Direct MCP validates literally.
-        const candidateParams = isCodeMode
-          ? await preprocessDateMathParams(adapter, params)
-          : params;
-        input = isCodeMode
-          ? DateDiffCodeModeValidationSchema.parse(candidateParams)
-          : DateDiffValidationSchema.parse(candidateParams);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      const { table, column1, column2, unit, limit, selectColumns } = input;
-
-      const tableError = await validateConvenienceTableExists(
-        adapter,
-        table,
-        isCodeMode,
-      );
-      if (tableError) return tableError;
-
-      let target: { safeTable: string; schema: string; table: string };
-      let quotedCol1: string;
-      let quotedCol2: string;
-      let selectCols: string;
-      let resolvedColMap: Map<string, string>;
-      try {
-        const ctx = await prepareDateMathContext(
-          adapter,
-          table,
-          [column1, column2],
-          selectColumns,
-          input.conditions,
-          isCodeMode,
-        );
-        target = ctx.target;
-        selectCols = ctx.selectCols;
-        resolvedColMap = ctx.resolvedColMap;
-        quotedCol1 = formatDateOperand(
-          column1,
-          target.table,
-          resolvedColMap,
-          target.schema,
-        );
-        quotedCol2 = formatDateOperand(
-          column2,
-          target.table,
-          resolvedColMap,
-          target.schema,
-        );
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      // SQLite's julianday() returns days. We convert based on requested unit.
-      let multiplier = 1;
-      if (unit === "hours") multiplier = 24;
-      else if (unit === "minutes") multiplier = 24 * 60;
-      else if (unit === "seconds") multiplier = 24 * 60 * 60;
-
-      const diffExpr = `(julianday(${quotedCol1}, 'auto') - julianday(${quotedCol2}, 'auto')) * ${multiplier}`;
-
-      const queryParams: unknown[] = [];
-      let query = `SELECT ${selectCols}${diffExpr} as date_diff_result FROM ${target.safeTable}`;
-      try {
-        const normalizedConditions =
-          input.conditions !== undefined
-            ? normalizeConvenienceConditions(
-                input.conditions,
-                target.table,
-                resolvedColMap,
-                target.schema,
-              )
-            : undefined;
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          normalizedConditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          query += ` WHERE ${whereSql}`;
-          queryParams.push(...whereParams);
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      if (limit !== undefined && limit !== null) {
-        query += ` LIMIT ${limit}`;
-      }
-
-      try {
-        const result = await adapter.executeReadQuery(query, queryParams);
-        const normalizedRows = result.rows?.map((row) => ({
-          ...row,
-          date_diff_result: normalizeJulianDiffValue(
-            row["date_diff_result"],
-            unit,
-          ),
-        }));
-
-        return {
-          success: true,
-          rows: normalizedRows,
-          count: normalizedRows?.length ?? 0,
-          executionTimeMs: result.executionTimeMs,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleDateDiff(adapter, params, context),
   };
 }

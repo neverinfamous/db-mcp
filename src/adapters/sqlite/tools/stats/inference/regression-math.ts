@@ -37,24 +37,38 @@ export function computeSpreadPowerOf2Scale(
 export const buildShiftedIntExpr = (safeCol: string, intMin: string): string =>
   `(CASE WHEN typeof(${safeCol}) = 'integer' THEN CAST(${safeCol} - CAST('${intMin}' AS INTEGER) AS REAL) WHEN typeof(${safeCol}) = 'real' AND ${safeCol} >= -9223372036854774784.0 AND ${safeCol} <= 9223372036854774784.0 THEN CAST(CAST(${safeCol} AS INTEGER) - CAST('${intMin}' AS INTEGER) AS REAL) + (${safeCol} - CAST(CAST(${safeCol} AS INTEGER) AS REAL)) ELSE CAST(${safeCol} AS REAL) - CAST(CAST('${intMin}' AS INTEGER) AS REAL) END)`;
 
-export function solvePolynomialRegression(
+function formatPolynomialEquation(
+  degree: number,
+  beta: readonly number[],
+): string {
+  const terms: string[] = [];
+  const formatTerm = (coef: number, powerStr: string): string => {
+    const absFixed = Math.abs(coef).toFixed(4);
+    if (terms.length === 0) {
+      return `${absFixed === "0.0000" ? "0.0000" : coef.toFixed(4)}${powerStr}`;
+    }
+    const sign = coef >= 0 || absFixed === "0.0000" ? " + " : " - ";
+    return `${sign}${absFixed}${powerStr}`;
+  };
+
+  if (degree >= 3 && beta[3] !== undefined) {
+    terms.push(formatTerm(beta[3], "x³"));
+  }
+  if (degree >= 2 && beta[2] !== undefined) {
+    terms.push(formatTerm(beta[2], "x²"));
+  }
+  if (degree >= 1 && beta[1] !== undefined) {
+    terms.push(formatTerm(beta[1], "x"));
+  }
+  terms.push(formatTerm(beta[0] ?? 0, ""));
+  return `y = ${terms.join("")}`;
+}
+
+function solveNormalEquationGamma(
   n: number,
   degree: number,
   row: Record<string, unknown>,
-  x0: number,
-  y0: number,
-  scaleX: number,
-  scaleY: number,
-): {
-  coefficients: {
-    intercept: number;
-    linear?: number;
-    quadratic?: number;
-    cubic?: number;
-  };
-  rSquared: number;
-  equation: string;
-} {
+): { tildeGamma: number[]; rSquared: number } {
   const sum_v = Number(row["sum_v"] ?? 0);
   const sum_v2 = Number(row["sum_v2"] ?? 0);
   const sumU = (p: number): number =>
@@ -83,12 +97,34 @@ export function solvePolynomialRegression(
   const meanV = sum_v / n;
   const ssTot = Math.max(0, sum_v2 - n * meanV * meanV);
   let gammaUtV = 0;
-  for (let i = 0; i <= degree; i++)
+  for (let i = 0; i <= degree; i++) {
     gammaUtV += (tildeGamma[i] ?? 0) * sumUV(i);
-
+  }
   const ssRes = Math.max(0, sum_v2 - gammaUtV);
   const rSquared =
     ssTot <= 1e-12 ? 1 : Math.min(1, Math.max(0, 1 - ssRes / ssTot));
+  return { tildeGamma, rSquared };
+}
+
+export function solvePolynomialRegression(
+  n: number,
+  degree: number,
+  row: Record<string, unknown>,
+  x0: number,
+  y0: number,
+  scaleX: number,
+  scaleY: number,
+): {
+  coefficients: {
+    intercept: number;
+    linear?: number;
+    quadratic?: number;
+    cubic?: number;
+  };
+  rSquared: number;
+  equation: string;
+} {
+  const { tildeGamma, rSquared } = solveNormalEquationGamma(n, degree, row);
 
   const g0 = tildeGamma[0] ?? 0;
   const g1 = tildeGamma[1] ?? 0;
@@ -147,23 +183,9 @@ export function solvePolynomialRegression(
     );
   }
 
-  const terms: string[] = [];
-  const formatTerm = (coef: number, powerStr: string): string => {
-    const absFixed = Math.abs(coef).toFixed(4);
-    if (terms.length === 0) {
-      return `${absFixed === "0.0000" ? "0.0000" : coef.toFixed(4)}${powerStr}`;
-    }
-    const sign = coef >= 0 || absFixed === "0.0000" ? " + " : " - ";
-    return `${sign}${absFixed}${powerStr}`;
+  return {
+    coefficients,
+    rSquared,
+    equation: formatPolynomialEquation(degree, beta),
   };
-
-  if (degree >= 3 && beta[3] !== undefined)
-    terms.push(formatTerm(beta[3], "x³"));
-  if (degree >= 2 && beta[2] !== undefined)
-    terms.push(formatTerm(beta[2], "x²"));
-  if (degree >= 1 && beta[1] !== undefined)
-    terms.push(formatTerm(beta[1], "x"));
-  terms.push(formatTerm(beta[0] ?? 0, ""));
-
-  return { coefficients, rSquared, equation: `y = ${terms.join("")}` };
 }

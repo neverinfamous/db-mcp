@@ -63,16 +63,24 @@ export async function resolveDottedViewInMaster(
       return { table: rawUnquotedView };
     }
     if (dbNames) {
-      for (const dbName of dbNames) {
+      const auxDbs = dbNames.filter((dbName) => {
         const lower = dbName.toLowerCase();
-        if (lower === "main" || lower === "temp") continue;
-        const auxCheck = await adapter.executeQuery(
-          `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE ${typeClause} AND name = ? COLLATE NOCASE`,
-          [rawUnquotedView],
-        );
-        if ((auxCheck.rows?.length ?? 0) > 0) {
-          return { schema: dbName, table: rawUnquotedView };
-        }
+        return lower !== "main" && lower !== "temp";
+      });
+      const matchedAux = await auxDbs.reduce<Promise<string | undefined>>(
+        async (accPromise, dbName) => {
+          const existing = await accPromise;
+          if (existing !== undefined) return existing;
+          const auxCheck = await adapter.executeQuery(
+            `SELECT 1 FROM ${quoteSingleIdentifier(dbName)}.sqlite_master WHERE ${typeClause} AND name = ? COLLATE NOCASE`,
+            [rawUnquotedView],
+          );
+          return (auxCheck.rows?.length ?? 0) > 0 ? dbName : undefined;
+        },
+        Promise.resolve(undefined),
+      );
+      if (matchedAux !== undefined) {
+        return { schema: matchedAux, table: rawUnquotedView };
       }
     }
   } catch {
@@ -155,6 +163,216 @@ export async function resolveListViewsScope(
   return { dbNames: matchingDbs, effectivePattern };
 }
 
+interface ParsedViewTargetParts {
+  effectiveViewInput: string;
+  rawUnquotedView: string;
+  parsed: { schema?: string; table: string };
+  viewName: string;
+}
+
+function buildParsedViewParts(viewInput: string): ParsedViewTargetParts {
+  const trimmedInputView = viewInput.trim();
+  const rawUnquotedView = unquoteIdentifier(trimmedInputView);
+  let viewName = quoteIdentifier(trimmedInputView);
+  let parsed = parseTableReference(trimmedInputView);
+  if (parsed.schema === "") {
+    parsed = { table: rawUnquotedView };
+    viewName = quoteSingleIdentifier(rawUnquotedView);
+  } else if (parsed.schema !== undefined) {
+    const parsedSchema = unquoteIdentifier(parsed.schema.trim()).trim();
+    const parsedTable = unquoteIdentifier(parsed.table.trim());
+    parsed = { schema: parsedSchema, table: parsedTable };
+    viewName = `${quoteSingleIdentifier(parsedSchema)}.${quoteSingleIdentifier(parsedTable)}`;
+  }
+  return { effectiveViewInput: viewInput, rawUnquotedView, parsed, viewName };
+}
+
+async function isKnownOrSystemObjectName(
+  adapter: SqliteAdapter,
+  dbNames: string[],
+  nameToFind: string,
+): Promise<boolean> {
+  if (
+    isSpatialiteSystemView(nameToFind) ||
+    isSpatialiteSystemTable(nameToFind) ||
+    nameToFind.toLowerCase().startsWith("sqlite_")
+  ) {
+    return true;
+  }
+  return dbNames.reduce<Promise<boolean>>(async (accPromise, dbName) => {
+    if (await accPromise) return true;
+    try {
+      const master = getMasterTableForSchema(dbName);
+      const res = await adapter.executeQuery(
+        `SELECT 1 FROM ${master} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
+        [nameToFind],
+      );
+      return (res.rows?.length ?? 0) > 0;
+    } catch {
+      return false;
+    }
+  }, Promise.resolve(false));
+}
+
+async function trySwapCodeModeViewAndSchema(
+  adapter: SqliteAdapter,
+  parts: ParsedViewTargetParts,
+  normalizedExplicitSchema: string,
+  inputSchema: string,
+  dbNames: string[],
+  typeClause: string,
+): Promise<{ parts: ParsedViewTargetParts; normalizedExplicitSchema: string }> {
+  const viewAsSchema = dbNames.find(
+    (s) => s.toLowerCase() === parts.rawUnquotedView.trim().toLowerCase(),
+  );
+  if (viewAsSchema !== undefined) {
+    let shouldSwap = false;
+    try {
+      const swappedMaster = getMasterTableForSchema(viewAsSchema);
+      const swappedRes = await adapter.executeQuery(
+        `SELECT 1 FROM ${swappedMaster} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
+        [normalizedExplicitSchema],
+      );
+      if ((swappedRes.rows?.length ?? 0) > 0) {
+        shouldSwap = true;
+      } else {
+        const mainRes = await adapter.executeQuery(
+          `SELECT 1 FROM sqlite_master WHERE ${typeClause} AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE ${typeClause} AND name=? COLLATE NOCASE`,
+          [parts.rawUnquotedView, parts.rawUnquotedView],
+        );
+        shouldSwap = (mainRes.rows?.length ?? 0) === 0;
+      }
+    } catch {
+      // ignore
+    }
+    if (shouldSwap) {
+      return {
+        parts: buildParsedViewParts(inputSchema),
+        normalizedExplicitSchema: viewAsSchema,
+      };
+    }
+    return { parts, normalizedExplicitSchema };
+  }
+
+  let viewCanBeSchema = true;
+  try {
+    validateTargetIdentifier(parts.effectiveViewInput, "Schema");
+  } catch {
+    viewCanBeSchema = false;
+  }
+  const schemaArgIsObj = viewCanBeSchema
+    ? await isKnownOrSystemObjectName(adapter, dbNames, normalizedExplicitSchema)
+    : false;
+  const viewArgIsObj = schemaArgIsObj
+    ? await isKnownOrSystemObjectName(adapter, dbNames, parts.rawUnquotedView.trim())
+    : false;
+  if (schemaArgIsObj && !viewArgIsObj) {
+    return {
+      parts: buildParsedViewParts(inputSchema),
+      normalizedExplicitSchema: parts.rawUnquotedView.trim(),
+    };
+  }
+  return { parts, normalizedExplicitSchema };
+}
+
+async function resolveViewTargetSchemaConflict(
+  adapter: SqliteAdapter,
+  parts: ParsedViewTargetParts,
+  normalizedExplicitSchema: string,
+  inputSchema: string | undefined,
+  dbNamesLower: string[],
+  checkLiteralOnConflict: boolean,
+): Promise<{ parsed: { schema?: string; table: string }; viewName: string }> {
+  const parsed = parts.parsed;
+  const parsedSchema = parsed.schema ?? "";
+  if (normalizedExplicitSchema.toLowerCase() === parsedSchema.toLowerCase()) {
+    return {
+      parsed: { schema: normalizedExplicitSchema, table: parsed.table },
+      viewName: `${quoteSingleIdentifier(normalizedExplicitSchema)}.${quoteSingleIdentifier(parsed.table)}`,
+    };
+  }
+
+  if (dbNamesLower.includes(parsedSchema.toLowerCase())) {
+    let literalExists = false;
+    if (
+      checkLiteralOnConflict &&
+      dbNamesLower.includes(normalizedExplicitSchema.toLowerCase())
+    ) {
+      const explicitMaster = getMasterTableForSchema(normalizedExplicitSchema);
+      try {
+        const litCheck = await adapter.executeQuery(
+          `SELECT 1 FROM ${explicitMaster} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
+          [parts.rawUnquotedView],
+        );
+        literalExists = (litCheck.rows?.length ?? 0) > 0;
+      } catch {
+        // ignore
+      }
+    }
+    if (!literalExists) {
+      throw new ValidationError(
+        `Conflicting schema definitions: '${inputSchema}' vs '${parsedSchema}'`,
+        "VALIDATION_ERROR",
+      );
+    }
+  }
+  return {
+    parsed: { schema: normalizedExplicitSchema, table: parts.rawUnquotedView },
+    viewName: `${quoteSingleIdentifier(normalizedExplicitSchema)}.${quoteSingleIdentifier(parts.rawUnquotedView)}`,
+  };
+}
+
+async function reconcileResolvedViewSchema(
+  adapter: SqliteAdapter,
+  parts: ParsedViewTargetParts,
+  normalizedExplicitSchema: string | undefined,
+  inputSchema: string | undefined,
+  dbNames: string[],
+  dbNamesLower: string[],
+  options: { checkLiteralOnConflict: boolean; viewOnly: boolean },
+): Promise<{ parsed: { schema?: string; table: string }; viewName: string }> {
+  const { parsed, viewName } = parts;
+  if (normalizedExplicitSchema !== undefined && parsed.schema !== undefined) {
+    return resolveViewTargetSchemaConflict(
+      adapter,
+      parts,
+      normalizedExplicitSchema,
+      inputSchema,
+      dbNamesLower,
+      options.checkLiteralOnConflict,
+    );
+  }
+  if (
+    normalizedExplicitSchema === undefined &&
+    parsed.schema !== undefined &&
+    !dbNamesLower.includes(parsed.schema.toLowerCase())
+  ) {
+    const resolvedLiteral = await resolveDottedViewInMaster(
+      adapter,
+      parts.rawUnquotedView,
+      dbNames,
+      options.viewOnly,
+    );
+    if (resolvedLiteral) {
+      return {
+        parsed: resolvedLiteral,
+        viewName: resolvedLiteral.schema
+          ? `${quoteSingleIdentifier(resolvedLiteral.schema)}.${quoteSingleIdentifier(resolvedLiteral.table)}`
+          : quoteSingleIdentifier(resolvedLiteral.table),
+      };
+    }
+  } else if (
+    normalizedExplicitSchema !== undefined &&
+    parsed.schema === undefined
+  ) {
+    return {
+      parsed: { schema: normalizedExplicitSchema, table: parsed.table },
+      viewName: `${quoteSingleIdentifier(normalizedExplicitSchema)}.${quoteSingleIdentifier(parsed.table)}`,
+    };
+  }
+  return { parsed, viewName };
+}
+
 export async function resolveViewTarget(
   adapter: SqliteAdapter,
   inputViewName: string,
@@ -173,10 +391,7 @@ export async function resolveViewTarget(
   dbNames: string[];
   dbNamesLower: string[];
 }> {
-  let effectiveViewInput = inputViewName;
-  let trimmedInputView = effectiveViewInput.trim();
-  let rawUnquotedView = unquoteIdentifier(trimmedInputView);
-  let viewName = quoteIdentifier(trimmedInputView);
+  let parts = buildParsedViewParts(inputViewName);
   let normalizedExplicitSchema: string | undefined;
   if (inputSchema !== undefined) {
     try {
@@ -185,20 +400,6 @@ export async function resolveViewTarget(
     } catch {
       normalizedExplicitSchema = undefined;
     }
-  }
-
-  let parsed = parseTableReference(trimmedInputView);
-  if (parsed.schema === "") {
-    parsed = { table: rawUnquotedView };
-    viewName = quoteSingleIdentifier(rawUnquotedView);
-  } else if (parsed.schema !== undefined) {
-    const parsedSchema = unquoteIdentifier(parsed.schema.trim()).trim();
-    const parsedTable = unquoteIdentifier(parsed.table.trim());
-    parsed = {
-      schema: parsedSchema,
-      table: parsedTable,
-    };
-    viewName = `${quoteSingleIdentifier(parsedSchema)}.${quoteSingleIdentifier(parsedTable)}`;
   }
 
   const { dbNames, dbNamesLower } = await getAttachedDatabaseNames(adapter);
@@ -211,168 +412,32 @@ export async function resolveViewTarget(
     normalizedExplicitSchema !== undefined &&
     normalizedExplicitSchema !== "" &&
     !dbNamesLower.includes(normalizedExplicitSchema.toLowerCase()) &&
-    parsed.schema === undefined
+    parts.parsed.schema === undefined &&
+    inputSchema !== undefined
   ) {
-    const viewAsSchema = dbNames.find(
-      (s) => s.toLowerCase() === rawUnquotedView.trim().toLowerCase(),
-    );
-    if (viewAsSchema !== undefined && inputSchema !== undefined) {
-      let shouldSwap = false;
-      try {
-        const swappedMaster = getMasterTableForSchema(viewAsSchema);
-        const swappedRes = await adapter.executeQuery(
-          `SELECT 1 FROM ${swappedMaster} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
-          [normalizedExplicitSchema],
-        );
-        if ((swappedRes.rows?.length ?? 0) > 0) {
-          shouldSwap = true;
-        } else {
-          const mainRes = await adapter.executeQuery(
-            `SELECT 1 FROM sqlite_master WHERE ${typeClause} AND name=? COLLATE NOCASE UNION ALL SELECT 1 FROM sqlite_temp_master WHERE ${typeClause} AND name=? COLLATE NOCASE`,
-            [rawUnquotedView, rawUnquotedView],
-          );
-          shouldSwap = (mainRes.rows?.length ?? 0) === 0;
-        }
-      } catch {
-        // ignore
-      }
-      if (shouldSwap) {
-        effectiveViewInput = inputSchema;
-        trimmedInputView = effectiveViewInput.trim();
-        rawUnquotedView = unquoteIdentifier(trimmedInputView);
-        viewName = quoteIdentifier(trimmedInputView);
-        normalizedExplicitSchema = viewAsSchema;
-        parsed = parseTableReference(trimmedInputView);
-        if (parsed.schema === "") {
-          parsed = { table: rawUnquotedView };
-          viewName = quoteSingleIdentifier(rawUnquotedView);
-        } else if (parsed.schema !== undefined) {
-          const parsedSchema = unquoteIdentifier(parsed.schema.trim()).trim();
-          const parsedTable = unquoteIdentifier(parsed.table.trim());
-          parsed = { schema: parsedSchema, table: parsedTable };
-          viewName = `${quoteSingleIdentifier(parsedSchema)}.${quoteSingleIdentifier(parsedTable)}`;
-        }
-      }
-    } else if (inputSchema !== undefined) {
-      let viewCanBeSchema = true;
-      try {
-        validateTargetIdentifier(effectiveViewInput, "Schema");
-      } catch {
-        viewCanBeSchema = false;
-      }
-      const isKnownOrSystemObj = async (nameToFind: string): Promise<boolean> => {
-        if (
-          isSpatialiteSystemView(nameToFind) ||
-          isSpatialiteSystemTable(nameToFind) ||
-          nameToFind.toLowerCase().startsWith("sqlite_")
-        ) {
-          return true;
-        }
-        for (const dbName of dbNames) {
-          try {
-            const master = getMasterTableForSchema(dbName);
-            const res = await adapter.executeQuery(
-              `SELECT 1 FROM ${master} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
-              [nameToFind],
-            );
-            if ((res.rows?.length ?? 0) > 0) return true;
-          } catch {
-            // ignore
-          }
-        }
-        return false;
-      };
-      const schemaArgIsObj = viewCanBeSchema
-        ? await isKnownOrSystemObj(normalizedExplicitSchema)
-        : false;
-      const viewArgIsObj = schemaArgIsObj
-        ? await isKnownOrSystemObj(rawUnquotedView.trim())
-        : false;
-      if (schemaArgIsObj && !viewArgIsObj) {
-        const swappedSchema = rawUnquotedView.trim();
-        effectiveViewInput = inputSchema;
-        trimmedInputView = effectiveViewInput.trim();
-        rawUnquotedView = unquoteIdentifier(trimmedInputView);
-        viewName = quoteIdentifier(trimmedInputView);
-        normalizedExplicitSchema = swappedSchema;
-        parsed = parseTableReference(trimmedInputView);
-        if (parsed.schema === "") {
-          parsed = { table: rawUnquotedView };
-          viewName = quoteSingleIdentifier(rawUnquotedView);
-        } else if (parsed.schema !== undefined) {
-          const parsedSchema = unquoteIdentifier(parsed.schema.trim()).trim();
-          const parsedTable = unquoteIdentifier(parsed.table.trim());
-          parsed = { schema: parsedSchema, table: parsedTable };
-          viewName = `${quoteSingleIdentifier(parsedSchema)}.${quoteSingleIdentifier(parsedTable)}`;
-        }
-      }
-    }
+    ({ parts, normalizedExplicitSchema } = await trySwapCodeModeViewAndSchema(
+      adapter,
+      parts,
+      normalizedExplicitSchema,
+      inputSchema,
+      dbNames,
+      typeClause,
+    ));
   }
 
-  if (normalizedExplicitSchema !== undefined && parsed.schema !== undefined) {
-    if (
-      normalizedExplicitSchema.toLowerCase() !== parsed.schema.toLowerCase()
-    ) {
-      if (dbNamesLower.includes(parsed.schema.toLowerCase())) {
-        let literalExists = false;
-        if (
-          options.checkLiteralOnConflict &&
-          dbNamesLower.includes(normalizedExplicitSchema.toLowerCase())
-        ) {
-          const explicitMaster = getMasterTableForSchema(
-            normalizedExplicitSchema,
-          );
-          try {
-            const litCheck = await adapter.executeQuery(
-              `SELECT 1 FROM ${explicitMaster} WHERE type IN ('table', 'view') AND name=? COLLATE NOCASE`,
-              [rawUnquotedView],
-            );
-            literalExists = (litCheck.rows?.length ?? 0) > 0;
-          } catch {
-            // ignore
-          }
-        }
-        if (!literalExists) {
-          throw new ValidationError(
-            `Conflicting schema definitions: '${inputSchema}' vs '${parsed.schema}'`,
-            "VALIDATION_ERROR",
-          );
-        }
-      }
-      parsed = { schema: normalizedExplicitSchema, table: rawUnquotedView };
-      viewName = `${quoteSingleIdentifier(normalizedExplicitSchema)}.${quoteSingleIdentifier(rawUnquotedView)}`;
-    } else {
-      parsed = { schema: normalizedExplicitSchema, table: parsed.table };
-      viewName = `${quoteSingleIdentifier(normalizedExplicitSchema)}.${quoteSingleIdentifier(parsed.table)}`;
-    }
-  } else if (
-    normalizedExplicitSchema === undefined &&
-    parsed.schema !== undefined &&
-    !dbNamesLower.includes(parsed.schema.toLowerCase())
-  ) {
-    const resolvedLiteral = await resolveDottedViewInMaster(
-      adapter,
-      rawUnquotedView,
-      dbNames,
-      options.viewOnly,
-    );
-    if (resolvedLiteral) {
-      parsed = resolvedLiteral;
-      viewName = parsed.schema
-        ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
-        : quoteSingleIdentifier(parsed.table);
-    }
-  } else if (
-    normalizedExplicitSchema !== undefined &&
-    parsed.schema === undefined
-  ) {
-    parsed = { schema: normalizedExplicitSchema, table: parsed.table };
-    viewName = `${quoteSingleIdentifier(normalizedExplicitSchema)}.${quoteSingleIdentifier(parsed.table)}`;
-  }
+  const { parsed, viewName } = await reconcileResolvedViewSchema(
+    adapter,
+    parts,
+    normalizedExplicitSchema,
+    inputSchema,
+    dbNames,
+    dbNamesLower,
+    options,
+  );
 
   return {
-    effectiveViewInput,
-    rawUnquotedView,
+    effectiveViewInput: parts.effectiveViewInput,
+    rawUnquotedView: parts.rawUnquotedView,
     normalizedExplicitSchema,
     parsed,
     viewName,

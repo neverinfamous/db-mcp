@@ -125,6 +125,108 @@ export async function resolveNativeMovingAvgTarget(
   return { input: prepared.input, ...resolved };
 }
 
+async function resolveCumulativeTableCheck(
+  adapter: NativeSqliteAdapter,
+  input: CumulativeWindowTargetInput,
+  preprocessed: Pick<
+    PreparedCumulativeCodeMode<CumulativeWindowTargetInput>,
+    | "unsplitTableCandidate"
+    | "unsplitMissingField"
+    | "rawSelectColumnsWasSingleString"
+  >,
+  isCodeMode: boolean,
+): Promise<{ schema?: string; table: string }> {
+  if (input.schema !== undefined) {
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        asSqliteAdapter(adapter),
+        input.schema,
+        input.table,
+        input.column,
+        isCodeMode,
+      );
+      input.table = explicitTarget.effectiveTable;
+      if (explicitTarget.effectiveColumn !== undefined) {
+        input.column = explicitTarget.effectiveColumn;
+      }
+      return (
+        explicitTarget.tableCheck ??
+        (await validateWindowTableExists(adapter, input.table, isCodeMode))
+      );
+    } catch (schemaErr: unknown) {
+      if (isCodeMode) {
+        await recoverNativeCumulativeExplicitSchemaErr(
+          adapter,
+          input.schema,
+          preprocessed.unsplitTableCandidate,
+          preprocessed.unsplitMissingField,
+          schemaErr,
+        );
+      }
+      throw schemaErr;
+    }
+  }
+  try {
+    return await validateWindowTableExists(adapter, input.table, isCodeMode);
+  } catch (err: unknown) {
+    if (!isCodeMode) {
+      throw err;
+    }
+    return recoverNativeCumulativeTableLookup(
+      adapter,
+      input,
+      preprocessed,
+      err,
+    );
+  }
+}
+
+async function resolveCumulativeTableAndColumn(
+  adapter: NativeSqliteAdapter,
+  input: CumulativeWindowTargetInput,
+  preprocessed: Pick<
+    PreparedCumulativeCodeMode<CumulativeWindowTargetInput>,
+    | "unsplitTableCandidate"
+    | "unsplitMissingField"
+    | "rawSelectColumnsWasSingleString"
+  >,
+  isCodeMode: boolean,
+): Promise<{
+  tableCheck: { schema?: string; table: string };
+  resolvedCol: string;
+}> {
+  const tableCheck = await resolveCumulativeTableCheck(
+    adapter,
+    input,
+    preprocessed,
+    isCodeMode,
+  );
+  try {
+    const resolvedCol = await validateColumnInTable(
+      adapter,
+      input.table,
+      input.column,
+      isCodeMode,
+    );
+    return { tableCheck, resolvedCol };
+  } catch (colErr: unknown) {
+    if (!isCodeMode) {
+      throw colErr;
+    }
+    const colRecovered = await recoverNativeCumulativeColumnErr(
+      adapter,
+      input,
+      preprocessed.rawSelectColumnsWasSingleString,
+      tableCheck,
+      colErr,
+    );
+    return {
+      tableCheck: colRecovered.tableCheck ?? tableCheck,
+      resolvedCol: colRecovered.resolvedCol,
+    };
+  }
+}
+
 /**
  * Resolve table, column, `orderBy`, and `partitionBy` targets for cumulative
  * window tools on Native SQLite.
@@ -140,81 +242,12 @@ export async function resolveCumulativeWindowTarget(
   >,
   isCodeMode = false,
 ): Promise<ResolvedCumulativeWindowTarget> {
-  let tableCheck: { schema?: string; table: string } | undefined;
-  if (input.schema !== undefined) {
-    const sqliteAdapter = asSqliteAdapter(adapter);
-    try {
-      const explicitTarget = await resolveExplicitStatsSchemaTarget(
-        sqliteAdapter,
-        input.schema,
-        input.table,
-        input.column,
-        isCodeMode,
-      );
-      input.table = explicitTarget.effectiveTable;
-      if (explicitTarget.effectiveColumn !== undefined) {
-        input.column = explicitTarget.effectiveColumn;
-      }
-      tableCheck = explicitTarget.tableCheck;
-    } catch (schemaErr: unknown) {
-      if (isCodeMode) {
-        await recoverNativeCumulativeExplicitSchemaErr(
-          adapter,
-          input.schema,
-          preprocessed.unsplitTableCandidate,
-          preprocessed.unsplitMissingField,
-          schemaErr,
-        );
-      }
-      throw schemaErr;
-    }
-  } else {
-    try {
-      tableCheck = await validateWindowTableExists(
-        adapter,
-        input.table,
-        isCodeMode,
-      );
-    } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
-      tableCheck = await recoverNativeCumulativeTableLookup(
-        adapter,
-        input,
-        preprocessed,
-        err,
-      );
-    }
-  }
-
-  tableCheck ??= await validateWindowTableExists(
+  const { tableCheck, resolvedCol } = await resolveCumulativeTableAndColumn(
     adapter,
-    input.table,
+    input,
+    preprocessed,
     isCodeMode,
   );
-  let resolvedCol: string;
-  try {
-    resolvedCol = await validateColumnInTable(
-      adapter,
-      input.table,
-      input.column,
-      isCodeMode,
-    );
-  } catch (colErr: unknown) {
-    if (!isCodeMode) {
-      throw colErr;
-    }
-    const colRecovered = await recoverNativeCumulativeColumnErr(
-      adapter,
-      input,
-      preprocessed.rawSelectColumnsWasSingleString,
-      tableCheck,
-      colErr,
-    );
-    tableCheck = colRecovered.tableCheck ?? tableCheck;
-    resolvedCol = colRecovered.resolvedCol;
-  }
 
   await validateNumericColumn(adapter, input.table, resolvedCol, isCodeMode);
   const orderByExpr = await validateOrderByColumns(

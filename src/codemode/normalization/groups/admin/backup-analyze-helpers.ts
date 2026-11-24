@@ -228,13 +228,10 @@ const normalizeSingleBackupAnalyzeInput = (
     );
   }
   if (typeof arg === "object") {
-    if (isDirtyOrNonPlainBackupAnalyzeArg(arg)) {
+    if (isDirtyOrNonPlainBackupAnalyzeArg(arg) || !isRecord(arg)) {
       return arg;
     }
-    return normalizeBackupAnalyzeObjectRecord(
-      arg as Record<string, unknown>,
-      allKeysSet,
-    );
+    return normalizeBackupAnalyzeObjectRecord(arg, allKeysSet);
   }
   return arg;
 };

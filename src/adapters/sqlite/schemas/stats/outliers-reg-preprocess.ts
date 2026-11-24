@@ -230,6 +230,53 @@ export function preprocessRegressionCodeModePreSplit(raw: unknown): unknown {
   return obj;
 }
 
+function splitRegressionDottedRefs(obj: Record<string, unknown>): void {
+  if (isUnsetIdent(obj["table"])) {
+    if (typeof obj["xColumn"] === "string") {
+      const split =
+        splitDottedRef(obj["xColumn"]) ??
+        splitDottedRef(unquoteIdentifier(obj["xColumn"]));
+      if (split !== null) {
+        obj["table"] = split.table;
+        obj["xColumn"] = split.column;
+      }
+    } else if (typeof obj["yColumn"] === "string") {
+      const split =
+        splitDottedRef(obj["yColumn"]) ??
+        splitDottedRef(unquoteIdentifier(obj["yColumn"]));
+      if (split !== null) {
+        obj["table"] = split.table;
+        obj["yColumn"] = split.column;
+      }
+    }
+    return;
+  }
+  if (typeof obj["table"] !== "string") return;
+  if (isUnsetIdent(obj["xColumn"]) && !isUnsetIdent(obj["yColumn"])) {
+    const split =
+      splitDottedRef(obj["table"]) ??
+      splitDottedRef(unquoteIdentifier(obj["table"]));
+    if (split !== null) {
+      obj["table"] = split.table;
+      obj["xColumn"] = split.column;
+    }
+  } else if (!isUnsetIdent(obj["xColumn"]) && isUnsetIdent(obj["yColumn"])) {
+    const split =
+      splitDottedRef(obj["table"]) ??
+      splitDottedRef(unquoteIdentifier(obj["table"]));
+    if (
+      split !== null &&
+      !["main", "temp"].includes(
+        unquoteIdentifier(split.table.trim()).trim().toLowerCase(),
+      )
+    ) {
+      obj["table"] = split.table;
+      obj["yColumn"] = obj["xColumn"];
+      obj["xColumn"] = split.column;
+    }
+  }
+}
+
 /** Code Mode preprocessor for `sqlite_stats_regression`. */
 export function preprocessRegressionCodeModeInput(raw: unknown): unknown {
   const pre = preprocessRegressionCodeModePreSplit(raw);
@@ -263,56 +310,7 @@ export function preprocessRegressionCodeModeInput(raw: unknown): unknown {
     }
   }
 
-  if (isUnsetIdent(obj["table"])) {
-    if (typeof obj["xColumn"] === "string") {
-      const split =
-        splitDottedRef(obj["xColumn"]) ??
-        splitDottedRef(unquoteIdentifier(obj["xColumn"]));
-      if (split !== null) {
-        obj["table"] = split.table;
-        obj["xColumn"] = split.column;
-      }
-    } else if (typeof obj["yColumn"] === "string") {
-      const split =
-        splitDottedRef(obj["yColumn"]) ??
-        splitDottedRef(unquoteIdentifier(obj["yColumn"]));
-      if (split !== null) {
-        obj["table"] = split.table;
-        obj["yColumn"] = split.column;
-      }
-    }
-  } else if (
-    typeof obj["table"] === "string" &&
-    isUnsetIdent(obj["xColumn"]) &&
-    !isUnsetIdent(obj["yColumn"])
-  ) {
-    const split =
-      splitDottedRef(obj["table"]) ??
-      splitDottedRef(unquoteIdentifier(obj["table"]));
-    if (split !== null) {
-      obj["table"] = split.table;
-      obj["xColumn"] = split.column;
-    }
-  } else if (
-    typeof obj["table"] === "string" &&
-    !isUnsetIdent(obj["xColumn"]) &&
-    isUnsetIdent(obj["yColumn"])
-  ) {
-    const split =
-      splitDottedRef(obj["table"]) ??
-      splitDottedRef(unquoteIdentifier(obj["table"]));
-    if (
-      split !== null &&
-      !["main", "temp"].includes(
-        unquoteIdentifier(split.table.trim()).trim().toLowerCase(),
-      )
-    ) {
-      obj["table"] = split.table;
-      obj["yColumn"] = obj["xColumn"];
-      obj["xColumn"] = split.column;
-    }
-  }
-
+  splitRegressionDottedRefs(obj);
   return obj;
 }
 

@@ -4,8 +4,9 @@ import type {
   McpServerConfig,
   McpServerConfigLayer,
   DatabaseConfig,
+  OAuthConfig,
 } from "../../types/index.js";
-import { McpServerConfigSchema } from "../schema.js";
+import { McpServerConfigSchema, type McpServerConfigType } from "../schema.js";
 import { parseAllowedIoRoots } from "../../utils/security-utils.js";
 import {
   DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
@@ -83,117 +84,206 @@ export const StartOptionsSchema = z.object({
 
 export type StartOptions = z.infer<typeof StartOptionsSchema>;
 
-export function resolveServerConfig(
-  rawOptions: unknown,
-  fileConfig: McpServerConfigLayer,
-  envConfig: McpServerConfigLayer
-): McpServerConfig {
-  const options = StartOptionsSchema.parse(rawOptions);
-  
-  const config: Partial<McpServerConfig> = {};
-
-  // Build database array from Commander options
+function buildCliDatabases(options: StartOptions): DatabaseConfig[] {
   const databases: DatabaseConfig[] = [];
-  
   if (options.sqlite) {
-    for (const path of options.sqlite) {
-      databases.push({ type: "sqlite", connectionString: path });
+    for (const dbPath of options.sqlite) {
+      databases.push({ type: "sqlite", connectionString: dbPath });
     }
   }
-  
   if (options.sqliteNative) {
-    for (const path of options.sqliteNative) {
+    for (const dbPath of options.sqliteNative) {
       const dbOpts: Record<string, unknown> = { backend: "better-sqlite3" };
       if (options.csv) dbOpts["csv"] = true;
       if (options.spatialite) dbOpts["spatialite"] = true;
       if (options.encryptionKey) dbOpts["encryptionKey"] = options.encryptionKey;
-      
-      databases.push({ 
-        type: "sqlite", 
-        connectionString: path, 
-        options: dbOpts 
-      });
+      databases.push({ type: "sqlite", connectionString: dbPath, options: dbOpts });
     }
   }
+  return databases;
+}
 
-  if (options.transport !== undefined) {
-    config.transport = options.transport;
-  }
-  if (options.port !== undefined) config.port = options.port;
-  if (options.serverHost !== undefined) config.host = options.serverHost;
-  if (options.stateless === true) config.statelessHttp = true;
-  if (options.enableHsts === true) config.enableHSTS = true;
-  if (options.authEnforcement === false) config.noAuthEnforcement = true;
-
-  if (options.oauthEnabled === true || options.oauthIssuer !== undefined || options.oauthAudience !== undefined || options.oauthJwksUri !== undefined || options.oauthClockTolerance !== undefined) {
-    config.oauth = { enabled: true };
-    if (options.oauthIssuer !== undefined) {
-      config.oauth.authorizationServerUrl = options.oauthIssuer;
-      config.oauth.issuer = options.oauthIssuer;
-    }
-    if (options.oauthAudience !== undefined) config.oauth.audience = options.oauthAudience;
-    if (options.oauthJwksUri !== undefined) config.oauth.jwksUri = options.oauthJwksUri;
-    if (options.oauthClockTolerance !== undefined) config.oauth.clockTolerance = options.oauthClockTolerance;
-  }
-
-  if (options.serverName !== undefined) config.name = options.serverName;
-  if (options.serverVersion !== undefined) config.version = options.serverVersion;
-  if (options.toolFilter !== undefined) config.toolFilter = options.toolFilter;
-  if (databases.length > 0) config.databases = databases;
-  if (options.metricsExport !== undefined) config.metricsExport = options.metricsExport;
-  if (options.allowedIoRoots !== undefined) config.allowedIoRoots = parseAllowedIoRoots(options.allowedIoRoots);
-
-  let auditConfig: Partial<AuditConfig> | undefined;
+function buildCliOAuth(options: StartOptions): OAuthConfig | undefined {
   if (
-    options.auditLog !== undefined ||
-    options.auditNoRedact !== undefined ||
-    options.auditRedact !== undefined ||
-    options.auditReads !== undefined ||
-    options.auditBackup !== undefined ||
-    options.auditBackupData !== undefined
+    options.oauthEnabled !== true &&
+    options.oauthIssuer === undefined &&
+    options.oauthAudience === undefined &&
+    options.oauthJwksUri === undefined &&
+    options.oauthClockTolerance === undefined
   ) {
-    const auditBackup = Boolean(options.auditBackup);
-    auditConfig = {
-      ...(options.auditLog !== undefined ? {
-        enabled: true,
-        logPath: options.auditLog,
-      } : {}),
-      ...(options.auditNoRedact !== undefined ? { redact: !options.auditNoRedact } : {}),
-      ...(options.auditRedact !== undefined ? { redact: options.auditRedact } : {}),
-      ...(options.auditReads !== undefined ? { auditReads: options.auditReads } : {}),
-      ...(auditBackup && {
-        backup: {
-          enabled: true,
-          includeData: Boolean(options.auditBackupData),
-          maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-          maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
-          maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
-        },
-      }),
-    };
+    return undefined;
   }
+  const oauth: OAuthConfig = { enabled: true };
+  if (options.oauthIssuer !== undefined) {
+    oauth.authorizationServerUrl = options.oauthIssuer;
+    oauth.issuer = options.oauthIssuer;
+  }
+  if (options.oauthAudience !== undefined) oauth.audience = options.oauthAudience;
+  if (options.oauthJwksUri !== undefined) oauth.jwksUri = options.oauthJwksUri;
+  if (options.oauthClockTolerance !== undefined) {
+    oauth.clockTolerance = options.oauthClockTolerance;
+  }
+  return oauth;
+}
 
-  const mergedOauth = (fileConfig.oauth || envConfig.oauth || config.oauth) ? {
-    ...(fileConfig.oauth ?? {}),
-    ...(envConfig.oauth ?? {}),
-    ...(config.oauth ?? {})
-  } : undefined;
+function buildCliAudit(options: StartOptions): Partial<AuditConfig> | undefined {
+  if (
+    options.auditLog === undefined &&
+    options.auditNoRedact === undefined &&
+    options.auditRedact === undefined &&
+    options.auditReads === undefined &&
+    options.auditBackup === undefined &&
+    options.auditBackupData === undefined
+  ) {
+    return undefined;
+  }
+  const auditBackup = Boolean(options.auditBackup);
+  return {
+    ...(options.auditLog !== undefined && {
+      enabled: true,
+      logPath: options.auditLog,
+    }),
+    ...(options.auditNoRedact !== undefined && {
+      redact: !options.auditNoRedact,
+    }),
+    ...(options.auditRedact !== undefined && { redact: options.auditRedact }),
+    ...(options.auditReads !== undefined && { auditReads: options.auditReads }),
+    ...(auditBackup && {
+      backup: {
+        enabled: true,
+        includeData: Boolean(options.auditBackupData),
+        maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+        maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+        maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+      },
+    }),
+  };
+}
 
-  const mergedAuditBackup = (fileConfig.audit?.backup || envConfig.audit?.backup || auditConfig?.backup) ? {
-    ...(fileConfig.audit?.backup ?? {}),
-    ...(envConfig.audit?.backup ?? {}),
-    ...(auditConfig?.backup ?? {})
-  } : undefined;
+function toExactMcpServerConfig(parsed: McpServerConfigType): McpServerConfig {
+  const databases: DatabaseConfig[] = parsed.databases.map((db) => ({
+    type: db.type,
+    ...(db.connectionString !== undefined && {
+      connectionString: db.connectionString,
+    }),
+    ...(db.options !== undefined && { options: db.options }),
+  }));
 
-  const mergedAudit = (fileConfig.audit || envConfig.audit || auditConfig) ? {
-    redact: true,
-    auditReads: false,
-    maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-    ...(fileConfig.audit ?? {}),
-    ...(envConfig.audit ?? {}),
-    ...(auditConfig ?? {}),
-    ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {})
-  } : undefined;
+  const oauth: OAuthConfig | undefined = parsed.oauth
+    ? {
+        enabled: parsed.oauth.enabled,
+        ...(parsed.oauth.authorizationServerUrl !== undefined && {
+          authorizationServerUrl: parsed.oauth.authorizationServerUrl,
+        }),
+        ...(parsed.oauth.tokenEndpoint !== undefined && {
+          tokenEndpoint: parsed.oauth.tokenEndpoint,
+        }),
+        ...(parsed.oauth.jwksUri !== undefined && {
+          jwksUri: parsed.oauth.jwksUri,
+        }),
+        ...(parsed.oauth.audience !== undefined && {
+          audience: parsed.oauth.audience,
+        }),
+        ...(parsed.oauth.issuer !== undefined && { issuer: parsed.oauth.issuer }),
+        ...(parsed.oauth.clockTolerance !== undefined && {
+          clockTolerance: parsed.oauth.clockTolerance,
+        }),
+        ...(parsed.oauth.jwksCacheTtl !== undefined && {
+          jwksCacheTtl: parsed.oauth.jwksCacheTtl,
+        }),
+        ...(parsed.oauth.publicPaths !== undefined && {
+          publicPaths: parsed.oauth.publicPaths,
+        }),
+      }
+    : undefined;
+
+  return {
+    name: parsed.name,
+    version: parsed.version,
+    transport: parsed.transport,
+    databases,
+    ...(parsed.port !== undefined && { port: parsed.port }),
+    ...(parsed.host !== undefined && { host: parsed.host }),
+    ...(oauth !== undefined && { oauth }),
+    ...(parsed.authToken !== undefined && { authToken: parsed.authToken }),
+    ...(parsed.toolFilter !== undefined && { toolFilter: parsed.toolFilter }),
+    ...(parsed.statelessHttp !== undefined && {
+      statelessHttp: parsed.statelessHttp,
+    }),
+    ...(parsed.enableHSTS !== undefined && { enableHSTS: parsed.enableHSTS }),
+    ...(parsed.audit !== undefined && { audit: parsed.audit }),
+    ...(parsed.noAuthEnforcement !== undefined && {
+      noAuthEnforcement: parsed.noAuthEnforcement,
+    }),
+    ...(parsed.metricsExport !== undefined && {
+      metricsExport: parsed.metricsExport,
+    }),
+    ...(parsed.allowedIoRoots !== undefined && {
+      allowedIoRoots: parsed.allowedIoRoots,
+    }),
+  };
+}
+
+export function resolveServerConfig(
+  rawOptions: unknown,
+  fileConfig: McpServerConfigLayer,
+  envConfig: McpServerConfigLayer,
+): McpServerConfig {
+  const options = StartOptionsSchema.parse(rawOptions);
+  const databases = buildCliDatabases(options);
+  const oauth = buildCliOAuth(options);
+  const auditConfig = buildCliAudit(options);
+
+  const config: Partial<McpServerConfig> = {
+    ...(options.transport !== undefined && { transport: options.transport }),
+    ...(options.port !== undefined && { port: options.port }),
+    ...(options.serverHost !== undefined && { host: options.serverHost }),
+    ...(options.stateless === true && { statelessHttp: true }),
+    ...(options.enableHsts === true && { enableHSTS: true }),
+    ...(options.authEnforcement === false && { noAuthEnforcement: true }),
+    ...(oauth !== undefined && { oauth }),
+    ...(options.serverName !== undefined && { name: options.serverName }),
+    ...(options.serverVersion !== undefined && { version: options.serverVersion }),
+    ...(options.toolFilter !== undefined && { toolFilter: options.toolFilter }),
+    ...(databases.length > 0 && { databases }),
+    ...(options.metricsExport !== undefined && {
+      metricsExport: options.metricsExport,
+    }),
+    ...(options.allowedIoRoots !== undefined && {
+      allowedIoRoots: parseAllowedIoRoots(options.allowedIoRoots),
+    }),
+  };
+
+  const mergedOauth =
+    fileConfig.oauth || envConfig.oauth || config.oauth
+      ? {
+          ...(fileConfig.oauth ?? {}),
+          ...(envConfig.oauth ?? {}),
+          ...(config.oauth ?? {}),
+        }
+      : undefined;
+
+  const mergedAuditBackup =
+    fileConfig.audit?.backup || envConfig.audit?.backup || auditConfig?.backup
+      ? {
+          ...(fileConfig.audit?.backup ?? {}),
+          ...(envConfig.audit?.backup ?? {}),
+          ...(auditConfig?.backup ?? {}),
+        }
+      : undefined;
+
+  const mergedAudit =
+    fileConfig.audit || envConfig.audit || auditConfig
+      ? {
+          redact: true,
+          auditReads: false,
+          maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+          ...(fileConfig.audit ?? {}),
+          ...(envConfig.audit ?? {}),
+          ...(auditConfig ?? {}),
+          ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {}),
+        }
+      : undefined;
 
   const merged = {
     ...DEFAULT_CONFIG,
@@ -209,7 +299,7 @@ export function resolveServerConfig(
     ],
   };
 
-  return McpServerConfigSchema.parse(merged) as McpServerConfig;
+  return toExactMcpServerConfig(McpServerConfigSchema.parse(merged));
 }
 
 /**

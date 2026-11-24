@@ -11,6 +11,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
+import { isRecord } from "../../../../utils/type-guards.js";
 import {
   HybridSearchCodeModeValidationSchema,
   type HybridSearchInput,
@@ -22,17 +23,23 @@ import {
   buildAttachedCandidateTable,
   formatRegexTable,
   getTableColumnSet,
-  resolveBareColumnName,
+  isOneOf,
   unwrapTextTupleOrMapParams,
   VALID_HYBRID_METRICS,
-  validateColumnExists,
   validateTableExists,
 } from "./helpers.js";
-import { verifyFts5Table } from "./fts-utils.js";
 import {
   finalizeHybridSearchContext,
   resolveDirectHybridSearchContext,
 } from "./hybrid-search-direct.js";
+import {
+  applyMergedSchemaVecColShift,
+  resolveAttachedVecColSchemaSwap,
+  resolveEffectiveVectorColumn,
+  resolveHybridTableFallback,
+  resolvePositionalVecColOrFtsSwap,
+  type HybridResolutionState,
+} from "./hybrid-search-resolution-helpers.js";
 
 export interface ResolvedHybridSearchContext {
   input: HybridSearchInput;
@@ -61,272 +68,61 @@ export async function resolveHybridSearchContext(
     return resolveDirectHybridSearchContext(adapter, rawParams);
   }
   const wasPositionalVectorCol =
-    typeof rawParams === "object" &&
-    rawParams !== null &&
-    Reflect.get(rawParams, "_positionalVectorColumn") === true;
+    isRecord(rawParams) && rawParams["_positionalVectorColumn"] === true;
   const params = hasCodeModeDirtySearchValue(rawParams, true)
     ? rawParams
     : unwrapTextTupleOrMapParams(rawParams, "hybridSearch");
   const isPositionalVectorCol =
     wasPositionalVectorCol ||
-    (typeof params === "object" &&
-      params !== null &&
-      Reflect.get(params, "_positionalVectorColumn") === true);
+    (isRecord(params) && params["_positionalVectorColumn"] === true);
   const input = HybridSearchCodeModeValidationSchema.parse(params);
-  if (!VALID_HYBRID_METRICS.includes(input.metric as (typeof VALID_HYBRID_METRICS)[number])) {
+  if (!isOneOf(input.metric, VALID_HYBRID_METRICS)) {
     throw new ValidationError(
       `Invalid metric '${input.metric}'. Must be one of: ${VALID_HYBRID_METRICS.join(", ")}`,
     );
   }
 
-  // Support both (table, vectorColumn, query, queryVector) and (table, query, vectorColumn, queryVector)
-  let rawVectorCol = input.vectorColumn;
-  let rawQuery = input.query.replaceAll("\x00", "");
-  let rawFtsTable = input.ftsTable;
-  const hasVector = input.queryVector !== undefined && input.queryVector.length > 0;
-
-  let mergedSchemaTableFromVecCol = false;
-  const resolveTableFallback = async (): Promise<{
-    schema: string;
-    table: string;
-  }> => {
-    try {
-      return await validateTableExists(adapter, input.table);
-    } catch (err: unknown) {
-      let parsedTbl = parseTableReference(input.table);
-      if (parsedTbl.schema === undefined && unquoteIdentifier(input.table.trim()) !== input.table.trim()) {
-        const innerTbl = parseTableReference(unquoteIdentifier(input.table.trim()));
-        if (innerTbl.schema !== undefined && innerTbl.schema !== "") parsedTbl = innerTbl;
-      }
-      if (parsedTbl.schema !== undefined && parsedTbl.schema !== "") {
-        const dbList = await adapter.executeReadQuery(
-          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-          [parsedTbl.table],
-        );
-        if ((dbList.rows ?? []).length > 0) {
-          const swappedTable = buildAttachedCandidateTable(parsedTbl.table, parsedTbl.schema);
-          const swappedCheck = await validateTableExists(adapter, swappedTable);
-          input.table = swappedTable;
-          return swappedCheck;
-        }
-        if (input.schema !== undefined) {
-          throw err;
-        }
-        try {
-          const innerParsed = parsedTbl.table.includes(".")
-            ? parseTableReference(parsedTbl.table)
-            : undefined;
-          const cleanVecColSchema = rawVectorCol !== undefined ? unquoteIdentifier(rawVectorCol.trim()) : "";
-          const dbListVecCol =
-            innerParsed === undefined && cleanVecColSchema !== ""
-              ? await adapter.executeReadQuery(
-                  "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-                  [cleanVecColSchema],
-                )
-              : { rows: [] };
-          const isVecColAttachedSchema = (dbListVecCol.rows ?? []).length > 0;
-          const candidateTableRef =
-            innerParsed?.schema !== undefined && innerParsed.schema !== ""
-              ? buildAttachedCandidateTable(parsedTbl.schema, innerParsed.schema)
-              : isVecColAttachedSchema
-                ? buildAttachedCandidateTable(cleanVecColSchema, parsedTbl.schema)
-                : parsedTbl.schema;
-          const candidateColName =
-            innerParsed?.schema !== undefined && innerParsed.schema !== ""
-              ? innerParsed.table
-              : parsedTbl.table;
-          const candidateTblCheck = await validateTableExists(adapter, candidateTableRef);
-          const candidateCols = await getTableColumnSet(adapter, candidateTblCheck);
-          if (candidateCols.has(candidateColName.toLowerCase())) {
-            input.table = candidateTableRef;
-            if (!isVecColAttachedSchema && rawVectorCol !== undefined && rawQuery.trim() === "") {
-              rawQuery = rawVectorCol.replaceAll("\x00", "");
-            }
-            rawVectorCol = candidateColName;
-            return candidateTblCheck;
-          }
-          throw err;
-        } catch {
-          throw err;
-        }
-      }
-      if (input.schema !== undefined) {
-        throw err;
-      }
-      if (rawVectorCol !== undefined) {
-        let resolvedCheck: { schema: string; table: string } | undefined;
-        if (rawVectorCol.includes(".")) {
-          const parsedCol = parseTableReference(rawVectorCol);
-          if (parsedCol.schema !== undefined && parsedCol.table !== "") {
-            try {
-              const candidateTable = buildAttachedCandidateTable(input.table, parsedCol.schema);
-              resolvedCheck = await validateTableExists(adapter, candidateTable);
-              input.table = candidateTable;
-              rawVectorCol = parsedCol.table;
-            } catch {
-              // Fall through to schema + table candidate check
-            }
-          }
-        }
-        if (resolvedCheck === undefined) {
-          for (const candidateTable of [
-            buildAttachedCandidateTable(input.table, rawVectorCol),
-            buildAttachedCandidateTable(rawVectorCol, input.table),
-          ]) {
-            try {
-              resolvedCheck = await validateTableExists(adapter, candidateTable);
-              input.table =
-                resolvedCheck.schema !== ""
-                  ? buildAttachedCandidateTable(resolvedCheck.schema, resolvedCheck.table)
-                  : candidateTable;
-              mergedSchemaTableFromVecCol = true;
-              break;
-            } catch {
-              // Try next candidate
-            }
-          }
-        }
-        if (resolvedCheck !== undefined) {
-          return resolvedCheck;
-        }
-        throw err;
-      }
-      if (rawQuery !== "") {
-        let resolvedCheck: { schema: string; table: string } | undefined;
-        for (const candidateTable of [
-          buildAttachedCandidateTable(input.table, rawQuery),
-          buildAttachedCandidateTable(rawQuery, input.table),
-        ]) {
-          try {
-            resolvedCheck = await validateTableExists(adapter, candidateTable);
-            input.table =
-              resolvedCheck.schema !== ""
-                ? buildAttachedCandidateTable(resolvedCheck.schema, resolvedCheck.table)
-                : candidateTable;
-            rawQuery = "";
-            break;
-          } catch {
-            // Try next candidate
-          }
-        }
-        if (resolvedCheck !== undefined) {
-          return resolvedCheck;
-        }
-        throw err;
-      }
-      throw err;
-    }
+  const state: HybridResolutionState = {
+    input,
+    rawVectorCol: input.vectorColumn,
+    rawQuery: input.query.replaceAll("\x00", ""),
+    rawFtsTable: input.ftsTable,
+    hasVector: input.queryVector !== undefined && input.queryVector.length > 0,
+    isPositionalVectorCol,
+    mergedSchemaTableFromVecCol: false,
   };
-  let tableCheck = await resolveTextSchemaTarget(
+
+  const initialCheck = await resolveTextSchemaTarget(
     adapter,
     input.schema,
-    resolveTableFallback,
+    () => resolveHybridTableFallback(adapter, state),
     getSchemaTableHint(input.table, input.schema),
   );
+  const initialTable = formatRegexTable(input.table, initialCheck);
+  const initialValidCols = await getTableColumnSet(adapter, initialCheck);
 
-  let table = formatRegexTable(input.table, tableCheck);
-  let validColumns = await getTableColumnSet(adapter, tableCheck);
+  const { tableCheck, table, validColumns } =
+    await resolveAttachedVecColSchemaSwap(
+      adapter,
+      state,
+      initialCheck,
+      initialTable,
+      initialValidCols,
+    );
 
-  if (
-    input.schema === undefined &&
-    !mergedSchemaTableFromVecCol &&
-    rawVectorCol !== undefined &&
-    parseTableReference(input.table).schema === undefined &&
-    !validColumns.has(resolveBareColumnName(rawVectorCol, tableCheck.table, validColumns, tableCheck.schema).toLowerCase())
-  ) {
-    const cleanVecSchema = unquoteIdentifier(rawVectorCol.trim());
-    if (cleanVecSchema.toLowerCase() === tableCheck.schema.toLowerCase()) {
-      input.table = buildAttachedCandidateTable(tableCheck.schema, tableCheck.table);
-      table = formatRegexTable(input.table, tableCheck);
-      mergedSchemaTableFromVecCol = true;
-    } else if (cleanVecSchema !== "") {
-      try {
-        const dbListVec = await adapter.executeReadQuery(
-          "SELECT 1 FROM pragma_database_list WHERE LOWER(name) = LOWER(?)",
-          [cleanVecSchema],
-        );
-        if ((dbListVec.rows ?? []).length > 0) {
-          const candidateTbl = buildAttachedCandidateTable(cleanVecSchema, tableCheck.table);
-          const resolvedTbl = await validateTableExists(adapter, candidateTbl);
-          tableCheck = resolvedTbl;
-          input.table = candidateTbl;
-          table = formatRegexTable(input.table, tableCheck);
-          validColumns = await getTableColumnSet(adapter, tableCheck);
-          mergedSchemaTableFromVecCol = true;
-        }
-      } catch {
-        // Keep original tableCheck
-      }
-    }
-  }
-
-  if (mergedSchemaTableFromVecCol) {
-    const isQueryValidCol =
-      rawQuery.trim() !== "" &&
-      validColumns.has(resolveBareColumnName(rawQuery, tableCheck.table, validColumns, tableCheck.schema).toLowerCase());
-    if (rawFtsTable !== undefined) {
-      if (isQueryValidCol) {
-        rawVectorCol = rawQuery;
-        rawQuery = rawFtsTable.replaceAll("\x00", "");
-        rawFtsTable = undefined;
-      } else {
-        rawVectorCol = undefined;
-      }
-    } else if (hasVector && isQueryValidCol) {
-      rawVectorCol = rawQuery;
-      rawQuery = "";
-    } else {
-      rawVectorCol = undefined;
-    }
-  }
-
-  if (isPositionalVectorCol && rawVectorCol !== undefined) {
-    const candidateCol = resolveBareColumnName(rawVectorCol, tableCheck.table, validColumns, tableCheck.schema);
-    if (!validColumns.has(candidateCol.toLowerCase()) && rawQuery.trim() !== "") {
-      const swapCandidate = resolveBareColumnName(rawQuery, tableCheck.table, validColumns, tableCheck.schema);
-      if (validColumns.has(swapCandidate.toLowerCase())) {
-        const prevVectorCol = rawVectorCol;
-        rawVectorCol = rawQuery;
-        rawQuery = prevVectorCol.replaceAll("\x00", "");
-      } else if (!hasVector && rawFtsTable === undefined) {
-        try {
-          const ftsCandidateCheck = await validateTableExists(adapter, rawQuery);
-          await verifyFts5Table(adapter, rawQuery, ftsCandidateCheck);
-          rawFtsTable = rawQuery;
-          rawQuery = rawVectorCol.replaceAll("\x00", "");
-          rawVectorCol = undefined;
-        } catch {
-          // Keep original assignment so validateColumnExists reports COLUMN_NOT_FOUND
-        }
-      }
-    }
-  }
-
-  const defaultVecCol = validColumns.has("embedding")
-    ? "embedding"
-    : validColumns.has("vector")
-      ? "vector"
-      : validColumns.has("vec")
-        ? "vec"
-        : undefined;
-
-  let resolvedVecCol: string | undefined;
-  if (rawVectorCol !== undefined) {
-    if (
-      isPositionalVectorCol &&
-      hasVector &&
-      rawQuery.trim() === "" &&
-      !validColumns.has(resolveBareColumnName(rawVectorCol, tableCheck.table, validColumns, tableCheck.schema).toLowerCase()) &&
-      defaultVecCol !== undefined
-    ) {
-      rawQuery = rawVectorCol.replaceAll("\x00", "");
-      rawVectorCol = defaultVecCol;
-    }
-    resolvedVecCol = await validateColumnExists(adapter, input.table, rawVectorCol);
-  } else if (hasVector && defaultVecCol !== undefined) {
-    rawVectorCol = defaultVecCol;
-    resolvedVecCol = defaultVecCol;
-  }
+  applyMergedSchemaVecColShift(state, tableCheck, validColumns);
+  await resolvePositionalVecColOrFtsSwap(
+    adapter,
+    state,
+    tableCheck,
+    validColumns,
+  );
+  const resolvedVecCol = await resolveEffectiveVectorColumn(
+    adapter,
+    state,
+    tableCheck,
+    validColumns,
+  );
 
   return finalizeHybridSearchContext(
     adapter,
@@ -334,9 +130,9 @@ export async function resolveHybridSearchContext(
     tableCheck,
     table,
     validColumns,
-    rawVectorCol,
-    rawQuery,
-    rawFtsTable,
+    state.rawVectorCol,
+    state.rawQuery,
+    state.rawFtsTable,
     resolvedVecCol,
   );
 }

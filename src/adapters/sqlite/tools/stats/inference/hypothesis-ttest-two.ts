@@ -1,25 +1,200 @@
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { DbMcpError, ErrorCategory } from "../../../../../utils/errors/index.js";
 import { tDistPValue } from "../math-helpers.js";
-import { cleanZero, computePowerOf2Scale } from "./hypothesis-ttest-one.js";
+import { cleanZero } from "./hypothesis-ttest-one.js";
+import {
+  buildTwoSampleValExpr,
+  extractTwoSampleGroupMeta,
+  resolveScaledTwoSampleMeans,
+  throwTwoSampleOverflow,
+  throwTwoSampleZeroVar,
+  type TwoSampleComputedStats,
+  type TwoSampleGroupMeta,
+} from "./hypothesis-ttest-two-helpers.js";
 
-export async function runTwoSampleTTest(
+function finalizeScaledOrShiftedTwoSample(
+  g1: TwoSampleGroupMeta,
+  g2: TwoSampleGroupMeta,
+  n1: number,
+  n2: number,
+  baseStr1: string | null,
+  baseStr2: string | null,
+  sm1: number,
+  sm2: number,
+  scale1: number,
+  scale2: number,
+  rawSs1: unknown,
+  rawSs2: unknown,
+): TwoSampleComputedStats {
+  if (
+    rawSs1 === null ||
+    rawSs1 === undefined ||
+    rawSs2 === null ||
+    rawSs2 === undefined ||
+    !Number.isFinite(Number(rawSs1)) ||
+    !Number.isFinite(Number(rawSs2)) ||
+    !Number.isFinite(sm1) ||
+    !Number.isFinite(sm2)
+  ) {
+    throwTwoSampleOverflow();
+  }
+  const scaledVar1 = g1.isConst ? 0 : Math.max(0, Number(rawSs1) / (n1 - 1));
+  const scaledVar2 = g2.isConst ? 0 : Math.max(0, Number(rawSs2) / (n2 - 1));
+  const mean1 = g1.isConst ? g1.min : (baseStr1 !== null ? Number(baseStr1) : 0) + sm1 * scale1;
+  const mean2 = g2.isConst ? g2.min : (baseStr2 !== null ? Number(baseStr2) : 0) + sm2 * scale2;
+  const stdDev1 = Math.sqrt(scaledVar1) * scale1;
+  const stdDev2 = Math.sqrt(scaledVar2) * scale2;
+  const var1 = scaledVar1 * scale1 * scale1;
+  const var2 = scaledVar2 * scale2 * scale2;
+  if (
+    !Number.isFinite(mean1) ||
+    !Number.isFinite(mean2) ||
+    !Number.isFinite(stdDev1) ||
+    !Number.isFinite(stdDev2)
+  ) {
+    throwTwoSampleOverflow();
+  }
+  const se1 = (Math.sqrt(scaledVar1) / Math.sqrt(n1)) * scale1;
+  const se2 = (Math.sqrt(scaledVar2) / Math.sqrt(n2)) * scale2;
+  const maxSe = Math.max(se1, se2);
+  if (maxSe === 0 || !Number.isFinite(maxSe)) throwTwoSampleZeroVar(var1, var2);
+  const r1 = se1 / maxSe;
+  const r2 = se2 / maxSe;
+  const normDenom = Math.sqrt(r1 * r1 + r2 * r2);
+  let tStatistic: number;
+  if (baseStr1 !== null && baseStr2 !== null) {
+    const baseDiff = Number(BigInt(baseStr1) - BigInt(baseStr2));
+    tStatistic =
+      (baseDiff / maxSe + (sm1 * (scale1 / maxSe) - sm2 * (scale2 / maxSe))) /
+      normDenom;
+  } else if (scale1 === scale2 && baseStr1 === null && baseStr2 === null) {
+    tStatistic = ((sm1 - sm2) * (scale1 / maxSe)) / normDenom;
+  } else {
+    const meanDiff = mean1 - mean2;
+    tStatistic = Number.isFinite(meanDiff)
+      ? meanDiff / maxSe / normDenom
+      : (mean1 / maxSe - mean2 / maxSe) / normDenom;
+  }
+  const dfNum = Math.pow(r1 * r1 + r2 * r2, 2);
+  const dfDen = Math.pow(r1, 4) / (n1 - 1) + Math.pow(r2, 4) / (n2 - 1);
+  return {
+    mean1,
+    mean2,
+    var1,
+    var2,
+    stdDev1,
+    stdDev2,
+    tStatistic,
+    df: Number.isFinite(dfNum / dfDen) ? dfNum / dfDen : n1 + n2 - 2,
+  };
+}
+
+async function computeScaledOrShiftedTwoSample(
   adapter: SqliteAdapter,
   safeTable: string,
   safeColumn: string,
   safeColumn2: string,
-  rawColumn2: string | undefined,
+  row0: Record<string, unknown> | undefined,
+  g1: TwoSampleGroupMeta,
+  g2: TwoSampleGroupMeta,
+  n1: number,
+  n2: number,
   conditions: string,
   whereParams: unknown[],
-): Promise<Record<string, unknown>> {
-  if (!rawColumn2) {
-    throw new DbMcpError(
-      "column2 is required for two-sample t-test",
-      "STATS_MISSING_COLUMN",
-      ErrorCategory.VALIDATION,
-    );
-  }
+): Promise<TwoSampleComputedStats> {
+  const baseStr1 = g1.useIntShift && g1.intMin !== null ? g1.intMin : null;
+  const baseStr2 = g2.useIntShift && g2.intMin !== null ? g2.intMin : null;
+  const val1Expr = buildTwoSampleValExpr(safeColumn, baseStr1);
+  const val2Expr = buildTwoSampleValExpr(safeColumn2, baseStr2);
+  const { sm1, sm2, scale1, scale2 } = await resolveScaledTwoSampleMeans(
+    adapter,
+    safeTable,
+    safeColumn,
+    safeColumn2,
+    row0,
+    g1,
+    g2,
+    baseStr1,
+    baseStr2,
+    val1Expr,
+    val2Expr,
+    conditions,
+    whereParams,
+  );
+  const ssFb = await adapter.executeReadQuery(
+    `WITH data AS (
+       SELECT
+         CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN (${val1Expr} / ?) END as u1,
+         CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN (${val2Expr} / ?) END as u2
+       FROM ${safeTable} WHERE 1=1${conditions}
+     )
+     SELECT SUM((u1 - ?) * (u1 - ?)) as ss1, SUM((u2 - ?) * (u2 - ?)) as ss2 FROM data`,
+    [scale1, scale2, ...whereParams, sm1, sm1, sm2, sm2],
+  );
+  return finalizeScaledOrShiftedTwoSample(
+    g1,
+    g2,
+    n1,
+    n2,
+    baseStr1,
+    baseStr2,
+    sm1,
+    sm2,
+    scale1,
+    scale2,
+    g1.isConst ? 0 : ssFb.rows?.[0]?.["ss1"],
+    g2.isConst ? 0 : ssFb.rows?.[0]?.["ss2"],
+  );
+}
 
+function computeUnscaledTwoSampleStats(
+  row0: Record<string, unknown> | undefined,
+  g1: TwoSampleGroupMeta,
+  g2: TwoSampleGroupMeta,
+  n1: number,
+  n2: number,
+): TwoSampleComputedStats {
+  const mean1 = g1.isConst ? g1.min : Number(row0?.["mean1"] ?? 0);
+  const mean2 = g2.isConst ? g2.min : Number(row0?.["mean2"] ?? 0);
+  const sumSqDiff1Val = g1.isConst ? 0 : row0?.["sum_sq_diff1"];
+  const sumSqDiff2Val = g2.isConst ? 0 : row0?.["sum_sq_diff2"];
+  if (sumSqDiff1Val === null || sumSqDiff2Val === null) {
+    throwTwoSampleOverflow();
+  }
+  const var1 = g1.isConst ? 0 : Number(sumSqDiff1Val ?? 0) / (n1 - 1);
+  const var2 = g2.isConst ? 0 : Number(sumSqDiff2Val ?? 0) / (n2 - 1);
+  if (!Number.isFinite(var1) || !Number.isFinite(var2)) {
+    throwTwoSampleOverflow();
+  }
+  const se1 = Math.sqrt(var1 / n1);
+  const se2 = Math.sqrt(var2 / n2);
+  const maxSe = Math.max(se1, se2);
+  if (maxSe === 0 || !Number.isFinite(maxSe)) throwTwoSampleZeroVar(var1, var2);
+  const r1 = se1 / maxSe;
+  const r2 = se2 / maxSe;
+  const tStatistic = (mean1 - mean2) / maxSe / Math.sqrt(r1 * r1 + r2 * r2);
+  const dfNum = Math.pow(r1 * r1 + r2 * r2, 2);
+  const dfDen = Math.pow(r1, 4) / (n1 - 1) + Math.pow(r2, 4) / (n2 - 1);
+  return {
+    mean1,
+    mean2,
+    var1,
+    var2,
+    stdDev1: undefined,
+    stdDev2: undefined,
+    tStatistic,
+    df: Number.isFinite(dfNum / dfDen) ? dfNum / dfDen : n1 + n2 - 2,
+  };
+}
+
+async function queryTwoSampleStatsRow(
+  adapter: SqliteAdapter,
+  safeTable: string,
+  safeColumn: string,
+  safeColumn2: string,
+  conditions: string,
+  whereParams: unknown[],
+): Promise<Record<string, unknown> | undefined> {
   const statsResult = await adapter.executeReadQuery(
     `WITH data AS (
        SELECT
@@ -49,11 +224,87 @@ export async function runTwoSampleTTest(
      FROM data CROSS JOIN stats`,
     [...whereParams],
   );
+  return statsResult.rows?.[0];
+}
 
-  const row0 = statsResult.rows?.[0];
+function buildTwoSampleGroupResult(
+  mean: number,
+  variance: number,
+  stdDev: number | undefined,
+  n: number,
+): Record<string, unknown> {
+  return {
+    mean: cleanZero(mean),
+    variance: Number.isFinite(variance) ? cleanZero(variance) : null,
+    ...(stdDev !== undefined &&
+    (!Number.isFinite(variance) || (variance === 0 && stdDev > 0))
+      ? { stdDev: cleanZero(stdDev) }
+      : {}),
+    n,
+  };
+}
+
+function formatTwoSampleTTestResponse(
+  computed: TwoSampleComputedStats,
+  n1: number,
+  n2: number,
+): Record<string, unknown> {
+  if (!Number.isFinite(computed.tStatistic)) {
+    throwTwoSampleZeroVar(computed.var1, computed.var2);
+  }
+  const pValue = cleanZero(tDistPValue(computed.tStatistic, computed.df));
+
+  return {
+    success: true,
+    testType: "ttest_two",
+    statistic: cleanZero(computed.tStatistic),
+    pValue,
+    degreesOfFreedom: computed.df,
+    significant: pValue < 0.05,
+    details: {
+      group1: buildTwoSampleGroupResult(
+        computed.mean1,
+        computed.var1,
+        computed.stdDev1,
+        n1,
+      ),
+      group2: buildTwoSampleGroupResult(
+        computed.mean2,
+        computed.var2,
+        computed.stdDev2,
+        n2,
+      ),
+    },
+  };
+}
+
+export async function runTwoSampleTTest(
+  adapter: SqliteAdapter,
+  safeTable: string,
+  safeColumn: string,
+  safeColumn2: string,
+  rawColumn2: string | undefined,
+  conditions: string,
+  whereParams: unknown[],
+): Promise<Record<string, unknown>> {
+  if (!rawColumn2) {
+    throw new DbMcpError(
+      "column2 is required for two-sample t-test",
+      "STATS_MISSING_COLUMN",
+      ErrorCategory.VALIDATION,
+    );
+  }
+
+  const row0 = await queryTwoSampleStatsRow(
+    adapter,
+    safeTable,
+    safeColumn,
+    safeColumn2,
+    conditions,
+    whereParams,
+  );
   const n1 = Number(row0?.["n1"] ?? 0);
   const n2 = Number(row0?.["n2"] ?? 0);
-
   if (n1 < 2 || n2 < 2) {
     throw new DbMcpError(
       "Insufficient sample size for t-test",
@@ -62,350 +313,30 @@ export async function runTwoSampleTTest(
     );
   }
 
-  const rawMin1 = row0?.["min1"];
-  const rawMax1 = row0?.["max1"];
-  const hasMinMax1 =
-    rawMin1 !== undefined &&
-    rawMin1 !== null &&
-    rawMax1 !== undefined &&
-    rawMax1 !== null;
-  const min1 = Number(rawMin1 ?? 0);
-  const max1 = Number(rawMax1 ?? 0);
-  const intMin1 =
-    typeof row0?.["int_min1"] === "string" && /^-?\d+$/.test(row0["int_min1"])
-      ? row0["int_min1"]
-      : null;
-  const intMax1 =
-    typeof row0?.["int_max1"] === "string" && /^-?\d+$/.test(row0["int_max1"])
-      ? row0["int_max1"]
-      : null;
-  const realCount1 = Number(row0?.["real_count1"] ?? 0);
+  const g1 = extractTwoSampleGroupMeta(row0, "1");
+  const g2 = extractTwoSampleGroupMeta(row0, "2");
+  if (g1.isConst && g2.isConst) throwTwoSampleZeroVar(0, 0);
 
-  const rawMin2 = row0?.["min2"];
-  const rawMax2 = row0?.["max2"];
-  const hasMinMax2 =
-    rawMin2 !== undefined &&
-    rawMin2 !== null &&
-    rawMax2 !== undefined &&
-    rawMax2 !== null;
-  const min2 = Number(rawMin2 ?? 0);
-  const max2 = Number(rawMax2 ?? 0);
-  const intMin2 =
-    typeof row0?.["int_min2"] === "string" && /^-?\d+$/.test(row0["int_min2"])
-      ? row0["int_min2"]
-      : null;
-  const intMax2 =
-    typeof row0?.["int_max2"] === "string" && /^-?\d+$/.test(row0["int_max2"])
-      ? row0["int_max2"]
-      : null;
-  const realCount2 = Number(row0?.["real_count2"] ?? 0);
+  const needsScaleOrShift =
+    (g1.useIntShift && g1.intMin !== null) ||
+    (g2.useIntShift && g2.intMin !== null) ||
+    g1.scale !== 1 ||
+    g2.scale !== 1;
+  const computed = needsScaleOrShift
+    ? await computeScaledOrShiftedTwoSample(
+        adapter,
+        safeTable,
+        safeColumn,
+        safeColumn2,
+        row0,
+        g1,
+        g2,
+        n1,
+        n2,
+        conditions,
+        whereParams,
+      )
+    : computeUnscaledTwoSampleStats(row0, g1, g2, n1, n2);
 
-  const isConst1 =
-    hasMinMax1 &&
-    ((realCount1 === 0 && intMin1 !== null && intMin1 === intMax1) ||
-      (intMin1 === null && min1 === max1) ||
-      (realCount1 > 0 &&
-        intMin1 !== null &&
-        intMin1 === intMax1 &&
-        min1 === max1 &&
-        Number.isInteger(min1) &&
-        BigInt(min1).toString() === intMin1));
-  const isConst2 =
-    hasMinMax2 &&
-    ((realCount2 === 0 && intMin2 !== null && intMin2 === intMax2) ||
-      (intMin2 === null && min2 === max2) ||
-      (realCount2 > 0 &&
-        intMin2 !== null &&
-        intMin2 === intMax2 &&
-        min2 === max2 &&
-        Number.isInteger(min2) &&
-        BigInt(min2).toString() === intMin2));
-
-  if (isConst1 && isConst2) {
-    throw new DbMcpError(
-      `Cannot compute t-statistic: var1=0.0000, var2=0.0000. ` +
-        `This may indicate zero variance or non-numeric data.`,
-      "STATS_COMPUTATION_FAILED",
-      ErrorCategory.VALIDATION,
-    );
-  }
-
-  const rawMaxAbs1 = row0?.["max_abs1"];
-  const rawMaxAbs2 = row0?.["max_abs2"];
-  const maxAbs1 =
-    rawMaxAbs1 !== undefined &&
-    rawMaxAbs1 !== null &&
-    Number.isFinite(Number(rawMaxAbs1))
-      ? Number(rawMaxAbs1)
-      : 0;
-  const maxAbs2 =
-    rawMaxAbs2 !== undefined &&
-    rawMaxAbs2 !== null &&
-    Number.isFinite(Number(rawMaxAbs2))
-      ? Number(rawMaxAbs2)
-      : 0;
-  const useIntShift1 =
-    hasMinMax1 &&
-    intMin1 !== null &&
-    maxAbs1 >= 4503599627370496 &&
-    maxAbs1 <= 9223372036854775808 &&
-    (min1 >= 0 || max1 < 0);
-  const useIntShift2 =
-    hasMinMax2 &&
-    intMin2 !== null &&
-    maxAbs2 >= 4503599627370496 &&
-    maxAbs2 <= 9223372036854775808 &&
-    (min2 >= 0 || max2 < 0);
-
-  let scale1 = computePowerOf2Scale(maxAbs1);
-  let scale2 = computePowerOf2Scale(maxAbs2);
-
-  let mean1: number;
-  let mean2: number;
-  let var1: number;
-  let var2: number;
-  let stdDev1: number | undefined;
-  let stdDev2: number | undefined;
-  let tStatistic: number;
-  let df: number;
-
-  if (
-    (useIntShift1 && intMin1 !== null) ||
-    (useIntShift2 && intMin2 !== null) ||
-    scale1 !== 1 ||
-    scale2 !== 1
-  ) {
-    const baseStr1 = useIntShift1 && intMin1 !== null ? intMin1 : null;
-    const baseStr2 = useIntShift2 && intMin2 !== null ? intMin2 : null;
-    const intBase1 = baseStr1 !== null ? Number(baseStr1) : 0;
-    const intBase2 = baseStr2 !== null ? Number(baseStr2) : 0;
-    const val1Expr =
-      baseStr1 !== null
-        ? `(CASE WHEN typeof(${safeColumn}) = 'integer' THEN CAST(${safeColumn} - CAST('${baseStr1}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn}) = 'real' AND ${safeColumn} >= -9223372036854774784.0 AND ${safeColumn} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn} AS INTEGER) - CAST('${baseStr1}' AS INTEGER) AS REAL) + (${safeColumn} - CAST(CAST(${safeColumn} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn} AS REAL) - CAST(CAST('${baseStr1}' AS INTEGER) AS REAL) END)`
-        : `CAST(${safeColumn} AS REAL)`;
-    const val2Expr =
-      baseStr2 !== null
-        ? `(CASE WHEN typeof(${safeColumn2}) = 'integer' THEN CAST(${safeColumn2} - CAST('${baseStr2}' AS INTEGER) AS REAL) WHEN typeof(${safeColumn2}) = 'real' AND ${safeColumn2} >= -9223372036854774784.0 AND ${safeColumn2} <= 9223372036854774784.0 THEN CAST(CAST(${safeColumn2} AS INTEGER) - CAST('${baseStr2}' AS INTEGER) AS REAL) + (${safeColumn2} - CAST(CAST(${safeColumn2} AS INTEGER) AS REAL)) ELSE CAST(${safeColumn2} AS REAL) - CAST(CAST('${baseStr2}' AS INTEGER) AS REAL) END)`
-        : `CAST(${safeColumn2} AS REAL)`;
-
-    const rawM1 = row0?.["mean1"];
-    const rawM2 = row0?.["mean2"];
-    const hasFiniteRawMeans =
-      baseStr1 === null &&
-      baseStr2 === null &&
-      rawM1 !== null &&
-      rawM1 !== undefined &&
-      Number.isFinite(Number(rawM1)) &&
-      rawM2 !== null &&
-      rawM2 !== undefined &&
-      Number.isFinite(Number(rawM2));
-
-    let sm1: number;
-    let sm2: number;
-    if (hasFiniteRawMeans) {
-      sm1 = isConst1 ? min1 / scale1 : Number(rawM1) / scale1;
-      sm2 = isConst2 ? min2 / scale2 : Number(rawM2) / scale2;
-    } else {
-      const preScale1 = baseStr1 !== null ? 1 : scale1;
-      const preScale2 = baseStr2 !== null ? 1 : scale2;
-      const shiftedStats = await adapter.executeReadQuery(
-        `SELECT
-           AVG(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN (${val1Expr}) / ? END) as sm1,
-           MAX(CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN ABS(${val1Expr}) END) as s_max_abs1,
-           AVG(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN (${val2Expr}) / ? END) as sm2,
-           MAX(CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN ABS(${val2Expr}) END) as s_max_abs2
-         FROM ${safeTable} WHERE 1=1${conditions}`,
-        [preScale1, preScale2, ...whereParams],
-      );
-      const sRow = shiftedStats.rows?.[0];
-      if (baseStr1 !== null) {
-        scale1 = computePowerOf2Scale(Number(sRow?.["s_max_abs1"] ?? 0));
-        sm1 = isConst1 ? 0 : Number(sRow?.["sm1"] ?? NaN) / scale1;
-      } else {
-        sm1 = isConst1 ? min1 / scale1 : Number(sRow?.["sm1"] ?? NaN);
-      }
-      if (baseStr2 !== null) {
-        scale2 = computePowerOf2Scale(Number(sRow?.["s_max_abs2"] ?? 0));
-        sm2 = isConst2 ? 0 : Number(sRow?.["sm2"] ?? NaN) / scale2;
-      } else {
-        sm2 = isConst2 ? min2 / scale2 : Number(sRow?.["sm2"] ?? NaN);
-      }
-    }
-
-    const ssFb = await adapter.executeReadQuery(
-      `WITH data AS (
-         SELECT
-           CASE WHEN typeof(${safeColumn}) IN ('integer', 'real') AND ${safeColumn} > -9e999 AND ${safeColumn} < 9e999 THEN (${val1Expr} / ?) END as u1,
-           CASE WHEN typeof(${safeColumn2}) IN ('integer', 'real') AND ${safeColumn2} > -9e999 AND ${safeColumn2} < 9e999 THEN (${val2Expr} / ?) END as u2
-         FROM ${safeTable} WHERE 1=1${conditions}
-       )
-       SELECT
-         SUM((u1 - ?) * (u1 - ?)) as ss1,
-         SUM((u2 - ?) * (u2 - ?)) as ss2
-       FROM data`,
-      [scale1, scale2, ...whereParams, sm1, sm1, sm2, sm2],
-    );
-    const rawSs1 = isConst1 ? 0 : ssFb.rows?.[0]?.["ss1"];
-    const rawSs2 = isConst2 ? 0 : ssFb.rows?.[0]?.["ss2"];
-    if (
-      rawSs1 === null ||
-      rawSs1 === undefined ||
-      rawSs2 === null ||
-      rawSs2 === undefined ||
-      !Number.isFinite(Number(rawSs1)) ||
-      !Number.isFinite(Number(rawSs2)) ||
-      !Number.isFinite(sm1) ||
-      !Number.isFinite(sm2)
-    ) {
-      throw new DbMcpError(
-        `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
-          `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
-        "STATS_COMPUTATION_FAILED",
-        ErrorCategory.VALIDATION,
-      );
-    }
-    const scaledVar1 = isConst1 ? 0 : Math.max(0, Number(rawSs1) / (n1 - 1));
-    const scaledVar2 = isConst2 ? 0 : Math.max(0, Number(rawSs2) / (n2 - 1));
-    mean1 = isConst1 ? min1 : intBase1 + sm1 * scale1;
-    mean2 = isConst2 ? min2 : intBase2 + sm2 * scale2;
-    stdDev1 = Math.sqrt(scaledVar1) * scale1;
-    stdDev2 = Math.sqrt(scaledVar2) * scale2;
-    var1 = scaledVar1 * scale1 * scale1;
-    var2 = scaledVar2 * scale2 * scale2;
-
-    if (
-      !Number.isFinite(mean1) ||
-      !Number.isFinite(mean2) ||
-      !Number.isFinite(stdDev1) ||
-      !Number.isFinite(stdDev2)
-    ) {
-      throw new DbMcpError(
-        `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
-          `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
-        "STATS_COMPUTATION_FAILED",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
-    const se1 = (Math.sqrt(scaledVar1) / Math.sqrt(n1)) * scale1;
-    const se2 = (Math.sqrt(scaledVar2) / Math.sqrt(n2)) * scale2;
-    const maxSe = Math.max(se1, se2);
-    if (maxSe === 0 || !Number.isFinite(maxSe)) {
-      throw new DbMcpError(
-        `Cannot compute t-statistic: var1=${Number.isFinite(var1) ? var1.toFixed(4) : "Inf"}, var2=${Number.isFinite(var2) ? var2.toFixed(4) : "Inf"}. ` +
-          `This may indicate zero variance or non-numeric data.`,
-        "STATS_COMPUTATION_FAILED",
-        ErrorCategory.VALIDATION,
-      );
-    }
-    const r1 = se1 / maxSe;
-    const r2 = se2 / maxSe;
-    const normDenom = Math.sqrt(r1 * r1 + r2 * r2);
-    if (baseStr1 !== null && baseStr2 !== null) {
-      const baseDiff = Number(BigInt(baseStr1) - BigInt(baseStr2));
-      tStatistic =
-        (baseDiff / maxSe +
-          (sm1 * (scale1 / maxSe) - sm2 * (scale2 / maxSe))) /
-        normDenom;
-    } else if (scale1 === scale2 && baseStr1 === null && baseStr2 === null) {
-      tStatistic = ((sm1 - sm2) * (scale1 / maxSe)) / normDenom;
-    } else {
-      const meanDiff = mean1 - mean2;
-      tStatistic = Number.isFinite(meanDiff)
-        ? meanDiff / maxSe / normDenom
-        : (mean1 / maxSe - mean2 / maxSe) / normDenom;
-    }
-    const dfNum = Math.pow(r1 * r1 + r2 * r2, 2);
-    const dfDen = Math.pow(r1, 4) / (n1 - 1) + Math.pow(r2, 4) / (n2 - 1);
-    df = Number.isFinite(dfNum / dfDen) ? dfNum / dfDen : n1 + n2 - 2;
-  } else {
-    mean1 = isConst1 ? min1 : Number(row0?.["mean1"] ?? 0);
-    mean2 = isConst2 ? min2 : Number(row0?.["mean2"] ?? 0);
-    const sumSqDiff1Val = isConst1 ? 0 : row0?.["sum_sq_diff1"];
-    const sumSqDiff2Val = isConst2 ? 0 : row0?.["sum_sq_diff2"];
-
-    if (sumSqDiff1Val === null || sumSqDiff2Val === null) {
-      throw new DbMcpError(
-        `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
-          `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
-        "STATS_COMPUTATION_FAILED",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
-    const sumSqDiff1 = Number(sumSqDiff1Val ?? 0);
-    const sumSqDiff2 = Number(sumSqDiff2Val ?? 0);
-
-    var1 = isConst1 ? 0 : sumSqDiff1 / (n1 - 1);
-    var2 = isConst2 ? 0 : sumSqDiff2 / (n2 - 1);
-
-    if (!Number.isFinite(var1) || !Number.isFinite(var2)) {
-      throw new DbMcpError(
-        `Cannot compute t-statistic: variance is infinite (variance overflow). ` +
-          `This indicates the data contains extreme values that overflow standard floating-point calculations.`,
-        "STATS_COMPUTATION_FAILED",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
-    const se1 = Math.sqrt(var1 / n1);
-    const se2 = Math.sqrt(var2 / n2);
-    const maxSe = Math.max(se1, se2);
-    if (maxSe === 0 || !Number.isFinite(maxSe)) {
-      throw new DbMcpError(
-        `Cannot compute t-statistic: var1=${var1.toFixed(4)}, var2=${var2.toFixed(4)}. ` +
-          `This may indicate zero variance or non-numeric data.`,
-        "STATS_COMPUTATION_FAILED",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
-    const r1 = se1 / maxSe;
-    const r2 = se2 / maxSe;
-    const normDenom = Math.sqrt(r1 * r1 + r2 * r2);
-    tStatistic = (mean1 - mean2) / maxSe / normDenom;
-    const dfNum = Math.pow(r1 * r1 + r2 * r2, 2);
-    const dfDen = Math.pow(r1, 4) / (n1 - 1) + Math.pow(r2, 4) / (n2 - 1);
-    df = Number.isFinite(dfNum / dfDen) ? dfNum / dfDen : n1 + n2 - 2;
-  }
-
-  if (!Number.isFinite(tStatistic)) {
-    throw new DbMcpError(
-      `Cannot compute t-statistic: var1=${Number.isFinite(var1) ? var1.toFixed(4) : "Inf"}, var2=${Number.isFinite(var2) ? var2.toFixed(4) : "Inf"}. ` +
-        `This may indicate zero variance or non-numeric data.`,
-      "STATS_COMPUTATION_FAILED",
-      ErrorCategory.VALIDATION,
-    );
-  }
-
-  const pValue = cleanZero(tDistPValue(tStatistic, df));
-
-  return {
-    success: true,
-    testType: "ttest_two",
-    statistic: cleanZero(tStatistic),
-    pValue,
-    degreesOfFreedom: df,
-    significant: pValue < 0.05,
-    details: {
-      group1: {
-        mean: cleanZero(mean1),
-        variance: Number.isFinite(var1) ? cleanZero(var1) : null,
-        ...(stdDev1 !== undefined &&
-        (!Number.isFinite(var1) || (var1 === 0 && stdDev1 > 0))
-          ? { stdDev: cleanZero(stdDev1) }
-          : {}),
-        n: n1,
-      },
-      group2: {
-        mean: cleanZero(mean2),
-        variance: Number.isFinite(var2) ? cleanZero(var2) : null,
-        ...(stdDev2 !== undefined &&
-        (!Number.isFinite(var2) || (var2 === 0 && stdDev2 > 0))
-          ? { stdDev: cleanZero(stdDev2) }
-          : {}),
-        n: n2,
-      },
-    },
-  };
+  return formatTwoSampleTTestResponse(computed, n1, n2);
 }

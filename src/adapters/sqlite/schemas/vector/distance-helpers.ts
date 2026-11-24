@@ -2,6 +2,7 @@
  * Vector Distance Input Normalization Helpers
  */
 
+import { isRecord } from "../../../../utils/type-guards.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
   coerceNumberArray,
@@ -282,10 +283,11 @@ export const coerceDistanceOptionsRecord = (
   ) {
     return undefined;
   }
-  const resolved = resolveAliasesMoved(
-    candidate,
-    VECTOR_DISTANCE_ALIASES,
-  ) as Record<string, unknown>;
+  const rawResolved = resolveAliasesMoved(candidate, VECTOR_DISTANCE_ALIASES);
+  if (!isRecord(rawResolved)) {
+    return undefined;
+  }
+  const resolved = rawResolved;
   for (const [alias, canonical] of Object.entries(VECTOR_DISTANCE_ALIASES)) {
     if (
       alias !== canonical &&

@@ -124,6 +124,105 @@ export function findRedundantIndexes(
   }
 }
 
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+async function loadFallbackFkAndPkMetadata(
+  adapter: SqliteAdapter,
+  tableRows: Record<string, unknown>[],
+  schemaPrefix: string,
+  shouldIncludeTable: (tblName: string) => boolean,
+  pksByTable: Map<string, string[]>,
+  fksByTableAndId: Map<string, Map<number, string[]>>,
+): Promise<void> {
+  pksByTable.clear();
+  fksByTableAndId.clear();
+  await tableRows.reduce<Promise<void>>(async (prev, tRow) => {
+    await prev;
+    const tableName = rowString(tRow, "name");
+    if (!shouldIncludeTable(tableName)) return;
+    try {
+      const qTbl = quoteSingleIdentifier(tableName);
+      const fkRes = await adapter.executeReadQuery(
+        `PRAGMA ${schemaPrefix}foreign_key_list(${qTbl})`,
+      );
+      if ((fkRes.rows ?? []).length === 0) return;
+      const pkRes = await adapter.executeReadQuery(
+        `PRAGMA ${schemaPrefix}table_info(${qTbl})`,
+      );
+      const pks = (pkRes.rows ?? [])
+        .filter((r) => Number(r["pk"] ?? 0) > 0)
+        .sort((a, b) => Number(a["pk"] ?? 0) - Number(b["pk"] ?? 0))
+        .map((r) => rowString(r, "name"));
+      pksByTable.set(tableName, pks);
+      const tableFks = new Map<number, string[]>();
+      for (const r of fkRes.rows ?? []) {
+        const fkId = Number(r["id"] ?? 0);
+        const cols = tableFks.get(fkId) ?? [];
+        cols.push(rowString(r, "from"));
+        tableFks.set(fkId, cols);
+      }
+      fksByTableAndId.set(tableName, tableFks);
+    } catch {
+      /* Ignore */
+    }
+  }, Promise.resolve());
+}
+
+function collectMissingFkFindings(
+  fksByTableAndId: Map<string, Map<number, string[]>>,
+  pksByTable: Map<string, string[]>,
+  byTable: Map<string, IndexEntry[]>,
+  byTableLower: Map<string, IndexEntry[]>,
+  findings: AuditFinding[],
+): void {
+  for (const [tableName, tableFks] of fksByTableAndId) {
+    const tableIdxs =
+      byTable.get(tableName) ?? byTableLower.get(tableName.toLowerCase()) ?? [];
+    const pkCols = pksByTable.get(tableName) ?? [];
+
+    for (const [fkId, cols] of tableFks) {
+      if (pkCols.length >= cols.length) {
+        const pkPrefixLower = pkCols
+          .slice(0, cols.length)
+          .map((c) => c.toLowerCase());
+        if (cols.every((c) => pkPrefixLower.includes(c.toLowerCase()))) continue;
+      }
+
+      const hasIndex = tableIdxs.some((idx) => {
+        if (idx.isPartial || idx.columns.length < cols.length) return false;
+        for (let k = 0; k < cols.length; k++) {
+          if (idx.isExpression[k] === true) return false;
+        }
+        const prefixLower = idx.columns
+          .slice(0, cols.length)
+          .map((c) => c.toLowerCase());
+        return cols.every((c) => prefixLower.includes(c.toLowerCase()));
+      });
+
+      if (!hasIndex) {
+        const quotedCols = cols.map((c) => quoteSingleIdentifier(c)).join(", ");
+        const idxName =
+          cols.length === 1
+            ? `idx_${tableName}_${cols[0] ?? ""}`
+            : `idx_${tableName}_fk_${fkId}`;
+        findings.push({
+          type: "missing_fk_index",
+          severity: "warning",
+          table: tableName,
+          column: cols.length === 1 ? (cols[0] ?? "") : cols.join(", "),
+          suggestion: `CREATE INDEX ${quoteSingleIdentifier(idxName)} ON ${quoteSingleIdentifier(tableName)}(${quotedCols})`,
+        });
+      }
+    }
+  }
+}
+
 export async function findMissingFkIndexes(
   adapter: SqliteAdapter,
   tableFilter: string,
@@ -162,62 +261,59 @@ export async function findMissingFkIndexes(
       fksByTableAndId.set(tableName, tableFks);
     }
   } catch {
-    pksByTable.clear();
-    fksByTableAndId.clear();
-    for (const tRow of tableRows) {
-      const tableName = rowString(tRow, "name");
-      if (!shouldIncludeTable(tableName)) continue;
-      try {
-        const qTbl = quoteSingleIdentifier(tableName);
-        const fkRes = await adapter.executeReadQuery(`PRAGMA ${schemaPrefix}foreign_key_list(${qTbl})`);
-        if ((fkRes.rows ?? []).length === 0) continue;
-        const pkRes = await adapter.executeReadQuery(`PRAGMA ${schemaPrefix}table_info(${qTbl})`);
-        const pks = (pkRes.rows ?? [])
-          .filter((r) => Number(r["pk"] ?? 0) > 0)
-          .sort((a, b) => Number(a["pk"] ?? 0) - Number(b["pk"] ?? 0))
-          .map((r) => rowString(r, "name"));
-        pksByTable.set(tableName, pks);
-        const tableFks = new Map<number, string[]>();
-        for (const r of fkRes.rows ?? []) {
-          const fkId = Number(r["id"] ?? 0);
-          const cols = tableFks.get(fkId) ?? [];
-          cols.push(rowString(r, "from"));
-          tableFks.set(fkId, cols);
-        }
-        fksByTableAndId.set(tableName, tableFks);
-      } catch { /* Ignore */ }
-    }
+    await loadFallbackFkAndPkMetadata(
+      adapter,
+      tableRows,
+      schemaPrefix,
+      shouldIncludeTable,
+      pksByTable,
+      fksByTableAndId,
+    );
   }
 
-  for (const [tableName, tableFks] of fksByTableAndId) {
-    const tableIdxs = byTable.get(tableName) ?? byTableLower.get(tableName.toLowerCase()) ?? [];
-    const pkCols = pksByTable.get(tableName) ?? [];
+  collectMissingFkFindings(
+    fksByTableAndId,
+    pksByTable,
+    byTable,
+    byTableLower,
+    findings,
+  );
+}
 
-    for (const [fkId, cols] of tableFks) {
-      if (pkCols.length >= cols.length) {
-        const pkPrefixLower = pkCols.slice(0, cols.length).map((c) => c.toLowerCase());
-        if (cols.every((c) => pkPrefixLower.includes(c.toLowerCase()))) continue;
+function recordLargeTableFinding(
+  tableName: string,
+  rowCount: number,
+  findings: AuditFinding[],
+): void {
+  if (rowCount < 1000) return;
+  findings.push({
+    type: "unindexed_large_table",
+    severity: "info",
+    table: tableName,
+    suggestion: `Table ${quoteSingleIdentifier(tableName)} has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
+  });
+}
+
+async function countBatchFallback(
+  adapter: SqliteAdapter,
+  batch: string[],
+  schemaPrefix: string,
+  findings: AuditFinding[],
+): Promise<void> {
+  const counts = await Promise.all(
+    batch.map(async (tableName) => {
+      try {
+        const res = await adapter.executeReadQuery(
+          `SELECT COUNT(*) as cnt FROM ${schemaPrefix}${quoteSingleIdentifier(tableName)}`,
+        );
+        return { tableName, rowCount: Number(res.rows?.[0]?.["cnt"] ?? 0) };
+      } catch {
+        return { tableName, rowCount: 0 };
       }
-
-      const hasIndex = tableIdxs.some((idx) => {
-        if (idx.isPartial || idx.columns.length < cols.length) return false;
-        for (let k = 0; k < cols.length; k++) {
-          if (idx.isExpression[k] === true) return false;
-        }
-        const prefixLower = idx.columns.slice(0, cols.length).map((c) => c.toLowerCase());
-        return cols.every((c) => prefixLower.includes(c.toLowerCase()));
-      });
-
-      if (!hasIndex) {
-        const quotedCols = cols.map((c) => quoteSingleIdentifier(c)).join(", ");
-        const idxName = cols.length === 1 ? `idx_${tableName}_${cols[0] ?? ""}` : `idx_${tableName}_fk_${fkId}`;
-        findings.push({
-          type: "missing_fk_index", severity: "warning", table: tableName,
-          column: cols.length === 1 ? (cols[0] ?? "") : cols.join(", "),
-          suggestion: `CREATE INDEX ${quoteSingleIdentifier(idxName)} ON ${quoteSingleIdentifier(tableName)}(${quotedCols})`,
-        });
-      }
-    }
+    }),
+  );
+  for (const entry of counts) {
+    recordLargeTableFinding(entry.tableName, entry.rowCount, findings);
   }
 }
 
@@ -242,40 +338,79 @@ export async function findUnindexedLargeTables(
   }
   if (unindexedTables.length === 0) return;
 
-  const BATCH_SIZE = 50;
-  for (let i = 0; i < unindexedTables.length; i += BATCH_SIZE) {
-    const batch = unindexedTables.slice(i, i + BATCH_SIZE);
+  const batches = chunkArray(unindexedTables, 50);
+  await batches.reduce<Promise<void>>(async (prev, batch) => {
+    await prev;
     const queryParts = batch.map(
       (t) => `SELECT '${t.replace(/'/g, "''")}' as tableName, COUNT(*) as cnt FROM ${schemaPrefix}${quoteSingleIdentifier(t)}`,
     );
     try {
       const countResult = await adapter.executeReadQuery(queryParts.join(" UNION ALL "));
       for (const row of countResult.rows ?? []) {
-        const tableName = rowString(row, "tableName");
-        const rowCount = Number(row["cnt"] ?? 0);
-        if (rowCount >= 1000) {
-          findings.push({
-            type: "unindexed_large_table", severity: "info", table: tableName,
-            suggestion: `Table ${quoteSingleIdentifier(tableName)} has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
-          });
-        }
+        recordLargeTableFinding(
+          rowString(row, "tableName"),
+          Number(row["cnt"] ?? 0),
+          findings,
+        );
       }
     } catch {
-      for (const tableName of batch) {
-        try {
-          const res = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as cnt FROM ${schemaPrefix}${quoteSingleIdentifier(tableName)}`,
-          );
-          const rowCount = Number(res.rows?.[0]?.["cnt"] ?? 0);
-          if (rowCount >= 1000) {
-            findings.push({
-              type: "unindexed_large_table", severity: "info", table: tableName,
-              suggestion: `Table ${quoteSingleIdentifier(tableName)} has ${rowCount} rows but no secondary indexes. Consider adding indexes on frequently queried columns.`,
-            });
-          }
-        } catch { /* Ignore */ }
-      }
+      await countBatchFallback(adapter, batch, schemaPrefix, findings);
     }
+  }, Promise.resolve());
+}
+
+function inspectPlanRowsForCompositeFindings(
+  planRows: Record<string, unknown>[],
+  safeQuery: string,
+  targetTable: string | undefined,
+  excludeSystem: boolean,
+  virtualTables: Set<string>,
+  shadowTables: Set<string>,
+  findings: AuditFinding[],
+): void {
+  const localSyntheticTables = collectLocalSyntheticTables(planRows);
+  const dynamicSyntheticTables = collectLocalSyntheticTables(planRows, false);
+  const seenInQuery = new Set<string>();
+
+  for (const row of planRows) {
+    const detail = typeof row["detail"] === "string" ? row["detail"] : "";
+    const detailUpper = detail.toUpperCase();
+    const isScan = detailUpper.startsWith("SCAN TABLE") || detailUpper.startsWith("SCAN ");
+    const isSearch = detailUpper.startsWith("SEARCH TABLE") || detailUpper.startsWith("SEARCH ");
+    if (!isScan && !isSearch) continue;
+
+    const { rawTable, usingClause, isVirtualTableScan } =
+      extractExplainTargetAndIndex(detail, safeQuery);
+    const hasCovering =
+      usingClause !== undefined &&
+      (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(usingClause) ||
+        /\bUSING\s+(?:INTEGER\s+)?PRIMARY\s+KEY\b/i.test(usingClause));
+    if (hasCovering || isVirtualTableScan || rawTable === undefined || rawTable === "") {
+      continue;
+    }
+
+    const tableName = resolveTableAliasFromSql(rawTable, safeQuery, localSyntheticTables);
+    if (
+      tableName === "" ||
+      tableName === "unknown" ||
+      isSyntheticPlanTarget(tableName, safeQuery, localSyntheticTables, dynamicSyntheticTables) ||
+      tableName.toUpperCase().includes("VIRTUAL TABLE") ||
+      virtualTables.has(tableName) ||
+      isExcludedSystemOrShadowTable(tableName, excludeSystem, virtualTables, shadowTables) ||
+      (targetTable !== undefined && tableName.toLowerCase() !== targetTable.toLowerCase())
+    ) {
+      continue;
+    }
+
+    const dedupKey = `${isScan ? "SCAN" : "SEARCH"}:${tableName.toLowerCase()}`;
+    if (seenInQuery.has(dedupKey)) continue;
+    seenInQuery.add(dedupKey);
+    findings.push({
+      type: "missing_composite_index",
+      severity: "warning",
+      table: tableName,
+      suggestion: `Query resulted in ${isScan ? "SCAN" : "SEARCH"} TABLE ${quoteSingleIdentifier(tableName)}. Consider analyzing WHERE/JOIN clauses to add a composite or covering index.`,
+    });
   }
 }
 
@@ -291,63 +426,41 @@ export async function analyzeCompositeIndexQueries(
   shadowTables: Set<string>,
   findings: AuditFinding[],
 ): Promise<void> {
-  for (const item of queriesToAnalyze) {
+  await queriesToAnalyze.reduce<Promise<void>>(async (prev, item) => {
+    await prev;
     const query = typeof item === "string" ? item : item.sql;
     const queryParams = typeof item === "string" ? undefined : item.parameters;
     const safeQuery = stripLeadingExplainAndComments(query);
 
-    if (safeQuery !== "" && isExplainableQuery(safeQuery)) {
-      try {
-        const planResult = await adapter.executeReadQuery(`EXPLAIN QUERY PLAN ${safeQuery}`, queryParams);
-        const planRows = planResult.rows ?? [];
-        const localSyntheticTables = collectLocalSyntheticTables(planRows);
-        const dynamicSyntheticTables = collectLocalSyntheticTables(planRows, false);
-        const seenInQuery = new Set<string>();
-
-        for (const row of planRows) {
-          const detail = typeof row["detail"] === "string" ? row["detail"] : "";
-          const detailUpper = detail.toUpperCase();
-          const isScan = detailUpper.startsWith("SCAN TABLE") || detailUpper.startsWith("SCAN ");
-          const isSearch = detailUpper.startsWith("SEARCH TABLE") || detailUpper.startsWith("SEARCH ");
-          if (isScan || isSearch) {
-            const { rawTable, usingClause, isVirtualTableScan } = extractExplainTargetAndIndex(detail, safeQuery);
-            const hasCovering =
-              usingClause !== undefined &&
-              (/\bUSING\s+(?:AUTOMATIC\s+)?(?:PARTIAL\s+)?COVERING\s+INDEX\b/i.test(usingClause) ||
-                /\bUSING\s+(?:INTEGER\s+)?PRIMARY\s+KEY\b/i.test(usingClause));
-            if (hasCovering || isVirtualTableScan || rawTable === undefined || rawTable === "") continue;
-            const tableName = resolveTableAliasFromSql(rawTable, safeQuery, localSyntheticTables);
-
-            if (
-              tableName !== "" &&
-              tableName !== "unknown" &&
-              !isSyntheticPlanTarget(tableName, safeQuery, localSyntheticTables, dynamicSyntheticTables) &&
-              !tableName.toUpperCase().includes("VIRTUAL TABLE") &&
-              !virtualTables.has(tableName) &&
-              !isExcludedSystemOrShadowTable(tableName, excludeSystem, virtualTables, shadowTables) &&
-              (targetTable === undefined || tableName.toLowerCase() === targetTable.toLowerCase())
-            ) {
-              const dedupKey = `${isScan ? "SCAN" : "SEARCH"}:${tableName.toLowerCase()}`;
-              if (seenInQuery.has(dedupKey)) continue;
-              seenInQuery.add(dedupKey);
-              findings.push({
-                type: "missing_composite_index", severity: "warning", table: tableName,
-                suggestion: `Query resulted in ${isScan ? "SCAN" : "SEARCH"} TABLE ${quoteSingleIdentifier(tableName)}. Consider analyzing WHERE/JOIN clauses to add a composite or covering index.`,
-              });
-            }
-          }
-        }
-      } catch (e: unknown) {
-        findings.push({
-          type: "invalid_query", severity: "error",
-          suggestion: `Failed to analyze query: ${e instanceof Error ? e.message : String(e)}`,
-        });
-      }
-    } else {
+    if (safeQuery === "" || !isExplainableQuery(safeQuery)) {
       findings.push({
-        type: "invalid_query", severity: "error",
+        type: "invalid_query",
+        severity: "error",
         suggestion: `Query skipped: only SELECT, WITH, UPDATE, DELETE, INSERT, REPLACE, and VALUES queries can be analyzed.`,
       });
+      return;
     }
-  }
+
+    try {
+      const planResult = await adapter.executeReadQuery(
+        `EXPLAIN QUERY PLAN ${safeQuery}`,
+        queryParams,
+      );
+      inspectPlanRowsForCompositeFindings(
+        planResult.rows ?? [],
+        safeQuery,
+        targetTable,
+        excludeSystem,
+        virtualTables,
+        shadowTables,
+        findings,
+      );
+    } catch (e: unknown) {
+      findings.push({
+        type: "invalid_query",
+        severity: "error",
+        suggestion: `Failed to analyze query: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }, Promise.resolve());
 }

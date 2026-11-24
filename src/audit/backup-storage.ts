@@ -1,163 +1,208 @@
 import { readFile, readdir, mkdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { isRecord } from "../utils/type-guards.js";
 import type { BackupConfig, SnapshotMetadata, SnapshotContent } from "./types.js";
 
 const SNAPSHOT_EXT = ".snapshot.json.gz";
 const SNAPSHOT_EXT_LEGACY = ".snapshot.json";
 
+function parseSnapshotMetadata(raw: Record<string, unknown>): SnapshotMetadata {
+  const rawType = raw["type"];
+  return {
+    timestamp: typeof raw["timestamp"] === "string" ? raw["timestamp"] : "",
+    tool: typeof raw["tool"] === "string" ? raw["tool"] : "",
+    target: typeof raw["target"] === "string" ? raw["target"] : "",
+    type: rawType === "ddl+data" ? "ddl+data" : "ddl",
+    requestId: typeof raw["requestId"] === "string" ? raw["requestId"] : "",
+    sizeBytes: typeof raw["sizeBytes"] === "number" ? raw["sizeBytes"] : 0,
+    ...(typeof raw["filename"] === "string" && { filename: raw["filename"] }),
+    ...(typeof raw["rowCount"] === "number" && { rowCount: raw["rowCount"] }),
+    ...(typeof raw["dataSkipped"] === "boolean" && {
+      dataSkipped: raw["dataSkipped"],
+    }),
+    ...(typeof raw["dataSkippedReason"] === "string" && {
+      dataSkippedReason: raw["dataSkippedReason"],
+    }),
+  };
+}
+
+function parseSnapshotJson(jsonText: string): SnapshotContent | null {
+  const parsed: unknown = JSON.parse(jsonText);
+  if (!isRecord(parsed) || !isRecord(parsed["metadata"])) {
+    return null;
+  }
+  return {
+    metadata: parseSnapshotMetadata(parsed["metadata"]),
+    ddl: typeof parsed["ddl"] === "string" ? parsed["ddl"] : "",
+    ...(typeof parsed["data"] === "string" && { data: parsed["data"] }),
+  };
+}
+
 export async function ensureDirectory(snapshotDir: string): Promise<void> {
-
-        try {
-          await mkdir(snapshotDir, { recursive: true });
-        } catch {
-          // Intentional
-        }
-      
+  try {
+    await mkdir(snapshotDir, { recursive: true });
+  } catch {
+    // Intentional
+  }
 }
 
-export async function readSnapshotFile(snapshotDir: string, filename: string): Promise<SnapshotContent | null> {
-    {
-        const filePath = join(snapshotDir, filename);
-        const raw = await readFile(filePath);
+export async function readSnapshotFile(
+  snapshotDir: string,
+  filename: string,
+): Promise<SnapshotContent | null> {
+  const filePath = join(snapshotDir, filename);
+  const raw = await readFile(filePath);
 
-        // Gzip files start with 0x1f 0x8b magic bytes
-        if (raw[0] === 0x1f && raw[1] === 0x8b) {
-          const decompressed = gunzipSync(raw);
-          return JSON.parse(decompressed.toString("utf-8")) as SnapshotContent;
-        }
+  // Gzip files start with 0x1f 0x8b magic bytes
+  if (raw[0] === 0x1f && raw[1] === 0x8b) {
+    const decompressed = gunzipSync(raw);
+    return parseSnapshotJson(decompressed.toString("utf-8"));
+  }
 
-        // Legacy uncompressed JSON
-        return JSON.parse(raw.toString("utf-8")) as SnapshotContent;
-      }
+  // Legacy uncompressed JSON
+  return parseSnapshotJson(raw.toString("utf-8"));
 }
 
-export async function getSnapshotStats(snapshotDir: string): Promise<{ count: number; oldestAge?: string; totalSizeKB: number; }> {
-    {
-        try {
-          const files = await readdir(snapshotDir);
-          const snapshotFiles = files.filter(
-            (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-          );
-          let totalSize = 0;
-          let oldestMtime: Date | undefined;
+export async function getSnapshotStats(
+  snapshotDir: string,
+): Promise<{ count: number; oldestAge?: string; totalSizeKB: number }> {
+  try {
+    const files = await readdir(snapshotDir);
+    const snapshotFiles = files.filter(
+      (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
+    );
+    const statResults = await Promise.allSettled(
+      snapshotFiles.map((file) => stat(join(snapshotDir, file))),
+    );
 
-          for (const file of snapshotFiles) {
-            try {
-              const stats = await stat(join(snapshotDir, file));
-              totalSize += stats.size;
-              if (!oldestMtime || stats.mtime < oldestMtime) {
-                oldestMtime = stats.mtime;
-              }
-            } catch {
-              // Skip
-            }
-          }
+    let totalSize = 0;
+    let oldestMtime: Date | undefined;
 
-          return {
-            count: snapshotFiles.length,
-            ...(oldestMtime && { oldestAge: oldestMtime.toISOString() }),
-            totalSizeKB: Math.round(totalSize / 1024),
-          };
-        } catch {
-          // Intentional: stats gathering is best-effort — return zero counts
-          return { count: 0, totalSizeKB: 0 };
-        }
+    for (const res of statResults) {
+      if (res.status !== "fulfilled") continue;
+      totalSize += res.value.size;
+      if (!oldestMtime || res.value.mtime < oldestMtime) {
+        oldestMtime = res.value.mtime;
       }
+    }
+
+    return {
+      count: snapshotFiles.length,
+      ...(oldestMtime && { oldestAge: oldestMtime.toISOString() }),
+      totalSizeKB: Math.round(totalSize / 1024),
+    };
+  } catch {
+    // Intentional: stats gathering is best-effort — return zero counts
+    return { count: 0, totalSizeKB: 0 };
+  }
 }
 
-export async function cleanupSnapshots(snapshotDir: string, config: BackupConfig): Promise<number> {
-    {
-        if (!config.enabled) return 0;
+export async function cleanupSnapshots(
+  snapshotDir: string,
+  config: BackupConfig,
+): Promise<number> {
+  if (!config.enabled) return 0;
 
-        try {
-          const files = await readdir(snapshotDir);
-          const snapshotFiles = files.filter(
-            (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-          );
+  try {
+    const files = await readdir(snapshotDir);
+    const snapshotFiles = files.filter(
+      (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
+    );
 
-          if (snapshotFiles.length === 0) return 0;
+    if (snapshotFiles.length === 0) return 0;
 
-          // Gather file info
-          const fileInfos: { name: string; mtime: Date; path: string }[] = [];
-          for (const file of snapshotFiles) {
-            const filePath = join(snapshotDir, file);
-            try {
-              const stats = await stat(filePath);
-              fileInfos.push({ name: file, mtime: stats.mtime, path: filePath });
-            } catch {
-              // Skip inaccessible files
-            }
-          }
+    const statResults = await Promise.allSettled(
+      snapshotFiles.map(async (file) => {
+        const filePath = join(snapshotDir, file);
+        const stats = await stat(filePath);
+        return { name: file, mtime: stats.mtime, path: filePath };
+      }),
+    );
 
-          // Sort oldest first
-          fileInfos.sort((a, b) => a.mtime.getTime() - b.mtime.getTime());
-
-          let deleted = 0;
-          const now = Date.now();
-          const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-
-          for (const info of fileInfos) {
-            const age = now - info.mtime.getTime();
-            const overAge = age > maxAgeMs;
-            const overCount = fileInfos.length - deleted > config.maxCount;
-
-            if (overAge || overCount) {
-              try {
-                await unlink(info.path);
-                deleted++;
-              } catch {
-                // Skip undeletable files
-              }
-            }
-          }
-
-          if (deleted > 0) {
-            process.stderr.write(
-              `[AUDIT-BACKUP] Cleaned up ${String(deleted)} snapshot(s)\n`,
-            );
-          }
-
-          return deleted;
-        } catch {
-          // Intentional: cleanup is best-effort — don't fail on inaccessible directory
-          return 0;
-        }
+    const fileInfos: { name: string; mtime: Date; path: string }[] = [];
+    for (const res of statResults) {
+      if (res.status === "fulfilled") {
+        fileInfos.push(res.value);
       }
+    }
+
+    // Sort oldest first
+    fileInfos.sort((a, b) => a.mtime.getTime() - b.mtime.getTime());
+
+    const now = Date.now();
+    const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
+
+    const deleted = await fileInfos.reduce<Promise<number>>(
+      async (prevPromise, info) => {
+        const deletedSoFar = await prevPromise;
+        const age = now - info.mtime.getTime();
+        const overAge = age > maxAgeMs;
+        const overCount = fileInfos.length - deletedSoFar > config.maxCount;
+        if (!overAge && !overCount) {
+          return deletedSoFar;
+        }
+        try {
+          await unlink(info.path);
+          return deletedSoFar + 1;
+        } catch {
+          return deletedSoFar;
+        }
+      },
+      Promise.resolve(0),
+    );
+
+    if (deleted > 0) {
+      process.stderr.write(
+        `[AUDIT-BACKUP] Cleaned up ${String(deleted)} snapshot(s)\n`,
+      );
+    }
+
+    return deleted;
+  } catch {
+    // Intentional: cleanup is best-effort — don't fail on inaccessible directory
+    return 0;
+  }
 }
 
-export async function listSnapshotFiles(snapshotDir: string, limit = 10, offset = 0): Promise<{ snapshots: SnapshotMetadata[]; total: number; }> {
-    {
-        try {
-          await ensureDirectory(snapshotDir);
-          const files = await readdir(snapshotDir);
+export async function listSnapshotFiles(
+  snapshotDir: string,
+  limit = 10,
+  offset = 0,
+): Promise<{ snapshots: SnapshotMetadata[]; total: number }> {
+  try {
+    await ensureDirectory(snapshotDir);
+    const files = await readdir(snapshotDir);
 
-          const snapshotFiles = files.filter(
-            (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-          );
-          // Sort newest first by parsing timestamp from filename, but lexicographical works for ISO timestamps
-          snapshotFiles.sort((a, b) => b.localeCompare(a));
+    const snapshotFiles = files.filter(
+      (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
+    );
+    // Sort newest first by parsing timestamp from filename, but lexicographical works for ISO timestamps
+    snapshotFiles.sort((a, b) => b.localeCompare(a));
 
-          const total = snapshotFiles.length;
-          const targetFiles = snapshotFiles.slice(offset, offset + limit);
+    const total = snapshotFiles.length;
+    const targetFiles = snapshotFiles.slice(offset, offset + limit);
 
-          const snapshots: SnapshotMetadata[] = [];
+    const readResults = await Promise.allSettled(
+      targetFiles.map(async (file) => ({
+        file,
+        parsed: await readSnapshotFile(snapshotDir, file),
+      })),
+    );
 
-          for (const file of targetFiles) {
-            try {
-              const parsed = await readSnapshotFile(snapshotDir, file);
-              if (parsed) {
-                snapshots.push({ ...parsed.metadata, filename: file });
-              }
-            } catch {
-              // Skip corrupt snapshot files
-            }
-          }
-
-          return { snapshots, total };
-        } catch {
-          // Intentional: listSnapshots is best-effort — return empty on error
-          return { snapshots: [], total: 0 };
-        }
+    const snapshots: SnapshotMetadata[] = [];
+    for (const res of readResults) {
+      if (res.status === "fulfilled" && res.value.parsed) {
+        snapshots.push({
+          ...res.value.parsed.metadata,
+          filename: res.value.file,
+        });
       }
+    }
+
+    return { snapshots, total };
+  } catch {
+    // Intentional: listSnapshots is best-effort — return empty on error
+    return { snapshots: [], total: 0 };
+  }
 }

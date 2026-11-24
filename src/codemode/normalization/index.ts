@@ -17,24 +17,22 @@ import {
 } from "./groups/transactions.js";
 import { normalizeArrayParamMapping } from "./array-mapping/index.js";
 
-/**
- * Handles both single positional args and multiple positional args.
- */
-export function normalizeParams(
+interface NormalizationScope {
+  isCreateIndex: boolean;
+  isListTables: boolean;
+  isListViews: boolean;
+  isListVirtualTables: boolean;
+  preserveFilter: boolean;
+}
+
+function resolveNormalizationScope(
   methodName: string,
-  args: unknown[],
-  groupName?: string,
-): unknown {
-  if (args.length === 0) return undefined;
-
-  const scopedKey = groupName !== undefined && groupName !== "" ? `${groupName}.${methodName}` : undefined;
-  const paramMapping =
-    (scopedKey !== undefined ? POSITIONAL_PARAM_MAP[scopedKey] : undefined) ??
-    POSITIONAL_PARAM_MAP[methodName];
-
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  paramMapping: string | string[] | undefined,
+): NormalizationScope {
   const isCreateIndex =
-    methodName === "createIndex" ||
-    scopedKey === "schema.createIndex";
+    methodName === "createIndex" || scopedKey === "schema.createIndex";
   const isListTables =
     methodName === "listTables" ||
     (methodName === "tables" && groupName !== "admin") ||
@@ -68,28 +66,23 @@ export function normalizeParams(
     isListVirtualTables ||
     paramMapping === "filter" ||
     (Array.isArray(paramMapping) && paramMapping.includes("filter"));
+  return {
+    isCreateIndex,
+    isListTables,
+    isListViews,
+    isListVirtualTables,
+    preserveFilter,
+  };
+}
 
-  if (args.length === 1) {
-    if (isTransactionExecuteMethod(methodName, scopedKey, groupName)) {
-      const txExecRes = normalizeSingleArgTransactionExecute(args[0]);
-      if (txExecRes !== undefined) {
-        return txExecRes;
-      }
-    }
-    return normalizeSingleArg(
-      args[0],
-      methodName,
-      scopedKey,
-      groupName,
-      paramMapping,
-      preserveFilter,
-      isListTables,
-      isListViews,
-      isListVirtualTables,
-    );
-  }
-
-  // Multi-arg: use positional parameter mapping
+function normalizeMultiArgParams(
+  methodName: string,
+  args: unknown[],
+  groupName: string | undefined,
+  scopedKey: string | undefined,
+  paramMapping: string | string[] | undefined,
+  scope: NormalizationScope,
+): unknown {
   if (paramMapping === undefined) {
     if (isZeroArgMethod(methodName, scopedKey, groupName)) {
       const merged = mergeZeroArgOptions(args);
@@ -107,7 +100,7 @@ export function normalizeParams(
     args,
     methodName,
     scopedKey,
-    preserveFilter,
+    scope.preserveFilter,
   );
   if (sentimentResult !== undefined) {
     return sentimentResult;
@@ -136,10 +129,65 @@ export function normalizeParams(
     groupName,
     scopedKey,
     paramMapping,
-    isListTables,
-    isCreateIndex,
-    isListViews,
-    isListVirtualTables,
-    preserveFilter,
+    scope.isListTables,
+    scope.isCreateIndex,
+    scope.isListViews,
+    scope.isListVirtualTables,
+    scope.preserveFilter,
+  );
+}
+
+/**
+ * Handles both single positional args and multiple positional args.
+ */
+export function normalizeParams(
+  methodName: string,
+  args: unknown[],
+  groupName?: string,
+): unknown {
+  if (args.length === 0) return undefined;
+
+  const scopedKey =
+    groupName !== undefined && groupName !== ""
+      ? `${groupName}.${methodName}`
+      : undefined;
+  const paramMapping =
+    (scopedKey !== undefined ? POSITIONAL_PARAM_MAP[scopedKey] : undefined) ??
+    POSITIONAL_PARAM_MAP[methodName];
+
+  const scope = resolveNormalizationScope(
+    methodName,
+    scopedKey,
+    groupName,
+    paramMapping,
+  );
+
+  if (args.length === 1) {
+    if (isTransactionExecuteMethod(methodName, scopedKey, groupName)) {
+      const txExecRes = normalizeSingleArgTransactionExecute(args[0]);
+      if (txExecRes !== undefined) {
+        return txExecRes;
+      }
+    }
+    return normalizeSingleArg(
+      args[0],
+      methodName,
+      scopedKey,
+      groupName,
+      paramMapping,
+      scope.preserveFilter,
+      scope.isListTables,
+      scope.isListViews,
+      scope.isListVirtualTables,
+    );
+  }
+
+  return normalizeMultiArgParams(
+    methodName,
+    args,
+    groupName,
+    scopedKey,
+    paramMapping,
+    scope,
   );
 }

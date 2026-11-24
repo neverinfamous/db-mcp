@@ -18,6 +18,7 @@ import {
   validateAdminSchemaIdentifier,
 } from "../admin/helpers.js";
 import { checkTableExistsInSchema } from "../performance/indexes.js";
+import { findFirstSequential } from "./async-helpers.js";
 import {
   resolveDottedWithOptionalSchema,
   resolveExplicitStatsSchemaTarget,
@@ -37,6 +38,41 @@ export function fmtIdentifierPart(raw: string): string {
     : quoteSingleIdentifier(clean);
 }
 
+async function assertNoSummaryCrossSchemaConflict(
+  adapter: SqliteAdapter,
+  initialTable: string,
+  rawSchema: string,
+): Promise<void> {
+  const parsedTbl = parseTableReference(initialTable);
+  if (
+    parsedTbl.schema === undefined ||
+    parsedTbl.schema === "" ||
+    parsedTbl.schema.toLowerCase() === rawSchema.toLowerCase()
+  ) {
+    return;
+  }
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  const tblPrefixDb = dbNames.find(
+    (d) => d.toLowerCase() === parsedTbl.schema?.toLowerCase(),
+  );
+  const explicitDb = dbNames.find(
+    (d) => d.toLowerCase() === rawSchema.toLowerCase(),
+  );
+  if (tblPrefixDb !== undefined && explicitDb === undefined) {
+    const existsInPrefixDb = await checkTableExistsInSchema(
+      adapter,
+      tblPrefixDb,
+      parsedTbl.table,
+    );
+    if (existsInPrefixDb !== undefined) {
+      throw new ResourceNotFoundError(
+        `Table '${initialTable}' does not exist in schema '${rawSchema}'`,
+        "TABLE_NOT_FOUND",
+      );
+    }
+  }
+}
+
 export async function resolveSummaryExplicitSchemaTarget(
   adapter: SqliteAdapter,
   schemaInput: string,
@@ -50,33 +86,7 @@ export async function resolveSummaryExplicitSchemaTarget(
   effectiveColumns: string[] | undefined;
 }> {
   const rawSchema = validateAdminSchemaIdentifier(schemaInput);
-  const parsedTbl = parseTableReference(initialTable);
-  if (
-    parsedTbl.schema !== undefined &&
-    parsedTbl.schema !== "" &&
-    parsedTbl.schema.toLowerCase() !== rawSchema.toLowerCase()
-  ) {
-    const dbNames = await getAttachedDatabaseNames(adapter);
-    const tblPrefixDb = dbNames.find(
-      (d) => d.toLowerCase() === parsedTbl.schema?.toLowerCase(),
-    );
-    const explicitDb = dbNames.find(
-      (d) => d.toLowerCase() === rawSchema.toLowerCase(),
-    );
-    if (tblPrefixDb !== undefined && explicitDb === undefined) {
-      const existsInPrefixDb = await checkTableExistsInSchema(
-        adapter,
-        tblPrefixDb,
-        parsedTbl.table,
-      );
-      if (existsInPrefixDb !== undefined) {
-        throw new ResourceNotFoundError(
-          `Table '${initialTable}' does not exist in schema '${rawSchema}'`,
-          "TABLE_NOT_FOUND",
-        );
-      }
-    }
-  }
+  await assertNoSummaryCrossSchemaConflict(adapter, initialTable, rawSchema);
 
   let tableName = initialTable;
   let effectiveColumns = initialColumns;
@@ -101,37 +111,29 @@ export async function resolveSummaryExplicitSchemaTarget(
     }
   } catch (schemaErr: unknown) {
     if (
-      isCodeMode &&
-      effectiveColumns !== undefined &&
-      tableName.includes(".") &&
-      schemaErr instanceof ResourceNotFoundError &&
-      schemaErr.code === "TABLE_NOT_FOUND"
+      !isCodeMode ||
+      effectiveColumns === undefined ||
+      !tableName.includes(".") ||
+      !(schemaErr instanceof ResourceNotFoundError) ||
+      schemaErr.code !== "TABLE_NOT_FOUND"
     ) {
-      const split =
-        (await resolveDottedWithOptionalSchema(
-          adapter,
-          tableName,
-          schemaInput,
-        )) ??
-        splitDottedTableColumn(tableName) ??
-        splitDottedTableColumn(unquoteIdentifier(tableName));
-      if (split !== null) {
-        const splitTarget = await resolveExplicitStatsSchemaTarget(
-          adapter,
-          schemaInput,
-          split.table,
-          split.column,
-          true,
-        );
-        tableName = splitTarget.effectiveTable;
-        tableCheck = splitTarget.tableCheck;
-        effectiveColumns = [split.column, ...effectiveColumns];
-      } else {
-        throw schemaErr;
-      }
-    } else {
       throw schemaErr;
     }
+    const split =
+      (await resolveDottedWithOptionalSchema(adapter, tableName, schemaInput)) ??
+      splitDottedTableColumn(tableName) ??
+      splitDottedTableColumn(unquoteIdentifier(tableName));
+    if (split === null) throw schemaErr;
+    const splitTarget = await resolveExplicitStatsSchemaTarget(
+      adapter,
+      schemaInput,
+      split.table,
+      split.column,
+      true,
+    );
+    tableName = splitTarget.effectiveTable;
+    tableCheck = splitTarget.tableCheck;
+    effectiveColumns = [split.column, ...effectiveColumns];
   }
 
   const outputTableName =
@@ -139,6 +141,236 @@ export async function resolveSummaryExplicitSchemaTarget(
       ? tableCheck.table
       : `${fmtIdentifierPart(tableCheck.schema)}.${fmtIdentifierPart(tableCheck.table)}`;
   return { tableName, outputTableName, tableCheck, effectiveColumns };
+}
+
+interface SummaryRecoveredTarget {
+  tableName: string;
+  effectiveColumns: string[] | undefined;
+  tableCheck: { schema: string; table: string };
+}
+
+async function tryValidateSummaryTable(
+  adapter: SqliteAdapter,
+  table: string,
+  cols?: string[],
+): Promise<{ schema: string; table: string } | undefined> {
+  try {
+    const check = await validateTableExists(adapter, table);
+    if (cols !== undefined) {
+      const nonWildcard = cols.filter((c) => c !== "*");
+      if (nonWildcard.length > 0) {
+        await validateColumnsExist(adapter, table, nonWildcard);
+      }
+    }
+    return check;
+  } catch {
+    return undefined;
+  }
+}
+
+async function recoverSummaryCsvList(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<SummaryRecoveredTarget | undefined> {
+  const parsedCols = SummaryPostPreprocessSchema.shape.columns.safeParse(tableName);
+  const items = parsedCols.data ?? [];
+  const firstDotted = items.find(
+    (item) => item.includes(".") || unquoteIdentifier(item).includes("."),
+  );
+  if (firstDotted === undefined) return undefined;
+
+  const splitItem =
+    (await resolveDottedTableAndColumn(adapter, firstDotted)) ??
+    splitDottedTableColumn(firstDotted) ??
+    splitDottedTableColumn(unquoteIdentifier(firstDotted));
+  if (splitItem === null) return undefined;
+
+  const check = await tryValidateSummaryTable(adapter, splitItem.table);
+  return check !== undefined
+    ? {
+        tableName: splitItem.table,
+        effectiveColumns: parsedCols.data,
+        tableCheck: check,
+      }
+    : undefined;
+}
+
+async function recoverSummarySplitWithColumns(
+  adapter: SqliteAdapter,
+  split: { table: string; column: string },
+  effectiveColumns: string[] | undefined,
+): Promise<SummaryRecoveredTarget | undefined> {
+  if (effectiveColumns === undefined) {
+    const check = await tryValidateSummaryTable(adapter, split.table);
+    return check !== undefined
+      ? { tableName: split.table, effectiveColumns: [split.column], tableCheck: check }
+      : undefined;
+  }
+
+  const directCheck = await tryValidateSummaryTable(adapter, split.table, [
+    ...(split.column === "*" ? [] : [split.column]),
+    ...effectiveColumns,
+  ]);
+  if (directCheck !== undefined) {
+    return {
+      tableName: split.table,
+      effectiveColumns: [split.column, ...effectiveColumns],
+      tableCheck: directCheck,
+    };
+  }
+
+  const schemaCandidates: [string | undefined, string[]][] = [
+    [effectiveColumns[0], effectiveColumns.slice(1)],
+    ...(effectiveColumns.length > 1
+      ? [
+          [
+            effectiveColumns[effectiveColumns.length - 1],
+            effectiveColumns.slice(0, -1),
+          ] as [string | undefined, string[]],
+        ]
+      : []),
+  ];
+  return findFirstSequential(schemaCandidates, async ([schemaCand, restCols]) => {
+    if (schemaCand === undefined || schemaCand.includes(".")) return undefined;
+    const schemaTable = `${fmtIdentifierPart(schemaCand)}.${fmtIdentifierPart(split.table)}`;
+    const check = await tryValidateSummaryTable(adapter, schemaTable, [
+      ...(split.column === "*" ? [] : [split.column]),
+      ...restCols,
+    ]);
+    return check !== undefined
+      ? {
+          tableName: schemaTable,
+          effectiveColumns: [split.column, ...restCols],
+          tableCheck: check,
+        }
+      : undefined;
+  });
+}
+
+async function recoverSummaryDottedTable(
+  adapter: SqliteAdapter,
+  tableName: string,
+  effectiveColumns: string[] | undefined,
+): Promise<SummaryRecoveredTarget | undefined> {
+  const splitTbl =
+    splitDottedTableColumn(tableName) ??
+    splitDottedTableColumn(unquoteIdentifier(tableName));
+  const dotIdx = tableName.indexOf(".");
+  const partA = splitTbl?.table ?? tableName.slice(0, dotIdx);
+  const partB = splitTbl?.column ?? tableName.slice(dotIdx + 1);
+  const swappedMatch = await findFirstSequential(
+    [
+      `${partB}.${partA}`,
+      `${fmtIdentifierPart(partB)}.${fmtIdentifierPart(partA)}`,
+    ],
+    async (swapped) => {
+      const check = await tryValidateSummaryTable(adapter, swapped);
+      return check !== undefined
+        ? { tableName: swapped, effectiveColumns, tableCheck: check }
+        : undefined;
+    },
+  );
+  if (swappedMatch !== undefined) return swappedMatch;
+
+  const cleanPartA = unquoteIdentifier(partA);
+  const cleanPartB = unquoteIdentifier(partB);
+  let split = await resolveDottedTableAndColumn(adapter, tableName);
+  if (
+    split === null &&
+    (cleanPartA.includes(".") || cleanPartB.includes("."))
+  ) {
+    const orderedCombined =
+      cleanPartA.includes(".") && !cleanPartB.includes(".")
+        ? [`${cleanPartB}.${cleanPartA}`, `${cleanPartA}.${cleanPartB}`]
+        : [`${cleanPartA}.${cleanPartB}`, `${cleanPartB}.${cleanPartA}`];
+    split =
+      (await findFirstSequential(orderedCombined, async (comb) => {
+        const candSplit = await resolveDottedTableAndColumn(adapter, comb);
+        if (candSplit === null) return undefined;
+        const check = await tryValidateSummaryTable(
+          adapter,
+          candSplit.table,
+          candSplit.column === "*" ? undefined : [candSplit.column],
+        );
+        return check !== undefined ? candSplit : undefined;
+      })) ?? null;
+  }
+  split ??=
+    splitDottedTableColumn(tableName) ??
+    splitDottedTableColumn(unquoteIdentifier(tableName));
+  if (split === null) return undefined;
+  return recoverSummarySplitWithColumns(adapter, split, effectiveColumns);
+}
+
+async function recoverSummaryFromColumns(
+  adapter: SqliteAdapter,
+  tableName: string,
+  effectiveColumns: string[],
+): Promise<SummaryRecoveredTarget | undefined> {
+  const firstCol = effectiveColumns[0];
+  if (firstCol === undefined) return undefined;
+  const restCols = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
+
+  const directMatch = await findFirstSequential(
+    [
+      `${fmtIdentifierPart(tableName)}.${fmtIdentifierPart(firstCol)}`,
+      `${fmtIdentifierPart(firstCol)}.${fmtIdentifierPart(tableName)}`,
+    ],
+    async (candidate) => {
+      const check = await tryValidateSummaryTable(adapter, candidate, restCols);
+      return check !== undefined
+        ? { tableName: candidate, effectiveColumns: restCols, tableCheck: check }
+        : undefined;
+    },
+  );
+  if (directMatch !== undefined) return directMatch;
+
+  if (!firstCol.includes(".")) return undefined;
+  const splitCol =
+    (await resolveDottedTableAndColumn(
+      adapter,
+      `${unquoteIdentifier(tableName)}.${unquoteIdentifier(firstCol)}`,
+    )) ??
+    (await resolveDottedTableAndColumn(adapter, firstCol)) ??
+    splitDottedTableColumn(firstCol) ??
+    splitDottedTableColumn(unquoteIdentifier(firstCol));
+  if (splitCol === null) return undefined;
+
+  const cleanTbl = unquoteIdentifier(tableName);
+  const cleanSplitTbl = unquoteIdentifier(splitCol.table);
+  const splitHasSchema =
+    cleanSplitTbl.toLowerCase().startsWith(`${cleanTbl.toLowerCase()}.`) &&
+    cleanSplitTbl.length > cleanTbl.length + 1;
+  const baseSplitTbl = splitHasSchema
+    ? cleanSplitTbl.slice(cleanTbl.length + 1)
+    : cleanSplitTbl;
+  const pairedMatch = await findFirstSequential(
+    [
+      `${fmtIdentifierPart(cleanTbl)}.${fmtIdentifierPart(baseSplitTbl)}`,
+      `${fmtIdentifierPart(baseSplitTbl)}.${fmtIdentifierPart(cleanTbl)}`,
+    ],
+    async (candidate) => {
+      const check = await tryValidateSummaryTable(adapter, candidate);
+      return check !== undefined
+        ? {
+            tableName: candidate,
+            effectiveColumns: [splitCol.column, ...(restCols ?? [])],
+            tableCheck: check,
+          }
+        : undefined;
+    },
+  );
+  if (pairedMatch !== undefined) return pairedMatch;
+
+  const candidateCols = [tableName, splitCol.column, ...(restCols ?? [])];
+  const check = await tryValidateSummaryTable(
+    adapter,
+    splitCol.table,
+    candidateCols,
+  );
+  return check !== undefined
+    ? { tableName: splitCol.table, effectiveColumns: candidateCols, tableCheck: check }
+    : undefined;
 }
 
 /**
@@ -150,226 +382,31 @@ export async function recoverSummaryCodeModeTableTarget(
   initialTableName: string,
   initialColumns: string[] | undefined,
   tableErr: unknown,
-): Promise<{
-  tableName: string;
-  effectiveColumns: string[] | undefined;
-  tableCheck: { schema: string; table: string };
-}> {
-  let tableName = initialTableName;
-  let effectiveColumns = initialColumns;
-  let recovered: { schema: string; table: string } | undefined;
-
+): Promise<SummaryRecoveredTarget> {
   if (
-    effectiveColumns === undefined &&
-    (tableName.includes(",") ||
-      (tableName.trim().startsWith("[") && tableName.trim().endsWith("]")))
+    initialColumns === undefined &&
+    (initialTableName.includes(",") ||
+      (initialTableName.trim().startsWith("[") &&
+        initialTableName.trim().endsWith("]")))
   ) {
-    const parsedCols = SummaryPostPreprocessSchema.shape.columns.safeParse(tableName);
-    for (const item of parsedCols.data ?? []) {
-      const splitItem =
-        (await resolveDottedTableAndColumn(adapter, item)) ??
-        splitDottedTableColumn(item) ??
-        splitDottedTableColumn(unquoteIdentifier(item));
-      if (splitItem !== null) {
-        try {
-          recovered = await validateTableExists(adapter, splitItem.table);
-          tableName = splitItem.table;
-          effectiveColumns = parsedCols.data;
-        } catch {
-          // ignore
-        }
-        break;
-      }
-    }
+    const csvMatch = await recoverSummaryCsvList(adapter, initialTableName);
+    if (csvMatch !== undefined) return csvMatch;
   }
-  if (!recovered && tableName.includes(".")) {
-    const splitTbl =
-      splitDottedTableColumn(tableName) ??
-      splitDottedTableColumn(unquoteIdentifier(tableName));
-    const dotIdx = tableName.indexOf(".");
-    const partA = splitTbl?.table ?? tableName.slice(0, dotIdx);
-    const partB = splitTbl?.column ?? tableName.slice(dotIdx + 1);
-    for (const swapped of [
-      `${partB}.${partA}`,
-      `${fmtIdentifierPart(partB)}.${fmtIdentifierPart(partA)}`,
-    ]) {
-      try {
-        recovered = await validateTableExists(adapter, swapped);
-        tableName = swapped;
-        break;
-      } catch {
-        // ignore
-      }
-    }
-    const cleanPartA = unquoteIdentifier(partA);
-    const cleanPartB = unquoteIdentifier(partB);
-    let split = !recovered ? await resolveDottedTableAndColumn(adapter, tableName) : null;
-    if (
-      !recovered &&
-      split === null &&
-      (cleanPartA.includes(".") || cleanPartB.includes("."))
-    ) {
-      const orderedCombined =
-        cleanPartA.includes(".") && !cleanPartB.includes(".")
-          ? [`${cleanPartB}.${cleanPartA}`, `${cleanPartA}.${cleanPartB}`]
-          : [`${cleanPartA}.${cleanPartB}`, `${cleanPartB}.${cleanPartA}`];
-      for (const comb of orderedCombined) {
-        const candSplit = await resolveDottedTableAndColumn(adapter, comb);
-        if (candSplit !== null) {
-          try {
-            await validateTableExists(adapter, candSplit.table);
-            if (candSplit.column !== "*") {
-              await validateColumnsExist(adapter, candSplit.table, [candSplit.column]);
-            }
-            split = candSplit;
-            break;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
-    split ??= !recovered
-      ? (splitDottedTableColumn(tableName) ??
-        splitDottedTableColumn(unquoteIdentifier(tableName)))
-      : null;
-    if (split !== null) {
-      if (effectiveColumns === undefined) {
-        try {
-          recovered = await validateTableExists(adapter, split.table);
-          tableName = split.table;
-          effectiveColumns = [split.column];
-        } catch {
-          // ignore
-        }
-      } else {
-        try {
-          const splitTableCheck = await validateTableExists(adapter, split.table);
-          await validateColumnsExist(adapter, split.table, [
-            ...(split.column === "*" ? [] : [split.column]),
-            ...effectiveColumns.filter((c) => c !== "*"),
-          ]);
-          recovered = splitTableCheck;
-          tableName = split.table;
-          effectiveColumns = [split.column, ...effectiveColumns];
-        } catch {
-          const schemaCandidates: [string | undefined, string[]][] = [
-            [effectiveColumns[0], effectiveColumns.slice(1)],
-            ...(effectiveColumns.length > 1
-              ? [
-                  [
-                    effectiveColumns[effectiveColumns.length - 1],
-                    effectiveColumns.slice(0, -1),
-                  ] as [string | undefined, string[]],
-                ]
-              : []),
-          ];
-          for (const [schemaCand, restCols] of schemaCandidates) {
-            if (schemaCand !== undefined && !schemaCand.includes(".")) {
-              try {
-                const schemaTable = `${fmtIdentifierPart(schemaCand)}.${fmtIdentifierPart(split.table)}`;
-                const schemaTableCheck = await validateTableExists(
-                  adapter,
-                  schemaTable,
-                );
-                await validateColumnsExist(adapter, schemaTable, [
-                  ...(split.column === "*" ? [] : [split.column]),
-                  ...restCols.filter((c) => c !== "*"),
-                ]);
-                recovered = schemaTableCheck;
-                tableName = schemaTable;
-                effectiveColumns = [split.column, ...restCols];
-                break;
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-      }
-    }
+  if (initialTableName.includes(".")) {
+    const dottedMatch = await recoverSummaryDottedTable(
+      adapter,
+      initialTableName,
+      initialColumns,
+    );
+    if (dottedMatch !== undefined) return dottedMatch;
   }
-  if (!recovered && effectiveColumns !== undefined && effectiveColumns.length >= 1) {
-    const firstCol = effectiveColumns[0];
-    const restCols = effectiveColumns.length > 1 ? effectiveColumns.slice(1) : undefined;
-    if (firstCol !== undefined) {
-      for (const candidate of [
-        `${fmtIdentifierPart(tableName)}.${fmtIdentifierPart(firstCol)}`,
-        `${fmtIdentifierPart(firstCol)}.${fmtIdentifierPart(tableName)}`,
-      ]) {
-        try {
-          const candCheck = await validateTableExists(adapter, candidate);
-          if (restCols !== undefined) {
-            const nonWildcardRest = restCols.filter((c) => c !== "*");
-            if (nonWildcardRest.length > 0) {
-              await validateColumnsExist(adapter, candidate, nonWildcardRest);
-            }
-          }
-          recovered = candCheck;
-          tableName = candidate;
-          effectiveColumns = restCols;
-          break;
-        } catch {
-          // ignore
-        }
-      }
-    }
-    if (!recovered && firstCol?.includes(".") === true) {
-      const splitCol =
-        (await resolveDottedTableAndColumn(
-          adapter,
-          `${unquoteIdentifier(tableName)}.${unquoteIdentifier(firstCol)}`,
-        )) ??
-        (await resolveDottedTableAndColumn(adapter, firstCol)) ??
-        splitDottedTableColumn(firstCol) ??
-        splitDottedTableColumn(unquoteIdentifier(firstCol));
-      if (splitCol !== null) {
-        const cleanTbl = unquoteIdentifier(tableName);
-        const cleanSplitTbl = unquoteIdentifier(splitCol.table);
-        const splitHasSchema =
-          cleanSplitTbl.toLowerCase().startsWith(`${cleanTbl.toLowerCase()}.`) &&
-          cleanSplitTbl.length > cleanTbl.length + 1;
-        const baseSplitTbl = splitHasSchema
-          ? cleanSplitTbl.slice(cleanTbl.length + 1)
-          : cleanSplitTbl;
-        for (const candidate of [
-          `${fmtIdentifierPart(cleanTbl)}.${fmtIdentifierPart(baseSplitTbl)}`,
-          `${fmtIdentifierPart(baseSplitTbl)}.${fmtIdentifierPart(cleanTbl)}`,
-        ]) {
-          try {
-            recovered = await validateTableExists(adapter, candidate);
-            tableName = candidate;
-            effectiveColumns = [splitCol.column, ...(restCols ?? [])];
-            break;
-          } catch {
-            // ignore
-          }
-        }
-        if (!recovered) {
-          try {
-            const splitTableCheck = await validateTableExists(
-              adapter,
-              splitCol.table,
-            );
-            const candidateCols = [
-              tableName,
-              splitCol.column,
-              ...(restCols ?? []),
-            ];
-            const nonWildcardCols = candidateCols.filter((c) => c !== "*");
-            if (nonWildcardCols.length > 0) {
-              await validateColumnsExist(adapter, splitCol.table, nonWildcardCols);
-            }
-            recovered = splitTableCheck;
-            tableName = splitCol.table;
-            effectiveColumns = candidateCols;
-          } catch {
-            // ignore
-          }
-        }
-      }
-    }
+  if (initialColumns !== undefined && initialColumns.length >= 1) {
+    const colMatch = await recoverSummaryFromColumns(
+      adapter,
+      initialTableName,
+      initialColumns,
+    );
+    if (colMatch !== undefined) return colMatch;
   }
-  if (!recovered) throw tableErr;
-  return { tableName, effectiveColumns, tableCheck: recovered };
+  throw tableErr;
 }

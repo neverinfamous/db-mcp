@@ -2,6 +2,8 @@
  * Vector Schema Coercion & Buffer/TypedArray Helpers
  */
 
+import { isSetLike } from "../schema-container-guards.js";
+
 export const stripOuterQuotes = (s: string): string => {
   const trimmed = s.trim();
   if (
@@ -111,124 +113,129 @@ export const isVectorLikeValue = (v: unknown): boolean =>
   isBinaryBufferOrView(v) ||
   (typeof v === "string" && (v.trim().startsWith("[") || v.includes(",")));
 
+const parseDelimitedVectorNumbers = (text: string): string[] | undefined => {
+  if (!text.includes(",")) return undefined;
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) return undefined;
+  const cleaned = (/^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed)
+    .trim()
+    .replace(/,\s*$/, "");
+  if (cleaned.length === 0) return undefined;
+  return cleaned.split(",").map((s) => s.trim());
+};
+
+const coerceStringVector = (val: string): unknown => {
+  try {
+    const parsed: unknown = JSON.parse(val);
+    if (Array.isArray(parsed)) {
+      const items: readonly unknown[] = parsed;
+      return items.map(toNum);
+    }
+    if (typeof parsed === "object" && parsed !== null) {
+      return val;
+    }
+  } catch {
+    /* ignore */
+  }
+  const parts = parseDelimitedVectorNumbers(val);
+  return parts !== undefined ? parts.map(toNum) : val;
+};
+
+const tryDecodeBinaryFloat32 = (
+  bytes: Uint8Array,
+  str: string,
+  val: unknown,
+): unknown => {
+  try {
+    const buffer = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    );
+    const floatArray = new Float32Array(buffer);
+    if (floatArray.length === 0) return val;
+    const isAscii = /^[\t\n\r\x20-\x7E]*$/.test(str) && !str.includes("\uFFFD");
+    const hasReasonableFloats = floatArray.every(
+      (n) =>
+        Number.isFinite(n) &&
+        (n === 0 || (Math.abs(n) >= 1e-6 && Math.abs(n) <= 1e6)),
+    );
+    if (isAscii && !hasReasonableFloats) {
+      return val;
+    }
+    return Array.from(floatArray, (n) => (Object.is(n, -0) ? 0 : n));
+  } catch {
+    return val;
+  }
+};
+
+const coerceBinaryBufferVector = (val: ArrayBuffer | ArrayBufferView): unknown => {
+  try {
+    const bytes = isRawArrayBuffer(val)
+      ? new Uint8Array(val)
+      : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+    if (bytes.byteLength === 0) {
+      return [];
+    }
+    // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
+    const str =
+      bytes.byteLength > 10 * 1024 * 1024
+        ? new TextDecoder().decode(bytes.subarray(0, 1024))
+        : new TextDecoder().decode(bytes);
+    try {
+      const parsed: unknown = JSON.parse(str);
+      if (Array.isArray(parsed)) {
+        const items: readonly unknown[] = parsed;
+        return items.map(toNum);
+      }
+      return val;
+    } catch {
+      const parts = parseDelimitedVectorNumbers(str);
+      if (parts?.every(isDecimalNumberString)) {
+        return parts.map(toNum);
+      }
+      const isPrintableAscii = /^[\t\n\r\x20-\x7E]*$/.test(str);
+      if (
+        isPrintableAscii &&
+        !str.includes("\uFFFD") &&
+        (bytes.byteLength % 4 !== 0 ||
+          /^[{[]/.test(str.trimStart()) ||
+          /^[a-zA-Z0-9_\s,.;:!'"+-]*$/.test(str))
+      ) {
+        return val; // It's just a string, let Zod fail it.
+      }
+    }
+    return tryDecodeBinaryFloat32(bytes, str, val);
+  } catch {
+    return val;
+  }
+};
+
 export const coerceNumberArray = (val: unknown): unknown => {
   if (Array.isArray(val)) {
-    if (val.length === 1 && isVectorLikeValue(val[0])) {
-      return coerceNumberArray(val[0]);
+    const items: readonly unknown[] = val;
+    if (items.length === 1 && isVectorLikeValue(items[0])) {
+      return coerceNumberArray(items[0]);
     }
-    return (val as unknown[]).map(toNum);
+    return items.map(toNum);
   }
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
     if (arr.length === 1 && isVectorLikeValue(arr[0])) {
       return coerceNumberArray(arr[0]);
     }
     return arr.map(toNum);
   }
   if (typeof val === "string") {
-    try {
-      const parsed: unknown = JSON.parse(val);
-      if (Array.isArray(parsed)) {
-        return (parsed as unknown[]).map(toNum);
-      }
-      if (typeof parsed === "object" && parsed !== null) {
-        return val;
-      }
-    } catch {
-      /* ignore */
-    }
-    const trimmed = val.trim();
-    if (val.includes(",") && !trimmed.startsWith("{")) {
-      const cleaned = (
-        /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
-      )
-        .trim()
-        .replace(/,\s*$/, "");
-      if (cleaned.length > 0) {
-        const parts = cleaned.split(",").map((s) => s.trim());
-        return parts.map(toNum);
-      }
-    }
-  } else if (isNumericTypedArray(val)) {
+    return coerceStringVector(val);
+  }
+  if (isNumericTypedArray(val)) {
     return Array.from(val, (n) => (Object.is(n, -0) ? 0 : n));
-  } else if (isBigIntTypedArray(val)) {
+  }
+  if (isBigIntTypedArray(val)) {
     return Array.from(val, (n) => toNum(n));
-  } else if (isBinaryBufferOrView(val)) {
-    try {
-      const bytes = isRawArrayBuffer(val)
-        ? new Uint8Array(val)
-        : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
-      if (bytes.byteLength === 0) {
-        return [];
-      }
-      let str = "";
-      // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
-      if (bytes.byteLength > 10 * 1024 * 1024) {
-        str = new TextDecoder().decode(bytes.subarray(0, 1024));
-      } else {
-        str = new TextDecoder().decode(bytes);
-      }
-
-      try {
-        const parsed: unknown = JSON.parse(str);
-        if (Array.isArray(parsed)) {
-          return (parsed as unknown[]).map(toNum);
-        }
-        return val;
-      } catch {
-        if (str.includes(",")) {
-          const trimmed = str.trim();
-          const cleaned = (
-            /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
-          )
-            .trim()
-            .replace(/,\s*$/, "");
-          if (cleaned.length > 0) {
-            const parts = cleaned.split(",").map((s) => s.trim());
-            if (parts.length > 0 && parts.every(isDecimalNumberString)) {
-              return parts.map(toNum);
-            }
-          }
-        }
-        // If JSON parsing fails, check if it's clearly a text string before falling back to binary.
-        const isPrintableAscii = /^[\t\n\r\x20-\x7E]*$/.test(str);
-        if (
-          isPrintableAscii &&
-          !str.includes("\uFFFD") &&
-          (bytes.byteLength % 4 !== 0 ||
-            /^[{[]/.test(str.trimStart()) ||
-            /^[a-zA-Z0-9_\s,.;:!'"+-]*$/.test(str))
-        ) {
-          return val; // It's just a string, let Zod fail it.
-        }
-      }
-
-      try {
-        const buffer = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength,
-        );
-        const floatArray = new Float32Array(buffer);
-        if (floatArray.length > 0) {
-          if (
-            /^[\t\n\r\x20-\x7E]*$/.test(str) &&
-            !str.includes("\uFFFD") &&
-            !floatArray.every(
-              (n) =>
-                Number.isFinite(n) &&
-                (n === 0 || (Math.abs(n) >= 1e-6 && Math.abs(n) <= 1e6)),
-            )
-          ) {
-            return val;
-          }
-          return Array.from(floatArray, (n) => (Object.is(n, -0) ? 0 : n));
-        }
-      } catch {
-        // ignore
-      }
-    } catch {
-      // ignore TextDecoder failures
-    }
+  }
+  if (isBinaryBufferOrView(val)) {
+    return coerceBinaryBufferVector(val);
   }
   return val;
 };
@@ -237,7 +244,7 @@ export const coerceArray = (val: unknown): unknown => {
   if (Array.isArray(val)) return val;
   if (typeof val === "string") {
     try {
-      const parsed = JSON.parse(val) as unknown;
+      const parsed: unknown = JSON.parse(val);
       if (Array.isArray(parsed)) return parsed;
     } catch {
       /* ignore */
@@ -251,14 +258,15 @@ export const coerceArray = (val: unknown): unknown => {
 
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
-  if (
-    Array.isArray(val) ||
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]" ||
-    isNumericTypedArray(val) ||
-    isBigIntTypedArray(val)
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (Array.isArray(val)) {
+    if (val.length === 1) return coerceNumber(val[0]);
+  } else if (isSetLike(val)) {
+    const arr = Array.from(val);
+    if (arr.length === 1) return coerceNumber(arr[0]);
+  } else if (isNumericTypedArray(val) || isBigIntTypedArray(val)) {
+    const arr: unknown[] = isBigIntTypedArray(val)
+      ? Array.from(val)
+      : Array.from(val);
     if (arr.length === 1) return coerceNumber(arr[0]);
   }
   if (typeof val === "bigint") {
@@ -283,12 +291,10 @@ export const coerceNumber = (val: unknown): unknown => {
 };
 
 export const coerceBoolean = (val: unknown): unknown => {
-  if (
-    Array.isArray(val) ||
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (Array.isArray(val)) {
+    if (val.length === 1) return coerceBoolean(val[0]);
+  } else if (isSetLike(val)) {
+    const arr = Array.from(val);
     if (arr.length === 1) return coerceBoolean(arr[0]);
   }
   if (val === 1 || val === 1n) return true;

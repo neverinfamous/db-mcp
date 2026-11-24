@@ -5,6 +5,154 @@
  * identifier extraction, and top-level clause checks for `sqlite_migration_risks`.
  */
 
+interface SqlScanState {
+  inSingleQuote: boolean;
+  inDoubleQuote: boolean;
+  inBacktick: boolean;
+  inBracket: boolean;
+  inLineComment: boolean;
+  inBlockComment: boolean;
+}
+
+interface ScanStepResult {
+  handled: boolean;
+  advance: number;
+  out: string;
+}
+
+function createSqlScanState(): SqlScanState {
+  return {
+    inSingleQuote: false,
+    inDoubleQuote: false,
+    inBacktick: false,
+    inBracket: false,
+    inLineComment: false,
+    inBlockComment: false,
+  };
+}
+
+function stepDelimitedQuote(
+  ch: string,
+  nextCh: string,
+  delimiter: string,
+  endOut: string,
+  clearState: () => void,
+): ScanStepResult {
+  if (ch !== delimiter) return { handled: true, advance: 1, out: "" };
+  if (nextCh === delimiter) return { handled: true, advance: 2, out: "" };
+  clearState();
+  return { handled: true, advance: 1, out: endOut };
+}
+
+function stepInsideScanState(
+  ch: string,
+  nextCh: string,
+  state: SqlScanState,
+): ScanStepResult {
+  if (state.inLineComment) {
+    if (ch === "\n") {
+      state.inLineComment = false;
+      return { handled: true, advance: 1, out: ch };
+    }
+    return { handled: true, advance: 1, out: "" };
+  }
+  if (state.inBlockComment) {
+    if (ch === "*" && nextCh === "/") {
+      state.inBlockComment = false;
+      return { handled: true, advance: 2, out: " " };
+    }
+    return { handled: true, advance: 1, out: "" };
+  }
+  if (state.inSingleQuote) {
+    return stepDelimitedQuote(ch, nextCh, "'", "'", () => {
+      state.inSingleQuote = false;
+    });
+  }
+  if (state.inDoubleQuote) {
+    return stepDelimitedQuote(ch, nextCh, '"', '_" ', () => {
+      state.inDoubleQuote = false;
+    });
+  }
+  if (state.inBacktick) {
+    return stepDelimitedQuote(ch, nextCh, "`", "_` ", () => {
+      state.inBacktick = false;
+    });
+  }
+  if (state.inBracket) {
+    if (ch === "]") {
+      state.inBracket = false;
+      return { handled: true, advance: 1, out: "_] " };
+    }
+    return { handled: true, advance: 1, out: "" };
+  }
+  return { handled: false, advance: 1, out: "" };
+}
+
+function stepOutsideScanState(
+  ch: string,
+  nextCh: string,
+  state: SqlScanState,
+): ScanStepResult {
+  if (ch === "-" && nextCh === "-") {
+    state.inLineComment = true;
+    return { handled: true, advance: 2, out: "" };
+  }
+  if (ch === "/" && nextCh === "*") {
+    state.inBlockComment = true;
+    return { handled: true, advance: 2, out: "" };
+  }
+  if (ch === "'") {
+    state.inSingleQuote = true;
+    return { handled: true, advance: 1, out: "'" };
+  }
+  if (ch === '"') {
+    // Preserve quote delimiters with a single neutral placeholder and surrounding
+    // spaces so regexes matching quoted identifiers work even without whitespace.
+    state.inDoubleQuote = true;
+    return { handled: true, advance: 1, out: ' "' };
+  }
+  if (ch === "`") {
+    state.inBacktick = true;
+    return { handled: true, advance: 1, out: " `" };
+  }
+  if (ch === "[") {
+    state.inBracket = true;
+    return { handled: true, advance: 1, out: " [" };
+  }
+  return { handled: true, advance: 1, out: ch };
+}
+
+function flushStatementAtSemicolon(
+  sql: string,
+  stmtStart: number,
+  semicolonIdx: number,
+  statements: string[],
+): number {
+  const currentAnalyzed = stripCommentsAndLiterals(
+    sql.substring(stmtStart, semicolonIdx),
+  ).trim();
+  const isTriggerBody =
+    /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(currentAnalyzed) &&
+    /\bBEGIN\b/i.test(currentAnalyzed);
+
+  if (isTriggerBody) {
+    if (!/(?:;|\bBEGIN)\s*END$/i.test(currentAnalyzed)) {
+      return stmtStart;
+    }
+    const trimmed = sql.substring(stmtStart, semicolonIdx + 1).trim();
+    if (trimmed.length > 0) {
+      statements.push(trimmed);
+    }
+    return semicolonIdx + 1;
+  }
+
+  const trimmed = sql.substring(stmtStart, semicolonIdx).trim();
+  if (trimmed.length > 0) {
+    statements.push(trimmed);
+  }
+  return semicolonIdx + 1;
+}
+
 // =============================================================================
 // Helper: Quote-aware SQL statement splitter
 // =============================================================================
@@ -12,95 +160,22 @@
 export function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
   let stmtStart = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-  let inBacktick = false;
-  let inBracket = false;
-  let inLineComment = false;
-  let inBlockComment = false;
+  const state = createSqlScanState();
 
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i] ?? "";
     const nextCh = sql[i + 1] ?? "";
-
-    if (inLineComment) {
-      if (ch === "\n") {
-        inLineComment = false;
-      }
-    } else if (inBlockComment) {
-      if (ch === "*" && nextCh === "/") {
-        i++;
-        inBlockComment = false;
-      }
-    } else if (inSingleQuote) {
-      if (ch === "'") {
-        if (nextCh === "'") {
-          i++;
-        } else {
-          inSingleQuote = false;
-        }
-      }
-    } else if (inDoubleQuote) {
-      if (ch === '"') {
-        if (nextCh === '"') {
-          i++;
-        } else {
-          inDoubleQuote = false;
-        }
-      }
-    } else if (inBacktick) {
-      if (ch === "`") {
-        if (nextCh === "`") {
-          i++;
-        } else {
-          inBacktick = false;
-        }
-      }
-    } else if (inBracket) {
-      if (ch === "]") {
-        inBracket = false;
-      }
-    } else {
-      if (ch === "-" && nextCh === "-") {
-        inLineComment = true;
-        i++;
-      } else if (ch === "/" && nextCh === "*") {
-        inBlockComment = true;
-        i++;
-      } else if (ch === "'") {
-        inSingleQuote = true;
-      } else if (ch === '"') {
-        inDoubleQuote = true;
-      } else if (ch === "`") {
-        inBacktick = true;
-      } else if (ch === "[") {
-        inBracket = true;
-      } else if (ch === ";") {
-        const currentAnalyzed = stripCommentsAndLiterals(
-          sql.substring(stmtStart, i),
-        ).trim();
-        const isTriggerBody =
-          /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(
-            currentAnalyzed,
-          ) && /\bBEGIN\b/i.test(currentAnalyzed);
-
-        if (isTriggerBody) {
-          if (/(?:;|\bBEGIN)\s*END$/i.test(currentAnalyzed)) {
-            const trimmed = sql.substring(stmtStart, i + 1).trim();
-            if (trimmed.length > 0) {
-              statements.push(trimmed);
-            }
-            stmtStart = i + 1;
-          }
-        } else {
-          const trimmed = sql.substring(stmtStart, i).trim();
-          if (trimmed.length > 0) {
-            statements.push(trimmed);
-          }
-          stmtStart = i + 1;
-        }
-      }
+    const inside = stepInsideScanState(ch, nextCh, state);
+    if (inside.handled) {
+      i += inside.advance - 1;
+      continue;
     }
+    if (ch === ";") {
+      stmtStart = flushStatementAtSemicolon(sql, stmtStart, i, statements);
+      continue;
+    }
+    const outside = stepOutsideScanState(ch, nextCh, state);
+    i += outside.advance - 1;
   }
 
   if (stmtStart < sql.length) {
@@ -120,103 +195,17 @@ export function splitSqlStatements(sql: string): string[] {
 export function stripCommentsAndLiterals(sql: string): string {
   let result = "";
   let i = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-  let inBacktick = false;
-  let inBracket = false;
-  let inLineComment = false;
-  let inBlockComment = false;
+  const state = createSqlScanState();
 
   while (i < sql.length) {
     const ch = sql[i] ?? "";
     const nextCh = sql[i + 1] ?? "";
-
-    if (inLineComment) {
-      if (ch === "\n") {
-        inLineComment = false;
-        result += ch;
-      }
-      i++;
-    } else if (inBlockComment) {
-      if (ch === "*" && nextCh === "/") {
-        inBlockComment = false;
-        result += " ";
-        i += 2;
-      } else {
-        i++;
-      }
-    } else if (inSingleQuote) {
-      if (ch === "'") {
-        if (nextCh === "'") {
-          i += 2; // skip escaped quote
-        } else {
-          inSingleQuote = false;
-          result += "'";
-          i++;
-        }
-      } else {
-        i++;
-      }
-    } else if (inDoubleQuote) {
-      if (ch === '"') {
-        if (nextCh === '"') {
-          i += 2; // skip escaped quote
-        } else {
-          inDoubleQuote = false;
-          result += '_" ';
-          i++;
-        }
-      } else {
-        i++;
-      }
-    } else if (inBacktick) {
-      if (ch === "`") {
-        if (nextCh === "`") {
-          i += 2; // skip escaped backtick
-        } else {
-          inBacktick = false;
-          result += "_` ";
-          i++;
-        }
-      } else {
-        i++;
-      }
-    } else if (inBracket) {
-      if (ch === "]") {
-        inBracket = false;
-        result += "_] ";
-      }
-      i++;
-    } else {
-      if (ch === "-" && nextCh === "-") {
-        inLineComment = true;
-        i += 2;
-      } else if (ch === "/" && nextCh === "*") {
-        inBlockComment = true;
-        i += 2;
-      } else if (ch === "'") {
-        inSingleQuote = true;
-        result += "'";
-        i++;
-      } else if (ch === '"') {
-        // Preserve quote delimiters with a single neutral placeholder and surrounding
-        // spaces so regexes matching quoted identifiers work even without whitespace.
-        inDoubleQuote = true;
-        result += ' "';
-        i++;
-      } else if (ch === "`") {
-        inBacktick = true;
-        result += " `";
-        i++;
-      } else if (ch === "[") {
-        inBracket = true;
-        result += " [";
-        i++;
-      } else {
-        result += ch;
-        i++;
-      }
-    }
+    const inside = stepInsideScanState(ch, nextCh, state);
+    const step = inside.handled
+      ? inside
+      : stepOutsideScanState(ch, nextCh, state);
+    result += step.out;
+    i += step.advance;
   }
   return result;
 }

@@ -99,51 +99,33 @@ function extractColumnCandidate(
   return { colParsed, colNameToCheck };
 }
 
-/**
- * Validate that a column exists in a table.
- * Prevents silent success when SQLite treats quoted nonexistent identifiers as string literals.
- */
-export async function validateColumnExists(
-  adapter: SqliteAdapter,
-  tableName: string,
-  columnName: string,
-  allowSwappedSchema = true,
-): Promise<string> {
-  // First check if the table exists
-  const resolved = await validateTableExists(
-    adapter,
-    tableName,
-    allowSwappedSchema,
-  );
-  const schema: string | null = resolved.schema;
-  const table = resolved.table;
-
-  validateIdentifierReference(columnName);
-  const { colParsed, colNameToCheck } = extractColumnCandidate(
-    columnName,
-    table,
-    schema,
-  );
-  if (!colNameToCheck) {
-    throw new ResourceNotFoundError(
-      `Invalid column identifier: '${columnName}'`,
-      "COLUMN_NOT_FOUND",
-      {
-        suggestion: "Use 'column' or 'table.column' format.",
-        resourceType: "column",
-        resourceName: columnName,
-      },
-    );
-  }
-
-  let pragmaQuery = "SELECT name FROM pragma_table_xinfo(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
-  const params: unknown[] = [table, colNameToCheck];
+function buildSingleColumnPragmaLookup(
+  table: string,
+  schema: string | null,
+  candidateCol: string,
+): { query: string; params: unknown[] } {
   if (schema) {
-    pragmaQuery = "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
-    params.length = 0;
-    params.push(table, schema, colNameToCheck);
+    return {
+      query:
+        "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1",
+      params: [table, schema, candidateCol],
+    };
   }
+  return {
+    query:
+      "SELECT name FROM pragma_table_xinfo(?) WHERE LOWER(name) = LOWER(?) LIMIT 1",
+    params: [table, candidateCol],
+  };
+}
 
+async function lookupColumnViaPragma(
+  adapter: SqliteAdapter,
+  table: string,
+  schema: string | null,
+  columnName: string,
+  colParsed: { schema?: string; table: string },
+  colNameToCheck: string,
+): Promise<string | undefined> {
   const unquotedCol = unquoteIdentifier(columnName);
   const preferExactLiteral =
     colParsed.schema === undefined ||
@@ -153,25 +135,44 @@ export async function validateColumnExists(
       !colNameToCheck.includes(".") &&
       (colParsed.schema.toLowerCase() !== schema?.toLowerCase() ||
         unquotedCol.toLowerCase().startsWith(`${table.toLowerCase()}.`)));
+
   if (preferExactLiteral) {
-    const exactParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
-    const exactResult = await adapter.executeReadQuery(pragmaQuery, exactParams);
+    const exactLookup = buildSingleColumnPragmaLookup(table, schema, unquotedCol);
+    const exactResult = await adapter.executeReadQuery(
+      exactLookup.query,
+      exactLookup.params,
+    );
     if (exactResult.rows && exactResult.rows.length > 0) {
       const matchedName = exactResult.rows[0]?.["name"];
-      return typeof matchedName === "string" && matchedName !== "" ? matchedName : unquotedCol;
+      return typeof matchedName === "string" && matchedName !== ""
+        ? matchedName
+        : unquotedCol;
     }
   }
 
-  let result = await adapter.executeReadQuery(pragmaQuery, params);
+  const candidateLookup = buildSingleColumnPragmaLookup(
+    table,
+    schema,
+    colNameToCheck,
+  );
+  let result = await adapter.executeReadQuery(
+    candidateLookup.query,
+    candidateLookup.params,
+  );
   if (
     (!result.rows || result.rows.length === 0) &&
-    (colParsed.schema || unquotedCol.toLowerCase() !== colNameToCheck.toLowerCase())
+    (colParsed.schema ||
+      unquotedCol.toLowerCase() !== colNameToCheck.toLowerCase())
   ) {
-    const fallbackParams: unknown[] = schema ? [table, schema, unquotedCol] : [table, unquotedCol];
-    const fallbackQuery = schema
-      ? "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) LIMIT 1"
-      : "SELECT name FROM pragma_table_xinfo(?) WHERE LOWER(name) = LOWER(?) LIMIT 1";
-    const fallbackResult = await adapter.executeReadQuery(fallbackQuery, fallbackParams);
+    const fallbackLookup = buildSingleColumnPragmaLookup(
+      table,
+      schema,
+      unquotedCol,
+    );
+    const fallbackResult = await adapter.executeReadQuery(
+      fallbackLookup.query,
+      fallbackLookup.params,
+    );
     if (fallbackResult.rows && fallbackResult.rows.length > 0) {
       result = fallbackResult;
     }
@@ -179,33 +180,39 @@ export async function validateColumnExists(
 
   if (result.rows && result.rows.length > 0) {
     const matchedName = result.rows[0]?.["name"];
-    return typeof matchedName === "string" && matchedName !== "" ? matchedName : colNameToCheck;
+    return typeof matchedName === "string" && matchedName !== ""
+      ? matchedName
+      : colNameToCheck;
   }
+  return undefined;
+}
 
-  // Fallback to adapter.describeTable if pragma returned nothing
-  try {
-    const desc = await adapter.describeTable(tableName);
-    const matchedCol = (desc.columns ?? []).find((c) => {
-      const cName = c.name.toLowerCase();
-      return (
-        cName === colNameToCheck.toLowerCase() ||
-        cName === unquoteIdentifier(columnName).toLowerCase() ||
-        cName === columnName.toLowerCase()
-      );
-    });
-    if (matchedCol) {
-      return matchedCol.name;
-    }
-  } catch {
-    // Ignore describeTable error and throw the not found below
-  }
+function throwInvalidColumnIdentifier(columnName: string): never {
+  throw new ResourceNotFoundError(
+    `Invalid column identifier: '${columnName}'`,
+    "COLUMN_NOT_FOUND",
+    {
+      suggestion: "Use 'column' or 'table.column' format.",
+      resourceType: "column",
+      resourceName: columnName,
+    },
+  );
+}
 
+function throwColumnNotFound(
+  tableName: string,
+  table: string,
+  columnName: string,
+  colParsed: { schema?: string; table: string },
+  colNameToCheck: string,
+): never {
+  const unquoted = unquoteIdentifier(columnName);
   const reportedCol =
     colParsed.schema !== undefined &&
     colParsed.schema !== "" &&
     colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-    !unquoteIdentifier(columnName).toLowerCase().startsWith(`${table.toLowerCase()}.`)
-      ? unquoteIdentifier(columnName)
+    !unquoted.toLowerCase().startsWith(`${table.toLowerCase()}.`)
+      ? unquoted
       : colNameToCheck;
   throw new ResourceNotFoundError(
     `Column '${reportedCol}' not found in table '${tableName}'`,
@@ -219,33 +226,69 @@ export async function validateColumnExists(
   );
 }
 
-/**
- * Validate that multiple columns exist in a table.
- * Optimized: validates table once, fetches all columns in a single
- * pragma_table_xinfo query, then checks membership in-memory.
- */
-export async function validateColumnsExist(
+async function lookupColumnViaDescribe(
   adapter: SqliteAdapter,
   tableName: string,
-  columnNames: string[],
+  columnName: string,
+  colNameToCheck: string,
+): Promise<string | undefined> {
+  try {
+    const desc = await adapter.describeTable(tableName);
+    const matchedCol = (desc.columns ?? []).find((c) => {
+      const cName = c.name.toLowerCase();
+      return (
+        cName === colNameToCheck.toLowerCase() ||
+        cName === unquoteIdentifier(columnName).toLowerCase() ||
+        cName === columnName.toLowerCase()
+      );
+    });
+    return matchedCol?.name;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Validate that a column exists in a table.
+ * Prevents silent success when SQLite treats quoted nonexistent identifiers as string literals.
+ */
+export async function validateColumnExists(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnName: string,
   allowSwappedSchema = true,
-): Promise<string[]> {
-  // Validate table existence once
-  const resolved = await validateTableExists(
-    adapter,
-    tableName,
-    allowSwappedSchema,
-  );
+): Promise<string> {
+  const resolved = await validateTableExists(adapter, tableName, allowSwappedSchema);
   const schema: string | null = resolved.schema;
   const table = resolved.table;
 
-  let pragmaQuery = "SELECT name FROM pragma_table_xinfo(?)";
-  const params: unknown[] = [table];
-  if (schema) {
-    pragmaQuery = "SELECT name FROM pragma_table_xinfo(?, ?)";
-    params.length = 0;
-    params.push(table, schema);
-  }
+  validateIdentifierReference(columnName);
+  const { colParsed, colNameToCheck } = extractColumnCandidate(columnName, table, schema);
+  if (!colNameToCheck) throwInvalidColumnIdentifier(columnName);
+
+  const pragmaMatched = await lookupColumnViaPragma(
+    adapter, table, schema, columnName, colParsed, colNameToCheck,
+  );
+  if (pragmaMatched !== undefined) return pragmaMatched;
+
+  const describeMatched = await lookupColumnViaDescribe(
+    adapter, tableName, columnName, colNameToCheck,
+  );
+  if (describeMatched !== undefined) return describeMatched;
+
+  throwColumnNotFound(tableName, table, columnName, colParsed, colNameToCheck);
+}
+
+async function fetchTableColumnMap(
+  adapter: SqliteAdapter,
+  tableName: string,
+  table: string,
+  schema: string | null,
+): Promise<Map<string, string>> {
+  const pragmaQuery = schema
+    ? "SELECT name FROM pragma_table_xinfo(?, ?)"
+    : "SELECT name FROM pragma_table_xinfo(?)";
+  const params: unknown[] = schema ? [table, schema] : [table];
 
   let pragmaResult;
   try {
@@ -260,7 +303,6 @@ export async function validateColumnsExist(
     }
   }
 
-  // If pragma returned no columns, try describeTable as fallback
   if (existingColumns.size === 0) {
     try {
       const desc = await adapter.describeTable(tableName);
@@ -271,91 +313,86 @@ export async function validateColumnsExist(
       // ignore
     }
   }
+  return existingColumns;
+}
 
-  const resolvedColumns: string[] = [];
+async function resolveSingleColumnFromMap(
+  adapter: SqliteAdapter,
+  tableName: string,
+  table: string,
+  schema: string | null,
+  col: string,
+  existingColumns: Map<string, string>,
+): Promise<string> {
+  validateIdentifierReference(col);
+  const { colParsed, colNameToCheck } = extractColumnCandidate(col, table, schema);
+  if (!colNameToCheck) throwInvalidColumnIdentifier(col);
 
-  for (const col of columnNames) {
-    validateIdentifierReference(col);
-    const { colParsed, colNameToCheck } = extractColumnCandidate(
-      col,
-      table,
-      schema,
-    );
-    if (!colNameToCheck) {
-      throw new ResourceNotFoundError(
-        `Invalid column identifier: '${col}'`,
-        "COLUMN_NOT_FOUND",
-        {
-          suggestion: "Use 'column' or 'table.column' format.",
-          resourceType: "column",
-          resourceName: col,
-        },
-      );
-    }
+  const rawUnquoted = unquoteIdentifier(col);
+  const unquoted = rawUnquoted.toLowerCase();
+  const candidateLower = colNameToCheck.toLowerCase();
+  const colLower = col.toLowerCase();
 
-    const rawUnquoted = unquoteIdentifier(col);
-    const unquoted = rawUnquoted.toLowerCase();
-    const candidateLower = colNameToCheck.toLowerCase();
-    const colLower = col.toLowerCase();
-
-    if (
-      !existingColumns.has(candidateLower) &&
-      !existingColumns.has(unquoted) &&
-      !existingColumns.has(colLower)
-    ) {
-      // One last check: try describeTable if we haven't already
-      try {
-        const desc = await adapter.describeTable(tableName);
-        for (const c of desc.columns ?? []) {
-          existingColumns.set(c.name.toLowerCase(), c.name);
-        }
-      } catch {
-        // ignore
+  if (
+    !existingColumns.has(candidateLower) &&
+    !existingColumns.has(unquoted) &&
+    !existingColumns.has(colLower)
+  ) {
+    try {
+      const desc = await adapter.describeTable(tableName);
+      for (const c of desc.columns ?? []) {
+        existingColumns.set(c.name.toLowerCase(), c.name);
       }
+    } catch {
+      // ignore
     }
-
-    const preferExactLiteral =
-      colParsed.schema === undefined ||
-      colParsed.schema === "" ||
-      (table.includes(".") &&
-        colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-        colParsed.schema.toLowerCase() !== schema?.toLowerCase() &&
-        !unquoted.startsWith(`${table.toLowerCase()}.`));
-    if (preferExactLiteral && existingColumns.has(unquoted)) {
-      resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
-      continue;
-    }
-    if (existingColumns.has(candidateLower)) {
-      resolvedColumns.push(existingColumns.get(candidateLower) ?? colNameToCheck);
-      continue;
-    }
-    if (existingColumns.has(unquoted)) {
-      resolvedColumns.push(existingColumns.get(unquoted) ?? rawUnquoted);
-      continue;
-    }
-    if (existingColumns.has(colLower)) {
-      resolvedColumns.push(existingColumns.get(colLower) ?? col);
-      continue;
-    }
-
-    const reportedCol =
-      colParsed.schema !== undefined &&
-      colParsed.schema !== "" &&
-      colParsed.schema.toLowerCase() !== table.toLowerCase() &&
-      !unquoted.startsWith(`${table.toLowerCase()}.`)
-        ? rawUnquoted
-        : colNameToCheck;
-    throw new ResourceNotFoundError(
-      `Column '${reportedCol}' not found in table '${tableName}'`,
-      "COLUMN_NOT_FOUND",
-      {
-        suggestion:
-          "Column not found. Use sqlite_describe_table to see available columns.",
-        resourceType: "column",
-        resourceName: reportedCol,
-      },
-    );
   }
 
-  return resolvedColumns;
+  const preferExactLiteral =
+    colParsed.schema === undefined ||
+    colParsed.schema === "" ||
+    (table.includes(".") &&
+      colParsed.schema.toLowerCase() !== table.toLowerCase() &&
+      colParsed.schema.toLowerCase() !== schema?.toLowerCase() &&
+      !unquoted.startsWith(`${table.toLowerCase()}.`));
+  if (preferExactLiteral && existingColumns.has(unquoted)) {
+    return existingColumns.get(unquoted) ?? rawUnquoted;
+  }
+  if (existingColumns.has(candidateLower)) {
+    return existingColumns.get(candidateLower) ?? colNameToCheck;
+  }
+  if (existingColumns.has(unquoted)) {
+    return existingColumns.get(unquoted) ?? rawUnquoted;
+  }
+  if (existingColumns.has(colLower)) {
+    return existingColumns.get(colLower) ?? col;
+  }
+
+  throwColumnNotFound(tableName, table, col, colParsed, colNameToCheck);
+}
+
+/**
+ * Validate that multiple columns exist in a table.
+ * Optimized: validates table once, fetches all columns in a single
+ * pragma_table_xinfo query, then checks membership in-memory.
+ */
+export async function validateColumnsExist(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnNames: string[],
+  allowSwappedSchema = true,
+): Promise<string[]> {
+  const resolved = await validateTableExists(adapter, tableName, allowSwappedSchema);
+  const existingColumns = await fetchTableColumnMap(
+    adapter, tableName, resolved.table, resolved.schema,
+  );
+
+  return columnNames.reduce<Promise<string[]>>(async (accPromise, col) => {
+    const acc = await accPromise;
+    const resolvedCol = await resolveSingleColumnFromMap(
+      adapter, tableName, resolved.table, resolved.schema, col, existingColumns,
+    );
+    acc.push(resolvedCol);
+    return acc;
+  }, Promise.resolve([]));
 }

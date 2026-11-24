@@ -7,8 +7,12 @@
 import { Buffer } from "node:buffer";
 import { validateJsonPath } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
-import { isRecord } from "../../../../utils/type-guards.js";
-import { isDateObject } from "../json-helpers/helpers.js";
+import { isArrayBuffer, isRecord } from "../../../../utils/type-guards.js";
+import {
+  isDateObject,
+  isMapValue,
+  isSetValue,
+} from "../json-helpers/helpers.js";
 
 export {
   unwrapJsonTupleOrMapParams,
@@ -31,6 +35,30 @@ export {
 } from "./helpers-schema-shift.js";
 export { resolveDottedTableColumnParam } from "./helpers-dotted-params.js";
 
+function isSharedArrayBufferValue(val: unknown): val is SharedArrayBuffer {
+  return (
+    typeof SharedArrayBuffer !== "undefined" &&
+    (val instanceof SharedArrayBuffer ||
+      Object.prototype.toString.call(val) === "[object SharedArrayBuffer]")
+  );
+}
+
+function isArrayBufferViewLike(val: unknown): val is ArrayBufferView {
+  if (ArrayBuffer.isView(val)) return true;
+  if (typeof val !== "object" || val === null) return false;
+  const tag = Object.prototype.toString.call(val);
+  return (
+    (tag === "[object Uint8Array]" ||
+      tag === "[object DataView]" ||
+      /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
+        tag,
+      )) &&
+    "buffer" in val &&
+    "byteOffset" in val &&
+    "byteLength" in val
+  );
+}
+
 export function toBinaryOrStringInput(
   val: unknown,
 ): string | Uint8Array | Buffer | undefined {
@@ -41,41 +69,100 @@ export function toBinaryOrStringInput(
   ) {
     return val;
   }
-  if (val instanceof ArrayBuffer) {
+  if (isArrayBuffer(val) || isSharedArrayBufferValue(val)) {
     return new Uint8Array(val);
   }
-  if (ArrayBuffer.isView(val)) {
+  if (isArrayBufferViewLike(val)) {
     return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
   }
-  if (val !== null && typeof val === "object") {
-    const tag = Object.prototype.toString.call(val);
-    if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]") {
-      return new Uint8Array(val as ArrayBuffer);
-    }
-    if (
-      tag === "[object Uint8Array]" ||
-      tag === "[object DataView]" ||
-      /^\[object (?:Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(tag)
-    ) {
-      const view = val as ArrayBufferView;
-      return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-    }
-    if (
-      isRecord(val) &&
-      val["type"] === "Buffer" &&
-      Array.isArray(val["data"]) &&
-      val["data"].every((n) => typeof n === "number")
-    ) {
-      return Buffer.from(val["data"]);
-    }
+  if (
+    isRecord(val) &&
+    val["type"] === "Buffer" &&
+    Array.isArray(val["data"]) &&
+    val["data"].every((n) => typeof n === "number")
+  ) {
+    return Buffer.from(val["data"]);
   }
   return undefined;
+}
+
+interface JsonCheckFrame {
+  node: unknown;
+  exiting?: object;
+}
+
+function enqueueJsonObjectChildren(
+  current: object,
+  ancestors: WeakSet<object>,
+  visited: WeakSet<object>,
+  stack: JsonCheckFrame[],
+): string | null {
+  if (toBinaryOrStringInput(current) !== undefined) {
+    return null;
+  }
+  const objTag = Object.prototype.toString.call(current);
+  if (
+    current instanceof Error ||
+    objTag === "[object Error]" ||
+    current instanceof RegExp ||
+    objTag === "[object RegExp]" ||
+    objTag === "[object WeakMap]" ||
+    objTag === "[object WeakSet]" ||
+    objTag === "[object Promise]"
+  ) {
+    const typeLabel = objTag.slice(8, -1);
+    return `Invalid JSON: ${typeLabel} is not a valid JSON value`;
+  }
+  if (ancestors.has(current)) {
+    return "Invalid JSON: Circular reference detected in JSON structure";
+  }
+  if (visited.has(current)) {
+    return null;
+  }
+  visited.add(current);
+  ancestors.add(current);
+  stack.push({ node: null, exiting: current });
+
+  if (Array.isArray(current)) {
+    for (let i = current.length - 1; i >= 0; i--) {
+      stack.push({ node: current[i] });
+    }
+    return null;
+  }
+  if (isSetValue(current)) {
+    const items = Array.from(current);
+    for (let i = items.length - 1; i >= 0; i--) {
+      stack.push({ node: items[i] });
+    }
+    return null;
+  }
+  if (isMapValue(current)) {
+    const entries = Array.from(current);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      if (entry !== undefined) {
+        stack.push({ node: entry[1] });
+        stack.push({ node: entry[0] });
+      }
+    }
+    return null;
+  }
+  if (isRecord(current)) {
+    if (Object.getOwnPropertySymbols(current).length > 0) {
+      return "Invalid JSON: symbol is not a valid JSON value";
+    }
+    const values = Object.values(current);
+    for (let i = values.length - 1; i >= 0; i--) {
+      stack.push({ node: values[i] });
+    }
+  }
+  return null;
 }
 
 export function findInvalidJsonJsValue(val: unknown): string | null {
   const ancestors = new WeakSet();
   const visited = new WeakSet();
-  const stack: { node: unknown; exiting?: object }[] = [{ node: val }];
+  const stack: JsonCheckFrame[] = [{ node: val }];
   while (stack.length > 0) {
     const frame = stack.pop();
     if (frame === undefined) continue;
@@ -101,58 +188,13 @@ export function findInvalidJsonJsValue(val: unknown): string | null {
       continue;
     }
     if (current !== null && typeof current === "object") {
-      if (toBinaryOrStringInput(current) !== undefined) {
-        continue;
-      }
-      const objTag = Object.prototype.toString.call(current);
-      if (
-        current instanceof Error ||
-        objTag === "[object Error]" ||
-        current instanceof RegExp ||
-        objTag === "[object RegExp]" ||
-        objTag === "[object WeakMap]" ||
-        objTag === "[object WeakSet]" ||
-        objTag === "[object Promise]"
-      ) {
-        const typeLabel = objTag.slice(8, -1);
-        return `Invalid JSON: ${typeLabel} is not a valid JSON value`;
-      }
-      if (ancestors.has(current)) {
-        return "Invalid JSON: Circular reference detected in JSON structure";
-      }
-      if (visited.has(current)) {
-        continue;
-      }
-      visited.add(current);
-      ancestors.add(current);
-      stack.push({ node: null, exiting: current });
-      if (Array.isArray(current)) {
-        for (let i = current.length - 1; i >= 0; i--) {
-          stack.push({ node: current[i] });
-        }
-      } else if (current instanceof Set || objTag === "[object Set]") {
-        const items = Array.from(current as Iterable<unknown>);
-        for (let i = items.length - 1; i >= 0; i--) {
-          stack.push({ node: items[i] });
-        }
-      } else if (current instanceof Map || objTag === "[object Map]") {
-        const entries = Array.from(current as Iterable<[unknown, unknown]>);
-        for (let i = entries.length - 1; i >= 0; i--) {
-          const entry = entries[i];
-          if (entry !== undefined) {
-            stack.push({ node: entry[1] });
-            stack.push({ node: entry[0] });
-          }
-        }
-      } else if (isRecord(current)) {
-        if (Object.getOwnPropertySymbols(current).length > 0) {
-          return "Invalid JSON: symbol is not a valid JSON value";
-        }
-        const values = Object.values(current);
-        for (let i = values.length - 1; i >= 0; i--) {
-          stack.push({ node: values[i] });
-        }
-      }
+      const errMsg = enqueueJsonObjectChildren(
+        current,
+        ancestors,
+        visited,
+        stack,
+      );
+      if (errMsg !== null) return errMsg;
     }
   }
   return null;

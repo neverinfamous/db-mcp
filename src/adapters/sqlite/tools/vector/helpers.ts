@@ -4,6 +4,7 @@
  * Pure math functions for vector similarity and distance calculations.
  */
 
+import { isSet } from "node:util/types";
 import { DbMcpError, ErrorCategory } from "../../../../utils/errors/index.js";
 
 export function cosineSimilarity(a: number[], b: number[]): number {
@@ -254,16 +255,94 @@ const isBinaryBufferOrView = (
   );
 };
 
+function parseCommaDelimitedVector(
+  text: string,
+  requireAllFinite: boolean,
+): number[] | undefined {
+  if (!text.includes(",")) return undefined;
+  const trimmed = text.trim();
+  const cleaned = (/^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed)
+    .trim()
+    .replace(/,\s*$/, "");
+  if (cleaned.length === 0) return undefined;
+  const nums = cleaned.split(",").map((s) => strictNum(s.trim()));
+  if (requireAllFinite && (nums.length === 0 || !nums.every((n) => Number.isFinite(n)))) {
+    return undefined;
+  }
+  return nums;
+}
+
+function parseBinaryBufferVector(
+  value: ArrayBuffer | ArrayBufferView,
+): number[] | undefined {
+  const bytes = isRawArrayBuffer(value)
+    ? new Uint8Array(value)
+    : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  let str = "";
+  try {
+    str =
+      bytes.byteLength > 10 * 1024 * 1024
+        ? new TextDecoder().decode(bytes.subarray(0, 1024))
+        : new TextDecoder().decode(bytes);
+    const parsed: unknown = JSON.parse(str);
+    if (Array.isArray(parsed)) {
+      return parsed.map(strictNum);
+    }
+  } catch {
+    const csvNums = parseCommaDelimitedVector(str, true);
+    if (csvNums !== undefined) return csvNums;
+
+    if (str !== "") {
+      const isPrintableAscii = /^[\t\n\r\x20-\x7E]*$/.test(str);
+      if (
+        isPrintableAscii &&
+        !str.includes("\uFFFD") &&
+        (bytes.byteLength % 4 !== 0 ||
+          /^[{[]/.test(str.trimStart()) ||
+          /^[a-zA-Z0-9_\s,.;:!'"+-]*$/.test(str))
+      ) {
+        throw new DbMcpError(
+          "Invalid vector format",
+          "VECTOR_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
+    }
+
+    const buffer = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    );
+    const floatArray = new Float32Array(buffer);
+    if (floatArray.length === 0) return undefined;
+    if (
+      str !== "" &&
+      /^[\t\n\r\x20-\x7E]*$/.test(str) &&
+      !str.includes("\uFFFD") &&
+      !floatArray.every(
+        (n) =>
+          Number.isFinite(n) &&
+          (n === 0 || (Math.abs(n) >= 1e-6 && Math.abs(n) <= 1e6)),
+      )
+    ) {
+      throw new DbMcpError(
+        "Invalid vector format",
+        "VECTOR_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    return Array.from(floatArray);
+  }
+  return undefined;
+}
+
 export function parseVector(value: unknown): number[] {
   let result: number[] | undefined;
 
   if (Array.isArray(value)) {
     result = value.map(strictNum);
-  } else if (
-    value instanceof Set ||
-    Object.prototype.toString.call(value) === "[object Set]"
-  ) {
-    result = Array.from(value as Iterable<unknown>, strictNum);
+  } else if (isSet(value)) {
+    result = Array.from(value, strictNum);
   } else if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(value);
@@ -273,113 +352,33 @@ export function parseVector(value: unknown): number[] {
     } catch {
       // Not valid JSON
     }
-    if (result === undefined && value.includes(",")) {
-      const trimmed = value.trim();
-      const cleaned = (
-        /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
-      )
-        .trim()
-        .replace(/,\s*$/, "");
-      if (cleaned.length > 0) {
-        const parts = cleaned.split(",").map((s) => s.trim());
-        result = parts.map(strictNum);
-      }
-    }
+    result ??= parseCommaDelimitedVector(value, false);
   } else if (isNumericTypedArray(value)) {
     result = Array.from(value);
   } else if (isBigIntTypedArray(value)) {
     result = Array.from(value, strictNum);
   } else if (isBinaryBufferOrView(value)) {
-    const bytes = isRawArrayBuffer(value)
-      ? new Uint8Array(value)
-      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    let str = "";
-    try {
-      if (bytes.byteLength > 10 * 1024 * 1024) {
-        str = new TextDecoder().decode(bytes.subarray(0, 1024));
-      } else {
-        str = new TextDecoder().decode(bytes);
-      }
-      const parsed: unknown = JSON.parse(str);
-      if (Array.isArray(parsed)) {
-        result = parsed.map(strictNum);
-      }
-    } catch {
-      if (str.includes(",")) {
-        const trimmed = str.trim();
-        const cleaned = (
-          /^\[.*\]$/s.test(trimmed) ? trimmed.slice(1, -1) : trimmed
-        )
-          .trim()
-          .replace(/,\s*$/, "");
-        if (cleaned.length > 0) {
-          const parts = cleaned.split(",").map((s) => s.trim());
-          const nums = parts.map(strictNum);
-          if (nums.length > 0 && nums.every((n) => Number.isFinite(n))) {
-            result = nums;
-          }
-        }
-      }
-      if (result === undefined && str) {
-        const isPrintableAscii = /^[\t\n\r\x20-\x7E]*$/.test(str);
-        if (
-          isPrintableAscii &&
-          !str.includes("\uFFFD") &&
-          (bytes.byteLength % 4 !== 0 ||
-            /^[{[]/.test(str.trimStart()) ||
-            /^[a-zA-Z0-9_\s,.;:!'"+-]*$/.test(str))
-        ) {
-          throw new DbMcpError(
-            "Invalid vector format",
-            "VECTOR_INVALID",
-            ErrorCategory.VALIDATION,
-          );
-        }
-      }
-      try {
-        const buffer = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength,
-        );
-        const floatArray = new Float32Array(buffer);
-        if (floatArray.length > 0) {
-          if (
-            str &&
-            /^[\t\n\r\x20-\x7E]*$/.test(str) &&
-            !str.includes("\uFFFD") &&
-            !floatArray.every(
-              (n) =>
-                Number.isFinite(n) &&
-                (n === 0 || (Math.abs(n) >= 1e-6 && Math.abs(n) <= 1e6)),
-            )
-          ) {
-            throw new DbMcpError(
-              "Invalid vector format",
-              "VECTOR_INVALID",
-              ErrorCategory.VALIDATION,
-            );
-          }
-          result = Array.from(floatArray);
-        }
-      } catch (innerErr: unknown) {
-        if (innerErr instanceof DbMcpError) {
-          throw innerErr;
-        }
-        // Ignore
-      }
-    }
+    result = parseBinaryBufferVector(value);
   }
 
   if (result !== undefined) {
     if (result.length === 0) {
-      throw new DbMcpError("Invalid vector format: vector cannot be empty", "VECTOR_INVALID", ErrorCategory.VALIDATION);
+      throw new DbMcpError(
+        "Invalid vector format: vector cannot be empty",
+        "VECTOR_INVALID",
+        ErrorCategory.VALIDATION,
+      );
     }
-    if (result.some(n => Number.isNaN(n) || !Number.isFinite(n))) {
-      throw new DbMcpError("Invalid vector format: contains non-finite numbers", "VECTOR_INVALID", ErrorCategory.VALIDATION);
+    if (result.some((n) => Number.isNaN(n) || !Number.isFinite(n))) {
+      throw new DbMcpError(
+        "Invalid vector format: contains non-finite numbers",
+        "VECTOR_INVALID",
+        ErrorCategory.VALIDATION,
+      );
     }
     return result.map((n) => (Object.is(n, -0) ? 0 : n));
   }
-  
+
   throw new DbMcpError(
     "Invalid vector format",
     "VECTOR_INVALID",

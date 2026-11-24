@@ -34,6 +34,121 @@ export type { CorrelationInput };
 export const splitCommaColumns = splitCommaCorrelationColumns;
 export const parseCorrelationColumns = parseCorrelationColumnsList;
 
+async function prepareDirectCorrelationInput(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<CorrelationInput> {
+  const directPre = preprocessCorrelationDirectBase(params);
+  let candidateParams: unknown = params;
+  if (
+    isRecord(directPre) &&
+    Array.isArray(directPre["columns"]) &&
+    directPre["columns"].length !== 2 &&
+    (directPre["column1"] === undefined || directPre["column2"] === undefined)
+  ) {
+    throw new ValidationError(
+      "'columns' must contain exactly 2 column names for correlation",
+      "VALIDATION_ERROR",
+    );
+  }
+  if (isRecord(directPre) && directPre["table"] === undefined) {
+    if (
+      typeof directPre["column1"] === "string" &&
+      directPre["column1"].includes(".")
+    ) {
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        directPre["column1"],
+        directPre["schema"],
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          column1: split.column,
+        };
+      }
+    } else if (
+      typeof directPre["column2"] === "string" &&
+      directPre["column2"].includes(".")
+    ) {
+      const split = await resolveDottedWithOptionalSchema(
+        adapter,
+        directPre["column2"],
+        directPre["schema"],
+        false,
+      );
+      if (split !== null) {
+        candidateParams = {
+          ...directPre,
+          table: split.table,
+          column2: split.column,
+        };
+      }
+    }
+  }
+  return CorrelationValidationSchema.parse(candidateParams);
+}
+
+async function resolveCorrelationTargetWithSchema(
+  adapter: SqliteAdapter,
+  schema: string,
+  effectiveTable: string,
+  effectiveCol1: string,
+  effectiveCol2: string,
+  isCodeMode: boolean,
+  unsplitTableCandidate: string | undefined,
+): Promise<{
+  tableCheck: { schema: string; table: string };
+  effectiveTable: string;
+  effectiveCol1: string;
+  effectiveCol2: string;
+}> {
+  try {
+    const explicitTarget = await resolveExplicitStatsSchemaTarget(
+      adapter,
+      schema,
+      effectiveTable,
+      effectiveCol1,
+      isCodeMode,
+    );
+    return {
+      effectiveTable: explicitTarget.effectiveTable,
+      effectiveCol1: explicitTarget.effectiveColumn ?? effectiveCol1,
+      effectiveCol2,
+      tableCheck: explicitTarget.tableCheck,
+    };
+  } catch (schemaErr: unknown) {
+    if (
+      isCodeMode &&
+      unsplitTableCandidate !== undefined &&
+      schemaErr instanceof ResourceNotFoundError &&
+      schemaErr.code === "TABLE_NOT_FOUND"
+    ) {
+      let unsplitExists = false;
+      try {
+        await resolveExplicitStatsSchemaTarget(
+          adapter,
+          schema,
+          unsplitTableCandidate,
+          "*",
+          true,
+        );
+        unsplitExists = true;
+      } catch {
+        // ignore
+      }
+      if (unsplitExists) {
+        throw new ValidationError(
+          "column2: Invalid input: expected string, received undefined",
+        );
+      }
+    }
+    throw schemaErr;
+  }
+}
+
 export async function resolveCorrelationInputAndColumns(
   adapter: SqliteAdapter,
   params: unknown,
@@ -55,57 +170,7 @@ export async function resolveCorrelationInputAndColumns(
     unsplitTableCandidate = prepared.unsplitTableCandidate;
     input = CorrelationCodeModeValidationSchema.parse(prepared.rec);
   } else {
-    const directPre = preprocessCorrelationDirectBase(params);
-    let candidateParams: unknown = params;
-    if (isRecord(directPre) && Array.isArray(directPre["columns"])) {
-      if (
-        directPre["columns"].length !== 2 &&
-        (directPre["column1"] === undefined || directPre["column2"] === undefined)
-      ) {
-        throw new ValidationError(
-          "'columns' must contain exactly 2 column names for correlation",
-          "VALIDATION_ERROR",
-        );
-      }
-    }
-    if (isRecord(directPre) && directPre["table"] === undefined) {
-      if (
-        typeof directPre["column1"] === "string" &&
-        directPre["column1"].includes(".")
-      ) {
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          directPre["column1"],
-          directPre["schema"],
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            column1: split.column,
-          };
-        }
-      } else if (
-        typeof directPre["column2"] === "string" &&
-        directPre["column2"].includes(".")
-      ) {
-        const split = await resolveDottedWithOptionalSchema(
-          adapter,
-          directPre["column2"],
-          directPre["schema"],
-          false,
-        );
-        if (split !== null) {
-          candidateParams = {
-            ...directPre,
-            table: split.table,
-            column2: split.column,
-          };
-        }
-      }
-    }
-    input = CorrelationValidationSchema.parse(candidateParams);
+    input = await prepareDirectCorrelationInput(adapter, params);
   }
 
   let effectiveTable = input.table;
@@ -114,58 +179,24 @@ export async function resolveCorrelationInputAndColumns(
   let tableCheck: { schema: string; table: string };
 
   if (input.schema !== undefined) {
-    try {
-      const explicitTarget = await resolveExplicitStatsSchemaTarget(
-        adapter,
-        input.schema,
-        effectiveTable,
-        effectiveCol1,
-        isCodeMode,
-      );
-      effectiveTable = explicitTarget.effectiveTable;
-      if (explicitTarget.effectiveColumn !== undefined) {
-        effectiveCol1 = explicitTarget.effectiveColumn;
-      }
-      tableCheck = explicitTarget.tableCheck;
-    } catch (schemaErr: unknown) {
-      if (
-        isCodeMode &&
-        unsplitTableCandidate !== undefined &&
-        schemaErr instanceof ResourceNotFoundError &&
-        schemaErr.code === "TABLE_NOT_FOUND"
-      ) {
-        let unsplitExists = false;
-        try {
-          await resolveExplicitStatsSchemaTarget(
-            adapter,
-            input.schema,
-            unsplitTableCandidate,
-            "*",
-            true,
-          );
-          unsplitExists = true;
-        } catch {
-          // ignore
-        }
-        if (unsplitExists) {
-          throw new ValidationError(
-            "column2: Invalid input: expected string, received undefined",
-          );
-        }
-      }
-      throw schemaErr;
-    }
+    const resolved = await resolveCorrelationTargetWithSchema(
+      adapter,
+      input.schema,
+      effectiveTable,
+      effectiveCol1,
+      effectiveCol2,
+      isCodeMode,
+      unsplitTableCandidate,
+    );
+    effectiveTable = resolved.effectiveTable;
+    effectiveCol1 = resolved.effectiveCol1;
+    effectiveCol2 = resolved.effectiveCol2;
+    tableCheck = resolved.tableCheck;
   } else {
     try {
-      tableCheck = await validateTableExists(
-        adapter,
-        effectiveTable,
-        isCodeMode,
-      );
+      tableCheck = await validateTableExists(adapter, effectiveTable, isCodeMode);
     } catch (tableErr: unknown) {
-      if (!isCodeMode) {
-        throw tableErr;
-      }
+      if (!isCodeMode) throw tableErr;
       const recovered = await recoverCorrelationCodeModeTableTarget(
         adapter,
         effectiveTable,
@@ -190,21 +221,11 @@ export async function resolveCorrelationInputAndColumns(
   const bareCol1 =
     resolvedCol1 ??
     extractBareColumnName(effectiveCol1, tableCheck.table, tableCheck.schema);
-  await validateNumericColumn(
-    adapter,
-    effectiveTable,
-    effectiveCol1,
-    isCodeMode,
-  );
+  await validateNumericColumn(adapter, effectiveTable, effectiveCol1, isCodeMode);
   const bareCol2 =
     resolvedCol2 ??
     extractBareColumnName(effectiveCol2, tableCheck.table, tableCheck.schema);
-  await validateNumericColumn(
-    adapter,
-    effectiveTable,
-    effectiveCol2,
-    isCodeMode,
-  );
+  await validateNumericColumn(adapter, effectiveTable, effectiveCol2, isCodeMode);
 
   input.column1 = effectiveCol1;
   input.column2 = effectiveCol2;

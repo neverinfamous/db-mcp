@@ -148,6 +148,92 @@ export async function validateNumericColumn(
   }
 }
 
+interface DottedTableMatch {
+  table: string;
+  column: string;
+}
+
+async function probeDottedBoundary(
+  adapter: SqliteAdapter,
+  currentTable: string,
+  accumulatedCol: string,
+  allowSwappedSchema: boolean,
+  firstTableMatch: DottedTableMatch | null,
+): Promise<{
+  exactMatch: DottedTableMatch | null;
+  firstTableMatch: DottedTableMatch | null;
+}> {
+  if (!currentTable.includes(".")) {
+    return { exactMatch: null, firstTableMatch };
+  }
+  const split = splitDottedTableColumn(currentTable);
+  if (split === null) {
+    return { exactMatch: null, firstTableMatch };
+  }
+  const nextCol =
+    accumulatedCol === ""
+      ? split.column
+      : `${split.column}.${accumulatedCol}`;
+  let updatedFirst = firstTableMatch;
+  try {
+    await validateTableExists(adapter, split.table, allowSwappedSchema);
+    updatedFirst ??= { table: split.table, column: nextCol };
+    try {
+      await validateColumnExists(
+        adapter,
+        split.table,
+        nextCol,
+        allowSwappedSchema,
+      );
+      return {
+        exactMatch: { table: split.table, column: nextCol },
+        firstTableMatch: updatedFirst,
+      };
+    } catch {
+      // Table exists, but column may include an earlier dot segment
+    }
+  } catch {
+    // Not a valid table at this dot boundary; continue splitting left
+  }
+  return probeDottedBoundary(
+    adapter,
+    split.table,
+    nextCol,
+    allowSwappedSchema,
+    updatedFirst,
+  );
+}
+
+async function searchDottedCandidates(
+  adapter: SqliteAdapter,
+  candidates: readonly string[],
+  allowSwappedSchema: boolean,
+  index = 0,
+  firstTableMatch: DottedTableMatch | null = null,
+): Promise<DottedTableMatch | null> {
+  const candidate = candidates[index];
+  if (candidate === undefined) {
+    return firstTableMatch;
+  }
+  const res = await probeDottedBoundary(
+    adapter,
+    candidate,
+    "",
+    allowSwappedSchema,
+    firstTableMatch,
+  );
+  if (res.exactMatch !== null) {
+    return res.exactMatch;
+  }
+  return searchDottedCandidates(
+    adapter,
+    candidates,
+    allowSwappedSchema,
+    index + 1,
+    res.firstTableMatch,
+  );
+}
+
 /**
  * Resolve a dotted `table.column` or `schema.table.column` reference against
  * existing database tables and columns (supporting tables and columns that
@@ -163,39 +249,7 @@ export async function resolveDottedTableAndColumn(
   if (unquoted !== raw) {
     candidates.push(unquoted);
   }
-  let firstTableMatch: { table: string; column: string } | null = null;
-  for (const candidate of candidates) {
-    let currentTable = candidate;
-    let accumulatedCol = "";
-    while (currentTable.includes(".")) {
-      const split = splitDottedTableColumn(currentTable);
-      if (split === null) break;
-      const nextCol =
-        accumulatedCol === ""
-          ? split.column
-          : `${split.column}.${accumulatedCol}`;
-      try {
-        await validateTableExists(adapter, split.table, allowSwappedSchema);
-        firstTableMatch ??= { table: split.table, column: nextCol };
-        try {
-          await validateColumnExists(
-            adapter,
-            split.table,
-            nextCol,
-            allowSwappedSchema,
-          );
-          return { table: split.table, column: nextCol };
-        } catch {
-          // Table exists, but column may include an earlier dot segment
-        }
-      } catch {
-        // Not a valid table at this dot boundary; continue splitting left
-      }
-      currentTable = split.table;
-      accumulatedCol = nextCol;
-    }
-  }
-  return firstTableMatch;
+  return searchDottedCandidates(adapter, candidates, allowSwappedSchema);
 }
 
 /**

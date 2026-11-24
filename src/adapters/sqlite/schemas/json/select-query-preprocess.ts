@@ -283,19 +283,10 @@ function normalizeConditionSlot(val: unknown): unknown {
   return val;
 }
 
-function preprocessCodeModeSelectOrQueryInput(
-  rawParams: unknown,
-  groups: readonly SelectQueryAliasGroup[],
+function validateAndNormalizeSelectQueryFields(
+  safe: Record<string, unknown>,
   isQuery: boolean,
-): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
-  if (rawParams === INVALID_JSON_CORE_INPUT) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-  const safe = extractSafeTopLevelRecord(rawParams, true);
-  if (safe === INVALID_JSON_CORE_INPUT) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-
+): boolean {
   for (const [k, v] of Object.entries(safe)) {
     if (v === undefined) continue;
     const isCondKey = CONDITION_CONTEXT_KEYS.has(k);
@@ -305,19 +296,62 @@ function preprocessCodeModeSelectOrQueryInput(
         ? "filterPaths"
         : "none";
     if (hasDeepDirtyValue(v, ctx)) {
-      return INVALID_JSON_CORE_INPUT;
+      return false;
     }
     if (
       isCondKey &&
       (hasDirtyConditionPayload(v, new WeakSet([safe]), true) ||
         hasSparseArrayDeep(v))
     ) {
-      return INVALID_JSON_CORE_INPUT;
+      return false;
     }
+  }
+  return true;
+}
+
+function finalizeSelectQueryNormalizedRecord(
+  normalized: Record<string, unknown>,
+  isQuery: boolean,
+): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
+  const pathsKey = isQuery ? "selectPaths" : "paths";
+  const rawPaths = normalized[pathsKey];
+  if (typeof rawPaths === "string" && rawPaths.trim().length === 0) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (
+    typeof normalized["schema"] === "string" &&
+    normalized["schema"].trim() !== "" &&
+    typeof normalized["table"] === "string" &&
+    normalized["table"].trim() !== ""
+  ) {
+    applySchemaToTable(normalized, true);
+    Reflect.deleteProperty(normalized, "schema");
+  } else if (
+    normalized["schema"] === null ||
+    normalized["schema"] === undefined
+  ) {
+    Reflect.deleteProperty(normalized, "schema");
+  }
+  return normalized;
+}
+
+function preprocessCodeModeSelectOrQueryInput(
+  rawParams: unknown,
+  groups: readonly SelectQueryAliasGroup[],
+  isQuery: boolean,
+): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
+  if (rawParams === INVALID_JSON_CORE_INPUT) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  const safe = extractSafeTopLevelRecord(rawParams, true);
+  if (
+    safe === INVALID_JSON_CORE_INPUT ||
+    !validateAndNormalizeSelectQueryFields(safe, isQuery)
+  ) {
+    return INVALID_JSON_CORE_INPUT;
   }
 
   let normalized = moveAliasGroups(safe, groups);
-
   unpackSchemaTableTuple(normalized);
   if (
     !unwrapSingleStringFieldsSafe(normalized, ["table", "column", "schema"])
@@ -360,28 +394,7 @@ function preprocessCodeModeSelectOrQueryInput(
     return INVALID_JSON_CORE_INPUT;
   }
   normalized = moveAliasGroups(normalized, groups);
-  const pathsKey = isQuery ? "selectPaths" : "paths";
-  const rawPaths = normalized[pathsKey];
-  if (typeof rawPaths === "string" && rawPaths.trim().length === 0) {
-    return INVALID_JSON_CORE_INPUT;
-  }
-
-  if (
-    typeof normalized["schema"] === "string" &&
-    normalized["schema"].trim() !== "" &&
-    typeof normalized["table"] === "string" &&
-    normalized["table"].trim() !== ""
-  ) {
-    applySchemaToTable(normalized, true);
-    Reflect.deleteProperty(normalized, "schema");
-  } else if (
-    normalized["schema"] === null ||
-    normalized["schema"] === undefined
-  ) {
-    Reflect.deleteProperty(normalized, "schema");
-  }
-
-  return normalized;
+  return finalizeSelectQueryNormalizedRecord(normalized, isQuery);
 }
 
 /**

@@ -26,6 +26,18 @@ import {
 } from "./regex-direct-preprocess.js";
 import { extractDirectReplaceTrimDottedContext } from "./replace-trim-direct-preprocess.js";
 import { isNumericTypedArray } from "./search-helpers.js";
+import {
+  ADVANCED_DIRECT_ALIAS_MAP,
+  ADVANCED_OPTIONAL_KEYS,
+  DIRECT_COL_ARRAY_KEYS,
+  DIRECT_SCHEMA_KEYS,
+  DIRECT_TABLE_KEYS,
+  HYBRID_DIRECT_ALIAS_MAP,
+  HYBRID_OPTIONAL_KEYS,
+  HYBRID_VECTOR_SLOTS,
+  HYBRID_VEC_COL_KEYS,
+  SINGULAR_TECHNIQUE_KEYS,
+} from "./search-advanced-hybrid-direct-aliases.js";
 
 /** Sentinel emitted when input contains non-plain JS objects, dirty containers, or Symbols. */
 export const INVALID_ADVANCED_HYBRID_INPUT = Symbol(
@@ -35,186 +47,6 @@ export const INVALID_ADVANCED_HYBRID_INPUT = Symbol(
 /** Re-export shared omitted-table dotted column context extractor for advanced search. */
 export const extractDirectAdvancedDottedContext =
   extractDirectReplaceTrimDottedContext;
-
-const DIRECT_TABLE_KEYS = [
-  "table",
-  "tableName",
-  "table_name",
-  "name",
-  "tbl",
-] as const;
-
-const DIRECT_SCHEMA_KEYS = ["schema", "database", "db", "alias"] as const;
-
-const DIRECT_COL_ARRAY_KEYS = new Set([
-  "columns",
-  "columnNames",
-  "column_names",
-  "cols",
-  "fields",
-]);
-
-const HYBRID_VEC_COL_KEYS = [
-  "vectorColumn",
-  "vector_column",
-  "vectorCol",
-  "vector_col",
-  "vecCol",
-  "vec_col",
-  "embeddingColumn",
-  "embedding_column",
-  "vecColumn",
-  "vec_column",
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "columns",
-  "columnNames",
-  "column_names",
-  "cols",
-  "fields",
-  "vector",
-] as const;
-
-const HYBRID_VECTOR_SLOTS = new Set([
-  "queryVector",
-  "query_vector",
-  "embedding",
-  "vec",
-  "vector",
-]);
-
-const SINGULAR_TECHNIQUE_KEYS = new Set(["technique", "method"]);
-
-const COMMON_DIRECT_ALIASES: Readonly<Record<string, string>> = {
-  tableName: "table",
-  table_name: "table",
-  name: "table",
-  tbl: "table",
-  database: "schema",
-  db: "schema",
-  alias: "schema",
-  maxResults: "limit",
-  max_results: "limit",
-  maxRows: "limit",
-  max_rows: "limit",
-  topK: "limit",
-  top_k: "limit",
-  skip: "offset",
-  where_clause: "whereClause",
-};
-
-const ADVANCED_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
-  ...COMMON_DIRECT_ALIASES,
-  columnName: "column",
-  column_name: "column",
-  col: "column",
-  field: "column",
-  columns: "column",
-  columnNames: "column",
-  column_names: "column",
-  cols: "column",
-  fields: "column",
-  search_term: "searchTerm",
-  query: "searchTerm",
-  search: "searchTerm",
-  term: "searchTerm",
-  q: "searchTerm",
-  text: "searchTerm",
-  value: "searchTerm",
-  technique: "techniques",
-  methods: "techniques",
-  method: "techniques",
-  fuzzy_threshold: "fuzzyThreshold",
-  threshold: "fuzzyThreshold",
-  minSimilarity: "fuzzyThreshold",
-  min_similarity: "fuzzyThreshold",
-  similarityThreshold: "fuzzyThreshold",
-  similarity_threshold: "fuzzyThreshold",
-  include_facets: "includeFacets",
-  facets: "includeFacets",
-  returnFacets: "includeFacets",
-  return_facets: "includeFacets",
-};
-
-const HYBRID_DIRECT_ALIAS_MAP: Readonly<Record<string, string>> = {
-  ...COMMON_DIRECT_ALIASES,
-  searchTerm: "query",
-  search_term: "query",
-  search: "query",
-  text: "query",
-  term: "query",
-  q: "query",
-  vector_column: "vectorColumn",
-  vectorCol: "vectorColumn",
-  vector_col: "vectorColumn",
-  vecCol: "vectorColumn",
-  vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn",
-  embedding_column: "vectorColumn",
-  vecColumn: "vectorColumn",
-  vec_column: "vectorColumn",
-  column: "vectorColumn",
-  columnName: "vectorColumn",
-  column_name: "vectorColumn",
-  col: "vectorColumn",
-  field: "vectorColumn",
-  columns: "vectorColumn",
-  columnNames: "vectorColumn",
-  column_names: "vectorColumn",
-  cols: "vectorColumn",
-  fields: "vectorColumn",
-  query_vector: "queryVector",
-  embedding: "queryVector",
-  vec: "queryVector",
-  fts_table: "ftsTable",
-  fts: "ftsTable",
-  ftsIndex: "ftsTable",
-  fts_index: "ftsTable",
-  distanceMetric: "metric",
-  distance_metric: "metric",
-  similarityMetric: "metric",
-  similarity_metric: "metric",
-  rrf_k: "rrfK",
-  k: "rrfK",
-  fts_weight: "ftsWeight",
-  textWeight: "ftsWeight",
-  text_weight: "ftsWeight",
-  vector_weight: "vectorWeight",
-  vecWeight: "vectorWeight",
-  vec_weight: "vectorWeight",
-  embeddingWeight: "vectorWeight",
-  embedding_weight: "vectorWeight",
-};
-
-const ADVANCED_OPTIONAL_KEYS = [
-  "schema",
-  "techniques",
-  "fuzzyThreshold",
-  "conditions",
-  "whereClause",
-  "limit",
-  "offset",
-  "includeFacets",
-] as const;
-
-const HYBRID_OPTIONAL_KEYS = [
-  "schema",
-  "query",
-  "vectorColumn",
-  "queryVector",
-  "limit",
-  "offset",
-  "rrfK",
-  "metric",
-  "ftsTable",
-  "ftsWeight",
-  "vectorWeight",
-  "conditions",
-  "whereClause",
-] as const;
 
 function normalizeNegZero(n: number): number {
   return Object.is(n, -0) ? 0 : n;
@@ -369,6 +201,26 @@ export function preprocessAdvancedDirectParams(raw: unknown): unknown {
   return obj;
 }
 
+function hasInvalidHybridDirectFields(raw: Record<string, unknown>): boolean {
+  for (const [k, v] of Object.entries(raw)) {
+    if (!HYBRID_VECTOR_SLOTS.has(k)) {
+      if (hasDeepDirtyRegexValue(v, false)) {
+        return true;
+      }
+      continue;
+    }
+    if (v === null || v === undefined) continue;
+    if (isNumericTypedArray(v)) {
+      if (hasForbiddenCoreOwnKeys(v) || hasExtraContainerProperties(v, true)) {
+        return true;
+      }
+    } else if (hasDeepDirtyRegexValue(v, false)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Direct MCP preprocessor for `sqlite_hybrid_search`.
  * Allows numeric TypedArrays (e.g., `Float32Array`) strictly in vector slots.
@@ -381,23 +233,8 @@ export function preprocessHybridDirectParams(raw: unknown): unknown {
   ) {
     return INVALID_ADVANCED_HYBRID_INPUT;
   }
-  for (const [k, v] of Object.entries(raw)) {
-    if (HYBRID_VECTOR_SLOTS.has(k)) {
-      if (v !== null && v !== undefined) {
-        if (isNumericTypedArray(v)) {
-          if (
-            hasForbiddenCoreOwnKeys(v) ||
-            hasExtraContainerProperties(v, true)
-          ) {
-            return INVALID_ADVANCED_HYBRID_INPUT;
-          }
-        } else if (hasDeepDirtyRegexValue(v, false)) {
-          return INVALID_ADVANCED_HYBRID_INPUT;
-        }
-      }
-    } else if (hasDeepDirtyRegexValue(v, false)) {
-      return INVALID_ADVANCED_HYBRID_INPUT;
-    }
+  if (hasInvalidHybridDirectFields(raw)) {
+    return INVALID_ADVANCED_HYBRID_INPUT;
   }
 
   const obj = copySafeOwnRegexProps(raw);

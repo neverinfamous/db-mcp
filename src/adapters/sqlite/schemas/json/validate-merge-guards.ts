@@ -6,7 +6,6 @@
  * `codemode/`, `validate-merge-preprocess.ts`, or `validate-merge.ts`).
  */
 
-import { isSetOrMap } from "../../../../utils/conditions-polymorphism.js";
 import {
   hasExtraContainerProperties,
   isArrayBuffer,
@@ -212,18 +211,18 @@ export const sanitizeFilterField = (val: unknown): unknown => {
     }
     return sanitizedItems;
   }
-  if (isSetOrMap(val)) {
-    if (isMapLike(val)) {
-      const mapped = extractSafeMapRecord(val);
-      return typeof mapped === "symbol" ? INVALID_JSON_CORE_INPUT : mapped;
-    }
+  if (isMapLike(val)) {
+    const mapped = extractSafeMapRecord(val);
+    return typeof mapped === "symbol" ? INVALID_JSON_CORE_INPUT : mapped;
+  }
+  if (isSetLike(val)) {
     if (
       hasExtraContainerProperties(val, false) ||
       Object.getOwnPropertySymbols(val).length > 0
     ) {
       return INVALID_JSON_CORE_INPUT;
     }
-    return sanitizeFilterField(Array.from(val as Iterable<unknown>));
+    return sanitizeFilterField(Array.from(val));
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     if (hasForbiddenCoreOwnKeys(val)) {
@@ -292,6 +291,57 @@ const isCleanCodeModeBinaryOrDate = (val: object): boolean | null => {
   return null;
 };
 
+const isSafeCodeModeMergeSet = (
+  val: object & Iterable<unknown>,
+  seen: WeakSet<object>,
+): boolean => {
+  if (hasExtraContainerProperties(val, false)) {
+    return false;
+  }
+  seen.add(val);
+  try {
+    for (const item of val) {
+      if (!isSafeCodeModeMergePayload(item, seen)) {
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    seen.delete(val);
+  }
+};
+
+const isSafeCodeModeMergeMap = (
+  val: object & Iterable<[unknown, unknown]>,
+  seen: WeakSet<object>,
+): boolean => {
+  if (hasExtraContainerProperties(val, false)) {
+    return false;
+  }
+  seen.add(val);
+  try {
+    for (const entry of val) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        return false;
+      }
+      const key: unknown = entry[0];
+      const childVal: unknown = entry[1];
+      if (
+        typeof key === "symbol" ||
+        typeof key === "function" ||
+        (typeof key === "object" && key !== null) ||
+        FORBIDDEN_CORE_OWN_KEYS.has(String(key)) ||
+        !isSafeCodeModeMergePayload(childVal, seen)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    seen.delete(val);
+  }
+};
+
 /**
  * Verify Code Mode `mergeData` payloads contain only finite JSON values,
  * clean Dates, clean binary buffers, and clean Arrays/Sets/Maps/plain objects
@@ -312,10 +362,7 @@ export const isSafeCodeModeMergePayload = (
   if (typeof val === "number") {
     return Number.isFinite(val);
   }
-  if (typeof val !== "object") {
-    return false;
-  }
-  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
+  if (typeof val !== "object" || seen.has(val) || hasForbiddenCoreOwnKeys(val)) {
     return false;
   }
   const binaryOrDate = isCleanCodeModeBinaryOrDate(val);
@@ -333,44 +380,10 @@ export const isSafeCodeModeMergePayload = (
     return ok;
   }
   if (isSetLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return false;
-    }
-    seen.add(val);
-    for (const item of val) {
-      if (!isSafeCodeModeMergePayload(item, seen)) {
-        seen.delete(val);
-        return false;
-      }
-    }
-    seen.delete(val);
-    return true;
+    return isSafeCodeModeMergeSet(val, seen);
   }
   if (isMapLike(val)) {
-    if (hasExtraContainerProperties(val, false)) {
-      return false;
-    }
-    seen.add(val);
-    for (const entry of val) {
-      if (!Array.isArray(entry) || entry.length !== 2) {
-        seen.delete(val);
-        return false;
-      }
-      const key: unknown = entry[0];
-      const childVal: unknown = entry[1];
-      if (
-        typeof key === "symbol" ||
-        typeof key === "function" ||
-        (typeof key === "object" && key !== null) ||
-        FORBIDDEN_CORE_OWN_KEYS.has(String(key)) ||
-        !isSafeCodeModeMergePayload(childVal, seen)
-      ) {
-        seen.delete(val);
-        return false;
-      }
-    }
-    seen.delete(val);
-    return true;
+    return isSafeCodeModeMergeMap(val, seen);
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return false;

@@ -33,9 +33,7 @@ function isAsyncMethodFn(val: unknown): val is AsyncMethodFn {
   return typeof val === "function";
 }
 
-function isObjectRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null;
-}
+import { isRecord } from "../../../utils/type-guards.js";
 
 /**
  * Check if a tool is a write tool (not read-safe).
@@ -189,6 +187,136 @@ function buildReadonlyGuardForTool(
   }
 }
 
+function wrapGroupAliases(
+  groupApi: Record<string, unknown>,
+  tool: ToolDefinition,
+  methodName: string,
+  originalCanonical: AsyncMethodFn | undefined,
+  adapter: SqliteAdapter | undefined,
+  unguardedFnRegistry: Map<AsyncMethodFn, ToolDefinition>,
+): void {
+  const aliases = METHOD_ALIASES[tool.group];
+  if (aliases === undefined) {
+    return;
+  }
+  for (const [aliasName, canonicalName] of Object.entries(aliases)) {
+    if (canonicalName !== methodName || !(aliasName in groupApi)) {
+      continue;
+    }
+    const aliasVal = groupApi[aliasName];
+    const originalAlias = isAsyncMethodFn(aliasVal)
+      ? aliasVal
+      : originalCanonical;
+    if (originalAlias !== undefined) {
+      unguardedFnRegistry.set(originalAlias, tool);
+    }
+    groupApi[aliasName] = buildReadonlyGuardForTool(
+      tool,
+      aliasName,
+      originalAlias,
+      adapter,
+    );
+  }
+}
+
+function wrapSingleToolReadonly(
+  api: SqliteApi,
+  tool: ToolDefinition,
+  bindings: Record<string, unknown>,
+  adapter: SqliteAdapter | undefined,
+  unguardedFnRegistry: Map<AsyncMethodFn, ToolDefinition>,
+): void {
+  if (!tool.annotations) {
+    logger.warn(
+      `Tool '${tool.name}' has no annotations — blocked in readonly mode (add annotations)`,
+      {
+        module: "CODEMODE" as const,
+        operation: "readonlyGuard",
+      },
+    );
+  }
+
+  const methodName = toolNameToMethodName(tool.name, tool.group);
+  const rawGroup: unknown = Reflect.get(api, tool.group);
+  const groupApi = isRecord(rawGroup) ? rawGroup : undefined;
+
+  const canonicalVal = groupApi?.[methodName];
+  const originalCanonical = isAsyncMethodFn(canonicalVal)
+    ? canonicalVal
+    : undefined;
+  if (originalCanonical !== undefined) {
+    unguardedFnRegistry.set(originalCanonical, tool);
+  }
+
+  const canonicalGuard = buildReadonlyGuardForTool(
+    tool,
+    methodName,
+    originalCanonical,
+    adapter,
+  );
+
+  if (groupApi !== undefined) {
+    if (methodName in groupApi) {
+      groupApi[methodName] = canonicalGuard;
+    }
+    wrapGroupAliases(
+      groupApi,
+      tool,
+      methodName,
+      originalCanonical,
+      adapter,
+      unguardedFnRegistry,
+    );
+  }
+
+  if (methodName in bindings) {
+    bindings[methodName] = canonicalGuard;
+  }
+}
+
+function sweepRecordMethods(
+  target: Record<string, unknown>,
+  excludedKeys: ReadonlySet<string>,
+  unguardedFnRegistry: Map<AsyncMethodFn, ToolDefinition>,
+  adapter: SqliteAdapter | undefined,
+): void {
+  for (const [key, val] of Object.entries(target)) {
+    if (excludedKeys.has(key) || !isAsyncMethodFn(val)) {
+      continue;
+    }
+    const matchedTool = unguardedFnRegistry.get(val);
+    if (matchedTool !== undefined) {
+      target[key] = buildReadonlyGuardForTool(matchedTool, key, val, adapter);
+    }
+  }
+}
+
+const HELP_ONLY_EXCLUDED = new Set(["help"]);
+const BINDINGS_EXCLUDED = new Set(["help", "reportProgress"]);
+
+function sweepUnguardedFunctions(
+  api: SqliteApi,
+  bindings: Record<string, unknown>,
+  adapter: SqliteAdapter | undefined,
+  unguardedFnRegistry: Map<AsyncMethodFn, ToolDefinition>,
+): void {
+  if (unguardedFnRegistry.size === 0) {
+    return;
+  }
+  for (const group of api.getGroups()) {
+    const rawGroup: unknown = Reflect.get(api, group);
+    if (isRecord(rawGroup)) {
+      sweepRecordMethods(rawGroup, HELP_ONLY_EXCLUDED, unguardedFnRegistry, adapter);
+    }
+  }
+  sweepRecordMethods(bindings, BINDINGS_EXCLUDED, unguardedFnRegistry, adapter);
+  for (const [, val] of Object.entries(bindings)) {
+    if (isRecord(val)) {
+      sweepRecordMethods(val, HELP_ONLY_EXCLUDED, unguardedFnRegistry, adapter);
+    }
+  }
+}
+
 /**
  * Wrap write methods and all shorthand/top-level aliases in the API with readonly guards.
  * Methods are kept in help() output for discoverability but return structured errors
@@ -204,114 +332,10 @@ export function wrapReadonlyGuards(
   const unguardedFnRegistry = new Map<AsyncMethodFn, ToolDefinition>();
 
   for (const tool of writeTools) {
-    if (!tool.annotations) {
-      logger.warn(
-        `Tool '${tool.name}' has no annotations — blocked in readonly mode (add annotations)`,
-        {
-          module: "CODEMODE" as const,
-          operation: "readonlyGuard",
-        },
-      );
-    }
-
-    const methodName = toolNameToMethodName(tool.name, tool.group);
-    const rawGroup: unknown = Reflect.get(api, tool.group);
-    const groupApi = isObjectRecord(rawGroup) ? rawGroup : undefined;
-
-    const originalCanonical =
-      groupApi !== undefined && isAsyncMethodFn(groupApi[methodName])
-        ? groupApi[methodName]
-        : undefined;
-    if (originalCanonical !== undefined) {
-      unguardedFnRegistry.set(originalCanonical, tool);
-    }
-
-    const canonicalGuard = buildReadonlyGuardForTool(
-      tool,
-      methodName,
-      originalCanonical,
-      adapter,
-    );
-
-    if (groupApi !== undefined) {
-      if (methodName in groupApi) {
-        groupApi[methodName] = canonicalGuard;
-      }
-
-      const aliases = METHOD_ALIASES[tool.group];
-      if (aliases !== undefined) {
-        for (const [aliasName, canonicalName] of Object.entries(aliases)) {
-          if (canonicalName === methodName && aliasName in groupApi) {
-            const originalAlias = isAsyncMethodFn(groupApi[aliasName])
-              ? groupApi[aliasName]
-              : originalCanonical;
-            if (originalAlias !== undefined) {
-              unguardedFnRegistry.set(originalAlias, tool);
-            }
-            groupApi[aliasName] = buildReadonlyGuardForTool(
-              tool,
-              aliasName,
-              originalAlias,
-              adapter,
-            );
-          }
-        }
-      }
-    }
-
-    if (methodName in bindings) {
-      bindings[methodName] = canonicalGuard;
-    }
+    wrapSingleToolReadonly(api, tool, bindings, adapter, unguardedFnRegistry);
   }
 
   // [INVARIANT] Fail-closed reference sweep: guarantee zero unguarded write function
   // references survive under any top-level or group alias on `api` or `bindings`.
-  if (unguardedFnRegistry.size > 0) {
-    for (const group of api.getGroups()) {
-      const rawGroup: unknown = Reflect.get(api, group);
-      if (isObjectRecord(rawGroup)) {
-        for (const [key, val] of Object.entries(rawGroup)) {
-          if (key !== "help" && isAsyncMethodFn(val)) {
-            const matchedTool = unguardedFnRegistry.get(val);
-            if (matchedTool !== undefined) {
-              rawGroup[key] = buildReadonlyGuardForTool(
-                matchedTool,
-                key,
-                val,
-                adapter,
-              );
-            }
-          }
-        }
-      }
-    }
-
-    for (const [key, val] of Object.entries(bindings)) {
-      if (key !== "help" && key !== "reportProgress" && isAsyncMethodFn(val)) {
-        const matchedTool = unguardedFnRegistry.get(val);
-        if (matchedTool !== undefined) {
-          bindings[key] = buildReadonlyGuardForTool(
-            matchedTool,
-            key,
-            val,
-            adapter,
-          );
-        }
-      } else if (isObjectRecord(val)) {
-        for (const [subKey, subVal] of Object.entries(val)) {
-          if (subKey !== "help" && isAsyncMethodFn(subVal)) {
-            const matchedTool = unguardedFnRegistry.get(subVal);
-            if (matchedTool !== undefined) {
-              val[subKey] = buildReadonlyGuardForTool(
-                matchedTool,
-                subKey,
-                subVal,
-                adapter,
-              );
-            }
-          }
-        }
-      }
-    }
-  }
+  sweepUnguardedFunctions(api, bindings, adapter, unguardedFnRegistry);
 }

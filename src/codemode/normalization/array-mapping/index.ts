@@ -7,10 +7,16 @@
  */
 
 import type { PositionalNormalizationState } from "../types.js";
+import { isRecord } from "../../../utils/type-guards.js";
 import {
   applyConditionPolymorphism,
   applyMethodAliasDefaults,
   isBinaryOrDateValue,
+  isMapLikeValue,
+  isNonBufferTypedArray,
+  isSetLikeValue,
+  isUnknownArray,
+  mapToRecord,
 } from "../primitives.js";
 import { getConditionOptionKeys } from "../condition-options/index.js";
 import { applyJsonDiffPostMappingPaths } from "../groups/json/diff.js";
@@ -20,27 +26,211 @@ import { shouldBreakCoreJsonObjectParam } from "./object-param-core-json.js";
 import { shouldBreakConditionsOrParamsObjectParam } from "./object-param-conditions-params.js";
 
 const OBJECT_PARAMS = new Set([
-  "data",
-  "rows",
-  "value",
-  "sets",
-  "otherColumns",
-  "mergeData",
-  "metadata",
-  "json",
-  "filterPaths",
-  "parameters",
-  "params",
-  "additionalData",
-  "additionalColumns",
-  "conditions",
-  "baseline",
-  "target",
-  "indexes",
-  "geometry1",
-  "geometry2",
-  "defaultValue",
+  "data", "rows", "value", "sets", "otherColumns", "mergeData", "metadata",
+  "json", "filterPaths", "parameters", "params", "additionalData",
+  "additionalColumns", "conditions", "baseline", "target", "indexes",
+  "geometry1", "geometry2", "defaultValue",
 ]);
+
+const TABLE_OPT_KEYS = [
+  "table", "tableName", "table_name", "tbl", "vtable", "virtualTable",
+  "virtual_table", "target", "collection", "collectionName", "collection_name",
+] as const;
+
+function extractTrailingOptionsRecord(
+  arg: unknown,
+): Record<string, unknown> | undefined {
+  if (typeof arg !== "object" || arg === null || Array.isArray(arg)) {
+    return undefined;
+  }
+  if (isSetLikeValue(arg) || ArrayBuffer.isView(arg)) return undefined;
+  if (isMapLikeValue(arg)) return mapToRecord(arg);
+  if (isBinaryOrDateValue(arg) || !isRecord(arg)) return undefined;
+  return { ...arg };
+}
+
+function expandIdsArg(v: unknown): unknown[] {
+  if (isUnknownArray(v)) return v.flatMap(expandIdsArg);
+  if (isSetLikeValue(v)) return Array.from(v).flatMap(expandIdsArg);
+  if (isNonBufferTypedArray(v)) return Array.from(v);
+  return [v];
+}
+
+function assignMappedPositionalArg(
+  result: Record<string, unknown>,
+  effectiveParamMapping: string[],
+  key: string,
+  arg: unknown,
+): void {
+  if (
+    (key === "paths" || key === "selectPaths") &&
+    typeof arg === "string" &&
+    effectiveParamMapping.filter((k) => k === key).length > 1
+  ) {
+    const existing = result[key];
+    if (isUnknownArray(existing)) existing.push(arg);
+    else result[key] = [arg];
+    return;
+  }
+  if (
+    key === "ids" &&
+    effectiveParamMapping.filter((k) => k === "ids").length > 1
+  ) {
+    const existingIds = result["ids"];
+    if (isUnknownArray(existingIds)) existingIds.push(...expandIdsArg(arg));
+    else result["ids"] = expandIdsArg(arg);
+    return;
+  }
+  result[key] = arg;
+}
+
+const isUnsetSchemaOpt = (v: unknown): boolean =>
+  v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+
+const cleanIdentifierToken = (s: string): string =>
+  s.trim().replace(/^["'`[]|["'`\]]$/g, "").trim();
+
+function resolveTrailingTableSchemaOverrides(
+  result: Record<string, unknown>,
+  options: Record<string, unknown>,
+  mappedKeys: string[],
+  posCount: number,
+  methodName: string,
+  scopedKey: string | undefined,
+): void {
+  const primaryTableKey =
+    mappedKeys[0] === "table" || mappedKeys[0] === "tableName"
+      ? mappedKeys[0]
+      : undefined;
+  if (
+    posCount < 1 ||
+    primaryTableKey === undefined ||
+    typeof result[primaryTableKey] !== "string" ||
+    result["schema"] !== undefined ||
+    !isUnsetSchemaOpt(options["schema"]) ||
+    !isUnsetSchemaOpt(options["database"]) ||
+    !isUnsetSchemaOpt(options["db"]) ||
+    !isUnsetSchemaOpt(options["alias"])
+  ) {
+    return;
+  }
+  const optTableVal =
+    options["table"] ?? options["tableName"] ?? options["table_name"] ??
+    options["tbl"] ?? options["vtable"] ?? options["virtualTable"] ??
+    options["virtual_table"] ?? options["target"] ?? options["collection"] ??
+    options["collectionName"] ?? options["collection_name"] ??
+    (Object.keys(options).length > 1 &&
+    methodName !== "createTrigger" &&
+    scopedKey !== "schema.createTrigger"
+      ? options["name"]
+      : undefined);
+  const cleanPosTbl = cleanIdentifierToken(result[primaryTableKey]);
+  if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
+    const cleanOptTbl = cleanIdentifierToken(optTableVal);
+    if (
+      cleanPosTbl === "" ||
+      cleanOptTbl === "" ||
+      cleanPosTbl.toLowerCase() === cleanOptTbl.toLowerCase()
+    ) {
+      return;
+    }
+    if (cleanOptTbl.toLowerCase().endsWith(`.${cleanPosTbl.toLowerCase()}`)) {
+      result[primaryTableKey] = optTableVal;
+    } else if (
+      !cleanPosTbl.toLowerCase().endsWith(`.${cleanOptTbl.toLowerCase()}`)
+    ) {
+      result["schema"] = result[primaryTableKey];
+      result[primaryTableKey] = optTableVal;
+    }
+    for (const k of TABLE_OPT_KEYS) Reflect.deleteProperty(options, k);
+    return;
+  }
+  if (posCount !== 1 || !/^(?:main|temp)$/i.test(cleanPosTbl)) return;
+  const optQualifiedCoordCol =
+    options["latColumn"] ?? options["lat_column"] ?? options["latCol"] ??
+    options["lat_col"] ?? options["latitudeColumn"] ??
+    options["latitude_column"] ?? options["lonColumn"] ??
+    options["lon_column"] ?? options["lonCol"] ?? options["lon_col"] ??
+    options["longitudeColumn"] ?? options["longitude_column"];
+  if (typeof optQualifiedCoordCol === "string" && optQualifiedCoordCol.includes(".")) {
+    result["schema"] = result[primaryTableKey];
+    delete result["table"];
+    delete result["tableName"];
+    delete result["vtable"];
+    delete result["virtualTable"];
+    delete result["target"];
+  }
+}
+
+function mergeTrailingArrayOptions(
+  result: Record<string, unknown>,
+  options: Record<string, unknown>,
+  mappedKeys: string[],
+  posCount: number,
+  methodName: string,
+  scopedKey: string | undefined,
+): void {
+  resolveTrailingTableSchemaOverrides(
+    result,
+    options,
+    mappedKeys,
+    posCount,
+    methodName,
+    scopedKey,
+  );
+  const restOptions: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(options)) {
+    const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+      letter.toUpperCase(),
+    );
+    const existing = result[camelKey];
+    const isExistingEmpty =
+      existing === undefined ||
+      existing === null ||
+      (typeof existing === "string" && cleanIdentifierToken(existing) === "");
+    const shouldInclude =
+      !mappedKeys.includes(camelKey) ||
+      (isExistingEmpty && value !== undefined && value !== null) ||
+      (camelKey === "pattern" &&
+        (value instanceof RegExp ||
+          Object.prototype.toString.call(value) === "[object RegExp]"));
+    if (!shouldInclude) continue;
+    if (
+      restOptions[camelKey] === undefined ||
+      (restOptions[camelKey] === null && value !== null && value !== undefined) ||
+      (key === camelKey && value !== null && value !== undefined)
+    ) {
+      restOptions[camelKey] = value;
+    }
+  }
+  Object.assign(result, restOptions);
+}
+
+function shouldTreatObjectAsTrailingOptions(
+  key: string | undefined,
+  argRecord: Record<string, unknown>,
+  args: unknown[],
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  result: Record<string, unknown>,
+): boolean {
+  if (key === undefined || !OBJECT_PARAMS.has(key)) return true;
+  return (
+    shouldBreakSchemaGeoVectorObjectParam(key, argRecord, methodName, scopedKey, result) ||
+    shouldBreakCoreJsonObjectParam(key, argRecord, methodName, scopedKey, result) ||
+    shouldBreakConditionsOrParamsObjectParam(
+      key,
+      argRecord,
+      args,
+      methodName,
+      scopedKey,
+      groupName,
+      result,
+      getConditionOptionKeys,
+    )
+  );
+}
 
 export function normalizeArrayParamMapping(
   methodName: string,
@@ -62,324 +252,49 @@ export function normalizeArrayParamMapping(
   };
 
   const earlyResult = runPositionalNormalizationPhases(
-    posState,
-    methodName,
-    scopedKey,
-    groupName,
-    isListTables,
-    isCreateIndex,
-    isListViews,
-    isListVirtualTables,
+    posState, methodName, scopedKey, groupName,
+    isListTables, isCreateIndex, isListViews, isListVirtualTables,
   );
-  if (earlyResult !== undefined) {
-    return earlyResult;
-  }
+  if (earlyResult !== undefined) return earlyResult;
 
   const { args, effectiveParamMapping } = posState;
-
   let posCount = 0;
   for (let i = 0; i < effectiveParamMapping.length && i < args.length; i++) {
     const key = effectiveParamMapping[i];
     const arg = args[i];
-
-    const isMapArg =
-      arg instanceof Map ||
-      Object.prototype.toString.call(arg) === "[object Map]";
-
-    // Check if this argument is the last one and is a plain object or Map
-    if (
-      i === args.length - 1 &&
-      typeof arg === "object" &&
-      arg !== null &&
-      !Array.isArray(arg) &&
-      !(
-        arg instanceof Set ||
-        Object.prototype.toString.call(arg) === "[object Set]"
-      ) &&
-      !ArrayBuffer.isView(arg) &&
-      (!isBinaryOrDateValue(arg) || isMapArg)
-    ) {
-      // If the expected parameter is not typically an object, treat this as the options object
-      if (key === undefined || !OBJECT_PARAMS.has(key)) {
-        break; // Stop positional mapping, handle as options
-      }
-      const argRecord = isMapArg
-        ? (Object.fromEntries(
-            (arg as Map<unknown, unknown>).entries(),
-          ) as Record<string, unknown>)
-        : (arg as Record<string, unknown>);
+    if (i === args.length - 1) {
+      const argRecord = extractTrailingOptionsRecord(arg);
       if (
-        shouldBreakSchemaGeoVectorObjectParam(
-          key,
-          argRecord,
-          methodName,
-          scopedKey,
-          result,
-        ) ||
-        shouldBreakCoreJsonObjectParam(
-          key,
-          argRecord,
-          methodName,
-          scopedKey,
-          result,
-        ) ||
-        shouldBreakConditionsOrParamsObjectParam(
-          key,
-          argRecord,
-          args,
-          methodName,
-          scopedKey,
-          groupName,
-          result,
-          getConditionOptionKeys,
+        argRecord !== undefined &&
+        shouldTreatObjectAsTrailingOptions(
+          key, argRecord, args, methodName, scopedKey, groupName, result,
         )
       ) {
         break;
       }
     }
-
     if (key !== undefined) {
-      if (
-        (key === "paths" || key === "selectPaths") &&
-        typeof arg === "string" &&
-        effectiveParamMapping.filter((k) => k === key).length > 1
-      ) {
-        if (Array.isArray(result[key])) {
-          (result[key] as unknown[]).push(arg);
-        } else {
-          result[key] = [arg];
-        }
-      } else if (
-        key === "ids" &&
-        effectiveParamMapping.filter((k) => k === "ids").length > 1
-      ) {
-        const expandIdsArg = (v: unknown): unknown[] => {
-          if (Array.isArray(v)) {
-            return (v as unknown[]).flatMap(expandIdsArg);
-          }
-          if (
-            v instanceof Set ||
-            Object.prototype.toString.call(v) === "[object Set]"
-          ) {
-            return Array.from(v as Iterable<unknown>).flatMap(expandIdsArg);
-          }
-          if (
-            ArrayBuffer.isView(v) &&
-            !(v instanceof DataView) &&
-            !(typeof Buffer !== "undefined" && Buffer.isBuffer(v))
-          ) {
-            return Array.from(v as unknown as ArrayLike<unknown>);
-          }
-          return [v];
-        };
-        if (Array.isArray(result["ids"])) {
-          result["ids"].push(...expandIdsArg(arg));
-        } else {
-          result["ids"] = expandIdsArg(arg);
-        }
-      } else {
-        result[key] = arg;
-      }
+      assignMappedPositionalArg(result, effectiveParamMapping, key, arg);
       posCount++;
     }
   }
 
-  // Merge trailing options object
   if (args.length > posCount) {
-    const lastArg = args[args.length - 1];
-    if (
-      typeof lastArg === "object" &&
-      lastArg !== null &&
-      !Array.isArray(lastArg) &&
-      !(
-        lastArg instanceof Set ||
-        Object.prototype.toString.call(lastArg) === "[object Set]"
-      ) &&
-      !ArrayBuffer.isView(lastArg) &&
-      (!isBinaryOrDateValue(lastArg) ||
-        lastArg instanceof Map ||
-        Object.prototype.toString.call(lastArg) === "[object Map]")
-    ) {
-      const options: Record<string, unknown> =
-        lastArg instanceof Map ||
-        Object.prototype.toString.call(lastArg) === "[object Map]"
-          ? (Object.fromEntries(
-              (lastArg as Map<unknown, unknown>).entries(),
-            ) as Record<string, unknown>)
-          : { ...(lastArg as Record<string, unknown>) };
-      const restOptions: Record<string, unknown> = {};
-      const mappedKeys = effectiveParamMapping.slice(0, posCount);
-      const primaryTableKey =
-        mappedKeys[0] === "table" || mappedKeys[0] === "tableName"
-          ? mappedKeys[0]
-          : undefined;
-      const isUnsetSchemaOpt = (v: unknown): boolean =>
-        v === undefined ||
-        v === null ||
-        (typeof v === "string" && v.trim() === "");
-      if (
-        posCount >= 1 &&
-        primaryTableKey !== undefined &&
-        typeof result[primaryTableKey] === "string" &&
-        result["schema"] === undefined &&
-        isUnsetSchemaOpt(options["schema"]) &&
-        isUnsetSchemaOpt(options["database"]) &&
-        isUnsetSchemaOpt(options["db"]) &&
-        isUnsetSchemaOpt(options["alias"])
-      ) {
-        const optTableVal =
-          options["table"] ??
-          options["tableName"] ??
-          options["table_name"] ??
-          options["tbl"] ??
-          options["vtable"] ??
-          options["virtualTable"] ??
-          options["virtual_table"] ??
-          options["target"] ??
-          options["collection"] ??
-          options["collectionName"] ??
-          options["collection_name"] ??
-          (Object.keys(options).length > 1 &&
-          methodName !== "createTrigger" &&
-          scopedKey !== "schema.createTrigger"
-            ? options["name"]
-            : undefined);
-        if (typeof optTableVal === "string" && optTableVal.trim() !== "") {
-          const cleanPosTbl = result[primaryTableKey]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          const cleanOptTbl = optTableVal
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          if (
-            cleanPosTbl !== "" &&
-            cleanOptTbl !== "" &&
-            cleanPosTbl.toLowerCase() !== cleanOptTbl.toLowerCase()
-          ) {
-            if (
-              cleanPosTbl
-                .toLowerCase()
-                .endsWith(`.${cleanOptTbl.toLowerCase()}`)
-            ) {
-              delete options["table"];
-              delete options["tableName"];
-              delete options["table_name"];
-              delete options["tbl"];
-              delete options["vtable"];
-              delete options["virtualTable"];
-              delete options["virtual_table"];
-              delete options["target"];
-              delete options["collection"];
-              delete options["collectionName"];
-              delete options["collection_name"];
-            } else if (
-              cleanOptTbl
-                .toLowerCase()
-                .endsWith(`.${cleanPosTbl.toLowerCase()}`)
-            ) {
-              result[primaryTableKey] = optTableVal;
-              delete options["table"];
-              delete options["tableName"];
-              delete options["table_name"];
-              delete options["tbl"];
-              delete options["vtable"];
-              delete options["virtualTable"];
-              delete options["virtual_table"];
-              delete options["target"];
-              delete options["collection"];
-              delete options["collectionName"];
-              delete options["collection_name"];
-            } else {
-              result["schema"] = result[primaryTableKey];
-              result[primaryTableKey] = optTableVal;
-              delete options["table"];
-              delete options["tableName"];
-              delete options["table_name"];
-              delete options["tbl"];
-              delete options["vtable"];
-              delete options["virtualTable"];
-              delete options["virtual_table"];
-              delete options["target"];
-              delete options["collection"];
-              delete options["collectionName"];
-              delete options["collection_name"];
-            }
-          }
-        } else if (posCount === 1) {
-          const cleanPosTbl = result[primaryTableKey]
-            .trim()
-            .replace(/^["'`[]|["'`\]]$/g, "")
-            .trim();
-          const optQualifiedCoordCol =
-            options["latColumn"] ??
-            options["lat_column"] ??
-            options["latCol"] ??
-            options["lat_col"] ??
-            options["latitudeColumn"] ??
-            options["latitude_column"] ??
-            options["lonColumn"] ??
-            options["lon_column"] ??
-            options["lonCol"] ??
-            options["lon_col"] ??
-            options["longitudeColumn"] ??
-            options["longitude_column"];
-          if (
-            /^(?:main|temp)$/i.test(cleanPosTbl) &&
-            typeof optQualifiedCoordCol === "string" &&
-            optQualifiedCoordCol.includes(".")
-          ) {
-            result["schema"] = result[primaryTableKey];
-            delete result["table"];
-            delete result["tableName"];
-            delete result["vtable"];
-            delete result["virtualTable"];
-            delete result["target"];
-          }
-        }
-      }
-      for (const [key, value] of Object.entries(options)) {
-        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        if (
-          !mappedKeys.includes(camelKey) ||
-          ((result[camelKey] === undefined ||
-            result[camelKey] === null ||
-            (typeof result[camelKey] === "string" &&
-              result[camelKey]
-                .trim()
-                .replace(/^["'`[]|["'`\]]$/g, "")
-                .trim() === "")) &&
-            value !== undefined &&
-            value !== null) ||
-          (camelKey === "pattern" &&
-            (value instanceof RegExp ||
-              Object.prototype.toString.call(value) === "[object RegExp]"))
-        ) {
-          if (
-            restOptions[camelKey] === undefined ||
-            (restOptions[camelKey] === null &&
-              value !== null &&
-              value !== undefined) ||
-            (key === camelKey && value !== null && value !== undefined)
-          ) {
-            restOptions[camelKey] = value;
-          }
-        }
-      }
-      Object.assign(result, restOptions);
+    const options = extractTrailingOptionsRecord(args[args.length - 1]);
+    if (options !== undefined) {
+      mergeTrailingArrayOptions(
+        result,
+        options,
+        effectiveParamMapping.slice(0, posCount),
+        posCount,
+        methodName,
+        scopedKey,
+      );
     }
   }
 
   applyJsonDiffPostMappingPaths(methodName, scopedKey, result, groupName);
-
-  // Handle polymorphism for conditions vs whereClause
-  if (!preserveFilter) {
-    applyConditionPolymorphism(result);
-  }
+  if (!preserveFilter) applyConditionPolymorphism(result);
   applyMethodAliasDefaults(methodName, result);
-
   return result;
 }

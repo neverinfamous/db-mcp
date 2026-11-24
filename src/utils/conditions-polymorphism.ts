@@ -8,6 +8,14 @@
 import { Buffer } from "node:buffer";
 import { isRecord } from "./type-guards.js";
 import { hasBalancedParentheses } from "./where-clause-patterns.js";
+import {
+  isSetLike,
+  isMapLike,
+  unpackTrailingColumnOptions,
+  promoteConditionAliases,
+  resolveWhereClauseValue,
+  normalizeConditionMapObject,
+} from "./conditions-polymorphism-helpers.js";
 
 const stripLeadingWhere = (clause: string): string =>
   /^\s*where(?:\s+\S|\s*\()/i.test(clause)
@@ -69,127 +77,6 @@ export function mergeConditionStringIntoWhereClause(
   Reflect.deleteProperty(target, "conditions");
 }
 
-const TRAILING_COLUMN_OPTIONS_KEYS = new Set([
-  "table",
-  "tableName",
-  "table_name",
-  "name",
-  "tbl",
-  "schema",
-  "database",
-  "db",
-  "alias",
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "jsonColumn",
-  "json_column",
-  "dataColumn",
-  "data_column",
-  "path",
-  "paths",
-  "selectPaths",
-  "select_paths",
-  "selectPath",
-  "select_path",
-  "jsonPath",
-  "json_path",
-  "jsonPaths",
-  "json_paths",
-  "keys",
-  "filterPaths",
-  "filter_paths",
-  "filters",
-  "conditions",
-  "condition",
-  "filter",
-  "where",
-  "whereClause",
-  "where_clause",
-  "limit",
-  "maxResults",
-  "max_results",
-  "maxRows",
-  "max_rows",
-  "topK",
-  "top_k",
-  "offset",
-  "skip",
-  "pageOffset",
-  "page_offset",
-  "outputFormat",
-  "output_format",
-  "targetFormat",
-  "target_format",
-  "format",
-  "mode",
-  "sampleSize",
-  "sample_size",
-  "sample",
-  "expectedVersion",
-  "expected_version",
-  "version",
-  "arrayPath",
-  "array_path",
-  "targetPath",
-  "target_path",
-  "objectPath",
-  "object_path",
-  "value",
-  "newValue",
-  "new_value",
-  "data",
-  "mergeData",
-  "merge_data",
-  "patch",
-  "values",
-  "object",
-  "json",
-  "doc",
-  "document",
-  "deep",
-  "deepMerge",
-  "deep_merge",
-  "recursive",
-  "item",
-  "element",
-  "sets",
-  "set",
-  "updates",
-  "entries",
-]);
-
-const COLUMN_OPTION_KEY_NAMES = [
-  "column",
-  "columnName",
-  "column_name",
-  "col",
-  "field",
-  "jsonColumn",
-  "json_column",
-  "dataColumn",
-  "data_column",
-] as const;
-
-const WHERE_CONDITION_ONLY_KEYS = new Set([
-  "column",
-  "col",
-  "field",
-  "columnName",
-  "column_name",
-  "operator",
-  "op",
-  "value",
-  "val",
-  "values",
-  "isExpression",
-  "is_expression",
-  "rawExpression",
-  "raw_expression",
-]);
-
 /**
  * Unpack polymorphic `conditions` / `whereClause` records into canonical
  * `{ conditions | whereClause }` shapes and recover trailing option objects
@@ -198,44 +85,8 @@ const WHERE_CONDITION_ONLY_KEYS = new Set([
 export function resolveConditionsPolymorphism(params: unknown): unknown {
   if (!isRecord(params)) return params;
   const target: Record<string, unknown> = { ...params };
-  if (
-    target["column"] === undefined &&
-    isRecord(target["conditions"]) &&
-    !(
-      "operator" in target["conditions"] ||
-      "op" in target["conditions"] ||
-      "val" in target["conditions"] ||
-      ("value" in target["conditions"] &&
-        Object.keys(target["conditions"]).every((k) =>
-          WHERE_CONDITION_ONLY_KEYS.has(k),
-        ))
-    )
-  ) {
-    const condObj = target["conditions"];
-    const condKeys = Object.keys(condObj);
-    if (
-      condKeys.length > 0 &&
-      COLUMN_OPTION_KEY_NAMES.some((k) => k in condObj) &&
-      condKeys.every((k) => TRAILING_COLUMN_OPTIONS_KEYS.has(k))
-    ) {
-      delete target["conditions"];
-      for (const [k, v] of Object.entries(condObj)) {
-        if (
-          k === "table" ||
-          k === "tableName" ||
-          k === "table_name" ||
-          k === "name" ||
-          k === "tbl"
-        ) {
-          if (target["table"] === undefined) {
-            target[k] = v;
-          }
-        } else if (target[k] === undefined) {
-          target[k] = v;
-        }
-      }
-    }
-  }
+  unpackTrailingColumnOptions(target);
+
   if (target["whereClause"] === null) {
     delete target["whereClause"];
   }
@@ -257,10 +108,7 @@ export function resolveConditionsPolymorphism(params: unknown): unknown {
 
 /** True when `val` is a `Set` or `Map` (including cross-realm instances). */
 export function isSetOrMap(val: unknown): boolean {
-  if (val === null || typeof val !== "object") return false;
-  if (val instanceof Set || val instanceof Map) return true;
-  const tag = Object.prototype.toString.call(val);
-  return tag === "[object Set]" || tag === "[object Map]";
+  return isSetLike(val) || isMapLike(val);
 }
 
 /** True when `val` is a binary buffer/view, `Date`, `RegExp`, `Set`, or `Map`. */
@@ -303,85 +151,19 @@ export function isBinaryOrDateValue(val: unknown): boolean {
 export function applyConditionPolymorphism(
   target: Record<string, unknown>,
 ): void {
-  if (target["whereClause"] === null) {
-    delete target["whereClause"];
-  }
-  if (target["conditions"] === null) {
-    delete target["conditions"];
-  }
-  if (target["conditions"] === undefined) {
-    if (target["condition"] !== undefined && target["condition"] !== null) {
-      target["conditions"] = target["condition"];
-      delete target["condition"];
-    } else if (target["filter"] !== undefined && target["filter"] !== null) {
-      target["conditions"] = target["filter"];
-      delete target["filter"];
-    }
-  }
-  if (
-    target["whereClause"] === undefined &&
-    target["where"] !== undefined &&
-    target["where"] !== null
-  ) {
-    target["whereClause"] = target["where"];
-    delete target["where"];
-  }
+  promoteConditionAliases(target);
 
-  if (
-    target["conditions"] !== undefined &&
-    typeof target["conditions"] === "string"
-  ) {
+  if (typeof target["conditions"] === "string") {
     mergeConditionStringIntoWhereClause(target);
-  } else if (target["whereClause"] !== undefined) {
-    if (
-      target["conditions"] === undefined &&
-      (Array.isArray(target["whereClause"]) ||
-        isRecord(target["whereClause"]) ||
-        target["whereClause"] instanceof Set ||
-        target["whereClause"] instanceof Map ||
-        Object.prototype.toString.call(target["whereClause"]) ===
-          "[object Set]" ||
-        Object.prototype.toString.call(target["whereClause"]) === "[object Map]")
-    ) {
-      target["conditions"] = target["whereClause"];
-      delete target["whereClause"];
-    } else if (
-      typeof target["whereClause"] === "string" &&
-      target["conditions"] === undefined
-    ) {
-      const trimmedWhere = target["whereClause"].trim();
-      if (
-        (trimmedWhere.startsWith("{") && trimmedWhere.endsWith("}")) ||
-        (trimmedWhere.startsWith("[") && trimmedWhere.endsWith("]"))
-      ) {
-        try {
-          const parsed = JSON.parse(trimmedWhere) as unknown;
-          if (Array.isArray(parsed) || isRecord(parsed)) {
-            target["conditions"] = parsed;
-            delete target["whereClause"];
-          }
-        } catch {
-          // Leave as SQL whereClause
-        }
-      }
-    }
+  } else {
+    resolveWhereClauseValue(target);
   }
 
-  if (
-    target["conditions"] instanceof Set ||
-    Object.prototype.toString.call(target["conditions"]) === "[object Set]"
-  ) {
-    target["conditions"] = Array.from(
-      target["conditions"] as Iterable<unknown>,
-    );
+  if (isSetLike(target["conditions"])) {
+    target["conditions"] = Array.from(target["conditions"]);
   }
-  if (
-    target["conditions"] instanceof Map ||
-    Object.prototype.toString.call(target["conditions"]) === "[object Map]"
-  ) {
-    target["conditions"] = Object.fromEntries(
-      target["conditions"] as Iterable<[unknown, unknown]>,
-    );
+  if (isMapLike(target["conditions"])) {
+    target["conditions"] = Object.fromEntries(target["conditions"]);
   }
 
   if (isRecord(target["conditions"])) {
@@ -392,48 +174,10 @@ export function applyConditionPolymorphism(
     ) {
       target["conditions"] = [cond];
     } else {
-      const mappedConditions = Object.entries(cond).map(([column, value]) => {
-        if (
-          isRecord(value) &&
-          !isSetOrMap(value) &&
-          !isBinaryOrDateValue(value) &&
-          ("operator" in value || "op" in value)
-        ) {
-          const valKeys = Object.keys(value);
-          if (
-            valKeys.length > 0 &&
-            valKeys.every((k) =>
-              ["operator", "op", "value", "val", "isExpression"].includes(k),
-            )
-          ) {
-            return {
-              column,
-              ...value,
-            };
-          }
-        }
-        const normalizedVal =
-          value instanceof Set ||
-          Object.prototype.toString.call(value) === "[object Set]"
-            ? Array.from(value as Iterable<unknown>)
-            : value;
-        return {
-          column,
-          operator:
-            normalizedVal === null
-              ? "IS"
-              : Array.isArray(normalizedVal)
-                ? "IN"
-                : "=",
-          value: normalizedVal,
-        };
-      });
-      Object.defineProperty(mappedConditions, "_rawConditionMap", {
-        value: cond,
-        enumerable: false,
-        configurable: true,
-      });
-      target["conditions"] = mappedConditions;
+      target["conditions"] = normalizeConditionMapObject(
+        cond,
+        isBinaryOrDateValue,
+      );
     }
   }
 }

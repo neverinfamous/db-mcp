@@ -321,6 +321,50 @@ const mergeSingleCleanRecord = (
   return undefined;
 };
 
+const validateMultiRecordConflicts = (
+  cleaned: Record<string, unknown>,
+  includeFilepath: boolean,
+  groupSeen: Map<"filepath" | "alias", unknown>,
+): ConflictCheckResult | undefined => {
+  for (const [k, v] of Object.entries(cleaned)) {
+    if (v === undefined || v === null) continue;
+    if (ATTACH_SCHEMA_KEYS_SET.has(k) && isUnquotedBlankAliasScalar(v)) {
+      return {
+        ok: false,
+        error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
+      };
+    }
+    if (
+      includeFilepath &&
+      ATTACH_PATH_KEYS_SET.has(k) &&
+      isUnquotedWhitespaceScalar(v)
+    ) {
+      return {
+        ok: false,
+        error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
+      };
+    }
+    const groupLabel: "filepath" | "alias" | undefined =
+      includeFilepath && ATTACH_PATH_KEYS_SET.has(k)
+        ? "filepath"
+        : ATTACH_SCHEMA_KEYS_SET.has(k)
+          ? "alias"
+          : undefined;
+    if (groupLabel === undefined) continue;
+    if (!groupSeen.has(groupLabel)) {
+      groupSeen.set(groupLabel, v);
+      continue;
+    }
+    if (!valuesEqualForAttachKey(k, groupSeen.get(groupLabel), v)) {
+      return {
+        ok: false,
+        error: `Conflicting options '${groupLabel}' values: specify only one ${groupLabel} or ensure they match`,
+      };
+    }
+  }
+  return undefined;
+};
+
 /** Merge clean attach/detach option records and reject conflicting/blank multi-record overrides. */
 export const mergeAttachOptionRecords = (
   records: readonly Record<string, unknown>[],
@@ -340,42 +384,13 @@ export const mergeAttachOptionRecords = (
       return { ok: false, error: "Invalid options object" };
     }
     if (isMulti) {
-      for (const [k, v] of Object.entries(cleaned)) {
-        if (v === undefined || v === null) continue;
-        if (ATTACH_SCHEMA_KEYS_SET.has(k) && isUnquotedBlankAliasScalar(v)) {
-          return {
-            ok: false,
-            error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
-          };
-        }
-        if (
-          includeFilepath &&
-          ATTACH_PATH_KEYS_SET.has(k) &&
-          isUnquotedWhitespaceScalar(v)
-        ) {
-          return {
-            ok: false,
-            error: `Conflicting options '${k}' values: blank override is not permitted across multiple options objects`,
-          };
-        }
-        const groupLabel: "filepath" | "alias" | undefined =
-          includeFilepath && ATTACH_PATH_KEYS_SET.has(k)
-            ? "filepath"
-            : ATTACH_SCHEMA_KEYS_SET.has(k)
-              ? "alias"
-              : undefined;
-        if (groupLabel !== undefined) {
-          if (groupSeen.has(groupLabel)) {
-            if (!valuesEqualForAttachKey(k, groupSeen.get(groupLabel), v)) {
-              return {
-                ok: false,
-                error: `Conflicting options '${groupLabel}' values: specify only one ${groupLabel} or ensure they match`,
-              };
-            }
-          } else {
-            groupSeen.set(groupLabel, v);
-          }
-        }
+      const conflictErr = validateMultiRecordConflicts(
+        cleaned,
+        includeFilepath,
+        groupSeen,
+      );
+      if (conflictErr !== undefined) {
+        return conflictErr;
       }
     }
     const err = mergeSingleCleanRecord(cleaned, merged);

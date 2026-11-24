@@ -89,18 +89,36 @@ export function clearToolFilterCaches(): void {
   toolToGroupMap = null;
 }
 
+const TOOL_GROUP_LOOKUP: ReadonlyMap<string, ToolGroup> = new Map(
+  ALL_TOOL_GROUPS.map((group) => [group, group]),
+);
+
+const META_GROUP_KEYS: Record<MetaGroup, MetaGroup> = {
+  starter: "starter",
+  analytics: "analytics",
+  search: "search",
+  spatial: "spatial",
+  "dev-schema": "dev-schema",
+  minimal: "minimal",
+  full: "full",
+};
+
+const META_GROUP_LOOKUP: ReadonlyMap<string, MetaGroup> = new Map(
+  Object.values(META_GROUP_KEYS).map((mg) => [mg, mg]),
+);
+
 /**
  * Check if a name is a valid tool group
  */
 export function isToolGroup(name: string): name is ToolGroup {
-  return ALL_TOOL_GROUPS.includes(name as ToolGroup);
+  return TOOL_GROUP_LOOKUP.has(name);
 }
 
 /**
  * Check if a name is a valid meta-group
  */
 export function isMetaGroup(name: string): name is MetaGroup {
-  return name in META_GROUPS;
+  return META_GROUP_LOOKUP.has(name);
 }
 
 /**
@@ -108,6 +126,81 @@ export function isMetaGroup(name: string): name is MetaGroup {
  */
 export function getMetaGroupGroups(metaGroup: MetaGroup): ToolGroup[] {
   return META_GROUPS[metaGroup];
+}
+
+function applyFilterPart(
+  part: string,
+  rules: ToolFilterConfig["rules"],
+  enabledGroups: Set<ToolGroup>,
+  excludedTools: Set<string>,
+  includedTools: Set<string>,
+): void {
+  let isInclude = true;
+  let isExclude = false;
+  let target = part;
+
+  if (part.startsWith("+")) {
+    isInclude = true;
+    target = part.substring(1);
+  } else if (part.startsWith("-")) {
+    isInclude = false;
+    isExclude = true;
+    target = part.substring(1);
+  }
+
+  if (target === "all") {
+    rules.push({
+      type: isExclude ? "exclude" : "include",
+      target: "all",
+      isGroup: true,
+    });
+    if (isExclude) {
+      enabledGroups.clear();
+    } else {
+      for (const group of ALL_TOOL_GROUPS) {
+        enabledGroups.add(group);
+      }
+    }
+    return;
+  }
+
+  const resolvedMeta = META_GROUP_LOOKUP.get(target);
+  const resolvedGroup = TOOL_GROUP_LOOKUP.get(target);
+
+  rules.push({
+    type: isInclude ? "include" : "exclude",
+    target,
+    isGroup: resolvedGroup !== undefined || resolvedMeta !== undefined,
+  });
+
+  if (resolvedMeta !== undefined) {
+    const groupsInMeta = getMetaGroupGroups(resolvedMeta);
+    for (const group of groupsInMeta) {
+      if (isExclude) {
+        enabledGroups.delete(group);
+      } else {
+        enabledGroups.add(group);
+      }
+    }
+    return;
+  }
+
+  if (resolvedGroup !== undefined) {
+    if (isExclude) {
+      enabledGroups.delete(resolvedGroup);
+    } else {
+      enabledGroups.add(resolvedGroup);
+    }
+    return;
+  }
+
+  if (isExclude) {
+    excludedTools.add(target);
+    includedTools.delete(target);
+  } else {
+    includedTools.add(target);
+    excludedTools.delete(target);
+  }
 }
 
 /**
@@ -119,7 +212,6 @@ export function getMetaGroupGroups(metaGroup: MetaGroup): ToolGroup[] {
 export function parseToolFilter(
   filterString: string | undefined,
 ): ToolFilterConfig {
-  // Default: all groups enabled, no specific tool exclusions
   const enabledGroups = new Set<ToolGroup>(ALL_TOOL_GROUPS);
   const excludedTools = new Set<string>();
   const includedTools = new Set<string>();
@@ -140,18 +232,6 @@ export function parseToolFilter(
     .map((p) => p.trim())
     .filter((p) => p);
 
-  if (parts.length === 0) {
-    return {
-      raw: filterString,
-      rules: [],
-      enabledGroups,
-      excludedTools,
-      includedTools,
-    };
-  }
-
-  // Mode detection: if first token starts with '-', exclusion mode (legacy)
-  // Otherwise, whitelist mode (new) - start with empty groups
   const firstPart = parts[0];
   if (!firstPart) {
     return {
@@ -162,84 +242,20 @@ export function parseToolFilter(
       includedTools,
     };
   }
-  const startsWithExclude = firstPart.startsWith("-");
 
-  if (!startsWithExclude) {
+  if (!firstPart.startsWith("-")) {
     enabledGroups.clear();
   }
 
   for (const part of parts) {
-    if (!part) continue;
-
-    let isInclude = true; // Default to include (whitelist mode)
-    let isExclude = false;
-    let target = part;
-
-    if (part.startsWith("+")) {
-      isInclude = true;
-      target = part.substring(1);
-    } else if (part.startsWith("-")) {
-      isInclude = false;
-      isExclude = true;
-      target = part.substring(1);
-    }
-    // No prefix = include (whitelist mode)
-
-    // Special case: 'all'
-    if (target === "all") {
-      rules.push({
-        type: isExclude ? "exclude" : "include",
-        target: "all",
-        isGroup: true,
-      });
-      if (isExclude) {
-        enabledGroups.clear();
-      } else {
-        for (const group of ALL_TOOL_GROUPS) {
-          enabledGroups.add(group);
-        }
-      }
-      continue;
-    }
-
-    const targetIsMetaGroup = isMetaGroup(target);
-    const targetIsGroup = isToolGroup(target);
-
-    rules.push({
-      type: isInclude ? "include" : "exclude",
-      target,
-      isGroup: targetIsGroup || targetIsMetaGroup,
-    });
-
-    // Apply rule - check meta-groups first, then regular groups, then individual tools
-    if (targetIsMetaGroup) {
-      // Expand meta-group to its constituent groups
-      const groupsInMeta = getMetaGroupGroups(target as MetaGroup);
-      if (isExclude) {
-        for (const group of groupsInMeta) {
-          enabledGroups.delete(group);
-        }
-      } else {
-        for (const group of groupsInMeta) {
-          enabledGroups.add(group);
-        }
-      }
-    } else if (targetIsGroup) {
-      // Add/remove a single group
-      if (isExclude) {
-        enabledGroups.delete(target as ToolGroup);
-      } else {
-        enabledGroups.add(target as ToolGroup);
-      }
-    } else {
-      // Individual tool - track in include/exclude sets
-      if (isExclude) {
-        excludedTools.add(target);
-        includedTools.delete(target);
-      } else {
-        includedTools.add(target);
-        excludedTools.delete(target);
-      }
+    if (part) {
+      applyFilterPart(
+        part,
+        rules,
+        enabledGroups,
+        excludedTools,
+        includedTools,
+      );
     }
   }
 
@@ -368,8 +384,8 @@ export function getMetaGroupInfo(): {
   metaGroup: MetaGroup;
   groups: ToolGroup[];
 }[] {
-  return Object.entries(META_GROUPS).map(([metaGroup, groups]) => ({
-    metaGroup: metaGroup as MetaGroup,
-    groups,
+  return [...META_GROUP_LOOKUP.values()].map((metaGroup) => ({
+    metaGroup,
+    groups: META_GROUPS[metaGroup],
   }));
 }

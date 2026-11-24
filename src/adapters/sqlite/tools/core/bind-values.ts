@@ -12,20 +12,64 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
+import { isArrayBuffer } from "../../../../utils/type-guards.js";
 import { quoteTableColumn } from "./convenience.js";
 
 function toStringTag(value: unknown): string {
   return Object.prototype.toString.call(value);
 }
 
-/** ArrayBuffer check that also accepts cross-realm instances (e.g. from the Code Mode sandbox) */
-function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  return value instanceof ArrayBuffer || toStringTag(value) === "[object ArrayBuffer]";
-}
-
 /** Date check that also accepts cross-realm instances (e.g. from the Code Mode sandbox) */
 function isDate(value: unknown): value is Date {
   return value instanceof Date || toStringTag(value) === "[object Date]";
+}
+
+function isSetLike(value: object): value is Iterable<unknown> {
+  return (
+    (value instanceof Set || toStringTag(value) === "[object Set]") &&
+    Symbol.iterator in value &&
+    typeof Reflect.get(value, Symbol.iterator) === "function"
+  );
+}
+
+function isMapLike(value: object): value is Iterable<[unknown, unknown]> {
+  return (
+    (value instanceof Map || toStringTag(value) === "[object Map]") &&
+    Symbol.iterator in value &&
+    typeof Reflect.get(value, Symbol.iterator) === "function"
+  );
+}
+
+function convertCollectionForJson(
+  orig: object,
+  convertedCollections: WeakMap<object, unknown>,
+): { matched: boolean; value: unknown } {
+  const cached = convertedCollections.get(orig);
+  if (cached !== undefined) {
+    return { matched: true, value: cached };
+  }
+  if (isSetLike(orig)) {
+    const arr: unknown[] = [];
+    convertedCollections.set(orig, arr);
+    for (const item of orig) {
+      arr.push(item);
+    }
+    return { matched: true, value: arr };
+  }
+  if (isMapLike(orig)) {
+    const obj: Record<string, unknown> = {};
+    convertedCollections.set(orig, obj);
+    for (const [k, v] of orig) {
+      Object.defineProperty(obj, String(k), {
+        value: v,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return { matched: true, value: obj };
+  }
+  return { matched: false, value: undefined };
 }
 
 /** True when every element is an integer byte value (0–255) */
@@ -71,30 +115,9 @@ function stringifyObject(value: object): string {
           throw new ValidationError("Invalid Date provided to normalizeValue");
         }
         if (orig !== null && typeof orig === "object") {
-          const cached = convertedCollections.get(orig);
-          if (cached !== undefined) {
-            return cached;
-          }
-          if (orig instanceof Set || toStringTag(orig) === "[object Set]") {
-            const arr: unknown[] = [];
-            convertedCollections.set(orig, arr);
-            for (const item of orig as Iterable<unknown>) {
-              arr.push(item);
-            }
-            return arr;
-          }
-          if (orig instanceof Map || toStringTag(orig) === "[object Map]") {
-            const obj: Record<string, unknown> = {};
-            convertedCollections.set(orig, obj);
-            for (const [k, v] of orig as Iterable<[unknown, unknown]>) {
-              Object.defineProperty(obj, String(k), {
-                value: v,
-                enumerable: true,
-                configurable: true,
-                writable: true,
-              });
-            }
-            return obj;
+          const converted = convertCollectionForJson(orig, convertedCollections);
+          if (converted.matched) {
+            return converted.value;
           }
         }
         return val;

@@ -82,29 +82,25 @@ async function prepareDirectNativeRowNumberCandidate(
   return RowNumberValidationSchema.parse(candidateParams);
 }
 
-export async function resolveNativeRowNumberTarget(
+async function resolveRowNumberTableCheck(
   adapter: NativeSqliteAdapter,
-  params: unknown,
-  isCodeMode = false,
-): Promise<ResolvedNativeRowNumberTarget> {
+  input: WindowRowNumberInput,
+  unsplitTableCandidate: string | undefined,
+  isCodeMode: boolean,
+): Promise<
+  | { kind: "recovered"; resolved: ResolvedNativeRowNumberTarget }
+  | {
+      kind: "resolved";
+      effectiveTable: string;
+      effectiveOrderBy: string;
+      effectivePartitionBy: string | undefined;
+      tableCheck: { schema?: string; table: string };
+    }
+> {
   const sqliteAdapter = asSqliteAdapter(adapter);
-  let input: WindowRowNumberInput;
-  let unsplitTableCandidate: string | undefined;
-
-  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
-  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-  if (isCodeMode) {
-    const prepared = await prepareCodeModeRowNumberCandidate(adapter, params);
-    input = prepared.input;
-    unsplitTableCandidate = prepared.unsplitTableCandidate;
-  } else {
-    input = await prepareDirectNativeRowNumberCandidate(adapter, params);
-  }
-
-  let effectiveTable = input.table;
-  let effectiveOrderBy = input.orderBy;
-  let effectivePartitionBy = input.partitionBy;
-  let tableCheck: { schema?: string; table: string };
+  const effectiveTable = input.table;
+  const effectiveOrderBy = input.orderBy;
+  const effectivePartitionBy = input.partitionBy;
 
   if (input.schema !== undefined) {
     try {
@@ -115,71 +111,128 @@ export async function resolveNativeRowNumberTarget(
         effectiveOrderBy,
         isCodeMode,
       );
-      effectiveTable = explicitTarget.effectiveTable;
-      if (explicitTarget.effectiveColumn !== undefined) {
-        effectiveOrderBy = explicitTarget.effectiveColumn;
-      }
-      tableCheck = explicitTarget.tableCheck;
+      const nextTable = explicitTarget.effectiveTable;
+      const nextOrderBy =
+        explicitTarget.effectiveColumn ?? effectiveOrderBy;
+      return {
+        kind: "resolved",
+        effectiveTable: nextTable,
+        effectiveOrderBy: nextOrderBy,
+        effectivePartitionBy,
+        tableCheck: explicitTarget.tableCheck,
+      };
     } catch (schemaErr: unknown) {
       if (isCodeMode) {
-        return await recoverNativeRowNumberExplicitSchemaErr(
+        const resolved = await recoverNativeRowNumberExplicitSchemaErr(
           adapter,
           input.schema,
           unsplitTableCandidate,
           schemaErr,
         );
+        return { kind: "recovered", resolved };
       }
       throw schemaErr;
     }
-  } else {
-    try {
-      tableCheck = await validateWindowTableExists(
-        adapter,
-        effectiveTable,
-        isCodeMode,
-      );
-    } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
-      const recovered = await recoverNativeRowNumberTableLookup(
-        adapter,
-        { effectiveTable, effectiveOrderBy, effectivePartitionBy },
-        unsplitTableCandidate,
-        err,
-      );
-      effectiveTable = recovered.effectiveTable;
-      effectiveOrderBy = recovered.effectiveOrderBy;
-      effectivePartitionBy = recovered.effectivePartitionBy;
-      tableCheck = recovered.tableCheck;
-    }
   }
 
-  let orderByExpr: string;
   try {
-    orderByExpr = await validateOrderByColumns(
+    const tableCheck = await validateWindowTableExists(
       adapter,
       effectiveTable,
-      effectiveOrderBy,
       isCodeMode,
     );
+    return {
+      kind: "resolved",
+      effectiveTable,
+      effectiveOrderBy,
+      effectivePartitionBy,
+      tableCheck,
+    };
+  } catch (err: unknown) {
+    if (!isCodeMode) {
+      throw err;
+    }
+    const recovered = await recoverNativeRowNumberTableLookup(
+      adapter,
+      { effectiveTable, effectiveOrderBy, effectivePartitionBy },
+      unsplitTableCandidate,
+      err,
+    );
+    return { kind: "resolved", ...recovered };
+  }
+}
+
+async function resolveRowNumberOrderClause(
+  adapter: NativeSqliteAdapter,
+  state: {
+    effectiveTable: string;
+    effectiveOrderBy: string;
+    effectivePartitionBy: string | undefined;
+    tableCheck: { schema?: string; table: string };
+  },
+  isCodeMode: boolean,
+): Promise<{
+  effectiveTable: string;
+  effectiveOrderBy: string;
+  effectivePartitionBy: string | undefined;
+  tableCheck: { schema?: string; table: string };
+  orderByExpr: string;
+}> {
+  try {
+    const orderByExpr = await validateOrderByColumns(
+      adapter,
+      state.effectiveTable,
+      state.effectiveOrderBy,
+      isCodeMode,
+    );
+    return { ...state, orderByExpr };
   } catch (orderErr: unknown) {
     if (!isCodeMode) {
       throw orderErr;
     }
-    const recovered = await recoverNativeRowNumberOrderByErr(
+    return recoverNativeRowNumberOrderByErr(
       adapter,
-      effectiveTable,
-      effectiveOrderBy,
-      effectivePartitionBy,
+      state.effectiveTable,
+      state.effectiveOrderBy,
+      state.effectivePartitionBy,
       orderErr,
     );
-    effectiveTable = recovered.effectiveTable;
-    effectiveOrderBy = recovered.effectiveOrderBy;
-    effectivePartitionBy = recovered.effectivePartitionBy;
-    tableCheck = recovered.tableCheck;
-    orderByExpr = recovered.orderByExpr;
   }
+}
+
+export async function resolveNativeRowNumberTarget(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<ResolvedNativeRowNumberTarget> {
+  let input: WindowRowNumberInput;
+  let unsplitTableCandidate: string | undefined;
+
+  if (isCodeMode) {
+    const prepared = await prepareCodeModeRowNumberCandidate(adapter, params);
+    input = prepared.input;
+    unsplitTableCandidate = prepared.unsplitTableCandidate;
+  } else {
+    input = await prepareDirectNativeRowNumberCandidate(adapter, params);
+  }
+
+  const tableOutcome = await resolveRowNumberTableCheck(
+    adapter,
+    input,
+    unsplitTableCandidate,
+    isCodeMode,
+  );
+  if (tableOutcome.kind === "recovered") {
+    return tableOutcome.resolved;
+  }
+
+  const ordered = await resolveRowNumberOrderClause(
+    adapter,
+    tableOutcome,
+    isCodeMode,
+  );
+  let { effectiveTable, tableCheck, orderByExpr } = ordered;
+  const { effectiveOrderBy, effectivePartitionBy } = ordered;
 
   let sanitizedPartition = "";
   if (effectivePartitionBy !== undefined && effectivePartitionBy !== "") {

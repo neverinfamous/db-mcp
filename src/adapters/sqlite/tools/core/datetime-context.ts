@@ -109,6 +109,150 @@ export async function validateImplicitRowidSupported(
   }
 }
 
+function classifyDateMathColumnRef(
+  col: string,
+  table: string,
+  schema: string,
+  colsToValidate: string[],
+  rowidRefCandidates: { raw: string; bare: string }[],
+  dottedRowidCandidates: string[],
+): void {
+  const quoted = quoteTableColumn(col, table, schema);
+  const bare = unquoteIdentifier(quoted);
+  if (!/^(rowid|_rowid_|oid)$/i.test(bare)) {
+    colsToValidate.push(col);
+    return;
+  }
+  rowidRefCandidates.push({ raw: col, bare });
+  if (unquoteIdentifier(col.trim()).includes(".")) {
+    dottedRowidCandidates.push(col);
+  }
+}
+
+async function resolveRowidCandidateRefs(
+  adapter: SqliteAdapter,
+  safeTable: string,
+  table: string,
+  lowerMap: ReadonlyMap<string, string>,
+  rowidRefCandidates: { raw: string; bare: string }[],
+  resolvedColMap: Map<string, string>,
+): Promise<void> {
+  await rowidRefCandidates.reduce<Promise<void>>(async (chain, cand) => {
+    await chain;
+    if (resolvedColMap.has(cand.raw)) return;
+    const physicalMatch = lowerMap.get(cand.bare.toLowerCase());
+    if (physicalMatch !== undefined) {
+      resolvedColMap.set(cand.raw, physicalMatch);
+      return;
+    }
+    await validateImplicitRowidSupported(
+      adapter,
+      safeTable,
+      table,
+      cand.raw,
+      cand.bare,
+    );
+  }, Promise.resolve());
+}
+
+function buildDateSelectProjection(
+  selectColumns: string[] | undefined,
+  target: { safeTable: string; schema: string; table: string },
+  colMeta: TableColumnMetadata,
+  resolvedColMap: ReadonlyMap<string, string>,
+): string {
+  if (!selectColumns || selectColumns.length === 0) return "";
+  return (
+    selectColumns
+      .map((c: string) => {
+        if (
+          isWildcardSelectColumn(c, target.table, target.schema, colMeta.lowerMap)
+        ) {
+          return colMeta.columnNames.length > 0
+            ? colMeta.columnNames
+                .map((colName) =>
+                  formatSafe64BitSelectExpr(quoteSingleIdentifier(colName)),
+                )
+                .join(", ")
+            : "*";
+        }
+        const resolvedSel = resolvedColMap.get(c);
+        return resolvedSel !== undefined
+          ? formatSafe64BitSelectExpr(quoteSingleIdentifier(resolvedSel))
+          : formatSafe64BitSelectExpr(
+              quoteTableColumn(c, target.table, target.schema),
+              '"rowid"',
+            );
+      })
+      .join(", ") + ", "
+  );
+}
+
+function collectDateColumnCandidates(
+  operandCols: string[],
+  selectColumns: string[] | undefined,
+  conditions:
+    | { column: string; isExpression?: boolean | undefined }[]
+    | undefined,
+  target: { safeTable: string; schema: string; table: string },
+  lowerMap: ReadonlyMap<string, string>,
+): {
+  colsToValidate: string[];
+  dottedRowidCandidates: string[];
+  rowidRefCandidates: { raw: string; bare: string }[];
+} {
+  const colsToValidate: string[] = [];
+  const dottedRowidCandidates: string[] = [];
+  const rowidRefCandidates: { raw: string; bare: string }[] = [];
+
+  for (const opCol of operandCols) {
+    if (!isDateLiteral(opCol)) {
+      classifyDateMathColumnRef(
+        opCol,
+        target.table,
+        target.schema,
+        colsToValidate,
+        rowidRefCandidates,
+        dottedRowidCandidates,
+      );
+    }
+  }
+
+  if (selectColumns && selectColumns.length > 0) {
+    const extraCols = selectColumns.filter(
+      (c: string) =>
+        !isWildcardSelectColumn(c, target.table, target.schema, lowerMap),
+    );
+    for (const col of extraCols) {
+      classifyDateMathColumnRef(
+        col,
+        target.table,
+        target.schema,
+        colsToValidate,
+        rowidRefCandidates,
+        dottedRowidCandidates,
+      );
+    }
+  }
+
+  if (conditions && conditions.length > 0) {
+    for (const cond of conditions) {
+      if (!cond.isExpression) {
+        classifyDateMathColumnRef(
+          cond.column,
+          target.table,
+          target.schema,
+          colsToValidate,
+          rowidRefCandidates,
+          dottedRowidCandidates,
+        );
+      }
+    }
+  }
+
+  return { colsToValidate, dottedRowidCandidates, rowidRefCandidates };
+}
+
 export async function prepareDateMathContext(
   adapter: SqliteAdapter,
   table: string,
@@ -128,79 +272,23 @@ export async function prepareDateMathContext(
     table,
     allowSwappedSchema,
   );
-  const colsToValidate: string[] = [];
-  const dottedRowidCandidates: string[] = [];
-  const rowidRefCandidates: { raw: string; bare: string }[] = [];
   const resolvedColMap = new Map<string, string>();
-
-  for (const opCol of operandCols) {
-    if (!isDateLiteral(opCol)) {
-      const quotedOpCol = quoteTableColumn(opCol, target.table, target.schema);
-      const bareOpCol = unquoteIdentifier(quotedOpCol);
-      if (!/^(rowid|_rowid_|oid)$/i.test(bareOpCol)) {
-        colsToValidate.push(opCol);
-      } else {
-        rowidRefCandidates.push({ raw: opCol, bare: bareOpCol });
-        if (unquoteIdentifier(opCol.trim()).includes(".")) {
-          dottedRowidCandidates.push(opCol);
-        }
-      }
-    }
-  }
-
-  const needsColMeta =
+  const hasWildcardOrRowidCheckNeeded =
     (selectColumns !== undefined && selectColumns.length > 0) ||
     (conditions !== undefined && conditions.length > 0) ||
-    rowidRefCandidates.length > 0 ||
-    dottedRowidCandidates.length > 0;
-  const colMeta: TableColumnMetadata = needsColMeta
+    operandCols.some((c) => !isDateLiteral(c));
+  const colMeta: TableColumnMetadata = hasWildcardOrRowidCheckNeeded
     ? await fetchTableColumnMetadata(adapter, target.table, target.schema)
     : { columnNames: [], lowerMap: new Map<string, string>() };
 
-  if (selectColumns && selectColumns.length > 0) {
-    const extraCols = selectColumns.filter(
-      (c: string) =>
-        !isWildcardSelectColumn(
-          c,
-          target.table,
-          target.schema,
-          colMeta.lowerMap,
-        ),
+  const { colsToValidate, dottedRowidCandidates, rowidRefCandidates } =
+    collectDateColumnCandidates(
+      operandCols,
+      selectColumns,
+      conditions,
+      target,
+      colMeta.lowerMap,
     );
-    for (const col of extraCols) {
-      const quotedSelCol = quoteTableColumn(col, target.table, target.schema);
-      const bareSelCol = unquoteIdentifier(quotedSelCol);
-      if (!/^(rowid|_rowid_|oid)$/i.test(bareSelCol)) {
-        colsToValidate.push(col);
-      } else {
-        rowidRefCandidates.push({ raw: col, bare: bareSelCol });
-        if (unquoteIdentifier(col.trim()).includes(".")) {
-          dottedRowidCandidates.push(col);
-        }
-      }
-    }
-  }
-
-  if (conditions && conditions.length > 0) {
-    for (const cond of conditions) {
-      if (!cond.isExpression) {
-        const quotedCondCol = quoteTableColumn(
-          cond.column,
-          target.table,
-          target.schema,
-        );
-        const bareCondCol = unquoteIdentifier(quotedCondCol);
-        if (!/^(rowid|_rowid_|oid)$/i.test(bareCondCol)) {
-          colsToValidate.push(cond.column);
-        } else {
-          rowidRefCandidates.push({ raw: cond.column, bare: bareCondCol });
-          if (unquoteIdentifier(cond.column.trim()).includes(".")) {
-            dottedRowidCandidates.push(cond.column);
-          }
-        }
-      }
-    }
-  }
 
   if (colsToValidate.length > 0) {
     const resolvedCols = await validateColumnsExist(
@@ -223,55 +311,21 @@ export async function prepareDateMathContext(
     dottedRowidCandidates,
     resolvedColMap,
   );
+  await resolveRowidCandidateRefs(
+    adapter,
+    target.safeTable,
+    table,
+    colMeta.lowerMap,
+    rowidRefCandidates,
+    resolvedColMap,
+  );
 
-  for (const cand of rowidRefCandidates) {
-    if (resolvedColMap.has(cand.raw)) continue;
-    const physicalMatch = colMeta.lowerMap.get(cand.bare.toLowerCase());
-    if (physicalMatch !== undefined) {
-      resolvedColMap.set(cand.raw, physicalMatch);
-    } else {
-      await validateImplicitRowidSupported(
-        adapter,
-        target.safeTable,
-        table,
-        cand.raw,
-        cand.bare,
-      );
-    }
-  }
-
-  let selectCols = "";
-  if (selectColumns && selectColumns.length > 0) {
-    selectCols =
-      selectColumns
-        .map((c: string) => {
-          if (
-            isWildcardSelectColumn(
-              c,
-              target.table,
-              target.schema,
-              colMeta.lowerMap,
-            )
-          ) {
-            return colMeta.columnNames.length > 0
-              ? colMeta.columnNames
-                  .map((colName) =>
-                    formatSafe64BitSelectExpr(quoteSingleIdentifier(colName)),
-                  )
-                  .join(", ")
-              : "*";
-          }
-          const resolvedSel = resolvedColMap.get(c);
-          return resolvedSel !== undefined
-            ? formatSafe64BitSelectExpr(quoteSingleIdentifier(resolvedSel))
-            : formatSafe64BitSelectExpr(
-                quoteTableColumn(c, target.table, target.schema),
-                '"rowid"',
-              );
-        })
-        .join(", ") + ", ";
-  }
-
+  const selectCols = buildDateSelectProjection(
+    selectColumns,
+    target,
+    colMeta,
+    resolvedColMap,
+  );
   return { target, selectCols, resolvedColMap };
 }
 

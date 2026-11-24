@@ -171,6 +171,230 @@ export function resolveSafeOutputPath(
   return { resolvedPath: pathCheck.resolvedPath };
 }
 
+function vacuumValidationError(
+  message: string,
+  outputPath: string,
+  code?: string,
+  suggestion?: string,
+): Record<string, unknown> {
+  const err = new ValidationError(
+    message,
+    code,
+    suggestion !== undefined ? { suggestion } : undefined,
+  );
+  return { ...formatHandlerError(err), outputPath };
+}
+
+async function checkVacuumTargetNotAttached(
+  adapter: SqliteAdapter,
+  resolvedPath: string,
+  outputPath: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const dbListResult = await adapter.executeQuery("PRAGMA database_list");
+    for (const row of dbListResult.rows ?? []) {
+      const attachedFile = rowString(row, "file");
+      if (attachedFile && isSameFileOrRealpath(resolvedPath, attachedFile)) {
+        return vacuumValidationError(
+          "Cannot vacuum into a currently attached database file. Detach it first or specify a different output path.",
+          outputPath,
+        );
+      }
+    }
+  } catch {
+    // Ignore if PRAGMA database_list is unavailable
+  }
+  return undefined;
+}
+
+async function checkVacuumTargetFilesystem(
+  resolvedPath: string,
+  outputPath: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const fs = await import("node:fs/promises");
+    const dir = nodePath.dirname(resolvedPath);
+    try {
+      const dirStats = await fs.stat(dir);
+      if (!dirStats.isDirectory()) throw new Error("Parent is not a directory");
+    } catch {
+      return vacuumValidationError(
+        "Target parent directory does not exist",
+        outputPath,
+        "DIRECTORY_NOT_FOUND",
+        "Create the target directory before initiating VACUUM INTO.",
+      );
+    }
+
+    const stats = await fs.stat(resolvedPath);
+    if (stats.isDirectory()) {
+      return vacuumValidationError(
+        "Output path is a directory. VACUUM INTO requires a file path.",
+        outputPath,
+        "IS_DIRECTORY",
+      );
+    }
+    return vacuumValidationError(
+      "Output file already exists",
+      outputPath,
+      "FILE_ALREADY_EXISTS",
+      "The specified output file already exists. Specify a different file path or remove the existing file.",
+    );
+  } catch (e: unknown) {
+    if (e instanceof Error && "code" in e && e.code !== "ENOENT") {
+      return { ...formatHandlerError(e), outputPath };
+    }
+    return undefined;
+  }
+}
+
+async function validateVacuumTarget(
+  adapter: SqliteAdapter,
+  outputPath: string,
+): Promise<
+  | { ok: true; resolvedPath: string; escapedPath: string }
+  | { ok: false; errorResponse: Record<string, unknown> }
+> {
+  const pathOutcome = resolveSafeOutputPath(adapter, outputPath);
+  if ("error" in pathOutcome) {
+    return { ok: false, errorResponse: { ...pathOutcome.error, outputPath } };
+  }
+  const { resolvedPath } = pathOutcome;
+  const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+  if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
+    return {
+      ok: false,
+      errorResponse: vacuumValidationError(
+        "Cannot vacuum into the currently active database file.",
+        outputPath,
+      ),
+    };
+  }
+  if (/\.(sql|csv|tsv)$/i.test(resolvedPath)) {
+    return {
+      ok: false,
+      errorResponse: vacuumValidationError(
+        "Output file must be a SQLite database file (.db, .sqlite, or .sqlite3).",
+        outputPath,
+        "INVALID_DATABASE_FILE",
+        "Specify an output path ending in .db, .sqlite, or .sqlite3, or use sqlite_dump for SQL text exports.",
+      ),
+    };
+  }
+
+  const attachedErr = await checkVacuumTargetNotAttached(adapter, resolvedPath, outputPath);
+  if (attachedErr !== undefined) return { ok: false, errorResponse: attachedErr };
+
+  const fsErr = await checkVacuumTargetFilesystem(resolvedPath, outputPath);
+  if (fsErr !== undefined) return { ok: false, errorResponse: fsErr };
+
+  return { ok: true, resolvedPath, escapedPath: resolvedPath.replace(/'/g, "''") };
+}
+
+async function executeVacuumInto(
+  adapter: SqliteAdapter,
+  outputPath: string,
+  resolvedPath: string,
+  escapedPath: string,
+  cleanSchema: string | undefined,
+): Promise<Record<string, unknown>> {
+  const start = Date.now();
+  try {
+    const targetSchema = cleanSchema !== undefined ? `${quoteSingleIdentifier(cleanSchema)} ` : "";
+    await adapter.rawQuery(`VACUUM ${targetSchema}INTO '${escapedPath}'`);
+    const duration = Date.now() - start;
+
+    let sizeBytes: number | undefined;
+    try {
+      const { stat } = await import("node:fs/promises");
+      sizeBytes = (await stat(resolvedPath)).size;
+    } catch {
+      // File size retrieval is best-effort
+    }
+
+    return {
+      success: true,
+      message: `Database compacted to '${outputPath}'`,
+      outputPath,
+      ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+      durationMs: duration,
+    };
+  } catch (error: unknown) {
+    try {
+      const fs = await import("node:fs/promises");
+      await fs.unlink(resolvedPath);
+    } catch {
+      // Ignore if no partial file was created
+    }
+    const formatted = formatHandlerError(error);
+    if (formatted.category === "resource" && cleanSchema !== undefined) {
+      formatted.details = { ...formatted.details, resourceName: cleanSchema };
+    }
+    return { ...formatted, outputPath };
+  }
+}
+
+async function handleVacuumInto(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input;
+  try {
+    // [INVARIANT] Gate Code Mode container/quote/snake_case/blank-canonical
+    // heuristics behind context.isCodeMode === true so direct MCP calls
+    // validate literally.
+    input = isCodeMode
+      ? VacuumIntoCopyCodeModeValidationSchema.parse(params)
+      : VacuumIntoCopyValidationSchema.parse(params);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  if (!adapter.isNativeBackend()) {
+    return {
+      ...vacuumValidationError(
+        "VACUUM INTO is not available in WASM mode (no file system access).",
+        input.outputPath,
+      ),
+      success: false,
+      wasmLimitation: true,
+    };
+  }
+
+  const targetResult = await validateVacuumTarget(adapter, input.outputPath);
+  if (!targetResult.ok) return targetResult.errorResponse;
+
+  let cleanSchema: string | undefined;
+  if (input.schema !== undefined) {
+    try {
+      cleanSchema = validateCleanSchemaIdentifier(
+        input.schema,
+        "Specify a valid schema name (e.g., 'main' or an attached database name).",
+      );
+    } catch (e: unknown) {
+      return { ...formatHandlerError(e), outputPath: input.outputPath };
+    }
+    if (cleanSchema.toLowerCase() === "temp") {
+      return vacuumValidationError(
+        "Cannot vacuum the temp database.",
+        input.outputPath,
+        "VALIDATION_ERROR",
+        "Vacuum the main database or an attached database instead.",
+      );
+    }
+  }
+
+  return executeVacuumInto(
+    adapter,
+    input.outputPath,
+    targetResult.resolvedPath,
+    targetResult.escapedPath,
+    cleanSchema,
+  );
+}
+
 /**
  * VACUUM INTO — create a compacted copy of the database
  */
@@ -184,227 +408,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VacuumIntoCopyOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("VACUUM INTO"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      let input;
-      try {
-        // [INVARIANT] Gate Code Mode container/quote/snake_case/blank-canonical
-        // heuristics behind context.isCodeMode === true so direct MCP calls
-        // validate literally.
-        input = isCodeMode
-          ? VacuumIntoCopyCodeModeValidationSchema.parse(params)
-          : VacuumIntoCopyValidationSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      if (!adapter.isNativeBackend()) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "VACUUM INTO is not available in WASM mode (no file system access).",
-            ),
-          ),
-          success: false,
-          wasmLimitation: true,
-          outputPath: input.outputPath,
-        };
-      }
-
-      const pathOutcome = resolveSafeOutputPath(adapter, input.outputPath);
-      if ("error" in pathOutcome) {
-        return {
-          ...pathOutcome.error,
-          outputPath: input.outputPath,
-        };
-      }
-      const { resolvedPath } = pathOutcome;
-
-      const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-      if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "Cannot vacuum into the currently active database file.",
-            ),
-          ),
-          outputPath: input.outputPath,
-        };
-      }
-
-      if (/\.(sql|csv|tsv)$/i.test(resolvedPath)) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "Output file must be a SQLite database file (.db, .sqlite, or .sqlite3).",
-              "INVALID_DATABASE_FILE",
-              {
-                suggestion:
-                  "Specify an output path ending in .db, .sqlite, or .sqlite3, or use sqlite_dump for SQL text exports.",
-              },
-            ),
-          ),
-          outputPath: input.outputPath,
-        };
-      }
-
-      try {
-        const dbListResult = await adapter.executeQuery("PRAGMA database_list");
-        for (const row of dbListResult.rows ?? []) {
-          const attachedFile = rowString(row, "file");
-          if (attachedFile && isSameFileOrRealpath(resolvedPath, attachedFile)) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  "Cannot vacuum into a currently attached database file. Detach it first or specify a different output path.",
-                ),
-              ),
-              outputPath: input.outputPath,
-            };
-          }
-        }
-      } catch {
-        // Ignore if PRAGMA database_list is unavailable
-      }
-
-      try {
-        const fs = await import("node:fs/promises");
-
-        const dir = nodePath.dirname(resolvedPath);
-        try {
-          const dirStats = await fs.stat(dir);
-          if (!dirStats.isDirectory()) {
-            throw new Error("Parent is not a directory");
-          }
-        } catch {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "Target parent directory does not exist",
-                "DIRECTORY_NOT_FOUND",
-                {
-                  suggestion:
-                    "Create the target directory before initiating VACUUM INTO.",
-                },
-              ),
-            ),
-            outputPath: input.outputPath,
-          };
-        }
-
-        const stats = await fs.stat(resolvedPath);
-        if (stats.isDirectory()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "Output path is a directory. VACUUM INTO requires a file path.",
-                "IS_DIRECTORY",
-              ),
-            ),
-            outputPath: input.outputPath,
-          };
-        }
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "Output file already exists",
-              "FILE_ALREADY_EXISTS",
-              {
-                suggestion:
-                  "The specified output file already exists. Specify a different file path or remove the existing file.",
-              },
-            ),
-          ),
-          outputPath: input.outputPath,
-        };
-      } catch (e: unknown) {
-        if (e instanceof Error && "code" in e && e.code !== "ENOENT") {
-          return {
-            ...formatHandlerError(e),
-            outputPath: input.outputPath,
-          };
-        }
-      }
-
-      const escapedPath = resolvedPath.replace(/'/g, "''");
-
-      let cleanSchema: string | undefined;
-      if (input.schema !== undefined) {
-        try {
-          cleanSchema = validateCleanSchemaIdentifier(
-            input.schema,
-            "Specify a valid schema name (e.g., 'main' or an attached database name).",
-          );
-        } catch (e: unknown) {
-          return {
-            ...formatHandlerError(e),
-            outputPath: input.outputPath,
-          };
-        }
-        if (cleanSchema.toLowerCase() === "temp") {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "Cannot vacuum the temp database.",
-                "VALIDATION_ERROR",
-                {
-                  suggestion:
-                    "Vacuum the main database or an attached database instead.",
-                },
-              ),
-            ),
-            outputPath: input.outputPath,
-          };
-        }
-      }
-
-      const start = Date.now();
-      try {
-        const targetSchema =
-          cleanSchema !== undefined
-            ? `${quoteSingleIdentifier(cleanSchema)} `
-            : "";
-        const sql = `VACUUM ${targetSchema}INTO '${escapedPath}'`;
-        await adapter.rawQuery(sql);
-
-        const duration = Date.now() - start;
-
-        // Try to get file size
-        let sizeBytes: number | undefined;
-        try {
-          const { stat } = await import("node:fs/promises");
-          const stats = await stat(resolvedPath);
-          sizeBytes = stats.size;
-        } catch {
-          // File size retrieval is best-effort
-        }
-
-        return {
-          success: true,
-          message: `Database compacted to '${input.outputPath}'`,
-          outputPath: input.outputPath,
-          ...(sizeBytes !== undefined ? { sizeBytes } : {}),
-          durationMs: duration,
-        };
-      } catch (error: unknown) {
-        try {
-          const fs = await import("node:fs/promises");
-          await fs.unlink(resolvedPath);
-        } catch {
-          // Ignore if no partial file was created
-        }
-        const formatted = formatHandlerError(error);
-        if (formatted.category === "resource" && cleanSchema !== undefined) {
-          formatted.details = {
-            ...formatted.details,
-            resourceName: cleanSchema,
-          };
-        }
-        return {
-          ...formatted,
-          outputPath: input.outputPath,
-        };
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handleVacuumInto(adapter, params, context),
   };
 }

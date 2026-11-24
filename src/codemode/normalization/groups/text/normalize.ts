@@ -7,17 +7,46 @@
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetOrMap } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
+import {
+  cleanTextSchemaStr,
+  getTextQualifiedColParts,
+  hasTextColumnOpt,
+  isTextNumericArg,
+  isTextSchemaIdentifier,
+  splitUnquotedDots,
+} from "./helpers.js";
 
-export function normalizeTextNormalize(
-  state: PositionalNormalizationState,
+const NORMALIZE_MODE_RE =
+  /^(?:nfc|nfd|nfkc|nfkd|strip[_-\s]?accents|remove[_-\s]?accents|no[_-\s]?accents|deaccent|unaccent|accents)$/i;
+const NORMALIZE_WHERE_RE =
+  /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i;
+const NORMALIZE_MODE_KEYS = [
+  "mode",
+  "form",
+  "normalization",
+  "type",
+  "operation",
+  "action",
+  "format",
+] as const;
+const NORMALIZE_REST_KEYS = ["conditions", "limit", "offset"] as const;
+
+interface NormalizePrefixAnalysis {
+  hasSchemaTableOptionsOnly: boolean;
+  hasSchemaTableColOptionsOnly: boolean;
+  hasLeadingSchema: boolean;
+  hasOneArgQualifiedCol: boolean;
+  hasPositionalMode: boolean;
+  startIdx: number;
+  schemaTablePair: [string, string];
+}
+
+function isTextNormalizeMethod(
   methodName: string,
   scopedKey: string | undefined,
   groupName?: string,
-): Record<string, unknown> | undefined {
-  const { args } = state;
-  let { effectiveParamMapping } = state;
-
-  if (
+): boolean {
+  return (
     (methodName === "normalize" ||
       methodName === "textNormalize" ||
       scopedKey === "text.normalize" ||
@@ -26,272 +55,275 @@ export function normalizeTextNormalize(
     groupName !== "json" &&
     scopedKey !== "vector.normalize" &&
     scopedKey !== "json.normalize"
-  ) {
-    const splitUnquotedDotsLocal = (ref: string): string[] => {
-      const parts: string[] = [];
-      let current = "";
-      let inQuote: string | null = null;
-      for (let idx = 0; idx < ref.length; idx++) {
-        const ch = ref[idx] ?? "";
-        if (inQuote !== null) {
-          current += ch;
-          if (inQuote === "[") {
-            if (ch === "]") inQuote = null;
-          } else if (ch === inQuote) {
-            if (ref[idx + 1] === inQuote) {
-              current += ref[idx + 1] ?? "";
-              idx++;
-            } else {
-              inQuote = null;
-            }
-          }
-        } else if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
-          inQuote = ch;
-          current += ch;
-        } else if (ch === ".") {
-          parts.push(current.trim());
-          current = "";
-        } else {
-          current += ch;
-        }
-      }
-      parts.push(current.trim());
-      return parts;
-    };
-    const isWhereString = (v: unknown): boolean => {
-      if (typeof v !== "string") return false;
-      const trimmed = v.trim();
-      if (
-        (trimmed.startsWith("[") &&
-          trimmed.endsWith("]") &&
-          trimmed.includes("{")) ||
-        (trimmed.startsWith("{") && trimmed.endsWith("}"))
-      ) {
-        return true;
-      }
-      return (
-        !/[;]|--|\/\*/.test(v) &&
-        /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
-          v,
-        )
-      );
-    };
-    const cleanSchemaStr = (s: string): string =>
-      s
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim()
-        .toLowerCase();
-    const isNumericArg = (v: unknown): boolean => {
-      if (typeof v === "number" || typeof v === "bigint") return true;
-      if (typeof v !== "string") return false;
-      const s = v.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
-      return s !== "" && !/^0[xbo]/i.test(s) && Number.isFinite(Number(s));
-    };
-    const isSchemaIdentifier = (s: string): boolean => {
-      const cleaned = cleanSchemaStr(s);
-      return cleaned !== "" && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleaned);
-    };
-    const isNormalizeModeStr = (v: unknown): boolean =>
-      typeof v === "string" &&
-      /^(?:nfc|nfd|nfkc|nfkd|strip[_-\s]?accents|remove[_-\s]?accents|no[_-\s]?accents|deaccent|unaccent|accents)$/i.test(
-        v
-          .trim()
-          .replace(/^["'`]|["'`]$/g, "")
-          .trim(),
-      );
-    const hasNormalizeModeOpt = (v: unknown): boolean =>
-      isRecord(v) &&
-      [
-        "mode",
-        "form",
-        "normalization",
-        "type",
-        "operation",
-        "action",
-        "format",
-      ].some((k) => k in v && isNormalizeModeStr(v[k]));
-    const hasColumnOpt = (v: unknown): boolean =>
-      isRecord(v) &&
-      ("column" in v ||
-        "columnName" in v ||
-        "column_name" in v ||
-        "col" in v ||
-        "field" in v ||
-        "columns" in v ||
-        "columnNames" in v ||
-        "column_names" in v ||
-        "cols" in v ||
-        "fields" in v);
-    const firstArgDotParts =
-      typeof args[0] === "string"
-        ? splitUnquotedDotsLocal(args[0].trim()).filter((p) => p !== "")
-        : [];
-    const secondArgDotParts =
-      typeof args[1] === "string"
-        ? splitUnquotedDotsLocal(args[1].trim()).filter((p) => p !== "")
-        : [];
-    const isFirstBuiltInSchema =
-      typeof args[0] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[0]));
-    const isSecondBuiltInSchema =
-      typeof args[1] === "string" &&
-      ["main", "temp"].includes(cleanSchemaStr(args[1]));
-    const hasBuiltInSchemaPair =
-      isFirstBuiltInSchema !== isSecondBuiltInSchema;
-    const hasAllowedSchemaTableDots =
-      hasBuiltInSchemaPair
-        ? firstArgDotParts.length < 2 || secondArgDotParts.length < 2
-        : firstArgDotParts.length < 2;
-    const hasSchemaTableOptionsOnly =
-      args.length === 3 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      hasAllowedSchemaTableDots &&
-      !isNormalizeModeStr(args[1]) &&
-      isRecord(args[2]) &&
-      (hasBuiltInSchemaPair ||
-        (isSchemaIdentifier(args[0]) &&
-          hasColumnOpt(args[2]) &&
-          hasNormalizeModeOpt(args[2])));
-    const hasSchemaTableColOptionsOnly =
-      args.length === 4 &&
-      typeof args[0] === "string" &&
-      typeof args[1] === "string" &&
-      hasAllowedSchemaTableDots &&
-      !isNormalizeModeStr(args[1]) &&
-      typeof args[2] === "string" &&
-      !isNormalizeModeStr(args[2]) &&
-      isRecord(args[3]) &&
-      !hasColumnOpt(args[3]) &&
-      (hasBuiltInSchemaPair ||
-        (isSchemaIdentifier(args[0]) && hasNormalizeModeOpt(args[3])));
-    const hasLeadingSchema =
-      hasSchemaTableOptionsOnly ||
-      hasSchemaTableColOptionsOnly ||
-      (args.length >= 4 &&
-        typeof args[0] === "string" &&
-        typeof args[1] === "string" &&
-        hasAllowedSchemaTableDots &&
-        !isNormalizeModeStr(args[1]) &&
-        typeof args[2] === "string" &&
-        !isNormalizeModeStr(args[2]) &&
-        (hasBuiltInSchemaPair
-          ? typeof args[3] === "string"
-          : isSchemaIdentifier(args[0]) &&
-            (isNormalizeModeStr(args[3]) ||
-              (secondArgDotParts.length < 2 &&
-                isSchemaIdentifier(args[1]) &&
-                typeof args[3] === "string" &&
-                args[3].trim() !== "" &&
-                !isWhereString(args[3]) &&
-                !isNumericArg(args[3])))));
-    const firstArgQualifiedParts = (() => {
-      if (hasLeadingSchema || typeof args[0] !== "string") return [];
-      const trimmedFirst = args[0].trim();
-      if (
-        firstArgDotParts.length === 1 &&
-        trimmedFirst.includes(".") &&
-        ((trimmedFirst.startsWith('"') && trimmedFirst.endsWith('"')) ||
-          (trimmedFirst.startsWith("'") && trimmedFirst.endsWith("'")) ||
-          (trimmedFirst.startsWith("`") && trimmedFirst.endsWith("`")) ||
-          (trimmedFirst.startsWith("[") && trimmedFirst.endsWith("]")))
-      ) {
-        return splitUnquotedDotsLocal(trimmedFirst.slice(1, -1).trim()).filter(
-          (p) => p !== "",
-        );
-      }
-      return firstArgDotParts;
-    })();
-    const hasOneArgQualifiedCol =
-      !hasLeadingSchema &&
-      args.length >= 2 &&
-      firstArgQualifiedParts.length >= 2 &&
-      ((args.length === 2 &&
-        (isNormalizeModeStr(args[1]) ||
-          (isRecord(args[1]) &&
-            !hasColumnOpt(args[1]) &&
-            hasNormalizeModeOpt(args[1])))) ||
-        (args.length >= 3 &&
-          isNormalizeModeStr(args[1]) &&
-          !isNormalizeModeStr(args[2]) &&
-          !(
-            firstArgQualifiedParts.length === 2 && hasNormalizeModeOpt(args[2])
-          ) &&
-          (firstArgQualifiedParts.length >= 3 ||
-            isNumericArg(args[2]) ||
-            isWhereString(args[2]) ||
-            Array.isArray(args[2]) ||
-            isRecord(args[2]) ||
-            isSetOrMap(args[2]) ||
-            args[2] === undefined ||
-            args[2] === null)));
-    const hasPositionalMode = hasOneArgQualifiedCol
-      ? isNormalizeModeStr(args[1])
-      : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
-    const startIdx = hasSchemaTableOptionsOnly
-      ? 2
-      : hasSchemaTableColOptionsOnly
-        ? 3
-        : hasLeadingSchema
-          ? 4
-          : hasOneArgQualifiedCol
-            ? hasPositionalMode
-              ? 2
-              : 1
-            : 3;
+  );
+}
 
-    if (hasLeadingSchema || hasOneArgQualifiedCol || args.length >= 4) {
-      const schemaTablePair: [string, string] =
-        isSecondBuiltInSchema && !isFirstBuiltInSchema
-          ? ["table", "schema"]
-          : ["schema", "table"];
-      const dynamicMapping: string[] = hasSchemaTableOptionsOnly
-        ? [...schemaTablePair]
-        : hasSchemaTableColOptionsOnly
-          ? [...schemaTablePair, "column"]
-          : hasLeadingSchema
-            ? [...schemaTablePair, "column", "mode"]
-            : hasOneArgQualifiedCol
-              ? hasPositionalMode
-                ? ["column", "mode"]
-                : ["column"]
-              : ["table", "column", "mode"];
-      const restKeys = ["conditions", "limit", "offset"];
-      for (let i = startIdx; i < args.length; i++) {
-        const arg = args[i];
-        if (arg === undefined) {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
-        } else if (isNumericArg(arg)) {
-          if (!dynamicMapping.includes("limit")) {
-            dynamicMapping.push("limit");
-          } else if (!dynamicMapping.includes("offset")) {
-            dynamicMapping.push("offset");
-          } else {
-            const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-            if (fallback !== undefined) dynamicMapping.push(fallback);
-          }
-        } else if (
-          (Array.isArray(arg) ||
-            isRecord(arg) ||
-            isSetOrMap(arg) ||
-            isWhereString(arg)) &&
-          !dynamicMapping.includes("conditions")
-        ) {
-          dynamicMapping.push("conditions");
-        } else if (!dynamicMapping.includes("conditions")) {
-          dynamicMapping.push("conditions");
-        } else {
-          const fallback = restKeys.find((k) => !dynamicMapping.includes(k));
-          if (fallback !== undefined) dynamicMapping.push(fallback);
-        }
-      }
-      effectiveParamMapping = dynamicMapping;
-    }
+function isNormalizeWhereString(v: unknown): boolean {
+  if (typeof v !== "string") return false;
+  const trimmed = v.trim();
+  if (
+    (trimmed.startsWith("[") &&
+      trimmed.endsWith("]") &&
+      trimmed.includes("{")) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}"))
+  ) {
+    return true;
+  }
+  return !/[;]|--|\/\*/.test(v) && NORMALIZE_WHERE_RE.test(v);
+}
+
+function isNormalizeModeStr(v: unknown): boolean {
+  return (
+    typeof v === "string" &&
+    NORMALIZE_MODE_RE.test(
+      v
+        .trim()
+        .replace(/^["'`]|["'`]$/g, "")
+        .trim(),
+    )
+  );
+}
+
+function hasNormalizeModeOpt(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    NORMALIZE_MODE_KEYS.some((k) => k in v && isNormalizeModeStr(v[k]))
+  );
+}
+
+function checkNormalizeLeadingSchema(
+  args: unknown[],
+  hasAllowedDots: boolean,
+  hasBuiltInSchemaPair: boolean,
+  secondArgDotParts: string[],
+): boolean {
+  if (
+    args.length < 4 ||
+    typeof args[0] !== "string" ||
+    typeof args[1] !== "string" ||
+    !hasAllowedDots ||
+    isNormalizeModeStr(args[1]) ||
+    typeof args[2] !== "string" ||
+    isNormalizeModeStr(args[2])
+  ) {
+    return false;
+  }
+  if (hasBuiltInSchemaPair) return typeof args[3] === "string";
+  if (!isTextSchemaIdentifier(args[0])) return false;
+  if (isNormalizeModeStr(args[3])) return true;
+  return (
+    secondArgDotParts.length < 2 &&
+    isTextSchemaIdentifier(args[1]) &&
+    typeof args[3] === "string" &&
+    args[3].trim() !== "" &&
+    !isNormalizeWhereString(args[3]) &&
+    !isTextNumericArg(args[3])
+  );
+}
+
+function checkNormalizeOneArgQualifiedCol(
+  args: unknown[],
+  hasLeadingSchema: boolean,
+  qualifiedParts: string[],
+): boolean {
+  if (hasLeadingSchema || args.length < 2 || qualifiedParts.length < 2) {
+    return false;
+  }
+  if (args.length === 2) {
+    return (
+      isNormalizeModeStr(args[1]) ||
+      (isRecord(args[1]) &&
+        !hasTextColumnOpt(args[1]) &&
+        hasNormalizeModeOpt(args[1]))
+    );
+  }
+  return (
+    isNormalizeModeStr(args[1]) &&
+    !isNormalizeModeStr(args[2]) &&
+    !(qualifiedParts.length === 2 && hasNormalizeModeOpt(args[2])) &&
+    (qualifiedParts.length >= 3 ||
+      isTextNumericArg(args[2]) ||
+      isNormalizeWhereString(args[2]) ||
+      Array.isArray(args[2]) ||
+      isRecord(args[2]) ||
+      isSetOrMap(args[2]) ||
+      args[2] === undefined ||
+      args[2] === null)
+  );
+}
+
+function getNormalizeStartIdx(
+  hasSchemaTableOptionsOnly: boolean,
+  hasSchemaTableColOptionsOnly: boolean,
+  hasLeadingSchema: boolean,
+  hasOneArgQualifiedCol: boolean,
+  hasPositionalMode: boolean,
+): number {
+  if (hasSchemaTableOptionsOnly) return 2;
+  if (hasSchemaTableColOptionsOnly) return 3;
+  if (hasLeadingSchema) return 4;
+  if (hasOneArgQualifiedCol) return hasPositionalMode ? 2 : 1;
+  return 3;
+}
+
+function checkNormalizeSchemaTableOpts(
+  args: unknown[],
+  hasAllowedDots: boolean,
+  hasBuiltInSchemaPair: boolean,
+): { optionsOnly: boolean; colOptionsOnly: boolean } {
+  const optionsOnly =
+    args.length === 3 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    hasAllowedDots &&
+    !isNormalizeModeStr(args[1]) &&
+    isRecord(args[2]) &&
+    (hasBuiltInSchemaPair ||
+      (isTextSchemaIdentifier(args[0]) &&
+        hasTextColumnOpt(args[2]) &&
+        hasNormalizeModeOpt(args[2])));
+
+  const colOptionsOnly =
+    args.length === 4 &&
+    typeof args[0] === "string" &&
+    typeof args[1] === "string" &&
+    hasAllowedDots &&
+    !isNormalizeModeStr(args[1]) &&
+    typeof args[2] === "string" &&
+    !isNormalizeModeStr(args[2]) &&
+    isRecord(args[3]) &&
+    !hasTextColumnOpt(args[3]) &&
+    (hasBuiltInSchemaPair ||
+      (isTextSchemaIdentifier(args[0]) && hasNormalizeModeOpt(args[3])));
+
+  return { optionsOnly, colOptionsOnly };
+}
+
+function analyzeNormalizePrefix(args: unknown[]): NormalizePrefixAnalysis {
+  const firstArgDotParts =
+    typeof args[0] === "string"
+      ? splitUnquotedDots(args[0].trim()).filter((p) => p !== "")
+      : [];
+  const secondArgDotParts =
+    typeof args[1] === "string"
+      ? splitUnquotedDots(args[1].trim()).filter((p) => p !== "")
+      : [];
+  const isFirstBuiltIn =
+    typeof args[0] === "string" &&
+    ["main", "temp"].includes(cleanTextSchemaStr(args[0]));
+  const isSecondBuiltIn =
+    typeof args[1] === "string" &&
+    ["main", "temp"].includes(cleanTextSchemaStr(args[1]));
+  const hasBuiltInSchemaPair = isFirstBuiltIn !== isSecondBuiltIn;
+  const hasAllowedDots = hasBuiltInSchemaPair
+    ? firstArgDotParts.length < 2 || secondArgDotParts.length < 2
+    : firstArgDotParts.length < 2;
+
+  const {
+    optionsOnly: hasSchemaTableOptionsOnly,
+    colOptionsOnly: hasSchemaTableColOptionsOnly,
+  } = checkNormalizeSchemaTableOpts(args, hasAllowedDots, hasBuiltInSchemaPair);
+
+  const hasLeadingSchema =
+    hasSchemaTableOptionsOnly ||
+    hasSchemaTableColOptionsOnly ||
+    checkNormalizeLeadingSchema(
+      args,
+      hasAllowedDots,
+      hasBuiltInSchemaPair,
+      secondArgDotParts,
+    );
+
+  const qualifiedParts =
+    !hasLeadingSchema && typeof args[0] === "string"
+      ? getTextQualifiedColParts(args[0])
+      : [];
+  const hasOneArgQualifiedCol = checkNormalizeOneArgQualifiedCol(
+    args,
+    hasLeadingSchema,
+    qualifiedParts,
+  );
+  const hasPositionalMode = hasOneArgQualifiedCol
+    ? isNormalizeModeStr(args[1])
+    : !hasSchemaTableOptionsOnly && !hasSchemaTableColOptionsOnly;
+
+  return {
+    hasSchemaTableOptionsOnly,
+    hasSchemaTableColOptionsOnly,
+    hasLeadingSchema,
+    hasOneArgQualifiedCol,
+    hasPositionalMode,
+    startIdx: getNormalizeStartIdx(
+      hasSchemaTableOptionsOnly,
+      hasSchemaTableColOptionsOnly,
+      hasLeadingSchema,
+      hasOneArgQualifiedCol,
+      hasPositionalMode,
+    ),
+    schemaTablePair:
+      isSecondBuiltIn && !isFirstBuiltIn
+        ? ["table", "schema"]
+        : ["schema", "table"],
+  };
+}
+
+function appendNormalizeFallback(mapping: string[]): void {
+  const fallback = NORMALIZE_REST_KEYS.find((k) => !mapping.includes(k));
+  if (fallback !== undefined) mapping.push(fallback);
+}
+
+function buildNormalizeDynamicMapping(
+  args: unknown[],
+  info: NormalizePrefixAnalysis,
+): string[] {
+  let dynamicMapping: string[];
+  if (info.hasSchemaTableOptionsOnly) {
+    dynamicMapping = [...info.schemaTablePair];
+  } else if (info.hasSchemaTableColOptionsOnly) {
+    dynamicMapping = [...info.schemaTablePair, "column"];
+  } else if (info.hasLeadingSchema) {
+    dynamicMapping = [...info.schemaTablePair, "column", "mode"];
+  } else if (info.hasOneArgQualifiedCol) {
+    dynamicMapping = info.hasPositionalMode ? ["column", "mode"] : ["column"];
+  } else {
+    dynamicMapping = ["table", "column", "mode"];
   }
 
-  state.args = args;
-  state.effectiveParamMapping = effectiveParamMapping;
+  for (let i = info.startIdx; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) {
+      appendNormalizeFallback(dynamicMapping);
+    } else if (isTextNumericArg(arg)) {
+      if (!dynamicMapping.includes("limit")) dynamicMapping.push("limit");
+      else if (!dynamicMapping.includes("offset")) dynamicMapping.push("offset");
+      else appendNormalizeFallback(dynamicMapping);
+    } else if (!dynamicMapping.includes("conditions")) {
+      dynamicMapping.push("conditions");
+    } else {
+      appendNormalizeFallback(dynamicMapping);
+    }
+  }
+  return dynamicMapping;
+}
+
+export function normalizeTextNormalize(
+  state: PositionalNormalizationState,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName?: string,
+): Record<string, unknown> | undefined {
+  if (!isTextNormalizeMethod(methodName, scopedKey, groupName)) {
+    return undefined;
+  }
+
+  const { args } = state;
+  const info = analyzeNormalizePrefix(args);
+  if (
+    info.hasLeadingSchema ||
+    info.hasOneArgQualifiedCol ||
+    args.length >= 4
+  ) {
+    state.effectiveParamMapping = buildNormalizeDynamicMapping(args, info);
+  }
   return undefined;
 }

@@ -237,74 +237,40 @@ function classifySeriesPositionalArgs(
   return { kind: "ok", mapping };
 }
 
-/**
- * Unwrap and validate multi-argument or container sequences for Code Mode
- * `createRtreeTable` and `createSeriesTable`, rejecting dirty/sparse containers,
- * non-plain objects, excess positionals, and positional-vs-options conflicts.
- */
-export function unwrapRtreeOrSeriesSequence(
-  items: readonly unknown[],
-  mode: "rtree" | "series",
-  stringCamelKeys: ReadonlySet<string>,
+function validateEffectivePositionalRecords(
+  recordsCount: number,
+  effectivePos: readonly unknown[],
+  merged: Record<string, unknown>,
   throwOnError: boolean,
-): Record<string, unknown> | symbol {
-  const unwrappedItems: unknown[] = [];
-  for (const raw of items) {
-    const u = unwrapRtreeOrSeriesMultiArgItem(raw, stringCamelKeys);
-    if (typeof u === "symbol") {
-      if (throwOnError) {
-        throw new ValidationError(
-          `Invalid ${mode === "rtree" ? "R-Tree" : "series"} container or non-plain argument`,
-        );
-      }
-      return u;
-    }
-    unwrappedItems.push(u);
-  }
-
-  const records: Record<string, unknown>[] = [];
-  const positionals: unknown[] = [];
-  for (const item of unwrappedItems) {
-    if (isRecord(item) && isPlainZeroArgObject(item)) {
-      records.push(item);
-    } else {
-      positionals.push(item);
-    }
-  }
-
-  const merged = mergeRtreeOrSeriesOptionRecords(
-    records,
-    stringCamelKeys,
-    throwOnError,
-  );
-  if (typeof merged === "symbol") return merged;
-
-  const effectivePos =
-    records.length > 0 && positionals.every((p) => p === undefined)
-      ? []
-      : positionals;
-  if (effectivePos.length === 0) return merged;
-
+): boolean {
   if (effectivePos.every((p) => p === undefined || p === null)) {
     if (throwOnError) {
       throw new ValidationError("Invalid nullish positional arguments");
     }
-    return INVALID_ADMIN_INPUT;
+    return false;
   }
-
-  if (records.length > 0) {
-    for (const [k, v] of Object.entries(merged)) {
-      if (v !== undefined && v !== null && isBlankStr(unwrapAdminScalarItem(v))) {
-        if (throwOnError) {
-          throw new ValidationError(
-            `Blank '${k}' option override is not permitted when passing positional arguments`,
-          );
-        }
-        return INVALID_ADMIN_INPUT;
+  if (recordsCount === 0) {
+    return true;
+  }
+  for (const [k, v] of Object.entries(merged)) {
+    if (v !== undefined && v !== null && isBlankStr(unwrapAdminScalarItem(v))) {
+      if (throwOnError) {
+        throw new ValidationError(
+          `Blank '${k}' option override is not permitted when passing positional arguments`,
+        );
       }
+      return false;
     }
   }
+  return true;
+}
 
+function buildRtreeOrSeriesOutput(
+  mode: "rtree" | "series",
+  effectivePos: readonly unknown[],
+  merged: Record<string, unknown>,
+  throwOnError: boolean,
+): Record<string, unknown> | symbol {
   const classified =
     mode === "rtree"
       ? classifyRtreePositionalArgs(effectivePos, merged)
@@ -317,7 +283,6 @@ export function unwrapRtreeOrSeriesSequence(
     }
     return INVALID_ADMIN_INPUT;
   }
-
   const specs = mode === "rtree" ? RTREE_CONFLICT_SPECS : SERIES_CONFLICT_SPECS;
   const out: Record<string, unknown> = {};
   for (let i = 0; i < classified.mapping.length && i < effectivePos.length; i++) {
@@ -335,15 +300,14 @@ export function unwrapRtreeOrSeriesSequence(
     ) {
       return INVALID_ADMIN_INPUT;
     }
-    if (posVal !== undefined) {
-      const specKeys = specs[canonKey]?.keys ?? [canonKey];
-      const hasOptVal = hasPopulatedKey(merged, specKeys);
-      const keepNullReq =
-        posVal === null &&
-        (canonKey === "tableName" || canonKey === "start" || canonKey === "stop");
-      if (!hasOptVal && (posVal !== null || keepNullReq)) {
-        defineSafeProp(out, canonKey, posVal);
-      }
+    if (posVal === undefined) continue;
+    const specKeys = specs[canonKey]?.keys ?? [canonKey];
+    const hasOptVal = hasPopulatedKey(merged, specKeys);
+    const keepNullReq =
+      posVal === null &&
+      (canonKey === "tableName" || canonKey === "start" || canonKey === "stop");
+    if (!hasOptVal && (posVal !== null || keepNullReq)) {
+      defineSafeProp(out, canonKey, posVal);
     }
   }
   for (const [k, v] of Object.entries(merged)) {
@@ -352,4 +316,57 @@ export function unwrapRtreeOrSeriesSequence(
     }
   }
   return out;
+}
+
+/**
+ * Unwrap and validate multi-argument or container sequences for Code Mode
+ * `createRtreeTable` and `createSeriesTable`, rejecting dirty/sparse containers,
+ * non-plain objects, excess positionals, and positional-vs-options conflicts.
+ */
+export function unwrapRtreeOrSeriesSequence(
+  items: readonly unknown[],
+  mode: "rtree" | "series",
+  stringCamelKeys: ReadonlySet<string>,
+  throwOnError: boolean,
+): Record<string, unknown> | symbol {
+  const records: Record<string, unknown>[] = [];
+  const positionals: unknown[] = [];
+  for (const raw of items) {
+    const u = unwrapRtreeOrSeriesMultiArgItem(raw, stringCamelKeys);
+    if (typeof u === "symbol") {
+      if (throwOnError) {
+        throw new ValidationError(
+          `Invalid ${mode === "rtree" ? "R-Tree" : "series"} container or non-plain argument`,
+        );
+      }
+      return u;
+    }
+    if (isRecord(u) && isPlainZeroArgObject(u)) {
+      records.push(u);
+    } else {
+      positionals.push(u);
+    }
+  }
+  const merged = mergeRtreeOrSeriesOptionRecords(
+    records,
+    stringCamelKeys,
+    throwOnError,
+  );
+  if (typeof merged === "symbol") return merged;
+  const effectivePos =
+    records.length > 0 && positionals.every((p) => p === undefined)
+      ? []
+      : positionals;
+  if (effectivePos.length === 0) return merged;
+  if (
+    !validateEffectivePositionalRecords(
+      records.length,
+      effectivePos,
+      merged,
+      throwOnError,
+    )
+  ) {
+    return INVALID_ADMIN_INPUT;
+  }
+  return buildRtreeOrSeriesOutput(mode, effectivePos, merged, throwOnError);
 }

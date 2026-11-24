@@ -15,6 +15,7 @@ import {
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
+  isRecord,
 } from "../../../../utils/type-guards.js";
 import {
   isDirtyMap,
@@ -166,12 +167,9 @@ export function normalizeAdminReindexSingleArg(arg: unknown): unknown {
     return normalizeReindexWalObjectRecord(plainMap, REINDEX_ALL_KEYS_SET);
   }
   if (typeof arg === "object") {
-    return isDirtyOrNonPlainReindexWalArg(arg)
+    return isDirtyOrNonPlainReindexWalArg(arg) || !isRecord(arg)
       ? arg
-      : normalizeReindexWalObjectRecord(
-          arg as Record<string, unknown>,
-          REINDEX_ALL_KEYS_SET,
-        );
+      : normalizeReindexWalObjectRecord(arg, REINDEX_ALL_KEYS_SET);
   }
   return arg;
 }
@@ -242,12 +240,9 @@ export function normalizeAdminWalSingleArg(arg: unknown): unknown {
     return normalizeReindexWalObjectRecord(plainMap, WAL_ALL_KEYS_SET);
   }
   if (typeof arg === "object") {
-    return isDirtyOrNonPlainReindexWalArg(arg)
+    return isDirtyOrNonPlainReindexWalArg(arg) || !isRecord(arg)
       ? arg
-      : normalizeReindexWalObjectRecord(
-          arg as Record<string, unknown>,
-          WAL_ALL_KEYS_SET,
-        );
+      : normalizeReindexWalObjectRecord(arg, WAL_ALL_KEYS_SET);
   }
   return arg;
 }

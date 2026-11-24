@@ -12,111 +12,27 @@ import {
 import {
   INVALID_SNAPSHOT_DIRECT_INPUT,
   SECTION_ALIAS_MAP,
+  coerceOptionalCount,
+  coerceOptionalSnapshotArray,
+  coerceSnapshotBoolean as coerceBoolean,
   directSnapshotNullToUndefined,
   normalizeSections,
+  normalizeSnapshotColumn,
   preprocessSchemaSnapshotDirectInput,
+  toPlainRecordIfMap,
   unquoteSectionItem,
   unwrapWildcardSections,
 } from "./snapshot-preprocess.js";
 
 export {
   SECTION_ALIAS_MAP,
+  coerceBoolean,
+  coerceOptionalCount,
+  coerceOptionalSnapshotArray,
   normalizeSections,
+  normalizeSnapshotColumn,
   unquoteSectionItem,
   unwrapWildcardSections,
-};
-
-export const coerceBoolean = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (typeof val === "string") {
-    const lower = val
-      .trim()
-      .replace(/^["'`]|["'`]$/g, "")
-      .trim()
-      .toLowerCase();
-    if (lower === "true" || lower === "1") return true;
-    if (lower === "false" || lower === "0") return false;
-  }
-  if (typeof val === "number") {
-    if (val === 1) return true;
-    if (val === 0) return false;
-  }
-  if (typeof val === "bigint") {
-    if (val === 1n) return true;
-    if (val === 0n) return false;
-  }
-  return val;
-};
-
-export const coerceOptionalCount = (val: unknown): unknown => {
-  if (val === null || val === undefined) return undefined;
-  if (typeof val === "bigint") return Number(val);
-  if (typeof val === "string") {
-    const trimmed = val.trim().replace(/^["'`]|["'`]$/g, "").trim();
-    if (/^\d+$/.test(trimmed)) return Number(trimmed);
-  }
-  return val;
-};
-
-export const coerceOptionalSnapshotArray = (val: unknown): unknown => {
-  if (val === null || val === undefined) return undefined;
-  if (
-    val instanceof Set ||
-    Object.prototype.toString.call(val) === "[object Set]"
-  ) {
-    return Array.from(val as Iterable<unknown>);
-  }
-  return val;
-};
-
-const toPlainRecordIfMap = (val: unknown): unknown => {
-  if (
-    val instanceof Map ||
-    Object.prototype.toString.call(val) === "[object Map]"
-  ) {
-    return Object.fromEntries(
-      Array.from((val as Map<unknown, unknown>).entries(), ([k, v]) => [
-        String(k),
-        v,
-      ]),
-    );
-  }
-  return val;
-};
-
-export const normalizeSnapshotColumn = (val: unknown): unknown => {
-  const resolved = toPlainRecordIfMap(val);
-  if (
-    typeof resolved !== "object" ||
-    resolved === null ||
-    Array.isArray(resolved)
-  ) {
-    return val;
-  }
-  const obj: Record<string, unknown> = { ...resolved };
-  if (obj["primaryKey"] === undefined) {
-    const rawPk = obj["pk"] ?? obj["primary_key"];
-    if (rawPk !== undefined && rawPk !== null) {
-      obj["primaryKey"] = typeof rawPk === "number" ? rawPk > 0 : rawPk;
-    }
-  }
-  if (obj["nullable"] === undefined) {
-    const rawNotNull = obj["notNull"] ?? obj["notnull"] ?? obj["not_null"];
-    if (rawNotNull !== undefined && rawNotNull !== null) {
-      const coerced = coerceBoolean(rawNotNull);
-      if (typeof coerced === "boolean") {
-        obj["nullable"] = !coerced;
-      }
-    }
-  }
-  if (obj["defaultValue"] === undefined) {
-    const rawDef =
-      obj["dflt_value"] ?? obj["default_value"] ?? obj["default"];
-    if (rawDef !== undefined) {
-      obj["defaultValue"] = rawDef;
-    }
-  }
-  return obj;
 };
 
 export const normalizeSnapshotTable = (val: unknown): unknown => {

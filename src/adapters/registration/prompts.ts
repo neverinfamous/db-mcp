@@ -37,6 +37,95 @@ function buildArgsSchema(
   return schema;
 }
 
+interface PromptMessageShape {
+  role: "user" | "assistant";
+  content: { type: "text"; text: string };
+}
+
+function enforcePromptReadScope(): void {
+  const authCtx = getAuthContext();
+  if (!authCtx) return;
+  const scopes = authCtx.scopes;
+  const hasRead =
+    scopes.includes("read") ||
+    scopes.includes("write") ||
+    scopes.includes("admin") ||
+    scopes.includes("full");
+  if (!hasRead) {
+    throw new InsufficientScopeError("read", scopes);
+  }
+}
+
+function normalizeSinglePromptMessage(rawM: unknown): PromptMessageShape {
+  if (rawM !== null && typeof rawM === "object" && "role" in rawM && "content" in rawM) {
+    const role = rawM.role;
+    const content = rawM.content;
+    if (
+      (role === "user" || role === "assistant") &&
+      content !== null &&
+      typeof content === "object" &&
+      "type" in content &&
+      "text" in content &&
+      content.type === "text" &&
+      typeof content.text === "string"
+    ) {
+      return { role, content: { type: "text", text: content.text } };
+    }
+  }
+  return { role: "assistant", content: { type: "text", text: String(rawM) } };
+}
+
+function normalizePromptMessages(sanitizedResult: unknown): PromptMessageShape[] {
+  const rawMessages = Array.isArray(sanitizedResult)
+    ? sanitizedResult
+    : sanitizedResult !== null &&
+        typeof sanitizedResult === "object" &&
+        "messages" in sanitizedResult &&
+        Array.isArray(sanitizedResult.messages)
+      ? sanitizedResult.messages
+      : null;
+
+  if (rawMessages) {
+    return rawMessages.map(normalizeSinglePromptMessage);
+  }
+  return [
+    {
+      role: "assistant" as const,
+      content: {
+        type: "text" as const,
+        text:
+          typeof sanitizedResult === "string"
+            ? sanitizedResult
+            : JSON.stringify(sanitizedResult),
+      },
+    },
+  ];
+}
+
+function coercePromptArgs(
+  args: Record<string, unknown> | undefined,
+): Record<string, string> {
+  const safeArgs: Record<string, string> = {};
+  if (args === undefined || args === null) {
+    return safeArgs;
+  }
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined) continue;
+    if (typeof value === "string") {
+      safeArgs[key] = value;
+    } else if (
+      typeof value === "number" ||
+      typeof value === "boolean" ||
+      typeof value === "bigint"
+    ) {
+      safeArgs[key] = String(value);
+    } else {
+      safeArgs[key] = JSON.stringify(value);
+    }
+  }
+  return safeArgs;
+}
+
 export function registerPromptImpl(
   adapter: PromptRegistrationAdapter,
   server: McpServer,
@@ -48,20 +137,8 @@ export function registerPromptImpl(
   // Handler logic shared by both overload branches
   const handleResult = async (
     args?: Record<string, string>,
-  ): Promise<{
-    messages: {
-      role: "user" | "assistant";
-      content: { type: "text"; text: string };
-    }[];
-  }> => {
-    const authCtx = getAuthContext();
-    if (authCtx) {
-      const scopes = authCtx.scopes;
-      const hasRead = scopes.includes("read") || scopes.includes("write") || scopes.includes("admin") || scopes.includes("full");
-      if (!hasRead) {
-        throw new InsufficientScopeError("read", scopes);
-      }
-    }
+  ): Promise<{ messages: PromptMessageShape[] }> => {
+    enforcePromptReadScope();
 
     const context = adapter.createContext();
     const safeArgs: Record<string, string> = args ?? {};
@@ -75,46 +152,7 @@ export function registerPromptImpl(
       throw error;
     }
     const sanitizedResult = sanitizePromptInjection(result);
-
-    interface MessageShape { role: "user" | "assistant"; content: { type: "text"; text: string } }
-    const rawMessages = Array.isArray(sanitizedResult)
-      ? sanitizedResult
-      : sanitizedResult !== null &&
-          typeof sanitizedResult === "object" &&
-          "messages" in sanitizedResult &&
-          Array.isArray(sanitizedResult.messages)
-        ? sanitizedResult.messages
-        : null;
-        
-    const messages: MessageShape[] = rawMessages ? rawMessages.map((rawM: unknown) => {
-      const m = rawM;
-      if (m !== null && typeof m === "object" && "role" in m && "content" in m) {
-        const role = m.role;
-        const content = m.content;
-        if (
-          (role === "user" || role === "assistant") &&
-          content !== null &&
-          typeof content === "object" &&
-          "type" in content &&
-          "text" in content &&
-          content.type === "text" &&
-          typeof content.text === "string"
-        ) {
-          return { role, content: { type: "text", text: content.text } };
-        }
-      }
-      return { role: "assistant", content: { type: "text", text: String(rawM) } };
-    }) : [
-            {
-              role: "assistant" as const,
-              content: {
-                type: "text" as const,
-                text:
-                  typeof sanitizedResult === "string" ? sanitizedResult : JSON.stringify(sanitizedResult),
-              },
-            },
-          ];
-    return { messages };
+    return { messages: normalizePromptMessages(sanitizedResult) };
   };
 
   // SDK overloads require separate call paths for typed vs untyped args
@@ -122,27 +160,7 @@ export function registerPromptImpl(
     server.registerPrompt(
       prompt.name,
       { description: prompt.description, argsSchema, ...iconOpts },
-      async (args) => {
-        const safeArgs: Record<string, string> = {};
-        if (args !== undefined && args !== null) {
-          for (const [key, value] of Object.entries(args)) {
-            if (value !== undefined) {
-              if (typeof value === "string") {
-                safeArgs[key] = value;
-              } else if (
-                typeof value === "number" ||
-                typeof value === "boolean" ||
-                typeof value === "bigint"
-              ) {
-                safeArgs[key] = String(value);
-              } else {
-                safeArgs[key] = JSON.stringify(value);
-              }
-            }
-          }
-        }
-        return handleResult(safeArgs);
-      },
+      async (args) => handleResult(coercePromptArgs(args)),
     );
   } else {
     server.registerPrompt(

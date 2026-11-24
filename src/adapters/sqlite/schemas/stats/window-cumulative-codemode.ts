@@ -177,6 +177,61 @@ function normalizeCumulativeTwoElementTableField(
   }
 }
 
+function resolveCumulativeDirectionAndNullables(
+  obj: Record<string, unknown>,
+  extraNullableKeys: readonly string[],
+): boolean {
+  let resolvedDir: unknown;
+  let invalidDir: unknown;
+  for (const dirKey of CUMULATIVE_DIRECTION_KEYS) {
+    const dv = obj[dirKey];
+    if (dv !== undefined && dv !== null) {
+      if (dv === INVALID_STATS_INPUT) {
+        return false;
+      }
+      if (typeof dv !== "string") {
+        invalidDir ??= dv;
+      } else {
+        const trimmed = dv.trim();
+        const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
+        if (trimmed !== "" && !WINDOW_DIRECTION_REGEX.test(clean)) {
+          invalidDir ??= trimmed;
+        } else if (clean !== "") {
+          resolvedDir ??= clean;
+        }
+      }
+    }
+    Reflect.deleteProperty(obj, dirKey);
+  }
+  if (invalidDir !== undefined) {
+    obj["direction"] = invalidDir;
+  } else if (resolvedDir !== undefined) {
+    if (!isUnsetIdent(obj["orderBy"])) {
+      obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedDir);
+    } else {
+      obj["direction"] = resolvedDir;
+    }
+  }
+  if (
+    typeof obj["partitionBy"] === "string" &&
+    obj["partitionBy"].trim() === ""
+  ) {
+    Reflect.deleteProperty(obj, "partitionBy");
+  }
+  for (const k of [
+    "partitionBy",
+    "selectColumns",
+    "whereClause",
+    "conditions",
+    "limit",
+    "offset",
+    ...extraNullableKeys,
+  ]) {
+    if (obj[k] === null) Reflect.deleteProperty(obj, k);
+  }
+  return true;
+}
+
 export function preprocessCumulativeWindowPreSplit(
   raw: unknown,
   methodName: "windowRunningTotal" | "windowMovingAvg" = "windowRunningTotal",
@@ -220,57 +275,9 @@ export function preprocessCumulativeWindowPreSplit(
   if (!isRecord(moved)) return moved;
   const obj: Record<string, unknown> = { ...moved };
   cleanupBlankAliasesAndNormalizeWhere(obj, aliasMap);
-
-  let resolvedDir: unknown;
-  let invalidDir: unknown;
-  for (const dirKey of CUMULATIVE_DIRECTION_KEYS) {
-    const dv = obj[dirKey];
-    if (dv !== undefined && dv !== null) {
-      if (dv === INVALID_STATS_INPUT) {
-        return INVALID_STATS_INPUT;
-      }
-      if (typeof dv !== "string") {
-        invalidDir ??= dv;
-      } else {
-        const trimmed = dv.trim();
-        const clean = trimmed.replace(/^["'`]|["'`]$/g, "").trim();
-        if (trimmed !== "" && !WINDOW_DIRECTION_REGEX.test(clean)) {
-          invalidDir ??= trimmed;
-        } else if (clean !== "") {
-          resolvedDir ??= clean;
-        }
-      }
-    }
-    Reflect.deleteProperty(obj, dirKey);
+  if (!resolveCumulativeDirectionAndNullables(obj, extraNullableKeys)) {
+    return INVALID_STATS_INPUT;
   }
-  if (invalidDir !== undefined) {
-    obj["direction"] = invalidDir;
-  } else if (resolvedDir !== undefined) {
-    if (!isUnsetIdent(obj["orderBy"])) {
-      obj["orderBy"] = appendOrderDirection(obj["orderBy"], resolvedDir);
-    } else {
-      obj["direction"] = resolvedDir;
-    }
-  }
-
-  if (
-    typeof obj["partitionBy"] === "string" &&
-    obj["partitionBy"].trim() === ""
-  ) {
-    Reflect.deleteProperty(obj, "partitionBy");
-  }
-  for (const k of [
-    "partitionBy",
-    "selectColumns",
-    "whereClause",
-    "conditions",
-    "limit",
-    "offset",
-    ...extraNullableKeys,
-  ]) {
-    if (obj[k] === null) Reflect.deleteProperty(obj, k);
-  }
-
   return obj;
 }
 

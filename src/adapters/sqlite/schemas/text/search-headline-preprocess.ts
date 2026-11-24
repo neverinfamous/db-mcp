@@ -9,6 +9,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { isSetLike } from "../schema-container-guards.js";
 import {
   FTS_HEADLINE_CONSUMED_KEYS,
   FTS_HEADLINE_SNAKE_TO_CAMEL,
@@ -30,11 +31,7 @@ import {
 export { INVALID_FTS_HEADLINE_INPUT };
 
 function unwrapHeadlineColumnValue(rawVal: unknown): unknown {
-  const unwrapped =
-    rawVal instanceof Set ||
-    Object.prototype.toString.call(rawVal) === "[object Set]"
-      ? Array.from(rawVal as Iterable<unknown>)
-      : rawVal;
+  const unwrapped = isSetLike(rawVal) ? Array.from(rawVal) : rawVal;
   if (typeof unwrapped === "string") {
     const trimmed = unwrapped.trim();
     if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -72,28 +69,10 @@ function pickNullishAlias(...vals: unknown[]): unknown {
   return undefined;
 }
 
-/** Preprocess `sqlite_fts_headline` Code Mode input before strict post-preprocess validation. */
-export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
-  if (hasCodeModeDirtySearchValue(rawVal, false)) {
-    return INVALID_FTS_HEADLINE_INPUT;
-  }
-  if (rawVal === undefined || rawVal === null) {
-    return {};
-  }
-
-  const unwrapped = unwrapFtsHeadlineCodeModeContainer(rawVal);
-  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
-    return INVALID_FTS_HEADLINE_INPUT;
-  }
-  if (!isRecord(unwrapped)) {
-    return unwrapped;
-  }
-
-  const normalized = normalizeFtsRecordKeys(
-    unwrapped,
-    FTS_HEADLINE_SNAKE_TO_CAMEL,
-  );
-
+function resolveHeadlineCoreAliases(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   let effectiveTable = pickAliasValue(
     unwrapSingleElement(normalized["table"]),
     unwrapSingleElement(normalized["tableName"]),
@@ -127,7 +106,6 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
 
   const tableVal = omitNullValue(effectiveTable);
   const resolvedColumnVal = omitNullValue(columnVal);
-
   const schemaVal = omitNullValue(
     pickAliasValue(
       unwrapSingleElement(normalized["schema"]),
@@ -136,7 +114,6 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
       unwrapSingleElement(normalized["alias"]),
     ),
   );
-
   const queryVal = omitNullValue(
     pickAliasValue(
       unwrapSingleElement(normalized["query"]),
@@ -149,6 +126,16 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
     ),
   );
 
+  if (tableVal !== undefined) rest["table"] = tableVal;
+  if (schemaVal !== undefined) rest["schema"] = schemaVal;
+  if (queryVal !== undefined) rest["query"] = queryVal;
+  if (resolvedColumnVal !== undefined) rest["column"] = resolvedColumnVal;
+}
+
+function resolveHeadlineOptionAliases(
+  normalized: Record<string, unknown>,
+  rest: Record<string, unknown>,
+): void {
   // Preserve intentional empty markers (`startSel: ""`, `stopSel: ""`) while
   // still allowing `null` to fall back to aliases or defaults.
   const startSelVal = omitNullValue(
@@ -159,7 +146,6 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
       unwrapSingleElement(normalized["startTag"]),
     ),
   );
-
   const stopSelVal = omitNullValue(
     pickNullishAlias(
       unwrapSingleElement(normalized["stopSel"]),
@@ -169,7 +155,6 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
       unwrapSingleElement(normalized["stopTag"]),
     ),
   );
-
   const snippetWordsVal = omitNullValue(
     pickAliasValue(
       normalized["snippetWords"],
@@ -181,7 +166,6 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
       normalized["contextWords"],
     ),
   );
-
   const limitVal = omitNullValue(
     pickAliasValue(
       unwrapSingleElement(normalized["limit"]),
@@ -190,14 +174,12 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
       unwrapSingleElement(normalized["topK"]),
     ),
   );
-
   const offsetVal = omitNullValue(
     pickAliasValue(
       unwrapSingleElement(normalized["offset"]),
       unwrapSingleElement(normalized["skip"]),
     ),
   );
-
   const includeRowDataVal = omitNullValue(
     pickAliasValue(
       unwrapSingleElement(normalized["includeRowData"]),
@@ -207,12 +189,6 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
     ),
   );
 
-  const rest = omitFtsKeys(normalized, FTS_HEADLINE_CONSUMED_KEYS);
-
-  if (tableVal !== undefined) rest["table"] = tableVal;
-  if (schemaVal !== undefined) rest["schema"] = schemaVal;
-  if (queryVal !== undefined) rest["query"] = queryVal;
-  if (resolvedColumnVal !== undefined) rest["column"] = resolvedColumnVal;
   if (startSelVal !== undefined) rest["startSel"] = startSelVal;
   if (stopSelVal !== undefined) rest["stopSel"] = stopSelVal;
   if (snippetWordsVal !== undefined) rest["snippetWords"] = snippetWordsVal;
@@ -221,6 +197,32 @@ export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
   if (includeRowDataVal !== undefined) {
     rest["includeRowData"] = includeRowDataVal;
   }
+}
+
+/** Preprocess `sqlite_fts_headline` Code Mode input before strict post-preprocess validation. */
+export function preprocessFtsHeadlineInput(rawVal: unknown): unknown {
+  if (hasCodeModeDirtySearchValue(rawVal, false)) {
+    return INVALID_FTS_HEADLINE_INPUT;
+  }
+  if (rawVal === undefined || rawVal === null) {
+    return {};
+  }
+
+  const unwrapped = unwrapFtsHeadlineCodeModeContainer(rawVal);
+  if (hasCodeModeDirtySearchValue(unwrapped, false)) {
+    return INVALID_FTS_HEADLINE_INPUT;
+  }
+  if (!isRecord(unwrapped)) {
+    return unwrapped;
+  }
+
+  const normalized = normalizeFtsRecordKeys(
+    unwrapped,
+    FTS_HEADLINE_SNAKE_TO_CAMEL,
+  );
+  const rest = omitFtsKeys(normalized, FTS_HEADLINE_CONSUMED_KEYS);
+  resolveHeadlineCoreAliases(normalized, rest);
+  resolveHeadlineOptionAliases(normalized, rest);
 
   return hasCodeModeDirtySearchValue(rest, false)
     ? INVALID_FTS_HEADLINE_INPUT

@@ -31,6 +31,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import {
   quoteSingleIdentifier,
 } from "../../../../utils/index.js";
+import type { ErrorResponse } from "../../../../utils/errors/index.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -97,6 +98,381 @@ function computeRange(
   return raw === 0 ? 0 : raw;
 }
 
+interface ResolvedBasicStatsTarget {
+  effectiveTable: string;
+  effectiveColumn: string;
+  tableCheck: { schema: string; table: string };
+  resolvedCol: string;
+  input: ReturnType<typeof BasicStatsValidationSchema.parse>;
+}
+
+const toNumberOrNull = (val: unknown): number | null => {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return null;
+    return val === 0 ? 0 : val;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num)) return null;
+  return num === 0 ? 0 : num;
+};
+
+async function throwIfUnsplitBasicTableExists(
+  adapter: SqliteAdapter,
+  unsplitTableOrColumnInput: string | undefined,
+  schema: string | undefined,
+): Promise<void> {
+  if (unsplitTableOrColumnInput === undefined) return;
+  try {
+    if (schema !== undefined) {
+      await resolveExplicitStatsSchemaTarget(
+        adapter,
+        schema,
+        unsplitTableOrColumnInput,
+        "*",
+        true,
+      );
+    } else {
+      await validateTableExists(adapter, unsplitTableOrColumnInput, true);
+    }
+  } catch {
+    return;
+  }
+  throw new ValidationError(
+    "column: Invalid input: expected string, received undefined",
+  );
+}
+
+async function resolveBasicTargetWithSchema(
+  adapter: SqliteAdapter,
+  schema: string,
+  effectiveTable: string,
+  effectiveColumn: string,
+  isCodeMode: boolean,
+  unsplitTableOrColumnInput: string | undefined,
+): Promise<{
+  effectiveTable: string;
+  effectiveColumn: string;
+  tableCheck: { schema: string; table: string };
+}> {
+  try {
+    const explicitTarget = await resolveExplicitStatsSchemaTarget(
+      adapter,
+      schema,
+      effectiveTable,
+      effectiveColumn,
+      isCodeMode,
+    );
+    return {
+      effectiveTable: explicitTarget.effectiveTable,
+      effectiveColumn: explicitTarget.effectiveColumn ?? effectiveColumn,
+      tableCheck: explicitTarget.tableCheck,
+    };
+  } catch (schemaErr: unknown) {
+    if (
+      isCodeMode &&
+      schemaErr instanceof ResourceNotFoundError &&
+      schemaErr.code === "TABLE_NOT_FOUND"
+    ) {
+      await throwIfUnsplitBasicTableExists(
+        adapter,
+        unsplitTableOrColumnInput,
+        schema,
+      );
+    }
+    throw schemaErr;
+  }
+}
+
+async function resolveBasicStatsTarget(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<ResolvedBasicStatsTarget> {
+  let unsplitTableOrColumnInput: string | undefined;
+  let candidateParams: unknown;
+
+  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+  if (isCodeMode) {
+    const prepared = await prepareBasicStatsCodeModeCandidate(adapter, params);
+    candidateParams = prepared.candidateParams;
+    unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
+  } else {
+    candidateParams = await resolveDirectStatsCandidate(adapter, params, false);
+  }
+
+  const input = isCodeMode
+    ? BasicStatsCodeModeValidationSchema.parse(candidateParams)
+    : BasicStatsValidationSchema.parse(candidateParams);
+
+  let effectiveTable = input.table;
+  let effectiveColumn = input.column;
+  let tableCheck: { schema: string; table: string };
+
+  if (input.schema !== undefined) {
+    const resolved = await resolveBasicTargetWithSchema(
+      adapter,
+      input.schema,
+      effectiveTable,
+      effectiveColumn,
+      isCodeMode,
+      unsplitTableOrColumnInput,
+    );
+    effectiveTable = resolved.effectiveTable;
+    effectiveColumn = resolved.effectiveColumn;
+    tableCheck = resolved.tableCheck;
+  } else {
+    try {
+      tableCheck = await validateTableExists(adapter, effectiveTable, isCodeMode);
+    } catch (tableErr: unknown) {
+      if (!isCodeMode) throw tableErr;
+      await throwIfUnsplitBasicTableExists(
+        adapter,
+        unsplitTableOrColumnInput,
+        undefined,
+      );
+      const recovered = await recoverBasicStatsCodeModeTableTarget(
+        adapter,
+        params,
+        effectiveTable,
+        effectiveColumn,
+        tableErr,
+      );
+      effectiveTable = recovered.effectiveTable;
+      effectiveColumn = recovered.effectiveColumn;
+      tableCheck = recovered.tableCheck;
+    }
+  }
+
+  const resolvedCol = await validateColumnExists(
+    adapter,
+    effectiveTable,
+    effectiveColumn,
+    isCodeMode,
+  );
+  await validateNumericColumn(
+    adapter,
+    effectiveTable,
+    effectiveColumn,
+    isCodeMode,
+  );
+
+  return {
+    effectiveTable,
+    effectiveColumn,
+    tableCheck,
+    resolvedCol,
+    input,
+  };
+}
+
+async function fetchExactIntegerSum(
+  adapter: SqliteAdapter,
+  table: string,
+  column: string,
+  whereClauseSql: string,
+  queryParams: unknown[],
+): Promise<number | string | null> {
+  let exactSumSql = `SELECT ${exactIntExpr("_mcp_isum")} as isum FROM (SELECT SUM(CASE WHEN typeof(${column}) = 'integer' THEN ${column} END) as _mcp_isum FROM ${table}`;
+  if (whereClauseSql !== "") {
+    exactSumSql += ` WHERE ${whereClauseSql}`;
+  }
+  exactSumSql += ")";
+  try {
+    const exactRes = await adapter.executeReadQuery(exactSumSql, queryParams);
+    return toExactNumericOrNull(exactRes.rows?.[0]?.["isum"]);
+  } catch (sumError: unknown) {
+    const msg = sumError instanceof Error ? sumError.message : String(sumError);
+    if (!/integer overflow/i.test(msg)) throw sumError;
+    return null;
+  }
+}
+
+async function fetchFallbackAvgAndSum(
+  adapter: SqliteAdapter,
+  table: string,
+  column: string,
+  whereClauseSql: string,
+  queryParams: unknown[],
+  countVal: number,
+  avgVal: number | null,
+  sumVal: number | string | null,
+): Promise<{ avgVal: number | null; sumVal: number | string | null }> {
+  let avgFallbackSql = `SELECT SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / ${String(countVal)}.0) as avg, SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / 4294967296.0) * 4294967296.0 as sum FROM ${table}`;
+  if (whereClauseSql !== "") {
+    avgFallbackSql += ` WHERE ${whereClauseSql}`;
+  }
+  const fallbackRes = await adapter.executeReadQuery(
+    avgFallbackSql,
+    queryParams,
+  );
+  return {
+    avgVal: avgVal ?? toNumberOrNull(fallbackRes.rows?.[0]?.["avg"]),
+    sumVal: sumVal ?? toNumberOrNull(fallbackRes.rows?.[0]?.["sum"]),
+  };
+}
+
+function buildBasicStatsSql(
+  table: string,
+  column: string,
+  whereClauseSql: string,
+): string {
+  const finiteExpr = `CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END`;
+  let sql = `SELECT
+                  COUNT(${finiteExpr}) as count,
+                  COUNT(CASE WHEN typeof(${column}) = 'real' AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 END) as real_count,
+                  COUNT(CASE WHEN typeof(${column}) IN ('text', 'blob') THEN 1 END) as nonnum_count,
+                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN CAST(${column} AS REAL) END) as sum,
+                  AVG(${finiteExpr}) as avg,
+                  ${exactIntExpr(`MIN(${finiteExpr})`)} as min,
+                  ${exactIntExpr(`MAX(${finiteExpr})`)} as max
+              FROM ${table}`;
+  if (whereClauseSql !== "") {
+    sql += ` WHERE ${whereClauseSql}`;
+  }
+  return sql;
+}
+
+async function resolveSumAndRange(
+  adapter: SqliteAdapter,
+  table: string,
+  column: string,
+  whereClauseSql: string,
+  queryParams: unknown[],
+  countVal: number,
+  realCount: number,
+  row: Record<string, unknown> | undefined,
+): Promise<{
+  sumVal: number | string | null;
+  avgVal: number | null;
+  minVal: number | string | null;
+  maxVal: number | string | null;
+  rangeVal: number | string | null;
+}> {
+  const minVal = toExactNumericOrNull(row?.["min"]);
+  const maxVal = toExactNumericOrNull(row?.["max"]);
+  let sumVal: number | string | null = toNumberOrNull(row?.["sum"]);
+  let avgVal = toNumberOrNull(row?.["avg"]);
+  if (countVal > 0 && (avgVal === null || sumVal === null) && minVal !== null) {
+    const fallback = await fetchFallbackAvgAndSum(
+      adapter,
+      table,
+      column,
+      whereClauseSql,
+      queryParams,
+      countVal,
+      avgVal,
+      sumVal,
+    );
+    avgVal = fallback.avgVal;
+    sumVal = fallback.sumVal;
+  }
+
+  // All-integer columns: attempt an exact 64-bit integer SUM so results
+  // beyond ±2^53 are returned as exact strings instead of lossy REALs.
+  if (
+    countVal > 0 &&
+    realCount === 0 &&
+    (typeof sumVal !== "number" || Math.abs(sumVal) <= 2 ** 63)
+  ) {
+    const exactSum = await fetchExactIntegerSum(
+      adapter,
+      table,
+      column,
+      whereClauseSql,
+      queryParams,
+    );
+    if (exactSum !== null) sumVal = exactSum;
+  }
+
+  return {
+    sumVal,
+    avgVal,
+    minVal,
+    maxVal,
+    rangeVal: computeRange(minVal, maxVal, realCount === 0),
+  };
+}
+
+async function executeBasicStatsQuery(
+  adapter: SqliteAdapter,
+  target: ResolvedBasicStatsTarget,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const { effectiveTable, effectiveColumn, tableCheck, resolvedCol, input } =
+    target;
+  const table = formatStatTable(effectiveTable, tableCheck);
+  const column = quoteSingleIdentifier(resolvedCol);
+
+  const { whereSql: whereClauseSql, whereParams: queryParams } =
+    await buildStatWhereClause(
+      adapter,
+      effectiveTable,
+      tableCheck.table,
+      input,
+      isCodeMode,
+    );
+  const sql = buildBasicStatsSql(table, column, whereClauseSql);
+
+  const result = await adapter.executeReadQuery(sql, queryParams);
+  const row = result.rows?.[0];
+
+  const countVal = Number(row?.["count"] ?? 0);
+  const realCount = Number(row?.["real_count"] ?? 0);
+  const nonnumCount = Number(row?.["nonnum_count"] ?? 0);
+  if (countVal === 0) {
+    await assertDynamicNumericColumn(
+      adapter,
+      effectiveTable,
+      tableCheck,
+      resolvedCol,
+      effectiveColumn,
+      table,
+      column,
+      whereClauseSql,
+      nonnumCount,
+    );
+  }
+  const metrics = await resolveSumAndRange(
+    adapter,
+    table,
+    column,
+    whereClauseSql,
+    queryParams,
+    countVal,
+    realCount,
+    row,
+  );
+
+  return {
+    success: true,
+    column: resolvedCol,
+    stats: {
+      count: countVal,
+      sum: metrics.sumVal,
+      avg: metrics.avgVal,
+      min: metrics.minVal,
+      max: metrics.maxVal,
+      range: metrics.rangeVal,
+    },
+  };
+}
+
+async function handleBasicStats(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    const target = await resolveBasicStatsTarget(adapter, params, isCodeMode);
+    return await executeBasicStatsQuery(adapter, target, isCodeMode);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
 /**
  * Basic statistics (sum, avg, min, max, stdev)
  */
@@ -110,256 +486,8 @@ export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsBasicOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Basic Statistics"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      try {
-        let unsplitTableOrColumnInput: string | undefined;
-        let candidateParams: unknown = params;
-
-        // [INVARIANT] Gate Code Mode positional, container, snake_case, and
-        // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-        if (isCodeMode) {
-          const prepared = await prepareBasicStatsCodeModeCandidate(
-            adapter,
-            params,
-          );
-          candidateParams = prepared.candidateParams;
-          unsplitTableOrColumnInput = prepared.unsplitTableOrColumnInput;
-        } else {
-          candidateParams = await resolveDirectStatsCandidate(
-            adapter,
-            params,
-            false,
-          );
-        }
-
-        const input = isCodeMode
-          ? BasicStatsCodeModeValidationSchema.parse(candidateParams)
-          : BasicStatsValidationSchema.parse(candidateParams);
-
-        let effectiveTable = input.table;
-        let effectiveColumn = input.column;
-        let tableCheck: { schema: string; table: string };
-        if (input.schema !== undefined) {
-          try {
-            const explicitTarget = await resolveExplicitStatsSchemaTarget(
-              adapter,
-              input.schema,
-              effectiveTable,
-              effectiveColumn,
-              isCodeMode,
-            );
-            effectiveTable = explicitTarget.effectiveTable;
-            if (explicitTarget.effectiveColumn !== undefined) {
-              effectiveColumn = explicitTarget.effectiveColumn;
-            }
-            tableCheck = explicitTarget.tableCheck;
-          } catch (schemaErr: unknown) {
-            if (
-              isCodeMode &&
-              unsplitTableOrColumnInput !== undefined &&
-              schemaErr instanceof ResourceNotFoundError &&
-              schemaErr.code === "TABLE_NOT_FOUND"
-            ) {
-              let unsplitExists = false;
-              try {
-                await resolveExplicitStatsSchemaTarget(
-                  adapter,
-                  input.schema,
-                  unsplitTableOrColumnInput,
-                  "*",
-                  isCodeMode,
-                );
-                unsplitExists = true;
-              } catch {
-                // ignore
-              }
-              if (unsplitExists) {
-                throw new ValidationError(
-                  "column: Invalid input: expected string, received undefined",
-                );
-              }
-            }
-            throw schemaErr;
-          }
-        } else {
-          try {
-            tableCheck = await validateTableExists(
-              adapter,
-              effectiveTable,
-              isCodeMode,
-            );
-          } catch (tableErr: unknown) {
-            if (!isCodeMode) {
-              throw tableErr;
-            }
-            if (unsplitTableOrColumnInput !== undefined) {
-              let unsplitTableExists = false;
-              try {
-                await validateTableExists(
-                  adapter,
-                  unsplitTableOrColumnInput,
-                  true,
-                );
-                unsplitTableExists = true;
-              } catch {
-                // ignore
-              }
-              if (unsplitTableExists) {
-                throw new ValidationError(
-                  "column: Invalid input: expected string, received undefined",
-                );
-              }
-            }
-            const recovered = await recoverBasicStatsCodeModeTableTarget(
-              adapter,
-              params,
-              effectiveTable,
-              effectiveColumn,
-              tableErr,
-            );
-            effectiveTable = recovered.effectiveTable;
-            effectiveColumn = recovered.effectiveColumn;
-            tableCheck = recovered.tableCheck;
-          }
-        }
-        const resolvedCol = await validateColumnExists(
-          adapter,
-          effectiveTable,
-          effectiveColumn,
-          isCodeMode,
-        );
-        await validateNumericColumn(
-          adapter,
-          effectiveTable,
-          effectiveColumn,
-          isCodeMode,
-        );
-
-        const table = formatStatTable(effectiveTable, tableCheck);
-        const column = quoteSingleIdentifier(resolvedCol);
-
-        const finiteExpr = `CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END`;
-        let sql = `SELECT
-                  COUNT(${finiteExpr}) as count,
-                  COUNT(CASE WHEN typeof(${column}) = 'real' AND ${column} > -9e999 AND ${column} < 9e999 THEN 1 END) as real_count,
-                  COUNT(CASE WHEN typeof(${column}) IN ('text', 'blob') THEN 1 END) as nonnum_count,
-                  SUM(CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN CAST(${column} AS REAL) END) as sum,
-                  AVG(${finiteExpr}) as avg,
-                  ${exactIntExpr(`MIN(${finiteExpr})`)} as min,
-                  ${exactIntExpr(`MAX(${finiteExpr})`)} as max
-              FROM ${table}`;
-
-        const { whereSql: whereClauseSql, whereParams: queryParams } =
-          await buildStatWhereClause(
-            adapter,
-            effectiveTable,
-            tableCheck.table,
-            input,
-            isCodeMode,
-          );
-        if (whereClauseSql !== "") {
-          sql += ` WHERE ${whereClauseSql}`;
-        }
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        const row = result.rows?.[0];
-
-        const toNumberOrNull = (val: unknown): number | null => {
-          if (val === null || val === undefined) return null;
-          if (typeof val === "number") {
-            if (!Number.isFinite(val)) return null;
-            return val === 0 ? 0 : val;
-          }
-          const num = Number(val);
-          if (!Number.isFinite(num)) return null;
-          return num === 0 ? 0 : num;
-        };
-
-        const countVal = Number(row?.["count"] ?? 0);
-        const realCount = Number(row?.["real_count"] ?? 0);
-        const nonnumCount = Number(row?.["nonnum_count"] ?? 0);
-        if (countVal === 0) {
-          await assertDynamicNumericColumn(
-            adapter,
-            effectiveTable,
-            tableCheck,
-            resolvedCol,
-            effectiveColumn,
-            table,
-            column,
-            whereClauseSql,
-            nonnumCount,
-          );
-        }
-        const minVal = toExactNumericOrNull(row?.["min"]);
-        const maxVal = toExactNumericOrNull(row?.["max"]);
-        let sumVal: number | string | null = toNumberOrNull(row?.["sum"]);
-        let avgVal = toNumberOrNull(row?.["avg"]);
-        if (
-          countVal > 0 &&
-          (avgVal === null || sumVal === null) &&
-          minVal !== null
-        ) {
-          let avgFallbackSql = `SELECT SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / ${String(countVal)}.0) as avg, SUM((CASE WHEN typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999 THEN ${column} END) / 4294967296.0) * 4294967296.0 as sum FROM ${table}`;
-          if (whereClauseSql !== "") {
-            avgFallbackSql += ` WHERE ${whereClauseSql}`;
-          }
-          const fallbackRes = await adapter.executeReadQuery(
-            avgFallbackSql,
-            queryParams,
-          );
-          avgVal ??= toNumberOrNull(fallbackRes.rows?.[0]?.["avg"]);
-          sumVal ??= toNumberOrNull(fallbackRes.rows?.[0]?.["sum"]);
-        }
-
-        // All-integer columns: attempt an exact 64-bit integer SUM so results
-        // beyond ±2^53 are returned as exact strings instead of lossy REALs.
-        // SQLite raises "integer overflow" when the true sum exceeds int64; in
-        // that case the REAL sum computed above is kept. Sums whose REAL
-        // approximation already exceeds int64 are skipped (guaranteed overflow).
-        if (
-          countVal > 0 &&
-          realCount === 0 &&
-          (typeof sumVal !== "number" || Math.abs(sumVal) <= 2 ** 63)
-        ) {
-          let exactSumSql = `SELECT ${exactIntExpr("_mcp_isum")} as isum FROM (SELECT SUM(CASE WHEN typeof(${column}) = 'integer' THEN ${column} END) as _mcp_isum FROM ${table}`;
-          if (whereClauseSql !== "") {
-            exactSumSql += ` WHERE ${whereClauseSql}`;
-          }
-          exactSumSql += ")";
-          try {
-            const exactRes = await adapter.executeReadQuery(
-              exactSumSql,
-              queryParams,
-            );
-            const exactSum = toExactNumericOrNull(exactRes.rows?.[0]?.["isum"]);
-            if (exactSum !== null) sumVal = exactSum;
-          } catch (sumError: unknown) {
-            const msg =
-              sumError instanceof Error ? sumError.message : String(sumError);
-            if (!/integer overflow/i.test(msg)) throw sumError;
-          }
-        }
-
-        const rangeVal = computeRange(minVal, maxVal, realCount === 0);
-
-        return {
-          success: true,
-          column: resolvedCol,
-          stats: {
-            count: countVal,
-            sum: sumVal,
-            avg: avgVal,
-            min: minVal,
-            max: maxVal,
-            range: rangeVal,
-          },
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleBasicStats(adapter, params, context),
   };
 }
 

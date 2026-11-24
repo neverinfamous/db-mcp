@@ -160,18 +160,63 @@ export async function loadBatchedForeignKeys(
       }
     }
   } catch {
-    for (const tName of tables) {
-      try {
-        const fkResult = await adapter.executeReadQuery(
-          `PRAGMA main.foreign_key_list(${quoteSingleIdentifier(tName)})`,
-        );
-        fkMap.set(tName.toLowerCase(), fkResult.rows ?? []);
-      } catch {
-        // Ignore individual table errors
-      }
-    }
+    await Promise.all(
+      tables.map(async (tName) => {
+        try {
+          const fkResult = await adapter.executeReadQuery(
+            `PRAGMA main.foreign_key_list(${quoteSingleIdentifier(tName)})`,
+          );
+          fkMap.set(tName.toLowerCase(), fkResult.rows ?? []);
+        } catch {
+          // Ignore individual table errors
+        }
+      }),
+    );
   }
   return fkMap;
+}
+
+async function loadFallbackTableIndexColumns(
+  adapter: SqliteAdapter,
+  tableIndexCols: Map<string, (string | null)[][]>,
+): Promise<void> {
+  try {
+    const idxListResult = await adapter.executeReadQuery(
+      `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'`,
+    );
+    const nonPartialRows = (idxListResult.rows ?? []).filter(
+      (idxRow) => !isPartialIndexSql(rowStringOrNull(idxRow, "sql")),
+    );
+    const loadedEntries = await Promise.all(
+      nonPartialRows.map(async (idxRow) => {
+        const idxName = rowString(idxRow, "name");
+        const tKey = rowString(idxRow, "tbl_name").toLowerCase();
+        try {
+          const infoRes = await adapter.executeReadQuery(
+            `PRAGMA main.index_info(${quoteSingleIdentifier(idxName)})`,
+          );
+          const cols = (infoRes.rows ?? []).map((r) => {
+            const c = rowStringOrNull(r, "name");
+            return c ? c.toLowerCase() : null;
+          });
+          return { tKey, cols };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const entry of loadedEntries) {
+      if (entry === null) continue;
+      let list = tableIndexCols.get(entry.tKey);
+      if (!list) {
+        list = [];
+        tableIndexCols.set(entry.tKey, list);
+      }
+      list.push(entry.cols);
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 /**
@@ -215,35 +260,7 @@ export async function loadBatchedTableIndexColumns(
       list.push(cols);
     }
   } catch {
-    try {
-      const idxListResult = await adapter.executeReadQuery(
-        `SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND tbl_name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'`,
-      );
-      for (const idxRow of idxListResult.rows ?? []) {
-        if (isPartialIndexSql(rowStringOrNull(idxRow, "sql"))) continue;
-        const idxName = rowString(idxRow, "name");
-        const tKey = rowString(idxRow, "tbl_name").toLowerCase();
-        try {
-          const infoRes = await adapter.executeReadQuery(
-            `PRAGMA main.index_info(${quoteSingleIdentifier(idxName)})`,
-          );
-          const cols = (infoRes.rows ?? []).map((r) => {
-            const c = rowStringOrNull(r, "name");
-            return c ? c.toLowerCase() : null;
-          });
-          let list = tableIndexCols.get(tKey);
-          if (!list) {
-            list = [];
-            tableIndexCols.set(tKey, list);
-          }
-          list.push(cols);
-        } catch {
-          // Ignore individual index errors
-        }
-      }
-    } catch {
-      // Ignore
-    }
+    await loadFallbackTableIndexColumns(adapter, tableIndexCols);
   }
   return tableIndexCols;
 }

@@ -102,33 +102,18 @@ export async function prepareDirectStatsLagLeadCandidate(
   return WindowLagLeadValidationSchema.parse(candidateParams);
 }
 
-export async function resolveWindowLagLeadTarget(
+async function resolveLagLeadTableAndColumn(
   adapter: SqliteAdapter,
-  params: unknown,
-  isCodeMode = false,
-): Promise<ResolvedWindowLagLeadTarget> {
-  let input: WindowLagLeadInput;
-  let unsplitTableCandidate: string | undefined;
-  let unsplitMissingField: "column" | "orderBy" = "column";
-  let rawSelectColumnsWasSingleString = false;
-
-  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
-  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-  if (isCodeMode) {
-    const prepared = await prepareCodeModeStatsLagLeadCandidate(
-      adapter,
-      params,
-    );
-    input = prepared.input;
-    unsplitTableCandidate = prepared.unsplitTableCandidate;
-    unsplitMissingField = prepared.unsplitMissingField;
-    rawSelectColumnsWasSingleString = prepared.rawSelectColumnsWasSingleString;
-  } else {
-    input = await prepareDirectStatsLagLeadCandidate(adapter, params);
-  }
-
+  input: WindowLagLeadInput,
+  unsplitTableCandidate: string | undefined,
+  unsplitMissingField: "column" | "orderBy",
+  rawSelectColumnsWasSingleString: boolean,
+  isCodeMode: boolean,
+): Promise<{
+  tableCheck: { schema: string; table: string };
+  resolvedCol: string;
+}> {
   let tableCheck: { schema: string; table: string };
-
   if (input.schema !== undefined) {
     try {
       const explicitTarget = await resolveExplicitStatsSchemaTarget(
@@ -159,9 +144,7 @@ export async function resolveWindowLagLeadTarget(
     try {
       tableCheck = await validateTableExists(adapter, input.table, isCodeMode);
     } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
+      if (!isCodeMode) throw err;
       tableCheck = await recoverStatsLagLeadTableLookup(
         adapter,
         input,
@@ -182,9 +165,7 @@ export async function resolveWindowLagLeadTarget(
       isCodeMode,
     );
   } catch (colErr: unknown) {
-    if (!isCodeMode) {
-      throw colErr;
-    }
+    if (!isCodeMode) throw colErr;
     const recovered = await recoverStatsLagLeadColumnErr(
       adapter,
       input,
@@ -194,6 +175,43 @@ export async function resolveWindowLagLeadTarget(
     tableCheck = recovered.tableCheck;
     resolvedCol = recovered.resolvedCol;
   }
+
+  return { tableCheck, resolvedCol };
+}
+
+export async function resolveWindowLagLeadTarget(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<ResolvedWindowLagLeadTarget> {
+  let input: WindowLagLeadInput;
+  let unsplitTableCandidate: string | undefined;
+  let unsplitMissingField: "column" | "orderBy" = "column";
+  let rawSelectColumnsWasSingleString = false;
+
+  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+  if (isCodeMode) {
+    const prepared = await prepareCodeModeStatsLagLeadCandidate(
+      adapter,
+      params,
+    );
+    input = prepared.input;
+    unsplitTableCandidate = prepared.unsplitTableCandidate;
+    unsplitMissingField = prepared.unsplitMissingField;
+    rawSelectColumnsWasSingleString = prepared.rawSelectColumnsWasSingleString;
+  } else {
+    input = await prepareDirectStatsLagLeadCandidate(adapter, params);
+  }
+
+  const { tableCheck, resolvedCol } = await resolveLagLeadTableAndColumn(
+    adapter,
+    input,
+    unsplitTableCandidate,
+    unsplitMissingField,
+    rawSelectColumnsWasSingleString,
+    isCodeMode,
+  );
 
   const partitionExpr =
     input.partitionBy !== undefined && input.partitionBy !== ""

@@ -69,6 +69,94 @@ export async function startServerTransport(
   }
 }
 
+async function startStdioMetricsServer(
+  config: McpServerConfig,
+): Promise<ServerTransportHandle> {
+  const express = await import("express");
+  const { metrics } = await import("../observability/metrics.js");
+  const app = express.default();
+  app.disable("x-powered-by");
+  app.use((_req, res, next) => {
+    res.on("finish", () => {
+      if (res.statusCode >= 400) {
+        metrics.recordHttpError(res.statusCode);
+      }
+    });
+    next();
+  });
+
+  const port = config.port ?? 3105;
+  const host = config.host ?? "0.0.0.0";
+  const allowedHosts = process.env["ALLOWED_HOSTS"]
+    ? process.env["ALLOWED_HOSTS"]
+        .split(",")
+        .map((h) => h.trim().toLowerCase())
+        .filter((h) => h.length > 0)
+    : [];
+
+  // Protect stdio /metrics endpoint from DNS rebinding attacks (fail closed)
+  app.use((req, res, next) => {
+    const hostname = parseHostHeaderHostname(req.headers.host);
+    if (
+      hostname !== undefined &&
+      (hostname === "localhost" ||
+        hostname === "127.0.0.1" ||
+        hostname === "::1" ||
+        allowedHosts.includes(hostname) ||
+        (host === "0.0.0.0" &&
+          allowedHosts.length === 0 &&
+          (hostname === "host.docker.internal" ||
+            isPrivateIpv4Literal(hostname))))
+    ) {
+      next();
+      return;
+    }
+
+    logger.warning(
+      `Rejected stdio metrics request with unrecognized host: ${hostname ?? "<missing>"}`,
+      { module: "SERVER", code: "AUTH_HOST_REJECTED" },
+    );
+    res.status(403).json({
+      error: "forbidden",
+      error_description:
+        "Unrecognized Host header. Configure ALLOWED_HOSTS to allow this domain.",
+    });
+  });
+
+  app.get("/metrics", (_req, res) => {
+    res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    res.send(metrics.toPrometheus());
+  });
+
+  const metricsServer = app.listen(port, host, () => {
+    logger.info(
+      `Prometheus metrics exported on http://${host}:${String(port)}/metrics`,
+      { module: "SERVER" },
+    );
+  });
+  metricsServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
+  metricsServer.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
+  metricsServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
+  metricsServer.on("error", (err) => {
+    logger.error("Stdio Prometheus metrics server error", {
+      module: "SERVER",
+      error: err instanceof Error ? err : new Error(String(err)),
+    });
+  });
+
+  return {
+    close: () =>
+      new Promise<void>((resolve) => {
+        if (!metricsServer.listening) {
+          resolve();
+          return;
+        }
+        metricsServer.close(() => resolve());
+      }),
+    address: () => metricsServer.address(),
+  };
+}
+
 async function startStdio(
   config: McpServerConfig,
   server: McpServer,
@@ -79,96 +167,10 @@ async function startStdio(
     module: "SERVER",
   });
 
-  let handle: ServerTransportHandle | undefined;
-  if (config.metricsExport === "prometheus") {
-    const express = await import("express");
-    const { metrics } = await import("../observability/metrics.js");
-    const app = express.default();
-    app.disable("x-powered-by");
-    app.use((_req, res, next) => {
-      res.on("finish", () => {
-        if (res.statusCode >= 400) {
-          metrics.recordHttpError(res.statusCode);
-        }
-      });
-      next();
-    });
-    const port = config.port ?? 3105;
-    const host = config.host ?? "0.0.0.0";
-    const allowedHosts = process.env["ALLOWED_HOSTS"]
-      ? process.env["ALLOWED_HOSTS"]
-          .split(",")
-          .map((h) => h.trim().toLowerCase())
-          .filter((h) => h.length > 0)
-      : [];
-
-    // Protect stdio /metrics endpoint from DNS rebinding attacks (fail closed)
-    app.use((req, res, next) => {
-      const hostname = parseHostHeaderHostname(req.headers.host);
-      if (
-        hostname !== undefined &&
-        (hostname === "localhost" ||
-          hostname === "127.0.0.1" ||
-          hostname === "::1" ||
-          allowedHosts.includes(hostname) ||
-          (host === "0.0.0.0" &&
-            allowedHosts.length === 0 &&
-            (hostname === "host.docker.internal" ||
-              isPrivateIpv4Literal(hostname))))
-      ) {
-        next();
-        return;
-      }
-
-      logger.warning(
-        `Rejected stdio metrics request with unrecognized host: ${hostname ?? "<missing>"}`,
-        {
-          module: "SERVER",
-          code: "AUTH_HOST_REJECTED",
-        },
-      );
-      res.status(403).json({
-        error: "forbidden",
-        error_description:
-          "Unrecognized Host header. Configure ALLOWED_HOSTS to allow this domain.",
-      });
-    });
-
-    app.get("/metrics", (_req, res) => {
-      res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
-      res.send(metrics.toPrometheus());
-    });
-
-    const metricsServer = app.listen(port, host, () => {
-      logger.info(
-        `Prometheus metrics exported on http://${host}:${String(port)}/metrics`,
-        {
-          module: "SERVER",
-        },
-      );
-    });
-    metricsServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
-    metricsServer.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
-    metricsServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
-    metricsServer.on("error", (err) => {
-      logger.error("Stdio Prometheus metrics server error", {
-        module: "SERVER",
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
-    });
-
-    handle = {
-      close: () =>
-        new Promise<void>((resolve) => {
-          if (!metricsServer.listening) {
-            resolve();
-            return;
-          }
-          metricsServer.close(() => resolve());
-        }),
-      address: () => metricsServer.address(),
-    };
-  }
+  const handle =
+    config.metricsExport === "prometheus"
+      ? await startStdioMetricsServer(config)
+      : undefined;
 
   logger.warning(
     "SECURITY WARNING: Running in STDIO mode grants blanket 'admin' access to all tools. " +

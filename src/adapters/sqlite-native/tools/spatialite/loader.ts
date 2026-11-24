@@ -64,6 +64,17 @@ interface Win32DllAddon {
   removeDllDirectory(cookie: unknown): void;
 }
 
+function isWin32DllAddon(val: unknown): val is Win32DllAddon {
+  return (
+    typeof val === "object" &&
+    val !== null &&
+    "addDllDirectory" in val &&
+    typeof val.addDllDirectory === "function" &&
+    "removeDllDirectory" in val &&
+    typeof val.removeDllDirectory === "function"
+  );
+}
+
 function tryLoadWin32DllAddon(): Win32DllAddon | null {
   if (process.platform !== "win32") {
     return null;
@@ -73,10 +84,111 @@ function tryLoadWin32DllAddon(): Win32DllAddon | null {
       PROJECT_ROOT,
       "build/Release/win32_dll.node",
     );
-    return require(addonPath) as Win32DllAddon;
+    const loaded: unknown = require(addonPath);
+    return isWin32DllAddon(loaded) ? loaded : null;
   } catch {
     return null;
   }
+}
+
+function tryLoadWithTempPath(
+  db: BetterSqliteDb,
+  candidatePath: string,
+  extensionDir: string,
+): boolean {
+  const prevPath = process.env["PATH"];
+  try {
+    process.env["PATH"] =
+      prevPath !== undefined && prevPath !== ""
+        ? `${extensionDir};${prevPath}`
+        : extensionDir;
+    db.loadExtension(candidatePath);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (prevPath === undefined) {
+      delete process.env["PATH"];
+    } else {
+      process.env["PATH"] = prevPath;
+    }
+  }
+}
+
+function attemptLoadCandidate(
+  db: BetterSqliteDb,
+  candidatePath: string,
+  win32Dll: Win32DllAddon | null,
+): { loaded: boolean; dllCookie: unknown } {
+  let dllCookie: unknown = null;
+  const looksLikeFsPath =
+    candidatePath.includes("/") || candidatePath.includes("\\");
+  const extensionDir = looksLikeFsPath ? path.dirname(candidatePath) : null;
+  if (win32Dll !== null && extensionDir !== null) {
+    try {
+      dllCookie = win32Dll.addDllDirectory(extensionDir);
+    } catch {
+      dllCookie = null;
+    }
+  }
+
+  let loaded = false;
+  try {
+    db.loadExtension(candidatePath);
+    loaded = true;
+  } catch {
+    // Standard LoadLibraryA on Windows ignores AddDllDirectory without SEARCH_* flags;
+    // fall back to temporarily prepending verified local extensionDir to PATH.
+    if (
+      process.platform === "win32" &&
+      extensionDir !== null &&
+      (fs.existsSync(candidatePath) || fs.existsSync(`${candidatePath}.dll`))
+    ) {
+      loaded = tryLoadWithTempPath(db, candidatePath, extensionDir);
+    }
+  }
+
+  if (!loaded && win32Dll !== null && dllCookie !== null) {
+    win32Dll.removeDllDirectory(dllCookie);
+  }
+  return { loaded, dllCookie };
+}
+
+function initializeLoadedExtension(
+  db: BetterSqliteDb,
+  candidatePath: string,
+  win32Dll: Win32DllAddon | null,
+  dllCookie: unknown,
+): {
+  success: boolean;
+  path?: string;
+  error?: string;
+} {
+  const readonlyActive = isReadonlyContextActive();
+  const alreadyInitialized = hasSpatialMetadataTables(db);
+  if (!alreadyInitialized && !readonlyActive) {
+    try {
+      // Initialize spatial metadata (pass 0 when already inside an active transaction)
+      const txArg = db.inTransaction ? 0 : 1;
+      db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
+    } catch (err) {
+      if (win32Dll !== null && dllCookie !== null) {
+        win32Dll.removeDllDirectory(dllCookie);
+      }
+      return {
+        success: false,
+        error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+    loadedDatabases.add(db);
+  } else if (alreadyInitialized) {
+    loadedDatabases.add(db);
+  }
+
+  if (win32Dll !== null && dllCookie !== null) {
+    win32Dll.removeDllDirectory(dllCookie);
+  }
+  return { success: true, path: candidatePath };
 }
 
 /**
@@ -96,83 +208,15 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
   const win32Dll = tryLoadWin32DllAddon();
 
   for (const candidatePath of paths) {
-    let dllCookie: unknown = null;
-    const looksLikeFsPath =
-      candidatePath.includes("/") || candidatePath.includes("\\");
-    const extensionDir = looksLikeFsPath ? path.dirname(candidatePath) : null;
-    if (win32Dll !== null && extensionDir !== null) {
-      try {
-        dllCookie = win32Dll.addDllDirectory(extensionDir);
-      } catch {
-        dllCookie = null;
-      }
-    }
-
-    let loaded = false;
-    try {
-      db.loadExtension(candidatePath);
-      loaded = true;
-    } catch {
-      // Standard LoadLibraryA on Windows ignores AddDllDirectory without SEARCH_* flags;
-      // fall back to temporarily prepending verified local extensionDir to PATH.
-      if (
-        process.platform === "win32" &&
-        extensionDir !== null &&
-        (fs.existsSync(candidatePath) || fs.existsSync(`${candidatePath}.dll`))
-      ) {
-        const prevPath = process.env["PATH"];
-        try {
-          process.env["PATH"] =
-            prevPath !== undefined && prevPath !== ""
-              ? `${extensionDir};${prevPath}`
-              : extensionDir;
-          db.loadExtension(candidatePath);
-          loaded = true;
-        } catch {
-          loaded = false;
-        } finally {
-          if (prevPath === undefined) {
-            delete process.env["PATH"];
-          } else {
-            process.env["PATH"] = prevPath;
-          }
-        }
-      }
-    }
-
+    const { loaded, dllCookie } = attemptLoadCandidate(
+      db,
+      candidatePath,
+      win32Dll,
+    );
     if (!loaded) {
-      if (win32Dll !== null && dllCookie !== null) {
-        win32Dll.removeDllDirectory(dllCookie);
-      }
-      // Try next path
       continue;
     }
-
-    const readonlyActive = isReadonlyContextActive();
-    const alreadyInitialized = hasSpatialMetadataTables(db);
-    if (!alreadyInitialized && !readonlyActive) {
-      try {
-        // Initialize spatial metadata (pass 0 when already inside an active transaction)
-        const txArg = db.inTransaction ? 0 : 1;
-        db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
-      } catch (err) {
-        if (win32Dll !== null && dllCookie !== null) {
-          win32Dll.removeDllDirectory(dllCookie);
-        }
-        return {
-          success: false,
-          error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`,
-        };
-      }
-      loadedDatabases.add(db);
-    } else if (alreadyInitialized) {
-      loadedDatabases.add(db);
-    }
-
-    if (win32Dll !== null && dllCookie !== null) {
-      win32Dll.removeDllDirectory(dllCookie);
-    }
-    return { success: true, path: candidatePath };
+    return initializeLoadedExtension(db, candidatePath, win32Dll, dllCookie);
   }
 
   return {

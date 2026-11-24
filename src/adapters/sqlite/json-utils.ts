@@ -60,6 +60,43 @@ export const DEFAULT_NORMALIZATION_OPTIONS: Required<NormalizationOptions> = {
  * @param options - Normalization options
  * @returns Normalization result with the normalized string and change details
  */
+interface ParsedJsonWithMarkers {
+  parsed: unknown;
+  bigIntMarker: string | undefined;
+}
+
+function parseJsonStringForNormalization(
+  raw: string,
+  typeCoercion: boolean,
+): { ok: true; data: ParsedJsonWithMarkers } | { ok: false } {
+  try {
+    if (typeCoercion) {
+      return { ok: true, data: { parsed: JSON.parse(raw), bigIntMarker: undefined } };
+    }
+    const marker = `__BIGINT_${Math.random().toString(36).slice(2)}_${Date.now()}_`;
+    let usedMarker = false;
+    const parsed: unknown = JSON.parse(
+      raw,
+      (_key: string, val: unknown, context?: { source?: string }) => {
+        if (
+          typeof val === "number" &&
+          context?.source !== undefined &&
+          /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(context.source) &&
+          (!Number.isFinite(val) || String(val) !== context.source || !Number.isSafeInteger(val))
+        ) {
+          usedMarker = true;
+          return `${marker}${context.source}__`;
+        }
+        return val;
+      },
+    );
+    return { ok: true, data: { parsed, bigIntMarker: usedMarker ? marker : undefined } };
+  } catch (err: unknown) {
+    if (err instanceof RangeError) throw err;
+    return { ok: false };
+  }
+}
+
 export function normalizeJson(
   value: unknown,
   options: NormalizationOptions = {},
@@ -67,56 +104,21 @@ export function normalizeJson(
   const opts = { ...DEFAULT_NORMALIZATION_OPTIONS, ...options };
   const changes: string[] = [];
 
-  // Parse if string
   let parsed: unknown;
   let bigIntMarker: string | undefined;
   if (typeof value === "string") {
-    try {
-      if (!opts.typeCoercion) {
-        const marker = `__BIGINT_${Math.random().toString(36).slice(2)}_${Date.now()}_`;
-        let usedMarker = false;
-        parsed = JSON.parse(
-          value,
-          (_key: string, val: unknown, context?: { source?: string }) => {
-            if (
-              typeof val === "number" &&
-              context?.source !== undefined &&
-              /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(context.source) &&
-              (!Number.isFinite(val) ||
-                String(val) !== context.source ||
-                !Number.isSafeInteger(val))
-            ) {
-              usedMarker = true;
-              return `${marker}${context.source}__`;
-            }
-            return val;
-          },
-        );
-        if (usedMarker) {
-          bigIntMarker = marker;
-        }
-      } else {
-        parsed = JSON.parse(value);
-      }
-    } catch (err: unknown) {
-      if (err instanceof RangeError) {
-        throw err;
-      }
+    const parsedResult = parseJsonStringForNormalization(value, opts.typeCoercion);
+    if (!parsedResult.ok) {
       changes.push("Input is not valid JSON");
-      return {
-        normalized: value,
-        wasModified: false,
-        changes,
-      };
+      return { normalized: value, wasModified: false, changes };
     }
+    parsed = parsedResult.data.parsed;
+    bigIntMarker = parsedResult.data.bigIntMarker;
   } else {
     parsed = value;
   }
 
-  // Apply normalization recursively
   const normalized = normalizeValue(parsed, opts, changes, "");
-
-  // Stringify with appropriate formatting
   let normalizedStr = opts.compact
     ? JSON.stringify(normalized)
     : JSON.stringify(normalized, null, 2);
@@ -129,15 +131,78 @@ export function normalizeJson(
     normalizedStr = normalizedStr.replace(regex, "$1");
   }
 
-  // Check if modified
   const originalStr = typeof value === "string" ? value : JSON.stringify(value);
-  const wasModified = normalizedStr !== originalStr;
-
   return {
     normalized: normalizedStr,
-    wasModified,
+    wasModified: normalizedStr !== originalStr,
     changes,
   };
+}
+
+function normalizeStringValue(
+  value: string,
+  options: Required<NormalizationOptions>,
+  changes: string[],
+  path: string,
+): unknown {
+  let result = value;
+  if (options.unicodeNormalize && value !== value.normalize("NFC")) {
+    result = result.normalize("NFC");
+    changes.push(`${path || "$"}: Unicode normalized`);
+  }
+  if (!options.typeCoercion) {
+    return result;
+  }
+  const lower = result.toLowerCase();
+  if (lower === "true") {
+    changes.push(`${path || "$"}: Coerced "true" to boolean`);
+    return true;
+  }
+  if (lower === "false") {
+    changes.push(`${path || "$"}: Coerced "false" to boolean`);
+    return false;
+  }
+  const num = Number(result);
+  if (!isNaN(num) && result.trim() !== "") {
+    changes.push(`${path || "$"}: Coerced "${result}" to number`);
+    return num;
+  }
+  return result;
+}
+
+function areKeysSorted(keys: string[]): boolean {
+  for (let i = 0; i < keys.length - 1; i++) {
+    const k1 = keys[i];
+    const k2 = keys[i + 1];
+    if (k1 !== undefined && k2 !== undefined && k1 > k2) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function normalizeRecordValue(
+  obj: Record<string, unknown>,
+  options: Required<NormalizationOptions>,
+  changes: string[],
+  path: string,
+): Record<string, unknown> {
+  let keys = Object.keys(obj);
+  if (options.sortKeys && !areKeysSorted(keys)) {
+    keys = keys.sort();
+    changes.push(`${path || "$"}: Keys sorted`);
+  }
+  const result: Record<string, unknown> = {};
+  for (const key of keys) {
+    const normalizedItem = normalizeValue(obj[key], options, changes, `${path || "$"}.${key}`);
+    Object.defineProperty(result, key, {
+      value: normalizedItem,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return result;
 }
 
 /**
@@ -152,87 +217,20 @@ function normalizeValue(
   if (value === null || value === undefined) {
     return null;
   }
-
   if (typeof value === "string") {
-    let result = value;
-
-    // Unicode normalization
-    if (options.unicodeNormalize && value !== value.normalize("NFC")) {
-      result = result.normalize("NFC");
-      changes.push(`${path || "$"}: Unicode normalized`);
-    }
-
-    // Type coercion
-    if (options.typeCoercion) {
-      // Try boolean
-      if (result.toLowerCase() === "true") {
-        changes.push(`${path || "$"}: Coerced "true" to boolean`);
-        return true;
-      }
-      if (result.toLowerCase() === "false") {
-        changes.push(`${path || "$"}: Coerced "false" to boolean`);
-        return false;
-      }
-
-      // Try number
-      const num = Number(result);
-      if (!isNaN(num) && result.trim() !== "") {
-        changes.push(`${path || "$"}: Coerced "${result}" to number`);
-        return num;
-      }
-    }
-
-    return result;
+    return normalizeStringValue(value, options, changes, path);
   }
-
   if (typeof value === "number" || typeof value === "boolean") {
     return value;
   }
-
   if (Array.isArray(value)) {
     return value.map((item, index) =>
       normalizeValue(item, options, changes, `${path || "$"}[${index}]`),
     );
   }
-
   if (isRecord(value)) {
-    const obj = value;
-    let keys = Object.keys(obj);
-
-    // Sort keys if enabled
-    if (options.sortKeys) {
-      let isSorted = true;
-      for (let i = 0; i < keys.length - 1; i++) {
-        const k1 = keys[i];
-        const k2 = keys[i + 1];
-        if (k1 !== undefined && k2 !== undefined && k1 > k2) {
-          isSorted = false;
-          break;
-        }
-      }
-      if (!isSorted) {
-        keys = keys.sort();
-        changes.push(`${path || "$"}: Keys sorted`);
-      }
-    }
-
-    const result: Record<string, unknown> = {};
-    for (const key of keys) {
-      Object.defineProperty(result, key, {
-        value: normalizeValue(
-          obj[key],
-          options,
-          changes,
-          `${path || "$"}.${key}`,
-        ),
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    return result;
+    return normalizeRecordValue(value, options, changes, path);
   }
-
   return value;
 }
 
@@ -335,34 +333,33 @@ export function detectJsonStorageFormat(
   return "unknown";
 }
 
+function isAlreadyParsedJsonValue(val: unknown): val is JsonValue {
+  return typeof val === "object" && val !== null && !(val instanceof Buffer);
+}
+
+function isParsedJsonValue(val: unknown): val is JsonValue {
+  return (
+    val === null ||
+    typeof val === "string" ||
+    typeof val === "number" ||
+    typeof val === "boolean" ||
+    typeof val === "object"
+  );
+}
+
 /**
  * Parse JSON from various storage formats
- *
- * @param value - Value from SQLite (could be string, Buffer, or already parsed)
- * @returns Parsed JSON value
  */
 export function parseJsonValue(value: unknown): JsonValue {
-  if (value === null || value === undefined) {
-    return null;
-  }
-
-  // Already parsed object/array
-  if (typeof value === "object" && !(value instanceof Buffer)) {
-    return value as JsonValue;
-  }
-
-  // JSONB blob - need to query through SQLite's json() function
-  if (value instanceof Buffer || value instanceof Uint8Array) {
-    // JSONB blobs cannot be parsed in JS directly
-    // They must be retrieved using SQLite's json() function
+  if (value === null || value === undefined) return null;
+  if (isAlreadyParsedJsonValue(value)) return value;
+  if (value instanceof Buffer) {
     throw new DbMcpError(
       "JSONB blob cannot be parsed directly. Use json() in SQL query.",
       "JSON_PARSE_ERROR",
       ErrorCategory.VALIDATION,
     );
   }
-
-  // Text JSON string
   if (typeof value === "string") {
     try {
       const parsed: unknown = JSON.parse(
@@ -379,18 +376,12 @@ export function parseJsonValue(value: unknown): JsonValue {
           return val;
         },
       );
-      return parsed as JsonValue;
+      return isParsedJsonValue(parsed) ? parsed : null;
     } catch {
-      // Return as-is if not valid JSON
       return value;
     }
   }
-
-  // Primitives
-  if (typeof value === "number" || typeof value === "boolean") {
-    return value;
-  }
-
+  if (typeof value === "number" || typeof value === "boolean") return value;
   return null;
 }
 

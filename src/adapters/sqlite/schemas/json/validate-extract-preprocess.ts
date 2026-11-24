@@ -24,12 +24,16 @@ import {
 } from "./admin-collection-coercers.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { coerceJsonConditionsValue } from "./select-query-preprocess.js";
-import {
-  mergeConditionStringIntoWhereClause,
-  resolveConditionsPolymorphism,
-} from "../../../../utils/conditions-polymorphism.js";
+import { mergeConditionStringIntoWhereClause } from "../../../../utils/conditions-polymorphism.js";
 import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
 import { stripLeadingWhereSql } from "./core-direct-guards.js";
+import {
+  hasDirtyContainer,
+  normalizeCleanMapCondition,
+  normalizeInspectConditionField,
+} from "./validate-extract-inspect-preprocess.js";
+
+export { hasDirtyContainer, normalizeCleanMapCondition };
 
 export const VALIDATE_JSON_ALIAS_GROUPS: readonly AliasGroup[] = [
   {
@@ -196,6 +200,19 @@ export const coerceNullableStringPreservingBlank = (
   return rawVal;
 };
 
+const tryParseJsonArrayString = (raw: string): unknown => {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+    return raw;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return Array.isArray(parsed) ? parsed : raw;
+  } catch {
+    return raw;
+  }
+};
+
 const unwrapExtractIdentifiers = (
   target: Record<string, unknown>,
   isCodeMode: boolean,
@@ -206,17 +223,7 @@ const unwrapExtractIdentifiers = (
       continue;
     }
     if (typeof raw === "string") {
-      const trimmed = raw.trim();
-      if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) {
-            raw = parsed;
-          }
-        } catch {
-          // Literal non-JSON bracketed identifier remains unchanged
-        }
-      }
+      raw = tryParseJsonArrayString(raw);
       if (typeof raw === "string") {
         continue;
       }
@@ -367,64 +374,6 @@ const INSPECT_PATH_KEYS = [
 
 export const isPlainRecord = isPlainZeroArgObject;
 
-export function hasDirtyContainer(
-  val: unknown,
-  seen = new WeakSet(),
-): boolean {
-  if (typeof val !== "object" || val === null) return false;
-  if (seen.has(val)) return true;
-  if (Object.getOwnPropertySymbols(val).length > 0) return true;
-  if (Array.isArray(val)) {
-    const len = val.length;
-    for (const key of Object.keys(val)) {
-      if (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= len) return true;
-    }
-    seen.add(val);
-    const bad = val.some((item) => hasDirtyContainer(item, seen));
-    seen.delete(val);
-    return bad;
-  }
-  const tag = Object.prototype.toString.call(val);
-  if (val instanceof Set || tag === "[object Set]") {
-    if (Object.keys(val).length > 0) return true;
-    seen.add(val);
-    for (const item of val as Set<unknown>) {
-      if (hasDirtyContainer(item, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-  } else if (val instanceof Map || tag === "[object Map]") {
-    if (Object.keys(val).length > 0) return true;
-    seen.add(val);
-    for (const [k, v] of (val as Map<unknown, unknown>).entries()) {
-      if (hasDirtyContainer(k, seen) || hasDirtyContainer(v, seen)) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-  }
-  return false;
-}
-
-export function normalizeCleanMapCondition(val: unknown): unknown {
-  const tag = Object.prototype.toString.call(val);
-  if (val instanceof Map || tag === "[object Map]") {
-    const map = val as Map<unknown, unknown>;
-    const entries: [string, unknown][] = [];
-    for (const [k, v] of map.entries()) {
-      if (typeof k !== "string") {
-        return val;
-      }
-      entries.push([k, v]);
-    }
-    return Object.fromEntries(entries);
-  }
-  return val;
-}
-
 /** Preprocess `sqlite_json_type` and `sqlite_json_array_length` parameters. */
 export const preprocessJsonInspectInput = (
   rawVal: unknown,
@@ -436,44 +385,7 @@ export const preprocessJsonInspectInput = (
   const working: Record<string, unknown> = { ...rawVal };
 
   for (const condKey of INSPECT_CONDITION_KEYS) {
-    if (Object.hasOwn(working, condKey)) {
-      const condVal = working[condKey];
-      if (condVal !== undefined && !hasDirtyContainer(condVal)) {
-        const unwrappedMapCond: unknown = Array.isArray(condVal)
-          ? condVal.map((item: unknown): unknown =>
-              isCodeMode ? normalizeCleanMapCondition(item) : item,
-            )
-          : isCodeMode
-            ? normalizeCleanMapCondition(condVal)
-            : condVal;
-        const normalized = resolveConditionsPolymorphism({ conditions: unwrappedMapCond });
-        if (isRecord(normalized)) {
-          if (Object.hasOwn(normalized, "conditions")) {
-            working[condKey] = normalized["conditions"];
-          } else if (typeof normalized["whereClause"] === "string") {
-            const condWhere = stripLeadingWhereSql(normalized["whereClause"]);
-            if (condWhere.trim().length === 0) {
-              working[condKey] = condWhere;
-              continue;
-            }
-            Reflect.deleteProperty(working, condKey);
-            const rawExisting =
-              working["whereClause"] ?? working["where"] ?? working["where_clause"];
-            if (typeof rawExisting === "string") {
-              const cleanExisting = stripLeadingWhereSql(rawExisting);
-              Reflect.deleteProperty(working, "where");
-              Reflect.deleteProperty(working, "where_clause");
-              working["whereClause"] =
-                cleanExisting.trim().length === 0
-                  ? cleanExisting
-                  : `(${cleanExisting}) AND (${condWhere})`;
-            } else if (rawExisting === undefined || rawExisting === null) {
-              working["whereClause"] = condWhere;
-            }
-          }
-        }
-      }
-    }
+    normalizeInspectConditionField(working, condKey, isCodeMode);
   }
 
   let preservedMultiArrayPath: unknown[] | undefined;

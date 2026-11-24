@@ -31,26 +31,56 @@ import type { ModuleLogger } from "./module-logger.js";
  */
 export const logger = new Logger();
 
+const LOG_MODULE_MAP: ReadonlyMap<string, LogModule> = new Map<
+  string,
+  LogModule
+>([
+  ["SERVER", "SERVER"],
+  ["ADAPTER", "ADAPTER"],
+  ["AUTH", "AUTH"],
+  ["TOOLS", "TOOLS"],
+  ["RESOURCES", "RESOURCES"],
+  ["PROMPTS", "PROMPTS"],
+  ["TRANSPORT", "TRANSPORT"],
+  ["QUERY", "QUERY"],
+  ["POOL", "POOL"],
+  ["FILTER", "FILTER"],
+  ["SQLITE", "SQLITE"],
+  ["NATIVE_SQLITE", "NATIVE_SQLITE"],
+  ["HTTP", "HTTP"],
+  ["DB", "DB"],
+  ["CLI", "CLI"],
+  ["CODEMODE", "CODEMODE"],
+  ["AUDIT", "AUDIT"],
+  ["METRICS", "METRICS"],
+  ["SYSTEM_DB", "SYSTEM_DB"],
+]);
+
 /**
  * Create a module-specific logger
  */
 export function createModuleLogger(module: string): ModuleLogger {
-  return logger.child(module as LogModule);
+  const resolvedModule = LOG_MODULE_MAP.get(module) ?? "SERVER";
+  return logger.child(resolvedModule);
 }
 
 // Initialize log level from environment
-const LEVEL_PRIORITY_CHECK: Record<string, boolean> = {
-  debug: true,
-  info: true,
-  notice: true,
-  warning: true,
-  error: true,
-  critical: true,
-  alert: true,
-  emergency: true,
-};
+const LOG_LEVEL_MAP: ReadonlyMap<string, LogLevel> = new Map<string, LogLevel>(
+  [
+    ["debug", "debug"],
+    ["info", "info"],
+    ["notice", "notice"],
+    ["warning", "warning"],
+    ["error", "error"],
+    ["critical", "critical"],
+    ["alert", "alert"],
+    ["emergency", "emergency"],
+  ],
+);
 
 const envLevel = process.env["LOG_LEVEL"]?.toLowerCase();
-if (envLevel && envLevel in LEVEL_PRIORITY_CHECK) {
-  logger.setLevel(envLevel as LogLevel);
+const parsedEnvLevel =
+  envLevel !== undefined ? LOG_LEVEL_MAP.get(envLevel) : undefined;
+if (parsedEnvLevel !== undefined) {
+  logger.setLevel(parsedEnvLevel);
 }

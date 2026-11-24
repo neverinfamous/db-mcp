@@ -6,52 +6,174 @@
 
 import { ValidationError } from "../../../utils/errors/index.js";
 import {
-  applyConditionPolymorphism,
-  hasDirtyMigrationObjectKeys,
+  applyMethodAliasDefaults,
   hasExtraContainerProperties,
   isBinaryOrDateValue,
   isDirtyMigrationMap,
-  applyMethodAliasDefaults,
+  isMapLikeValue,
+  isSetLikeValue,
   isZeroArgMethod,
+  mapToRecord,
   normalizeZeroArgSingle,
 } from "../primitives.js";
-import { normalizeArrayParamMapping } from "../array-mapping/index.js";
-import { normalizeStringParamMapping } from "../single-param-mapping.js";
-import { normalizeTextSentiment } from "../groups/text/sentiment.js";
-import { normalizeVacuumDumpObjectArg } from "../groups/admin/csv-attach-helpers.js";
-import {
-  isAdminAnalyzeMethod,
-  isPreserveSnakeConflictMethod,
-} from "../groups/admin/backup-analyze-helpers.js";
 import { tryNormalizeAdminSingleArg } from "../groups/admin/single-arg-dispatch.js";
-import { normalizeSingleArgAdminIntrospection } from "./admin-introspection.js";
-import { normalizeSingleArgSchemaTextStats } from "./schema-text-stats.js";
+import {
+  COLUMNS_ARRAY_METHODS,
+  CSV_ADMIN_METHODS,
+  ORDER_BY_SET_METHODS,
+  SENTIMENT_METHODS,
+  handleObjectSingleArg,
+  handlePrimitiveOrArraySingleArg,
+  isNonArrayObject,
+  isNonColumnsTuple,
+  isNonOrderByTuple,
+} from "./helpers.js";
 
-const SENTIMENT_METHODS = new Set(["sentiment", "textSentiment", "analyzeSentiment"]);
+function shouldUnwrapSetArg(
+  arg: ReadonlySet<unknown>,
+  methodName: string,
+  groupName: string | undefined,
+  paramMapping: string | string[] | undefined,
+): boolean {
+  if (groupName === "admin" || groupName === "schema" || CSV_ADMIN_METHODS.has(methodName)) {
+    return true;
+  }
+  if (groupName === "migration") return !hasExtraContainerProperties(arg, false);
+  if (groupName === "transactions") {
+    return !["execute", "exec", "transactionExecute"].includes(methodName);
+  }
+  if (groupName === "monitoring") {
+    if (methodName !== "pragmaCompileOptions" && methodName !== "compileOptions") return true;
+    return Array.from(arg).every(
+      (item) => item === null || item === undefined || (typeof item === "object" && !Array.isArray(item)),
+    );
+  }
+  const arr = Array.from(arg);
+  if (
+    (groupName === "json" ||
+      (groupName === "text" && (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(methodName, arr)))) &&
+    (Array.isArray(paramMapping) || SENTIMENT_METHODS.has(methodName))
+  ) {
+    return true;
+  }
+  if (
+    groupName === "stats" &&
+    (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(methodName, arr)) &&
+    (!ORDER_BY_SET_METHODS.has(methodName) || isNonOrderByTuple(arr))
+  ) {
+    return true;
+  }
+  if (groupName === "geo") {
+    return !["distance", "dist", "geoDistance"].includes(methodName) && !hasExtraContainerProperties(arg, false);
+  }
+  return (
+    groupName === "vector" &&
+    !["normalize", "vectorNormalize", "distance", "vectorDistance", "similarity"].includes(methodName)
+  );
+}
 
-const isBlankOrQuotedBlankStr = (v: unknown): boolean =>
-  typeof v === "string" && v.trim().replace(/^["'`[]|["'`\]]$/g, "").trim() === "";
+function unwrapSingleContainerArg(
+  arg: unknown,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  paramMapping: string | string[] | undefined,
+): unknown {
+  let unwrapped = arg;
+  if (
+    isMapLikeValue(unwrapped) &&
+    paramMapping !== "json" &&
+    !["valid", "pretty", "format", "prettyPrint"].includes(methodName) &&
+    !["json.valid", "json.pretty", "json.format", "json.prettyPrint"].includes(scopedKey ?? "") &&
+    !isDirtyMigrationMap(groupName, unwrapped)
+  ) {
+    unwrapped = mapToRecord(unwrapped);
+  }
+  if (isSetLikeValue(unwrapped) && shouldUnwrapSetArg(unwrapped, methodName, groupName, paramMapping)) {
+    const setArr = Array.from(unwrapped);
+    if (setArr.length === 0) return {};
+    if (setArr.length === 1) {
+      const single = setArr[0] ?? {};
+      return isMapLikeValue(single) && !isDirtyMigrationMap(groupName, single)
+        ? mapToRecord(single)
+        : single;
+    }
+    return setArr;
+  }
+  return unwrapped;
+}
 
-const CSV_ADMIN_METHODS = new Set([
-  "indexHitRate", "hitRate",
-  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies",
-  "detectBloatRisk", "bloatRisk", "bloat", "detectBloat",
-  "detectSchemaRisks", "schemaRisks", "risks",
-  "activeLocks", "locks", "verifyBackup", "verify", "checkBackup", "backup", "restore", "restoreBackup",
-  "load", "spatialiteLoad", "spatialiteCreateTable", "createTable",
-  "vectorCreateTable", "store", "vectorStore", "batchStore", "vectorBatchStore", "batchInsert", "search", "vectorSearch", "find",
-  "get", "vectorGet", "fetch", "delete", "vectorDelete", "remove", "vectorCount", "vectorStats", "vectorDimensions", "dimensions",
-  "statsCorrelation", "correlation", "correlate", "corr",
-]);
-const COLUMNS_ARRAY_METHODS = new Set([
-  "statsSummary", "summary", "describe",
-  "statsRegression", "regression", "regress", "statsHypothesis", "hypothesis", "concat", "textConcat",
-  "detectQueryAnomalies", "anomalies", "detectAnomalies", "queryAnomalies",
-]);
-const ORDER_BY_SET_METHODS = new Set([
-  "windowRowNumber", "rowNumber", "statsWindowRowNumber", "windowRank", "rank", "statsWindowRank",
-  "denseRank", "windowDenseRank", "percentRank", "windowPercentRank", "cumeDist", "windowCumeDist",
-]);
+function handleBinaryDateOrSetSingleArg(
+  arg: unknown,
+  methodName: string,
+  scopedKey: string | undefined,
+  groupName: string | undefined,
+  paramMapping: string | string[] | undefined,
+  preserveFilter: boolean,
+  isListTables: boolean,
+  isListViews: boolean,
+  isListVirtualTables: boolean,
+): unknown {
+  if (isSetLikeValue(arg)) {
+    if (
+      ["indexAudit", "audit", "queryPlan", "plan", "explain"].includes(methodName) ||
+      [
+        "introspection.indexAudit", "introspection.audit", "introspection.indexes",
+        "introspection.queryPlan", "introspection.plan", "introspection.explain",
+      ].includes(scopedKey ?? "")
+    ) {
+      return normalizeSingleArg(
+        Array.from(arg), methodName, scopedKey, groupName,
+        paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables,
+      );
+    }
+    if (
+      methodName === "constraintAnalysis" ||
+      (methodName === "constraints" && groupName !== "schema" && groupName !== "core") ||
+      scopedKey === "introspection.constraintAnalysis" ||
+      scopedKey === "introspection.constraints"
+    ) {
+      return { checks: arg };
+    }
+    if (COLUMNS_ARRAY_METHODS.has(methodName)) {
+      const singleRes: Record<string, unknown> = { columns: arg };
+      applyMethodAliasDefaults(methodName, singleRes);
+      return singleRes;
+    }
+    if (ORDER_BY_SET_METHODS.has(methodName)) {
+      const singleRes: Record<string, unknown> = { orderBy: arg };
+      applyMethodAliasDefaults(methodName, singleRes);
+      return singleRes;
+    }
+    if (groupName === "geo" && ["distance", "dist", "geoDistance"].includes(methodName)) {
+      return { points: arg };
+    }
+  }
+  if (
+    arg !== null &&
+    groupName === "geo" &&
+    ["distance", "dist", "geoDistance"].includes(methodName) &&
+    ArrayBuffer.isView(arg) &&
+    !(arg instanceof DataView) &&
+    !(arg instanceof Uint8Array) &&
+    !(typeof Buffer !== "undefined" && Buffer.isBuffer(arg))
+  ) {
+    return { points: arg };
+  }
+  if (typeof paramMapping === "string") {
+    const singleRes: Record<string, unknown> = { [paramMapping]: arg };
+    applyMethodAliasDefaults(methodName, singleRes);
+    return singleRes;
+  }
+  if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
+    const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
+    applyMethodAliasDefaults(methodName, singleRes);
+    return singleRes;
+  }
+  throw new ValidationError(
+    `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
+  );
+}
 
 export function normalizeSingleArg(
   arg: unknown,
@@ -67,342 +189,45 @@ export function normalizeSingleArg(
   if (isZeroArgMethod(methodName, scopedKey, groupName)) {
     if (arg === undefined) return undefined;
     const merged = normalizeZeroArgSingle(arg);
-    if (merged !== undefined) {
-      return merged;
-    }
+    if (merged !== undefined) return merged;
     throw new ValidationError(
       `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
     );
   }
-  const adminSingleArg = tryNormalizeAdminSingleArg(
-    arg,
+  const adminSingleArg = tryNormalizeAdminSingleArg(arg, methodName, scopedKey, groupName);
+  if (adminSingleArg.handled) return adminSingleArg.value;
+
+  const unwrapped = unwrapSingleContainerArg(arg, methodName, scopedKey, groupName, paramMapping);
+  if (unwrapped === null || isBinaryOrDateValue(unwrapped)) {
+    return handleBinaryDateOrSetSingleArg(
+      unwrapped, methodName, scopedKey, groupName, paramMapping,
+      preserveFilter, isListTables, isListViews, isListVirtualTables,
+    );
+  }
+  if (isNonArrayObject(unwrapped)) {
+    return handleObjectSingleArg(unwrapped, methodName, scopedKey, groupName, preserveFilter);
+  }
+  return handlePrimitiveOrArraySingleArg(
+    unwrapped,
     methodName,
     scopedKey,
     groupName,
+    paramMapping,
+    preserveFilter,
+    isListTables,
+    isListViews,
+    isListVirtualTables,
+    (nextArg) =>
+      normalizeSingleArg(
+        nextArg,
+        methodName,
+        scopedKey,
+        groupName,
+        paramMapping,
+        preserveFilter,
+        isListTables,
+        isListViews,
+        isListVirtualTables,
+      ),
   );
-  if (adminSingleArg.handled) {
-    return adminSingleArg.value;
-  }
-  if (
-    arg !== null &&
-    (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]") &&
-    paramMapping !== "json" &&
-    !["valid", "pretty", "format", "prettyPrint"].includes(methodName) &&
-    !["json.valid", "json.pretty", "json.format", "json.prettyPrint"].includes(scopedKey ?? "") &&
-    !isDirtyMigrationMap(groupName, arg)
-  ) {
-    arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
-  }
-  const isNonColumnsTuple = (items: unknown[]): boolean =>
-    items.length === 0 ||
-    !items.every((item) => typeof item === "string") ||
-    (["concat", "textConcat"].includes(methodName) && items.length >= 2 && typeof items[0] === "string" && (!items[0].includes(".") || (items.length >= 3 && items.slice(1).every((it) => typeof it === "string" && !it.includes("."))))) ||
-    (["statsRegression", "regression", "regress", "statsHypothesis", "hypothesis"].includes(methodName) && items.length >= 3);
-  const isNonOrderByTuple = (items: unknown[]): boolean =>
-    items.length >= 2 &&
-    (!items.every((item) => typeof item === "string") ||
-      (typeof items[0] === "string" && !items[0].includes(".")));
-  if (
-    typeof arg === "object" &&
-    arg !== null &&
-    (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]") &&
-    (groupName === "admin" || groupName === "schema" ||
-      (groupName === "migration" && !hasExtraContainerProperties(arg, false)) ||
-      (groupName === "transactions" &&
-        !["execute", "exec", "transactionExecute"].includes(methodName)) ||
-      (groupName === "monitoring" &&
-        (methodName !== "pragmaCompileOptions" && methodName !== "compileOptions"
-          ? true
-          : Array.from(arg as Iterable<unknown>).every(
-              (item) => item === null || item === undefined || (typeof item === "object" && !Array.isArray(item)),
-            ))) ||
-      ((groupName === "json" ||
-        (groupName === "text" &&
-          (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))))) &&
-        (Array.isArray(paramMapping) || SENTIMENT_METHODS.has(methodName))) ||
-      (groupName === "stats" &&
-        (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(Array.from(arg as Iterable<unknown>))) &&
-        (!ORDER_BY_SET_METHODS.has(methodName) || isNonOrderByTuple(Array.from(arg as Iterable<unknown>)))) ||
-      (groupName === "geo" &&
-        !["distance", "dist", "geoDistance"].includes(methodName) &&
-        !hasExtraContainerProperties(arg, false)) ||
-      (groupName === "vector" &&
-        !["normalize", "vectorNormalize", "distance", "vectorDistance", "similarity"].includes(methodName)) ||
-      CSV_ADMIN_METHODS.has(methodName))
-  ) {
-    const setArr = Array.from(arg as Iterable<unknown>);
-    if (setArr.length === 0) {
-      arg = {};
-    } else if (setArr.length === 1) {
-      arg = setArr[0] ?? {};
-      if (
-        arg !== null &&
-        (arg instanceof Map || Object.prototype.toString.call(arg) === "[object Map]") &&
-        !isDirtyMigrationMap(groupName, arg)
-      ) {
-        arg = Object.fromEntries(arg as Iterable<[unknown, unknown]>);
-      }
-    } else {
-      arg = setArr;
-    }
-  }
-  if (arg === null || isBinaryOrDateValue(arg)) {
-    if (arg !== null && (arg instanceof Set || Object.prototype.toString.call(arg) === "[object Set]")) {
-      if (
-        ["indexAudit", "audit", "queryPlan", "plan", "explain"].includes(methodName) ||
-        [
-          "introspection.indexAudit", "introspection.audit", "introspection.indexes",
-          "introspection.queryPlan", "introspection.plan", "introspection.explain",
-        ].includes(scopedKey ?? "")
-      ) {
-        return normalizeSingleArg(
-          Array.from(arg as Iterable<unknown>), methodName, scopedKey, groupName,
-          paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables,
-        );
-      }
-      if (
-        methodName === "constraintAnalysis" ||
-        (methodName === "constraints" && groupName !== "schema" && groupName !== "core") ||
-        scopedKey === "introspection.constraintAnalysis" ||
-        scopedKey === "introspection.constraints"
-      ) {
-        return { checks: arg };
-      }
-      if (COLUMNS_ARRAY_METHODS.has(methodName)) {
-        const singleRes: Record<string, unknown> = { columns: arg };
-        applyMethodAliasDefaults(methodName, singleRes);
-        return singleRes;
-      }
-      if (ORDER_BY_SET_METHODS.has(methodName)) {
-        const singleRes: Record<string, unknown> = { orderBy: arg };
-        applyMethodAliasDefaults(methodName, singleRes);
-        return singleRes;
-      }
-      if (groupName === "geo" && ["distance", "dist", "geoDistance"].includes(methodName)) {
-        return { points: arg };
-      }
-    }
-    if (
-      arg !== null &&
-      groupName === "geo" &&
-      ["distance", "dist", "geoDistance"].includes(methodName) &&
-      ArrayBuffer.isView(arg) &&
-      !(arg instanceof DataView) &&
-      !(arg instanceof Uint8Array) &&
-      !(typeof Buffer !== "undefined" && Buffer.isBuffer(arg))
-    ) {
-      return { points: arg };
-    }
-    if (typeof paramMapping === "string") {
-      const singleRes: Record<string, unknown> = { [paramMapping]: arg };
-      applyMethodAliasDefaults(methodName, singleRes);
-      return singleRes;
-    }
-    if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
-      const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
-      applyMethodAliasDefaults(methodName, singleRes);
-      return singleRes;
-    }
-    throw new ValidationError(
-      `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
-    );
-  }
-
-  // Object arg — pass through and normalize keys
-  if (typeof arg === "object" && arg !== null && !Array.isArray(arg)) {
-    if (hasDirtyMigrationObjectKeys(groupName, arg)) {
-      return arg;
-    }
-    const normalized: Record<string, unknown> = isPreserveSnakeConflictMethod(
-      methodName,
-      scopedKey,
-      groupName,
-    )
-      ? normalizeVacuumDumpObjectArg(arg as Record<string, unknown>)
-      : {};
-    if (!isPreserveSnakeConflictMethod(methodName, scopedKey, groupName)) {
-      for (const [key, value] of Object.entries(arg)) {
-        const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-          letter.toUpperCase(),
-        );
-        const existing = normalized[camelKey];
-        const existingIsBlank = isBlankOrQuotedBlankStr(existing);
-        const valueIsBlank = isBlankOrQuotedBlankStr(value);
-        if (
-          existing === undefined ||
-          ((existing === null || existingIsBlank) &&
-            value !== null &&
-            value !== undefined &&
-            !valueIsBlank) ||
-          (key === camelKey &&
-            value !== null &&
-            value !== undefined &&
-            (!valueIsBlank || existing === null || existingIsBlank))
-        ) {
-          Object.defineProperty(normalized, camelKey, {
-            value,
-            enumerable: true,
-            writable: true,
-            configurable: true,
-          });
-        }
-      }
-    }
-    if (
-      methodName === "valid" ||
-      scopedKey === "json.valid" ||
-      methodName === "pretty" ||
-      scopedKey === "json.pretty" ||
-      methodName === "format" ||
-      scopedKey === "json.format" ||
-      methodName === "prettyPrint" ||
-      scopedKey === "json.prettyPrint"
-    ) {
-      if (Object.prototype.toString.call(arg) !== "[object Object]") {
-        return { json: arg };
-      }
-      if (Object.keys(normalized).length > 0) {
-        const jsonOptionKeys = new Set([
-          "json",
-          "data",
-          "value",
-          "text",
-          "str",
-          "input",
-          "doc",
-          "document",
-        ]);
-        if (Object.keys(normalized).some((k) => !jsonOptionKeys.has(k))) {
-          return { json: arg };
-        }
-      }
-    }
-    if (!preserveFilter) {
-      applyConditionPolymorphism(normalized);
-    }
-    applyMethodAliasDefaults(methodName, normalized);
-    return normalized;
-  }
-
-  // Primitive or array arg — use positional mapping
-  if (
-    typeof arg === "string" ||
-    typeof arg === "number" ||
-    typeof arg === "bigint" ||
-    typeof arg === "boolean" ||
-    Array.isArray(arg)
-  ) {
-    if (
-      Array.isArray(arg) &&
-      groupName === "geo" &&
-      (methodName === "distance" ||
-        methodName === "dist" ||
-        methodName === "geoDistance")
-    ) {
-      return { points: arg };
-    }
-    if (
-      Array.isArray(arg) &&
-      arg.length > 0 &&
-      arg.every((item) => typeof item === "string") &&
-      (methodName === "detectQueryAnomalies" ||
-        methodName === "anomalies" ||
-        methodName === "detectAnomalies" ||
-        methodName === "queryAnomalies")
-    ) {
-      return { columns: arg };
-    }
-    if (typeof paramMapping === "string") {
-      if (Array.isArray(arg) && SENTIMENT_METHODS.has(methodName)) {
-        if (arg.length === 0) return {};
-        if (arg.length === 1) {
-          return normalizeSingleArg(
-            arg[0], methodName, scopedKey, groupName, paramMapping,
-            preserveFilter, isListTables, isListViews, isListVirtualTables,
-          );
-        }
-        const sentRes = normalizeTextSentiment(arg, methodName, scopedKey, preserveFilter);
-        if (sentRes !== undefined) return sentRes;
-      }
-      if (
-        Array.isArray(arg) &&
-        (methodName === "spatialiteLoad" ||
-          methodName === "load" ||
-          scopedKey === "geo.spatialiteLoad" ||
-          scopedKey === "geo.load" ||
-          groupName === "transactions" ||
-          (groupName === "monitoring" &&
-            (methodName !== "pragmaCompileOptions" &&
-            methodName !== "compileOptions"
-              ? true
-              : arg.every(
-                  (item) =>
-                    item === null ||
-                    item === undefined ||
-                    (typeof item === "object" && !Array.isArray(item)),
-                ))))
-      ) {
-        if (arg.length === 0) return {};
-        const filtered = arg.some((a) => a !== null && a !== undefined)
-          ? arg.filter((a) => a !== null && a !== undefined)
-          : arg;
-        if (
-          filtered.length >= 2 &&
-          (groupName === "monitoring" || groupName === "transactions")
-        ) {
-          return normalizeStringParamMapping(paramMapping, filtered, methodName, scopedKey);
-        }
-        if (filtered.length >= 1) {
-          return normalizeSingleArg(filtered[0], methodName, scopedKey, groupName, paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables);
-        }
-      }
-      const singleRes: Record<string, unknown> = { [paramMapping]: arg };
-      applyMethodAliasDefaults(methodName, singleRes);
-      return singleRes;
-    }
-    if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
-      if (
-        Array.isArray(arg) &&
-        (CSV_ADMIN_METHODS.has(methodName) ||
-          isAdminAnalyzeMethod(methodName, scopedKey, groupName) ||
-          groupName === "schema" ||
-          groupName === "geo" ||
-          groupName === "json" ||
-          (groupName === "vector" &&
-            !["normalize", "vectorNormalize", "distance", "vectorDistance", "similarity"].includes(methodName)) ||
-          (groupName === "text" &&
-            (!COLUMNS_ARRAY_METHODS.has(methodName) || isNonColumnsTuple(arg))) ||
-          (groupName === "stats" &&
-            (!COLUMNS_ARRAY_METHODS.has(methodName) ||
-              isNonColumnsTuple(arg)) &&
-            (!ORDER_BY_SET_METHODS.has(methodName) ||
-              isNonOrderByTuple(arg))))
-      ) {
-        if (arg.length === 0) return {};
-        if (arg.length === 1) {
-          return normalizeSingleArg(arg[0], methodName, scopedKey, groupName, paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables);
-        }
-        return normalizeArrayParamMapping(methodName, arg, groupName, scopedKey, paramMapping, isListTables, false, isListViews, isListVirtualTables, preserveFilter);
-      }
-      const adminRes = normalizeSingleArgAdminIntrospection(arg, methodName, scopedKey, groupName);
-      if (adminRes !== undefined) {
-        applyMethodAliasDefaults(methodName, adminRes);
-        return adminRes;
-      }
-      const schemaTextStatsRes = normalizeSingleArgSchemaTextStats(arg, methodName, scopedKey, groupName, isListTables, isListViews, isListVirtualTables);
-      if (schemaTextStatsRes !== undefined) {
-        applyMethodAliasDefaults(methodName, schemaTextStatsRes);
-        return schemaTextStatsRes;
-      }
-      const singleRes: Record<string, unknown> = { [paramMapping[0]]: arg };
-      applyMethodAliasDefaults(methodName, singleRes);
-      return singleRes;
-    }
-
-    throw new ValidationError(
-      `Positional arguments are not supported for method: ${methodName}. Please use an options object.`,
-    );
-  }
-
-  return arg;
 }

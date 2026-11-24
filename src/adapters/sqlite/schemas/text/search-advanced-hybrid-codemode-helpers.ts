@@ -102,20 +102,16 @@ export function hasOwnProtoOrSymbols(obj: object): boolean {
  * When `allowVectorSlots` is true, permits numeric/BigInt TypedArrays and binary buffers
  * strictly inside hybrid vector slots.
  */
-export function hasCodeModeDirtySearchValue(
-  val: unknown,
+function hasCodeModeDirtySearchArrayOrSet(
+  val: readonly unknown[] | Set<unknown>,
   allowVectorSlots: boolean,
-  seen = new WeakSet(),
+  seen: WeakSet<object>,
 ): boolean {
-  if (val === null || val === undefined) return false;
-  if (typeof val === "symbol" || typeof val === "function") return true;
-  if (typeof val !== "object") return false;
-  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
-  if (isNonPlainObject(val)) return true;
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) return true;
-    seen.add(val);
-    try {
+  const isArr = Array.isArray(val);
+  if (hasExtraContainerProperties(val, isArr)) return true;
+  seen.add(val);
+  try {
+    if (isArr) {
       for (let i = 0; i < val.length; i++) {
         if (
           !Object.hasOwn(val, String(i)) ||
@@ -125,24 +121,23 @@ export function hasCodeModeDirtySearchValue(
         }
       }
       return false;
-    } finally {
-      seen.delete(val);
     }
-  }
-  if (isSetInstance(val)) {
-    if (hasExtraContainerProperties(val, false)) return true;
-    seen.add(val);
-    try {
-      for (const item of val) {
-        if (hasCodeModeDirtySearchValue(item, allowVectorSlots, seen)) {
-          return true;
-        }
+    for (const item of val) {
+      if (hasCodeModeDirtySearchValue(item, allowVectorSlots, seen)) {
+        return true;
       }
-      return false;
-    } finally {
-      seen.delete(val);
     }
+    return false;
+  } finally {
+    seen.delete(val);
   }
+}
+
+function hasCodeModeDirtySearchMapOrRecord(
+  val: Map<unknown, unknown> | Record<string, unknown>,
+  allowVectorSlots: boolean,
+  seen: WeakSet<object>,
+): boolean {
   if (isMapInstance(val)) {
     if (hasExtraContainerProperties(val, false)) return true;
     seen.add(val);
@@ -166,23 +161,39 @@ export function hasCodeModeDirtySearchValue(
       seen.delete(val);
     }
   }
-  if (isRecord(val)) {
-    seen.add(val);
-    try {
-      for (const [k, v] of Object.entries(val)) {
-        const allowVec = allowVectorSlots && HYBRID_VECTOR_KEYS.has(k);
-        if (
-          allowVec
-            ? !isAllowedVectorVal(v, seen)
-            : hasCodeModeDirtySearchValue(v, allowVectorSlots, seen)
-        ) {
-          return true;
-        }
+  seen.add(val);
+  try {
+    for (const [k, v] of Object.entries(val)) {
+      const allowVec = allowVectorSlots && HYBRID_VECTOR_KEYS.has(k);
+      if (
+        allowVec
+          ? !isAllowedVectorVal(v, seen)
+          : hasCodeModeDirtySearchValue(v, allowVectorSlots, seen)
+      ) {
+        return true;
       }
-      return false;
-    } finally {
-      seen.delete(val);
     }
+    return false;
+  } finally {
+    seen.delete(val);
+  }
+}
+
+export function hasCodeModeDirtySearchValue(
+  val: unknown,
+  allowVectorSlots: boolean,
+  seen = new WeakSet(),
+): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "symbol" || typeof val === "function") return true;
+  if (typeof val !== "object") return false;
+  if (seen.has(val) || hasForbiddenCoreOwnKeys(val)) return true;
+  if (isNonPlainObject(val)) return true;
+  if (Array.isArray(val) || isSetInstance(val)) {
+    return hasCodeModeDirtySearchArrayOrSet(val, allowVectorSlots, seen);
+  }
+  if (isMapInstance(val) || isRecord(val)) {
+    return hasCodeModeDirtySearchMapOrRecord(val, allowVectorSlots, seen);
   }
   return false;
 }

@@ -11,90 +11,214 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
 import {
   FuzzySearchOutputSchema,
   SoundexOutputSchema,
   FuzzyMatchSchema,
   PhoneticMatchSchema,
 } from "../../schemas/text.js";
-import { levenshtein, metaphone, soundex } from "./formatting.js";
+import { metaphone, soundex } from "./formatting.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import {
   getTableColumnSet,
   formatRegexTable,
   resolveBareColumnName,
-  extractRowId,
   buildRegexSelectSql,
   buildRegexWhereClause,
-  sanitizeCleanRow,
-  truncateSurrogateSafe,
 } from "./helpers.js";
 import {
   resolveFuzzyMatchRequest,
   resolvePhoneticMatchRequest,
 } from "./search-query.js";
+import {
+  validateZeroMatchWhereClause,
+  collectFuzzyMatches,
+  collectPhoneticMatches,
+} from "./search-helpers.js";
 
-function normalizeSearchCellValue(rawValue: unknown): string {
-  let value = "";
-  if (typeof rawValue === "string") {
-    value = rawValue;
-  } else if (
-    typeof rawValue === "number" ||
-    typeof rawValue === "boolean" ||
-    typeof rawValue === "bigint"
-  ) {
-    value = String(rawValue);
-  } else if (rawValue !== null && rawValue !== undefined) {
-    if (
-      (typeof Buffer !== "undefined" && Buffer.isBuffer(rawValue)) ||
-      rawValue instanceof Uint8Array
-    ) {
-      try {
-        const slice =
-          rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
-        value = new TextDecoder().decode(slice);
-      } catch {
-        value = "";
-      }
-    } else if (typeof rawValue === "object") {
-      try {
-        value = JSON.stringify(
-          rawValue,
-          (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-          2,
-        );
-      } catch {
-        value = "";
-      }
-    }
-  }
-  return value.length > 32768 ? truncateSurrogateSafe(value, 32768) : value;
+interface SearchColumnContext {
+  table: string;
+  existingColumns: Set<string>;
+  colName: string;
+  column: string;
+  extraWhereSql: string;
+  whereParams: unknown[];
 }
 
-/**
- * Validate `extraWhereSql` when a search yields zero tokens or zero phonetic codes
- * so invalid `whereClause` columns, SQL syntax errors, or `isExpression` conditions
- * still raise structured errors instead of silently succeeding.
- */
-async function validateZeroMatchWhereClause(
+async function prepareTextSearchColumnContext(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  tableCheck: { schema: string; table: string },
+  resolvedCol: string,
+  filterInput: Parameters<typeof buildRegexWhereClause>[4],
+): Promise<SearchColumnContext> {
+  const table = formatRegexTable(rawTable, tableCheck);
+  const existingColumns = await getTableColumnSet(adapter, tableCheck);
+  const colName = resolveBareColumnName(
+    resolvedCol,
+    tableCheck.table,
+    existingColumns,
+    tableCheck.schema,
+  );
+  const column =
+    !existingColumns.has(colName.toLowerCase()) &&
+    ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
+      ? colName.toLowerCase()
+      : quoteSingleIdentifier(colName);
+
+  const { whereSql: extraWhereSql, whereParams } = await buildRegexWhereClause(
+    adapter,
+    rawTable,
+    table,
+    tableCheck.table,
+    filterInput,
+    existingColumns,
+  );
+  return {
+    table,
+    existingColumns,
+    colName,
+    column,
+    extraWhereSql,
+    whereParams,
+  };
+}
+
+function formatTextSearchColExpr(column: string): string {
+  return isJsonbSupported()
+    ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
+    : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
+}
+
+async function executeTextSearchColumnQuery(
   adapter: SqliteAdapter,
   table: string,
   tableCheck: { schema: string; table: string },
+  column: string,
+  selectExpr: string,
   extraWhereSql: string,
   whereParams: unknown[],
-): Promise<void> {
-  if (extraWhereSql === "") return;
-  const validateWhereSelect = await buildRegexSelectSql(
+): Promise<Record<string, unknown>[]> {
+  const queryParams: unknown[] = [];
+  const baseSql = await buildRegexSelectSql(
     adapter,
     table,
     tableCheck,
-    "1 AS __ok__",
+    selectExpr,
   );
-  await adapter.executeReadQuery(
-    `${validateWhereSelect} WHERE ${extraWhereSql} LIMIT 1`,
-    whereParams,
+  const whereParts = [`${column} IS NOT NULL`];
+  if (extraWhereSql !== "") {
+    whereParts.push(`(${extraWhereSql})`);
+    queryParams.push(...whereParams);
+  }
+  const result = await adapter.executeReadQuery(
+    `${baseSql} WHERE ${whereParts.join(" AND ")} LIMIT 10000`,
+    queryParams,
   );
+  return result.rows ?? [];
+}
+
+async function runFuzzyQueryAndFormatResponse(
+  adapter: SqliteAdapter,
+  input: Awaited<ReturnType<typeof resolveFuzzyMatchRequest>>["input"],
+  tableCheck: { schema: string; table: string },
+  ctx: SearchColumnContext,
+  searchTokens: string[],
+): Promise<Record<string, unknown>> {
+  const colExpr = formatTextSearchColExpr(ctx.column);
+  const fuzzyValAlias = ctx.existingColumns.has("__mcp_fuzzy_value__")
+    ? "__mcp_internal_fuzzy_val_99__"
+    : "__mcp_fuzzy_value__";
+  const rows = await executeTextSearchColumnQuery(
+    adapter,
+    ctx.table,
+    tableCheck,
+    ctx.column,
+    `${colExpr} AS ${fuzzyValAlias}`,
+    ctx.extraWhereSql,
+    ctx.whereParams,
+  );
+
+  const matches = collectFuzzyMatches(
+    rows,
+    fuzzyValAlias,
+    ctx.colName,
+    input.search,
+    searchTokens,
+    input.tokenize,
+    input.maxDistance,
+  );
+  matches.sort((a, b) => a.distance - b.distance);
+  const startIdx = input.offset ?? 0;
+
+  return {
+    success: true,
+    matchCount: matches.length,
+    tokenized: input.tokenize,
+    matches: matches.slice(startIdx, startIdx + input.limit),
+  };
+}
+
+async function handleFuzzyMatch(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const { input, tableCheck, resolvedCol } = await resolveFuzzyMatchRequest(
+      adapter,
+      params,
+      context.isCodeMode === true,
+    );
+
+    const colCtx = await prepareTextSearchColumnContext(
+      adapter,
+      input.table,
+      tableCheck,
+      resolvedCol,
+      input,
+    );
+
+    const searchTokens = input.tokenize
+      ? input.search
+          .split(/[\s\p{P}]+/u)
+          .filter((t) => t.length > 0)
+          .slice(0, 50)
+      : [];
+
+    if (
+      input.search.length === 0 ||
+      (input.tokenize && searchTokens.length === 0)
+    ) {
+      await validateZeroMatchWhereClause(
+        adapter,
+        colCtx.table,
+        tableCheck,
+        colCtx.extraWhereSql,
+        colCtx.whereParams,
+      );
+      return {
+        success: true,
+        matchCount: 0,
+        tokenized: input.tokenize,
+        matches: [],
+      };
+    }
+
+    return await runFuzzyQueryAndFormatResponse(
+      adapter,
+      input,
+      tableCheck,
+      colCtx,
+      searchTokens,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
@@ -107,191 +231,115 @@ export function createFuzzyMatchTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: FuzzySearchOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Fuzzy Match"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      try {
-        const { input, tableCheck, resolvedCol } =
-          await resolveFuzzyMatchRequest(
-            adapter,
-            params,
-            context.isCodeMode === true,
-          );
-
-        const table = formatRegexTable(input.table, tableCheck);
-        const existingColumns = await getTableColumnSet(adapter, tableCheck);
-        const colName = resolveBareColumnName(
-          resolvedCol,
-          tableCheck.table,
-          existingColumns,
-          tableCheck.schema,
-        );
-        const column =
-          !existingColumns.has(colName.toLowerCase()) &&
-          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
-            ? colName.toLowerCase()
-            : quoteSingleIdentifier(colName);
-
-        const { whereSql: extraWhereSql, whereParams } =
-          await buildRegexWhereClause(
-            adapter,
-            input.table,
-            table,
-            tableCheck.table,
-            input,
-            existingColumns,
-          );
-
-        const searchTokens = input.tokenize
-          ? input.search
-              .split(/[\s\p{P}]+/u)
-              .filter((t) => t.length > 0)
-              .slice(0, 50)
-          : [];
-
-        if (
-          input.search.length === 0 ||
-          (input.tokenize && searchTokens.length === 0)
-        ) {
-          await validateZeroMatchWhereClause(
-            adapter,
-            table,
-            tableCheck,
-            extraWhereSql,
-            whereParams,
-          );
-          return {
-            success: true,
-            matchCount: 0,
-            tokenized: input.tokenize,
-            matches: [],
-          };
-        }
-
-        const colExpr = isJsonbSupported()
-          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
-          : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
-        const fuzzyValAlias = existingColumns.has("__mcp_fuzzy_value__")
-          ? "__mcp_internal_fuzzy_val_99__"
-          : "__mcp_fuzzy_value__";
-        const selectCols = `${colExpr} AS ${fuzzyValAlias}`;
-        const baseSql = await buildRegexSelectSql(
-          adapter,
-          table,
-          tableCheck,
-          selectCols,
-        );
-        const whereParts = [`${column} IS NOT NULL`];
-        if (extraWhereSql !== "") {
-          whereParts.push(`(${extraWhereSql})`);
-          queryParams.push(...whereParams);
-        }
-        const query = `${baseSql} WHERE ${whereParts.join(" AND ")} LIMIT 10000`;
-        const result = await adapter.executeReadQuery(query, queryParams);
-
-        const matches: {
-          rowid?: number | string;
-          value: string;
-          matchedToken?: string;
-          tokenDistance?: number;
-          distance: number;
-        }[] = [];
-
-        const rows = result.rows ?? [];
-        for (let i = 0; i < rows.length; i++) {
-          const row = rows[i];
-          if (!row) continue;
-          const rawValue = row[fuzzyValAlias] ?? row[colName];
-          const rowid = extractRowId(row, i + 1);
-          const value = normalizeSearchCellValue(rawValue);
-
-          if (input.tokenize) {
-            const valueTokens = value
-              .split(/[\s\p{P}]+/u)
-              .filter((t) => t.length > 0)
-              .slice(0, 200);
-            if (valueTokens.length === 0) continue;
-
-            // Only pre-seed with full-string distance when search has multiple tokens
-            let bestDistance =
-              searchTokens.length > 1
-                ? levenshtein(input.search, value, input.maxDistance)
-                : input.maxDistance + 1;
-            let bestToken = "";
-
-            for (const sToken of searchTokens) {
-              for (const vToken of valueTokens) {
-                const dist = levenshtein(sToken, vToken, input.maxDistance);
-                if (
-                  dist < bestDistance ||
-                  (dist === bestDistance && bestToken === "")
-                ) {
-                  bestDistance = dist;
-                  bestToken = vToken;
-                }
-                if (bestDistance === 0 && bestToken !== "") break;
-              }
-              if (bestDistance === 0 && bestToken !== "") break;
-            }
-
-            if (bestDistance <= input.maxDistance) {
-              const matchObj: {
-                rowid?: number | string;
-                value: string;
-                matchedToken?: string;
-                tokenDistance?: number;
-                distance: number;
-              } = {
-                rowid,
-                value:
-                  value.length > 255
-                    ? truncateSurrogateSafe(value, 252, "...")
-                    : value,
-                tokenDistance: bestDistance,
-                distance: bestDistance,
-              };
-              if (bestToken) {
-                matchObj.matchedToken =
-                  bestToken.length > 255
-                    ? truncateSurrogateSafe(bestToken, 252, "...")
-                    : bestToken;
-              }
-              matches.push(matchObj);
-            }
-          } else {
-            const distance = levenshtein(
-              input.search,
-              value,
-              input.maxDistance,
-            );
-            if (distance <= input.maxDistance) {
-              matches.push({
-                rowid,
-                value:
-                  value.length > 255
-                    ? truncateSurrogateSafe(value, 252, "...")
-                    : value,
-                distance,
-              });
-            }
-          }
-        }
-
-        // Sort by distance (ascending) and paginate
-        matches.sort((a, b) => a.distance - b.distance);
-        const startIdx = input.offset ?? 0;
-        const limited = matches.slice(startIdx, startIdx + input.limit);
-
-        return {
-          success: true,
-          matchCount: matches.length,
-          tokenized: input.tokenize,
-          matches: limited,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleFuzzyMatch(adapter, params, context),
   };
+}
+
+async function runPhoneticQueryAndFormatResponse(
+  adapter: SqliteAdapter,
+  input: Awaited<ReturnType<typeof resolvePhoneticMatchRequest>>["input"],
+  tableCheck: { schema: string; table: string },
+  ctx: SearchColumnContext,
+  algorithm: "soundex" | "metaphone",
+  searchCodes: string[],
+  computeCode: (word: string) => string,
+): Promise<Record<string, unknown>> {
+  const primarySearchCode =
+    searchCodes[0] ?? (algorithm === "soundex" ? "0000" : "");
+  const colExpr = formatTextSearchColExpr(ctx.column);
+  const phoneticValAlias = ctx.existingColumns.has("__mcp_phonetic_value__")
+    ? "__mcp_internal_phonetic_val_99__"
+    : "__mcp_phonetic_value__";
+  const selectCols = input.includeRowData
+    ? `*, ${colExpr} AS ${phoneticValAlias}`
+    : `${colExpr} AS ${phoneticValAlias}`;
+  const rows = await executeTextSearchColumnQuery(
+    adapter,
+    ctx.table,
+    tableCheck,
+    ctx.column,
+    selectCols,
+    ctx.extraWhereSql,
+    ctx.whereParams,
+  );
+
+  const matches = collectPhoneticMatches(
+    rows,
+    phoneticValAlias,
+    ctx.colName,
+    searchCodes,
+    computeCode,
+    input.includeRowData,
+    ctx.existingColumns,
+  );
+
+  const startIdx = input.offset ?? 0;
+  return {
+    success: true,
+    searchCode: primarySearchCode,
+    matchCount: matches.length,
+    matches: matches.slice(startIdx, startIdx + input.limit),
+  };
+}
+
+async function handlePhoneticMatch(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const { input, tableCheck, resolvedCol, algorithm } =
+      await resolvePhoneticMatchRequest(
+        adapter,
+        params,
+        context.isCodeMode === true,
+      );
+
+    const colCtx = await prepareTextSearchColumnContext(
+      adapter,
+      input.table,
+      tableCheck,
+      resolvedCol,
+      input,
+    );
+
+    const computeCode = algorithm === "metaphone" ? metaphone : soundex;
+    const searchWords = input.search
+      .split(/[\s\p{P}]+/u)
+      .filter((w) => w.length > 0);
+    const searchCodes = Array.from(
+      new Set(searchWords.map((w) => computeCode(w))),
+    ).filter((code) => code !== "0000" && code !== "");
+
+    if (searchCodes.length === 0) {
+      await validateZeroMatchWhereClause(
+        adapter,
+        colCtx.table,
+        tableCheck,
+        colCtx.extraWhereSql,
+        colCtx.whereParams,
+      );
+      return {
+        success: true,
+        searchCode: algorithm === "soundex" ? "0000" : "",
+        matchCount: 0,
+        matches: [],
+      };
+    }
+
+    return await runPhoneticQueryAndFormatResponse(
+      adapter,
+      input,
+      tableCheck,
+      colCtx,
+      algorithm,
+      searchCodes,
+      computeCode,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 /**
@@ -309,159 +357,8 @@ export function createPhoneticMatchTool(
     outputSchema: SoundexOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Phonetic Match"),
-    handler: async (params: unknown, context: RequestContext) => {
-      try {
-        const { input, tableCheck, resolvedCol, algorithm } =
-          await resolvePhoneticMatchRequest(
-            adapter,
-            params,
-            context.isCodeMode === true,
-          );
-        const queryParams: unknown[] = [];
-
-        const table = formatRegexTable(input.table, tableCheck);
-        const existingColumns = await getTableColumnSet(adapter, tableCheck);
-        const colName = resolveBareColumnName(
-          resolvedCol,
-          tableCheck.table,
-          existingColumns,
-          tableCheck.schema,
-        );
-        const column =
-          !existingColumns.has(colName.toLowerCase()) &&
-          ["rowid", "_rowid_", "oid"].includes(colName.toLowerCase())
-            ? colName.toLowerCase()
-            : quoteSingleIdentifier(colName);
-
-        const { whereSql: extraWhereSql, whereParams } =
-          await buildRegexWhereClause(
-            adapter,
-            input.table,
-            table,
-            tableCheck.table,
-            input,
-            existingColumns,
-          );
-
-        const computeCode = algorithm === "metaphone" ? metaphone : soundex;
-        const searchWords = input.search
-          .split(/[\s\p{P}]+/u)
-          .filter((w) => w.length > 0);
-        const searchCodes = Array.from(
-          new Set(searchWords.map((w) => computeCode(w))),
-        ).filter((code) => code !== "0000" && code !== "");
-
-        // If the search string contains no letters, it produces a null phonetic code.
-        // Return 0 matches instead of falsely matching all numbers/symbols in the database.
-        if (searchCodes.length === 0) {
-          await validateZeroMatchWhereClause(
-            adapter,
-            table,
-            tableCheck,
-            extraWhereSql,
-            whereParams,
-          );
-          return {
-            success: true,
-            searchCode: algorithm === "soundex" ? "0000" : "",
-            matchCount: 0,
-            matches: [],
-          };
-        }
-
-        const primarySearchCode =
-          searchCodes[0] ?? (algorithm === "soundex" ? "0000" : "");
-
-        const colExpr = isJsonbSupported()
-          ? `CASE WHEN typeof(${column}) = 'blob' AND COALESCE(json_valid(${column}, 8), 0) = 1 THEN json(${column}) WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`
-          : `CASE WHEN typeof(${column}) = 'integer' AND (${column} > 9007199254740991 OR ${column} < -9007199254740991) THEN CAST(${column} AS TEXT) ELSE ${column} END`;
-        const phoneticValAlias = existingColumns.has("__mcp_phonetic_value__")
-          ? "__mcp_internal_phonetic_val_99__"
-          : "__mcp_phonetic_value__";
-        const selectCols = input.includeRowData
-          ? `*, ${colExpr} AS ${phoneticValAlias}`
-          : `${colExpr} AS ${phoneticValAlias}`;
-        const baseSql = await buildRegexSelectSql(
-          adapter,
-          table,
-          tableCheck,
-          selectCols,
-        );
-        const whereParts = [`${column} IS NOT NULL`];
-        if (extraWhereSql !== "") {
-          whereParts.push(`(${extraWhereSql})`);
-          queryParams.push(...whereParams);
-        }
-        const query = `${baseSql} WHERE ${whereParts.join(" AND ")} LIMIT 10000`;
-        const result = await adapter.executeReadQuery(query, queryParams);
-
-        const matches: {
-          rowid?: number | string;
-          value: string;
-          phoneticCode: string;
-          row?: Record<string, unknown>;
-        }[] = [];
-
-        const rows = result.rows ?? [];
-        for (let i = 0; i < rows.length; i++) {
-          const row = rows[i];
-          if (!row) continue;
-          const rawValue = row[phoneticValAlias] ?? row[colName];
-          const rowid = extractRowId(row, i + 1);
-          const value = normalizeSearchCellValue(rawValue);
-          const words = value
-            .split(/[\s\p{P}]+/u)
-            .filter((w) => w.length > 0)
-            .slice(0, 500);
-
-          for (const word of words) {
-            const code = computeCode(word);
-            if (searchCodes.includes(code)) {
-              const match: {
-                rowid?: number | string;
-                value: string;
-                phoneticCode: string;
-                row?: Record<string, unknown>;
-              } = {
-                rowid,
-                value:
-                  value.length > 255
-                    ? truncateSurrogateSafe(value, 252, "...")
-                    : value,
-                phoneticCode: code,
-              };
-              if (input.includeRowData) {
-                const cleanRow: Record<string, unknown> = {};
-                for (const [k, v] of Object.entries(row)) {
-                  if (
-                    (k !== "__mcp_rowid__" ||
-                      existingColumns.has("__mcp_rowid__")) &&
-                    k !== "__mcp_internal_rowid_99__" &&
-                    k !== phoneticValAlias
-                  ) {
-                    cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
-                  }
-                }
-                sanitizeCleanRow(cleanRow);
-                match.row = cleanRow;
-              }
-              matches.push(match);
-              break; // Only match once per row
-            }
-          }
-        }
-
-        const startIdx = input.offset ?? 0;
-        return {
-          success: true,
-          searchCode: primarySearchCode,
-          matchCount: matches.length,
-          matches: matches.slice(startIdx, startIdx + input.limit),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handlePhoneticMatch(adapter, params, context),
   };
 }
 

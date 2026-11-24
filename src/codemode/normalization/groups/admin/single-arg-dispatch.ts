@@ -88,6 +88,124 @@ import {
   normalizeAdminBackupSingleArg,
 } from "./backup-analyze-helpers.js";
 
+interface AdminSingleArgDispatcher {
+  readonly matches: (
+    methodName: string,
+    scopedKey: string | undefined,
+    groupName: string | undefined,
+  ) => boolean;
+  readonly normalize: (
+    arg: unknown,
+    methodName: string,
+    scopedKey: string | undefined,
+    groupName: string | undefined,
+  ) => unknown;
+}
+
+const ADMIN_SINGLE_ARG_DISPATCHERS: readonly AdminSingleArgDispatcher[] = [
+  {
+    matches: (m, s, g) => isAdminBackupMethod(m, s, g),
+    normalize: (arg) => normalizeAdminBackupSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminAnalyzeMethod(m, s, g),
+    normalize: (arg) => normalizeAdminAnalyzeSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) =>
+      isAdminIntegrityCheckMethod(m, s, g) || isAdminOptimizeMethod(m, s, g),
+    normalize: (arg, m, s) =>
+      normalizeAdminIntegrityCheckOptimizeSingleArg(arg, m, s),
+  },
+  {
+    matches: (m, s, g) =>
+      isAdminRestoreMethod(m, s, g) || isAdminVerifyBackupMethod(m, s, g),
+    normalize: (arg, m, s, g) =>
+      normalizeAdminRestoreVerifySingleArg(arg, m, s, g),
+  },
+  {
+    matches: (m, s, g) => isAdminPragmaDatabaseListMethod(m, s, g),
+    normalize: (arg, m) => normalizeAdminPragmaDatabaseListSingleArg(arg, m),
+  },
+  {
+    matches: (m, s, g) => isAdminIndexStatsMethod(m, s, g),
+    normalize: (arg, m, s) => normalizeAdminIndexStatsSingleArg(arg, m, s),
+  },
+  {
+    matches: (m, s, g) => isAdminPragmaOptimizeMethod(m, s, g),
+    normalize: (arg, m, s) =>
+      normalizeAdminPragmaOptimizeSingleArg(arg, m, s),
+  },
+  {
+    matches: (m, s, g) => isAdminPragmaSettingsMethod(m, s, g),
+    normalize: (arg) => normalizeAdminPragmaSettingsSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminPragmaTableInfoMethod(m, s, g),
+    normalize: (arg) => normalizeAdminPragmaTableInfoSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminDbstatMethod(m, s, g),
+    normalize: (arg) => normalizeAdminDbstatSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminVacuumMethod(m, s, g),
+    normalize: (arg) => normalizeAdminVacuumSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminListVirtualTablesMethod(m, s, g),
+    normalize: (arg) => normalizeAdminListVirtualTablesSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminCreateCsvMethod(m, s, g),
+    normalize: (arg) => normalizeAdminCreateCsvSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminAnalyzeCsvMethod(m, s, g),
+    normalize: (arg) => normalizeAdminAnalyzeCsvSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminVirtualTableInfoMethod(m, s, g),
+    normalize: (arg) => normalizeAdminVirtualTableInfoSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminDropVirtualTableMethod(m, s, g),
+    normalize: (arg) => normalizeAdminDropVirtualTableSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminCreateRtreeMethod(m, s, g),
+    normalize: (arg) => normalizeAdminCreateRtreeSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminCreateSeriesMethod(m, s, g),
+    normalize: (arg) => normalizeAdminCreateSeriesSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminAttachMethod(m, s, g),
+    normalize: (arg) => normalizeAdminAttachSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminDetachMethod(m, s, g),
+    normalize: (arg) => normalizeAdminDetachSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminVacuumIntoMethod(m, s, g),
+    normalize: (arg) => normalizeAdminVacuumIntoSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminDumpMethod(m, s, g),
+    normalize: (arg) => normalizeAdminDumpSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminReindexMethod(m, s, g),
+    normalize: (arg) => normalizeAdminReindexSingleArg(arg),
+  },
+  {
+    matches: (m, s, g) => isAdminWalMethod(m, s, g),
+    normalize: (arg) => normalizeAdminWalSingleArg(arg),
+  },
+];
+
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
  * stripping and `snake_case` collapsing. Returns `handled: false` otherwise.
@@ -98,164 +216,13 @@ export function tryNormalizeAdminSingleArg(
   scopedKey: string | undefined,
   groupName?: string,
 ): { handled: true; value: unknown } | { handled: false } {
-  if (isAdminBackupMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminBackupSingleArg(arg),
-    };
-  }
-  if (isAdminAnalyzeMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminAnalyzeSingleArg(arg),
-    };
-  }
-  if (
-    isAdminIntegrityCheckMethod(methodName, scopedKey, groupName) ||
-    isAdminOptimizeMethod(methodName, scopedKey, groupName)
-  ) {
-    return {
-      handled: true,
-      value: normalizeAdminIntegrityCheckOptimizeSingleArg(
-        arg,
-        methodName,
-        scopedKey,
-      ),
-    };
-  }
-  if (
-    isAdminRestoreMethod(methodName, scopedKey, groupName) ||
-    isAdminVerifyBackupMethod(methodName, scopedKey, groupName)
-  ) {
-    return {
-      handled: true,
-      value: normalizeAdminRestoreVerifySingleArg(
-        arg,
-        methodName,
-        scopedKey,
-        groupName,
-      ),
-    };
-  }
-  if (isAdminPragmaDatabaseListMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminPragmaDatabaseListSingleArg(arg, methodName),
-    };
-  }
-  if (isAdminIndexStatsMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminIndexStatsSingleArg(arg, methodName, scopedKey),
-    };
-  }
-  if (isAdminPragmaOptimizeMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminPragmaOptimizeSingleArg(arg, methodName, scopedKey),
-    };
-  }
-  if (isAdminPragmaSettingsMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminPragmaSettingsSingleArg(arg),
-    };
-  }
-  if (isAdminPragmaTableInfoMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminPragmaTableInfoSingleArg(arg),
-    };
-  }
-  if (isAdminDbstatMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminDbstatSingleArg(arg),
-    };
-  }
-  if (isAdminVacuumMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminVacuumSingleArg(arg),
-    };
-  }
-  if (isAdminListVirtualTablesMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminListVirtualTablesSingleArg(arg),
-    };
-  }
-  if (isAdminCreateCsvMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminCreateCsvSingleArg(arg),
-    };
-  }
-  if (isAdminAnalyzeCsvMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminAnalyzeCsvSingleArg(arg),
-    };
-  }
-  if (isAdminVirtualTableInfoMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminVirtualTableInfoSingleArg(arg),
-    };
-  }
-  if (isAdminDropVirtualTableMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminDropVirtualTableSingleArg(arg),
-    };
-  }
-  if (isAdminCreateRtreeMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminCreateRtreeSingleArg(arg),
-    };
-  }
-  if (isAdminCreateSeriesMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminCreateSeriesSingleArg(arg),
-    };
-  }
-  if (isAdminAttachMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminAttachSingleArg(arg),
-    };
-  }
-  if (isAdminDetachMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminDetachSingleArg(arg),
-    };
-  }
-  if (isAdminVacuumIntoMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminVacuumIntoSingleArg(arg),
-    };
-  }
-  if (isAdminDumpMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminDumpSingleArg(arg),
-    };
-  }
-  if (isAdminReindexMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminReindexSingleArg(arg),
-    };
-  }
-  if (isAdminWalMethod(methodName, scopedKey, groupName)) {
-    return {
-      handled: true,
-      value: normalizeAdminWalSingleArg(arg),
-    };
+  for (const dispatcher of ADMIN_SINGLE_ARG_DISPATCHERS) {
+    if (dispatcher.matches(methodName, scopedKey, groupName)) {
+      return {
+        handled: true,
+        value: dispatcher.normalize(arg, methodName, scopedKey, groupName),
+      };
+    }
   }
   return { handled: false };
 }

@@ -105,7 +105,7 @@ export async function resolveDirectDottedColumn(
   if (unquoted !== rawDottedCol) {
     candidates.push(unquoted);
   }
-  let firstTableMatch: { table: string; column: string } | null = null;
+  const steps: { qualifiedTable: string; nextCol: string }[] = [];
   for (const candidate of candidates) {
     let currentTable = candidate;
     let accumulatedCol = "";
@@ -118,24 +118,47 @@ export async function resolveDirectDottedColumn(
         accumulatedCol === ""
           ? split.column
           : `${split.column}.${accumulatedCol}`;
-      const qualifiedTable = foldCandidateWithSchema(split.table, cleanSchema);
-      try {
-        await validateTableExists(adapter, qualifiedTable, false);
-        firstTableMatch ??= { table: qualifiedTable, column: nextCol };
-        try {
-          await colValidator(adapter, qualifiedTable, nextCol);
-          return { table: qualifiedTable, column: nextCol };
-        } catch {
-          // Table exists, but column itself may contain an earlier dot segment.
-        }
-      } catch {
-        // Not a valid table at this dot boundary; continue splitting left.
-      }
+      steps.push({
+        qualifiedTable: foldCandidateWithSchema(split.table, cleanSchema),
+        nextCol,
+      });
       currentTable = split.table;
       accumulatedCol = nextCol;
     }
   }
-  return firstTableMatch;
+
+  interface DottedStepAcc {
+    firstTableMatch: { table: string; column: string } | null;
+    exactMatch: { table: string; column: string } | null;
+  }
+
+  const resolved = await steps.reduce<Promise<DottedStepAcc>>(
+    async (accPromise, step) => {
+      const state = await accPromise;
+      if (state.exactMatch !== null) return state;
+      try {
+        await validateTableExists(adapter, step.qualifiedTable, false);
+        const firstTableMatch = state.firstTableMatch ?? {
+          table: step.qualifiedTable,
+          column: step.nextCol,
+        };
+        try {
+          await colValidator(adapter, step.qualifiedTable, step.nextCol);
+          return {
+            firstTableMatch,
+            exactMatch: { table: step.qualifiedTable, column: step.nextCol },
+          };
+        } catch {
+          return { firstTableMatch, exactMatch: null };
+        }
+      } catch {
+        return state;
+      }
+    },
+    Promise.resolve({ firstTableMatch: null, exactMatch: null }),
+  );
+
+  return resolved.exactMatch ?? resolved.firstTableMatch;
 }
 
 export async function validateDirectSchema(

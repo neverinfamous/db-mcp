@@ -5,73 +5,55 @@
  * validation/resolution (`resolveGraphTargetTable`) for graph and analysis tools.
  */
 
+import { isMap, isSet } from "node:util/types";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { parseTableReference, unquoteIdentifier } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 
-export function mapStrictAliases(
-  params: unknown,
-  aliasMap: Record<string, string>,
-): unknown {
-  if (typeof params !== "object" || params === null || Array.isArray(params)) {
-    return params;
+function isUnsetCanonical(val: unknown): boolean {
+  if (val === undefined || val === null) return true;
+  if (typeof val === "string") {
+    return val.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
+  }
+  if (Array.isArray(val)) return val.length === 0;
+  if (isSet(val)) return val.size === 0;
+  if (isMap(val)) return val.size === 0;
+  if (
+    typeof val === "object" &&
+    Object.prototype.toString.call(val) === "[object Object]"
+  ) {
+    return Object.keys(val).length === 0;
+  }
+  return false;
+}
+
+function coerceIncludeSystemValue(rawInclude: unknown): unknown {
+  if (typeof rawInclude === "boolean") return !rawInclude;
+  if (
+    typeof rawInclude === "number" &&
+    (rawInclude === 1 || rawInclude === 0)
+  ) {
+    return rawInclude === 0;
   }
   if (
-    params instanceof Set ||
-    Object.prototype.toString.call(params) === "[object Set]" ||
-    ArrayBuffer.isView(params) ||
-    params instanceof ArrayBuffer
+    typeof rawInclude === "bigint" &&
+    (rawInclude === 1n || rawInclude === 0n)
   ) {
-    return params;
+    return rawInclude === 0n;
   }
-  const obj: Record<string, unknown> =
-    params instanceof Map ||
-    Object.prototype.toString.call(params) === "[object Map]"
-      ? Object.fromEntries(
-          Array.from(
-            (params as Map<unknown, unknown>).entries(),
-            ([k, v]) => [String(k), v],
-          ),
-        )
-      : { ...params };
-  const isUnsetCanonical = (val: unknown): boolean => {
-    if (val === undefined || val === null) return true;
-    if (typeof val === "string") {
-      return val.trim().replace(/^([`"'])(.*)\1$/, "$2").trim() === "";
-    }
-    if (Array.isArray(val)) return val.length === 0;
-    if (
-      val instanceof Set ||
-      Object.prototype.toString.call(val) === "[object Set]"
-    ) {
-      return Array.from(val as Iterable<unknown>).length === 0;
-    }
-    if (
-      val instanceof Map ||
-      Object.prototype.toString.call(val) === "[object Map]"
-    ) {
-      return (val as Map<unknown, unknown>).size === 0;
-    }
-    if (
-      typeof val === "object" &&
-      Object.prototype.toString.call(val) === "[object Object]"
-    ) {
-      return Object.keys(val).length === 0;
-    }
-    return false;
-  };
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (alias in obj) {
-      if (
-        isUnsetCanonical(obj[canonical]) &&
-        obj[alias] !== null &&
-        obj[alias] !== undefined
-      ) {
-        obj[canonical] = obj[alias];
-      }
-      Reflect.deleteProperty(obj, alias);
-    }
+  if (typeof rawInclude === "string") {
+    const lower = rawInclude
+      .trim()
+      .replace(/^["'`]|["'`]$/g, "")
+      .trim()
+      .toLowerCase();
+    if (lower === "true" || lower === "1") return false;
+    if (lower === "false" || lower === "0") return true;
   }
+  return rawInclude;
+}
+
+function applyIncludeSystemAlias(obj: Record<string, unknown>): void {
   const includeKeys = [
     "includeSystemTables",
     "includeSystem",
@@ -91,69 +73,77 @@ export function mapStrictAliases(
     rawInclude !== undefined &&
     rawInclude !== null
   ) {
-    if (typeof rawInclude === "boolean") {
-      obj["excludeSystemTables"] = !rawInclude;
-    } else if (
-      typeof rawInclude === "number" &&
-      (rawInclude === 1 || rawInclude === 0)
-    ) {
-      obj["excludeSystemTables"] = rawInclude === 0;
-    } else if (
-      typeof rawInclude === "bigint" &&
-      (rawInclude === 1n || rawInclude === 0n)
-    ) {
-      obj["excludeSystemTables"] = rawInclude === 0n;
-    } else if (typeof rawInclude === "string") {
-      const lower = rawInclude
-        .trim()
-        .replace(/^["'`]|["'`]$/g, "")
-        .trim()
-        .toLowerCase();
-      if (lower === "true" || lower === "1") {
-        obj["excludeSystemTables"] = false;
-      } else if (lower === "false" || lower === "0") {
-        obj["excludeSystemTables"] = true;
-      } else {
-        obj["excludeSystemTables"] = rawInclude;
-      }
-    } else {
-      obj["excludeSystemTables"] = rawInclude;
+    obj["excludeSystemTables"] = coerceIncludeSystemValue(rawInclude);
+  }
+}
+
+function applySchemaPrefixAlias(obj: Record<string, unknown>): void {
+  const schemaKeys = ["schema", "database", "db", "alias"];
+  let rawSchema: unknown;
+  for (const k of schemaKeys) {
+    if (k in obj) {
+      if (rawSchema === undefined) rawSchema = obj[k];
+      Reflect.deleteProperty(obj, k);
     }
   }
-  const preservesSchema = Object.values(aliasMap).includes("schema");
-  if (!preservesSchema) {
-    const schemaKeys = ["schema", "database", "db", "alias"];
-    let rawSchema: unknown;
-    for (const k of schemaKeys) {
-      if (k in obj) {
-        if (rawSchema === undefined) rawSchema = obj[k];
-        Reflect.deleteProperty(obj, k);
-      }
+  if (typeof rawSchema !== "string") return;
+  const cleanSchema = rawSchema
+    .trim()
+    .replace(/^["'`[]|["'`\]]$/g, "")
+    .trim();
+  if (cleanSchema === "" || cleanSchema.toLowerCase() === "main") return;
+  if (typeof obj["table"] !== "string" || obj["table"].trim() === "") return;
+
+  const trimmedTable = obj["table"].trim();
+  const cleanTable = unquoteIdentifier(trimmedTable).trim();
+  if (
+    cleanTable.toLowerCase() === "main" &&
+    cleanSchema.toLowerCase() !== "temp"
+  ) {
+    obj["table"] = rawSchema.trim();
+  } else if (
+    !trimmedTable.toLowerCase().startsWith(`${cleanSchema.toLowerCase()}.`)
+  ) {
+    obj["table"] = `${cleanSchema}.${trimmedTable}`;
+  }
+}
+
+export function mapStrictAliases(
+  params: unknown,
+  aliasMap: Record<string, string>,
+): unknown {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    return params;
+  }
+  if (
+    isSet(params) ||
+    Object.prototype.toString.call(params) === "[object Set]" ||
+    ArrayBuffer.isView(params) ||
+    params instanceof ArrayBuffer
+  ) {
+    return params;
+  }
+  const obj: Record<string, unknown> = isMap(params)
+    ? Object.fromEntries(
+        Array.from(params.entries(), ([k, v]) => [String(k), v]),
+      )
+    : { ...params };
+
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (!(alias in obj)) continue;
+    if (
+      isUnsetCanonical(obj[canonical]) &&
+      obj[alias] !== null &&
+      obj[alias] !== undefined
+    ) {
+      obj[canonical] = obj[alias];
     }
-    if (typeof rawSchema === "string") {
-      const cleanSchema = rawSchema
-        .trim()
-        .replace(/^["'`[]|["'`\]]$/g, "")
-        .trim();
-      if (cleanSchema !== "" && cleanSchema.toLowerCase() !== "main") {
-        if (typeof obj["table"] === "string" && obj["table"].trim() !== "") {
-          const cleanTable = unquoteIdentifier(obj["table"].trim()).trim();
-          if (
-            cleanTable.toLowerCase() === "main" &&
-            cleanSchema.toLowerCase() !== "temp"
-          ) {
-            obj["table"] = rawSchema.trim();
-          } else if (
-            !obj["table"]
-              .trim()
-              .toLowerCase()
-              .startsWith(`${cleanSchema.toLowerCase()}.`)
-          ) {
-            obj["table"] = `${cleanSchema}.${obj["table"].trim()}`;
-          }
-        }
-      }
-    }
+    Reflect.deleteProperty(obj, alias);
+  }
+
+  applyIncludeSystemAlias(obj);
+  if (!Object.values(aliasMap).includes("schema")) {
+    applySchemaPrefixAlias(obj);
   }
   return obj;
 }
@@ -162,17 +152,11 @@ export type TargetTableResolution =
   | { ok: true; canonicalName: string }
   | { ok: false; response: Record<string, unknown> };
 
-/**
- * Validate and resolve a target table name for graph tools (`dependency_graph` and `cascade_simulator`).
- */
-export async function resolveGraphTargetTable(
-  adapter: SqliteAdapter,
-  rawTable: string,
-  toolLabel: "Dependency graph" | "Cascade simulation" | "Constraint analysis",
-): Promise<TargetTableResolution> {
-  const trimmed = rawTable.trim();
-  const rawUnquoted = unquoteIdentifier(trimmed);
-  const parsed = parseTableReference(trimmed);
+function validateGraphTargetSyntax(
+  trimmed: string,
+  rawUnquoted: string,
+  parsed: { table: string; schema?: string },
+): TargetTableResolution | null {
   const hasEmptySchemaPrefix =
     parsed.schema?.trim() === "" && !trimmed.startsWith(".");
 
@@ -222,7 +206,14 @@ export async function resolveGraphTargetTable(
       },
     };
   }
+  return null;
+}
 
+async function queryGraphEntityRow(
+  adapter: SqliteAdapter,
+  rawUnquoted: string,
+  parsed: { table: string; schema?: string },
+): Promise<Record<string, unknown> | undefined> {
   const entitySql =
     "SELECT name, type FROM sqlite_master WHERE name=? COLLATE NOCASE ORDER BY CASE WHEN type='table' THEN 0 ELSE 1 END, CASE WHEN name=? THEN 0 ELSE 1 END";
 
@@ -255,7 +246,25 @@ export async function resolveGraphTargetTable(
       ]);
     }
   }
-  if ((entityCheck.rows?.length ?? 0) === 0) {
+  return entityCheck.rows?.[0];
+}
+
+/**
+ * Validate and resolve a target table name for graph tools (`dependency_graph` and `cascade_simulator`).
+ */
+export async function resolveGraphTargetTable(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  toolLabel: "Dependency graph" | "Cascade simulation" | "Constraint analysis",
+): Promise<TargetTableResolution> {
+  const trimmed = rawTable.trim();
+  const rawUnquoted = unquoteIdentifier(trimmed);
+  const parsed = parseTableReference(trimmed);
+  const syntaxError = validateGraphTargetSyntax(trimmed, rawUnquoted, parsed);
+  if (syntaxError !== null) return syntaxError;
+
+  const firstRow = await queryGraphEntityRow(adapter, rawUnquoted, parsed);
+  if (!firstRow) {
     const tableNameStr =
       trimmed.length > 100 ? `${trimmed.substring(0, 97)}...` : trimmed;
     return {
@@ -267,19 +276,6 @@ export async function resolveGraphTargetTable(
         category: "resource",
         suggestion:
           "Table not found. Run sqlite_list_tables to see available tables.",
-        recoverable: false,
-      },
-    };
-  }
-  const firstRow = entityCheck.rows?.[0];
-  if (!firstRow) {
-    return {
-      ok: false,
-      response: {
-        success: false,
-        error: "Unexpected missing row from entity check",
-        code: "INTERNAL_ERROR",
-        category: "internal",
         recoverable: false,
       },
     };

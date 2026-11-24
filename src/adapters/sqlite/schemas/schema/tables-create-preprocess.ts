@@ -232,34 +232,28 @@ export const coerceColumnsField = (val: unknown): unknown => {
     }
   }
   const mapped = isMapLike(val) ? mapToRecord(val) : val;
-  if (
-    typeof mapped === "object" &&
-    mapped !== null &&
-    !Array.isArray(mapped) &&
-    !isNonPlainObject(mapped)
-  ) {
-    const colObj = mapped as Record<string, unknown>;
+  if (isRecord(mapped) && !isNonPlainObject(mapped)) {
     const hasColName = [
       "name",
       "col",
       "column",
       "columnName",
       "column_name",
-    ].some((k) => typeof colObj[k] === "string");
+    ].some((k) => typeof mapped[k] === "string");
     const hasColType = [
       "type",
       "dataType",
       "columnType",
       "data_type",
       "column_type",
-    ].some((k) => typeof colObj[k] === "string");
+    ].some((k) => typeof mapped[k] === "string");
     if (hasColName && hasColType) {
-      return [colObj];
+      return [mapped];
     }
-    if (Object.keys(colObj).length > 0) {
-      return Object.entries(colObj).map(([cName, cSpec]) =>
-        typeof cSpec === "object" && cSpec !== null && !Array.isArray(cSpec)
-          ? { name: cName, ...(cSpec as Record<string, unknown>) }
+    if (Object.keys(mapped).length > 0) {
+      return Object.entries(mapped).map(([cName, cSpec]) =>
+        isRecord(cSpec)
+          ? { name: cName, ...cSpec }
           : { name: cName, type: cSpec },
       );
     }

@@ -11,15 +11,12 @@
 
 import { mergeConditionStringIntoWhereClause } from "../../../../utils/conditions-polymorphism.js";
 import {
-  hasExtraContainerProperties,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
-import { splitTopLevelCommaPaths } from "../../../../utils/validate-json-path.js";
 import { hasDirtyConditionPayload } from "../core/condition-dirty-guards.js";
 import {
   hasDirtyCoreDirectValue,
-  hasForbiddenCoreOwnKeys,
 } from "../core/queries-direct-preprocess.js";
 import {
   defineDirectProp,
@@ -32,6 +29,10 @@ import {
   validateDirectScalarAndUnknownKeys,
 } from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  sanitizeDirectFilterPathsSlot,
+  sanitizeDirectPathsSlot,
+} from "./select-query-direct-paths.js";
 
 export const SELECT_QUERY_TABLE_ALIASES = [
   "tableName",
@@ -264,117 +265,6 @@ const normalizeDirectSelectQueryFilters = (
     }
   }
 
-  return true;
-};
-
-const trimDollarPathItems = (items: readonly unknown[]): unknown[] =>
-  items.map((item) =>
-    typeof item === "string" && item.trim().startsWith("$")
-      ? item.trim()
-      : item,
-  );
-
-const hasDirtyDirectPathsArray = (
-  items: readonly unknown[],
-  seen: WeakSet<object>,
-): boolean => {
-  if (
-    hasExtraContainerProperties(items, true) ||
-    hasForbiddenCoreOwnKeys(items) ||
-    hasSparseArrayDeep(items)
-  ) {
-    return true;
-  }
-  return items.some(
-    (item) =>
-      typeof item === "bigint" || hasDirtyCoreDirectValue(item, seen, false),
-  );
-};
-
-const sanitizeDirectPathsSlot = (
-  safe: Record<string, unknown>,
-  key: "paths" | "selectPaths",
-): boolean => {
-  if (!Object.hasOwn(safe, key)) {
-    return true;
-  }
-  const rawPaths = safe[key];
-  const seen = new WeakSet([safe]);
-
-  if (typeof rawPaths === "string") {
-    const trimmed = rawPaths.trim();
-    if (trimmed.length === 0) {
-      return false;
-    }
-    if (trimmed.startsWith("[")) {
-      if (trimmed.endsWith("]")) {
-        try {
-          const parsed: unknown = JSON.parse(trimmed);
-          if (Array.isArray(parsed)) {
-            const parsedItems: unknown[] = parsed;
-            if (hasDirtyDirectPathsArray(parsedItems, seen)) {
-              return false;
-            }
-            defineDirectProp(safe, key, trimDollarPathItems(parsedItems));
-            return true;
-          }
-          return false;
-        } catch {
-          // Malformed bracket string falls through as single path for INVALID_JSON_PATH
-        }
-      }
-      defineDirectProp(safe, key, [trimmed]);
-      return true;
-    }
-    const split = splitTopLevelCommaPaths(trimmed).filter(
-      (s) => s.length > 0,
-    );
-    if (split.length === 0) {
-      return false;
-    }
-    defineDirectProp(safe, key, trimDollarPathItems(split));
-    return true;
-  }
-
-  if (Array.isArray(rawPaths)) {
-    const items: unknown[] = rawPaths;
-    if (hasDirtyDirectPathsArray(items, seen)) {
-      return false;
-    }
-    defineDirectProp(safe, key, trimDollarPathItems(items));
-    return true;
-  }
-
-  if (
-    typeof rawPaths === "bigint" ||
-    hasDirtyCoreDirectValue(rawPaths, seen, false)
-  ) {
-    return false;
-  }
-
-  return true;
-};
-
-const sanitizeDirectFilterPathsSlot = (
-  safe: Record<string, unknown>,
-): boolean => {
-  if (!Object.hasOwn(safe, "filterPaths")) {
-    return true;
-  }
-  const rawFp = safe["filterPaths"];
-  if (
-    !isPlainZeroArgObject(rawFp) ||
-    !isRecord(rawFp) ||
-    hasForbiddenCoreOwnKeys(rawFp) ||
-    !isSafeDirectJsonPayload(rawFp, new WeakSet([safe]))
-  ) {
-    return false;
-  }
-  const cleanFp: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawFp)) {
-    defineDirectProp(cleanFp, k, v);
-  }
-  defineDirectProp(safe, "filterPaths", cleanFp);
   return true;
 };
 

@@ -302,6 +302,60 @@ export const unwrapCleanJsonTupleOrMap = (
   return safe;
 };
 
+const normalizeArrayAppendFilters = (
+  extracted: Record<string, unknown>,
+  isCodeMode: boolean,
+): boolean => {
+  moveAliasesIntoCanonical(
+    extracted,
+    "conditions",
+    JSON_MERGE_CONDITIONS_ALIASES,
+  );
+  moveAliasesIntoCanonical(extracted, "whereClause", JSON_MERGE_WHERE_ALIASES);
+
+  for (const filterKey of ["conditions", "whereClause"] as const) {
+    if (!Object.hasOwn(extracted, filterKey)) continue;
+    const rawFilter = extracted[filterKey];
+    if (
+      (Array.isArray(rawFilter) || isSetLike(rawFilter)) &&
+      isDirtySequence(rawFilter)
+    ) {
+      return false;
+    }
+    if (
+      filterKey === "conditions" &&
+      hasDirtyConditionPayload(rawFilter, new WeakSet([extracted]), isCodeMode)
+    ) {
+      return false;
+    }
+    const sanitized = sanitizeFilterField(rawFilter);
+    if (sanitized === INVALID_JSON_CORE_INPUT) {
+      return false;
+    }
+    extracted[filterKey] = sanitized;
+  }
+
+  const hasAnyColumnField =
+    Object.hasOwn(extracted, "column") ||
+    JSON_MERGE_COLUMN_ALIASES.some((alias) => Object.hasOwn(extracted, alias));
+  if (
+    isCodeMode &&
+    !hasAnyColumnField &&
+    isRecord(extracted["conditions"])
+  ) {
+    const unpacked = resolveConditionsPolymorphism(extracted);
+    if (isRecord(unpacked)) {
+      for (const key of Object.keys(extracted)) {
+        if (!Object.hasOwn(unpacked, key)) {
+          Reflect.deleteProperty(extracted, key);
+        }
+      }
+      Object.assign(extracted, unpacked);
+    }
+  }
+  return true;
+};
+
 /**
  * [BOUNDARY] Idempotent preprocessor for `sqlite_json_array_append`.
  * Preserves `value: null`, unpacks option-object `conditions` in Code Mode when
@@ -339,53 +393,8 @@ export const preprocessJsonArrayAppendInput = (
     }
   }
 
-  moveAliasesIntoCanonical(
-    extracted,
-    "conditions",
-    JSON_MERGE_CONDITIONS_ALIASES,
-  );
-  moveAliasesIntoCanonical(extracted, "whereClause", JSON_MERGE_WHERE_ALIASES);
-
-  for (const filterKey of ["conditions", "whereClause"] as const) {
-    if (Object.hasOwn(extracted, filterKey)) {
-      const rawFilter = extracted[filterKey];
-      if (
-        (Array.isArray(rawFilter) || isSetLike(rawFilter)) &&
-        isDirtySequence(rawFilter)
-      ) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      if (
-        filterKey === "conditions" &&
-        hasDirtyConditionPayload(rawFilter, new WeakSet([extracted]), isCodeMode)
-      ) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      const sanitized = sanitizeFilterField(rawFilter);
-      if (sanitized === INVALID_JSON_CORE_INPUT) {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      extracted[filterKey] = sanitized;
-    }
-  }
-
-  const hasAnyColumnField =
-    Object.hasOwn(extracted, "column") ||
-    JSON_MERGE_COLUMN_ALIASES.some((alias) => Object.hasOwn(extracted, alias));
-  if (
-    isCodeMode &&
-    !hasAnyColumnField &&
-    isRecord(extracted["conditions"])
-  ) {
-    const unpacked = resolveConditionsPolymorphism(extracted);
-    if (isRecord(unpacked)) {
-      for (const key of Object.keys(extracted)) {
-        if (!Object.hasOwn(unpacked, key)) {
-          Reflect.deleteProperty(extracted, key);
-        }
-      }
-      Object.assign(extracted, unpacked);
-    }
+  if (!normalizeArrayAppendFilters(extracted, isCodeMode)) {
+    return INVALID_JSON_CORE_INPUT;
   }
 
   movePayloadAliasesPreservingNull(

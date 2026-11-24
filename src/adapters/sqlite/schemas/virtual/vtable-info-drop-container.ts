@@ -296,7 +296,9 @@ const mergeUnwrappedPositionals = (
     boolVal = split.boolPositionals[0];
     stringPositionals = split.stringPositionals;
   } else {
-    stringPositionals = positionals as string[];
+    stringPositionals = positionals.filter(
+      (p): p is string => typeof p === "string",
+    );
   }
 
   const { posTable, posSchema } =

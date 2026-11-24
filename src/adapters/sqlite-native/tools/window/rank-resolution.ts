@@ -30,27 +30,16 @@ export interface ResolvedNativeRankTarget {
   sanitizedPartition: string;
 }
 
-export async function resolveNativeRankTarget(
+async function resolveRankTableCheck(
   adapter: NativeSqliteAdapter,
-  params: unknown,
-  isCodeMode = false,
-): Promise<ResolvedNativeRankTarget> {
+  input: WindowRankInput,
+  unsplitTableCandidate: string | undefined,
+  isCodeMode: boolean,
+): Promise<
+  | { kind: "recovered"; resolved: ResolvedNativeRankTarget }
+  | { kind: "resolved"; tableCheck: { schema?: string; table: string } }
+> {
   const sqliteAdapter = asSqliteAdapter(adapter);
-  let input: WindowRankInput;
-  let unsplitTableCandidate: string | undefined;
-
-  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
-  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-  if (isCodeMode) {
-    const prepared = await prepareCodeModeRankCandidate(adapter, params);
-    input = prepared.input;
-    unsplitTableCandidate = prepared.unsplitTableCandidate;
-  } else {
-    input = await prepareDirectStatsRankCandidate(sqliteAdapter, params);
-  }
-
-  let tableCheck: { schema?: string; table: string };
-
   if (input.schema !== undefined) {
     try {
       const explicitTarget = await resolveExplicitStatsSchemaTarget(
@@ -64,37 +53,69 @@ export async function resolveNativeRankTarget(
       if (explicitTarget.effectiveColumn !== undefined) {
         input.orderBy = explicitTarget.effectiveColumn;
       }
-      tableCheck = explicitTarget.tableCheck;
+      return { kind: "resolved", tableCheck: explicitTarget.tableCheck };
     } catch (schemaErr: unknown) {
       if (isCodeMode) {
-        return await recoverNativeRankExplicitSchemaErr(
+        const resolved = await recoverNativeRankExplicitSchemaErr(
           adapter,
           input.schema,
           unsplitTableCandidate,
           schemaErr,
         );
+        return { kind: "recovered", resolved };
       }
       throw schemaErr;
     }
-  } else {
-    try {
-      tableCheck = await validateWindowTableExists(
-        adapter,
-        input.table,
-        isCodeMode,
-      );
-    } catch (err: unknown) {
-      if (!isCodeMode) {
-        throw err;
-      }
-      tableCheck = await recoverNativeRankTableLookup(
-        adapter,
-        input,
-        unsplitTableCandidate,
-        err,
-      );
-    }
   }
+
+  try {
+    const tableCheck = await validateWindowTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    return { kind: "resolved", tableCheck };
+  } catch (err: unknown) {
+    if (!isCodeMode) {
+      throw err;
+    }
+    const tableCheck = await recoverNativeRankTableLookup(
+      adapter,
+      input,
+      unsplitTableCandidate,
+      err,
+    );
+    return { kind: "resolved", tableCheck };
+  }
+}
+
+export async function resolveNativeRankTarget(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  isCodeMode = false,
+): Promise<ResolvedNativeRankTarget> {
+  const sqliteAdapter = asSqliteAdapter(adapter);
+  let input: WindowRankInput;
+  let unsplitTableCandidate: string | undefined;
+
+  if (isCodeMode) {
+    const prepared = await prepareCodeModeRankCandidate(adapter, params);
+    input = prepared.input;
+    unsplitTableCandidate = prepared.unsplitTableCandidate;
+  } else {
+    input = await prepareDirectStatsRankCandidate(sqliteAdapter, params);
+  }
+
+  const tableOutcome = await resolveRankTableCheck(
+    adapter,
+    input,
+    unsplitTableCandidate,
+    isCodeMode,
+  );
+  if (tableOutcome.kind === "recovered") {
+    return tableOutcome.resolved;
+  }
+  let { tableCheck } = tableOutcome;
 
   let orderByExpr: string;
   try {
@@ -108,11 +129,7 @@ export async function resolveNativeRankTarget(
     if (!isCodeMode) {
       throw orderErr;
     }
-    const recovered = await recoverNativeRankOrderByErr(
-      adapter,
-      input,
-      orderErr,
-    );
+    const recovered = await recoverNativeRankOrderByErr(adapter, input, orderErr);
     if (recovered.tableCheck !== undefined) {
       tableCheck = recovered.tableCheck;
     }

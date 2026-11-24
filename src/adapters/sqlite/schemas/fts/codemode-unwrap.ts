@@ -143,35 +143,73 @@ export function mapFtsPositionalMapping(
   return out;
 }
 
-function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
-  if (args.length < 3) {
-    return mapFtsPositionalMapping(
-      args,
-      ["table", "query", "columns", "limit", "highlight", "includeFacets", "includeRowData", "cursor"],
-      FTS_SEARCH_OPTION_KEYS,
-    );
+function appendSearchPositionalSlot(
+  arg: unknown,
+  isStartIndex: boolean,
+  dynamicMapping: string[],
+  boolKeys: readonly string[],
+  restKeys: readonly string[],
+): void {
+  const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+  const unquotedStr = trimmedStr.replace(/^["'`]+|["'`]+$/g, "").trim();
+  const isBoolStr =
+    typeof arg === "string" &&
+    /^(?:true|false|yes|no|on|off)$/i.test(unquotedStr);
+  const isNumericStr =
+    typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
+  const isSetOrArrayArg = Array.isArray(arg) || isSetInstance(arg);
+
+  if (isSetOrArrayArg && !dynamicMapping.includes("columns")) {
+    dynamicMapping.push("columns");
+  } else if (typeof arg === "number" || typeof arg === "bigint" || isNumericStr) {
+    if (!dynamicMapping.includes("limit")) {
+      dynamicMapping.push("limit");
+    } else if (!dynamicMapping.includes("offset")) {
+      dynamicMapping.push("offset");
+    } else if (
+      arg === 0 ||
+      arg === 1 ||
+      arg === 0n ||
+      arg === 1n ||
+      unquotedStr === "0" ||
+      unquotedStr === "1"
+    ) {
+      const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+      if (nextBool !== undefined) dynamicMapping.push(nextBool);
+    } else {
+      const fb = restKeys.find((k) => !dynamicMapping.includes(k));
+      if (fb !== undefined) dynamicMapping.push(fb);
+    }
+  } else if (typeof arg === "boolean" || isBoolStr) {
+    const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
+    if (nextBool !== undefined) dynamicMapping.push(nextBool);
+  } else if (typeof arg === "string") {
+    if (
+      isStartIndex &&
+      !dynamicMapping.includes("columns") &&
+      !/^eyJ[A-Za-z0-9+/=_-]+$/.test(trimmedStr)
+    ) {
+      dynamicMapping.push("columns");
+    } else if (!dynamicMapping.includes("cursor")) {
+      dynamicMapping.push("cursor");
+    } else if (!dynamicMapping.includes("columns")) {
+      dynamicMapping.push("columns");
+    }
+  } else {
+    const fb = restKeys.find((k) => !dynamicMapping.includes(k));
+    if (fb !== undefined) dynamicMapping.push(fb);
   }
+}
+
+function resolveSearchLeadingMapping(args: unknown[]): {
+  dynamicMapping: string[];
+  startIndex: number;
+} {
   const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
   const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
   const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
   const cleanFirst = cleanSchemaToken(firstStr);
   const cleanSecond = cleanSchemaToken(secondStr);
-
-  if (
-    args.length === 3 &&
-    firstStr.length > 0 &&
-    secondStr.length > 0 &&
-    isRecord(args[2]) &&
-    hasAnyKey(args[2], FTS_QUERY_KEYS) &&
-    !hasAnyKey(args[2], FTS_SCHEMA_CANONICAL_AND_ALIASES)
-  ) {
-    const mapping =
-      ["main", "temp"].includes(cleanSecond) &&
-      !["main", "temp"].includes(cleanFirst)
-        ? ["table", "schema"]
-        : ["schema", "table"];
-    return mapFtsPositionalMapping(args, mapping, FTS_SEARCH_OPTION_KEYS);
-  }
 
   const fourthArg = args[3];
   const fourthStr = typeof fourthArg === "string" ? fourthArg.trim() : "";
@@ -202,12 +240,46 @@ function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
     secondStr.length > 0 &&
     thirdStr.length > 0;
 
-  const dynamicMapping: string[] = hasLeadingSchema
-    ? isSwappedKnownSchema
-      ? ["table", "schema", "query"]
-      : ["schema", "table", "query"]
-    : ["table", "query"];
-  const startIndex = hasLeadingSchema ? 3 : 2;
+  return {
+    dynamicMapping: hasLeadingSchema
+      ? isSwappedKnownSchema
+        ? ["table", "schema", "query"]
+        : ["schema", "table", "query"]
+      : ["table", "query"],
+    startIndex: hasLeadingSchema ? 3 : 2,
+  };
+}
+
+function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
+  if (args.length < 3) {
+    return mapFtsPositionalMapping(
+      args,
+      ["table", "query", "columns", "limit", "highlight", "includeFacets", "includeRowData", "cursor"],
+      FTS_SEARCH_OPTION_KEYS,
+    );
+  }
+  const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
+  const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
+  const cleanFirst = cleanSchemaToken(firstStr);
+  const cleanSecond = cleanSchemaToken(secondStr);
+
+  if (
+    args.length === 3 &&
+    firstStr.length > 0 &&
+    secondStr.length > 0 &&
+    isRecord(args[2]) &&
+    hasAnyKey(args[2], FTS_QUERY_KEYS) &&
+    !hasAnyKey(args[2], FTS_SCHEMA_CANONICAL_AND_ALIASES)
+  ) {
+    const mapping =
+      ["main", "temp"].includes(cleanSecond) &&
+      !["main", "temp"].includes(cleanFirst)
+        ? ["table", "schema"]
+        : ["schema", "table"];
+    return mapFtsPositionalMapping(args, mapping, FTS_SEARCH_OPTION_KEYS);
+  }
+
+  const { dynamicMapping, startIndex } = resolveSearchLeadingMapping(args);
   const boolKeys = ["highlight", "includeFacets", "includeRowData"];
   const restKeys = [
     "columns",
@@ -222,62 +294,80 @@ function mapPositionalFtsSearch(args: unknown[]): Record<string, unknown> {
   for (let i = startIndex; i < args.length; i++) {
     const arg = args[i];
     if (i === args.length - 1 && isRecord(arg)) break;
-    const trimmedStr = typeof arg === "string" ? arg.trim() : "";
-    const unquotedStr = trimmedStr.replace(/^["'`]+|["'`]+$/g, "").trim();
-    const isBoolStr =
-      typeof arg === "string" &&
-      /^(?:true|false|yes|no|on|off)$/i.test(unquotedStr);
-    const isNumericStr =
-      typeof arg === "string" && /^[+-]?\d+$/.test(unquotedStr);
-    const isSetOrArrayArg = Array.isArray(arg) || isSetInstance(arg);
-
-    if (isSetOrArrayArg && !dynamicMapping.includes("columns")) {
-      dynamicMapping.push("columns");
-    } else if (
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      isNumericStr
-    ) {
-      if (!dynamicMapping.includes("limit")) {
-        dynamicMapping.push("limit");
-      } else if (!dynamicMapping.includes("offset")) {
-        dynamicMapping.push("offset");
-      } else if (
-        arg === 0 ||
-        arg === 1 ||
-        arg === 0n ||
-        arg === 1n ||
-        unquotedStr === "0" ||
-        unquotedStr === "1"
-      ) {
-        const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
-        if (nextBool !== undefined) dynamicMapping.push(nextBool);
-      } else {
-        const fb = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (fb !== undefined) dynamicMapping.push(fb);
-      }
-    } else if (typeof arg === "boolean" || isBoolStr) {
-      const nextBool = boolKeys.find((k) => !dynamicMapping.includes(k));
-      if (nextBool !== undefined) dynamicMapping.push(nextBool);
-    } else if (typeof arg === "string") {
-      if (
-        i === startIndex &&
-        !dynamicMapping.includes("columns") &&
-        !/^eyJ[A-Za-z0-9+/=_-]+$/.test(trimmedStr)
-      ) {
-        dynamicMapping.push("columns");
-      } else if (!dynamicMapping.includes("cursor")) {
-        dynamicMapping.push("cursor");
-      } else if (!dynamicMapping.includes("columns")) {
-        dynamicMapping.push("columns");
-      }
-    } else {
-      const fb = restKeys.find((k) => !dynamicMapping.includes(k));
-      if (fb !== undefined) dynamicMapping.push(fb);
-    }
+    appendSearchPositionalSlot(
+      arg,
+      i === startIndex,
+      dynamicMapping,
+      boolKeys,
+      restKeys,
+    );
   }
 
   return mapFtsPositionalMapping(args, dynamicMapping, FTS_SEARCH_OPTION_KEYS);
+}
+
+function unwrapTwoOrThreeArgFtsContainer(
+  combined: unknown[],
+  isRebuild: boolean,
+): Record<string, unknown> | undefined {
+  if (
+    combined.length === 2 &&
+    typeof combined[0] === "string" &&
+    isRecord(combined[1]) &&
+    hasAnyKey(combined[1], FTS_TABLE_CANONICAL_AND_ALIASES) &&
+    !hasAnyKey(combined[1], FTS_SCHEMA_CANONICAL_AND_ALIASES)
+  ) {
+    return {
+      ...copySafeOwnRegexProps(combined[1]),
+      schema: combined[0],
+    };
+  }
+  if (
+    isRebuild &&
+    combined.length === 2 &&
+    isRecord(combined[0]) &&
+    typeof combined[1] === "string"
+  ) {
+    const hasTable = hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES);
+    const key =
+      hasTable && !hasAnyKey(combined[0], FTS_SCHEMA_CANONICAL_AND_ALIASES)
+        ? "schema"
+        : "table";
+    return { ...copySafeOwnRegexProps(combined[0]), [key]: combined[1] };
+  }
+  if (
+    !isRebuild &&
+    combined.length >= 2 &&
+    isRecord(combined[0]) &&
+    typeof combined[1] === "string"
+  ) {
+    if (
+      combined.length === 2 &&
+      hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES) &&
+      !hasAnyKey(combined[0], FTS_QUERY_KEYS)
+    ) {
+      return { ...copySafeOwnRegexProps(combined[0]), query: combined[1] };
+    }
+    if (
+      combined.length === 2 &&
+      hasAnyKey(combined[0], FTS_QUERY_KEYS) &&
+      !hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES)
+    ) {
+      return { ...copySafeOwnRegexProps(combined[0]), table: combined[1] };
+    }
+    if (
+      combined.length === 3 &&
+      typeof combined[2] === "string" &&
+      !hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES)
+    ) {
+      return {
+        ...copySafeOwnRegexProps(combined[0]),
+        table: combined[1],
+        query: combined[2],
+      };
+    }
+  }
+  return undefined;
 }
 
 function unwrapFtsContainer(
@@ -314,62 +404,9 @@ function unwrapFtsContainer(
       ? [...args, extraProps]
       : args;
 
-  if (
-    combined.length === 2 &&
-    typeof combined[0] === "string" &&
-    isRecord(combined[1]) &&
-    hasAnyKey(combined[1], FTS_TABLE_CANONICAL_AND_ALIASES) &&
-    !hasAnyKey(combined[1], FTS_SCHEMA_CANONICAL_AND_ALIASES)
-  ) {
-    return mergeExtra({
-      ...copySafeOwnRegexProps(combined[1]),
-      schema: combined[0],
-    });
-  }
-  if (
-    isRebuild &&
-    combined.length === 2 &&
-    isRecord(combined[0]) &&
-    typeof combined[1] === "string"
-  ) {
-    const hasTable = hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES);
-    const key =
-      hasTable && !hasAnyKey(combined[0], FTS_SCHEMA_CANONICAL_AND_ALIASES)
-        ? "schema"
-        : "table";
-    return mergeExtra({ ...copySafeOwnRegexProps(combined[0]), [key]: combined[1] });
-  }
-  if (
-    !isRebuild &&
-    combined.length >= 2 &&
-    isRecord(combined[0]) &&
-    typeof combined[1] === "string"
-  ) {
-    if (
-      combined.length === 2 &&
-      hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES) &&
-      !hasAnyKey(combined[0], FTS_QUERY_KEYS)
-    ) {
-      return mergeExtra({ ...copySafeOwnRegexProps(combined[0]), query: combined[1] });
-    }
-    if (
-      combined.length === 2 &&
-      hasAnyKey(combined[0], FTS_QUERY_KEYS) &&
-      !hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES)
-    ) {
-      return mergeExtra({ ...copySafeOwnRegexProps(combined[0]), table: combined[1] });
-    }
-    if (
-      combined.length === 3 &&
-      typeof combined[2] === "string" &&
-      !hasAnyKey(combined[0], FTS_TABLE_CANONICAL_AND_ALIASES)
-    ) {
-      return mergeExtra({
-        ...copySafeOwnRegexProps(combined[0]),
-        table: combined[1],
-        query: combined[2],
-      });
-    }
+  const special = unwrapTwoOrThreeArgFtsContainer(combined, isRebuild);
+  if (special !== undefined) {
+    return mergeExtra(special);
   }
 
   return mergeExtra(

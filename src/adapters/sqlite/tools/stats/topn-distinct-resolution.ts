@@ -87,11 +87,7 @@ async function assertDirectNoCrossSchemaTableConflict(
   }
 }
 
-/**
- * Resolve validated input and target table/column for `sqlite_stats_top_n`
- * and `sqlite_stats_distinct`, enforcing `isCodeMode === true` gating.
- */
-export async function resolveTopNDistinctInputAndTarget<
+async function resolveDirectTopNDistinctTarget<
   T extends {
     table: string;
     column: string;
@@ -100,46 +96,8 @@ export async function resolveTopNDistinctInputAndTarget<
 >(
   adapter: SqliteAdapter,
   params: unknown,
-  isCodeMode: boolean,
   config: TopNDistinctResolutionConfig<T>,
 ): Promise<TopNDistinctResolvedTarget<T>> {
-  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
-  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
-  if (isCodeMode) {
-    if (hasDeepDirtyStatsValue(params, true)) {
-      config.parseCodeMode(INVALID_STATS_INPUT);
-    }
-    const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
-      await prepareSingleColumnCandidateParams(
-        adapter,
-        params,
-        config.methodName,
-        config.codeModePreprocess,
-      );
-    const input = config.parseCodeMode(candidateParams);
-    const target = await resolveValidatedSingleColumnTarget(
-      adapter,
-      unwrappedRaw,
-      input,
-      input.table,
-      input.column,
-      input.schema,
-      unsplitTableOrColumnInput,
-      config.limitKey,
-      config.reparsePostPreprocess,
-    );
-    const res: TopNDistinctResolvedTarget<T> = {
-      input,
-      tableName: target.tableName,
-      columnName: target.columnName,
-      tableCheck: target.tableCheck,
-    };
-    if (target.recoveredOrderDirection !== undefined) {
-      res.recoveredOrderDirection = target.recoveredOrderDirection;
-    }
-    return res;
-  }
-
   let candidateParams: unknown = params;
   const { hasTable, schemaHint, dottedCol } = config.extractDirectDotted(params);
   if (!hasTable && dottedCol !== undefined) {
@@ -191,4 +149,60 @@ export async function resolveTopNDistinctInputAndTarget<
     columnName: input.column,
     tableCheck,
   };
+}
+
+/**
+ * Resolve validated input and target table/column for `sqlite_stats_top_n`
+ * and `sqlite_stats_distinct`, enforcing `isCodeMode === true` gating.
+ */
+export async function resolveTopNDistinctInputAndTarget<
+  T extends {
+    table: string;
+    column: string;
+    schema?: string | undefined;
+  },
+>(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+  config: TopNDistinctResolutionConfig<T>,
+): Promise<TopNDistinctResolvedTarget<T>> {
+  // [INVARIANT] Gate Code Mode positional, container, snake_case, and
+  // table-splitting/argument-swapping heuristics behind context.isCodeMode === true.
+  if (!isCodeMode) {
+    return resolveDirectTopNDistinctTarget(adapter, params, config);
+  }
+
+  if (hasDeepDirtyStatsValue(params, true)) {
+    config.parseCodeMode(INVALID_STATS_INPUT);
+  }
+  const { unwrappedRaw, candidateParams, unsplitTableOrColumnInput } =
+    await prepareSingleColumnCandidateParams(
+      adapter,
+      params,
+      config.methodName,
+      config.codeModePreprocess,
+    );
+  const input = config.parseCodeMode(candidateParams);
+  const target = await resolveValidatedSingleColumnTarget(
+    adapter,
+    unwrappedRaw,
+    input,
+    input.table,
+    input.column,
+    input.schema,
+    unsplitTableOrColumnInput,
+    config.limitKey,
+    config.reparsePostPreprocess,
+  );
+  const res: TopNDistinctResolvedTarget<T> = {
+    input,
+    tableName: target.tableName,
+    columnName: target.columnName,
+    tableCheck: target.tableCheck,
+  };
+  if (target.recoveredOrderDirection !== undefined) {
+    res.recoveredOrderDirection = target.recoveredOrderDirection;
+  }
+  return res;
 }

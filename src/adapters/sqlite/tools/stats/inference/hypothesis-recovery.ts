@@ -151,6 +151,165 @@ export async function recoverHypothesisExplicitSchemaErr(
   throw schemaErr;
 }
 
+async function tryValidateHypTable(
+  adapter: SqliteAdapter,
+  table: string,
+  verifyCols?: string[],
+): Promise<{ schema: string; table: string } | undefined> {
+  try {
+    const check = await validateTableExists(adapter, table);
+    if (verifyCols !== undefined && verifyCols.length > 0) {
+      await validateColumnsExist(adapter, table, verifyCols);
+    }
+    return check;
+  } catch {
+    return undefined;
+  }
+}
+
+async function recoverHypDottedSplitOption(
+  adapter: SqliteAdapter,
+  input: HypothesisInput,
+  initial: Omit<HypothesisRecoveryState, "tableCheck">,
+  splitSwapped: { table: string; column: string },
+): Promise<HypothesisRecoveryState | undefined> {
+  const { effectiveColumn, effectiveColumn2, effectiveGroupColumn } = initial;
+  const needsSecondCol =
+    (input.testType === "ttest_two" &&
+      effectiveColumn2 === undefined &&
+      effectiveGroupColumn === undefined) ||
+    (input.testType === "chi_square" && effectiveGroupColumn === undefined);
+  if (needsSecondCol) {
+    const tableCheck = await tryValidateHypTable(adapter, splitSwapped.table);
+    if (tableCheck !== undefined) {
+      return {
+        effectiveTable: splitSwapped.table,
+        effectiveColumn: splitSwapped.column,
+        effectiveColumn2:
+          input.testType === "ttest_two" ? effectiveColumn : effectiveColumn2,
+        effectiveGroupColumn:
+          input.testType === "ttest_two"
+            ? effectiveGroupColumn
+            : effectiveColumn,
+        tableCheck,
+      };
+    }
+  } else if (
+    input.testType === "ttest_one" &&
+    effectiveColumn2 === undefined &&
+    effectiveGroupColumn === undefined
+  ) {
+    const schemaTableCandidate = `${effectiveColumn.trim()}.${splitSwapped.table}`;
+    const tableCheck = await tryValidateHypTable(adapter, schemaTableCandidate);
+    if (tableCheck !== undefined) {
+      return {
+        effectiveTable: schemaTableCandidate,
+        effectiveColumn: splitSwapped.column,
+        effectiveColumn2,
+        effectiveGroupColumn,
+        tableCheck,
+      };
+    }
+  }
+  const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
+  const swappedCheck = await tryValidateHypTable(adapter, swappedTable);
+  return swappedCheck !== undefined
+    ? {
+        effectiveTable: swappedTable,
+        effectiveColumn,
+        effectiveColumn2,
+        effectiveGroupColumn,
+        tableCheck: swappedCheck,
+      }
+    : undefined;
+}
+
+async function recoverHypDottedTable(
+  adapter: SqliteAdapter,
+  input: HypothesisInput,
+  initial: Omit<HypothesisRecoveryState, "tableCheck">,
+  err: unknown,
+): Promise<HypothesisRecoveryState> {
+  const {
+    effectiveTable,
+    effectiveColumn,
+    effectiveColumn2,
+    effectiveGroupColumn,
+  } = initial;
+  const splitSwapped =
+    (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
+    splitDottedTableColumn(effectiveTable) ??
+    splitDottedTableColumn(unquoteIdentifier(effectiveTable));
+  const canRecombine =
+    input.testType === "ttest_one" ||
+    Boolean(effectiveColumn2) ||
+    Boolean(effectiveGroupColumn);
+  const recombinedSplit = canRecombine
+    ? await resolveDottedTableAndColumn(
+        adapter,
+        `${effectiveTable}.${effectiveColumn}`,
+      )
+    : null;
+  if (recombinedSplit !== null) {
+    const tableCheck = await tryValidateHypTable(
+      adapter,
+      recombinedSplit.table,
+      [recombinedSplit.column],
+    );
+    if (tableCheck !== undefined) {
+      return {
+        effectiveTable: recombinedSplit.table,
+        effectiveColumn: recombinedSplit.column,
+        effectiveColumn2,
+        effectiveGroupColumn,
+        tableCheck,
+      };
+    }
+  }
+  if (splitSwapped !== null) {
+    const recovered = await recoverHypDottedSplitOption(
+      adapter,
+      input,
+      initial,
+      splitSwapped,
+    );
+    if (recovered !== undefined) return recovered;
+  }
+  throw err;
+}
+
+async function recoverHypPairCandidates(
+  adapter: SqliteAdapter,
+  firstTable: string,
+  secondTable: string,
+  resolvedCol: string,
+  effectiveColumn2: string | undefined,
+  effectiveGroupColumn: string | undefined,
+  err: unknown,
+): Promise<HypothesisRecoveryState> {
+  const firstCheck = await tryValidateHypTable(adapter, firstTable);
+  if (firstCheck !== undefined) {
+    return {
+      effectiveTable: firstTable,
+      effectiveColumn: resolvedCol,
+      effectiveColumn2,
+      effectiveGroupColumn,
+      tableCheck: firstCheck,
+    };
+  }
+  const secondCheck = await tryValidateHypTable(adapter, secondTable);
+  if (secondCheck !== undefined) {
+    return {
+      effectiveTable: secondTable,
+      effectiveColumn: resolvedCol,
+      effectiveColumn2,
+      effectiveGroupColumn,
+      tableCheck: secondCheck,
+    };
+  }
+  throw err;
+}
+
 /**
  * Recover un-qualified Code Mode table lookup failures caused by dotted names or swapped args.
  */
@@ -161,161 +320,41 @@ export async function recoverHypothesisTableLookup(
   unsplitTableCandidate: string | undefined,
   err: unknown,
 ): Promise<HypothesisRecoveryState> {
-  const { effectiveTable, effectiveColumn } = initial;
-  let { effectiveColumn2, effectiveGroupColumn } = initial;
+  const {
+    effectiveTable,
+    effectiveColumn,
+    effectiveColumn2,
+    effectiveGroupColumn,
+  } = initial;
 
-  if (unsplitTableCandidate !== undefined) {
-    let unsplitExists = false;
-    try {
-      await validateTableExists(adapter, unsplitTableCandidate);
-      unsplitExists = true;
-    } catch {
-      // ignore
-    }
-    if (unsplitExists) {
-      throw new ValidationError(
-        "column: Invalid input: expected string, received undefined",
-        "VALIDATION_ERROR",
-      );
-    }
+  if (
+    unsplitTableCandidate !== undefined &&
+    (await tryValidateHypTable(adapter, unsplitTableCandidate)) !== undefined
+  ) {
+    throw new ValidationError(
+      "column: Invalid input: expected string, received undefined",
+      "VALIDATION_ERROR",
+    );
   }
 
   if (effectiveTable.includes(".")) {
-    const splitSwapped =
-      (await resolveDottedTableAndColumn(adapter, effectiveTable)) ??
-      splitDottedTableColumn(effectiveTable) ??
-      splitDottedTableColumn(unquoteIdentifier(effectiveTable));
-    const canRecombine =
-      input.testType === "ttest_one" ||
-      Boolean(effectiveColumn2) ||
-      Boolean(effectiveGroupColumn);
-    const recombinedSplit = canRecombine
-      ? await resolveDottedTableAndColumn(
-          adapter,
-          `${effectiveTable}.${effectiveColumn}`,
-        )
-      : null;
-    if (recombinedSplit !== null) {
-      try {
-        const tableCheck = await validateTableExists(
-          adapter,
-          recombinedSplit.table,
-        );
-        await validateColumnsExist(adapter, recombinedSplit.table, [
-          recombinedSplit.column,
-        ]);
-        return {
-          effectiveTable: recombinedSplit.table,
-          effectiveColumn: recombinedSplit.column,
-          effectiveColumn2,
-          effectiveGroupColumn,
-          tableCheck,
-        };
-      } catch {
-        // fall through
-      }
-    }
-    if (splitSwapped !== null) {
-      if (
-        (input.testType === "ttest_two" &&
-          effectiveColumn2 === undefined &&
-          effectiveGroupColumn === undefined) ||
-        (input.testType === "chi_square" && effectiveGroupColumn === undefined)
-      ) {
-        try {
-          const tableCheck = await validateTableExists(
-            adapter,
-            splitSwapped.table,
-          );
-          if (input.testType === "ttest_two") {
-            effectiveColumn2 = effectiveColumn;
-          } else {
-            effectiveGroupColumn = effectiveColumn;
-          }
-          return {
-            effectiveTable: splitSwapped.table,
-            effectiveColumn: splitSwapped.column,
-            effectiveColumn2,
-            effectiveGroupColumn,
-            tableCheck,
-          };
-        } catch {
-          // fall through
-        }
-      } else if (
-        input.testType === "ttest_one" &&
-        effectiveColumn2 === undefined &&
-        effectiveGroupColumn === undefined
-      ) {
-        const schemaTableCandidate = `${effectiveColumn.trim()}.${splitSwapped.table}`;
-        try {
-          const tableCheck = await validateTableExists(
-            adapter,
-            schemaTableCandidate,
-          );
-          return {
-            effectiveTable: schemaTableCandidate,
-            effectiveColumn: splitSwapped.column,
-            effectiveColumn2,
-            effectiveGroupColumn,
-            tableCheck,
-          };
-        } catch {
-          // fall through
-        }
-      }
-      const swappedTable = `${splitSwapped.column}.${splitSwapped.table}`;
-      try {
-        const tableCheck = await validateTableExists(adapter, swappedTable);
-        return {
-          effectiveTable: swappedTable,
-          effectiveColumn,
-          effectiveColumn2,
-          effectiveGroupColumn,
-          tableCheck,
-        };
-      } catch {
-        throw err;
-      }
-    }
-    throw err;
+    return recoverHypDottedTable(adapter, input, initial, err);
   }
 
   if (effectiveColumn.includes(".")) {
     const splitCol =
       splitDottedTableColumn(effectiveColumn) ??
       splitDottedTableColumn(unquoteIdentifier(effectiveColumn));
-    if (splitCol !== null) {
-      const combinedCandidate = `${effectiveTable.trim()}.${splitCol.table}`;
-      try {
-        const tableCheck = await validateTableExists(adapter, combinedCandidate);
-        return {
-          effectiveTable: combinedCandidate,
-          effectiveColumn: splitCol.column,
-          effectiveColumn2,
-          effectiveGroupColumn,
-          tableCheck,
-        };
-      } catch {
-        const swappedCandidate = `${splitCol.table}.${effectiveTable.trim()}`;
-        try {
-          const tableCheck = await validateTableExists(
-            adapter,
-            swappedCandidate,
-          );
-          return {
-            effectiveTable: swappedCandidate,
-            effectiveColumn: splitCol.column,
-            effectiveColumn2,
-            effectiveGroupColumn,
-            tableCheck,
-          };
-        } catch {
-          throw err;
-        }
-      }
-    }
-    throw err;
+    if (splitCol === null) throw err;
+    return recoverHypPairCandidates(
+      adapter,
+      `${effectiveTable.trim()}.${splitCol.table}`,
+      `${splitCol.table}.${effectiveTable.trim()}`,
+      splitCol.column,
+      effectiveColumn2,
+      effectiveGroupColumn,
+      err,
+    );
   }
 
   if (
@@ -323,31 +362,15 @@ export async function recoverHypothesisTableLookup(
     (effectiveColumn2 !== undefined || effectiveGroupColumn !== undefined)
   ) {
     const secondCol = effectiveColumn2 ?? effectiveGroupColumn ?? "";
-    const combinedCandidate = `${effectiveTable.trim()}.${effectiveColumn.trim()}`;
-    try {
-      const tableCheck = await validateTableExists(adapter, combinedCandidate);
-      return {
-        effectiveTable: combinedCandidate,
-        effectiveColumn: secondCol,
-        effectiveColumn2: undefined,
-        effectiveGroupColumn: undefined,
-        tableCheck,
-      };
-    } catch {
-      const swappedCandidate = `${effectiveColumn.trim()}.${effectiveTable.trim()}`;
-      try {
-        const tableCheck = await validateTableExists(adapter, swappedCandidate);
-        return {
-          effectiveTable: swappedCandidate,
-          effectiveColumn: secondCol,
-          effectiveColumn2: undefined,
-          effectiveGroupColumn: undefined,
-          tableCheck,
-        };
-      } catch {
-        throw err;
-      }
-    }
+    return recoverHypPairCandidates(
+      adapter,
+      `${effectiveTable.trim()}.${effectiveColumn.trim()}`,
+      `${effectiveColumn.trim()}.${effectiveTable.trim()}`,
+      secondCol,
+      undefined,
+      undefined,
+      err,
+    );
   }
 
   throw err;

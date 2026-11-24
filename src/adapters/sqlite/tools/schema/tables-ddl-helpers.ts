@@ -184,20 +184,7 @@ export function unwrapOuterConstraintKeyword(
   return { expr };
 }
 
-/**
- * Extract generated column expression from SQLite table DDL.
- * Supports:
- * - Both `GENERATED ALWAYS AS (...)` and shorthand `AS (...)`
- * - Parameterized types with commas like `DECIMAL(10, 2)` or untyped columns
- * - Column names quoted with quotes, backticks, brackets, or unquoted (including Unicode)
- * - Arbitrary parenthesis nesting before `AS (...)` and quoted string literals
- */
-export function extractGeneratedExpression(
-  ddl: string,
-  colName: string,
-): string | undefined {
-  if (!ddl || !colName) return undefined;
-
+function splitCreateTableBodyItems(ddl: string): string[] {
   let i = 0;
   let bodyStart = -1;
   while (i < ddl.length) {
@@ -212,7 +199,7 @@ export function extractGeneratedExpression(
     }
     i++;
   }
-  if (bodyStart === -1) return undefined;
+  if (bodyStart === -1) return [];
 
   const items: string[] = [];
   let depth = 1;
@@ -239,112 +226,120 @@ export function extractGeneratedExpression(
     }
     i++;
   }
+  return items;
+}
 
-  for (const item of items) {
-    let pos = 0;
-    while (pos < item.length) {
-      if (/\s/.test(item[pos] ?? "")) {
-        pos++;
-        continue;
-      }
-      if (
-        (item[pos] === "-" && item[pos + 1] === "-") ||
-        (item[pos] === "/" && item[pos + 1] === "*")
-      ) {
-        pos = skipDdlQuotedOrComment(item, pos);
-        continue;
-      }
+function skipWhitespaceAndDdlComments(text: string, start: number): number {
+  let pos = start;
+  while (pos < text.length) {
+    if (/\s/.test(text[pos] ?? "")) {
+      pos++;
+      continue;
+    }
+    if (
+      (text[pos] === "-" && text[pos + 1] === "-") ||
+      (text[pos] === "/" && text[pos + 1] === "*")
+    ) {
+      pos = skipDdlQuotedOrComment(text, pos);
+      continue;
+    }
+    break;
+  }
+  return pos;
+}
+
+function readColumnDefIdentifier(
+  item: string,
+): { ident: string; pos: number } | undefined {
+  let pos = skipWhitespaceAndDdlComments(item, 0);
+  if (pos >= item.length) return undefined;
+
+  const firstCh = item[pos];
+  if (
+    firstCh === '"' ||
+    firstCh === "'" ||
+    firstCh === "`" ||
+    firstCh === "["
+  ) {
+    const endToken = skipDdlQuotedOrComment(item, pos);
+    return { ident: unquoteIdentifier(item.slice(pos, endToken)), pos: endToken };
+  }
+  const startToken = pos;
+  while (pos < item.length && !/[\s,()"'`[\]]/.test(item[pos] ?? "")) {
+    if (
+      (item[pos] === "-" && item[pos + 1] === "-") ||
+      (item[pos] === "/" && item[pos + 1] === "*")
+    ) {
       break;
     }
-    if (pos >= item.length) continue;
+    pos++;
+  }
+  return { ident: item.slice(startToken, pos), pos };
+}
 
-    let ident: string;
-    const firstCh = item[pos];
-    if (
-      firstCh === '"' ||
-      firstCh === "'" ||
-      firstCh === "`" ||
-      firstCh === "["
-    ) {
-      const endToken = skipDdlQuotedOrComment(item, pos);
-      ident = unquoteIdentifier(item.slice(pos, endToken));
-      pos = endToken;
-    } else {
-      const startToken = pos;
-      while (pos < item.length && !/[\s,()"'`[\]]/.test(item[pos] ?? "")) {
-        if (
-          (item[pos] === "-" && item[pos + 1] === "-") ||
-          (item[pos] === "/" && item[pos + 1] === "*")
-        ) {
-          break;
-        }
-        pos++;
-      }
-      ident = item.slice(startToken, pos);
+function extractGeneratedAsFromItem(
+  item: string,
+  startPos: number,
+): string | undefined {
+  let pos = startPos;
+  let colDepth = 0;
+  while (pos < item.length) {
+    const nextIdx = skipDdlQuotedOrComment(item, pos);
+    if (nextIdx > pos) {
+      pos = nextIdx;
+      continue;
     }
-
-    if (ident.toLowerCase() !== colName.toLowerCase()) continue;
-
-    let colDepth = 0;
-    while (pos < item.length) {
-      const nextIdx = skipDdlQuotedOrComment(item, pos);
-      if (nextIdx > pos) {
-        pos = nextIdx;
-        continue;
-      }
-      const ch = item[pos];
-      if (ch === "(") {
-        colDepth++;
-        pos++;
-        continue;
-      }
-      if (ch === ")") {
-        colDepth = Math.max(0, colDepth - 1);
-        pos++;
-        continue;
-      }
-      if (colDepth === 0) {
-        const prevCh = pos > 0 ? (item[pos - 1] ?? "") : " ";
-        if (/[\s)/"'`\]]/.test(prevCh) && /^AS(?=[\s(]|--|\/\*)/i.test(item.slice(pos))) {
-          let lookahead = pos + 2;
-          while (lookahead < item.length) {
-            if (/\s/.test(item[lookahead] ?? "")) {
-              lookahead++;
-              continue;
-            }
-            if (
-              (item[lookahead] === "-" && item[lookahead + 1] === "-") ||
-              (item[lookahead] === "/" && item[lookahead + 1] === "*")
-            ) {
-              lookahead = skipDdlQuotedOrComment(item, lookahead);
-              continue;
-            }
-            break;
-          }
-          if (item[lookahead] === "(") {
-            const exprStart = lookahead + 1;
-            let exprDepth = 1;
-            let k = exprStart;
-            while (k < item.length && exprDepth > 0) {
-              const nextK = skipDdlQuotedOrComment(item, k);
-              if (nextK > k) {
-                k = nextK;
-                continue;
-              }
-              if (item[k] === "(") exprDepth++;
-              else if (item[k] === ")") {
-                exprDepth--;
-                if (exprDepth === 0) {
-                  return item.slice(exprStart, k).trim();
-                }
-              }
-              k++;
-            }
-          }
-        }
-      }
+    const ch = item[pos];
+    if (ch === "(") {
+      colDepth++;
       pos++;
+      continue;
     }
+    if (ch === ")") {
+      colDepth = Math.max(0, colDepth - 1);
+      pos++;
+      continue;
+    }
+    const prevCh = pos > 0 ? (item[pos - 1] ?? "") : " ";
+    if (
+      colDepth === 0 &&
+      /[\s)/"'`\]]/.test(prevCh) &&
+      /^AS(?=[\s(]|--|\/\*)/i.test(item.slice(pos))
+    ) {
+      const lookahead = skipWhitespaceAndDdlComments(item, pos + 2);
+      if (item[lookahead] === "(") {
+        const closeIdx = findMatchingClosingParen(item, lookahead);
+        if (closeIdx !== -1) {
+          return item.slice(lookahead + 1, closeIdx).trim();
+        }
+      }
+    }
+    pos++;
+  }
+  return undefined;
+}
+
+/**
+ * Extract generated column expression from SQLite table DDL.
+ * Supports:
+ * - Both `GENERATED ALWAYS AS (...)` and shorthand `AS (...)`
+ * - Parameterized types with commas like `DECIMAL(10, 2)` or untyped columns
+ * - Column names quoted with quotes, backticks, brackets, or unquoted (including Unicode)
+ * - Arbitrary parenthesis nesting before `AS (...)` and quoted string literals
+ */
+export function extractGeneratedExpression(
+  ddl: string,
+  colName: string,
+): string | undefined {
+  if (!ddl || !colName) return undefined;
+
+  for (const item of splitCreateTableBodyItems(ddl)) {
+    const leading = readColumnDefIdentifier(item);
+    if (leading?.ident.toLowerCase() !== colName.toLowerCase()) {
+      continue;
+    }
+    const expr = extractGeneratedAsFromItem(item, leading.pos);
+    if (expr !== undefined) return expr;
   }
 
   return undefined;

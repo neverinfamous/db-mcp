@@ -202,6 +202,41 @@ function parseDirectJsonIdArray(trimmed: string): unknown {
   }
 }
 
+function parseNumericCsvDeleteIds(parts: readonly string[]): unknown {
+  const out: (string | number)[] = [];
+  for (const p of parts) {
+    const n = Number(p);
+    if (!Number.isFinite(n)) return INVALID_VECTOR_INPUT;
+    if (STRICT_DECIMAL_INT_RE.test(p) && !Number.isSafeInteger(n)) {
+      out.push(p);
+    } else {
+      out.push(Object.is(n, -0) ? 0 : n);
+    }
+  }
+  return out;
+}
+
+function parseCsvDirectDeleteIds(trimmed: string, originalVal: string): unknown {
+  const parts = trimmed.split(",").map((s) => s.trim());
+  if (parts.some((p) => p.length === 0)) {
+    const nonEmpty = parts.filter((p) => p.length > 0);
+    if (
+      nonEmpty.length > 0 &&
+      nonEmpty.every((p) => STRICT_NUMERIC_TOKEN_RE.test(p) || isQuotedToken(p))
+    ) {
+      return INVALID_VECTOR_INPUT;
+    }
+    return [originalVal];
+  }
+  if (parts.every((p) => STRICT_NUMERIC_TOKEN_RE.test(p))) {
+    return parseNumericCsvDeleteIds(parts);
+  }
+  if (parts.every((p) => isQuotedToken(p))) {
+    return INVALID_VECTOR_INPUT;
+  }
+  return [originalVal];
+}
+
 /** Strict Direct MCP coercion for `sqlite_vector_delete` IDs (`string | number | (string | number)[]`). */
 function coerceDirectDeleteIds(val: unknown): unknown {
   if (Array.isArray(val)) {
@@ -225,34 +260,7 @@ function coerceDirectDeleteIds(val: unknown): unknown {
       return parseDirectJsonIdArray(trimmed);
     }
     if (trimmed.includes(",")) {
-      const parts = trimmed.split(",").map((s) => s.trim());
-      if (parts.some((p) => p.length === 0)) {
-        const nonEmpty = parts.filter((p) => p.length > 0);
-        if (
-          nonEmpty.length > 0 &&
-          nonEmpty.every((p) => STRICT_NUMERIC_TOKEN_RE.test(p) || isQuotedToken(p))
-        ) {
-          return INVALID_VECTOR_INPUT;
-        }
-        return [val];
-      }
-      if (parts.every((p) => STRICT_NUMERIC_TOKEN_RE.test(p))) {
-        const out: (string | number)[] = [];
-        for (const p of parts) {
-          const n = Number(p);
-          if (!Number.isFinite(n)) return INVALID_VECTOR_INPUT;
-          if (STRICT_DECIMAL_INT_RE.test(p) && !Number.isSafeInteger(n)) {
-            out.push(p);
-          } else {
-            out.push(Object.is(n, -0) ? 0 : n);
-          }
-        }
-        return out;
-      }
-      if (parts.every((p) => isQuotedToken(p))) {
-        return INVALID_VECTOR_INPUT;
-      }
-      return [val];
+      return parseCsvDirectDeleteIds(trimmed, val);
     }
     return [val];
   }

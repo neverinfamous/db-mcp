@@ -275,6 +275,45 @@ const hasDirtyDirectConditionItem = (
   return false;
 };
 
+const hasDirtyDirectConditionString = (val: string): boolean => {
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (hasJsonForbiddenKeysDeep(parsed)) {
+        return true;
+      }
+    } catch {
+      // Non-JSON predicate string
+    }
+  }
+  return false;
+};
+
+const hasDirtyDirectConditionArray = (
+  val: unknown[],
+  seen: WeakSet<object>,
+): boolean => {
+  if (hasExtraContainerProperties(val, true)) {
+    return true;
+  }
+  seen.add(val);
+  for (let i = 0; i < val.length; i++) {
+    if (
+      !Object.hasOwn(val, String(i)) ||
+      hasDirtyDirectConditionItem(val[i], seen)
+    ) {
+      seen.delete(val);
+      return true;
+    }
+  }
+  seen.delete(val);
+  return false;
+};
+
 /** Reject Sets, Maps, Symbols, functions, dirty arrays, non-plain objects, forbidden keys, and cycles in Direct conditions. */
 export const hasDirtyDirectConditionPayload = (
   val: unknown,
@@ -284,21 +323,7 @@ export const hasDirtyDirectConditionPayload = (
     return false;
   }
   if (typeof val === "string") {
-    const trimmed = val.trim();
-    if (
-      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-      (trimmed.startsWith("[") && trimmed.endsWith("]"))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (hasJsonForbiddenKeysDeep(parsed)) {
-          return true;
-        }
-      } catch {
-        // Non-JSON predicate string
-      }
-    }
-    return false;
+    return hasDirtyDirectConditionString(val);
   }
   if (typeof val !== "object") {
     return (
@@ -317,21 +342,7 @@ export const hasDirtyDirectConditionPayload = (
     return true;
   }
   if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    for (let i = 0; i < val.length; i++) {
-      if (
-        !Object.hasOwn(val, String(i)) ||
-        hasDirtyDirectConditionItem(val[i], seen)
-      ) {
-        seen.delete(val);
-        return true;
-      }
-    }
-    seen.delete(val);
-    return false;
+    return hasDirtyDirectConditionArray(val, seen);
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return true;

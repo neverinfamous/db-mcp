@@ -2,6 +2,7 @@
  * Positional Argument Resolution Helpers for `sqlite_backup` and `sqlite_analyze`.
  */
 
+import { isStringList } from "../schema-container-guards.js";
 import {
   ANALYZE_ALL_KEYS_SET,
   ANALYZE_SCHEMA_KEYS_SET,
@@ -23,7 +24,7 @@ export function resolveBackupPositionalsAndOptions(
   if (positionals.length === 0) {
     return { ok: true, record: opts };
   }
-  if (positionals.some((p) => typeof p !== "string")) {
+  if (!isStringList(positionals)) {
     if (positionals.length === 1 && !hasAnyKeyInSet(opts, BACKUP_ALL_KEYS_SET)) {
       defineSafeBackupAnalyzeProp(opts, "targetPath", positionals[0]);
       return { ok: true, record: opts };
@@ -35,14 +36,13 @@ export function resolveBackupPositionalsAndOptions(
     };
   }
 
-  const strPos = positionals as readonly string[];
-  const chosenPos = strPos[0];
+  const chosenPos = positionals[0];
   if (chosenPos === undefined) {
     return { ok: true, record: opts };
   }
   const normFirst = stripBalancedPathQuotesAndTrim(chosenPos);
-  for (let i = 1; i < strPos.length; i++) {
-    const other = strPos[i];
+  for (let i = 1; i < positionals.length; i++) {
+    const other = positionals[i];
     if (
       other === undefined ||
       normFirst === "" ||
@@ -117,7 +117,7 @@ export function resolveAnalyzePositionalsAndOptions(
   if (positionals.length === 0) {
     return { ok: true, record: opts };
   }
-  if (positionals.some((p) => typeof p !== "string")) {
+  if (!isStringList(positionals)) {
     if (
       positionals.length === 1 &&
       !hasAnyKeyInSet(opts, ANALYZE_ALL_KEYS_SET)
@@ -132,9 +132,7 @@ export function resolveAnalyzePositionalsAndOptions(
     };
   }
 
-  const { posTable, posSchema } = classifyAnalyzePositionals(
-    positionals as readonly string[],
-  );
+  const { posTable, posSchema } = classifyAnalyzePositionals(positionals);
 
   if (
     posTable !== undefined &&

@@ -81,23 +81,21 @@ function collectProcessMetrics(): {
  * - `nodejs_rss_bytes` — gauge
  * - `nodejs_active_handles_total` — gauge
  */
-export function formatPrometheus(registry: MetricsRegistry): string {
-  const lines: string[] = [];
+interface ToolMetricFamilies {
+  calls: string[];
+  errors: string[];
+  tokens: string[];
+  p50: string[];
+  p95: string[];
+  p99: string[];
+  inputTokens: string[];
+  outputTokens: string[];
+  tokensPerCall: string[];
+}
 
+function appendToolMetrics(lines: string[], registry: MetricsRegistry): void {
   const toolSnapshot = registry.getToolSnapshot();
-  interface MetricFamilies {
-    calls: string[];
-    errors: string[];
-    tokens: string[];
-    p50: string[];
-    p95: string[];
-    p99: string[];
-    inputTokens: string[];
-    outputTokens: string[];
-    tokensPerCall: string[];
-  }
-
-  const metricFamilies: MetricFamilies = {
+  const families: ToolMetricFamilies = {
     calls: [],
     errors: [],
     tokens: [],
@@ -106,7 +104,7 @@ export function formatPrometheus(registry: MetricsRegistry): string {
     p99: [],
     inputTokens: [],
     outputTokens: [],
-    tokensPerCall: []
+    tokensPerCall: [],
   };
 
   for (const [name, summary] of toolSnapshot) {
@@ -116,67 +114,67 @@ export function formatPrometheus(registry: MetricsRegistry): string {
         ? Math.round(summary.outputTokens / summary.calls)
         : 0;
 
-    metricFamilies.calls.push(`db_mcp_tool_calls_total${labels} ${summary.calls}`);
-    metricFamilies.errors.push(`db_mcp_tool_errors_total${labels} ${summary.errors}`);
-    metricFamilies.tokens.push(`db_mcp_tool_tokens_total${labels} ${summary.tokens}`);
-    metricFamilies.p50.push(`db_mcp_tool_latency_ms_p50${labels} ${summary.p50}`);
-    metricFamilies.p95.push(`db_mcp_tool_latency_ms_p95${labels} ${summary.p95}`);
-    metricFamilies.p99.push(`db_mcp_tool_latency_ms_p99${labels} ${summary.p99}`);
-    metricFamilies.inputTokens.push(`gen_ai_usage_prompt_tokens_total${labels} ${summary.inputTokens}`);
-    metricFamilies.outputTokens.push(`gen_ai_usage_completion_tokens_total${labels} ${summary.outputTokens}`);
-    metricFamilies.tokensPerCall.push(`gen_ai_usage_completion_tokens_per_call${labels} ${tokensPerCall}`);
+    families.calls.push(`db_mcp_tool_calls_total${labels} ${summary.calls}`);
+    families.errors.push(`db_mcp_tool_errors_total${labels} ${summary.errors}`);
+    families.tokens.push(`db_mcp_tool_tokens_total${labels} ${summary.tokens}`);
+    families.p50.push(`db_mcp_tool_latency_ms_p50${labels} ${summary.p50}`);
+    families.p95.push(`db_mcp_tool_latency_ms_p95${labels} ${summary.p95}`);
+    families.p99.push(`db_mcp_tool_latency_ms_p99${labels} ${summary.p99}`);
+    families.inputTokens.push(
+      `gen_ai_usage_prompt_tokens_total${labels} ${summary.inputTokens}`,
+    );
+    families.outputTokens.push(
+      `gen_ai_usage_completion_tokens_total${labels} ${summary.outputTokens}`,
+    );
+    families.tokensPerCall.push(
+      `gen_ai_usage_completion_tokens_per_call${labels} ${tokensPerCall}`,
+    );
   }
 
-  if (metricFamilies.calls.length > 0) {
-    lines.push("# HELP db_mcp_tool_calls_total Total tool calls");
-    lines.push("# TYPE db_mcp_tool_calls_total counter");
-    lines.push(...metricFamilies.calls);
+  if (families.calls.length === 0) return;
 
-    lines.push("# HELP db_mcp_tool_errors_total Total tool errors");
-    lines.push("# TYPE db_mcp_tool_errors_total counter");
-    lines.push(...metricFamilies.errors);
+  const sections: [string, string, string[]][] = [
+    ["db_mcp_tool_calls_total", "counter Total tool calls", families.calls],
+    ["db_mcp_tool_errors_total", "counter Total tool errors", families.errors],
+    [
+      "db_mcp_tool_tokens_total",
+      "counter Total tokens estimated (input + output combined)",
+      families.tokens,
+    ],
+    ["db_mcp_tool_latency_ms_p50", "gauge P50 Latency (ms)", families.p50],
+    ["db_mcp_tool_latency_ms_p95", "gauge P95 Latency (ms)", families.p95],
+    ["db_mcp_tool_latency_ms_p99", "gauge P99 Latency (ms)", families.p99],
+    [
+      "gen_ai_usage_prompt_tokens_total",
+      "counter Approximate input token count (gen_ai semantic convention)",
+      families.inputTokens,
+    ],
+    [
+      "gen_ai_usage_completion_tokens_total",
+      "counter Approximate output token count (gen_ai semantic convention)",
+      families.outputTokens,
+    ],
+    [
+      "gen_ai_usage_completion_tokens_per_call",
+      "gauge Average output tokens per call (derived gauge)",
+      families.tokensPerCall,
+    ],
+  ];
 
-    lines.push("# HELP db_mcp_tool_tokens_total Total tokens estimated (input + output combined)");
-    lines.push("# TYPE db_mcp_tool_tokens_total counter");
-    lines.push(...metricFamilies.tokens);
-
-    lines.push("# HELP db_mcp_tool_latency_ms_p50 P50 Latency (ms)");
-    lines.push("# TYPE db_mcp_tool_latency_ms_p50 gauge");
-    lines.push(...metricFamilies.p50);
-
-    lines.push("# HELP db_mcp_tool_latency_ms_p95 P95 Latency (ms)");
-    lines.push("# TYPE db_mcp_tool_latency_ms_p95 gauge");
-    lines.push(...metricFamilies.p95);
-
-    lines.push("# HELP db_mcp_tool_latency_ms_p99 P99 Latency (ms)");
-    lines.push("# TYPE db_mcp_tool_latency_ms_p99 gauge");
-    lines.push(...metricFamilies.p99);
-
-    lines.push("# HELP gen_ai_usage_prompt_tokens_total Approximate input token count (gen_ai semantic convention)");
-    lines.push("# TYPE gen_ai_usage_prompt_tokens_total counter");
-    lines.push(...metricFamilies.inputTokens);
-
-    lines.push("# HELP gen_ai_usage_completion_tokens_total Approximate output token count (gen_ai semantic convention)");
-    lines.push("# TYPE gen_ai_usage_completion_tokens_total counter");
-    lines.push(...metricFamilies.outputTokens);
-
-    lines.push("# HELP gen_ai_usage_completion_tokens_per_call Average output tokens per call (derived gauge)");
-    lines.push("# TYPE gen_ai_usage_completion_tokens_per_call gauge");
-    lines.push(...metricFamilies.tokensPerCall);
+  for (const [metric, spec, rows] of sections) {
+    const spaceIdx = spec.indexOf(" ");
+    const metricType = spec.slice(0, spaceIdx);
+    const help = spec.slice(spaceIdx + 1);
+    lines.push(`# HELP ${metric} ${help}`);
+    lines.push(`# TYPE ${metric} ${metricType}`);
+    lines.push(...rows);
   }
+}
 
-  // ── Resource metrics ──
-  const resourceSnapshot = registry.getResourceSnapshot();
-  if (resourceSnapshot.size > 0) {
-    lines.push("# HELP db_mcp_resource_reads_total Total resource reads");
-    lines.push("# TYPE db_mcp_resource_reads_total counter");
-    for (const [uri, summary] of resourceSnapshot) {
-      const labels = `{resource="${escapePromLabel(uri)}"}`;
-      lines.push(`db_mcp_resource_reads_total${labels} ${summary.reads}`);
-    }
-  }
-
-  // ── Cache metrics ──
+function appendCacheAndHttpMetrics(
+  lines: string[],
+  registry: MetricsRegistry,
+): void {
   const cache = registry.getCacheSnapshot();
   lines.push("# HELP db_mcp_cache_hits_total Total schema cache hits");
   lines.push("# TYPE db_mcp_cache_hits_total counter");
@@ -193,7 +191,6 @@ export function formatPrometheus(registry: MetricsRegistry): string {
   lines.push("# TYPE db_mcp_cache_evictions_total counter");
   lines.push(`db_mcp_cache_evictions_total ${cache.evictions}`);
 
-  // ── HTTP error metrics ──
   const httpErrors = registry.getHttpErrorSnapshot();
   if (httpErrors.size > 0) {
     lines.push("# HELP db_mcp_http_errors_total Total HTTP error responses");
@@ -204,14 +201,14 @@ export function formatPrometheus(registry: MetricsRegistry): string {
       );
     }
   }
+}
 
-  // ── Uptime ──
+function appendProcessMetrics(lines: string[]): void {
   const proc = collectProcessMetrics();
   lines.push("# HELP db_mcp_uptime_seconds Server uptime in seconds");
   lines.push("# TYPE db_mcp_uptime_seconds gauge");
   lines.push(`db_mcp_uptime_seconds ${proc.uptime}`);
 
-  // ── Node.js runtime health ──
   lines.push("# HELP nodejs_heap_size_used_bytes Node.js heap used bytes");
   lines.push("# TYPE nodejs_heap_size_used_bytes gauge");
   lines.push(`nodejs_heap_size_used_bytes ${proc.heapUsed}`);
@@ -226,6 +223,25 @@ export function formatPrometheus(registry: MetricsRegistry): string {
   );
   lines.push("# TYPE nodejs_active_handles_total gauge");
   lines.push(`nodejs_active_handles_total ${proc.activeHandles}`);
+}
+
+export function formatPrometheus(registry: MetricsRegistry): string {
+  const lines: string[] = [];
+
+  appendToolMetrics(lines, registry);
+
+  const resourceSnapshot = registry.getResourceSnapshot();
+  if (resourceSnapshot.size > 0) {
+    lines.push("# HELP db_mcp_resource_reads_total Total resource reads");
+    lines.push("# TYPE db_mcp_resource_reads_total counter");
+    for (const [uri, summary] of resourceSnapshot) {
+      const labels = `{resource="${escapePromLabel(uri)}"}`;
+      lines.push(`db_mcp_resource_reads_total${labels} ${summary.reads}`);
+    }
+  }
+
+  appendCacheAndHttpMetrics(lines, registry);
+  appendProcessMetrics(lines);
 
   return lines.join("\n") + "\n";
 }

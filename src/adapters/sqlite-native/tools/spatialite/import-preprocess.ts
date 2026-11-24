@@ -118,29 +118,27 @@ function extractSafeSpatialImportRecord(rawVal: unknown): unknown {
   return extractSafeSpatialRecord(candidate);
 }
 
-/**
- * Normalize and harden Code Mode input parameters for `sqlite_spatialite_import`.
- */
-export function preprocessSpatialImportInput(rawVal: unknown): unknown {
-  const safe = extractSafeSpatialImportRecord(rawVal);
-  if (!isRecord(safe)) {
-    return safe;
-  }
-
+function hasUnsafeSpatialImportEntries(safe: Record<string, unknown>): boolean {
   for (const [k, v] of Object.entries(safe)) {
     if (ADDITIONAL_DATA_KEY_SET.has(k)) {
       if (hasUnsafeAdditionalDataInput(v)) {
-        return INVALID_CORE_QUERY_INPUT;
+        return true;
       }
     } else if (DATA_KEY_SET.has(k)) {
       if (hasUnsafeGeoDataInput(v)) {
-        return INVALID_CORE_QUERY_INPUT;
+        return true;
       }
     } else if (hasUnsafeStrictNestedValue(v)) {
-      return INVALID_CORE_QUERY_INPUT;
+      return true;
     }
   }
+  return false;
+}
 
+function detectCodeModeDataAliasFlags(safe: Record<string, unknown>): {
+  hadWktAlias: boolean;
+  hadGeojsonAlias: boolean;
+} {
   const isNonBlankValue = (val: unknown): boolean =>
     val !== undefined &&
     val !== null &&
@@ -156,8 +154,26 @@ export function preprocessSpatialImportInput(rawVal: unknown): unknown {
       }
     }
   }
-  const hadWktAlias = winningDataAlias === "wkt";
-  const hadGeojsonAlias = winningDataAlias === "geojson";
+  return {
+    hadWktAlias: winningDataAlias === "wkt",
+    hadGeojsonAlias: winningDataAlias === "geojson",
+  };
+}
+
+/**
+ * Normalize and harden Code Mode input parameters for `sqlite_spatialite_import`.
+ */
+export function preprocessSpatialImportInput(rawVal: unknown): unknown {
+  const safe = extractSafeSpatialImportRecord(rawVal);
+  if (!isRecord(safe)) {
+    return safe;
+  }
+
+  if (hasUnsafeSpatialImportEntries(safe)) {
+    return INVALID_CORE_QUERY_INPUT;
+  }
+
+  const { hadWktAlias, hadGeojsonAlias } = detectCodeModeDataAliasFlags(safe);
 
   resolveAliasGroup(safe, "tableName", IMPORT_TABLE_ALIASES, {
     unwrapSingleString: true,

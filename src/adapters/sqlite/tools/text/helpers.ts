@@ -12,6 +12,7 @@ export {
   VALID_TRIM_MODES,
   VALID_SEARCH_TECHNIQUES,
   VALID_HYBRID_METRICS,
+  isOneOf,
   unwrapTextTupleOrMapParams,
 } from "./helpers-preprocess-core.js";
 

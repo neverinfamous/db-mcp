@@ -5,10 +5,8 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { rowString } from "../../../../utils/row-accessors.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
-import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
 import {
   coerceEnumValues,
   coerceNumber,
@@ -20,10 +18,26 @@ import {
   validateOrderByColumns,
   validatePartitionByColumns,
 } from "./clause-validation.js";
+import {
+  buildNormalizedWindowWhere,
+  formatWindowResultRows,
+  isNumericType,
+  NUMERIC_TYPES,
+  preParseLagLeadTargetSplit,
+  splitWindowTargetWithOuterUnwrap,
+  validateNumericColumn,
+} from "./helpers-conditions.js";
 
 export {
+  buildNormalizedWindowWhere,
   coerceNumber,
   coerceEnumValues,
+  formatWindowResultRows,
+  isNumericType,
+  NUMERIC_TYPES,
+  preParseLagLeadTargetSplit,
+  splitWindowTargetWithOuterUnwrap,
+  validateNumericColumn,
   validateWindowTableExists,
   validateColumnInTable,
   validateOrderByColumns,
@@ -152,142 +166,6 @@ export function validateDefaultValue(value: string): void {
   );
 }
 
-/**
- * Numeric column types for validation.
- */
-export const NUMERIC_TYPES = new Set([
-  "integer",
-  "int",
-  "int2",
-  "int4",
-  "int8",
-  "real",
-  "float",
-  "double",
-  "numeric",
-  "num",
-  "decimal",
-  "number",
-  "smallint",
-  "bigint",
-  "tinyint",
-  "mediumint",
-  "boolean",
-  "bool",
-]);
-
-/**
- * Check if a column type string matches a known numeric type.
- */
-export function isNumericType(typeStr: string): boolean {
-  const lower = typeStr.trim().toLowerCase();
-  if (lower === "" || lower === "any") return true;
-  const normalized = lower.replace(/^unsigned\s+/, "");
-  if (normalized.startsWith("big int")) return true;
-  return [...NUMERIC_TYPES].some(
-    (nt) =>
-      normalized === nt ||
-      normalized.startsWith(`${nt}(`) ||
-      normalized.startsWith(`${nt} `),
-  );
-}
-
-/**
- * Validate that a column is a numeric type.
- */
-export async function validateNumericColumn(
-  adapter: NativeSqliteAdapter,
-  tableNameRef: string,
-  columnName: string,
-  allowSwappedSchema = true,
-): Promise<void> {
-  const tableCheck = await validateWindowTableExists(
-    adapter,
-    tableNameRef,
-    allowSwappedSchema,
-  );
-  let resolvedColName: string | undefined;
-  try {
-    resolvedColName = await validateColumnInTable(
-      adapter,
-      tableNameRef,
-      columnName,
-      allowSwappedSchema,
-    );
-  } catch {
-    resolvedColName = undefined;
-  }
-
-  let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
-  try {
-    tableInfo = await adapter.executeReadQuery(
-      `SELECT name, type FROM pragma_table_xinfo(?, ?)`,
-      [tableCheck.table, tableCheck.schema ?? null],
-    );
-  } catch {
-    // Schema may not exist (e.g., table with literal dot)
-  }
-  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
-    try {
-      tableInfo = await adapter.executeReadQuery(
-        `SELECT name, type FROM pragma_table_xinfo(?)`,
-        [tableCheck.table],
-      );
-    } catch {
-      // Ignore
-    }
-  }
-  const columnMap = new Map(
-    (tableInfo?.rows ?? []).map((c) => [
-      rowString(c, "name").toLowerCase(),
-      rowString(c, "type").toLowerCase(),
-    ]),
-  );
-  if (columnMap.size === 0) {
-    try {
-      const desc = await adapter.describeTable(tableNameRef);
-      for (const c of desc.columns ?? []) {
-        columnMap.set(c.name.toLowerCase(), (c.type ?? "").toLowerCase());
-      }
-    } catch {
-      // Ignore
-    }
-  }
-  const colParsed = parseTableReference(columnName);
-  const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
-  const prefix = `${tableCheck.table.toLowerCase()}.`;
-  const parsedCol =
-    unquotedCol.startsWith(prefix) && unquotedCol.length > prefix.length
-      ? unquoteIdentifier(unquotedCol.slice(prefix.length))
-      : colParsed.schema?.toLowerCase() === tableCheck.table.toLowerCase()
-        ? colParsed.table.toLowerCase()
-        : unquotedCol;
-  const colType =
-    (resolvedColName !== undefined
-      ? columnMap.get(resolvedColName.toLowerCase())
-      : undefined) ??
-    columnMap.get(columnName.toLowerCase()) ??
-    columnMap.get(unquotedCol) ??
-    columnMap.get(parsedCol) ??
-    "";
-
-  if (!isNumericType(colType)) {
-    throw new ValidationError(
-      `Column '${columnName}' in table '${tableNameRef}' is not numeric (type: ${colType || "unknown"}). This operation requires a numeric column.`,
-      "VALIDATION_ERROR",
-      {
-        suggestion:
-          "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
-        details: {
-          resourceType: "column",
-          resourceName: columnName,
-          table: tableNameRef,
-        },
-      },
-    );
-  }
-}
-
 export function pickSafeWindowAlias(
   baseAlias: string,
   projectedColumns?: string[],
@@ -312,28 +190,6 @@ export async function tryValidateWindowTable(
   } catch {
     return undefined;
   }
-}
-
-export function splitWindowTargetWithOuterUnwrap(
-  val: string,
-): { table: string; column: string } | null {
-  const direct =
-    splitDottedTableColumn(val) ??
-    splitDottedTableColumn(unquoteIdentifier(val));
-  if (
-    direct !== null &&
-    /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(direct.table.trim()) &&
-    /^["'`[].*["'`\]]$/.test(direct.column.trim())
-  ) {
-    const inner = splitDottedTableColumn(unquoteIdentifier(direct.column));
-    if (inner !== null) {
-      return {
-        table: `${direct.table}.${inner.table}`,
-        column: inner.column,
-      };
-    }
-  }
-  return direct;
 }
 
 export async function resolveNativeWindowSplitTableOrSwapped(
@@ -404,79 +260,5 @@ export async function tryResolveNativeWindowDottedSwappedOrSchemaCol(
     }
   }
   return undefined;
-}
-
-export function preParseLagLeadTargetSplit(aliasedParams: unknown): {
-  unsplitTableCandidate?: string;
-  unsplitMissingField: "column" | "orderBy";
-  rawSelectColumnsWasSingleString: boolean;
-} {
-  let unsplitTableCandidate: string | undefined;
-  let unsplitMissingField: "column" | "orderBy" = "column";
-  let rawSelectColumnsWasSingleString = false;
-  if (
-    typeof aliasedParams === "object" &&
-    aliasedParams !== null &&
-    !Array.isArray(aliasedParams)
-  ) {
-    const rec = aliasedParams as Record<string, unknown>;
-    if (
-      typeof rec["selectColumns"] === "string" &&
-      !rec["selectColumns"].includes(",") &&
-      !rec["selectColumns"].trim().startsWith("[")
-    ) {
-      rawSelectColumnsWasSingleString = true;
-    }
-    const hasOrderBy =
-      rec["orderBy"] !== undefined ||
-      rec["order"] !== undefined ||
-      rec["sort"] !== undefined ||
-      rec["sortBy"] !== undefined ||
-      rec["orderColumn"] !== undefined ||
-      rec["sortColumn"] !== undefined;
-    const buildUnsplitCand = (tbl: string): string => {
-      const rawSchema =
-        rec["schema"] ?? rec["database"] ?? rec["db"] ?? rec["alias"];
-      return typeof rawSchema === "string" && rawSchema.trim() !== ""
-        ? `${unquoteIdentifier(rawSchema.trim())}.${quoteSingleIdentifier(unquoteIdentifier(tbl))}`
-        : tbl;
-    };
-    if (typeof rec["table"] === "string" && rec["column"] === undefined) {
-      const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
-      if (split !== null) {
-        unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-        unsplitMissingField = "column";
-        rec["table"] = split.table;
-        rec["column"] = split.column;
-      }
-    } else if (
-      typeof rec["column"] === "string" &&
-      rec["table"] === undefined
-    ) {
-      const split = splitWindowTargetWithOuterUnwrap(rec["column"]);
-      if (split !== null) {
-        rec["table"] = split.table;
-        rec["column"] = split.column;
-      }
-    } else if (
-      typeof rec["table"] === "string" &&
-      typeof rec["column"] === "string" &&
-      !hasOrderBy
-    ) {
-      const split = splitWindowTargetWithOuterUnwrap(rec["table"]);
-      if (split !== null) {
-        unsplitTableCandidate = buildUnsplitCand(rec["table"]);
-        unsplitMissingField = "orderBy";
-        rec["table"] = split.table;
-        rec["orderBy"] = rec["column"];
-        rec["column"] = split.column;
-      }
-    }
-  }
-  return {
-    ...(unsplitTableCandidate !== undefined ? { unsplitTableCandidate } : {}),
-    unsplitMissingField,
-    rawSelectColumnsWasSingleString,
-  };
 }
 

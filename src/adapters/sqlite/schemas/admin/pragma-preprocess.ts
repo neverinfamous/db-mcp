@@ -3,14 +3,12 @@
  * (`sqlite_pragma_optimize`, `sqlite_pragma_settings`, and `sqlite_pragma_table_info`).
  */
 
-import { z } from "zod";
+import type { z } from "zod";
 import {
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
-import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { moveCodeModeAliases } from "./backup-analyze-conflict-helpers.js";
-import { hasSparseArrayHole } from "./backup-analyze-container.js";
 import {
   hasDirtyAdminValue,
   hasForbiddenAdminOwnKeys,
@@ -22,8 +20,16 @@ import {
   INVALID_ADMIN_INPUT,
   stripBlankAliasGroups,
   unwrapAdminScalarItem,
-  unwrapScalarFieldOrRejectObject,
 } from "./backup-analyze-preprocess.js";
+import { coercePragmaValue } from "./pragma-field-schemas.js";
+
+export {
+  OptionalPragmaOptimizeMask,
+  OptionalPragmaValue,
+  pragmaNameScalarField,
+  pragmaSchemaScalarField,
+  pragmaTableScalarField,
+} from "./pragma-field-schemas.js";
 
 const PRAGMA_NAME_KEYS = ["pragma", "name", "setting"] as const;
 
@@ -150,130 +156,6 @@ export function rejectConflictingPragmaAliases(
   }
 }
 
-const coercePragmaOptimizeMask = (rawVal: unknown): unknown => {
-  if (Array.isArray(rawVal) && hasSparseArrayHole(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const val = unwrapAdminScalarItem(rawVal);
-  if (val === INVALID_ADMIN_INPUT || val === undefined || val === null) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (
-    typeof val === "symbol" ||
-    typeof val === "function" ||
-    typeof val === "object"
-  ) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  if (typeof val === "string") {
-    const trimmed = val.trim();
-    // [INVARIANT] Blank strings must fail mask validation rather than silently running default PRAGMA optimize.
-    if (trimmed === "" || /^0[xbo]/i.test(trimmed)) {
-      return val;
-    }
-    const num = Number(trimmed);
-    if (Number.isNaN(num)) {
-      return val;
-    }
-    return Object.is(num, -0) ? 0 : num;
-  }
-  return val;
-};
-
-const coercePragmaValue = (rawVal: unknown): unknown => {
-  if (Array.isArray(rawVal) && hasSparseArrayHole(rawVal)) {
-    return INVALID_ADMIN_INPUT;
-  }
-  const val = unwrapAdminScalarItem(rawVal);
-  if (val === INVALID_ADMIN_INPUT || val === undefined || val === null) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (
-    typeof val === "symbol" ||
-    typeof val === "function" ||
-    typeof val === "object"
-  ) {
-    return INVALID_ADMIN_INPUT;
-  }
-  if (typeof val === "bigint") {
-    const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
-  }
-  if (typeof val === "number") {
-    return Object.is(val, -0) ? 0 : val;
-  }
-  return val;
-};
-
-/** Optional integer mask field for Code Mode handler validation on `sqlite_pragma_optimize`. */
-export const OptionalPragmaOptimizeMask = buildValidatedPreprocessSchema(
-  coercePragmaOptimizeMask,
-  INVALID_ADMIN_INPUT,
-  z
-    .number()
-    .int("Mask must be an integer")
-    .min(0, "Mask must be a non-negative integer")
-    .max(
-      2147483647,
-      "Mask exceeds maximum 32-bit signed integer (2147483647)",
-    ),
-  "Invalid mask: expected a non-negative 32-bit integer",
-).optional();
-
-/** Optional scalar value field for Code Mode handler validation on `sqlite_pragma_settings`. */
-export const OptionalPragmaValue = buildValidatedPreprocessSchema(
-  coercePragmaValue,
-  INVALID_ADMIN_INPUT,
-  z.union([z.string(), z.number(), z.boolean()]),
-  "Invalid PRAGMA value: expected a string, number, or boolean",
-).optional();
-
-/** Handler-side schema identifier field unwrapping clean 1-item scalar containers and rejecting objects. */
-export const pragmaSchemaScalarField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
-  INVALID_ADMIN_INPUT,
-  z
-    .string()
-    .trim()
-    .min(1, "Schema cannot be empty")
-    .max(100, "Schema name exceeds maximum allowed length of 100 characters"),
-  "Invalid schema name: expected a non-empty string",
-);
-
-/** Handler-side PRAGMA name field preserving exact empty-name validation message. */
-export const pragmaNameScalarField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
-  INVALID_ADMIN_INPUT,
-  z
-    .string()
-    .trim()
-    .min(1, "PRAGMA name cannot be empty")
-    .max(
-      100,
-      "PRAGMA name exceeds maximum allowed length of 100 characters",
-    ),
-  "Invalid PRAGMA name: expected a non-empty string",
-);
-
-/** Handler-side table identifier field unwrapping clean 1-item scalar containers and rejecting objects. */
-export const pragmaTableScalarField = buildValidatedPreprocessSchema(
-  (val) => unwrapScalarFieldOrRejectObject(val, false),
-  INVALID_ADMIN_INPUT,
-  z
-    .string()
-    .trim()
-    .min(1, "Table name cannot be empty")
-    .max(100, "Table name exceeds maximum allowed length of 100 characters"),
-  "Invalid table name: expected a non-empty string",
-);
-
 const omitNullAndUndefinedKeys = (
   obj: Record<string, unknown>,
   keys: readonly string[],
@@ -355,6 +237,25 @@ export function preprocessPragmaOptimizeInput(rawVal: unknown): unknown {
   return resolved;
 }
 
+function deduplicatePragmaValueAliases(
+  resolved: Record<string, unknown>,
+): void {
+  if (resolved["value"] === undefined) {
+    return;
+  }
+  const canonValue = coercePragmaValue(resolved["value"]);
+  if (canonValue === INVALID_ADMIN_INPUT) {
+    return;
+  }
+  for (const k of PRAGMA_SETTINGS_VALUE_ALIASES) {
+    if (!(k in resolved)) continue;
+    const aliasValue = coercePragmaValue(resolved[k]);
+    if (aliasValue !== INVALID_ADMIN_INPUT && Object.is(aliasValue, canonValue)) {
+      Reflect.deleteProperty(resolved, k);
+    }
+  }
+}
+
 /** Prepare plain record input for `PragmaSettingsValidationSchema`, enforcing plain objects and resolving aliases. */
 export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
   const safeRecord = preparePlainPragmaCodeModeObject(rawVal, false);
@@ -398,22 +299,7 @@ export function preprocessPragmaSettingsInput(rawVal: unknown): unknown {
       "schema",
       ADMIN_SCH_KEYS,
     );
-    if (resolved["value"] !== undefined) {
-      const canonValue = coercePragmaValue(resolved["value"]);
-      if (canonValue !== INVALID_ADMIN_INPUT) {
-        for (const k of PRAGMA_SETTINGS_VALUE_ALIASES) {
-          if (k in resolved) {
-            const aliasValue = coercePragmaValue(resolved[k]);
-            if (
-              aliasValue !== INVALID_ADMIN_INPUT &&
-              Object.is(aliasValue, canonValue)
-            ) {
-              Reflect.deleteProperty(resolved, k);
-            }
-          }
-        }
-      }
-    }
+    deduplicatePragmaValueAliases(resolved);
   }
   return resolved;
 }

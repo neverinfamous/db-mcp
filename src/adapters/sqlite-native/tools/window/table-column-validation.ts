@@ -6,62 +6,21 @@ import {
 } from "../../../../utils/index.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import {
+  coerceEnumValues,
+  coerceNumber,
+  resolveWindowTableViaPragmaList,
+  ROWID_ALIASES,
+} from "./table-coercion-helpers.js";
 
-export const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
+export { coerceEnumValues, coerceNumber, ROWID_ALIASES };
 
-/**
- * Coerce string-typed numbers to actual numbers.
- * Returns the original string for non-numeric strings so Zod validation fails.
- */
-export const coerceNumber = (val: unknown): unknown => {
-  let target = val;
-  if (
-    target instanceof Set ||
-    Object.prototype.toString.call(target) === "[object Set]"
-  ) {
-    const arr = Array.from(target as Iterable<unknown>);
-    if (arr.length === 1) target = arr[0];
-  } else if (Array.isArray(target) && target.length === 1) {
-    target = target[0];
-  }
-  if (target === null) return undefined;
-  if (typeof target === "bigint") {
-    if (
-      target >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      target <= BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      return Number(target);
-    }
-    return target;
-  }
-  if (typeof target === "number") {
-    return Object.is(target, -0) ? 0 : target;
-  }
-  if (typeof target === "string") {
-    const trimmed = target
-      .trim()
-      .replace(/^["'`]+|["'`]+$/g, "")
-      .trim();
-    if (trimmed === "") return undefined;
-    if (/^0[xbo]/i.test(trimmed)) return target;
-    const num = Number(trimmed);
-    return Number.isFinite(num) ? (Object.is(num, -0) ? 0 : num) : target;
-  }
-  return target;
-};
-
-/**
- * Create a coercer for optional enum params.
- * Returns the original value for any value NOT in the allowed set,
- * ensuring Zod validation fails correctly and produces a structured error
- * instead of silently falling back to defaults.
- */
-export const coerceEnumValues =
-  (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string"
-      ? allowed.includes(val.toLowerCase()) ? val.toLowerCase() : val
-      : val;
+function normalizeSchemaSystemTable(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower === "sqlite_master") return "sqlite_schema";
+  if (lower === "sqlite_temp_master") return "sqlite_temp_schema";
+  return name;
+}
 
 /**
  * Validate table exists in database (format + existence check)
@@ -74,101 +33,22 @@ export async function validateWindowTableExists(
   const unquoted = unquoteIdentifier(table);
   const parsed = parseTableReference(table);
   const explicitSchema =
-    parsed.schema !== undefined && parsed.schema !== "" ? parsed.schema : undefined;
-  const candidateTable =
-    parsed.schema === "" ? unquoted : parsed.table;
+    parsed.schema !== undefined && parsed.schema !== ""
+      ? parsed.schema
+      : undefined;
+  const candidateTable = parsed.schema === "" ? unquoted : parsed.table;
+  const mappedTable = normalizeSchemaSystemTable(candidateTable);
 
-  let mappedTable = candidateTable;
-  if (candidateTable.toLowerCase() === "sqlite_master") mappedTable = "sqlite_schema";
-  if (candidateTable.toLowerCase() === "sqlite_temp_master") mappedTable = "sqlite_temp_schema";
-
-  // Check pragma_table_list first (handles schema qualification, temp/main precedence, and tables with dots)
-  try {
-    let listCheck = explicitSchema
-      ? await adapter.executeReadQuery(
-          `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)`,
-          [mappedTable, explicitSchema],
-        )
-      : await adapter.executeReadQuery(
-          `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?))`,
-          [mappedTable, unquoted],
-        );
-
-    if ((!listCheck.rows || listCheck.rows.length === 0) && explicitSchema) {
-      // Fallback: table name itself contains literal dots (e.g. "dot.test")
-      listCheck = await adapter.executeReadQuery(
-        `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`,
-        [unquoted],
-      );
-    }
-
-    if (!listCheck.rows || listCheck.rows.length === 0) {
-      // Fallback for outer-quoted schema-qualified references (e.g. '"main.test_products"')
-      const innerParsed = parseTableReference(candidateTable);
-      if (
-        innerParsed.schema !== undefined &&
-        innerParsed.schema.trim() !== "" &&
-        innerParsed.table.trim() !== "" &&
-        !/^\.+$/.test(innerParsed.table.trim()) &&
-        (!explicitSchema ||
-          innerParsed.schema.toLowerCase() === explicitSchema.toLowerCase())
-      ) {
-        let innerMappedTable = innerParsed.table;
-        if (innerMappedTable.toLowerCase() === "sqlite_master")
-          innerMappedTable = "sqlite_schema";
-        if (innerMappedTable.toLowerCase() === "sqlite_temp_master")
-          innerMappedTable = "sqlite_temp_schema";
-        const innerCheck = await adapter.executeReadQuery(
-          `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)`,
-          [innerMappedTable, innerParsed.schema],
-        );
-        if (innerCheck.rows && innerCheck.rows.length > 0) {
-          listCheck = innerCheck;
-        }
-      }
-    }
-
-    if (
-      allowSwappedSchema &&
-      (!listCheck.rows || listCheck.rows.length === 0) &&
-      explicitSchema
-    ) {
-      // Fallback for swapped (table, schema) references (e.g. '"test_products"."main"' or '"aux_tbl"."aux_db"')
-      let swappedMappedTable = explicitSchema;
-      if (swappedMappedTable.toLowerCase() === "sqlite_master")
-        swappedMappedTable = "sqlite_schema";
-      if (swappedMappedTable.toLowerCase() === "sqlite_temp_master")
-        swappedMappedTable = "sqlite_temp_schema";
-      const swappedCheck = await adapter.executeReadQuery(
-        `SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)`,
-        [swappedMappedTable, candidateTable],
-      );
-      if (swappedCheck.rows && swappedCheck.rows.length > 0) {
-        listCheck = swappedCheck;
-      }
-    }
-
-    if (listCheck.rows !== undefined && listCheck.rows.length > 0) {
-      let resolvedRow = listCheck.rows[0];
-      if (listCheck.rows.length > 1) {
-        const tempRow = listCheck.rows.find(
-          (r) => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "temp",
-        );
-        const mainRow = listCheck.rows.find(
-          (r) => typeof r["schema"] === "string" && r["schema"].toLowerCase() === "main",
-        );
-        resolvedRow = tempRow ?? mainRow ?? listCheck.rows[0];
-      }
-      if (typeof resolvedRow === "object" && resolvedRow !== null) {
-        const rawSchema = "schema" in resolvedRow ? resolvedRow["schema"] : undefined;
-        const rawName = "name" in resolvedRow ? resolvedRow["name"] : undefined;
-        const schemaName = typeof rawSchema === "string" && rawSchema.length > 0 ? rawSchema : undefined;
-        const tableName = typeof rawName === "string" && rawName.length > 0 ? rawName : unquoted;
-        return schemaName !== undefined ? { schema: schemaName, table: tableName } : { table: tableName };
-      }
-    }
-  } catch {
-    // pragma_table_list may not exist on older SQLite versions
+  const pragmaMatch = await resolveWindowTableViaPragmaList(
+    adapter,
+    unquoted,
+    candidateTable,
+    mappedTable,
+    explicitSchema,
+    allowSwappedSchema,
+  );
+  if (pragmaMatch !== null) {
+    return pragmaMatch;
   }
 
   const { schema, table: tableName } = parsed;
@@ -182,13 +62,12 @@ export async function validateWindowTableExists(
       [tableName, schema ?? null],
     );
   } catch {
-    // Schema may not exist (e.g., table with literal dot parsed as schema.table)
+    // Schema may not exist
   }
   if (result?.rows && result.rows.length > 0) {
     return schema ? { schema, table: tableName } : { table: tableName };
   }
 
-  // Fallback: check if table contains literal dots or unquoted lookup in pragma_table_xinfo
   try {
     result = await adapter.executeReadQuery(
       `SELECT 1 FROM pragma_table_xinfo(?) LIMIT 1`,
@@ -201,7 +80,6 @@ export async function validateWindowTableExists(
     // Ignore error
   }
 
-  // Fallback: check sqlite_master (only check bare tableName when schema is un-scoped or 'main')
   const checkMaster =
     explicitSchema !== undefined && explicitSchema.toLowerCase() !== "main"
       ? await adapter.executeReadQuery(
@@ -229,23 +107,56 @@ export async function validateWindowTableExists(
   );
 }
 
-/**
- * Validate column exists in table (supports literal dotted columns, table-qualified columns, and rowid aliases)
- */
-export async function validateColumnInTable(
-  adapter: NativeSqliteAdapter,
-  table: string,
-  column: string,
-  allowSwappedSchema = true,
-): Promise<string> {
-  const tableCheck = await validateWindowTableExists(
-    adapter,
-    table,
-    allowSwappedSchema,
-  );
-  const resolvedTable = tableCheck.table;
-  const resolvedSchema = tableCheck.schema ?? null;
+function detectThreePartQualifiedCol(
+  colParsed: { schema?: string; table: string },
+  resolvedTable: string,
+  resolvedSchema: string | null,
+  prefix: string,
+): { matched: true; bareCol: string } | { matched: false } {
+  if (
+    colParsed.schema === undefined ||
+    colParsed.schema === "" ||
+    (resolvedSchema !== null &&
+      colParsed.schema.toLowerCase() !== resolvedSchema.toLowerCase())
+  ) {
+    return { matched: false };
+  }
+  const innerUnquoted = unquoteIdentifier(colParsed.table);
+  if (
+    innerUnquoted.toLowerCase().startsWith(prefix) &&
+    innerUnquoted.length > prefix.length
+  ) {
+    return {
+      matched: true,
+      bareCol: unquoteIdentifier(innerUnquoted.slice(prefix.length)),
+    };
+  }
+  const innerParsed = parseTableReference(colParsed.table);
+  if (
+    innerParsed.schema !== undefined &&
+    innerParsed.schema !== "" &&
+    innerParsed.schema.toLowerCase() === resolvedTable.toLowerCase() &&
+    innerParsed.table !== ""
+  ) {
+    return {
+      matched: true,
+      bareCol: unquoteIdentifier(innerParsed.table),
+    };
+  }
+  return { matched: false };
+}
 
+function parseQualifiedWindowColumn(
+  column: string,
+  resolvedTable: string,
+  resolvedSchema: string | null,
+): {
+  unquotedCol: string;
+  bareCol: string;
+  colParsed: { schema?: string; table: string };
+  isTableQualified: boolean;
+  isThreePartSchemaTableQualified: boolean;
+} {
   const unquotedCol = unquoteIdentifier(column);
   if (unquotedCol.trim() === "") {
     quoteSingleIdentifier("");
@@ -273,31 +184,16 @@ export async function validateColumnInTable(
   let threePartBareCol = hasSchemaTablePrefix
     ? unquoteIdentifier(unquotedCol.slice(schemaTablePrefix.length))
     : "";
-  if (
-    !isThreePartSchemaTableQualified &&
-    colParsed.schema !== undefined &&
-    colParsed.schema !== "" &&
-    (!resolvedSchema ||
-      colParsed.schema.toLowerCase() === resolvedSchema.toLowerCase())
-  ) {
-    const innerUnquoted = unquoteIdentifier(colParsed.table);
-    if (
-      innerUnquoted.toLowerCase().startsWith(prefix) &&
-      innerUnquoted.length > prefix.length
-    ) {
+  if (!isThreePartSchemaTableQualified) {
+    const threePart = detectThreePartQualifiedCol(
+      colParsed,
+      resolvedTable,
+      resolvedSchema,
+      prefix,
+    );
+    if (threePart.matched) {
       isThreePartSchemaTableQualified = true;
-      threePartBareCol = unquoteIdentifier(innerUnquoted.slice(prefix.length));
-    } else {
-      const innerParsed = parseTableReference(colParsed.table);
-      if (
-        innerParsed.schema !== undefined &&
-        innerParsed.schema !== "" &&
-        innerParsed.schema.toLowerCase() === resolvedTable.toLowerCase() &&
-        innerParsed.table !== ""
-      ) {
-        isThreePartSchemaTableQualified = true;
-        threePartBareCol = unquoteIdentifier(innerParsed.table);
-      }
+      threePartBareCol = threePart.bareCol;
     }
   }
 
@@ -315,6 +211,23 @@ export async function validateColumnInTable(
         ? colParsed.table
         : unquotedCol;
 
+  return {
+    unquotedCol,
+    bareCol,
+    colParsed,
+    isTableQualified,
+    isThreePartSchemaTableQualified,
+  };
+}
+
+async function queryMatchedColumnName(
+  adapter: NativeSqliteAdapter,
+  resolvedTable: string,
+  resolvedSchema: string | null,
+  unquotedCol: string,
+  bareCol: string,
+  colParsed: { schema?: string; table: string },
+): Promise<string | null> {
   let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
     tableInfo = await adapter.executeReadQuery(
@@ -334,25 +247,64 @@ export async function validateColumnInTable(
       // Ignore
     }
   }
-  if (tableInfo?.rows && tableInfo.rows.length > 0) {
-    const exactMatch = tableInfo.rows.find(
-      (r) => rowString(r, "name").toLowerCase() === unquotedCol.toLowerCase(),
-    );
-    const bareMatch = tableInfo.rows.find(
-      (r) => rowString(r, "name").toLowerCase() === bareCol.toLowerCase(),
-    );
-    if (colParsed.schema === undefined || colParsed.schema === "") {
-      if (exactMatch) return rowString(exactMatch, "name");
-      if (bareMatch) return rowString(bareMatch, "name");
-    } else {
-      if (bareMatch) return rowString(bareMatch, "name");
-      if (exactMatch) return rowString(exactMatch, "name");
-    }
-    const firstName = rowString(tableInfo.rows[0] ?? {}, "name");
-    return firstName !== "" ? firstName : bareCol;
+  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
+    return null;
   }
 
-  // Support implicit SQLite rowid aliases (rowid, _rowid_, oid) on rowid tables
+  const exactMatch = tableInfo.rows.find(
+    (r) => rowString(r, "name").toLowerCase() === unquotedCol.toLowerCase(),
+  );
+  const bareMatch = tableInfo.rows.find(
+    (r) => rowString(r, "name").toLowerCase() === bareCol.toLowerCase(),
+  );
+  if (colParsed.schema === undefined || colParsed.schema === "") {
+    if (exactMatch) return rowString(exactMatch, "name");
+    if (bareMatch) return rowString(bareMatch, "name");
+  } else {
+    if (bareMatch) return rowString(bareMatch, "name");
+    if (exactMatch) return rowString(exactMatch, "name");
+  }
+  const firstName = rowString(tableInfo.rows[0] ?? {}, "name");
+  return firstName !== "" ? firstName : bareCol;
+}
+
+/**
+ * Validate column exists in table (supports literal dotted columns, table-qualified columns, and rowid aliases)
+ */
+export async function validateColumnInTable(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  column: string,
+  allowSwappedSchema = true,
+): Promise<string> {
+  const tableCheck = await validateWindowTableExists(
+    adapter,
+    table,
+    allowSwappedSchema,
+  );
+  const resolvedTable = tableCheck.table;
+  const resolvedSchema = tableCheck.schema ?? null;
+
+  const {
+    unquotedCol,
+    bareCol,
+    colParsed,
+    isTableQualified,
+    isThreePartSchemaTableQualified,
+  } = parseQualifiedWindowColumn(column, resolvedTable, resolvedSchema);
+
+  const matched = await queryMatchedColumnName(
+    adapter,
+    resolvedTable,
+    resolvedSchema,
+    unquotedCol,
+    bareCol,
+    colParsed,
+  );
+  if (matched !== null) {
+    return matched;
+  }
+
   if (ROWID_ALIASES.has(bareCol.toLowerCase())) {
     const safeTable = resolvedSchema
       ? `${quoteSingleIdentifier(resolvedSchema)}.${quoteSingleIdentifier(resolvedTable)}`

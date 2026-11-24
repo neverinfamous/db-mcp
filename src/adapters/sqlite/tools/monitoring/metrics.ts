@@ -45,28 +45,26 @@ interface ResolvedMonitoringDb {
   found: boolean;
 }
 
-async function resolveMonitoringDatabase(
-  adapter: SqliteAdapter,
-  rawDatabase: string | undefined,
-): Promise<ResolvedMonitoringDb> {
+function validateMonitoringDbName(rawDatabase: string | undefined): {
+  trimmed: string;
+  unquoted: string;
+} {
   const inputDb = rawDatabase ?? "main";
   const trimmed = inputDb.trim();
   quoteSingleIdentifier(trimmed);
 
   const isQuoted =
     trimmed.length >= 2 && unquoteIdentifier(trimmed) !== trimmed;
+  const suggestion =
+    "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).";
 
   if (!isQuoted && trimmed.includes(".")) {
     throw new ValidationError(
       `Invalid database identifier "${inputDb}": Database name cannot contain an unquoted dot.`,
       "INVALID_IDENTIFIER",
-      {
-        suggestion:
-          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
-      },
+      { suggestion },
     );
   }
-
   if (
     !isQuoted &&
     (/["'`[\];\s]/.test(trimmed) ||
@@ -76,10 +74,7 @@ async function resolveMonitoringDatabase(
     throw new ValidationError(
       `Invalid database identifier "${inputDb}": Database name contains invalid characters or unbalanced quotes.`,
       "INVALID_IDENTIFIER",
-      {
-        suggestion:
-          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
-      },
+      { suggestion },
     );
   }
 
@@ -88,10 +83,7 @@ async function resolveMonitoringDatabase(
     throw new ValidationError(
       `Invalid database identifier "${inputDb}": Database name cannot be empty.`,
       "INVALID_IDENTIFIER",
-      {
-        suggestion:
-          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
-      },
+      { suggestion },
     );
   }
   if (
@@ -103,13 +95,18 @@ async function resolveMonitoringDatabase(
     throw new ValidationError(
       `Invalid database identifier "${inputDb}": Database name contains invalid characters.`,
       "INVALID_IDENTIFIER",
-      {
-        suggestion:
-          "Provide a valid database name (e.g., 'main', 'temp', or an attached database alias).",
-      },
+      { suggestion },
     );
   }
   quoteSingleIdentifier(unquoted);
+  return { trimmed, unquoted };
+}
+
+async function resolveMonitoringDatabase(
+  adapter: SqliteAdapter,
+  rawDatabase: string | undefined,
+): Promise<ResolvedMonitoringDb> {
+  const { trimmed, unquoted } = validateMonitoringDbName(rawDatabase);
 
   const dbListResult = await adapter.executeReadQuery("PRAGMA database_list");
   const unquotedLower = unquoted.toLowerCase();

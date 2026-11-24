@@ -7,32 +7,33 @@
  */
 
 import {
-  hasExtraContainerProperties,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
+import {
+  FORBIDDEN_ANALYSIS_OWN_KEYS,
+  INVALID_CONSTRAINT_DIRECT_INPUT,
+  defineCleanProperty,
+  directIntrospectionAnalysisNullToUndefined,
+  hasForbiddenAnalysisOwnKeys,
+  isDirtyDirectFlatArray,
+  isDirtyPrimitive,
+  isInvalidDirectArrayContainer,
+  preprocessConstraintAnalysisDirectInput,
+  unwrapSingleTableInput,
+} from "./constraints-diff-direct-helpers.js";
 
-/** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values. */
-export const INVALID_CONSTRAINT_DIRECT_INPUT = Symbol.for(
-  "db-mcp.invalid-constraint-direct-input",
-);
+export {
+  INVALID_CONSTRAINT_DIRECT_INPUT,
+  directIntrospectionAnalysisNullToUndefined,
+  preprocessConstraintAnalysisDirectInput,
+  unwrapSingleTableInput,
+};
 
 /** Sentinel emitted when Direct MCP preprocessing rejects non-plain objects or dirty values. */
 export const INVALID_DIFF_DIRECT_INPUT = Symbol.for(
   "db-mcp.invalid-diff-direct-input",
 );
-
-const FORBIDDEN_ANALYSIS_OWN_KEYS = new Set<string>([
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
-
-const CONSTRAINT_DIRECT_KEYS: readonly string[] = [
-  "table",
-  "checks",
-  "excludeSystemTables",
-];
 
 const DIFF_ROOT_OPTIONAL_KEYS = new Set<string>([
   "sections",
@@ -57,126 +58,6 @@ const SNAPSHOT_COLUMN_OPTIONAL_KEYS = new Set<string>([
   "nullable",
   "primaryKey",
 ]);
-
-const hasForbiddenAnalysisOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_ANALYSIS_OWN_KEYS.has(key),
-  );
-
-const isSetIterable = (val: unknown): val is Iterable<unknown> =>
-  val instanceof Set ||
-  (typeof val === "object" &&
-    val !== null &&
-    Object.prototype.toString.call(val) === "[object Set]" &&
-    Symbol.iterator in val);
-
-const isDirtyPrimitive = (val: unknown): boolean =>
-  typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";
-
-const isInvalidDirectArrayContainer = (
-  arr: unknown[],
-  seen: WeakSet<object>,
-): boolean =>
-  hasExtraContainerProperties(arr, true) ||
-  hasForbiddenAnalysisOwnKeys(arr) ||
-  seen.has(arr);
-
-const isDirtyDirectFlatArray = (
-  arr: unknown[],
-  seen: WeakSet<object>,
-): boolean => {
-  if (isInvalidDirectArrayContainer(arr, seen)) {
-    return true;
-  }
-  for (let i = 0; i < arr.length; i++) {
-    if (!(i in arr)) {
-      return true;
-    }
-    const item = arr[i];
-    if (
-      isDirtyPrimitive(item) ||
-      (typeof item === "number" && !Number.isFinite(item)) ||
-      (typeof item === "object" && item !== null)
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const defineCleanProperty = (
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown,
-): void => {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-};
-
-/** Convert JSON `null` to `undefined` for optional Direct MCP registration slots. */
-export const directIntrospectionAnalysisNullToUndefined = (
-  val: unknown,
-): unknown => (val === null ? undefined : val);
-
-/** Code Mode unwrapper for 1-element string containers on `sqlite_constraint_analysis.table`. */
-export const unwrapSingleTableInput = (val: unknown): unknown => {
-  if (val === null) return undefined;
-  if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
-    return val[0];
-  }
-  if (isSetIterable(val)) {
-    const arr = Array.from(val);
-    if (arr.length === 1 && typeof arr[0] === "string") {
-      return arr[0];
-    }
-  }
-  return val;
-};
-
-/** Direct MCP preprocessor for `sqlite_constraint_analysis`. */
-export const preprocessConstraintAnalysisDirectInput = (
-  rawVal: unknown,
-): unknown => {
-  if (rawVal === undefined) {
-    return {};
-  }
-  if (
-    !isPlainZeroArgObject(rawVal) ||
-    !isRecord(rawVal) ||
-    hasForbiddenAnalysisOwnKeys(rawVal)
-  ) {
-    return INVALID_CONSTRAINT_DIRECT_INPUT;
-  }
-  const seen = new WeakSet([rawVal]);
-  const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
-    if (
-      FORBIDDEN_ANALYSIS_OWN_KEYS.has(k) ||
-      isDirtyPrimitive(v) ||
-      (typeof v === "number" && !Number.isFinite(v))
-    ) {
-      return INVALID_CONSTRAINT_DIRECT_INPUT;
-    }
-    if (typeof v === "object" && v !== null) {
-      if (!Array.isArray(v) || isDirtyDirectFlatArray(v, seen)) {
-        return INVALID_CONSTRAINT_DIRECT_INPUT;
-      }
-    }
-    if (
-      CONSTRAINT_DIRECT_KEYS.includes(k) &&
-      (v === null || v === undefined)
-    ) {
-      continue;
-    }
-    defineCleanProperty(clean, k, v);
-  }
-  return clean;
-};
 
 const sanitizeDirectJsonValue = (
   val: unknown,
@@ -292,6 +173,34 @@ const sanitizeDirectColumnItem = (
   return cleanCol;
 };
 
+const sanitizeDirectTableColumns = (
+  v: unknown,
+  seen: WeakSet<object>,
+): unknown => {
+  if (!Array.isArray(v)) {
+    return sanitizeDirectJsonValue(v, seen);
+  }
+  if (isInvalidDirectArrayContainer(v, seen)) {
+    return INVALID_DIFF_DIRECT_INPUT;
+  }
+  seen.add(v);
+  const cleanCols: unknown[] = [];
+  for (let i = 0; i < v.length; i++) {
+    if (!(i in v)) {
+      seen.delete(v);
+      return INVALID_DIFF_DIRECT_INPUT;
+    }
+    const sanitizedCol = sanitizeDirectColumnItem(v[i], seen);
+    if (sanitizedCol === INVALID_DIFF_DIRECT_INPUT) {
+      seen.delete(v);
+      return INVALID_DIFF_DIRECT_INPUT;
+    }
+    cleanCols.push(sanitizedCol);
+  }
+  seen.delete(v);
+  return cleanCols;
+};
+
 const sanitizeSnapshotSectionItem = (
   section: string,
   rawItem: unknown,
@@ -320,36 +229,11 @@ const sanitizeSnapshotSectionItem = (
         continue;
       }
       if (k === "columns") {
-        if (!Array.isArray(v)) {
-          const sanitized = sanitizeDirectJsonValue(v, seen);
-          if (sanitized === INVALID_DIFF_DIRECT_INPUT) {
-            seen.delete(rawItem);
-            return INVALID_DIFF_DIRECT_INPUT;
-          }
-          defineCleanProperty(cleanItem, k, sanitized);
-          continue;
-        }
-        if (isInvalidDirectArrayContainer(v, seen)) {
+        const cleanCols = sanitizeDirectTableColumns(v, seen);
+        if (cleanCols === INVALID_DIFF_DIRECT_INPUT) {
           seen.delete(rawItem);
           return INVALID_DIFF_DIRECT_INPUT;
         }
-        seen.add(v);
-        const cleanCols: unknown[] = [];
-        for (let i = 0; i < v.length; i++) {
-          if (!(i in v)) {
-            seen.delete(v);
-            seen.delete(rawItem);
-            return INVALID_DIFF_DIRECT_INPUT;
-          }
-          const sanitizedCol = sanitizeDirectColumnItem(v[i], seen);
-          if (sanitizedCol === INVALID_DIFF_DIRECT_INPUT) {
-            seen.delete(v);
-            seen.delete(rawItem);
-            return INVALID_DIFF_DIRECT_INPUT;
-          }
-          cleanCols.push(sanitizedCol);
-        }
-        seen.delete(v);
         defineCleanProperty(cleanItem, k, cleanCols);
         continue;
       }
@@ -434,6 +318,21 @@ const sanitizeDirectDiffSnapshot = (
   return cleanSnap;
 };
 
+const isInvalidDiffRootOptionalValue = (
+  key: string,
+  val: unknown,
+  seen: WeakSet<object>,
+): boolean => {
+  if (key === "sections") {
+    return (
+      typeof val === "object" &&
+      val !== null &&
+      (!Array.isArray(val) || isDirtyDirectFlatArray(val, seen))
+    );
+  }
+  return typeof val === "object";
+};
+
 /** Direct MCP preprocessor for `sqlite_schema_diff`. */
 export const preprocessSchemaDiffDirectInput = (rawVal: unknown): unknown => {
   if (rawVal === undefined) {
@@ -457,19 +356,8 @@ export const preprocessSchemaDiffDirectInput = (rawVal: unknown): unknown => {
       return INVALID_DIFF_DIRECT_INPUT;
     }
     if (DIFF_ROOT_OPTIONAL_KEYS.has(k)) {
-      if (v === null || v === undefined) {
-        continue;
-      }
-      if (k === "sections") {
-        if (typeof v === "object") {
-          if (!Array.isArray(v) || isDirtyDirectFlatArray(v, seen)) {
-            return INVALID_DIFF_DIRECT_INPUT;
-          }
-        }
-        defineCleanProperty(clean, k, v);
-        continue;
-      }
-      if (typeof v === "object") {
+      if (v === null || v === undefined) continue;
+      if (isInvalidDiffRootOptionalValue(k, v, seen)) {
         return INVALID_DIFF_DIRECT_INPUT;
       }
       defineCleanProperty(clean, k, v);

@@ -17,12 +17,15 @@ import {
   isRecord,
 } from "../../../../utils/type-guards.js";
 import { hasForbiddenCoreOwnKeys } from "../core/queries-direct-preprocess.js";
-import { applySchemaToTable } from "../core/upsert-and-batch-coercion.js";
 import {
   type AliasGroup,
   promoteAliasGroups,
-  unwrapCleanListContainer,
 } from "./admin-collection-coercers.js";
+import {
+  coerceGroupArrayStringSlots,
+  finalizeGroupArrayTailFields,
+  normalizeGroupArrayConditionMaps,
+} from "./aggregations-group-helpers.js";
 import {
   GROUP_ARRAY_CONDITIONS_ALIASES,
   GROUP_ARRAY_SCHEMA_ALIASES,
@@ -35,19 +38,14 @@ import {
   JSON_GROUP_ARRAY_VALUE_COLUMN_ALIASES,
   preprocessJsonGroupArrayDirectInput,
 } from "./aggregations-direct-preprocess.js";
-import {
-  hasSparseArrayDeep,
-  stripLeadingWhereSql,
-} from "./core-direct-guards.js";
+import { hasSparseArrayDeep } from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
 import { preprocessJsonExtractDirectInput } from "./validate-extract-direct-preprocess.js";
 import {
   JSON_EXTRACT_ALIAS_GROUPS,
-  coerceNullableStringPreservingBlank,
   extractSafeTopLevelRecord,
   hasDirtyContainer,
   isPlainRecord,
-  normalizeCleanMapCondition,
   preprocessJsonInspectInput,
 } from "./validate-extract-preprocess.js";
 import {
@@ -84,15 +82,6 @@ export const JSON_GROUP_ARRAY_ALIAS_GROUPS: readonly AliasGroup[] = [
   { canonical: "whereClause", aliases: GROUP_ARRAY_WHERE_ALIASES },
   { canonical: "limit", aliases: JSON_GROUP_ARRAY_LIMIT_ALIASES },
   { canonical: "offset", aliases: JSON_GROUP_ARRAY_OFFSET_ALIASES },
-] as const;
-
-const GROUP_ARRAY_CONDITION_KEYS = [
-  "conditions",
-  "condition",
-  "filter",
-  "where",
-  "whereClause",
-  "where_clause",
 ] as const;
 
 const GROUP_ARRAY_OPTION_VALUE_KEYS: ReadonlySet<string> = new Set([
@@ -307,29 +296,7 @@ export const preprocessJsonGroupArrayInput = (
     }
   }
 
-  for (const condKey of GROUP_ARRAY_CONDITION_KEYS) {
-    if (!Object.hasOwn(safe, condKey)) {
-      continue;
-    }
-    const condVal = safe[condKey];
-    if (condVal === undefined || condVal === null) {
-      continue;
-    }
-    if (Array.isArray(condVal)) {
-      const rawMap: unknown = Reflect.get(condVal, "_rawConditionMap");
-      const mapped = condVal.map(normalizeCleanMapCondition);
-      if (rawMap !== undefined) {
-        Object.defineProperty(mapped, "_rawConditionMap", {
-          value: rawMap,
-          enumerable: false,
-        });
-      }
-      safe[condKey] = mapped;
-    } else {
-      safe[condKey] = normalizeCleanMapCondition(condVal);
-    }
-  }
-
+  normalizeGroupArrayConditionMaps(safe);
   promoteAliasGroups(safe, JSON_GROUP_ARRAY_ALIAS_GROUPS);
 
   if (
@@ -347,95 +314,14 @@ export const preprocessJsonGroupArrayInput = (
     promoteAliasGroups(safe, JSON_GROUP_ARRAY_ALIAS_GROUPS);
   }
 
-  for (const strKey of [
-    "schema",
-    "table",
-    "valueColumn",
-    "groupByColumn",
-    "whereClause",
-  ] as const) {
-    const raw = safe[strKey];
-    if (raw === undefined || raw === null) {
-      continue;
-    }
-    if (typeof raw === "string") {
-      const unwrapped = coerceNullableStringPreservingBlank(raw);
-      if (typeof unwrapped === "symbol") {
-        return INVALID_JSON_CORE_INPUT;
-      }
-      safe[strKey] = unwrapped;
-      continue;
-    }
-    const items = unwrapCleanListContainer(raw);
-    if (typeof items === "symbol") {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (items !== undefined) {
-      if (items.length === 1 && typeof items[0] === "string") {
-        safe[strKey] = items[0];
-      } else if (
-        !(strKey === "whereClause" && items.some((i) => isPlainRecord(i)))
-      ) {
-        // Leave non-string or multi-element identifier containers untouched for Zod rejection
-        safe[strKey] = raw;
-      }
-    }
-  }
-
-  if (
-    typeof safe["schema"] === "string" &&
-    safe["schema"].trim() !== "" &&
-    typeof safe["table"] === "string" &&
-    safe["table"].trim() !== ""
-  ) {
-    applySchemaToTable(safe, true);
-    Reflect.deleteProperty(safe, "schema");
-  } else if (safe["schema"] === null || safe["schema"] === undefined) {
-    Reflect.deleteProperty(safe, "schema");
-  }
-
-  for (const nullableKey of [
-    "groupByColumn",
-    "conditions",
-    "whereClause",
-    "allowExpressions",
-    "limit",
-    "offset",
-  ] as const) {
-    if (safe[nullableKey] === null || safe[nullableKey] === undefined) {
-      Reflect.deleteProperty(safe, nullableKey);
-    }
-  }
-
-  if (typeof safe["whereClause"] === "string") {
-    safe["whereClause"] = stripLeadingWhereSql(safe["whereClause"]);
-  }
-  if (typeof safe["conditions"] === "string") {
-    let parsedIsStructured = false;
-    try {
-      const parsed: unknown = JSON.parse(safe["conditions"]);
-      parsedIsStructured = Array.isArray(parsed) || isRecord(parsed);
-    } catch {
-      // Non-JSON string in conditions is treated as SQL WHERE clause
-    }
-    if (!parsedIsStructured && safe["conditions"].trim().length > 0) {
-      safe["conditions"] = stripLeadingWhereSql(safe["conditions"]);
-    }
+  if (!coerceGroupArrayStringSlots(safe)) {
+    return INVALID_JSON_CORE_INPUT;
   }
 
   normalizeConditionPolymorphismSafe(safe, true);
 
-  if (
-    safe["allowExpressions"] !== undefined &&
-    typeof safe["allowExpressions"] === "object"
-  ) {
+  if (!finalizeGroupArrayTailFields(safe)) {
     return INVALID_JSON_CORE_INPUT;
-  }
-  for (const intKey of ["limit", "offset"] as const) {
-    const v = safe[intKey];
-    if (v !== undefined && (typeof v === "object" || typeof v === "boolean")) {
-      return INVALID_JSON_CORE_INPUT;
-    }
   }
 
   return safe;

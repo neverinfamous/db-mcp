@@ -167,6 +167,22 @@ export function collectLocalSyntheticTables(
   return localSyntheticTables;
 }
 
+function skipSingleQuotedLiteral(sql: string, start: number): number {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql[i] !== "'") {
+      i++;
+      continue;
+    }
+    if (sql[i + 1] === "'") {
+      i += 2;
+      continue;
+    }
+    return i + 1;
+  }
+  return i;
+}
+
 function hasQuotedIdentifierInSql(candidate: string, sql: string | undefined): boolean {
   if (sql === undefined || sql === "" || candidate === "") return false;
   const targetLower = candidate.trim().toLowerCase();
@@ -175,18 +191,7 @@ function hasQuotedIdentifierInSql(candidate: string, sql: string | undefined): b
   while (i < withoutComments.length) {
     const ch = withoutComments[i] ?? "";
     if (ch === "'") {
-      i++;
-      while (i < withoutComments.length) {
-        if (withoutComments[i] === "'") {
-          if (withoutComments[i + 1] === "'") {
-            i += 2;
-            continue;
-          }
-          i++;
-          break;
-        }
-        i++;
-      }
+      i = skipSingleQuotedLiteral(withoutComments, i);
       continue;
     }
     if (ch === '"' || ch === "`" || ch === "[") {
@@ -208,6 +213,31 @@ function hasQuotedIdentifierInSql(candidate: string, sql: string | undefined): b
   return false;
 }
 
+function stripExplainTablePrefix(body: string, sql: string | undefined): string {
+  const tablePrefixMatch = /^(?:ON\s+TABLE|TABLE)\s+/i.exec(body);
+  if (tablePrefixMatch === null) return body;
+
+  const afterTablePrefix = body.slice(tablePrefixMatch[0].length).trim();
+  const bodyWithoutJoinCheck = body
+    .replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "")
+    .trim();
+  const targetBeforeUsing = bodyWithoutJoinCheck
+    .replace(
+      /\s+(?:USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\b|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S)|VIRTUAL\s+TABLE\s+INDEX\b)[\s\S]*$/i,
+      "",
+    )
+    .trim();
+  const asInCheck = /^(.+?)\s+AS\s+(.+)$/i.exec(targetBeforeUsing);
+  const keepTableWord =
+    /^(?:USING|AS)\b/i.test(afterTablePrefix) ||
+    hasQuotedIdentifierInSql(bodyWithoutJoinCheck, sql) ||
+    hasQuotedIdentifierInSql(targetBeforeUsing, sql) ||
+    (asInCheck?.[1] !== undefined &&
+      hasQuotedIdentifierInSql(asInCheck[1].trim(), sql)) ||
+    !/^(?:ON\s+TABLE|TABLE)\s+/.test(body);
+  return keepTableWord ? body : afterTablePrefix;
+}
+
 export function extractExplainTargetAndIndex(
   detail: string,
   sql?: string,
@@ -223,27 +253,10 @@ export function extractExplainTargetAndIndex(
     return { rawTable: undefined, indexName: undefined, usingClause: undefined, isVirtualTableScan: false };
   }
 
-  let body = trimmed.slice(verbMatch[0].length).trim();
-  const tablePrefixMatch = /^(?:ON\s+TABLE|TABLE)\s+/i.exec(body);
-  if (tablePrefixMatch !== null) {
-    const afterTablePrefix = body.slice(tablePrefixMatch[0].length).trim();
-    const bodyWithoutJoinCheck = body.replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "").trim();
-    const targetBeforeUsing = bodyWithoutJoinCheck
-      .replace(
-        /\s+(?:USING\s+(?:(?:INTEGER\s+)?PRIMARY\s+KEY\b|AUTOMATIC\s+(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\b|(?:PARTIAL\s+)?(?:COVERING\s+)?INDEX\s+\S)|VIRTUAL\s+TABLE\s+INDEX\b)[\s\S]*$/i,
-        "",
-      )
-      .trim();
-    const asInCheck = /^(.+?)\s+AS\s+(.+)$/i.exec(targetBeforeUsing);
-    const keepTableWord =
-      /^(?:USING|AS)\b/i.test(afterTablePrefix) ||
-      hasQuotedIdentifierInSql(bodyWithoutJoinCheck, sql) ||
-      hasQuotedIdentifierInSql(targetBeforeUsing, sql) ||
-      (asInCheck?.[1] !== undefined && hasQuotedIdentifierInSql(asInCheck[1].trim(), sql)) ||
-      !/^(?:ON\s+TABLE|TABLE)\s+/.test(body);
-    if (!keepTableWord) body = afterTablePrefix;
-  }
-
+  const body = stripExplainTablePrefix(
+    trimmed.slice(verbMatch[0].length).trim(),
+    sql,
+  );
   const bodyWithoutJoin = body.replace(/\s+(?:LEFT-JOIN|RIGHT-JOIN|FULL-JOIN|EXISTS)$/i, "").trim();
   const asInBody = /^(.+?)\s+AS\s+(.+)$/i.exec(bodyWithoutJoin);
   const isWholeQuotedTarget =
@@ -328,6 +341,39 @@ export function skipParensAt(s: string, pos: number): number {
   return p;
 }
 
+const INDEXED_SUFFIX_RE =
+  /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
+
+function skipParenthesizedSubquery(cleaned: string, pos: number): number {
+  const cursor = skipParensAt(cleaned, pos);
+  const maybeAs = readIdentAt(cleaned, cursor);
+  if (maybeAs === null) return cursor;
+  if (!maybeAs.quoted && maybeAs.value.toUpperCase() === "AS") {
+    const subAlias = readIdentAt(cleaned, maybeAs.end);
+    return subAlias !== null ? subAlias.end : maybeAs.end;
+  }
+  if (maybeAs.quoted || !CLAUSE_STOP_KEYWORDS.has(maybeAs.value.toUpperCase())) {
+    return maybeAs.end;
+  }
+  return cursor;
+}
+
+function readOptionalTableAlias(
+  cleaned: string,
+  pos: number,
+): { aliasToken: { value: string; quoted: boolean; end: number } | null; cursor: number } {
+  const nextIdent = readIdentAt(cleaned, pos);
+  if (nextIdent === null) return { aliasToken: null, cursor: pos };
+  if (!nextIdent.quoted && nextIdent.value.toUpperCase() === "AS") {
+    const aliasToken = readIdentAt(cleaned, nextIdent.end);
+    return { aliasToken, cursor: aliasToken !== null ? aliasToken.end : pos };
+  }
+  if (nextIdent.quoted || !CLAUSE_STOP_KEYWORDS.has(nextIdent.value.toUpperCase())) {
+    return { aliasToken: nextIdent, cursor: nextIdent.end };
+  }
+  return { aliasToken: null, cursor: pos };
+}
+
 /**
  * Resolve a table alias from `FROM`, `JOIN`, `UPDATE`, or `INTO` clauses (including comma-joins)
  * without matching column aliases in `SELECT` lists or tokens inside string literals.
@@ -368,17 +414,7 @@ export function resolveTableAliasFromSql(
       cursor = skipWsAt(cleaned, cursor);
       if (cursor >= len) break;
       if (cleaned[cursor] === "(") {
-        cursor = skipParensAt(cleaned, cursor);
-        const maybeAs = readIdentAt(cleaned, cursor);
-        if (maybeAs !== null) {
-          if (!maybeAs.quoted && maybeAs.value.toUpperCase() === "AS") {
-            const subAlias = readIdentAt(cleaned, maybeAs.end);
-            cursor = subAlias !== null ? subAlias.end : maybeAs.end;
-          } else if (maybeAs.quoted || !CLAUSE_STOP_KEYWORDS.has(maybeAs.value.toUpperCase())) {
-            cursor = maybeAs.end;
-          }
-        }
-        cursor = skipWsAt(cleaned, cursor);
+        cursor = skipWsAt(cleaned, skipParenthesizedSubquery(cleaned, cursor));
         if (kw === "FROM" && cleaned[cursor] === ",") { cursor++; continue; }
         break;
       }
@@ -398,24 +434,14 @@ export function resolveTableAliasFromSql(
         }
       }
 
-      const indexedSuffixRe = /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
-      const indexedMatchBefore = indexedSuffixRe.exec(cleaned.slice(cursor));
+      const indexedMatchBefore = INDEXED_SUFFIX_RE.exec(cleaned.slice(cursor));
       if (indexedMatchBefore !== null) cursor += indexedMatchBefore[0].length;
       const afterTableWs = skipWsAt(cleaned, cursor);
       if (cleaned[afterTableWs] === "(") cursor = skipParensAt(cleaned, afterTableWs);
 
-      let aliasToken: { value: string; quoted: boolean; end: number } | null = null;
-      const nextIdent = readIdentAt(cleaned, cursor);
-      if (nextIdent !== null) {
-        if (!nextIdent.quoted && nextIdent.value.toUpperCase() === "AS") {
-          aliasToken = readIdentAt(cleaned, nextIdent.end);
-          if (aliasToken !== null) cursor = aliasToken.end;
-        } else if (nextIdent.quoted || !CLAUSE_STOP_KEYWORDS.has(nextIdent.value.toUpperCase())) {
-          aliasToken = nextIdent;
-          cursor = nextIdent.end;
-        }
-      }
-      const indexedMatchAfter = indexedSuffixRe.exec(cleaned.slice(cursor));
+      const { aliasToken, cursor: afterAliasCursor } = readOptionalTableAlias(cleaned, cursor);
+      cursor = afterAliasCursor;
+      const indexedMatchAfter = INDEXED_SUFFIX_RE.exec(cleaned.slice(cursor));
       if (indexedMatchAfter !== null) cursor += indexedMatchAfter[0].length;
       if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) return tableName;
       if (aliasToken === null && schemaQualifiedName?.toLowerCase() === tableOrAlias.toLowerCase()) return tableName;

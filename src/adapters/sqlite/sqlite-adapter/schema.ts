@@ -3,6 +3,37 @@ import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../utils/index.js";
 import type { ColumnInfo } from "../../../types/index.js";
+
+async function resolveQualifiedDescribePragma(
+  adapter: SqliteAdapter,
+  tableName: string,
+  schemaPart: string,
+  tablePart: string,
+): Promise<string> {
+  try {
+    const mainCheck = await adapter.executeReadQuery(
+      "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+      [tableName],
+    );
+    if ((mainCheck.rows?.length ?? 0) === 0) {
+      return `PRAGMA ${quoteIdentifier(schemaPart)}.table_info(${quoteIdentifier(tablePart)})`;
+    }
+    return `PRAGMA table_info(${quoteIdentifier(tableName)})`;
+  } catch {
+    return `PRAGMA ${quoteIdentifier(schemaPart)}.table_info(${quoteIdentifier(tablePart)})`;
+  }
+}
+
+function buildDescribeColumnBase(row: Record<string, unknown>): ColumnInfo {
+  return {
+    name: rowString(row, "name"),
+    type: rowString(row, "type"),
+    nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+    primaryKey: rowNumber(row, "pk") > 0,
+    pkIndex: rowNumber(row, "pk"),
+    defaultValue: row["dflt_value"],
+  };
+}
 import { rowString, rowNumber, rowStringOrNull } from "../../../utils/row-accessors.js";
 import {
   SQLITE_PRAGMA_NULLABLE,
@@ -69,7 +100,7 @@ export async function fallBackListTables(
         tableInfo.columns.push({
           name: columnName,
           type: rowString(row, "dataType") || "UNKNOWN",
-          nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+  
           primaryKey: rowNumber(row, "pk") > 0,
           pkIndex: rowNumber(row, "pk"),
           defaultValue: row["dflt_value"],
@@ -97,17 +128,7 @@ export async function fallBackDescribeTable(
   let pragmaQuery = `PRAGMA table_info(${safeTable})`;
   const parts = tableName.split(".");
   if (parts.length === 2 && parts[0] && parts[1]) {
-    try {
-      const mainCheck = await adapter.executeReadQuery(
-        "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
-        [tableName],
-      );
-      if ((mainCheck.rows?.length ?? 0) === 0) {
-        pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_info(${quoteIdentifier(parts[1])})`;
-      }
-    } catch {
-      pragmaQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_info(${quoteIdentifier(parts[1])})`;
-    }
+    pragmaQuery = await resolveQualifiedDescribePragma(adapter, tableName, parts[0], parts[1]);
   } else if (parts.length > 2) {
     throw new DbMcpError(`Invalid table identifier: ${tableName}`, "INVALID_TABLE", ErrorCategory.VALIDATION);
   }
@@ -130,12 +151,11 @@ export async function fallBackDescribeTable(
   for (let i = 0; i < n; i++) {
     const row = rows[i];
     if (row) {
-      columns.push({
-        name: rowString(row, "name"),
-        type: rowString(row, "type"),
-        nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
-        primaryKey: rowNumber(row, "pk") > 0,
-        pkIndex: rowNumber(row, "pk"),
+      columns.push({ ...buildDescribeColumnBase(row),
+
+
+
+
         defaultValue: row["dflt_value"],
       });
     }

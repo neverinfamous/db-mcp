@@ -12,21 +12,20 @@ import {
 } from "../../utils/row-accessors.js";
 import { extractVirtualTableModule } from "./tools/virtual/helpers.js";
 
-export async function fetchTableListAndWarmCache(
-  executor: QueryExecutor,
-  setCache: (key: string, data: unknown) => void,
-): Promise<TableInfo[]> {
-  const rawTablesResult = await executor.executeReadQuery(
-    `SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`,
-  );
+const FTS_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
+function buildInitialTableMap(rows: Record<string, unknown>[]): {
+  tableMap: Map<string, TableInfo>;
+  safeTables: string[];
+  virtualTables: string[];
+} {
   const tableMap = new Map<string, TableInfo>();
   const safeTables: string[] = [];
   const virtualTables: string[] = [];
 
   // First pass: identify FTS5 virtual tables to accurately find their shadow tables
   const ftsTables = new Set<string>();
-  for (const row of rawTablesResult.rows ?? []) {
+  for (const row of rows) {
     const name = rowString(row, "name");
     const sql = rowString(row, "sql");
     const strippedSql = sql.replace(
@@ -41,7 +40,7 @@ export async function fetchTableListAndWarmCache(
     }
   }
 
-  for (const row of rawTablesResult.rows ?? []) {
+  for (const row of rows) {
     const name = rowString(row, "name");
     const type = row["type"] === "view" ? "view" : "table";
     const sql = rowString(row, "sql");
@@ -49,22 +48,13 @@ export async function fetchTableListAndWarmCache(
       /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
       "",
     );
-
     const isVirtual = /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql);
+    const isShadowTable = FTS_SHADOW_SUFFIXES.some(
+      (suffix) =>
+        name.endsWith(suffix) &&
+        ftsTables.has(name.slice(0, -suffix.length)),
+    );
 
-    // Determine if this is a shadow table for an FTS5 table
-    let isShadowTable = false;
-    for (const suffix of ["_data", "_idx", "_content", "_docsize", "_config"]) {
-      if (name.endsWith(suffix)) {
-        const baseName = name.slice(0, -suffix.length);
-        if (ftsTables.has(baseName)) {
-          isShadowTable = true;
-          break;
-        }
-      }
-    }
-
-    // Hide FTS tables and their shadow tables
     if (ftsTables.has(name) || isShadowTable) continue;
 
     const unquotedNoComments =
@@ -81,7 +71,6 @@ export async function fetchTableListAndWarmCache(
     const withoutRowid = /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix);
 
     tableMap.set(name, { name, type, strict, withoutRowid, columns: [] });
-
     if (isVirtual) {
       virtualTables.push(name);
     } else {
@@ -89,151 +78,139 @@ export async function fetchTableListAndWarmCache(
     }
   }
 
-  if (safeTables.length > 0) {
-    const S_BATCH_SIZE = 500;
-    for (let i = 0; i < safeTables.length; i += S_BATCH_SIZE) {
-      const sBatch = safeTables.slice(i, i + S_BATCH_SIZE);
-      const placeholders = sBatch.map(() => "?").join(",");
+  return { tableMap, safeTables, virtualTables };
+}
 
-      try {
-        const batchedResult = await executor.executeReadQuery(
-          `SELECT 
-             m.name as tableName, 
-             p.name as columnName, 
-             p.type as dataType, 
-             p."notnull", 
-             p.pk, 
-             p.dflt_value,
-             p.hidden
-           FROM sqlite_master m
-           LEFT JOIN pragma_table_xinfo(m.name, 'main') p
-           WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
-           ORDER BY m.name, p.cid`,
-          sBatch,
-        );
+function appendColumnFromRow(
+  tableMap: Map<string, TableInfo>,
+  tableName: string,
+  columnName: string | null,
+  row: Record<string, unknown>,
+  typeField: string,
+  includeGenerated: boolean,
+): void {
+  if (!columnName) return;
+  const hidden = rowNumber(row, "hidden");
+  if (hidden === 1) return;
+  const tableInfo = tableMap.get(tableName);
+  if (!tableInfo) return;
+  tableInfo.columns ??= [];
+  tableInfo.columns.push({
+    name: columnName,
+    type: rowString(row, typeField, "UNKNOWN"),
+    nullable: row["notnull"] === 0,
+    primaryKey: rowNumber(row, "pk") > 0,
+    pkIndex: rowNumber(row, "pk"),
+    defaultValue: row["dflt_value"],
+    ...(includeGenerated && (hidden === 2 || hidden === 3)
+      ? { generated: true }
+      : {}),
+  });
+}
 
-        for (const row of batchedResult.rows ?? []) {
-          const tableName = rowString(row, "tableName");
-          const columnName = rowStringOrNull(row, "columnName");
-          if (columnName) {
-            const hidden = rowNumber(row, "hidden");
-            if (hidden === 1) continue;
-            const tableInfo = tableMap.get(tableName);
-            if (tableInfo) {
-              tableInfo.columns ??= [];
-              tableInfo.columns.push({
-                name: columnName,
-                type: rowString(row, "dataType", "UNKNOWN"),
-                nullable: row["notnull"] === 0,
-                primaryKey: rowNumber(row, "pk") > 0,
-                pkIndex: rowNumber(row, "pk"),
-                defaultValue: row["dflt_value"],
-                ...(hidden === 2 || hidden === 3 ? { generated: true } : {}),
-              });
-            }
-          }
-        }
-      } catch {
-        // Fallback to sequential queries if batched query fails (e.g., broken views)
-        for (const table of sBatch) {
-          try {
-            const result = await executor.executeReadQuery(
-              `PRAGMA main.table_xinfo(${quoteSingleIdentifier(table)})`,
-            );
-            const tableInfo = tableMap.get(table);
-            if (tableInfo) {
-              tableInfo.columns ??= [];
-              for (const row of result.rows ?? []) {
-                const hidden = rowNumber(row, "hidden");
-                if (hidden === 1) continue;
-                tableInfo.columns.push({
-                  name: rowString(row, "name"),
-                  type: rowString(row, "type", "UNKNOWN"),
-                  nullable: row["notnull"] === 0,
-                  primaryKey: rowNumber(row, "pk") > 0,
-                  pkIndex: rowNumber(row, "pk"),
-                  defaultValue: row["dflt_value"],
-                  ...(hidden === 2 || hidden === 3 ? { generated: true } : {}),
-                });
-              }
-            }
-          } catch {
-            // Ignore errors for individual broken tables/views
-          }
-        }
-      }
-    }
-  }
-
-  // Process virtual tables in small chunks to avoid N+1 queries, with fallback to individual
-  const V_BATCH_SIZE = 10;
-  for (let i = 0; i < virtualTables.length; i += V_BATCH_SIZE) {
-    const vBatch = virtualTables.slice(i, i + V_BATCH_SIZE);
-    const placeholders = vBatch.map(() => "?").join(",");
-
+async function populateBatchSequentially(
+  executor: QueryExecutor,
+  tableMap: Map<string, TableInfo>,
+  batch: string[],
+  includeGenerated: boolean,
+): Promise<void> {
+  await batch.reduce<Promise<void>>(async (prev, table) => {
+    await prev;
     try {
-      const vBatchedResult = await executor.executeReadQuery(
-        `SELECT 
-           m.name as tableName, 
-           p.name as columnName, 
-           p.type as dataType, 
-           p."notnull", 
-           p.pk, 
-           p.dflt_value,
-           p.hidden
-         FROM sqlite_master m
-         LEFT JOIN pragma_table_xinfo(m.name, 'main') p
-         WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
-         ORDER BY m.name, p.cid`,
-        vBatch,
+      const result = await executor.executeReadQuery(
+        `PRAGMA main.table_xinfo(${quoteSingleIdentifier(table)})`,
       );
-      for (const row of vBatchedResult.rows ?? []) {
-        const tableName = rowString(row, "tableName");
-        const columnName = rowStringOrNull(row, "columnName");
-        if (columnName) {
-          if (rowNumber(row, "hidden") === 1) continue;
-          const tableInfo = tableMap.get(tableName);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            tableInfo.columns.push({
-              name: columnName,
-              type: rowString(row, "dataType", "UNKNOWN"),
-              nullable: row["notnull"] === 0,
-              primaryKey: rowNumber(row, "pk") > 0,
-              pkIndex: rowNumber(row, "pk"),
-              defaultValue: row["dflt_value"],
-            });
-          }
-        }
+      for (const row of result.rows ?? []) {
+        appendColumnFromRow(
+          tableMap,
+          table,
+          rowStringOrNull(row, "name"),
+          row,
+          "type",
+          includeGenerated,
+        );
       }
     } catch {
-      // Fallback to individual sequential queries
-      for (const vTable of vBatch) {
-        try {
-          const vResult = await executor.executeReadQuery(
-            `PRAGMA main.table_xinfo(${quoteSingleIdentifier(vTable)})`,
-          );
-          const tableInfo = tableMap.get(vTable);
-          if (tableInfo) {
-            tableInfo.columns ??= [];
-            for (const row of vResult.rows ?? []) {
-              if (rowNumber(row, "hidden") === 1) continue;
-              tableInfo.columns.push({
-                name: rowString(row, "name"),
-                type: rowString(row, "type", "UNKNOWN"),
-                nullable: row["notnull"] === 0,
-                primaryKey: rowNumber(row, "pk") > 0,
-                pkIndex: rowNumber(row, "pk"),
-                defaultValue: row["dflt_value"],
-              });
-            }
-          }
-        } catch {
-          // Ignore errors from missing virtual table modules (e.g. fts5 or spatialite in WASM)
-        }
-      }
+      // Ignore errors for individual broken tables/views or missing virtual table modules
     }
+  }, Promise.resolve());
+}
+
+async function populateBatchColumns(
+  executor: QueryExecutor,
+  tableMap: Map<string, TableInfo>,
+  batch: string[],
+  includeGenerated: boolean,
+): Promise<void> {
+  const placeholders = batch.map(() => "?").join(",");
+  try {
+    const batchedResult = await executor.executeReadQuery(
+      `SELECT 
+         m.name as tableName, 
+         p.name as columnName, 
+         p.type as dataType, 
+         p."notnull", 
+         p.pk, 
+         p.dflt_value,
+         p.hidden
+       FROM sqlite_master m
+       LEFT JOIN pragma_table_xinfo(m.name, 'main') p
+       WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders})
+       ORDER BY m.name, p.cid`,
+      batch,
+    );
+    for (const row of batchedResult.rows ?? []) {
+      appendColumnFromRow(
+        tableMap,
+        rowString(row, "tableName"),
+        rowStringOrNull(row, "columnName"),
+        row,
+        "dataType",
+        includeGenerated,
+      );
+    }
+  } catch {
+    await populateBatchSequentially(executor, tableMap, batch, includeGenerated);
   }
+}
+
+async function populateTableColumnsInBatches(
+  executor: QueryExecutor,
+  tableMap: Map<string, TableInfo>,
+  tables: string[],
+  batchSize: number,
+  includeGenerated: boolean,
+): Promise<void> {
+  const batches: string[][] = [];
+  for (let i = 0; i < tables.length; i += batchSize) {
+    batches.push(tables.slice(i, i + batchSize));
+  }
+  await batches.reduce<Promise<void>>(async (prev, batch) => {
+    await prev;
+    await populateBatchColumns(executor, tableMap, batch, includeGenerated);
+  }, Promise.resolve());
+}
+
+export async function fetchTableListAndWarmCache(
+  executor: QueryExecutor,
+  setCache: (key: string, data: unknown) => void,
+): Promise<TableInfo[]> {
+  const rawTablesResult = await executor.executeReadQuery(
+    `SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`,
+  );
+
+  const { tableMap, safeTables, virtualTables } = buildInitialTableMap(
+    rawTablesResult.rows ?? [],
+  );
+
+  await populateTableColumnsInBatches(executor, tableMap, safeTables, 500, true);
+  await populateTableColumnsInBatches(
+    executor,
+    tableMap,
+    virtualTables,
+    10,
+    false,
+  );
 
   const tables = Array.from(tableMap.values());
 
@@ -253,7 +230,6 @@ export async function fetchTableListAndWarmCache(
     // Ignore if sqlite_temp_master is unavailable
   }
 
-  // Warm up individual table caches
   for (const table of tables) {
     if (!tempNamesLower.has(table.name.toLowerCase())) {
       setCache(`table_${table.name}`, table);

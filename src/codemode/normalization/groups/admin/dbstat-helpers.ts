@@ -225,42 +225,10 @@ function classifyDbstatPositionals(positionals: readonly unknown[]): {
   return { boolPositionals, limitPositionals, stringPositionals };
 }
 
-/**
- * Normalize multi-argument Code Mode `sqlite.admin.dbstat(...)` calls while gating
- * `(str, opts)` schema-first to `main`/`temp`, rejecting conflicting positional/options
- * overrides (including inverted `includeSystem*` aliases), excess positionals,
- * `snake_case` collisions, dirty containers, and non-plain objects.
- */
-export function normalizeAdminDbstatArgs(
-  rawArgs: readonly unknown[],
-): Record<string, unknown> {
-  for (const raw of rawArgs) {
-    if (isDirtyAdminArgStrict(raw)) return { table: raw };
-  }
-  const definedArgs = rawArgs
-    .map(unwrapCleanSlotStrict)
-    .filter((a) => a !== undefined && a !== null);
-  if (definedArgs.length === 0) return {};
-
-  const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
-  const mergedOpts = mergeDbstatOptionRecords(records);
-
-  if (positionals.length > 5) {
-    throw new ValidationError(
-      "Too many positional arguments for method: dbstat. Expected at most 5 positional arguments plus an optional options object.",
-    );
-  }
-  for (const pos of positionals) {
-    if (
-      typeof pos !== "string" &&
-      typeof pos !== "number" &&
-      typeof pos !== "bigint" &&
-      typeof pos !== "boolean"
-    ) {
-      return { ...mergedOpts, table: pos };
-    }
-  }
-
+const applyDbstatResolvedPositionals = (
+  positionals: readonly (string | number | bigint | boolean)[],
+  mergedOpts: Record<string, unknown>,
+): Record<string, unknown> => {
   const { boolPositionals, limitPositionals, stringPositionals } =
     classifyDbstatPositionals(positionals);
   const posSummarize = boolPositionals[0];
@@ -330,4 +298,45 @@ export function normalizeAdminDbstatArgs(
     );
   }
   return mergedOpts;
+};
+
+/**
+ * Normalize multi-argument Code Mode `sqlite.admin.dbstat(...)` calls while gating
+ * `(str, opts)` schema-first to `main`/`temp`, rejecting conflicting positional/options
+ * overrides (including inverted `includeSystem*` aliases), excess positionals,
+ * `snake_case` collisions, dirty containers, and non-plain objects.
+ */
+export function normalizeAdminDbstatArgs(
+  rawArgs: readonly unknown[],
+): Record<string, unknown> {
+  for (const raw of rawArgs) {
+    if (isDirtyAdminArgStrict(raw)) return { table: raw };
+  }
+  const definedArgs = rawArgs
+    .map(unwrapCleanSlotStrict)
+    .filter((a) => a !== undefined && a !== null);
+  if (definedArgs.length === 0) return {};
+
+  const { records, positionals } = partitionRecordsAndPositionals(definedArgs);
+  const mergedOpts = mergeDbstatOptionRecords(records);
+
+  if (positionals.length > 5) {
+    throw new ValidationError(
+      "Too many positional arguments for method: dbstat. Expected at most 5 positional arguments plus an optional options object.",
+    );
+  }
+  const scalarPositionals: (string | number | bigint | boolean)[] = [];
+  for (const pos of positionals) {
+    if (
+      typeof pos !== "string" &&
+      typeof pos !== "number" &&
+      typeof pos !== "bigint" &&
+      typeof pos !== "boolean"
+    ) {
+      return { ...mergedOpts, table: pos };
+    }
+    scalarPositionals.push(pos);
+  }
+
+  return applyDbstatResolvedPositionals(scalarPositionals, mergedOpts);
 }

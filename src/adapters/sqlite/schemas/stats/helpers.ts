@@ -7,15 +7,14 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { isSetLike } from "../schema-container-guards.js";
 
 export const unwrapTableAndSchemaTargets = (
   obj: Record<string, unknown>,
 ): void => {
-  const unpackedTbl =
-    obj["table"] instanceof Set ||
-    Object.prototype.toString.call(obj["table"]) === "[object Set]"
-      ? Array.from(obj["table"] as Iterable<unknown>)
-      : obj["table"];
+  const unpackedTbl = isSetLike(obj["table"])
+    ? Array.from(obj["table"])
+    : obj["table"];
   if (
     obj["schema"] === undefined &&
     obj["database"] === undefined &&
@@ -93,8 +92,8 @@ export const coerceDefaultValue = (val: unknown): unknown => {
 };
 
 const unwrapSingleScalar = (val: unknown): unknown => {
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
     return arr.length === 1 ? arr[0] : val;
   }
   if (Array.isArray(val) && val.length === 1) {
@@ -280,8 +279,8 @@ export const splitLastUnquotedDot = (
 };
 
 export const unwrapSingleStringTarget = (val: unknown): unknown => {
-  if (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]") {
-    const arr = Array.from(val as Iterable<unknown>);
+  if (isSetLike(val)) {
+    const arr = Array.from(val);
     return arr.length === 1 && typeof arr[0] === "string" ? arr[0] : val;
   }
   if (Array.isArray(val) && val.length === 1 && typeof val[0] === "string") {
@@ -291,10 +290,7 @@ export const unwrapSingleStringTarget = (val: unknown): unknown => {
 };
 
 export const normalizeWindowClauseList = (val: unknown): unknown => {
-  let curr = val;
-  if (curr instanceof Set || Object.prototype.toString.call(curr) === "[object Set]") {
-    curr = Array.from(curr as Iterable<unknown>);
-  }
+  const curr = isSetLike(val) ? Array.from(val) : val;
   if (Array.isArray(curr) && curr.every((v) => typeof v === "string")) {
     return curr.join(", ");
   }

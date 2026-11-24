@@ -22,26 +22,17 @@ import {
 } from "./basic-count-preprocess.js";
 import {
   cleanupBlankAliasesAndNormalizeWhere,
-  isBlankIdentString,
   isSetValue,
   isUnsetIdent,
   moveSnakeAliases,
   unpackTwoElementTableTuple,
 } from "./percentile-corr-coercion.js";
-import { coerceSelectColumns } from "./topn-distinct-coercion.js";
+import {
+  SAMPLING_METHOD_MAP,
+  applySampleAmbiguousColumnsAndSwaps,
+} from "./sample-alias-helpers.js";
 
-export const SAMPLING_METHOD_MAP: Readonly<Record<string, string>> = {
-  random: "random",
-  random_sampling: "random",
-  systematic: "systematic",
-  systematic_sampling: "systematic",
-  stratified: "stratified",
-  stratified_sampling: "stratified",
-  bernoulli: "bernoulli",
-  bernoulli_sampling: "bernoulli",
-  reservoir: "reservoir",
-  reservoir_sampling: "reservoir",
-};
+export { SAMPLING_METHOD_MAP };
 
 export const coerceSamplingMethod = (rawVal: unknown): unknown => {
   if (rawVal === undefined || rawVal === null) return undefined;
@@ -168,17 +159,13 @@ const SAMPLE_SELECT_COL_KEYS = [
   "selectColumn",
 ] as const;
 
-const SAMPLE_AMBIGUOUS_COL_KEYS = [
+const SAMPLE_NON_SCALAR_KEYS = new Set<string>([
+  ...SAMPLE_SELECT_COL_KEYS,
   "column",
   "col",
   "columnName",
   "field",
   "targetColumn",
-] as const;
-
-const SAMPLE_NON_SCALAR_KEYS = new Set<string>([
-  ...SAMPLE_SELECT_COL_KEYS,
-  ...SAMPLE_AMBIGUOUS_COL_KEYS,
   "conditions",
   "condition",
   "filter",
@@ -261,8 +248,6 @@ export const SAMPLE_ALIAS_MAP: Readonly<Record<string, string>> = {
   selectColumn: "selectColumns",
 };
 
-const NUMERIC_SAMPLE_STRING_RE = /^\s*\d+(?:\.\d+)?\s*$/;
-
 export function preprocessSamplePreSplit(raw: unknown): unknown {
   if (hasDeepDirtyStatsValue(raw, true)) {
     return INVALID_STATS_INPUT;
@@ -302,107 +287,15 @@ export function preprocessSamplePreSplit(raw: unknown): unknown {
   const obj: Record<string, unknown> = { ...moved };
   cleanupBlankAliasesAndNormalizeWhere(obj, SAMPLE_ALIAS_MAP);
 
-  for (const colKey of SAMPLE_AMBIGUOUS_COL_KEYS) {
-    if (!(colKey in obj)) continue;
-    const rawColVal = coerceSampleColumnOrSelectAlias(obj[colKey]);
-    if (rawColVal === INVALID_STATS_INPUT) {
-      return INVALID_STATS_INPUT;
-    }
-    if (rawColVal === undefined) {
-      Reflect.deleteProperty(obj, colKey);
-      continue;
-    }
-    const coercedMethod = coerceSamplingMethod(obj["method"]);
-    if (
-      typeof rawColVal === "string" &&
-      isUnsetIdent(obj["strataColumn"]) &&
-      (coercedMethod === "stratified" ||
-        (!rawColVal.includes(",") && !rawColVal.includes("*")))
-    ) {
-      obj["strataColumn"] = rawColVal;
-      Reflect.deleteProperty(obj, colKey);
-    } else if (
-      Array.isArray(rawColVal) &&
-      rawColVal.length === 1 &&
-      typeof rawColVal[0] === "string" &&
-      isUnsetIdent(obj["strataColumn"]) &&
-      coercedMethod === "stratified"
-    ) {
-      obj["strataColumn"] = rawColVal[0];
-      Reflect.deleteProperty(obj, colKey);
-    } else if (
-      obj["selectColumns"] === undefined ||
-      obj["selectColumns"] === null
-    ) {
-      obj["selectColumns"] = rawColVal;
-      Reflect.deleteProperty(obj, colKey);
-    } else if (
-      (typeof rawColVal === "string" && isBlankIdentString(rawColVal)) ||
-      Object.is(rawColVal, obj["strataColumn"]) ||
-      Object.is(rawColVal, obj["selectColumns"])
-    ) {
-      Reflect.deleteProperty(obj, colKey);
-    }
-  }
-
   if (
-    (typeof obj["table"] === "number" ||
-      typeof obj["table"] === "bigint" ||
-      (typeof obj["table"] === "string" &&
-        NUMERIC_SAMPLE_STRING_RE.test(obj["table"]))) &&
-    typeof obj["sampleSize"] === "string" &&
-    !NUMERIC_SAMPLE_STRING_RE.test(obj["sampleSize"])
-  ) {
-    const tmp = obj["table"];
-    obj["table"] = obj["sampleSize"];
-    obj["sampleSize"] = tmp;
-  }
-
-  const coercedTblMethod = coerceSamplingMethod(obj["table"]);
-  const coercedExplicitMethod = coerceSamplingMethod(obj["method"]);
-  if (
-    typeof obj["table"] === "string" &&
-    typeof coercedTblMethod === "string" &&
-    coercedTblMethod in SAMPLING_METHOD_MAP &&
-    typeof obj["method"] === "string" &&
-    !(
-      typeof coercedExplicitMethod === "string" &&
-      coercedExplicitMethod in SAMPLING_METHOD_MAP
+    !applySampleAmbiguousColumnsAndSwaps(
+      obj,
+      coerceSampleColumnOrSelectAlias,
+      coerceSamplingMethod,
+      INVALID_STATS_INPUT,
     )
   ) {
-    const tmp = obj["table"];
-    obj["table"] = obj["method"];
-    obj["method"] = tmp;
-  }
-
-  if ("selectColumns" in obj) {
-    obj["selectColumns"] = coerceSelectColumns(obj["selectColumns"]);
-    if (obj["selectColumns"] === undefined) {
-      Reflect.deleteProperty(obj, "selectColumns");
-    }
-  }
-
-  if (
-    typeof obj["strataColumn"] === "string" &&
-    obj["strataColumn"].trim() === ""
-  ) {
-    Reflect.deleteProperty(obj, "strataColumn");
-  }
-
-  for (const nullableKey of [
-    "sampleSize",
-    "method",
-    "fraction",
-    "percentage",
-    "strataColumn",
-    "seed",
-    "selectColumns",
-    "whereClause",
-    "conditions",
-  ] as const) {
-    if (obj[nullableKey] === null) {
-      Reflect.deleteProperty(obj, nullableKey);
-    }
+    return INVALID_STATS_INPUT;
   }
 
   return obj;

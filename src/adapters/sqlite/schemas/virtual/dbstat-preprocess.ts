@@ -248,6 +248,39 @@ const deduplicateMatchingCodeModeAliases = (
   }
 };
 
+/** Deduplicate include* system-table aliases once `excludeSystemTables` is normalized. */
+const reconcileDbStatIncludeAliases = (rec: Record<string, unknown>): void => {
+  let promotedIncludeKey: string | undefined;
+  if (rec["excludeSystemTables"] === undefined) {
+    for (const key of DBSTAT_INCLUDE_KEYS) {
+      const rawInc = rec[key];
+      if (rawInc === undefined) {
+        continue;
+      }
+      const coerced = coerceOptimizeBoolean(rawInc);
+      if (typeof coerced === "boolean") {
+        rec["excludeSystemTables"] = !coerced;
+        promotedIncludeKey = key;
+        Reflect.deleteProperty(rec, key);
+        break;
+      }
+    }
+  }
+  const canonExclude = coerceOptimizeBoolean(rec["excludeSystemTables"]);
+  if (typeof canonExclude !== "boolean") {
+    return;
+  }
+  for (const key of DBSTAT_INCLUDE_KEYS) {
+    if (key === promotedIncludeKey || !(key in rec)) {
+      continue;
+    }
+    const coerced = coerceOptimizeBoolean(rec[key]);
+    if (typeof coerced === "boolean" && coerced === !canonExclude) {
+      Reflect.deleteProperty(rec, key);
+    }
+  }
+};
+
 /** Preprocess handler input for `sqlite_dbstat`: reject non-plain objects and resolve aliases cleanly. */
 export function preprocessDbStatInput(rawVal: unknown): unknown {
   if (isDisallowedAdminPrimitive(rawVal)) {
@@ -302,33 +335,6 @@ export function preprocessDbStatInput(rawVal: unknown): unknown {
     coerceDbStatLimit,
     (v) => typeof v === "number" && Number.isFinite(v),
   );
-  let promotedIncludeKey: string | undefined;
-  if (resolved["excludeSystemTables"] === undefined) {
-    for (const key of DBSTAT_INCLUDE_KEYS) {
-      const rawInc = resolved[key];
-      if (rawInc === undefined) {
-        continue;
-      }
-      const coerced = coerceOptimizeBoolean(rawInc);
-      if (typeof coerced === "boolean") {
-        resolved["excludeSystemTables"] = !coerced;
-        promotedIncludeKey = key;
-        Reflect.deleteProperty(resolved, key);
-        break;
-      }
-    }
-  }
-  const canonExclude = coerceOptimizeBoolean(resolved["excludeSystemTables"]);
-  if (typeof canonExclude === "boolean") {
-    for (const key of DBSTAT_INCLUDE_KEYS) {
-      if (key === promotedIncludeKey || !(key in resolved)) {
-        continue;
-      }
-      const coerced = coerceOptimizeBoolean(resolved[key]);
-      if (typeof coerced === "boolean" && coerced === !canonExclude) {
-        Reflect.deleteProperty(resolved, key);
-      }
-    }
-  }
+  reconcileDbStatIncludeAliases(resolved);
   return resolved;
 }

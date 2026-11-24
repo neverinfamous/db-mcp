@@ -155,37 +155,16 @@ export function unwrapFtsPositionalContainer(
   return mergeExtra(mapTuple(combined));
 }
 
-function mapPositionalFtsMatchInfo(args: unknown[]): Record<string, unknown> {
-  if (args.length < 3) {
-    return mapFtsPositionalMapping(
-      args,
-      ["table", "query", "format", "bm25Weights", "limit", "offset", "includeRowData"],
-      FTS_MATCH_INFO_OPTION_KEYS,
-    );
-  }
-
+function resolveMatchInfoLeadingMapping(args: unknown[]): {
+  dynamicMapping: string[];
+  startIndex: number;
+} {
   const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
   const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
   const thirdStr = typeof args[2] === "string" ? args[2].trim() : "";
   const cleanFirst = cleanFtsSchemaToken(firstStr);
   const cleanSecond = cleanFtsSchemaToken(secondStr);
   const cleanThird = cleanFtsScalarToken(thirdStr);
-
-  if (
-    args.length === 3 &&
-    firstStr.length > 0 &&
-    secondStr.length > 0 &&
-    isRecord(args[2]) &&
-    hasAnyFtsKey(args[2], FTS_MH_QUERY_KEYS) &&
-    !hasAnyFtsKey(args[2], FTS_SCHEMA_CANONICAL_AND_ALIASES)
-  ) {
-    const mapping =
-      ["main", "temp"].includes(cleanSecond) &&
-      !["main", "temp"].includes(cleanFirst)
-        ? ["table", "schema"]
-        : ["schema", "table"];
-    return mapFtsPositionalMapping(args, mapping, FTS_MATCH_INFO_OPTION_KEYS);
-  }
 
   const isThirdWeightOrBoolOrNum =
     thirdStr.startsWith("[") ||
@@ -224,84 +203,128 @@ function mapPositionalFtsMatchInfo(args: unknown[]): Record<string, unknown> {
       isFourthFormatOrPlainStr ||
       !/^(?:bm25|rank|summary|raw)$/i.test(cleanThird));
 
-  const dynamicMapping: string[] = hasLeadingSchema
-    ? isSwappedKnownSchema || (!isFirstSimpleIdent && isSecondSimpleIdent)
-      ? ["table", "schema", "query"]
-      : ["schema", "table", "query"]
-    : ["table", "query"];
-  const startIndex = hasLeadingSchema ? 3 : 2;
+  return {
+    dynamicMapping: hasLeadingSchema
+      ? isSwappedKnownSchema || (!isFirstSimpleIdent && isSecondSimpleIdent)
+        ? ["table", "schema", "query"]
+        : ["schema", "table", "query"]
+      : ["table", "query"],
+    startIndex: hasLeadingSchema ? 3 : 2,
+  };
+}
+
+function appendMatchInfoPositionalSlot(
+  arg: unknown,
+  dynamicMapping: string[],
+  restKeys: readonly string[],
+): void {
+  const trimmedStr = typeof arg === "string" ? arg.trim() : "";
+  const unquotedStr = cleanFtsScalarToken(trimmedStr);
+  const isWeightLikeStr =
+    typeof arg === "string" &&
+    (trimmedStr.startsWith("[") ||
+      (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
+  const collectionItems = Array.isArray(arg)
+    ? arg
+    : isSetInstance(arg)
+      ? Array.from(arg)
+      : typeof arg === "string"
+        ? tryParseFtsJsonArray(trimmedStr)
+        : undefined;
+  const isStringColumnCollection =
+    collectionItems !== undefined &&
+    collectionItems.length > 0 &&
+    collectionItems.every(
+      (item) =>
+        typeof item === "string" &&
+        item.trim() !== "" &&
+        Number.isNaN(Number(item.trim())),
+    );
+
+  if (isStringColumnCollection && !dynamicMapping.includes("columns")) {
+    dynamicMapping.push("columns");
+  } else if (
+    (Array.isArray(arg) ||
+      isTypedNumericArrayArg(arg) ||
+      isSetInstance(arg) ||
+      isWeightLikeStr) &&
+    !dynamicMapping.includes("bm25Weights")
+  ) {
+    dynamicMapping.push("bm25Weights");
+  } else if (
+    (typeof arg === "boolean" ||
+      (typeof arg === "string" && isFtsBoolLikeStr(unquotedStr))) &&
+    !dynamicMapping.includes("includeRowData")
+  ) {
+    dynamicMapping.push("includeRowData");
+  } else if (
+    typeof arg === "number" ||
+    typeof arg === "bigint" ||
+    (typeof arg === "string" && isFtsIntLikeStr(unquotedStr))
+  ) {
+    if (!dynamicMapping.includes("limit")) {
+      dynamicMapping.push("limit");
+    } else if (!dynamicMapping.includes("offset")) {
+      dynamicMapping.push("offset");
+    } else if (
+      (arg === 0 ||
+        arg === 1 ||
+        arg === 0n ||
+        arg === 1n ||
+        unquotedStr === "0" ||
+        unquotedStr === "1") &&
+      !dynamicMapping.includes("includeRowData")
+    ) {
+      dynamicMapping.push("includeRowData");
+    } else {
+      const fb = restKeys.find((k) => !dynamicMapping.includes(k));
+      if (fb !== undefined) dynamicMapping.push(fb);
+    }
+  } else if (typeof arg === "string" && !dynamicMapping.includes("format")) {
+    dynamicMapping.push("format");
+  } else {
+    const fb = restKeys.find((k) => !dynamicMapping.includes(k));
+    if (fb !== undefined) dynamicMapping.push(fb);
+  }
+}
+
+function mapPositionalFtsMatchInfo(args: unknown[]): Record<string, unknown> {
+  if (args.length < 3) {
+    return mapFtsPositionalMapping(
+      args,
+      ["table", "query", "format", "bm25Weights", "limit", "offset", "includeRowData"],
+      FTS_MATCH_INFO_OPTION_KEYS,
+    );
+  }
+
+  const firstStr = typeof args[0] === "string" ? args[0].trim() : "";
+  const secondStr = typeof args[1] === "string" ? args[1].trim() : "";
+  const cleanFirst = cleanFtsSchemaToken(firstStr);
+  const cleanSecond = cleanFtsSchemaToken(secondStr);
+
+  if (
+    args.length === 3 &&
+    firstStr.length > 0 &&
+    secondStr.length > 0 &&
+    isRecord(args[2]) &&
+    hasAnyFtsKey(args[2], FTS_MH_QUERY_KEYS) &&
+    !hasAnyFtsKey(args[2], FTS_SCHEMA_CANONICAL_AND_ALIASES)
+  ) {
+    const mapping =
+      ["main", "temp"].includes(cleanSecond) &&
+      !["main", "temp"].includes(cleanFirst)
+        ? ["table", "schema"]
+        : ["schema", "table"];
+    return mapFtsPositionalMapping(args, mapping, FTS_MATCH_INFO_OPTION_KEYS);
+  }
+
+  const { dynamicMapping, startIndex } = resolveMatchInfoLeadingMapping(args);
   const restKeys = ["format", "bm25Weights", "limit", "offset", "includeRowData"];
 
   for (let i = startIndex; i < args.length; i++) {
     const arg = args[i];
     if (i === args.length - 1 && isRecord(arg)) break;
-    const trimmedStr = typeof arg === "string" ? arg.trim() : "";
-    const unquotedStr = cleanFtsScalarToken(trimmedStr);
-    const isWeightLikeStr =
-      typeof arg === "string" &&
-      (trimmedStr.startsWith("[") ||
-        (trimmedStr.includes(",") && /^[+-]?\d/.test(trimmedStr)));
-    const collectionItems = Array.isArray(arg)
-      ? arg
-      : isSetInstance(arg)
-        ? Array.from(arg)
-        : typeof arg === "string"
-          ? tryParseFtsJsonArray(trimmedStr)
-          : undefined;
-    const isStringColumnCollection =
-      collectionItems !== undefined &&
-      collectionItems.length > 0 &&
-      collectionItems.every(
-        (item) =>
-          typeof item === "string" &&
-          item.trim() !== "" &&
-          Number.isNaN(Number(item.trim())),
-      );
-
-    if (isStringColumnCollection && !dynamicMapping.includes("columns")) {
-      dynamicMapping.push("columns");
-    } else if (
-      (Array.isArray(arg) ||
-        isTypedNumericArrayArg(arg) ||
-        isSetInstance(arg) ||
-        isWeightLikeStr) &&
-      !dynamicMapping.includes("bm25Weights")
-    ) {
-      dynamicMapping.push("bm25Weights");
-    } else if (
-      (typeof arg === "boolean" || (typeof arg === "string" && isFtsBoolLikeStr(unquotedStr))) &&
-      !dynamicMapping.includes("includeRowData")
-    ) {
-      dynamicMapping.push("includeRowData");
-    } else if (
-      typeof arg === "number" ||
-      typeof arg === "bigint" ||
-      (typeof arg === "string" && isFtsIntLikeStr(unquotedStr))
-    ) {
-      if (!dynamicMapping.includes("limit")) {
-        dynamicMapping.push("limit");
-      } else if (!dynamicMapping.includes("offset")) {
-        dynamicMapping.push("offset");
-      } else if (
-        (arg === 0 ||
-          arg === 1 ||
-          arg === 0n ||
-          arg === 1n ||
-          unquotedStr === "0" ||
-          unquotedStr === "1") &&
-        !dynamicMapping.includes("includeRowData")
-      ) {
-        dynamicMapping.push("includeRowData");
-      } else {
-        const fb = restKeys.find((k) => !dynamicMapping.includes(k));
-        if (fb !== undefined) dynamicMapping.push(fb);
-      }
-    } else if (typeof arg === "string" && !dynamicMapping.includes("format")) {
-      dynamicMapping.push("format");
-    } else {
-      const fb = restKeys.find((k) => !dynamicMapping.includes(k));
-      if (fb !== undefined) dynamicMapping.push(fb);
-    }
+    appendMatchInfoPositionalSlot(arg, dynamicMapping, restKeys);
   }
 
   return mapFtsPositionalMapping(args, dynamicMapping, FTS_MATCH_INFO_OPTION_KEYS);

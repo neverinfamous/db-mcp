@@ -64,6 +64,38 @@ const isUnsetIdentStr = (v: unknown): boolean =>
       .replace(/^["'`[]|["'`\]]$/g, "")
       .trim() === "");
 
+function pickFirstNonBlankSingleCol(
+  unwrappedRaw: Record<string, unknown>,
+  keys: readonly string[],
+): unknown {
+  for (const k of keys) {
+    const val = unwrapSingleStatsValue(unwrappedRaw[k]);
+    if (!isUnsetIdentStr(val)) return val;
+  }
+  return undefined;
+}
+
+function normalizeTupleTableCandidate(rawTableVal: unknown): unknown {
+  const maybeArr = isSetVal(rawTableVal)
+    ? Array.from(rawTableVal)
+    : rawTableVal;
+  if (
+    !Array.isArray(maybeArr) ||
+    maybeArr.length !== 2 ||
+    typeof maybeArr[0] !== "string" ||
+    typeof maybeArr[1] !== "string"
+  ) {
+    return rawTableVal;
+  }
+  const t0 = maybeArr[0].trim();
+  const t1 = maybeArr[1].trim();
+  const u0 = unquoteIdentifier(t0).trim().toLowerCase();
+  const u1 = unquoteIdentifier(t1).trim().toLowerCase();
+  return ["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)
+    ? `${t1}.${t0}`
+    : `${t0}.${t1}`;
+}
+
 export async function prepareSingleColumnCandidateParams(
   adapter: SqliteAdapter,
   params: unknown,
@@ -80,79 +112,35 @@ export async function prepareSingleColumnCandidateParams(
     isRecord(unwrappedRaw) && unwrappedRaw !== params ? unwrappedRaw : params;
 
   if (isRecord(unwrappedRaw)) {
-    const pickFirstNonBlank = (keys: readonly string[]): unknown => {
-      for (const k of keys) {
-        const val = unwrapSingleStatsValue(unwrappedRaw[k]);
-        if (!isUnsetIdentStr(val)) return val;
-      }
-      return undefined;
-    };
-    const rawTableVal = pickFirstNonBlank(TABLE_LOOKUP_KEYS);
-    const rawCol = pickFirstNonBlank(COLUMN_LOOKUP_KEYS);
-    const rawSchema = pickFirstNonBlank(SCHEMA_LOOKUP_KEYS);
+    const rawTableVal = pickFirstNonBlankSingleCol(unwrappedRaw, TABLE_LOOKUP_KEYS);
+    const rawCol = pickFirstNonBlankSingleCol(unwrappedRaw, COLUMN_LOOKUP_KEYS);
+    const rawSchema = pickFirstNonBlankSingleCol(unwrappedRaw, SCHEMA_LOOKUP_KEYS);
 
-    let effectiveRawTable: unknown = rawTableVal;
-    if (rawCol === undefined) {
-      const maybeArr = isSetVal(rawTableVal)
-        ? Array.from(rawTableVal)
+    const effectiveRawTable =
+      rawCol === undefined
+        ? normalizeTupleTableCandidate(rawTableVal)
         : rawTableVal;
-      if (
-        Array.isArray(maybeArr) &&
-        maybeArr.length === 2 &&
-        typeof maybeArr[0] === "string" &&
-        typeof maybeArr[1] === "string"
-      ) {
-        const t0 = maybeArr[0].trim();
-        const t1 = maybeArr[1].trim();
-        const u0 = unquoteIdentifier(t0).trim().toLowerCase();
-        const u1 = unquoteIdentifier(t1).trim().toLowerCase();
-        effectiveRawTable =
-          ["main", "temp"].includes(u1) && !["main", "temp"].includes(u0)
-            ? `${t1}.${t0}`
-            : `${t0}.${t1}`;
-      }
-    }
-
-    if (
+    const dottedRef =
       typeof effectiveRawTable === "string" &&
       rawCol === undefined &&
       effectiveRawTable.includes(".")
-    ) {
-      unsplitTableOrColumnInput = effectiveRawTable;
+        ? effectiveRawTable
+        : typeof rawCol === "string" &&
+            effectiveRawTable === undefined &&
+            rawCol.includes(".")
+          ? rawCol
+          : undefined;
+    if (dottedRef !== undefined) {
+      unsplitTableOrColumnInput = dottedRef;
       const split = await resolveDottedWithOptionalSchema(
         adapter,
-        effectiveRawTable,
+        dottedRef,
         rawSchema,
       );
       if (split !== null) {
         const pre = preprocessFn(candidateParams);
         if (isRecord(pre)) {
-          candidateParams = {
-            ...pre,
-            table: split.table,
-            column: split.column,
-          };
-        }
-      }
-    } else if (
-      typeof rawCol === "string" &&
-      effectiveRawTable === undefined &&
-      rawCol.includes(".")
-    ) {
-      unsplitTableOrColumnInput = rawCol;
-      const split = await resolveDottedWithOptionalSchema(
-        adapter,
-        rawCol,
-        rawSchema,
-      );
-      if (split !== null) {
-        const pre = preprocessFn(candidateParams);
-        if (isRecord(pre)) {
-          candidateParams = {
-            ...pre,
-            table: split.table,
-            column: split.column,
-          };
+          candidateParams = { ...pre, table: split.table, column: split.column };
         }
       }
     }
@@ -163,6 +151,87 @@ export async function prepareSingleColumnCandidateParams(
 
 function assertExplicitSchemaIdentifierSyntax(schemaInput: string): string {
   return validateAdminSchemaIdentifier(schemaInput);
+}
+
+async function resolveExplicitSingleColSchemaTarget(
+  adapter: SqliteAdapter,
+  initialTable: string,
+  initialColumn: string,
+  explicitSchema: string,
+  unsplitTableOrColumnInput: string | undefined,
+): Promise<{
+  tableName: string;
+  columnName: string;
+  tableCheck: { schema: string; table: string };
+}> {
+  const rawSchema = assertExplicitSchemaIdentifierSyntax(explicitSchema);
+  const parsedTbl = parseTableReference(initialTable);
+  if (
+    parsedTbl.schema !== undefined &&
+    parsedTbl.schema !== "" &&
+    parsedTbl.schema.toLowerCase() !== rawSchema.toLowerCase()
+  ) {
+    const dbNames = await getAttachedDatabaseNames(adapter);
+    const tblPrefixDb = dbNames.find(
+      (d) => d.toLowerCase() === parsedTbl.schema?.toLowerCase(),
+    );
+    const explicitDb = dbNames.find(
+      (d) => d.toLowerCase() === rawSchema.toLowerCase(),
+    );
+    if (tblPrefixDb !== undefined && explicitDb === undefined) {
+      const existsInPrefixDb = await checkTableExistsInSchema(
+        adapter,
+        tblPrefixDb,
+        parsedTbl.table,
+      );
+      if (existsInPrefixDb !== undefined) {
+        throw new ResourceNotFoundError(
+          `Table '${initialTable}' does not exist in schema '${rawSchema}'`,
+          "TABLE_NOT_FOUND",
+        );
+      }
+    }
+  }
+
+  try {
+    const explicitTarget = await resolveExplicitStatsSchemaTarget(
+      adapter,
+      explicitSchema,
+      initialTable,
+      initialColumn,
+      true,
+    );
+    return {
+      tableName: explicitTarget.effectiveTable,
+      columnName: explicitTarget.effectiveColumn ?? initialColumn,
+      tableCheck: explicitTarget.tableCheck,
+    };
+  } catch (schemaErr: unknown) {
+    if (
+      unsplitTableOrColumnInput !== undefined &&
+      schemaErr instanceof ResourceNotFoundError &&
+      schemaErr.code === "TABLE_NOT_FOUND"
+    ) {
+      let unsplitExists = false;
+      try {
+        await resolveExplicitStatsSchemaTarget(
+          adapter,
+          explicitSchema,
+          unsplitTableOrColumnInput,
+          "*",
+        );
+        unsplitExists = true;
+      } catch {
+        /* ignore */
+      }
+      if (unsplitExists) {
+        throw new ValidationError(
+          "column: Invalid input: expected string, received undefined",
+        );
+      }
+    }
+    throw schemaErr;
+  }
 }
 
 export async function resolveValidatedSingleColumnTarget(
@@ -182,74 +251,13 @@ export async function resolveValidatedSingleColumnTarget(
   recoveredOrderDirection?: "asc" | "desc";
 }> {
   if (explicitSchema !== undefined) {
-    const rawSchema = assertExplicitSchemaIdentifierSyntax(explicitSchema);
-    const parsedTbl = parseTableReference(initialTable);
-    if (
-      parsedTbl.schema !== undefined &&
-      parsedTbl.schema !== "" &&
-      parsedTbl.schema.toLowerCase() !== rawSchema.toLowerCase()
-    ) {
-      const dbNames = await getAttachedDatabaseNames(adapter);
-      const tblPrefixDb = dbNames.find(
-        (d) => d.toLowerCase() === parsedTbl.schema?.toLowerCase(),
-      );
-      const explicitDb = dbNames.find(
-        (d) => d.toLowerCase() === rawSchema.toLowerCase(),
-      );
-      if (tblPrefixDb !== undefined && explicitDb === undefined) {
-        const existsInPrefixDb = await checkTableExistsInSchema(
-          adapter,
-          tblPrefixDb,
-          parsedTbl.table,
-        );
-        if (existsInPrefixDb !== undefined) {
-          throw new ResourceNotFoundError(
-            `Table '${initialTable}' does not exist in schema '${rawSchema}'`,
-            "TABLE_NOT_FOUND",
-          );
-        }
-      }
-    }
-
-    try {
-      const explicitTarget = await resolveExplicitStatsSchemaTarget(
-        adapter,
-        explicitSchema,
-        initialTable,
-        initialColumn,
-        true,
-      );
-      return {
-        tableName: explicitTarget.effectiveTable,
-        columnName: explicitTarget.effectiveColumn ?? initialColumn,
-        tableCheck: explicitTarget.tableCheck,
-      };
-    } catch (schemaErr: unknown) {
-      if (
-        unsplitTableOrColumnInput !== undefined &&
-        schemaErr instanceof ResourceNotFoundError &&
-        schemaErr.code === "TABLE_NOT_FOUND"
-      ) {
-        let unsplitExists = false;
-        try {
-          await resolveExplicitStatsSchemaTarget(
-            adapter,
-            explicitSchema,
-            unsplitTableOrColumnInput,
-            "*",
-          );
-          unsplitExists = true;
-        } catch {
-          /* ignore */
-        }
-        if (unsplitExists) {
-          throw new ValidationError(
-            "column: Invalid input: expected string, received undefined",
-          );
-        }
-      }
-      throw schemaErr;
-    }
+    return resolveExplicitSingleColSchemaTarget(
+      adapter,
+      initialTable,
+      initialColumn,
+      explicitSchema,
+      unsplitTableOrColumnInput,
+    );
   }
 
   return resolveSingleColumnStatTarget(

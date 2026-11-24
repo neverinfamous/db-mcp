@@ -15,20 +15,19 @@ import {
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
-import { unquoteIdentifier, validateJsonPath } from "../../../../utils/index.js";
-import { validateColumnExists } from "../column-validation.js";
+import { validateJsonPath } from "../../../../utils/index.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import {
   formatHandlerError,
   ValidationError,
   ConflictError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
-import { serializeJson } from "../json-helpers/helpers.js";
+import { isMapValue, isSetValue, serializeJson } from "../json-helpers/helpers.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
 } from "../core/convenience-schemas.js";
-import { quoteTableColumn } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   findInvalidJsonJsValue,
@@ -37,9 +36,14 @@ import {
   unwrapSingleStringFields,
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
-  resolveValidatedColumnAndConditions,
 } from "./helpers.js";
 import { validateNoNullByteKeys } from "../json-helpers/merge.js";
+import {
+  mapEntriesToRecord,
+  resolveAndValidateJsonMutationTarget,
+  resolveExpectedVersionWhere,
+  supportsJsonValidMode9,
+} from "./mutation-helpers.js";
 
 export { validateNoNullByteKeys };
 
@@ -74,19 +78,10 @@ export function validateJsonMutationPath(path: string, toolName: string): void {
 function coercePathFieldToSets(aliasedParams: unknown): unknown {
   if (!isRecord(aliasedParams)) return aliasedParams;
   let next: Record<string, unknown> = { ...aliasedParams };
-  if (
-    next["path"] instanceof Set ||
-    Object.prototype.toString.call(next["path"]) === "[object Set]"
-  ) {
-    next = { ...next, path: Array.from(next["path"] as Iterable<unknown>) };
-  } else if (
-    next["path"] instanceof Map ||
-    Object.prototype.toString.call(next["path"]) === "[object Map]"
-  ) {
-    next = {
-      ...next,
-      path: Object.fromEntries(next["path"] as Iterable<[string, unknown]>),
-    };
+  if (isSetValue(next["path"])) {
+    next = { ...next, path: Array.from(next["path"]) };
+  } else if (isMapValue(next["path"])) {
+    next = { ...next, path: mapEntriesToRecord(next["path"]) };
   }
   if (Array.isArray(next["path"])) {
     const pathArr = next["path"];
@@ -134,6 +129,201 @@ function coercePathFieldToSets(aliasedParams: unknown): unknown {
   return unwrapSinglePathParam(next);
 }
 
+type JsonSetInput = ReturnType<typeof JsonSetValidationSchema.parse>;
+
+async function parseJsonSetParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<JsonSetInput> {
+  if (!isCodeMode) {
+    return JsonSetValidationSchema.parse(params);
+  }
+  const pre = preprocessJsonSetInput(params, true);
+  if (typeof pre === "symbol") {
+    return JsonSetCodeModeValidationSchema.parse(pre);
+  }
+  let aliasedParams = await resolveAttachedSchemaPositionalShift(
+    adapter,
+    resolveConditionsPolymorphism(pre),
+    "path",
+  );
+  aliasedParams = await resolveDottedTableColumnParam(
+    adapter,
+    aliasedParams,
+    "sets",
+  );
+  aliasedParams = unwrapSingleStringFields(aliasedParams, ["table", "column"]);
+  aliasedParams = coercePathFieldToSets(aliasedParams);
+  aliasedParams = resolveConditionsPolymorphism(aliasedParams);
+  return JsonSetCodeModeValidationSchema.parse(aliasedParams);
+}
+
+function validateAndSerializeSets(
+  input: JsonSetInput,
+): { path: string; jsonValue: string }[] {
+  const sets: { path: string; value: unknown }[] = [];
+  if (input.path !== undefined && input.value !== undefined) {
+    sets.push({ path: input.path, value: input.value });
+  }
+  if (input.sets && input.sets.length > 0) {
+    sets.push(...input.sets);
+  }
+  if (sets.length === 0) {
+    throw new ValidationError(
+      "Must provide path/value or sets array",
+      "VALIDATION_ERROR",
+    );
+  }
+  return sets.map((s) => {
+    validateJsonMutationPath(s.path, "json_set");
+    const invalidJsMsg = findInvalidJsonJsValue(s.value);
+    if (invalidJsMsg !== null) {
+      throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
+    }
+    validateNoNullByteKeys(s.value);
+    return { path: s.path, jsonValue: serializeJson(s.value) };
+  });
+}
+
+async function executeJsonSetWrite(
+  adapter: SqliteAdapter,
+  input: JsonSetInput,
+  safeTable: string,
+  safeColumn: string,
+  isStrictBlobColumn: boolean,
+  whereSql: string,
+  whereParams: unknown[],
+  serializedSets: { path: string; jsonValue: string }[],
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const firstPath = serializedSets[0]?.path ?? "$";
+  const defaultJson = firstPath.startsWith("$[") ? "[]" : "{}";
+  const safeCol = `ifnull(nullif(nullif(${safeColumn}, ''), X''), '${defaultJson}')`;
+  const useMode9 = await supportsJsonValidMode9(adapter);
+  const jsonValidCheck = useMode9
+    ? `(json_valid(${safeCol}, 9) = 1)`
+    : `(json_valid(${safeCol}) = 1)`;
+
+  const versionUpdate =
+    input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
+  let setExpr = safeCol;
+  let setExprBlob = safeCol;
+  const setParams: unknown[] = [];
+  for (let i = 0; i < serializedSets.length; i += 60) {
+    const chunk = serializedSets.slice(i, i + 60);
+    const placeholders = chunk.map(() => "?, json(?)").join(", ");
+    setExpr = `json_set(${setExpr}, ${placeholders})`;
+    setExprBlob = `jsonb_set(${setExprBlob}, ${placeholders})`;
+    for (const s of chunk) {
+      setParams.push(s.path, s.jsonValue);
+    }
+  }
+
+  const queryParams: unknown[] = [];
+  let sql: string;
+  if (isJsonbSupported()) {
+    sql = isStrictBlobColumn
+      ? `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExprBlob} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`
+      : `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+    queryParams.push(
+      ...setParams,
+      ...(isStrictBlobColumn ? [] : setParams),
+      ...whereParams,
+    );
+  } else {
+    sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
+    queryParams.push(...setParams, ...whereParams);
+  }
+
+  const result = await adapter.executeWriteQuery(sql, queryParams);
+  if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
+    return formatHandlerError(
+      new ConflictError(
+        `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
+        "CONFLICT_ERROR",
+        {
+          conflictType: "version_mismatch_or_not_found",
+          suggestion: "Verify the row exists and the version matches.",
+        },
+      ),
+    );
+  }
+
+  return {
+    success: true,
+    message: `Set value(s) at ${serializedSets.map((s) => s.path).join(", ")} in ${safeTable}.${safeColumn}`,
+    rowsAffected: result.rowsAffected,
+    ...(result.rowsAffected === 0
+      ? { warning: "No rows matched the WHERE clause — no changes were made" }
+      : {}),
+  };
+}
+
+async function handleJsonSet(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: JsonSetInput;
+  try {
+    input = await parseJsonSetParams(adapter, params, isCodeMode);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  try {
+    const serializedSets = validateAndSerializeSets(input);
+    const tableError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (tableError) return tableError;
+
+    const resolvedTarget = await resolveConvenienceTableTarget(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    const { safeColumn, normalizedConditions, isStrictBlobColumn } =
+      await resolveAndValidateJsonMutationTarget(
+        adapter,
+        input.table,
+        resolvedTarget,
+        input.column,
+        input.conditions,
+        "modify",
+      );
+
+    const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
+      normalizedConditions,
+      getWhereClause(input),
+    );
+    const versionRes = await resolveExpectedVersionWhere(
+      adapter,
+      input.table,
+      input.expectedVersion,
+      whereSqlBuilder,
+      whereParams,
+    );
+    if (versionRes.conflictError) return versionRes.conflictError;
+
+    return await executeJsonSetWrite(
+      adapter,
+      input,
+      resolvedTarget.safeTable,
+      safeColumn,
+      isStrictBlobColumn,
+      versionRes.whereSql,
+      whereParams,
+      serializedSets,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
 /**
  * Set value in JSON
  */
@@ -147,268 +337,7 @@ export function createJsonSetTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonSetOutputSchema,
     requiredScopes: ["write"],
     annotations: write("JSON Set"),
-    handler: async (params: unknown, context: RequestContext) => {
-      const isCodeMode = context.isCodeMode === true;
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        if (isCodeMode) {
-          const pre = preprocessJsonSetInput(params, true);
-          if (typeof pre === "symbol") {
-            input = JsonSetCodeModeValidationSchema.parse(pre);
-          } else {
-            let aliasedParams = await resolveAttachedSchemaPositionalShift(
-              adapter,
-              resolveConditionsPolymorphism(pre),
-              "path",
-            );
-            aliasedParams = await resolveDottedTableColumnParam(
-              adapter,
-              aliasedParams,
-              "sets",
-            );
-            aliasedParams = unwrapSingleStringFields(aliasedParams, [
-              "table",
-              "column",
-            ]);
-            aliasedParams = coercePathFieldToSets(aliasedParams);
-            aliasedParams = resolveConditionsPolymorphism(aliasedParams);
-            input = JsonSetCodeModeValidationSchema.parse(aliasedParams);
-          }
-        } else {
-          input = JsonSetValidationSchema.parse(params);
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        const sets: { path: string; value: unknown }[] = [];
-        if (input.path !== undefined && input.value !== undefined) {
-          sets.push({ path: input.path, value: input.value });
-        }
-        if (input.sets && input.sets.length > 0) {
-          sets.push(...input.sets);
-        }
-        if (sets.length === 0) {
-          throw new ValidationError(
-            "Must provide path/value or sets array",
-            "VALIDATION_ERROR",
-          );
-        }
-
-        const serializedSets = sets.map((s) => {
-          validateJsonMutationPath(s.path, "json_set");
-          const invalidJsMsg = findInvalidJsonJsValue(s.value);
-          if (invalidJsMsg !== null) {
-            throw new ValidationError(invalidJsMsg, "VALIDATION_ERROR");
-          }
-          validateNoNullByteKeys(s.value);
-          return { path: s.path, jsonValue: serializeJson(s.value) };
-        });
-
-        const tableError = await validateConvenienceTableExists(
-          adapter,
-          input.table,
-          isCodeMode,
-        );
-        if (tableError) return tableError;
-
-        const resolvedTarget = await resolveConvenienceTableTarget(
-          adapter,
-          input.table,
-          isCodeMode,
-        );
-        const safeTable = resolvedTarget.safeTable;
-        if (
-          unquoteIdentifier(
-            quoteTableColumn(input.column, resolvedTarget.table, resolvedTarget.schema),
-          ).toLowerCase() === "_version"
-        ) {
-          throw new ValidationError(
-            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
-            "VALIDATION_ERROR",
-          );
-        }
-        const { safeColumn, normalizedConditions } =
-          await resolveValidatedColumnAndConditions(
-            adapter,
-            input.table,
-            resolvedTarget,
-            input.column,
-            input.conditions,
-          );
-        if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
-          throw new ValidationError(
-            "Cannot manually update _version column. It is managed automatically by OCC triggers.",
-            "VALIDATION_ERROR",
-          );
-        }
-
-        let isStrictBlobColumn = false;
-        const tableTypeInfo = await adapter.executeReadQuery(
-          "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
-          [resolvedTarget.table, resolvedTarget.schema],
-        );
-        const resolvedTableRow = tableTypeInfo.rows?.[0];
-        const tableType = resolvedTableRow?.["type"];
-        if (tableType === "virtual" || tableType === "shadow") {
-          throw new ValidationError(
-            `Cannot modify JSON in a ${tableType} table`,
-            "VALIDATION_ERROR",
-          );
-        }
-        const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
-        const colXInfo = await adapter.executeReadQuery(
-          "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
-          [resolvedTarget.table, resolvedTarget.schema, unquoteIdentifier(safeColumn)],
-        );
-        const colInfoRow = colXInfo.rows?.[0];
-        const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
-        if (colHidden === 2 || colHidden === 3) {
-          throw new ValidationError(
-            `Cannot update generated column '${unquoteIdentifier(safeColumn)}'`,
-            "VALIDATION_ERROR",
-          );
-        }
-        const colDeclaredType =
-          isStrict && typeof colInfoRow?.["type"] === "string"
-            ? colInfoRow["type"].trim().toUpperCase()
-            : "";
-        if (isStrict && colDeclaredType !== "") {
-          if (
-            colDeclaredType === "INT" ||
-            colDeclaredType === "INTEGER" ||
-            colDeclaredType === "REAL"
-          ) {
-            throw new ValidationError(
-              `Cannot modify JSON in '${unquoteIdentifier(safeColumn)}' (${colDeclaredType}) in STRICT table '${resolvedTarget.table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
-              "VALIDATION_ERROR",
-            );
-          }
-          if (colDeclaredType === "BLOB") {
-            isStrictBlobColumn = true;
-          }
-        }
-
-        const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(
-          normalizedConditions,
-          getWhereClause(input),
-        );
-        let whereSql = whereSqlBuilder;
-
-        if (input.expectedVersion === undefined) {
-          try {
-            await validateColumnExists(adapter, input.table, "_version");
-            return formatHandlerError(
-              new ConflictError(
-                `expectedVersion is required when updating versioned table '${input.table}'`,
-                "CONFLICT_ERROR",
-                {
-                  conflictType: "missing_expected_version",
-                  suggestion:
-                    "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                },
-              ),
-            );
-          } catch {
-            // ignore if _version does not exist
-          }
-        } else {
-          try {
-            await validateColumnExists(adapter, input.table, "_version");
-          } catch {
-            throw new ValidationError(
-              `expectedVersion was provided, but table '${input.table}' is not versioned (missing _version column)`,
-              "VALIDATION_ERROR",
-              {
-                suggestion:
-                  "Remove expectedVersion from your request, or add a _version column to the table.",
-              },
-            );
-          }
-          whereSql = whereSql
-            ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
-            : `typeof(_version) = 'integer' AND _version = ?`;
-          whereParams.push(input.expectedVersion);
-        }
-
-        const firstPath = serializedSets[0]?.path ?? "$";
-        const defaultJson = firstPath.startsWith("$[") ? "[]" : "{}";
-        const safeCol = `ifnull(nullif(nullif(${safeColumn}, ''), X''), '${defaultJson}')`;
-        const health =
-          typeof adapter.getHealth === "function"
-            ? await adapter.getHealth()
-            : { version: "3.46.0" };
-        const version = health.version || "0.0.0";
-        let jsonValidCheck = `(json_valid(${safeCol}) = 1)`;
-        const match = /^(\d+)\.(\d+)/.exec(version);
-        if (match && isJsonbSupported()) {
-          const major = parseInt(match[1] || "0", 10);
-          const minor = parseInt(match[2] || "0", 10);
-          if (major > 3 || (major === 3 && minor >= 45)) {
-            jsonValidCheck = `(json_valid(${safeCol}, 9) = 1)`;
-          }
-        }
-
-        const versionUpdate =
-          input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-        let sql: string;
-
-        let setExpr = safeCol;
-        let setExprBlob = safeCol;
-        const setParams: unknown[] = [];
-        for (let i = 0; i < serializedSets.length; i += 60) {
-          const chunk = serializedSets.slice(i, i + 60);
-          const placeholders = chunk.map(() => "?, json(?)").join(", ");
-          setExpr = `json_set(${setExpr}, ${placeholders})`;
-          setExprBlob = `jsonb_set(${setExprBlob}, ${placeholders})`;
-          for (const s of chunk) {
-            setParams.push(s.path, s.jsonValue);
-          }
-        }
-
-        if (isJsonbSupported()) {
-          sql = isStrictBlobColumn
-            ? `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExprBlob} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`
-            : `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} WHEN typeof(${safeColumn}) = 'blob' AND length(${safeColumn}) > 0 THEN ${setExprBlob} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-
-          queryParams.push(
-            ...setParams,
-            ...(isStrictBlobColumn ? [] : setParams),
-            ...whereParams,
-          );
-        } else {
-          sql = `UPDATE ${safeTable} SET ${safeColumn} = CASE WHEN COALESCE(${jsonValidCheck}, 0) = 0 THEN ${safeColumn} ELSE ${setExpr} END${versionUpdate}${whereSql ? " WHERE " + whereSql : ""}`;
-          queryParams.push(...setParams, ...whereParams);
-        }
-
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-
-        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
-          return formatHandlerError(
-            new ConflictError(
-              `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
-              "CONFLICT_ERROR",
-              {
-                conflictType: "version_mismatch_or_not_found",
-                suggestion: "Verify the row exists and the version matches.",
-              },
-            ),
-          );
-        }
-
-        return {
-          success: true,
-          message: `Set value(s) at ${serializedSets.map((s) => s.path).join(", ")} in ${safeTable}.${safeColumn}`,
-          rowsAffected: result.rowsAffected,
-          ...(result.rowsAffected === 0
-            ? { warning: "No rows matched the WHERE clause — no changes were made" }
-            : {}),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleJsonSet(adapter, params, context),
   };
 }

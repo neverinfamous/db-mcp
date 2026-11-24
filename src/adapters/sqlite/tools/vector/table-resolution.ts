@@ -23,6 +23,57 @@ import {
   normalizeConvenienceConditions,
 } from "../core/convenience.js";
 
+async function resolveDottedVectorTable(
+  adapter: SqliteAdapter,
+  trimmedTable: string,
+  parsedTable: string,
+  isCodeMode: boolean,
+): Promise<{ safeTable: string; schema?: string; table: string } | undefined> {
+  try {
+    const literalCheck = await adapter.executeReadQuery(
+      `SELECT schema FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`,
+      [parsedTable],
+    );
+    const literalRows = literalCheck.rows ?? [];
+    if (literalRows.length > 0) {
+      const resolved = await resolveConvenienceTableTarget(
+        adapter,
+        trimmedTable,
+        isCodeMode,
+      );
+      return {
+        safeTable: resolved.safeTable,
+        ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
+        table: resolved.table,
+      };
+    }
+
+    const innerParsed = parseTableReference(parsedTable);
+    if (
+      innerParsed.schema !== undefined &&
+      innerParsed.schema !== "" &&
+      innerParsed.table.trim() !== ""
+    ) {
+      const innerCheck = await adapter.executeReadQuery(
+        `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
+        [innerParsed.table, innerParsed.schema],
+      );
+      if ((innerCheck.rows?.length ?? 0) > 0) {
+        quoteSingleIdentifier(innerParsed.schema);
+        quoteSingleIdentifier(innerParsed.table);
+        return {
+          safeTable: `${quoteSingleIdentifier(innerParsed.schema)}.${quoteSingleIdentifier(innerParsed.table)}`,
+          schema: innerParsed.schema,
+          table: innerParsed.table,
+        };
+      }
+    }
+  } catch {
+    // Fall through to default single-identifier quoting
+  }
+  return undefined;
+}
+
 /**
  * Resolve a table reference for vector tools, supporting literal dotted table names
  * and schema-qualified tables while avoiding extra queries for simple table names.
@@ -87,48 +138,13 @@ export async function resolveVectorTableTarget(
     }
   }
   if (parsed.table.includes(".")) {
-    try {
-      const literalCheck = await adapter.executeReadQuery(
-        `SELECT schema FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?)`,
-        [parsed.table],
-      );
-      const literalRows = literalCheck.rows ?? [];
-      if (literalRows.length === 0) {
-        const innerParsed = parseTableReference(parsed.table);
-        if (
-          innerParsed.schema !== undefined &&
-          innerParsed.schema !== "" &&
-          innerParsed.table.trim() !== ""
-        ) {
-          const innerCheck = await adapter.executeReadQuery(
-            `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow') AND LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?) LIMIT 1`,
-            [innerParsed.table, innerParsed.schema],
-          );
-          if ((innerCheck.rows?.length ?? 0) > 0) {
-            quoteSingleIdentifier(innerParsed.schema);
-            quoteSingleIdentifier(innerParsed.table);
-            return {
-              safeTable: `${quoteSingleIdentifier(innerParsed.schema)}.${quoteSingleIdentifier(innerParsed.table)}`,
-              schema: innerParsed.schema,
-              table: innerParsed.table,
-            };
-          }
-        }
-      } else {
-        const resolved = await resolveConvenienceTableTarget(
-          adapter,
-          trimmedTable,
-          isCodeMode,
-        );
-        return {
-          safeTable: resolved.safeTable,
-          ...(resolved.schema !== undefined ? { schema: resolved.schema } : {}),
-          table: resolved.table,
-        };
-      }
-    } catch {
-      // Fall through to default single-identifier quoting
-    }
+    const dotted = await resolveDottedVectorTable(
+      adapter,
+      trimmedTable,
+      parsed.table,
+      isCodeMode,
+    );
+    if (dotted !== undefined) return dotted;
   }
   return {
     safeTable: quoteSingleIdentifier(parsed.table),
@@ -226,17 +242,21 @@ export async function resolveVectorConditions<
   resolvedTable: { safeTable: string; schema?: string; table: string },
   conditions: T[],
 ): Promise<T[]> {
-  const resolvedColumnMap = new Map<string, string>();
+  const uniqueCols: string[] = [];
+  const seen = new Set<string>();
   for (const cond of conditions) {
-    if (!cond.isExpression && !resolvedColumnMap.has(cond.column)) {
-      const quoted = await resolveVectorColumn(
-        adapter,
-        resolvedTable,
-        cond.column,
-      );
-      resolvedColumnMap.set(cond.column, unquoteIdentifier(quoted));
+    if (!cond.isExpression && !seen.has(cond.column)) {
+      seen.add(cond.column);
+      uniqueCols.push(cond.column);
     }
   }
+  const resolvedPairs = await Promise.all(
+    uniqueCols.map(async (col) => {
+      const quoted = await resolveVectorColumn(adapter, resolvedTable, col);
+      return [col, unquoteIdentifier(quoted)] as const;
+    }),
+  );
+  const resolvedColumnMap = new Map<string, string>(resolvedPairs);
   return normalizeConvenienceConditions(
     conditions,
     resolvedTable.table,
@@ -287,28 +307,30 @@ export async function verifyVectorColumnsExist(
   }
   if (isPragmaTableInfoRows(pragmaRows)) {
     const cols = pragmaRows.map((r) => String(r["name"]));
-    for (const { rawCol, allowRowid } of columns) {
-      if (!cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
-        if (
-          allowRowid === true &&
-          ["rowid", "_rowid_", "oid"].includes(rawCol.toLowerCase())
-        ) {
-          try {
-            await adapter.executeReadQuery(
-              `SELECT rowid FROM ${resolvedTable.safeTable} LIMIT 0`,
-            );
-            continue;
-          } catch {
-            // Table is WITHOUT ROWID and has no explicit rowid column
-          }
-        }
-        throw new ResourceNotFoundError(
-          `Column '${rawCol}' not found in table '${resolvedTable.table}'`,
-          "COLUMN_NOT_FOUND",
-          { resourceType: "column", resourceName: rawCol },
-        );
+    await columns.reduce<Promise<void>>(async (prev, { rawCol, allowRowid }) => {
+      await prev;
+      if (cols.some((c) => c.toLowerCase() === rawCol.toLowerCase())) {
+        return;
       }
-    }
+      if (
+        allowRowid === true &&
+        ["rowid", "_rowid_", "oid"].includes(rawCol.toLowerCase())
+      ) {
+        try {
+          await adapter.executeReadQuery(
+            `SELECT rowid FROM ${resolvedTable.safeTable} LIMIT 0`,
+          );
+          return;
+        } catch {
+          // Table is WITHOUT ROWID and has no explicit rowid column
+        }
+      }
+      throw new ResourceNotFoundError(
+        `Column '${rawCol}' not found in table '${resolvedTable.table}'`,
+        "COLUMN_NOT_FOUND",
+        { resourceType: "column", resourceName: rawCol },
+      );
+    }, Promise.resolve());
   }
 }
 

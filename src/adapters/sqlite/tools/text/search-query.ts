@@ -16,7 +16,7 @@ import {
   type PhoneticMatchInput,
 } from "../../schemas/text.js";
 import { validateTableExists } from "./helpers-columns.js";
-import { splitUnquotedDots, VALID_PHONETIC_ALGORITHMS } from "./helpers-preprocess-core.js";
+import { splitUnquotedDots, VALID_PHONETIC_ALGORITHMS, isOneOf } from "./helpers-preprocess-core.js";
 import { preprocessFuzzyParams, preprocessPhoneticParams } from "./helpers-preprocess-search.js";
 import { resolveTextSchemaTarget } from "./helpers-schema-target.js";
 import {
@@ -71,11 +71,7 @@ function normalizePhoneticAlgorithmValue(rawAlgorithm: string): string {
 }
 
 function assertValidPhoneticAlgorithm(algorithm: string, rawAlgorithm: string): void {
-  if (
-    !VALID_PHONETIC_ALGORITHMS.includes(
-      algorithm as (typeof VALID_PHONETIC_ALGORITHMS)[number],
-    )
-  ) {
+  if (!isOneOf(algorithm, VALID_PHONETIC_ALGORITHMS)) {
     throw new ValidationError(
       `Invalid algorithm '${rawAlgorithm}'. Must be one of: ${VALID_PHONETIC_ALGORITHMS.join(", ")}`,
     );
@@ -132,6 +128,19 @@ export async function resolveFuzzyMatchRequest(
   return { input, tableCheck, resolvedCol };
 }
 
+function parseValidPhoneticAlgorithm(
+  rawAlgorithm: string,
+  errorRawAlgorithm: string,
+): "soundex" | "metaphone" {
+  const algorithm = normalizePhoneticAlgorithmValue(rawAlgorithm);
+  if (algorithm === "soundex" || algorithm === "metaphone") {
+    return algorithm;
+  }
+  throw new ValidationError(
+    `Invalid algorithm '${errorRawAlgorithm}'. Must be one of: ${VALID_PHONETIC_ALGORITHMS.join(", ")}`,
+  );
+}
+
 /**
  * Resolve Direct MCP or Code Mode parameters, algorithm, schema, table, and column
  * for `sqlite_phonetic_match`.
@@ -144,12 +153,14 @@ export async function resolvePhoneticMatchRequest(
   input: PhoneticMatchInput;
   tableCheck: { schema: string; table: string };
   resolvedCol: string;
-  algorithm: string;
+  algorithm: "soundex" | "metaphone";
 }> {
   if (!isCodeMode) {
     const input = PhoneticMatchValidationSchema.parse(params);
-    const algorithm = normalizePhoneticAlgorithmValue(input.algorithm);
-    assertValidPhoneticAlgorithm(algorithm, input.algorithm);
+    const algorithm = parseValidPhoneticAlgorithm(
+      input.algorithm,
+      input.algorithm,
+    );
     const resolved = await resolveDirectSingleColumnTarget(
       adapter,
       params,
@@ -178,15 +189,18 @@ export async function resolvePhoneticMatchRequest(
     shiftedFallback,
   );
   const tableBeforeAlgo = input.table;
-  let algorithm = await resolvePhoneticAlgorithm(adapter, input);
-  assertValidPhoneticAlgorithm(algorithm, input.algorithm);
+  const rawAlgo = await resolvePhoneticAlgorithm(adapter, input);
+  assertValidPhoneticAlgorithm(rawAlgo, input.algorithm);
   const tableCheck = await resolveSearchTarget(
     adapter,
     input,
     input.table === tableBeforeAlgo ? shiftedFallback : undefined,
     deferredError,
   );
-  algorithm = normalizePhoneticAlgorithmValue(input.algorithm);
+  const algorithm = parseValidPhoneticAlgorithm(
+    input.algorithm,
+    input.algorithm,
+  );
   const resolvedCol = await validateColumnExists(adapter, input.table, input.column);
   return { input, tableCheck, resolvedCol, algorithm };
 }

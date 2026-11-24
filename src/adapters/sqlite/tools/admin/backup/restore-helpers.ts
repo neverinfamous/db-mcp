@@ -9,9 +9,18 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
-  unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+
+export {
+  quoteColumnIdentifier,
+  formatSqlValue,
+  writeToStream,
+  hasTrailingLineComment,
+  collectDumpTableMetadata,
+  validateCleanSchemaIdentifier,
+  type DumpTableColumnMaps,
+} from "./dump-helpers.js";
 
 const SQL_TOKEN_REGEX =
   /'(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|--[^\r\n]*|\/\*[\s\S]*?\*\//g;
@@ -111,6 +120,19 @@ export function qualifyMainDdl(sql: string): string {
   );
 }
 
+interface UnsafeModeDb {
+  unsafeMode: (unsafe?: boolean) => unknown;
+}
+
+function hasUnsafeMode(db: unknown): db is UnsafeModeDb {
+  return (
+    typeof db === "object" &&
+    db !== null &&
+    "unsafeMode" in db &&
+    typeof db.unsafeMode === "function"
+  );
+}
+
 /**
  * Toggle better-sqlite3 unsafeMode if available on the native database instance.
  */
@@ -121,13 +143,8 @@ export function setNativeUnsafeMode(
   try {
     if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
       const db: unknown = adapter.getDatabase();
-      if (
-        typeof db === "object" &&
-        db !== null &&
-        "unsafeMode" in db &&
-        typeof db.unsafeMode === "function"
-      ) {
-        (db.unsafeMode as (unsafe?: boolean) => unknown).call(db, enabled);
+      if (hasUnsafeMode(db)) {
+        db.unsafeMode(enabled);
       }
     }
   } catch {
@@ -230,13 +247,16 @@ export async function restoreSystemTables(
   adapter: SqliteAdapter,
   alias: string,
 ): Promise<void> {
-  for (const sysTable of ["sqlite_sequence", "sqlite_stat1", "sqlite_stat4"]) {
+  await ["sqlite_sequence", "sqlite_stat1", "sqlite_stat4"].reduce<
+    Promise<void>
+  >(async (chain, sysTable) => {
+    await chain;
     await adapter
       .executeScript(`DELETE FROM main.${sysTable};`)
       .catch(() => {
         /* ignore if table does not exist in main */
       });
-  }
+  }, Promise.resolve());
 
   const systemTablesResult = await adapter.executeQuery(
     `SELECT name, sql FROM ${alias}.sqlite_master 
@@ -257,7 +277,8 @@ export async function restoreSystemTables(
       });
   }
 
-  for (const row of sysRows) {
+  await sysRows.reduce<Promise<void>>(async (chain, row) => {
+    await chain;
     const sysTable = rowString(row, "name");
     try {
       await adapter.executeScript(
@@ -266,7 +287,34 @@ export async function restoreSystemTables(
     } catch {
       // Ignore errors if system table doesn't exist in main or lacks columns
     }
+  }, Promise.resolve());
+}
+
+async function copySingleFtsShadowTable(
+  adapter: SqliteAdapter,
+  alias: string,
+  tableName: string,
+  suffix: string,
+  isOptional: boolean,
+): Promise<void> {
+  const shadow = quoteSingleIdentifier(`${tableName}_${suffix}`);
+  if (isOptional) {
+    try {
+      await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
+      await adapter.rawQuery(
+        `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
+        undefined,
+      );
+    } catch {
+      // Optional shadow tables (e.g. _docsize when columnsize=0, _matchinfo) may not exist
+    }
+    return;
   }
+  await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
+  await adapter.rawQuery(
+    `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
+    undefined,
+  );
 }
 
 /**
@@ -283,203 +331,15 @@ export async function copyContentlessFts5ShadowTables(
       ? ["segdir", "segments", "stat", "docsize", "matchinfo"]
       : ["data", "idx", "docsize", "config"];
   const optionalSuffixes = new Set(["docsize", "matchinfo", "stat"]);
-  for (const suffix of suffixes) {
-    const shadow = quoteSingleIdentifier(`${tableName}_${suffix}`);
-    if (optionalSuffixes.has(suffix)) {
-      try {
-        await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
-        await adapter.rawQuery(
-          `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
-          undefined,
-        );
-      } catch {
-        // Optional shadow tables (e.g. _docsize when columnsize=0, _matchinfo) may not exist
-      }
-    } else {
-      await adapter.rawQuery(`DELETE FROM main.${shadow}`, undefined);
-      await adapter.rawQuery(
-        `INSERT INTO main.${shadow} SELECT * FROM ${alias}.${shadow}`,
-        undefined,
-      );
-    }
-  }
-}
-
-export function quoteColumnIdentifier(name: string): string {
-  if (name === "") return '""';
-  return quoteSingleIdentifier(name);
-}
-
-function escapeSqlString(str: string): string {
-  if (!str.includes("\0")) {
-    return "'" + str.replace(/'/g, "''") + "'";
-  }
-  const parts = str.split("\0");
-  const tokens: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    if (i > 0) {
-      tokens.push("char(0)");
-    }
-    const part = parts[i];
-    if (part !== undefined && part.length > 0) {
-      tokens.push("'" + part.replace(/'/g, "''") + "'");
-    }
-  }
-  return tokens.join(" || ");
-}
-
-export function formatSqlValue(val: unknown): string {
-  if (val === null || val === undefined) return "NULL";
-  if (typeof val === "number") {
-    if (Number.isNaN(val)) return "NULL";
-    if (val === Infinity) return "1e999";
-    if (val === -Infinity) return "-1e999";
-    return val.toString();
-  }
-  if (typeof val === "bigint") return val.toString();
-  if (typeof val === "boolean") return val ? "1" : "0";
-  if (typeof val === "string") return escapeSqlString(val);
-  if (typeof val === "object") {
-    if (val instanceof Uint8Array || Buffer.isBuffer(val)) {
-      return `x'${Buffer.from(val).toString("hex")}'`;
-    }
-    if (ArrayBuffer.isView(val)) {
-      return `x'${Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString("hex")}'`;
-    }
-    if (val instanceof ArrayBuffer) {
-      return `x'${Buffer.from(val).toString("hex")}'`;
-    }
-    return escapeSqlString(JSON.stringify(val));
-  }
-  return escapeSqlString("");
-}
-
-export async function writeToStream(
-  stream: fs.WriteStream,
-  chunk: string,
-  getStreamError: () => Error | null,
-): Promise<void> {
-  if (stream.write(chunk)) return;
-  await new Promise<void>((resolve, reject): void => {
-    const err = getStreamError();
-    if (err) {
-      reject(err);
-      return;
-    }
-    const cleanup = (): void => {
-      stream.removeListener("drain", onDrain);
-      stream.removeListener("error", onError);
-    };
-    const onDrain = (): void => {
-      cleanup();
-      resolve();
-    };
-    const onError = (e: Error): void => {
-      cleanup();
-      reject(e);
-    };
-    stream.once("drain", onDrain);
-    stream.once("error", onError);
-  });
-}
-
-export function hasTrailingLineComment(sql: string): boolean {
-  const withoutLiteralsAndBlocks = sql.replace(
-    /'(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|\/\*[\s\S]*?\*\//g,
-    "",
-  );
-  return /--[^\r\n]*$/.test(withoutLiteralsAndBlocks);
-}
-
-export interface DumpTableColumnMaps {
-  pkColumnsByTable: Map<string, string[]>;
-  allColumnsByTable: Map<string, string[]>;
-  allColNamesLowerByTable: Map<string, Set<string>>;
-}
-
-export async function collectDumpTableMetadata(
-  adapter: SqliteAdapter,
-  tables: { name: string; isWithoutRowid: boolean }[],
-  schema = "main",
-): Promise<DumpTableColumnMaps> {
-  const pkColumnsByTable = new Map<string, string[]>();
-  const allColumnsByTable = new Map<string, string[]>();
-  const allColNamesLowerByTable = new Map<string, Set<string>>();
-  const quotedSchema = quoteSingleIdentifier(schema);
-  const isMain = schema.toLowerCase() === "main";
-  const runMeta = (sql: string): ReturnType<typeof adapter.executeQuery> =>
-    isMain ? adapter.executeReadQuery(sql) : adapter.executeQuery(sql);
-
-  const recordTableCols = (
-    tableName: string,
-    rows: Record<string, unknown>[],
-    filterHidden: boolean,
-  ): void => {
-    const cols: string[] = [];
-    const lowerCols = new Set<string>();
-    const pks: { name: string; pk: number }[] = [];
-    for (const r of rows) {
-      const colName = rowString(r, "name");
-      lowerCols.add(colName.toLowerCase());
-      if (!filterHidden || Number(r["hidden"] ?? 0) === 0) cols.push(colName);
-      const pk = Number(r["pk"] ?? 0);
-      if (pk > 0) pks.push({ name: colName, pk });
-    }
-    allColumnsByTable.set(tableName, cols);
-    allColNamesLowerByTable.set(tableName, lowerCols);
-    pks.sort((a, b) => a.pk - b.pk);
-    pkColumnsByTable.set(tableName, pks.map((c) => c.name));
-  };
-
-  for (const t of tables) {
-    try {
-      const xinfo = await runMeta(
-        `PRAGMA ${quotedSchema}.table_xinfo(${quoteSingleIdentifier(t.name)})`,
-      );
-      recordTableCols(t.name, xinfo.rows ?? [], true);
-    } catch {
-      try {
-        const ti = await runMeta(
-          `PRAGMA ${quotedSchema}.table_info(${quoteSingleIdentifier(t.name)})`,
-        );
-        recordTableCols(t.name, ti.rows ?? [], false);
-      } catch {
-        // Ignore if metadata query fails
-      }
-    }
-  }
-
-  return { pkColumnsByTable, allColumnsByTable, allColNamesLowerByTable };
-}
-
-/**
- * Unquote and validate a user-supplied schema identifier for dump/vacuum tools.
- */
-export function validateCleanSchemaIdentifier(
-  rawSchema: string,
-  suggestion: string,
-): string {
-  const rawTrimmed = rawSchema.trim();
-  const cleanSchema = unquoteIdentifier(rawTrimmed).trim();
-  if (cleanSchema === rawTrimmed && rawTrimmed.includes(".")) {
-    throw new ValidationError(
-      `Invalid schema identifier '${rawSchema}': unquoted dot is not allowed.`,
-      "VALIDATION_ERROR",
-      { suggestion },
+  await suffixes.reduce<Promise<void>>(async (chain, suffix) => {
+    await chain;
+    await copySingleFtsShadowTable(
+      adapter,
+      alias,
+      tableName,
+      suffix,
+      optionalSuffixes.has(suffix),
     );
-  }
-  try {
-    quoteSingleIdentifier(cleanSchema);
-  } catch (e: unknown) {
-    if (e instanceof ValidationError) {
-      throw e;
-    }
-    throw new ValidationError(
-      e instanceof Error ? e.message : String(e),
-      "VALIDATION_ERROR",
-      { suggestion },
-    );
-  }
-  return cleanSchema;
+  }, Promise.resolve());
 }
 

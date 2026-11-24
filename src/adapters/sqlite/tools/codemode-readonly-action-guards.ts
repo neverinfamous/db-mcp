@@ -95,7 +95,7 @@ export function createSpatialiteIndexReadonlyGuard(
 
 export function createMigrationRollbackReadonlyGuard(
   methodName: string,
-  originalMethod: unknown,
+  originalMethod: ((...args: unknown[]) => Promise<unknown>) | undefined,
   fallbackGuard: (...args: unknown[]) => Promise<unknown>,
   groupName = "migration",
 ): (...args: unknown[]) => Promise<unknown> {
@@ -113,10 +113,8 @@ export function createMigrationRollbackReadonlyGuard(
       return Promise.resolve(createReadonlyViolationResponse(methodName));
     }
 
-    if (typeof originalMethod === "function") {
-      return (originalMethod as (...fnArgs: unknown[]) => Promise<unknown>)(
-        ...rawArgs,
-      );
+    if (originalMethod !== undefined) {
+      return originalMethod(...rawArgs);
     }
     return Promise.resolve(fallbackGuard(...rawArgs));
   };

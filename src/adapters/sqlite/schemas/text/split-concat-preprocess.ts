@@ -8,16 +8,11 @@
  * and non-plain JS objects (`Date`, `RegExp`, TypedArrays, `ArrayBuffer`).
  */
 
-import {
-  parseTableReference,
-  unquoteIdentifier,
-} from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { normalizeConditions } from "../where.js";
 import {
   hasDirtyCodeModeValue,
   isSetInstance,
-  splitUnquotedBySep,
 } from "./regex-codemode-helpers.js";
 import { promoteMissingStringAlias } from "./regex-preprocess.js";
 import {
@@ -26,6 +21,7 @@ import {
   unwrapSplitConcatContainer,
 } from "./split-concat-codemode-helpers.js";
 import { INVALID_SPLIT_CONCAT_INPUT } from "./split-concat-direct-preprocess.js";
+import { applySplitConcatTableAndSchemaShifting } from "./split-concat-dot-helpers.js";
 
 export { INVALID_SPLIT_CONCAT_INPUT };
 
@@ -240,113 +236,11 @@ function normalizeCodeModeSplitConcatCore(
   }
   unwrapSingleStringField(normalized, "schema");
 
-  if (normalized["table"] === undefined || normalized["table"] === null) {
-    const candidateColRef = extractCodeModeCandidateColRef(normalized);
-    if (candidateColRef?.includes(".")) {
-      let dotParts = splitUnquotedBySep(candidateColRef, ".");
-      const wasOuterQuotedCol =
-        dotParts.length === 1 &&
-        unquoteIdentifier(candidateColRef) !== candidateColRef;
-      if (wasOuterQuotedCol) {
-        dotParts = splitUnquotedBySep(unquoteIdentifier(candidateColRef), ".");
-      }
-      if (dotParts.length === 2 && dotParts[0] && dotParts[1]) {
-        normalized["table"] = dotParts[0];
-        if (wasOuterQuotedCol && typeof normalized["column"] === "string") {
-          normalized["column"] = dotParts[1];
-        }
-      } else if (dotParts.length >= 3 && dotParts.every((p) => p !== "")) {
-        normalized["table"] = dotParts.slice(0, -1).join(".");
-        if (
-          (wasOuterQuotedCol || dotParts.length >= 4) &&
-          typeof normalized["column"] === "string"
-        ) {
-          normalized["column"] = dotParts[dotParts.length - 1];
-        }
-      }
-    }
-  }
-
-  if (
-    mode === "split" &&
-    typeof normalized["table"] === "string" &&
-    normalized["table"].includes(".")
-  ) {
-    const rawTblTrimmed = normalized["table"].trim();
-    let dotParts = splitUnquotedBySep(rawTblTrimmed, ".").filter(
-      (p) => p !== "",
-    );
-    if (
-      dotParts.length === 1 &&
-      unquoteIdentifier(rawTblTrimmed) !== rawTblTrimmed
-    ) {
-      dotParts = splitUnquotedBySep(
-        unquoteIdentifier(rawTblTrimmed),
-        ".",
-      ).filter((p) => p !== "");
-    }
-    const isQualifiedTableCol =
-      (dotParts.length === 2 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        !["main", "temp"].includes(
-          unquoteIdentifier(dotParts[0]).toLowerCase(),
-        )) ||
-      (dotParts.length === 3 &&
-        dotParts[0] !== undefined &&
-        dotParts[1] !== undefined &&
-        dotParts[2] !== undefined);
-    if (isQualifiedTableCol && dotParts[0] && dotParts[1]) {
-      const resolvedTable =
-        dotParts.length === 2 ? dotParts[0] : `${dotParts[0]}.${dotParts[1]}`;
-      const resolvedCol =
-        dotParts.length === 2 ? dotParts[1] : (dotParts[2] ?? "");
-      if (normalized["column"] === undefined || normalized["column"] === null) {
-        normalized["table"] = resolvedTable;
-        normalized["column"] = resolvedCol;
-      } else if (
-        typeof normalized["column"] === "string" &&
-        (normalized["delimiter"] === undefined ||
-          normalized["delimiter"] === null)
-      ) {
-        normalized["delimiter"] = normalized["column"];
-        normalized["table"] = resolvedTable;
-        normalized["column"] = resolvedCol;
-      }
-    }
-  }
-
-  if (
-    typeof normalized["schema"] === "string" &&
-    typeof normalized["table"] === "string" &&
-    normalized["table"].trim() !== ""
-  ) {
-    const rawSchemaTrimmed = normalized["schema"].trim();
-    const rawTableTrimmed = normalized["table"].trim();
-    const rawSchema = unquoteIdentifier(rawSchemaTrimmed);
-    const rawTable = unquoteIdentifier(rawTableTrimmed);
-    if (rawSchemaTrimmed === "" || rawSchema.trim() === "") {
-      if (!/^""\s*\./.test(rawTableTrimmed)) {
-        normalized["table"] = `"".${rawTableTrimmed}`;
-      }
-    } else {
-      const parsed = parseTableReference(rawTableTrimmed);
-      if (parsed.schema === undefined) {
-        const isSimple =
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawSchema) &&
-          /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rawTable);
-        normalized["table"] = isSimple
-          ? `${rawSchema}.${rawTable}`
-          : `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
-      } else if (
-        parsed.schema === "" ||
-        parsed.schema.toLowerCase() !== rawSchema.toLowerCase()
-      ) {
-        normalized["table"] =
-          `"${rawSchema.replace(/"/g, '""')}"."${rawTable.replace(/"/g, '""')}"`;
-      }
-    }
-  }
+  applySplitConcatTableAndSchemaShifting(
+    normalized,
+    mode,
+    extractCodeModeCandidateColRef,
+  );
 
   normalizeCodeModeSplitConcatWhere(normalized);
 

@@ -20,17 +20,7 @@ import {
 } from "../../../../utils/index.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 
-/**
- * Validate vector dimensions against table schema.
- * Returns expected dimensions and whether the table has a dimensions column.
- */
-export async function validateDimensions(
-  adapter: SqliteAdapter,
-  tableName: string,
-  quotedTable: string,
-  vectorColumn?: string,
-  idColumn?: string,
-): Promise<{
+export interface ValidateDimensionsResult {
   expectedDims?: number;
   hasDimsColumn: boolean;
   isDimsGenerated?: boolean;
@@ -42,18 +32,317 @@ export async function validateDimensions(
   vecColExists?: boolean;
   idColType?: string;
   swappedIdAndVecCols?: boolean;
-}> {
-  let expectedDims: number | undefined;
-  let dimsDefaultDims: number | undefined;
-  let hasDimsColumn = false;
-  let isDimsGenerated = false;
-  let hasStandardVectorCol = false;
-  let inferred = false;
-  let tableExists = false;
-  let idColExists = false;
-  let vecColExists = false;
-  let idColType: string | undefined;
-  let swappedIdAndVecCols = false;
+}
+
+interface DimensionsState {
+  expectedDims: number | undefined;
+  dimsDefaultDims: number | undefined;
+  hasDimsColumn: boolean;
+  isDimsGenerated: boolean;
+  hasStandardVectorCol: boolean;
+  inferred: boolean;
+  tableExists: boolean;
+  idColExists: boolean;
+  vecColExists: boolean;
+  idColType: string | undefined;
+  swappedIdAndVecCols: boolean;
+}
+
+function formatDimensionsResult(
+  state: DimensionsState,
+  uniform?: boolean,
+): ValidateDimensionsResult {
+  return {
+    ...(state.expectedDims !== undefined
+      ? { expectedDims: state.expectedDims }
+      : {}),
+    hasDimsColumn: state.hasDimsColumn,
+    ...(state.isDimsGenerated ? { isDimsGenerated: true } : {}),
+    hasStandardVectorCol: state.hasStandardVectorCol,
+    inferred: state.inferred,
+    ...(uniform !== undefined ? { uniform } : {}),
+    tableExists: state.tableExists,
+    idColExists: state.idColExists,
+    vecColExists: state.vecColExists,
+    ...(state.idColType !== undefined ? { idColType: state.idColType } : {}),
+    ...(state.swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
+  };
+}
+
+function parseVectorColumnPragma(
+  rows: Record<string, unknown>[],
+  rawVectorCol: string,
+  rawIdLower: string,
+  idColRow: Record<string, unknown> | undefined,
+  state: DimensionsState,
+): void {
+  const vecColRow = rows.find(
+    (r) =>
+      typeof r["name"] === "string" &&
+      r["name"].toLowerCase() === rawVectorCol.toLowerCase(),
+  );
+  state.vecColExists = vecColRow !== undefined;
+  if (
+    vecColRow !== undefined &&
+    idColRow !== undefined &&
+    rawIdLower !== rawVectorCol.toLowerCase() &&
+    ((Number(vecColRow["pk"]) > 0 && Number(idColRow["pk"]) === 0) ||
+      (rawIdLower === "vector" && rawVectorCol.toLowerCase() !== "vector"))
+  ) {
+    state.swappedIdAndVecCols = true;
+  }
+  if (vecColRow && typeof vecColRow["type"] === "string") {
+    const pragmaTypeMatch =
+      /^(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\s*\(\s*(\d+)\s*\)$/i.exec(
+        vecColRow["type"].trim(),
+      );
+    if (pragmaTypeMatch?.[1]) {
+      state.expectedDims = parseInt(pragmaTypeMatch[1], 10);
+    }
+  }
+}
+
+function parseDimsColumnPragma(
+  rows: Record<string, unknown>[],
+  rawVectorCol: string | undefined,
+  isCustomNonStandardVecCol: boolean,
+  state: DimensionsState,
+): void {
+  const dimsAppliesToCol =
+    !rawVectorCol ||
+    rawVectorCol.toLowerCase() === "vector" ||
+    !state.hasStandardVectorCol;
+  if (!dimsAppliesToCol) return;
+
+  const dimsCol = rows.find(
+    (r) =>
+      typeof r["name"] === "string" &&
+      r["name"].toLowerCase() === "dimensions",
+  );
+  if (!dimsCol) return;
+
+  state.hasDimsColumn = true;
+  const hiddenVal = Number(dimsCol["hidden"]);
+  state.isDimsGenerated = hiddenVal === 2 || hiddenVal === 3;
+  if (dimsCol["dflt_value"] === undefined || dimsCol["dflt_value"] === null) {
+    return;
+  }
+  const dfltValueStr =
+    typeof dimsCol["dflt_value"] === "string"
+      ? dimsCol["dflt_value"]
+      : typeof dimsCol["dflt_value"] === "number"
+        ? dimsCol["dflt_value"].toString()
+        : "";
+  const defaultMatch = /^\s*\(*\s*'?(\d+)'?\s*\)*\s*$/.exec(dfltValueStr);
+  if (defaultMatch?.[1]) {
+    state.dimsDefaultDims = parseInt(defaultMatch[1], 10);
+    if (!isCustomNonStandardVecCol && state.expectedDims === undefined) {
+      state.expectedDims = state.dimsDefaultDims;
+    }
+  }
+}
+
+async function inspectPragmaDimensions(
+  adapter: SqliteAdapter,
+  schemaPrefix: string,
+  table: string,
+  rawVectorCol: string | undefined,
+  rawIdCol: string,
+  isCustomNonStandardVecCol: boolean,
+  state: DimensionsState,
+): Promise<void> {
+  let pragmaResult: Awaited<ReturnType<typeof adapter.executeReadQuery>>;
+  try {
+    pragmaResult = await adapter.executeReadQuery(
+      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(table)})`,
+    );
+  } catch {
+    return;
+  }
+  if (!isPragmaTableInfoRows(pragmaResult.rows)) return;
+
+  const rows = pragmaResult.rows;
+  state.tableExists = true;
+  const rawIdLower = rawIdCol.toLowerCase();
+  const idColRow = rows.find(
+    (r) =>
+      typeof r["name"] === "string" && r["name"].toLowerCase() === rawIdLower,
+  );
+  state.idColExists =
+    idColRow !== undefined ||
+    rawIdLower === "rowid" ||
+    rawIdLower === "_rowid_" ||
+    rawIdLower === "oid";
+  if (idColRow && typeof idColRow["type"] === "string") {
+    state.idColType = idColRow["type"].trim().toUpperCase();
+  }
+  if (rawVectorCol !== undefined) {
+    parseVectorColumnPragma(rows, rawVectorCol, rawIdLower, idColRow, state);
+  } else {
+    state.vecColExists = true;
+  }
+  state.hasStandardVectorCol = rows.some(
+    (r) =>
+      typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
+  );
+  parseDimsColumnPragma(rows, rawVectorCol, isCustomNonStandardVecCol, state);
+}
+
+async function fetchTableDdlSql(
+  adapter: SqliteAdapter,
+  schema: string | undefined,
+  table: string,
+): Promise<string | undefined> {
+  try {
+    if (
+      schema &&
+      schema.toLowerCase() !== "main" &&
+      schema.toLowerCase() !== "temp"
+    ) {
+      const ddlResult = await adapter.executeReadQuery(
+        `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+        [table],
+      );
+      return rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+    }
+    if (schema?.toLowerCase() === "temp") {
+      const ddlResult = await adapter.executeReadQuery(
+        `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+        [table],
+      );
+      return rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+    }
+    if (schema?.toLowerCase() === "main") {
+      const ddlResult = await adapter.executeReadQuery(
+        `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+        [table],
+      );
+      return rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+    }
+    const ddlResult = await adapter.executeReadQuery(
+      `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
+      [table, table],
+    );
+    return rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function applyDdlDimensionHints(
+  ddlSql: string,
+  rawVectorCol: string | undefined,
+  isCustomNonStandardVecCol: boolean,
+  state: DimensionsState,
+): void {
+  if (state.expectedDims === undefined && rawVectorCol) {
+    const escapedCol = rawVectorCol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const typeMatch = new RegExp(
+      `(?:^|[(,]\\s*)(?:"${escapedCol}"|'${escapedCol}'|\\[${escapedCol}\\]|\`${escapedCol}\`|${escapedCol})\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`,
+      "i",
+    ).exec(ddlSql);
+    if (typeMatch?.[1]) {
+      state.expectedDims = parseInt(typeMatch[1], 10);
+    }
+  }
+  if (
+    state.dimsDefaultDims === undefined &&
+    state.hasDimsColumn &&
+    (!rawVectorCol ||
+      rawVectorCol.toLowerCase() === "vector" ||
+      !state.hasStandardVectorCol)
+  ) {
+    const dimsDefaultMatch =
+      /(?:^|[(,]\s*)(?:"dimensions"|'dimensions'|\[dimensions\]|`dimensions`|dimensions)\b\s+(?:INTEGER|INT|REAL|NUMERIC|ANY)?\s*[^,)]*\bDEFAULT\s+\(*\s*'?(\d+)'?\s*\)*\b/i.exec(
+        ddlSql,
+      );
+    if (dimsDefaultMatch?.[1]) {
+      state.dimsDefaultDims = parseInt(dimsDefaultMatch[1], 10);
+      if (!isCustomNonStandardVecCol && state.expectedDims === undefined) {
+        state.expectedDims = state.dimsDefaultDims;
+      }
+    }
+  }
+}
+
+function inferUniformVectorLength(rows: Record<string, unknown>[]): {
+  uniform: boolean;
+  inferredDim: number | undefined;
+} {
+  let inferredDim: number | undefined;
+  for (const row of rows) {
+    const rawVec = row["_vec"];
+    if (rawVec === undefined || rawVec === null) continue;
+    try {
+      const parsed = parseVector(rawVec);
+      if (parsed.length === 0) continue;
+      if (inferredDim === undefined) {
+        inferredDim = parsed.length;
+      } else if (inferredDim !== parsed.length) {
+        return { uniform: false, inferredDim: undefined };
+      }
+    } catch {
+      // Not valid format — skip inference, try next row
+    }
+  }
+  return { uniform: true, inferredDim };
+}
+
+async function inferDimensionsFromVectorRows(
+  adapter: SqliteAdapter,
+  quotedTable: string,
+  rawVectorCol: string,
+  state: DimensionsState,
+): Promise<ValidateDimensionsResult | undefined> {
+  try {
+    const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
+    const validVecCond = `CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN json_array_length(${quotedVecCol}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${quotedVecCol}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(quotedVecCol)} THEN length(${quotedVecCol}) % 4 = 0 AND length(${quotedVecCol}) > 0 ELSE 0 END`;
+    const vecCheck = await adapter.executeReadQuery(
+      `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL ORDER BY CASE WHEN ${validVecCond} THEN 0 ELSE 1 END LIMIT 50`,
+    );
+    if (!vecCheck.rows || vecCheck.rows.length === 0) return undefined;
+
+    const { uniform, inferredDim } = inferUniformVectorLength(vecCheck.rows);
+    if (!uniform) {
+      state.expectedDims = undefined;
+      return formatDimensionsResult(state, false);
+    }
+    if (inferredDim !== undefined) {
+      state.expectedDims = inferredDim;
+      state.inferred = true;
+      return formatDimensionsResult(state, true);
+    }
+    state.expectedDims = state.dimsDefaultDims;
+    return formatDimensionsResult(state);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Validate vector dimensions against table schema.
+ * Returns expected dimensions and whether the table has a dimensions column.
+ */
+export async function validateDimensions(
+  adapter: SqliteAdapter,
+  tableName: string,
+  quotedTable: string,
+  vectorColumn?: string,
+  idColumn?: string,
+): Promise<ValidateDimensionsResult> {
+  const state: DimensionsState = {
+    expectedDims: undefined,
+    dimsDefaultDims: undefined,
+    hasDimsColumn: false,
+    isDimsGenerated: false,
+    hasStandardVectorCol: false,
+    inferred: false,
+    tableExists: false,
+    idColExists: false,
+    vecColExists: false,
+    idColType: undefined,
+    swappedIdAndVecCols: false,
+  };
 
   const { schema, table } = parseTableReference(quotedTable || tableName);
   const schemaPrefix = schema ? `${quoteSingleIdentifier(schema)}.` : "";
@@ -62,294 +351,62 @@ export async function validateDimensions(
   const isCustomNonStandardVecCol =
     rawVectorCol !== undefined && rawVectorCol.toLowerCase() !== "vector";
 
-  // Safely check for dimensions column using PRAGMA table_xinfo (supports generated columns)
-  let pragmaResult:
-    | Awaited<ReturnType<typeof adapter.executeReadQuery>>
-    | undefined;
-  try {
-    pragmaResult = await adapter.executeReadQuery(
-      `PRAGMA ${schemaPrefix}table_xinfo(${quoteSingleIdentifier(table)})`,
-    );
-  } catch {
-    // Unknown schema or invalid pragma target — tableExists remains false
-  }
+  await inspectPragmaDimensions(
+    adapter,
+    schemaPrefix,
+    table,
+    rawVectorCol,
+    rawIdCol,
+    isCustomNonStandardVecCol,
+    state,
+  );
 
-  if (pragmaResult && isPragmaTableInfoRows(pragmaResult.rows)) {
-    tableExists = true;
-    const rawIdLower = rawIdCol.toLowerCase();
-    const idColRow = pragmaResult.rows.find(
-      (r: Record<string, unknown>) =>
-        typeof r["name"] === "string" &&
-        r["name"].toLowerCase() === rawIdLower,
-    );
-    idColExists =
-      idColRow !== undefined ||
-      (tableExists &&
-        (rawIdLower === "rowid" ||
-          rawIdLower === "_rowid_" ||
-          rawIdLower === "oid"));
-    if (idColRow && typeof idColRow["type"] === "string") {
-      idColType = idColRow["type"].trim().toUpperCase();
-    }
-    if (rawVectorCol !== undefined) {
-      const vecColRow = pragmaResult.rows.find(
-        (r: Record<string, unknown>) =>
-          typeof r["name"] === "string" &&
-          r["name"].toLowerCase() === rawVectorCol.toLowerCase(),
+  if (state.tableExists) {
+    const ddlSql = await fetchTableDdlSql(adapter, schema, table);
+    if (ddlSql) {
+      applyDdlDimensionHints(
+        ddlSql,
+        rawVectorCol,
+        isCustomNonStandardVecCol,
+        state,
       );
-      vecColExists = vecColRow !== undefined;
-      if (
-        vecColRow !== undefined &&
-        idColRow !== undefined &&
-        rawIdLower !== rawVectorCol.toLowerCase() &&
-        ((Number(vecColRow["pk"]) > 0 && Number(idColRow["pk"]) === 0) ||
-          (rawIdLower === "vector" &&
-            rawVectorCol.toLowerCase() !== "vector"))
-      ) {
-        swappedIdAndVecCols = true;
-      }
-      if (vecColRow && typeof vecColRow["type"] === "string") {
-        const pragmaTypeMatch =
-          /^(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\s*\(\s*(\d+)\s*\)$/i.exec(
-            vecColRow["type"].trim(),
-          );
-        if (pragmaTypeMatch?.[1]) {
-          expectedDims = parseInt(pragmaTypeMatch[1], 10);
-        }
-      }
-    } else {
-      vecColExists = tableExists;
     }
-    hasStandardVectorCol = pragmaResult.rows.some(
-      (r: Record<string, unknown>) =>
-        typeof r["name"] === "string" && r["name"].toLowerCase() === "vector",
+  }
+
+  if (state.expectedDims === undefined && rawVectorCol) {
+    const inferredResult = await inferDimensionsFromVectorRows(
+      adapter,
+      quotedTable,
+      rawVectorCol,
+      state,
     );
-    const dimsAppliesToCol =
-      !rawVectorCol ||
-      rawVectorCol.toLowerCase() === "vector" ||
-      !hasStandardVectorCol;
-    const dimsCol = dimsAppliesToCol
-      ? pragmaResult.rows.find(
-          (r: Record<string, unknown>) =>
-            typeof r["name"] === "string" &&
-            r["name"].toLowerCase() === "dimensions",
-        )
-      : undefined;
-    if (dimsCol) {
-      hasDimsColumn = true;
-      const hiddenVal = Number(dimsCol["hidden"]);
-      isDimsGenerated = hiddenVal === 2 || hiddenVal === 3;
-      if (dimsCol["dflt_value"] !== undefined && dimsCol["dflt_value"] !== null) {
-        // dflt_value might be a string like "'3'", "3", or "(3)"
-        const dfltValueStr =
-          typeof dimsCol["dflt_value"] === "string"
-            ? dimsCol["dflt_value"]
-            : typeof dimsCol["dflt_value"] === "number"
-              ? dimsCol["dflt_value"].toString()
-              : "";
-        const defaultMatch = /^\s*\(*\s*'?(\d+)'?\s*\)*\s*$/.exec(dfltValueStr);
-        if (defaultMatch?.[1]) {
-          dimsDefaultDims = parseInt(defaultMatch[1], 10);
-          if (!isCustomNonStandardVecCol && expectedDims === undefined) {
-            expectedDims = dimsDefaultDims;
-          }
-        }
-      }
-    }
+    if (inferredResult !== undefined) return inferredResult;
   }
 
-  // Try DDL-based check first (works even on empty tables)
-  let ddlSql: string | undefined;
-  if (tableExists) {
-    try {
-      if (schema && schema.toLowerCase() !== "main" && schema.toLowerCase() !== "temp") {
-        const ddlResult = await adapter.executeReadQuery(
-          `SELECT sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-          [table],
-        );
-        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-      } else if (schema?.toLowerCase() === "temp") {
-        const ddlResult = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-          [table],
-        );
-        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-      } else if (schema?.toLowerCase() === "main") {
-        const ddlResult = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-          [table],
-        );
-        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-      } else {
-        const ddlResult = await adapter.executeReadQuery(
-          `SELECT sql FROM sqlite_temp_master WHERE type='table' AND name COLLATE NOCASE = ? UNION ALL SELECT sql FROM sqlite_master WHERE type='table' AND name COLLATE NOCASE = ?`,
-          [table, table],
-        );
-        ddlSql = rowStringOrNull(ddlResult.rows?.[0], "sql") ?? undefined;
-      }
-    } catch {
-      // Ignore DDL query errors if schema does not exist
-    }
+  if (state.expectedDims === undefined && state.dimsDefaultDims !== undefined) {
+    state.expectedDims = state.dimsDefaultDims;
   }
 
-  if (ddlSql) {
-    if (expectedDims === undefined && rawVectorCol) {
-      const escapedCol = rawVectorCol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const typeMatch = new RegExp(
-        `(?:^|[(,]\\s*)(?:"${escapedCol}"|'${escapedCol}'|\\[${escapedCol}\\]|\`${escapedCol}\`|${escapedCol})\\s+(?:FLOAT32|FLOAT|NUMERIC|VECTOR)\\s*\\(\\s*(\\d+)\\s*\\)`,
-        "i",
-      ).exec(ddlSql);
-      if (typeMatch?.[1]) {
-        expectedDims = parseInt(typeMatch[1], 10);
-      }
-    }
-    if (
-      dimsDefaultDims === undefined &&
-      hasDimsColumn &&
-      (!rawVectorCol ||
-        rawVectorCol.toLowerCase() === "vector" ||
-        !hasStandardVectorCol)
-    ) {
-      const dimsDefaultMatch =
-        /(?:^|[(,]\s*)(?:"dimensions"|'dimensions'|\[dimensions\]|`dimensions`|dimensions)\b\s+(?:INTEGER|INT|REAL|NUMERIC|ANY)?\s*[^,)]*\bDEFAULT\s+\(*\s*'?(\d+)'?\s*\)*\b/i.exec(
-          ddlSql,
-        );
-      if (dimsDefaultMatch?.[1]) {
-        dimsDefaultDims = parseInt(dimsDefaultMatch[1], 10);
-        if (!isCustomNonStandardVecCol && expectedDims === undefined) {
-          expectedDims = dimsDefaultDims;
-        }
-      }
-    }
-  }
-
-  // Fallback: infer from existing vector data in the vector column
-  if (expectedDims === undefined && rawVectorCol) {
-    try {
-      const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
-      const validVecCond = `CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN json_array_length(${quotedVecCol}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${quotedVecCol}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(quotedVecCol)} THEN length(${quotedVecCol}) % 4 = 0 AND length(${quotedVecCol}) > 0 ELSE 0 END`;
-      const vecCheck = await adapter.executeReadQuery(
-        `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL ORDER BY CASE WHEN ${validVecCond} THEN 0 ELSE 1 END LIMIT 50`,
-      );
-      if (vecCheck.rows && vecCheck.rows.length > 0) {
-        let inferredDim: number | undefined;
-        let uniform = true;
-        for (const row of vecCheck.rows) {
-          const rawVec = row["_vec"];
-          if (rawVec !== undefined && rawVec !== null) {
-            try {
-              const parsed = parseVector(rawVec);
-              if (parsed.length > 0) {
-                if (inferredDim === undefined) {
-                  inferredDim = parsed.length;
-                } else if (inferredDim !== parsed.length) {
-                  uniform = false;
-                  break;
-                }
-              }
-            } catch {
-              // Not valid format — skip inference, try next row
-            }
-          }
-        }
-        if (!uniform) {
-          return {
-            hasDimsColumn,
-            ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-            hasStandardVectorCol,
-            inferred: false,
-            uniform: false,
-            tableExists,
-            idColExists,
-            vecColExists,
-            ...(idColType !== undefined ? { idColType } : {}),
-            ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
-          };
-        }
-        if (inferredDim !== undefined) {
-          expectedDims = inferredDim;
-          inferred = true;
-          return {
-            expectedDims,
-            hasDimsColumn,
-            ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-            hasStandardVectorCol,
-            inferred,
-            uniform: true,
-            tableExists,
-            idColExists,
-            vecColExists,
-            ...(idColType !== undefined ? { idColType } : {}),
-            ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
-          };
-        }
-        return {
-          ...(dimsDefaultDims !== undefined
-            ? { expectedDims: dimsDefaultDims }
-            : {}),
-          hasDimsColumn,
-          ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-          hasStandardVectorCol,
-          inferred: false,
-          tableExists,
-          idColExists,
-          vecColExists,
-          ...(idColType !== undefined ? { idColType } : {}),
-          ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
-        };
-      }
-    } catch {
-      // Table or column does not exist — fall through
-    }
-  }
-
-  if (expectedDims === undefined && dimsDefaultDims !== undefined) {
-    expectedDims = dimsDefaultDims;
-  }
-
-  // Fallback: check existing row data in dimensions column (when column applies to target vectorColumn)
-  if (expectedDims === undefined && hasDimsColumn) {
+  if (state.expectedDims === undefined && state.hasDimsColumn) {
     try {
       const dimCheck = await adapter.executeReadQuery(
         `SELECT DISTINCT dimensions AS _dims FROM ${quotedTable} WHERE dimensions IS NOT NULL AND typeof(dimensions) IN ('integer', 'real') AND dimensions > 0 LIMIT 2`,
       );
       if (dimCheck.rows && dimCheck.rows.length > 1) {
-        return {
-          hasDimsColumn,
-          ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-          hasStandardVectorCol,
-          inferred: false,
-          uniform: false,
-          tableExists,
-          idColExists,
-          vecColExists,
-          ...(idColType !== undefined ? { idColType } : {}),
-          ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
-        };
+        return formatDimensionsResult(state, false);
       }
       const rowDimsVal = dimCheck.rows?.[0]?.["_dims"];
       if (rowDimsVal !== undefined && rowDimsVal !== null) {
         const parsedDim = Number(rowDimsVal);
         if (Number.isFinite(parsedDim) && parsedDim > 0) {
-          expectedDims = Math.floor(parsedDim);
-          inferred = true;
+          state.expectedDims = Math.floor(parsedDim);
+          state.inferred = true;
         }
       }
     } catch {
-      hasDimsColumn = false;
+      state.hasDimsColumn = false;
     }
   }
 
-  return {
-    ...(expectedDims !== undefined ? { expectedDims } : {}),
-    hasDimsColumn,
-    ...(isDimsGenerated ? { isDimsGenerated: true } : {}),
-    hasStandardVectorCol,
-    inferred,
-    tableExists,
-    idColExists,
-    vecColExists,
-    ...(idColType !== undefined ? { idColType } : {}),
-    ...(swappedIdAndVecCols ? { swappedIdAndVecCols: true } : {}),
-  };
+  return formatDimensionsResult(state);
 }

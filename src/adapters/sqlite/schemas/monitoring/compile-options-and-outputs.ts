@@ -114,6 +114,31 @@ const unwrapSingleCompileOptionsValue = (val: unknown): unknown => {
   return val;
 };
 
+const mergeMonitoringCompileOptionRecords = (
+  topList: readonly unknown[],
+): Record<string, unknown> => {
+  const merged: Record<string, unknown> = {};
+  for (const item of topList) {
+    const unwrapped = isMapInstance(item)
+      ? extractCleanMonitoringMapObject(item)
+      : item;
+    if (!isRecord(unwrapped)) continue;
+    for (const [k, v] of Object.entries(unwrapped)) {
+      const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
+      if (
+        !FORBIDDEN_MONITORING_OWN_KEYS.has(k) &&
+        v !== undefined &&
+        (existing === undefined ||
+          existing === null ||
+          isBlankMonitoringDbString(existing))
+      ) {
+        defineSafeMonitoringProp(merged, k, v);
+      }
+    }
+  }
+  return merged;
+};
+
 /**
  * [INTENT] Prepare input for `sqlite_pragma_compile_options`:
  * - Direct mode (`isCodeMode === false`): requires `undefined` or a clean plain object
@@ -144,27 +169,7 @@ export const preprocessPragmaCompileOptionsParams = (
     if (topList.length === 0) {
       raw = {};
     } else if (topList.every(isNullOrObjectOrMap)) {
-      const merged: Record<string, unknown> = {};
-      for (const item of topList) {
-        const unwrapped = isMapInstance(item)
-          ? extractCleanMonitoringMapObject(item)
-          : item;
-        if (isRecord(unwrapped)) {
-          for (const [k, v] of Object.entries(unwrapped)) {
-            const existing = Object.hasOwn(merged, k) ? merged[k] : undefined;
-            if (
-              !FORBIDDEN_MONITORING_OWN_KEYS.has(k) &&
-              v !== undefined &&
-              (existing === undefined ||
-                existing === null ||
-                isBlankMonitoringDbString(existing))
-            ) {
-              defineSafeMonitoringProp(merged, k, v);
-            }
-          }
-        }
-      }
-      raw = merged;
+      raw = mergeMonitoringCompileOptionRecords(topList);
     }
   }
   if (!isRecord(raw)) return raw;

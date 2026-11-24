@@ -54,6 +54,10 @@ const TOOL_GROUP_ICONS: Record<ToolGroup, McpIcon[]> = {
 // Public API
 // =============================================================================
 
+const TOOL_GROUP_ICON_MAP: ReadonlyMap<string, McpIcon[]> = new Map(
+  Object.entries(TOOL_GROUP_ICONS),
+);
+
 /**
  * Get the icon array for a tool group.
  *
@@ -61,5 +65,5 @@ const TOOL_GROUP_ICONS: Record<ToolGroup, McpIcon[]> = {
  * @returns McpIcon array for the group, or undefined if unknown
  */
 export function getToolGroupIcon(group: string): McpIcon[] | undefined {
-  return TOOL_GROUP_ICONS[group as ToolGroup];
+  return TOOL_GROUP_ICON_MAP.get(group);
 }

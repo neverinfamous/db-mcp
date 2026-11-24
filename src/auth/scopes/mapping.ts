@@ -1,6 +1,6 @@
 import type { ToolGroup } from "../../types/index.js";
 import { SCOPES, type StandardScope } from "./constants.js";
-import { TOOL_GROUPS } from "../../filtering/tool-constants.js";
+import { ALL_TOOL_GROUPS, TOOL_GROUPS } from "../../filtering/tool-constants.js";
 
 /**
  * Declarative mapping from tool group to required minimum scope.
@@ -39,9 +39,9 @@ const groupsForScope = (maxScope: StandardScope): ToolGroup[] => {
     full: 3,
   };
   const maxLevel = hierarchy[maxScope];
-  return (Object.entries(TOOL_GROUP_SCOPES) as [ToolGroup, StandardScope][])
-    .filter(([, scope]) => hierarchy[scope] <= maxLevel)
-    .map(([group]) => group);
+  return ALL_TOOL_GROUPS.filter(
+    (group) => hierarchy[TOOL_GROUP_SCOPES[group]] <= maxLevel,
+  );
 };
 
 /**
@@ -86,10 +86,9 @@ function withSqlitePrefix(names: Iterable<string>): ReadonlySet<string> {
  * of how the JSON-RPC `tools/call` body names the tool.
  */
 const adminToolNames: string[] = [];
-for (const [group, scope] of Object.entries(TOOL_GROUP_SCOPES)) {
-  if (scope === SCOPES.ADMIN) {
-    const tools = TOOL_GROUPS[group as ToolGroup];
-    adminToolNames.push(...tools);
+for (const group of ALL_TOOL_GROUPS) {
+  if (TOOL_GROUP_SCOPES[group] === SCOPES.ADMIN) {
+    adminToolNames.push(...TOOL_GROUPS[group]);
   }
 }
 // Audit and config tools require admin scope.

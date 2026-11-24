@@ -6,6 +6,7 @@
  */
 
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
+import { isRecord } from "../../utils/type-guards.js";
 
 // =============================================================================
 // Configuration Types
@@ -124,11 +125,66 @@ export interface JsonNormalizationResult {
  * Returns undefined for non-numeric strings so the schema default kicks in.
  */
 
+function isMapLike(value: unknown): value is Map<unknown, unknown> {
+  return (
+    value instanceof Map ||
+    Object.prototype.toString.call(value) === "[object Map]"
+  );
+}
+
+function copyAliasRecord(params: object): Record<string, unknown> {
+  const obj: Record<string, unknown> = {};
+  if (isMapLike(params)) {
+    for (const [key, value] of params.entries()) {
+      obj[String(key)] = value;
+    }
+    return obj;
+  }
+  for (const [key, value] of Object.entries(params)) {
+    obj[key] = value;
+  }
+  return obj;
+}
+
+function shouldOverrideAlias(
+  obj: Record<string, unknown>,
+  alias: string,
+  canonical: string,
+): boolean {
+  const aliasVal = obj[alias];
+  if (aliasVal === undefined) return false;
+  const canonicalVal = obj[canonical];
+  if (canonicalVal === undefined) return true;
+  if (aliasVal === null) return false;
+  if (canonicalVal === null) return true;
+  if (
+    typeof canonicalVal === "string" &&
+    canonical !== "filepath" &&
+    canonicalVal
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim() === ""
+  ) {
+    return true;
+  }
+  if (Array.isArray(canonicalVal) && canonicalVal.length === 0) {
+    return true;
+  }
+  return (
+    typeof canonicalVal === "object" &&
+    !Array.isArray(canonicalVal) &&
+    Object.prototype.toString.call(canonicalVal) === "[object Object]" &&
+    Object.keys(canonicalVal).length === 0
+  );
+}
+
 export function resolveAliases(
   params: unknown,
   aliasMap: Record<string, string> = {},
 ): unknown {
-  if (typeof params !== "object" || params === null || Array.isArray(params)) return params;
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    return params;
+  }
   if (
     params instanceof Set ||
     Object.prototype.toString.call(params) === "[object Set]" ||
@@ -138,61 +194,26 @@ export function resolveAliases(
     return params;
   }
 
-  // Create a shallow copy to avoid mutating the original input object
-  const obj: Record<string, unknown> = {};
-  if (
-    params instanceof Map ||
-    Object.prototype.toString.call(params) === "[object Map]"
-  ) {
-    for (const [key, value] of (params as Map<unknown, unknown>).entries()) {
-      obj[String(key)] = value;
-    }
-  } else {
-    for (const [key, value] of Object.entries(params)) {
-      obj[key] = value;
-    }
-  }
+  const obj = copyAliasRecord(params);
 
   // 1. Universal explicit alias: snake_case to camelCase
   for (const key of Object.keys(obj)) {
-    if (key.includes("_")) {
-      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-        letter.toUpperCase(),
-      );
-      if (
-        (obj[camelKey] === undefined ||
-          (obj[camelKey] === null && obj[key] !== null)) &&
-        obj[key] !== undefined
-      ) {
-        obj[camelKey] = obj[key];
-      }
+    if (!key.includes("_")) continue;
+    const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+      letter.toUpperCase(),
+    );
+    if (
+      (obj[camelKey] === undefined ||
+        (obj[camelKey] === null && obj[key] !== null)) &&
+      obj[key] !== undefined
+    ) {
+      obj[camelKey] = obj[key];
     }
   }
 
   // 2. Explicit aliasMap (legacy support)
   for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (
-      (obj[canonical] === undefined ||
-        (obj[canonical] === null && obj[alias] !== null) ||
-        (typeof obj[canonical] === "string" &&
-          obj[canonical]
-            .trim()
-            .replace(/^([`"'])(.*)\1$/, "$2")
-            .trim() === "" &&
-          obj[alias] !== null &&
-          canonical !== "filepath") ||
-        (Array.isArray(obj[canonical]) &&
-          obj[canonical].length === 0 &&
-          obj[alias] !== null) ||
-        (typeof obj[canonical] === "object" &&
-          obj[canonical] !== null &&
-          !Array.isArray(obj[canonical]) &&
-          Object.prototype.toString.call(obj[canonical]) ===
-            "[object Object]" &&
-          Object.keys(obj[canonical]).length === 0 &&
-          obj[alias] !== null)) &&
-      obj[alias] !== undefined
-    ) {
+    if (shouldOverrideAlias(obj, alias, canonical)) {
       obj[canonical] = obj[alias];
     }
   }
@@ -213,11 +234,7 @@ export function resolveAliasesMoved(
   aliasMap: Record<string, string> = {},
 ): unknown {
   const resolved = resolveAliases(params, aliasMap);
-  if (
-    typeof resolved !== "object" ||
-    resolved === null ||
-    Array.isArray(resolved)
-  ) {
+  if (!isRecord(resolved)) {
     return resolved;
   }
   const obj: Record<string, unknown> = { ...resolved };
