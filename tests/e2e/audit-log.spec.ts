@@ -8,6 +8,7 @@
  * 4. --audit-redact omits tool arguments from entries
  */
 
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -27,48 +28,60 @@ test.describe.configure({ mode: "serial" });
 
 const AUDIT_PORT_BASE = 3150;
 const AUDIT_FILTER = "core,transactions,schema";
-const writeLogPath = join(tmpdir(), "sqlite-audit-e2e-write.db");
-const redactLogPath = join(tmpdir(), "sqlite-audit-e2e-redact.db");
-const readsLogPath = join(tmpdir(), "sqlite-audit-e2e-reads.db");
+let writeLogPath = "";
+let redactLogPath = "";
+let readsLogPath = "";
 
 function clearAuditDb(path: string): void {
+  const db = new Database(path, { timeout: 5000 });
   try {
-    const db = new Database(path);
     db.exec("DELETE FROM audit_logs");
+  } finally {
     db.close();
-  } catch {
-    // DB or table may not exist yet
   }
 }
 
 async function readAuditLogWithRetry(
   path: string,
+  predicate?: (entry: Record<string, unknown>) => boolean,
   maxAttempts = 100,
   intervalMs = 50,
 ): Promise<Array<Record<string, unknown>>> {
   for (let i = 0; i < maxAttempts; i++) {
     try {
-      const db = new Database(path, { readonly: true });
-      const stmt = db.prepare("SELECT * FROM audit_logs ORDER BY timestamp ASC");
-      const rows = stmt.all() as any[];
-      db.close();
+      const db = new Database(path, { readonly: true, timeout: 1000 });
+      let rows: any[] = [];
+      try {
+        const stmt = db.prepare("SELECT * FROM audit_logs ORDER BY timestamp ASC");
+        rows = stmt.all() as any[];
+      } finally {
+        db.close();
+      }
       if (rows.length > 0) {
-        return rows.map(r => ({
+        const mapped: Array<Record<string, unknown>> = rows.map(r => ({
           ...r,
           args: r.argsJson ? JSON.parse(r.argsJson) : undefined,
           scopes: r.scopesJson ? JSON.parse(r.scopesJson) : undefined
         }));
+        if (!predicate || mapped.some(predicate)) {
+          return mapped;
+        }
       }
     } catch {
       // DB might not be created yet, or table might not exist
     }
     await delay(intervalMs);
   }
-  throw new Error(`Audit log DB ${path} not found or empty after ${maxAttempts * intervalMs}ms`);
+  throw new Error(`Audit log DB ${path} not found or matching entry missing after ${maxAttempts * intervalMs}ms`);
 }
 
 test.describe("Audit Log", () => {
   test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    const runId = randomUUID();
+    writeLogPath = join(tmpdir(), `sqlite-audit-e2e-write-${runId}.db`);
+    redactLogPath = join(tmpdir(), `sqlite-audit-e2e-redact-${runId}.db`);
+    readsLogPath = join(tmpdir(), `sqlite-audit-e2e-reads-${runId}.db`);
     await Promise.all([
       startServer(
         AUDIT_PORT_BASE,
@@ -105,8 +118,8 @@ test.describe("Audit Log", () => {
       ]);
       // Ensure setup DDL audit entries flush before clearing so Test 2 sees an empty log
       await Promise.all([
-        readAuditLogWithRetry(writeLogPath),
-        readAuditLogWithRetry(redactLogPath),
+        readAuditLogWithRetry(writeLogPath, (e) => e["tool"] === "sqlite_create_table"),
+        readAuditLogWithRetry(redactLogPath, (e) => e["tool"] === "sqlite_create_table"),
       ]);
     } finally {
       await Promise.all([writeClient.close(), redactClient.close()]);
@@ -114,7 +127,6 @@ test.describe("Audit Log", () => {
 
     clearAuditDb(writeLogPath);
     clearAuditDb(redactLogPath);
-    clearAuditDb(readsLogPath);
   });
 
   test.afterAll(async () => {
@@ -123,11 +135,12 @@ test.describe("Audit Log", () => {
       stopServer(AUDIT_PORT_BASE + 1),
       stopServer(AUDIT_PORT_BASE + 2),
     ]);
-    await Promise.all([
-      rm(writeLogPath, { force: true }).catch(() => {}),
-      rm(redactLogPath, { force: true }).catch(() => {}),
-      rm(readsLogPath, { force: true }).catch(() => {}),
-    ]);
+    const cleanupPaths = [writeLogPath, redactLogPath, readsLogPath]
+      .filter((base) => base.length > 0)
+      .flatMap((base) => ["", "-wal", "-shm"].map((suffix) => `${base}${suffix}`));
+    await Promise.all(
+      cleanupPaths.map((p) => rm(p, { force: true }).catch(() => {})),
+    );
   });
 
   test("write-scoped tool calls produce audit entries", async () => {
@@ -136,7 +149,10 @@ test.describe("Audit Log", () => {
       // Execute write query (write scope) — should be logged
       await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
 
-      const entries = await readAuditLogWithRetry(writeLogPath);
+      const entries = await readAuditLogWithRetry(
+        writeLogPath,
+        (e) => e["tool"] === "sqlite_write_query",
+      );
       expect(entries.length).toBeGreaterThanOrEqual(1);
 
       const entry = entries[entries.length - 1]!;
@@ -163,9 +179,12 @@ test.describe("Audit Log", () => {
 
       let entries = [];
       try {
-        const db = new Database(redactLogPath, { readonly: true });
-        entries = db.prepare("SELECT * FROM audit_logs").all();
-        db.close();
+        const db = new Database(redactLogPath, { readonly: true, timeout: 1000 });
+        try {
+          entries = db.prepare("SELECT * FROM audit_logs").all();
+        } finally {
+          db.close();
+        }
       } catch {
         // Table or DB might not exist, which is also fine
       }
@@ -179,7 +198,10 @@ test.describe("Audit Log", () => {
     const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE}`);
     try {
       await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
-      await readAuditLogWithRetry(writeLogPath);
+      await readAuditLogWithRetry(
+        writeLogPath,
+        (e) => e["tool"] === "sqlite_write_query",
+      );
 
       // Read the audit resource
       const resource = await client.readResource({ uri: "sqlite://audit" });
@@ -204,7 +226,10 @@ test.describe("Audit Log", () => {
     try {
       await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (1)" });
 
-      const entries = await readAuditLogWithRetry(redactLogPath);
+      const entries = await readAuditLogWithRetry(
+        redactLogPath,
+        (e) => e["tool"] === "sqlite_write_query",
+      );
       expect(entries.length).toBeGreaterThanOrEqual(1);
 
       const entry = entries[entries.length - 1]!;
@@ -221,7 +246,10 @@ test.describe("Audit Log", () => {
     try {
       await callToolRaw(client, "sqlite_read_query", { query: "SELECT 1 AS n" });
 
-      const entries = await readAuditLogWithRetry(readsLogPath);
+      const entries = await readAuditLogWithRetry(
+        readsLogPath,
+        (e) => e["tool"] === "sqlite_read_query",
+      );
       expect(entries.length).toBeGreaterThanOrEqual(1);
 
       const readEntry = entries.find((e) => e.tool === "sqlite_read_query");
@@ -235,7 +263,10 @@ test.describe("Audit Log", () => {
   });
 
   test("audit entries include tokenEstimate > 0", async () => {
-    const entries = await readAuditLogWithRetry(writeLogPath);
+    const entries = await readAuditLogWithRetry(
+      writeLogPath,
+      (e) => e["tool"] === "sqlite_write_query",
+    );
     expect(entries.length).toBeGreaterThanOrEqual(1);
 
     const entry = entries[entries.length - 1]!;

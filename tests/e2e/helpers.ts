@@ -512,14 +512,15 @@ export async function stopServer(port: number, _force = true): Promise<void> {
   const server = managedServers.get(port);
   if (server !== undefined) {
     managedServers.delete(port);
+    // Destroy keep-alive sockets without closing the listening server so
+    // dbMcpServer.shutdown() -> HttpTransport.stop() -> httpServer.close()
+    // resolves immediately and finishes closing adapters, AuditLogger, and SystemDb.
     server.httpServer?.closeAllConnections();
-    await new Promise<void>((resolve) => {
-      if (server.httpServer !== undefined) {
-        server.httpServer.close(() => resolve());
-      } else {
-        resolve();
-      }
-    });
     await server.dbMcpServer.shutdown().catch(() => {});
+    if (server.httpServer?.listening) {
+      await new Promise<void>((resolve) => {
+        server.httpServer?.close(() => resolve());
+      });
+    }
   }
 }
