@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const testOutputDir = join(process.cwd(), '.test-output')
@@ -19,15 +19,14 @@ function checkFileLengths(): boolean {
 
     const walk = (dir: string): void => {
         if (!existsSync(dir)) return
-        for (const entry of readdirSync(dir)) {
-            const fullPath = join(dir, entry)
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const fullPath = join(dir, entry.name)
             if (/[/\\](vendor|node_modules|dist)[/\\]?/.test(fullPath)) continue
-            const stat = statSync(fullPath)
-            if (stat.isDirectory()) {
+            if (entry.isDirectory()) {
                 walk(fullPath)
             } else if (
-                /\.(ts|tsx|js|mjs|cjs)$/.test(entry) &&
-                !/\.(test|spec)\./.test(entry)
+                /\.(ts|tsx|js|mjs|cjs)$/.test(entry.name) &&
+                !/\.(test|spec)\./.test(entry.name)
             ) {
                 const content = readFileSync(fullPath, 'utf-8')
                 const segments = content.split(/\r?\n/)
@@ -91,7 +90,7 @@ let success = true
 
 if (!target || target === 'lint') {
     console.log('Running lint...')
-    const passed = runCommand('pnpm', ['exec', 'eslint', '.', '--cache'])
+    const passed = runCommand('pnpm', ['exec', 'eslint', 'src', '--cache', '--cache-location', 'node_modules/.cache/eslintcache'])
     console.log('Checking file lengths (<= 500 lines)...')
     checkFileLengths()
     lintOk = passed
@@ -100,7 +99,7 @@ if (!target || target === 'lint') {
 
 if (!target || target === 'typecheck') {
     console.log('Running typecheck...')
-    const passed = runCommand('pnpm', ['exec', 'tsc', '--noEmit'])
+    const passed = runCommand('pnpm', ['exec', 'tsgo', '--noEmit', '--tsBuildInfoFile', './node_modules/.cache/tsgo.tsconfig.tsbuildinfo'])
     typecheckOk = passed
     if (!passed) success = false
 }

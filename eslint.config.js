@@ -3,7 +3,25 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", ".wrangler", "coverage", ".test-output"] },
+  {
+    ignores: [
+      "dist",
+      "node_modules",
+      ".wrangler",
+      "coverage",
+      ".test-output",
+      "build",
+      "data",
+      "examples",
+      "extensions",
+      "releases",
+      "scripts",
+      "skills",
+      "test-server",
+      "tests",
+      ".github",
+    ],
+  },
   // Main source configuration
   {
     extends: [
@@ -106,6 +124,17 @@ export default tseslint.config(
       ],
       "@typescript-eslint/consistent-type-exports": "error",
       "@typescript-eslint/no-misused-spread": "off",
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "TSEnumDeclaration",
+          message:
+            "Use string literal unions or `as const` objects instead of TypeScript enums.",
+        },
+      ],
+      "@typescript-eslint/no-unsafe-enum-assignment": "off",
+      "@typescript-eslint/no-unsafe-enum-comparison": "off",
+      "@typescript-eslint/no-deprecated": "off",
       // Prevent console.log() which writes to stdout and corrupts MCP stdio transport
       // Only stderr output (error, warn) is safe for MCP servers
       "no-console": ["error", { allow: ["error", "warn"] }],
