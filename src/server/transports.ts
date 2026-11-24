@@ -8,6 +8,7 @@ import type { HttpTransportConfig } from "../transports/http/types.js";
 
 export interface ServerTransportHandle {
   close: () => Promise<void>;
+  address?: () => string | { port: number } | null;
 }
 
 function parseHostHeaderHostname(hostHeader: string | undefined): string | undefined {
@@ -86,6 +87,15 @@ async function startStdio(
     const express = await import("express");
     const { metrics } = await import("../observability/metrics.js");
     const app = express.default();
+    app.disable("x-powered-by");
+    app.use((_req, res, next) => {
+      res.on("finish", () => {
+        if (res.statusCode >= 400) {
+          metrics.recordHttpError(res.statusCode);
+        }
+      });
+      next();
+    });
     const port = config.port ?? 3105;
     const host = config.host ?? "0.0.0.0";
     const allowedHosts = process.env["ALLOWED_HOSTS"]
@@ -152,6 +162,7 @@ async function startStdio(
           }
           metricsServer.close(() => resolve());
         }),
+      address: () => metricsServer.address(),
     };
   }
 

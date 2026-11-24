@@ -94,7 +94,7 @@ db-mcp/
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (7 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
-│   ├── server/ (20 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── server/ (21 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (11 files)             # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
 │   ├── utils/ (36 files)                  # Identifier quoting, type coercion, errors, and sanitization

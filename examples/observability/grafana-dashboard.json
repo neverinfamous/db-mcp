@@ -182,7 +182,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(db_mcp_cache_hits_total[5m]) / (rate(db_mcp_cache_hits_total[5m]) + rate(db_mcp_cache_misses_total[5m]))",
+          "expr": "rate(db_mcp_cache_hits_total[5m]) / clamp_min(rate(db_mcp_cache_hits_total[5m]) + rate(db_mcp_cache_misses_total[5m]), 1e-9)",
           "legendFormat": "hit ratio"
         }
       ],

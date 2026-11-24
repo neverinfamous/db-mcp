@@ -55,7 +55,7 @@ export class MetricsRegistry {
   private systemDb: SystemDb | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
-  private localRequestIds = new Set<string>();
+  private localRequestIds = new Map<string, number>();
 
   // ── OTel instruments (no-ops when no MeterProvider is registered) ──
   private readonly otelMeter: api.Meter;
@@ -159,17 +159,37 @@ export class MetricsRegistry {
   private lastAuditLogId = 0;
 
   /**
-   * Track request IDs already recorded in-process so periodic audit_logs
-   * polling only imports external sibling-process calls.
+   * Track request IDs (optionally scoped by tool name) already recorded
+   * in-process so periodic audit_logs polling only imports external
+   * sibling-process calls. Handles shared Code Mode requestIds across multiple
+   * tools and repeated invocations of the same tool under one requestId.
    */
-  trackLocalRequestId(requestId: string): void {
+  trackLocalRequestId(requestId: string, toolName?: string): void {
+    const key =
+      toolName !== undefined ? `${requestId}\0${toolName}` : requestId;
+    const existing = this.localRequestIds.get(key);
+    if (existing !== undefined) {
+      this.localRequestIds.set(key, existing + 1);
+      return;
+    }
     if (this.localRequestIds.size >= MetricsRegistry.MAX_LOCAL_REQUEST_IDS) {
-      const oldest = this.localRequestIds.values().next();
+      const oldest = this.localRequestIds.keys().next();
       if (!oldest.done) {
         this.localRequestIds.delete(oldest.value);
       }
     }
-    this.localRequestIds.add(requestId);
+    this.localRequestIds.set(key, 1);
+  }
+
+  private consumeLocalRequestKey(key: string): boolean {
+    const count = this.localRequestIds.get(key);
+    if (count === undefined) return false;
+    if (count > 1) {
+      this.localRequestIds.set(key, count - 1);
+    } else {
+      this.localRequestIds.delete(key);
+    }
+    return true;
   }
 
   /**
@@ -199,7 +219,10 @@ export class MetricsRegistry {
           this.lastAuditLogId = row.id;
         }
         // Skip rows already recorded locally via recordToolCall()
-        if (this.localRequestIds.delete(row.requestId)) {
+        if (
+          this.consumeLocalRequestKey(`${row.requestId}\0${row.tool}`) ||
+          this.consumeLocalRequestKey(row.requestId)
+        ) {
           continue;
         }
         const metric = this.getOrCreateTool(row.tool);

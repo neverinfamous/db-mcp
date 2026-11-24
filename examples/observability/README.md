@@ -12,9 +12,9 @@ This directory contains production-ready observability configurations and sideca
 | [`prometheus.yml`](./prometheus.yml) | Prometheus scrape configuration targeting the host `db-mcp` stdio metrics listener (`192.168.48.1:3130` on `/metrics`, or `db-mcp:3100` for container-only scraping). |
 | [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose service template with Datadog OpenMetrics Autodiscovery labels. |
 | [`grafana-dashboard.json`](./grafana-dashboard.json) | Pre-provisioned 7-panel Grafana overview dashboard (`db-mcp Overview`). |
-| [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable 14-widget Datadog overview dashboard synced via `scripts/upload-dashboard.mjs` / `scripts/backup-dashboard.mjs`. |
+| [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable 15-widget Datadog overview dashboard synced via `scripts/upload-dashboard.mjs` / `scripts/backup-dashboard.mjs`. |
 | [`provisioning/`](./provisioning/) | Grafana datasource (`prometheus.yml`) and dashboard provider (`dashboards.yml`) auto-provisioning configs. |
-| [`scripts/`](./scripts/) | Helper scripts for uploading (`upload-dashboard.mjs`) and backing up (`backup-dashboard.mjs`) the Datadog dashboard via `pup`. |
+| [`scripts/`](../../scripts/) | Helper scripts for uploading (`upload-dashboard.mjs`) and backing up (`backup-dashboard.mjs`) the Datadog dashboard via `pup`. |
 
 ---
 
@@ -75,6 +75,9 @@ services:
       --sqlite-native /data/database.db
       --audit-log /data/audit.db
       --audit-reads
+    environment:
+      - NODE_ENV=development # In production, set REDIS_URL (or FORCE_IN_MEMORY_RATE_LIMIT=true)
+      - ALLOWED_HOSTS=localhost,127.0.0.1,db-mcp
     labels:
       tags.datadoghq.com/env: development
       tags.datadoghq.com/service: db-mcp
@@ -84,14 +87,14 @@ services:
       com.datadoghq.ad.instances: |-
         [{
           "reported_hostname": "adamic-wsl2",
-          "openmetrics_endpoint": "http://%%host%%:3100/metrics",
+          "openmetrics_endpoint": "http://db-mcp:3100/metrics",
           "namespace": "db_mcp",
           "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
           "max_returned_metrics": 10000,
           "send_monotonic_counter": true,
           "timeout": 10,
           "min_collection_interval": 15,
-          "tags": ["service:db_mcp", "env:development"]
+          "tags": ["service:db-mcp", "env:development"]
         }]
       com.datadoghq.ad.logs: |-
         [{

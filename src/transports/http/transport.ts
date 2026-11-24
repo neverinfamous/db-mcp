@@ -169,10 +169,11 @@ export class HttpTransport {
     // Enforce authentication if HTTP is enabled and auth is not explicitly bypassed
     if (
       !this.state.config.oauth.enabled &&
+      !this.state.config.authToken &&
       !this.state.config.noAuthEnforcement
     ) {
       throw new DbMcpError(
-        "HTTP transport is enabled without authentication. You must configure OAuth (--oauth-enabled) or explicitly bypass this check with --no-auth-enforcement.",
+        "HTTP transport is enabled without authentication. You must configure OAuth (--oauth-enabled), set MCP_AUTH_TOKEN, or explicitly bypass this check with --no-auth-enforcement.",
         "AUTH_REQUIRED",
         ErrorCategory.CONFIGURATION,
       );
@@ -244,11 +245,13 @@ export class HttpTransport {
 
     // Bind authenticated context to AsyncLocalStorage for audit identity capture.
     // Must be AFTER auth middleware (which sets req.auth) and BEFORE endpoint
-    const oauthEnabled = this.state.config.oauth?.enabled ?? false;
+    const authEnabled =
+      (this.state.config.oauth?.enabled ?? false) ||
+      Boolean(this.state.config.authToken);
     let lastNoAuthWarning = 0;
     // lgtm[js/missing-rate-limiting]
     this.state.app.use((req, _res, next) => {
-      const implicitAdmin = !req.auth && !oauthEnabled;
+      const implicitAdmin = !req.auth && !authEnabled;
       if (implicitAdmin) {
         const now = Date.now();
         if (now - lastNoAuthWarning > 60000) {
@@ -260,7 +263,7 @@ export class HttpTransport {
         }
       }
       const authCtx: AuthenticatedContext = {
-        authenticated: !!req.auth || !oauthEnabled,
+        authenticated: !!req.auth || !authEnabled,
         claims: req.auth,
         scopes: req.auth?.scopes ?? (implicitAdmin ? ["admin"] : []),
         clientIp: req.ip,

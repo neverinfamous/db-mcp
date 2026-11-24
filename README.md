@@ -426,14 +426,14 @@ MCP prompts provide AI-assisted database workflows:
 | `MCP_ENABLE_HSTS`           | `false`     | Enable HSTS header (CLI: `--enable-hsts`)                                      |
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (CLI: `--no-auth-enforcement`)     |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
-| `METADATA_CACHE_TTL_MS`     | `5000`      | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
+| `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
 | `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
 | `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Maximum Code Mode result payload in bytes (default 10MB, cap 50MB)             |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `CSV_EXTENSION_PATH`        | —           | Custom path to CSV extension binary (native only)                              |
 | `SPATIALITE_PATH`           | —           | Custom path to SpatiaLite extension binary (native only)                       |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
-| `MCP_AUTH_TOKEN`            | —           | Simple bearer token for HTTP auth                                              |
+| `MCP_AUTH_TOKEN`            | —           | Static bearer token for HTTP `/mcp` & `/metrics` auth (keeps `/health` public) |
 | `AUDIT_LOG`                 | —           | SQLite `SystemDb` file path, or `stderr` for JSONL (CLI: `--audit-log`)        |
 | `AUDIT_REDACT`              | `true`      | Redact tool arguments from audit entries (CLI: `--audit-no-redact` to disable) |
 | `AUDIT_READS`               | `false`     | Also log read-scoped tool invocations (CLI: `--audit-reads`)                   |

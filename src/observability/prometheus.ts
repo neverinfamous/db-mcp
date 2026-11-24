@@ -8,6 +8,14 @@
 
 import type { MetricsRegistry } from "./metrics.js";
 
+/** Escape backslash, double quote, and newline per Prometheus text exposition format. */
+function escapePromLabel(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n");
+}
+
 /** Runtime check for Node's private (but long-standing) `_getActiveHandles` API */
 function hasActiveHandlesApi(
   proc: object,
@@ -101,14 +109,6 @@ export function formatPrometheus(registry: MetricsRegistry): string {
     tokensPerCall: []
   };
 
-/** Escape backslash, double quote, and newline per Prometheus text exposition format. */
-function escapePromLabel(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n");
-}
-
   for (const [name, summary] of toolSnapshot) {
     const labels = `{tool="${escapePromLabel(name)}"}`;
     const tokensPerCall =
@@ -127,50 +127,53 @@ function escapePromLabel(value: string): string {
     metricFamilies.tokensPerCall.push(`gen_ai_usage_completion_tokens_per_call${labels} ${tokensPerCall}`);
   }
 
-  lines.push("# HELP db_mcp_tool_calls_total Total tool calls");
-  lines.push("# TYPE db_mcp_tool_calls_total counter");
-  lines.push(...metricFamilies.calls);
+  if (metricFamilies.calls.length > 0) {
+    lines.push("# HELP db_mcp_tool_calls_total Total tool calls");
+    lines.push("# TYPE db_mcp_tool_calls_total counter");
+    lines.push(...metricFamilies.calls);
 
-  lines.push("# HELP db_mcp_tool_errors_total Total tool errors");
-  lines.push("# TYPE db_mcp_tool_errors_total counter");
-  lines.push(...metricFamilies.errors);
+    lines.push("# HELP db_mcp_tool_errors_total Total tool errors");
+    lines.push("# TYPE db_mcp_tool_errors_total counter");
+    lines.push(...metricFamilies.errors);
 
-  lines.push("# HELP db_mcp_tool_tokens_total Total tokens estimated (input + output combined)");
-  lines.push("# TYPE db_mcp_tool_tokens_total counter");
-  lines.push(...metricFamilies.tokens);
+    lines.push("# HELP db_mcp_tool_tokens_total Total tokens estimated (input + output combined)");
+    lines.push("# TYPE db_mcp_tool_tokens_total counter");
+    lines.push(...metricFamilies.tokens);
 
-  lines.push("# HELP db_mcp_tool_latency_ms_p50 P50 Latency (ms)");
-  lines.push("# TYPE db_mcp_tool_latency_ms_p50 gauge");
-  lines.push(...metricFamilies.p50);
+    lines.push("# HELP db_mcp_tool_latency_ms_p50 P50 Latency (ms)");
+    lines.push("# TYPE db_mcp_tool_latency_ms_p50 gauge");
+    lines.push(...metricFamilies.p50);
 
-  lines.push("# HELP db_mcp_tool_latency_ms_p95 P95 Latency (ms)");
-  lines.push("# TYPE db_mcp_tool_latency_ms_p95 gauge");
-  lines.push(...metricFamilies.p95);
+    lines.push("# HELP db_mcp_tool_latency_ms_p95 P95 Latency (ms)");
+    lines.push("# TYPE db_mcp_tool_latency_ms_p95 gauge");
+    lines.push(...metricFamilies.p95);
 
-  lines.push("# HELP db_mcp_tool_latency_ms_p99 P99 Latency (ms)");
-  lines.push("# TYPE db_mcp_tool_latency_ms_p99 gauge");
-  lines.push(...metricFamilies.p99);
+    lines.push("# HELP db_mcp_tool_latency_ms_p99 P99 Latency (ms)");
+    lines.push("# TYPE db_mcp_tool_latency_ms_p99 gauge");
+    lines.push(...metricFamilies.p99);
 
-  lines.push("# HELP gen_ai_usage_prompt_tokens_total Approximate input token count (gen_ai semantic convention)");
-  lines.push("# TYPE gen_ai_usage_prompt_tokens_total counter");
-  lines.push(...metricFamilies.inputTokens);
+    lines.push("# HELP gen_ai_usage_prompt_tokens_total Approximate input token count (gen_ai semantic convention)");
+    lines.push("# TYPE gen_ai_usage_prompt_tokens_total counter");
+    lines.push(...metricFamilies.inputTokens);
 
-  lines.push("# HELP gen_ai_usage_completion_tokens_total Approximate output token count (gen_ai semantic convention)");
-  lines.push("# TYPE gen_ai_usage_completion_tokens_total counter");
-  lines.push(...metricFamilies.outputTokens);
+    lines.push("# HELP gen_ai_usage_completion_tokens_total Approximate output token count (gen_ai semantic convention)");
+    lines.push("# TYPE gen_ai_usage_completion_tokens_total counter");
+    lines.push(...metricFamilies.outputTokens);
 
-  lines.push("# HELP gen_ai_usage_completion_tokens_per_call Average output tokens per call (derived gauge)");
-  lines.push("# TYPE gen_ai_usage_completion_tokens_per_call gauge");
-  lines.push(...metricFamilies.tokensPerCall);
+    lines.push("# HELP gen_ai_usage_completion_tokens_per_call Average output tokens per call (derived gauge)");
+    lines.push("# TYPE gen_ai_usage_completion_tokens_per_call gauge");
+    lines.push(...metricFamilies.tokensPerCall);
+  }
 
   // ── Resource metrics ──
-  lines.push("# HELP db_mcp_resource_reads_total Total resource reads");
-  lines.push("# TYPE db_mcp_resource_reads_total counter");
-
   const resourceSnapshot = registry.getResourceSnapshot();
-  for (const [uri, summary] of resourceSnapshot) {
-    const labels = `{resource="${escapePromLabel(uri)}"}`;
-    lines.push(`db_mcp_resource_reads_total${labels} ${summary.reads}`);
+  if (resourceSnapshot.size > 0) {
+    lines.push("# HELP db_mcp_resource_reads_total Total resource reads");
+    lines.push("# TYPE db_mcp_resource_reads_total counter");
+    for (const [uri, summary] of resourceSnapshot) {
+      const labels = `{resource="${escapePromLabel(uri)}"}`;
+      lines.push(`db_mcp_resource_reads_total${labels} ${summary.reads}`);
+    }
   }
 
   // ── Cache metrics ──
@@ -192,12 +195,14 @@ function escapePromLabel(value: string): string {
 
   // ── HTTP error metrics ──
   const httpErrors = registry.getHttpErrorSnapshot();
-  lines.push("# HELP db_mcp_http_errors_total Total HTTP error responses");
-  lines.push("# TYPE db_mcp_http_errors_total counter");
-  for (const [statusCode, count] of httpErrors) {
-    lines.push(
-      `db_mcp_http_errors_total{status_code="${statusCode}"} ${count}`,
-    );
+  if (httpErrors.size > 0) {
+    lines.push("# HELP db_mcp_http_errors_total Total HTTP error responses");
+    lines.push("# TYPE db_mcp_http_errors_total counter");
+    for (const [statusCode, count] of httpErrors) {
+      lines.push(
+        `db_mcp_http_errors_total{status_code="${statusCode}"} ${count}`,
+      );
+    }
   }
 
   // ── Uptime ──

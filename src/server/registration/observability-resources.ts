@@ -24,6 +24,7 @@ export function registerObservabilityResources(server: McpServer): void {
       annotations: withTimestamp(ASSISTANT_FOCUSED),
     },
     () => {
+      metrics.recordResourceRead("sqlite://metrics");
       const summary = metrics.getSummary();
       const yamlText = stringify(summary);
       

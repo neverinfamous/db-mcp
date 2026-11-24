@@ -128,6 +128,94 @@ const SENSITIVE_VALUE_PATTERN =
   /(?:sk-|Bearer |token\s*[:=]\s*|password\s*[:=]\s*|secret\s*[:=]\s*|apikey\s*[:=]\s*|api_key\s*[:=]\s*|AWS_SECRET_ACCESS_KEY\s*[:=]\s*|GITHUB_TOKEN\s*[:=]\s*|ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AZURE_[A-Z_]*\s*[:=]\s*|DATABASE_URL\s*[:=]\s*|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{4,}/gi;
 
 /**
+ * Estimate output tokens for a tool result without double-serializing MCP
+ * ToolResponse envelopes containing both `content` and `structuredContent`.
+ */
+export function estimateToolOutputTokens(result: unknown): number | undefined {
+  if (typeof result === "string") {
+    const isSql =
+      /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
+        result,
+      );
+    return estimateTokens(result, isSql ? "sql" : "text");
+  }
+
+  if (isRecord(result)) {
+    try {
+      const structuredContent = result["structuredContent"];
+      if (structuredContent !== undefined) {
+        const payload = isRecord(structuredContent)
+          ? { ...structuredContent, _meta: { tokenEstimate: 0 } }
+          : { structuredContent, _meta: { tokenEstimate: 0 } };
+        return estimateTokens(JSON.stringify(payload), "json");
+      }
+
+      const content = result["content"];
+      if (Array.isArray(content)) {
+        const textParts: string[] = [];
+        for (const item of content) {
+          if (isRecord(item) && typeof item["text"] === "string") {
+            textParts.push(item["text"]);
+          }
+        }
+        if (textParts.length > 0) {
+          return estimateTokens(textParts.join("\n"), "text");
+        }
+      }
+
+      return estimateTokens(
+        JSON.stringify({ ...result, _meta: { tokenEstimate: 0 } }),
+        "json",
+      );
+    } catch {
+      // Serialization failure must not block tool execution
+      return undefined;
+    }
+  }
+
+  return undefined;
+}
+
+/** Execute a tool callback directly while recording latency, failure, and tokens. */
+export async function executeWithToolMetrics<T>(
+  toolName: string,
+  args: unknown,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const start = performance.now();
+  let inputTokens = 0;
+  if (args !== null && args !== undefined) {
+    try {
+      inputTokens = estimateTokens(JSON.stringify(args), "json");
+    } catch {
+      // Serialization failure must not block execution
+    }
+  }
+  let outputTokens = 0;
+  let success = true;
+  try {
+    const result = await fn();
+    if (extractToolFailure(result).failed) {
+      success = false;
+    }
+    outputTokens = estimateToolOutputTokens(result) ?? 0;
+    return result;
+  } catch (err) {
+    success = false;
+    throw err;
+  } finally {
+    const durationMs = Math.round(performance.now() - start);
+    metrics.recordToolCall(
+      toolName,
+      durationMs,
+      success,
+      inputTokens,
+      outputTokens,
+    );
+  }
+}
+
+/**
  * Recursively redact sensitive keys from args before logging.
  * Returns a new object with sensitive values replaced by '[REDACTED]'.
  * Handles nested objects and arrays up to a configurable depth limit.
@@ -327,25 +415,9 @@ export function createAuditInterceptor(
           error = failure.error ?? "Tool execution failed";
         }
 
-        // Compute token estimate from result (~4 bytes per token)
-        if (typeof result === "object" && result !== null) {
-          try {
-            // Match registration layer exact payload token calculation (minified + _meta)
-            const json = JSON.stringify({
-              ...result,
-              _meta: { tokenEstimate: 0 },
-            });
-            tokenEstimate = estimateTokens(json, "json");
-          } catch {
-            // Serialization failure must not block tool execution
-          }
-        } else if (typeof result === "string") {
-          const isSql =
-            /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-              result,
-            );
-          tokenEstimate = estimateTokens(result, isSql ? "sql" : "text");
-        }
+        // Compute token estimate from result (~4 bytes per token) without 2x
+        // serializing MCP ToolResponse content + structuredContent.
+        tokenEstimate = estimateToolOutputTokens(result);
 
         return result;
       } catch (err) {
@@ -383,7 +455,7 @@ export function createAuditInterceptor(
 
         if (shouldAudit) {
           // Mark local requestId BEFORE writing to SQLite so syncFromDb skips double-counting
-          metrics.trackLocalRequestId(requestId);
+          metrics.trackLocalRequestId(requestId, options?.logAs ?? toolName);
 
           if (isReadScope) {
             // Compact read entries — omit args, user, scopes for ~100 byte entries

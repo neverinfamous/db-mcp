@@ -1,12 +1,10 @@
-import { performance } from "node:perf_hooks";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolDefinition, RequestContext } from "../../types/index.js";
 import { formatHandlerError } from "../../utils/errors/index.js";
 import {
-  extractToolFailure,
+  executeWithToolMetrics,
   type AuditInterceptor,
 } from "../../audit/interceptor.js";
-import { metrics } from "../../observability/metrics.js";
 import { registerToolScope } from "../../auth/scope-map.js";
 import {
   registerToolScopes,
@@ -183,42 +181,7 @@ export function registerToolImpl(
           );
         }
 
-        const start = performance.now();
-        let inputTokens = 0;
-        if (args !== null && args !== undefined) {
-          try {
-            inputTokens = estimateTokens(JSON.stringify(args), "json");
-          } catch {
-            // Serialization failure must not block execution
-          }
-        }
-        let outputTokens = 0;
-        let success = true;
-        try {
-          const result = await execFn();
-          const failure = extractToolFailure(result);
-          if (failure.failed) {
-            success = false;
-          }
-          try {
-            outputTokens = estimateTokens(JSON.stringify(result), "json");
-          } catch {
-            // Serialization failure must not block execution
-          }
-          return result;
-        } catch (err) {
-          success = false;
-          throw err;
-        } finally {
-          const durationMs = Math.round(performance.now() - start);
-          metrics.recordToolCall(
-            tool.name,
-            durationMs,
-            success,
-            inputTokens,
-            outputTokens,
-          );
-        }
+        return await executeWithToolMetrics(tool.name, args, execFn);
       } catch (error: unknown) {
         const structured = formatHandlerError(error);
 

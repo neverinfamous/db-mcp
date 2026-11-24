@@ -185,13 +185,13 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (`--no-auth-enforcement`)          |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
-| `METADATA_CACHE_TTL_MS`     | `5000`      | Schema cache TTL in ms (auto-invalidated on DDL)                               |
+| `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL)                               |
 | `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
 | `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Max Code Mode result payload in bytes (default 10MB, cap 50MB)                 |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `CSV_EXTENSION_PATH`        | —           | Path to CSV extension binary (native only)                                     |
 | `SPATIALITE_PATH`           | —           | Path to SpatiaLite extension binary (native only)                              |
-| `MCP_AUTH_TOKEN`            | —           | Simple bearer token for HTTP auth                                              |
+| `MCP_AUTH_TOKEN`            | —           | Static bearer token for HTTP `/mcp` & `/metrics` auth (keeps `/health` public) |
 | `AUDIT_LOG`                 | —           | SQLite SystemDb path, or `stderr` for JSONL (`--audit-log`)                    |
 | `AUDIT_REDACT`              | `true`      | Redact tool arguments from audit entries (`--audit-no-redact` to disable)      |
 | `AUDIT_READS`               | `false`     | Also log read-scoped tool invocations (`--audit-reads`)                        |

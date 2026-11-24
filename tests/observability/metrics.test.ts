@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { MetricsRegistry } from "../../src/observability/metrics.js";
 import { SystemDb } from "../../src/observability/system-db.js";
+import { formatPrometheus } from "../../src/observability/prometheus.js";
+import { estimateToolOutputTokens } from "../../src/audit/interceptor.js";
 
 describe("Observability & Metrics", () => {
   let metrics: MetricsRegistry;
@@ -191,6 +193,78 @@ describe("Observability & Metrics", () => {
       toolMetrics = metrics.getToolSnapshot().get("sync_test_tool");
       expect(toolMetrics?.calls).toBe(2);
       expect(toolMetrics?.errors).toBe(1);
+    });
+
+    it("preserves distinct and repeated tool calls sharing a Code Mode requestId", () => {
+      metrics.setSystemDb(systemDb);
+      const db = systemDb.getDb();
+
+      // Simulate one Code Mode request invoking read_query twice and list_tables once
+      metrics.recordToolCall("sqlite_read_query", 5, true, 10, 20);
+      metrics.trackLocalRequestId("cm-req-1", "sqlite_read_query");
+      metrics.recordToolCall("sqlite_list_tables", 4, true, 5, 15);
+      metrics.trackLocalRequestId("cm-req-1", "sqlite_list_tables");
+      metrics.recordToolCall("sqlite_read_query", 6, true, 10, 25);
+      metrics.trackLocalRequestId("cm-req-1", "sqlite_read_query");
+
+      const insert = db.prepare(`
+        INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, durationMs, success, tokenEstimate)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "cm-req-1", "sqlite_read_query", "read", "read", 5, 1, 20);
+      insert.run(now, "cm-req-1", "sqlite_list_tables", "read", "read", 4, 1, 15);
+      insert.run(now, "cm-req-1", "sqlite_read_query", "read", "read", 6, 1, 25);
+      // External sibling call using another requestId
+      insert.run(now, "ext-req-2", "sqlite_write_query", "write", "write", 12, 1, 30);
+
+      metrics.syncFromDb();
+
+      expect(metrics.getToolSnapshot().get("sqlite_read_query")?.calls).toBe(2);
+      expect(metrics.getToolSnapshot().get("sqlite_list_tables")?.calls).toBe(1);
+      expect(metrics.getToolSnapshot().get("sqlite_write_query")?.calls).toBe(1);
+    });
+  });
+
+  describe("Token & Prometheus Formatting Hardening", () => {
+    it("estimates ToolResponse output tokens once without double-counting content + structuredContent", () => {
+      const structured = { success: true, rows: [{ id: 1, name: "alpha" }] };
+      const mcpEnvelope = {
+        content: [{ type: "text", text: JSON.stringify(structured) }],
+        structuredContent: structured,
+      };
+      const expected = estimateToolOutputTokens(structured);
+      const envelopeEstimate = estimateToolOutputTokens(mcpEnvelope);
+
+      expect(expected).toBeGreaterThan(0);
+      expect(envelopeEstimate).toBe(expected);
+      expect(
+        estimateToolOutputTokens({ content: [{ type: "text", text: "plain reply" }] }),
+      ).toBeGreaterThan(0);
+      expect(estimateToolOutputTokens("SELECT * FROM users")).toBeGreaterThan(0);
+      expect(estimateToolOutputTokens(null)).toBeUndefined();
+    });
+
+    it("suppresses empty metric families and escapes Prometheus labels", () => {
+      const emptyProm = formatPrometheus(metrics);
+      expect(emptyProm).not.toContain("# HELP db_mcp_tool_calls_total");
+      expect(emptyProm).not.toContain("# HELP db_mcp_resource_reads_total");
+      expect(emptyProm).not.toContain("# HELP db_mcp_http_errors_total");
+      expect(emptyProm).toContain("db_mcp_cache_hits_total 0");
+      expect(emptyProm).toContain("db_mcp_uptime_seconds");
+
+      metrics.recordToolCall('tool\\with"quotes\nline', 10, true, 5, 5);
+      metrics.recordResourceRead('sqlite://res\\"one\ntwo');
+      metrics.recordHttpError(403);
+
+      const populated = formatPrometheus(metrics);
+      expect(populated).toContain(
+        'db_mcp_tool_calls_total{tool="tool\\\\with\\"quotes\\nline"} 1',
+      );
+      expect(populated).toContain(
+        'db_mcp_resource_reads_total{resource="sqlite://res\\\\\\"one\\ntwo"} 1',
+      );
+      expect(populated).toContain('db_mcp_http_errors_total{status_code="403"} 1');
     });
   });
 });

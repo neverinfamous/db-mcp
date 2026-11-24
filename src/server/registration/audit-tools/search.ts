@@ -14,6 +14,7 @@ import {
 } from "../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
+import { withToolMetrics } from "../metrics-wrapper.js";
 
 /**
  * Register the sqlite_audit_search tool.
@@ -40,7 +41,7 @@ export function registerAuditSearchTool(
         sensitiveHint: true,
       }),
     },
-    async (args: unknown) => {
+    withToolMetrics("sqlite_audit_search", async (args: unknown) => {
       try {
         const authCtx = getAuthContext();
         if (
@@ -94,7 +95,7 @@ export function registerAuditSearchTool(
           structuredContent: { ...structured },
         };
       }
-    },
+    }),
   );
 
   registerToolScopes(new Map([["sqlite_audit_search", ["admin", "full"]]]));

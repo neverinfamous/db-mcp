@@ -10,12 +10,11 @@ import { StartOptionsSchema, resolveServerConfig, getSafeConfig } from "../core/
 export function registerStartCommand(program: Command): void {
   program
     .command("start", { isDefault: true })
-    .alias("../old-adamic/adamic_tests/start")
     .description("Start the db-mcp server (default command)")
     // Transport Options
     .option("-t, --transport <type>", "Transport type: stdio (default), http, sse")
-    .option("-p, --port <port>", "HTTP port (default: 3000)")
-    .option("--server-host <host>", "Host/IP to bind to (default: 127.0.0.1)")
+    .option("-p, --port <port>", "HTTP port (default: 3000; stdio /metrics default: 3105)")
+    .option("--server-host <host>", "Host/IP to bind to (default: 127.0.0.1; stdio /metrics default: 0.0.0.0)")
     .option("--stateless", "Use stateless HTTP mode")
     .option("--enable-hsts", "Enable HSTS header")
     // Authentication Options
@@ -32,7 +31,7 @@ export function registerStartCommand(program: Command): void {
     .option("--spatialite", "Load SpatiaLite extension for GIS capabilities")
     .option("--encryption-key <key>", "Set SQLCipher encryption key for the database")
     // Audit Options
-    .option("--audit-log <path>", "Enable audit logging (JSONL file path, or \"stderr\")")
+    .option("--audit-log <path>", "Enable audit logging (SQLite SystemDb path, or \"stderr\")")
     .option("--audit-redact", "Redact tool arguments in audit entries (default)")
     .option("--audit-no-redact", "Include tool arguments in audit entries")
     .option("--audit-reads", "Also log read-scoped tool invocations")
@@ -44,7 +43,7 @@ export function registerStartCommand(program: Command): void {
     .option("-c, --config <path>", "Load configuration from YAML/JSON file")
     .option("--server-name <name>", "Server name")
     .option("--server-version <version>", "Server version")
-    .option("--metrics-export <type>", "Export metrics at HTTP /metrics")
+    .option("--metrics-export <type>", "Export metrics at HTTP /metrics (stdio defaults to port 3105 on 0.0.0.0)")
     .option("--tool-filter <filter>", "Tool filter string")
     .option("--dry-run", "Preview resolved configuration without starting")
     .action(async (rawOptions: unknown, command: Command) => {

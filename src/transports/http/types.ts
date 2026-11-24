@@ -63,6 +63,9 @@ export interface HttpTransportConfig {
   /** Explicitly bypass auth requirement */
   noAuthEnforcement?: boolean;
 
+  /** Static bearer token for simple HTTP authentication */
+  authToken?: string;
+
   /** Enable Prometheus metrics export at /metrics */
   metricsExport?: "prometheus";
 

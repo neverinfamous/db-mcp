@@ -9,6 +9,7 @@ import { z } from "zod";
 import { AuditDiffBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
+import { withToolMetrics } from "../../metrics-wrapper.js";
 
 interface SnapshotRecord {
   ddl?: string;
@@ -46,7 +47,7 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
             sensitiveHint: true,
           }),
         },
-        async (args: unknown) => {
+        withToolMetrics("sqlite_audit_diff_backup", async (args: unknown) => {
           const authCtx = getAuthContext();
           if (
             authCtx &&
@@ -234,6 +235,6 @@ export function registerDiffBackupTool(_server: McpServer, _backupManager: Backu
               structuredContent: { ...structured },
             };
           }
-        },
+        }),
       );
 }

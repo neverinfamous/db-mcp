@@ -9,6 +9,7 @@ import { AuditGetBackupOutputSchema } from "../../../../adapters/sqlite/schemas/
 import { redactSqlLiterals } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
+import { withToolMetrics } from "../../metrics-wrapper.js";
 
 export function registerGetBackupTool(_server: McpServer, _backupManager: BackupManager): void {
     _server.registerTool(
@@ -32,7 +33,7 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
             sensitiveHint: true,
           }),
         },
-        async (args: unknown) => {
+        withToolMetrics("sqlite_audit_get_backup", async (args: unknown) => {
           const authCtx = getAuthContext();
           if (
             authCtx &&
@@ -90,6 +91,6 @@ export function registerGetBackupTool(_server: McpServer, _backupManager: Backup
             ],
             structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
           };
-        },
+        }),
       );
 }

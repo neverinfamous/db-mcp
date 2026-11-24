@@ -9,6 +9,7 @@ import {
 } from "../../auth/scopes/enforcement.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { withToolMetrics } from "./metrics-wrapper.js";
 
 /**
  * Register built-in server tools (health, info, etc.)
@@ -29,7 +30,7 @@ export function registerBuiltInTools(
   };
 
   // Server info tool
-  server.registerTool("server_info", serverInfoOpts, () => {
+  server.registerTool("server_info", serverInfoOpts, withToolMetrics("server_info", () => {
     const authCtx = getAuthContext();
     if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_info")) {
       throw new InsufficientScopeError(["read"], authCtx.scopes);
@@ -64,7 +65,7 @@ export function registerBuiltInTools(
         },
       ],
     };
-  });
+  }));
 
   // Health check tool
   const healthOpts: Record<string, unknown> = {
@@ -74,7 +75,7 @@ export function registerBuiltInTools(
     annotations: READ_ONLY,
   };
 
-  server.registerTool("server_health", healthOpts, async () => {
+  server.registerTool("server_health", healthOpts, withToolMetrics("server_health", async () => {
     const authCtx = getAuthContext();
     if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_health")) {
       throw new InsufficientScopeError(["read"], authCtx.scopes);
@@ -111,7 +112,7 @@ export function registerBuiltInTools(
         },
       ],
     };
-  });
+  }));
 
   // List adapters tool
   const listAdaptersOpts: Record<string, unknown> = {
@@ -121,7 +122,7 @@ export function registerBuiltInTools(
     annotations: READ_ONLY,
   };
 
-  server.registerTool("list_adapters", listAdaptersOpts, () => {
+  server.registerTool("list_adapters", listAdaptersOpts, withToolMetrics("list_adapters", () => {
     const authCtx = getAuthContext();
     if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "list_adapters")) {
       throw new InsufficientScopeError(["read"], authCtx.scopes);
@@ -146,7 +147,7 @@ export function registerBuiltInTools(
         },
       ],
     };
-  });
+  }));
 
   // Map scopes so these tools don't fail closed
   registerToolScopes(

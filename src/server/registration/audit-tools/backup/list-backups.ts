@@ -7,6 +7,7 @@ import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { AuditListBackupsSchema, AuditListBackupsOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
+import { withToolMetrics } from "../../metrics-wrapper.js";
 
 export function registerListBackupsTool(_server: McpServer, _backupManager: BackupManager): void {
     _server.registerTool(
@@ -25,7 +26,7 @@ export function registerListBackupsTool(_server: McpServer, _backupManager: Back
             sensitiveHint: true,
           }),
         },
-        async (args: unknown) => {
+        withToolMetrics("sqlite_audit_list_backups", async (args: unknown) => {
           const authCtx = getAuthContext();
           if (
             authCtx &&
@@ -81,6 +82,6 @@ export function registerListBackupsTool(_server: McpServer, _backupManager: Back
             ],
             structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
           };
-        },
+        }),
       );
 }

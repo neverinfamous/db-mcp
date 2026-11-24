@@ -10,6 +10,7 @@ import { AuditRestoreBackupOutputSchema } from "../../../../adapters/sqlite/sche
 import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import { redactSqlLiterals, validateDdl } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
+import { withToolMetrics } from "../../metrics-wrapper.js";
 
 interface SnapshotRecord {
   ddl?: string;
@@ -49,7 +50,7 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
             sensitiveHint: true,
           }),
         },
-        async (args: unknown) => {
+        withToolMetrics("sqlite_audit_restore_backup", async (args: unknown) => {
           const authCtx = getAuthContext();
           if (
             authCtx &&
@@ -226,6 +227,6 @@ export function registerRestoreBackupTool(_server: McpServer, _backupManager: Ba
               structuredContent: { ...structured },
             };
           }
-        },
+        }),
       );
 }

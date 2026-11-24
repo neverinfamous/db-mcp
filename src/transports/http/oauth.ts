@@ -4,10 +4,14 @@
  * OAuth 2.1 component initialization and auth middleware application.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
 import { AuthorizationServerDiscovery } from "../../auth/authorization-server-discovery.js";
 import { TokenValidator } from "../../auth/token-validator.js";
-import { createAuthMiddleware } from "../../auth/middleware/index.js";
+import {
+  createAuthMiddleware,
+  extractBearerToken,
+} from "../../auth/middleware/index.js";
 import { SUPPORTED_SCOPES } from "../../auth/scopes/index.js";
 import {
   scopesGrantToolAccess,
@@ -37,7 +41,9 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
   // F-6: Warn when CORS wildcard is combined with auth — risky browser posture
   const corsOrigins = state.config.corsOrigins ?? [];
   const isPubliclyExposed =
-    state.config.oauth.enabled || state.config.noAuthEnforcement;
+    state.config.oauth.enabled ||
+    Boolean(state.config.authToken) ||
+    state.config.noAuthEnforcement;
   if (corsOrigins.includes("*") && isPubliclyExposed) {
     throw new ConfigurationError(
       "Security: CORS wildcard origin ('*') is forbidden when authentication is enabled or enforcement is explicitly disabled. " +
@@ -59,10 +65,69 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
     });
 
     state.app.use(authMiddleware);
+  } else if (state.config.authToken && state.app) {
+    // Constant-time static bearer token authentication
+    const expectedDigest = createHash("sha256")
+      .update(state.config.authToken)
+      .digest();
+    const publicPaths = [
+      "/health",
+      ...(state.config.oauth.publicPaths ?? []),
+    ];
+
+    state.app.use((req, res, next) => {
+      const isPublic =
+        req.path.startsWith("/.well-known/") ||
+        publicPaths.some((p) =>
+          p === "/"
+            ? req.path === "/"
+            : req.path === p || req.path.startsWith(`${p}/`),
+        );
+      if (isPublic) {
+        next();
+        return;
+      }
+
+      const token = extractBearerToken(req.headers.authorization);
+      if (token === null) {
+        res.setHeader(
+          "WWW-Authenticate",
+          'Bearer error="unauthorized", error_description="Bearer token required"',
+        );
+        res.status(401).json({
+          error: "unauthorized",
+          error_description: "Bearer token required",
+        });
+        return;
+      }
+
+      const actualDigest = createHash("sha256").update(token).digest();
+      if (!timingSafeEqual(actualDigest, expectedDigest)) {
+        res.setHeader(
+          "WWW-Authenticate",
+          'Bearer error="invalid_token", error_description="Invalid bearer token"',
+        );
+        res.status(401).json({
+          error: "invalid_token",
+          error_description: "Invalid bearer token",
+        });
+        return;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      req.auth = {
+        sub: "bearer-token",
+        scopes: ["admin"],
+        exp: nowSec + 3600,
+        iat: nowSec,
+      };
+      req.accessToken = token;
+      next();
+    });
   } else if (state.app) {
     logger.warning(
       "No authentication configured for HTTP transport. " +
-        "Set --oauth-enabled for production deployments.",
+        "Set --oauth-enabled or MCP_AUTH_TOKEN for production deployments.",
       { code: "AUTH_NONE" },
     );
   }

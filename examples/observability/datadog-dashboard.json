@@ -99,7 +99,7 @@
     {
       "id": 4,
       "definition": {
-        "title": "P95 Latency (ms)",
+        "title": "Latency Percentiles (P50 / P95 / P99 ms)",
         "title_size": "16",
         "title_align": "left",
         "show_legend": true,
@@ -108,12 +108,26 @@
         "type": "timeseries",
         "requests": [
           {
-            "formulas": [{ "formula": "query1" }],
+            "formulas": [
+              { "alias": "P50", "formula": "p50" },
+              { "alias": "P95", "formula": "p95" },
+              { "alias": "P99", "formula": "p99" }
+            ],
             "queries": [
               {
                 "data_source": "metrics",
-                "name": "query1",
+                "name": "p50",
+                "query": "avg:db_mcp.db_mcp_tool_latency_ms_p50{$tool} by {tool}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "p95",
                 "query": "avg:db_mcp.db_mcp_tool_latency_ms_p95{$tool} by {tool}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "p99",
+                "query": "avg:db_mcp.db_mcp_tool_latency_ms_p99{$tool} by {tool}"
               }
             ],
             "response_format": "timeseries",
@@ -271,7 +285,7 @@
         "type": "query_value",
         "requests": [
           {
-            "formulas": [{ "formula": "completion_tokens / clamp_min(calls, 1)" }],
+            "formulas": [{ "formula": "default_zero(completion_tokens) / clamp_min(default_zero(calls), 1)" }],
             "queries": [
               {
                 "data_source": "metrics",
@@ -361,7 +375,7 @@
         "type": "query_value",
         "requests": [
           {
-            "formulas": [{ "formula": "query1" }],
+            "formulas": [{ "formula": "default_zero(query1)" }],
             "queries": [
               {
                 "data_source": "metrics",
@@ -463,6 +477,37 @@
         ]
       },
       "layout": { "x": 0, "y": 15, "width": 6, "height": 3 }
+    },
+    {
+      "id": 15,
+      "definition": {
+        "title": "Node.js Active Handles",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": false,
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "alias": "Active Handles", "formula": "default_zero(query1)" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "avg:db_mcp.nodejs_active_handles_total{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 15, "width": 6, "height": 3 }
     }
   ]
 }

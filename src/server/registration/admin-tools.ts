@@ -10,6 +10,7 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { formatHandlerError } from "../../utils/errors/index.js";
 import { toSDK } from "../../utils/annotations.js";
+import { withToolMetrics } from "./metrics-wrapper.js";
 
 /**
  * Register administrative tools
@@ -44,7 +45,7 @@ export function registerAdminTools(server: McpServer): void {
         sensitiveHint: true,
       }),
     },
-    (args: unknown) => {
+    withToolMetrics("sqlite_server_config", (args: unknown) => {
       const authCtx = getAuthContext();
       if (
         authCtx &&
@@ -188,7 +189,7 @@ export function registerAdminTools(server: McpServer): void {
           structuredContent: { ...structured },
         };
       }
-    },
+    }),
   );
 
   registerToolScopes(new Map([["sqlite_server_config", ["admin"]]]));

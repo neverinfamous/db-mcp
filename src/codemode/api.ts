@@ -14,7 +14,10 @@
  */
 
 import type { ToolDefinition, RequestContext } from "../types/index.js";
-import type { AuditInterceptor } from "../audit/interceptor.js";
+import {
+  type AuditInterceptor,
+  executeWithToolMetrics,
+} from "../audit/interceptor.js";
 import type { ApiBindings, ApiBindingFn } from "./types.js";
 import { buildProgressContext, sendProgress } from "../utils/progress-utils.js";
 import {
@@ -167,7 +170,11 @@ function createGroupApi(
           );
         }
 
-        return await invokeHandler();
+        return await executeWithToolMetrics(
+          tool.name,
+          normalizedParams,
+          invokeHandler,
+        );
       } catch (error: unknown) {
         return formatHandlerError(error);
       }

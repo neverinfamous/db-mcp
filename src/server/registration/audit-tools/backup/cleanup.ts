@@ -5,6 +5,7 @@ import { getAuthContext } from "../../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { AuditCleanupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
+import { withToolMetrics } from "../../metrics-wrapper.js";
 
 export function registerCleanupTool(_server: McpServer, _backupManager: BackupManager): void {
     _server.registerTool(
@@ -22,7 +23,7 @@ export function registerCleanupTool(_server: McpServer, _backupManager: BackupMa
             sensitiveHint: true,
           }),
         },
-        async () => {
+        withToolMetrics("sqlite_audit_cleanup", async () => {
           const authCtx = getAuthContext();
           if (
             authCtx &&
@@ -48,6 +49,6 @@ export function registerCleanupTool(_server: McpServer, _backupManager: BackupMa
             ],
             structuredContent: result,
           };
-        },
+        }),
       );
 }
