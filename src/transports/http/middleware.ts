@@ -99,7 +99,10 @@ export function setupHostValidation(state: HttpTransportState): void {
   if (!state.app) return;
 
   const allowedHosts = process.env["ALLOWED_HOSTS"]
-    ? process.env["ALLOWED_HOSTS"].split(",").map((h) => h.trim().toLowerCase())
+    ? process.env["ALLOWED_HOSTS"]
+        .split(",")
+        .map((h) => h.trim().toLowerCase())
+        .filter((h) => h.length > 0)
     : [];
 
   state.app.use((req: Request, res: Response, next: () => void) => {

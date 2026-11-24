@@ -285,7 +285,7 @@
         "type": "query_value",
         "requests": [
           {
-            "formulas": [{ "formula": "default_zero(completion_tokens) / clamp_min(default_zero(calls), 1)" }],
+            "formulas": [{ "formula": "default_zero(completion_tokens) / (default_zero(calls) + 0.0000001)" }],
             "queries": [
               {
                 "data_source": "metrics",

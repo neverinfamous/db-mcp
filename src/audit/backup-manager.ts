@@ -40,13 +40,28 @@ import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, 
  *
  * Tools not in this map are audited but don't trigger snapshots.
  */
-const SNAPSHOT_TOOL_ARGS: Record<string, { targetKey: string }> = {
-  sqlite_drop_table: { targetKey: "table" },
-  sqlite_drop_index: { targetKey: "index" },
-  sqlite_drop_view: { targetKey: "viewName" },
-  sqlite_import_csv: { targetKey: "table" },
-  sqlite_backup: { targetKey: "targetPath" },
+const SNAPSHOT_TOOL_ARGS: Record<string, { readonly targetKeys: readonly string[] }> = {
+  sqlite_drop_table: { targetKeys: ["table"] },
+  sqlite_drop_index: { targetKeys: ["index"] },
+  sqlite_drop_view: { targetKeys: ["viewName"] },
+  sqlite_create_csv_table: {
+    targetKeys: ["tableName", "table", "tbl", "name", "vtable", "virtualTable", "target"],
+  },
+  sqlite_backup: { targetKeys: ["targetPath"] },
 };
+
+function resolveSnapshotTarget(
+  mapping: { readonly targetKeys: readonly string[] },
+  args: Record<string, unknown>,
+): string {
+  for (const key of mapping.targetKeys) {
+    const val = args[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val;
+    }
+  }
+  return "unknown";
+}
 
 /** File extension for compressed snapshot files */
 const SNAPSHOT_EXT = ".snapshot.json.gz";
@@ -83,7 +98,7 @@ export class BackupManager {
    * Check if a tool should receive a pre-mutation snapshot.
    */
   shouldSnapshot(toolName: string): boolean {
-    return this.config.enabled && toolName in SNAPSHOT_TOOL_ARGS;
+    return this.config.enabled && Object.hasOwn(SNAPSHOT_TOOL_ARGS, toolName);
   }
 
   /**
@@ -101,11 +116,12 @@ export class BackupManager {
     if (!this.shouldSnapshot(toolName)) return undefined;
 
     try {
-      const mapping = SNAPSHOT_TOOL_ARGS[toolName];
+      const mapping = Object.hasOwn(SNAPSHOT_TOOL_ARGS, toolName)
+        ? SNAPSHOT_TOOL_ARGS[toolName]
+        : undefined;
       if (!mapping) return undefined;
 
-      const rawTarget = args[mapping.targetKey];
-      const target = typeof rawTarget === "string" ? rawTarget : "unknown";
+      const target = resolveSnapshotTarget(mapping, args);
 
       return await this.captureObjectSnapshot(
         logAs ?? toolName,

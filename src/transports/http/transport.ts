@@ -192,6 +192,7 @@ export class HttpTransport {
               // Set HTTP server timeouts to prevent slowloris-style DoS attacks
               if (this.state.httpServer) {
                 this.state.httpServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
+                this.state.httpServer.requestTimeout = HTTP_REQUEST_TIMEOUT_MS;
                 this.state.httpServer.keepAliveTimeout =
                   HTTP_KEEP_ALIVE_TIMEOUT_MS;
                 this.state.httpServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;

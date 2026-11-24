@@ -69,6 +69,27 @@ export async function startServerTransport(
   }
 }
 
+function isAllowedStdioMetricsHost(
+  hostname: string | undefined,
+  bindHost: string,
+  allowedHosts: readonly string[],
+): boolean {
+  if (hostname === undefined) return false;
+  if (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    allowedHosts.includes(hostname)
+  ) {
+    return true;
+  }
+  return (
+    bindHost === "0.0.0.0" &&
+    allowedHosts.length === 0 &&
+    (hostname === "host.docker.internal" || isPrivateIpv4Literal(hostname))
+  );
+}
+
 async function startStdioMetricsServer(
   config: McpServerConfig,
 ): Promise<ServerTransportHandle> {
@@ -97,17 +118,7 @@ async function startStdioMetricsServer(
   // Protect stdio /metrics endpoint from DNS rebinding attacks (fail closed)
   app.use((req, res, next) => {
     const hostname = parseHostHeaderHostname(req.headers.host);
-    if (
-      hostname !== undefined &&
-      (hostname === "localhost" ||
-        hostname === "127.0.0.1" ||
-        hostname === "::1" ||
-        allowedHosts.includes(hostname) ||
-        (host === "0.0.0.0" &&
-          allowedHosts.length === 0 &&
-          (hostname === "host.docker.internal" ||
-            isPrivateIpv4Literal(hostname))))
-    ) {
+    if (isAllowedStdioMetricsHost(hostname, host, allowedHosts)) {
       next();
       return;
     }
@@ -135,6 +146,7 @@ async function startStdioMetricsServer(
     );
   });
   metricsServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
+  metricsServer.requestTimeout = HTTP_REQUEST_TIMEOUT_MS;
   metricsServer.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
   metricsServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
   metricsServer.on("error", (err) => {
