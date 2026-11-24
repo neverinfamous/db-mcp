@@ -32,15 +32,20 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 
 ## 🧪 Testing Protocol
 
-The project has a robust testing framework located in `test-server/` (generated from `test-server/scripts/test-manifest.ts` via `test-server/scripts/generate-tests.ts`). Tests are split into:
-- **Code Mode Testing**: [`test-server/test-codemode/AGENT_README.md`](test-server/test-codemode/AGENT_README.md) - Deterministic validation strictly via `sqlite_execute_code`.
-- **Direct Tool Group Testing**: [`test-server/test-tool-groups/AGENT_README.md`](test-server/test-tool-groups/AGENT_README.md) - Explicit direct MCP tool call validation.
-- **Advanced Stress Testing**: [`test-server/test-advanced/AGENT_README.md`](test-server/test-advanced/AGENT_README.md) - Second-pass edge cases, boundary testing, payload optimization.
-- **Usability & Fuzzing**: [`test-server/test-usability/AGENT_README.md`](test-server/test-usability/AGENT_README.md) - Prompt tuning and schema/hallucination fuzzing (`test-usability/` and `test-usability-direct/`).
+The project has a robust testing framework located in `test-server/` (generated from `test-server/scripts/test-manifest.ts` via `test-server/scripts/generate-tests.ts`). Tests are strictly separated into **Determinative (Zero Fuzzing)** vs. **Fuzzy (Thorough Organic Fuzzing)** suites:
+
+- **Determinative Testing (Zero Fuzzing — Strict Schema Adherence)**:
+  - **Code Mode Logic**: [`test-server/test-codemode/AGENT_README.md`](test-server/test-codemode/AGENT_README.md) - Sandbox isolation, fail-closed `readonly`, multi-step workflows, and JS-to-SQLite type fidelity via `sqlite_execute_code` ONLY.
+  - **Advanced Stress**: [`test-server/test-advanced/AGENT_README.md`](test-server/test-advanced/AGENT_README.md) - Second-pass edge cases, boundary testing, Native (`188`) vs. WASM (`162`) parity, and payload optimization via `sqlite_execute_code` ONLY.
+  - **Direct Tool Group Audits**: [`test-server/test-tool-groups/AGENT_README.md`](test-server/test-tool-groups/AGENT_README.md) - Exhaustive happy path, boundary, Direct-vs-Code-Mode isolation, and structured domain errors via direct `sqlite_*` MCP calls ONLY.
+- **Fuzzy Testing (Thorough Fuzzing & Anti-Hallucination)**:
+  - **Code Mode Fuzzing**: [`test-server/test-usability/AGENT_README.md`](test-server/test-usability/AGENT_README.md) - Positional/alias/type/wrapper/identifier/readonly fuzzing via `sqlite_execute_code` ONLY.
+  - **Direct MCP Fuzzing**: [`test-server/test-usability-direct/AGENT_README.md`](test-server/test-usability-direct/AGENT_README.md) - JSON payload fuzzing via direct `sqlite_*` MCP calls ONLY, enforcing `allowSwappedSchema = false` and sentinel-free `buildValidatedPreprocessSchema()`.
 
 ### Testing Directives for Agents:
-- **Pre-requisite**: Always reset the testing database (`node test-server/scripts/reset-database.mjs`) before running manual test flows.
+- **Pre-requisite**: Always reset the testing database (`node test-server/scripts/reset-database.mjs`) before running manual test flows, or preserve the `13`-object baseline in `data/test.db` by targeting `schema: "temp"` and cleaning up in `try/finally`.
 - **Active Connection Lock**: The MCP server holds a lock on the database. Ensure your Code Mode scripts explicitly drop any `temp_*` tables created during testing *before* running the reset script.
+- **Targeted Live MCP Server Refresh**: After rebuilding `dist/` (`pnpm run build:js`; `pnpm run build:types`), Antigravity agents refresh the targeted `db-mcp` server directly via the host cleanup utility using non-interactive CLI flags only (`--mcp db-mcp`; NEVER pass `-i`/`--interactive`, which requires a human TTY and fails for agents; Antigravity auto-respawns and reconnects in ~5–15 seconds, verified via `server_info`). Never kill `--mcp all` or `--all-node`, and do NOT pause to ask the user to click Refresh unless `mcp_config.json` changed or tool-list schema refresh is required.
 - **Sequential Validation Gates**: Run `pnpm run lint`, `pnpm run typecheck`, `pnpm test`, and `pnpm run test:e2e` strictly sequentially (never concurrently).
 - **Code Over Docs**: If code deviates from standards (e.g., raw errors instead of structured, failing Zod validation), fix the code. Only update markdown instructions if the code is mathematically/logically correct but docs are wrong.
 - **Scratch Isolation**: Track session test coverage in your conversation scratch directory rather than creating temporary files inside the repository.

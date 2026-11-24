@@ -1,15 +1,16 @@
 # db-mcp Usability & Hallucination Testing Rules
 
-<!-- [BOUNDARY]: Agent-optimized guide for Usability Testing -->
+<!-- [BOUNDARY]: Agent-optimized guide for Fuzzy Code Mode Usability Testing -->
 
 > [!IMPORTANT]
-> **GOAL:** Harden the codebase against LLM hallucinations by fuzzing inputs.
+> **GOAL:** Thoroughly harden Code Mode (`sqlite_execute_code`) against LLM hallucinations and parameter drift via intentional organic fuzzing — **Fuzzy Mode**.
 
 ## Execution Rules
 
-- **Execution Constraint:** You MUST execute all tests using ONLY `sqlite_execute_code`.
-- **Fuzzing Directive:** Do not script out perfect payloads. Provide messy, ambiguous parameters to discover where the agent hallucinates schema requirements.
-- **Healing Mandate:** If an agent hallucinates, do not just "report" it. **Fix the code** (harden the Zod schema, improve error messages, update hints).
+- **Execution Constraint:** Execute ALL tests using **ONLY `sqlite_execute_code`**. Never call direct `sqlite_*` MCP tools.
+- **Thorough Code Mode Fuzzing:** Do not limit tests to clean schema-compliant calls. Intentionally fuzz positional shorthands, swapped positional arguments, leading/trailing options objects, missing `await`, `METHOD_ALIASES`, parameter aliases/case-drift (`tableName`, `tbl`, `col`, `where`, `sql`), unexpected JS types (`"10"`, `"true"`, `Set`, `Map`, boxed primitives, `null`, `undefined`, `""`, `{}`), `readonly`/`readOnly`/`read_only` variants, and dotted identifiers (`main.table`, `table.column`, `dot.test`).
+- **Healing & Isolation Mandate:** Harden Layers 1–4 permanently (`*ValidationSchema`, `src/codemode/normalization/**`, `METHOD_ALIASES`, sandbox proxies) while gating Code Mode heuristics strictly behind `context.isCodeMode === true` so `*DirectValidationSchema` strictness is never weakened. Every call must recover cleanly or return a structured `{ success: false, error, code, category, suggestion, recoverable }` error — never raw `-32602` or `"received symbol"`. Add targeted Vitest regression tests for every fix.
+- **Targeted Live Server Refresh:** After rebuilding `dist/` (`pnpm run build:js`; `pnpm run build:types`), refresh `db-mcp` using non-interactive CLI flags (`bun C:\Users\chris\Desktop\adamic\.agents\scripts\cleanup-processes.ts --mcp db-mcp`; NEVER use `-i`/`--interactive`, which requires a human TTY; wait ~10s via `schedule` and verify `server_info`; never `--mcp all`/`--all-node`/raw `Stop-Process`, and never pause to ask the user to click Refresh for a `dist/` reload).
 
 ## Commit Scope
-Use `commit.ts` with `--msg "test(usability): ..."` when pushing fixes discovered here.
+Commit explicit modified paths locally (`--add <paths...>`, never `--add .`, never push) via `commit.ts` with `--msg "fix(usability): ..."`.

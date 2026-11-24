@@ -11,36 +11,36 @@ const TEST_DIR = path.resolve('./test-server');
 const DIRECTORY_CONFIGS: Record<TestDirectory, DirectoryConfig> = {
   "test-advanced": {
     titleType: "Advanced Stress Testing",
-    executionMode: "Execute ALL tests below using ONLY code mode (`sqlite_execute_code`) with strict schema adherence (no usability fuzzing). These are second-pass stress tests — basic checklists must pass first. Do not skip tests. Return an aggregated `failures` array.",
-    coverageMatrixHeaders: ["Tool", "Code Mode (Happy Path)", "Code Mode (Domain Error/Zod Error)"],
+    executionMode: "Execute ALL tests below using ONLY Code Mode (`sqlite_execute_code`) with strict schema adherence (NO usability fuzzing). These are thorough second-pass deterministic stress tests — do not skip tools. Return an aggregated `failures` array.",
+    coverageMatrixHeaders: ["Tool", "Happy Path", "Edge / Boundary", "Structured Error"],
     commitScope: "advanced",
     useCodeModeNamespace: true,
   },
   "test-usability": {
     titleType: "Usability & Hallucination Test",
-    executionMode: "Organically test the tool group using ONLY code mode (`sqlite_execute_code`), intentionally fuzzing the inputs to discover agent hallucinations, and permanently hardening the codebase against them.",
-    coverageMatrixHeaders: ["Tool", "Fuzz Call", "Hallucination Found", "Fix Applied"],
+    executionMode: "Organically test the tool group using ONLY Code Mode (`sqlite_execute_code`), thoroughly fuzzing positional/alias/type/wrapper/identifier/readonly inputs across Layers 1–4 to uncover hallucinations and harden the codebase while preserving `*DirectValidationSchema` strictness.",
+    coverageMatrixHeaders: ["Tool", "Code Mode Fuzz Call", "Hallucination / Gap", "Fix & Regression Test"],
     commitScope: "usability",
     useCodeModeNamespace: true,
   },
   "test-tool-groups": {
     titleType: "Tool Group Audit",
-    executionMode: "Systematically test each tool in the group using direct MCP tool calls with strict schema adherence (no usability fuzzing) for boundary conditions, edge cases, and proper domain error throwing.",
-    coverageMatrixHeaders: ["Tool", "Happy Path", "Edge Case", "Domain Error/Zod Error"],
+    executionMode: "Systematically test EVERY tool below using ONLY direct MCP tool calls (`call_mcp_tool`) with strict schema adherence (NO usability fuzzing) across happy paths, options, boundary conditions, Direct-vs-Code-Mode isolation, and structured domain/Zod errors.",
+    coverageMatrixHeaders: ["Tool", "Happy Path", "Edge / Boundary", "Structured Error"],
     commitScope: "tool-groups",
     useCodeModeNamespace: false,
   },
   "test-codemode": {
     titleType: "Code Mode Integration Test",
-    executionMode: "Test Code Mode sandbox isolation, complex logic execution, and return type fidelity.",
-    coverageMatrixHeaders: ["Test Case", "Sandbox Secure", "Logic Verified"],
+    executionMode: "Test Code Mode (`sqlite_execute_code`) with strict schema adherence (NO usability fuzzing): V8 `isolated-vm` sandbox isolation, memory/timeout/result limits, fail-closed `readonly` barriers, multi-step workflows, JS-to-SQLite type fidelity, Native vs. WASM discovery, and structured errors.",
+    coverageMatrixHeaders: ["Tool", "Sandbox Isolation", "Readonly & Types", "Structured Error"],
     commitScope: "codemode",
     useCodeModeNamespace: false,
   },
   "test-usability-direct": {
     titleType: "Direct Usability & Hallucination Test",
-    executionMode: "Organically test the tool group using ONLY direct MCP tool calls, intentionally fuzzing the inputs to discover agent hallucinations, and permanently hardening the codebase against them.",
-    coverageMatrixHeaders: ["Tool", "Fuzz Call", "Hallucination Found", "Fix Applied"],
+    executionMode: "Organically test the tool group using ONLY direct MCP tool calls (`call_mcp_tool`), thoroughly fuzzing JSON payloads (aliases, case-drift, wrappers, type coercions, empty/malformed values, dotted identifiers) while enforcing the Direct vs. Code Mode boundary (`allowSwappedSchema = false`) and sentinel-free `buildValidatedPreprocessSchema()`.",
+    coverageMatrixHeaders: ["Tool", "Direct Fuzz Call", "Hallucination / Boundary Gap", "Fix & Regression Test"],
     commitScope: "usability",
     useCodeModeNamespace: false,
   }
@@ -173,8 +173,8 @@ function renderCoordinatorContent(
     directory === 'test-usability' || directory === 'test-usability-direct';
 
   const phaseBoundaryRule = isDirectExecution
-    ? '3. **Phase-Boundary MCP Server Refresh Rule:** Because only one tool group can be enabled at a time in `mcp_config.json` (`--tool-filter`) for direct MCP tool testing and agents CANNOT restart or refresh MCP servers in Antigravity, you **MUST STOP at the end of each phase (`## Phase: <group>`)**, report the phase summary and cumulative running tally (`X Prompt Fixes / Y Code Fixes`), and ask the user to enable the next tool group in `mcp_config.json` and manually click **Refresh** in the Antigravity UI before starting the next phase. Do NOT stop to refresh mid-phase unless strictly unavoidable.'
-    : '3. **Phase-Boundary MCP Server Refresh Rule:** Code Mode (`sqlite_execute_code`, `codemode` group) injects all capability-supported `sqlite.<group>.*` namespaces via `adapter.getAvailableToolDefinitions()` regardless of `--tool-filter`, so `mcp_config.json` does not require per-group switching between phases once `sqlite_execute_code` is enabled. Continue sequentially across phases unless the user\'s starter prompt requests phase-end stops or live-server code reload is explicitly needed; if a live MCP server refresh is ever needed, pause at a phase boundary and ask the user to click **Refresh** in the Antigravity UI (agents CANNOT restart MCP servers).';
+    ? '3. **Phase-Boundary Tool-Filter vs. Self-Refresh Rule:** Agents CAN self-refresh `db-mcp` after rebuilding `dist/` (do **NOT** stop or ask the user to click Refresh for `dist/` reloads — run non-interactive flags `bun C:\\Users\\chris\\Desktop\\adamic\\.agents\\scripts\\cleanup-processes.ts --mcp db-mcp`, NEVER `-i`/`--interactive`, wait via `schedule` `DurationSeconds: 10`, and verify `server_info`). **STOP at the end of each phase (`## Phase: <group>`) ONLY** when `--tool-filter` in `mcp_config.json` must be switched for direct MCP tool testing (agents cannot edit `mcp_config.json`, and tool-list schema changes require UI **Refresh** after editing `mcp_config.json`); report the phase summary, running tally, and the next `--tool-filter` group to enable.'
+    : '3. **Continuous Chaining & Targeted Self-Refresh Rule:** Code Mode (`sqlite_execute_code`, `codemode` group) injects all capability-supported `sqlite.<group>.*` namespaces via `adapter.getAvailableToolDefinitions()` regardless of `--tool-filter`, so `mcp_config.json` does not require per-group switching between phases. Chain continuously across phases; whenever `src/` or instruction markdown changes and live re-verification against `db-mcp` is needed, rebuild `dist/` (`pnpm run build:js`; `pnpm run build:types`) and self-refresh the targeted server using non-interactive CLI flags (`bun C:\\Users\\chris\\Desktop\\adamic\\.agents\\scripts\\cleanup-processes.ts --mcp db-mcp`; NEVER `-i`/`--interactive`, which hangs without a TTY; Antigravity auto-respawns and reconnects in ~5–15s; wait via `schedule` `DurationSeconds: 10` — never `Start-Sleep`/`sleep` — and verify `server_info` shows `adapters[0].connected === true`). Never ask the user to click Refresh unless `mcp_config.json` changed.';
 
   const lines: string[] = [
     `# db-mcp ${titleType} - Workflow Coordinator`,
@@ -216,13 +216,13 @@ function renderCoordinatorContent(
     '   - **Dual-Schema MCP Registration Rule:** NEVER wrap exported MCP `inputSchema` objects in top-level `z.preprocess(...)`, `.transform(...)`, or `.default({})` — `McpServer` requires a top-level `.strict()` `ZodObject` to preserve `tools/list` JSON Schema property descriptions and types. Pair a pure `.strict()` `ZodObject` registration schema with a handler-side `*ValidationSchema` when input preprocessing or alias mapping is needed.',
     '   - **Structured Domain Errors & File Limits:** Return structured `{ success: false, error, code, category, recoverable }` error payloads (or format Zod errors via `formatHandlerError`) instead of leaking raw unhandled exceptions or MCP `-32602` frames where domain errors are expected. Keep all `src/` files `<= 500` lines. In Vitest unit tests that call `adapter.registerTools(...)` with partial group filters, call `clearToolScopes()` from `src/auth/scopes/enforcement.js` in `afterEach` so shared `isolate: false` workers are not polluted.',
     '',
-    '3. **Environment Immutability & Artifact Cleanup:** DO NOT modify `mcp_config.json` or run server restart scripts (e.g., `restart-mcp.ts`). Write temporary scripts/notes only to `<Artifact Directory>/scratch/` (never repository root). If `ALLOWED_IO_ROOTS` requires `.agents/scratch` or `C:\\Users\\chris\\Desktop\\db-mcp\\data` for file import/export/backup tool tests, delete all temporary `.db`, `.csv`, `.json`, and backup artifacts immediately after testing and NEVER stage scratch files.',
+    '3. **Environment Immutability, Targeted Refresh & Artifact Cleanup:** DO NOT modify `mcp_config.json` or run `-i`/`--interactive` (requires a human TTY and fails for agents), `--mcp all`, `--all-node`, `process.exit(0)`, or raw `Stop-Process -Name node`. To reload `db-mcp` after rebuilding `dist/`, use non-interactive CLI flags targeting **only** `db-mcp` via `bun C:\\Users\\chris\\Desktop\\adamic\\.agents\\scripts\\cleanup-processes.ts --mcp db-mcp`, wait ~10s via `schedule` (`DurationSeconds: 10`, never `Start-Sleep`/`sleep`), and confirm `server_info` shows `adapters[0].connected === true`. Write temporary scripts/notes only to `<Artifact Directory>/scratch/` (never inside the repository). For `ALLOWED_IO_ROOTS` file tests in `C:\\Users\\chris\\Desktop\\db-mcp\\data`, delete temporary `.db`, `.csv`, `.json`, and backup artifacts immediately afterward and NEVER stage scratch files.',
     '',
-    '4. **Code Fixes & Sequential `pnpm` Verification (No Mid-Phase Refresh Pause):** This project uses **`pnpm`** exclusively (NEVER `bun install` or `bun test`). Do NOT run full `pnpm test`, `pnpm run check`, or `pnpm run build` (the coordinator runs the full suite at the end). Whenever you modify code or tests, verify fixes via Vitest unit/integration tests (using direct handlers or `McpServer` + `InMemoryTransport`, since the live MCP server runs pre-edit code until refreshed). Run **sequentially** (never concurrently):',
-    '   1. `pnpm vitest run <corresponding_test_files>`',
+    '4. **Code Fixes, Sequential `pnpm` Verification & Targeted Self-Refresh:** This project uses **`pnpm`** exclusively (NEVER `bun install` or `bun test`). Do NOT run full `pnpm test`, `pnpm run check`, or full `pnpm run build` unless needed (the coordinator runs the final gate). Whenever you modify code or tests, run **sequentially** (never concurrently):',
+    '   1. `pnpm exec vitest run <corresponding_test_files>`',
     '   2. `pnpm run lint`',
     '   3. `pnpm run typecheck`',
-    '   Do **NOT** pause mid-file to ask the user to click Refresh in the Antigravity UI unless live-server re-verification cannot be covered in Vitest.',
+    '   When `src/` or instruction markdown changed and live verification against `db-mcp` is needed, rebuild `dist/` sequentially (`pnpm run build:js`; `pnpm run build:types`) and self-refresh `db-mcp` via non-interactive `bun C:\\Users\\chris\\Desktop\\adamic\\.agents\\scripts\\cleanup-processes.ts --mcp db-mcp` (NEVER `-i`/`--interactive`) + `schedule` (`DurationSeconds: 10`) + `server_info` check — do **NOT** stop to ask the user to click Refresh for a `dist/` rebuild.',
     '',
     '5. **Read-Only Checklists & SSoT Prompt Fixes:** `{test_file}` and `coordinator-workflow.md` are **strictly read-only** — NEVER edit generated `.md` files directly or check `[ ]` boxes inside them. For genuine prompt defects, fix the SSoT partial in `test-server/scripts/content/*.content.md` (or `test-server/scripts/test-manifest.ts`) and run `pnpm exec tsx test-server/scripts/generate-tests.ts` (if editing `src/constants/server-instructions/markdown/*.md`, also run `pnpm run generate:instructions`).',
     '',

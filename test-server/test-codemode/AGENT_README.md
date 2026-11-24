@@ -1,14 +1,16 @@
 # db-mcp Code Mode Integration Testing Rules
 
-<!-- [BOUNDARY]: Agent-optimized guide for Code Mode Testing -->
+<!-- [BOUNDARY]: Agent-optimized guide for Determinative Code Mode Testing -->
 
 > [!IMPORTANT]
-> **GOAL:** Validate sandbox isolation and `sqlite_execute_code` fidelity.
+> **GOAL:** Thoroughly validate V8 `isolated-vm` sandbox isolation, fail-closed `readonly` barriers, multi-step logic execution, and JS-to-SQLite type fidelity — **Determinative Mode (Zero Fuzzing)**.
 
 ## Execution Rules
 
-- **Execution Constraint:** You MUST execute all tests using ONLY `sqlite_execute_code`.
-- **Focus:** Verify that complex logic executes reliably inside the sandbox and that return types exactly match the `sqlite` backend engine's guarantees.
+- **Execution Constraint:** Execute ALL tests using **ONLY `sqlite_execute_code`** (`call_mcp_tool` on `db-mcp`). Do NOT call direct `sqlite_*` tools or shell scripts as a substitute.
+- **Zero Fuzzing:** Adhere strictly to documented `sqlite_execute_code` parameters (`code`, `timeout`, `readonly`) and documented `sqlite.<group>.*` signatures in `tool-reference.md` and `src/adapters/sqlite/schemas/`. Open-ended fuzzing belongs exclusively in `test-usability/`.
+- **Thorough Coverage:** Exercise prototype immutability, blocked Node/host escapes (`require`, `process`, `import()`, `Function`, `eval`), `timeout` / memory / `maxResultSize` caps, `readonly: true` blocking, Native (`188`) vs. WASM (`162`) namespace discovery, multi-step transactions, JS-to-SQLite round-trips (`NULL`, ints, floats, Unicode, `Uint8Array`, JSONB, ISO dates), and structured domain errors.
+- **Targeted Live Server Refresh:** When `src/` or compiled instructions change and live verification is needed, run `pnpm exec vitest run <affected>`, `pnpm run lint`, `pnpm run typecheck`, `pnpm run build:js`, and `pnpm run build:types` sequentially, then refresh `db-mcp` using non-interactive CLI flags (`bun C:\Users\chris\Desktop\adamic\.agents\scripts\cleanup-processes.ts --mcp db-mcp`; NEVER use `-i`/`--interactive`, which requires a human TTY; wait ~10s via `schedule` and verify `server_info`; never `--mcp all`/`--all-node`/raw `Stop-Process`, and never pause to ask the user to click Refresh for a `dist/` reload).
 
 ## Commit Scope
-Use `commit.ts` with `--msg "test(codemode): ..."` when pushing fixes discovered here.
+Commit explicit modified paths locally (`--add <paths...>`, never `--add .`, never push) via `commit.ts` with `--msg "fix(codemode): ..."`.

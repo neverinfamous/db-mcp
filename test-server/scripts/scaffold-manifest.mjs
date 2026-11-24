@@ -27,7 +27,7 @@ for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
             directory: "test-advanced",
             group: group,
             tools: chunk,
-            contentPartial: "test-advanced-fuzzing.content.md"
+            contentPartial: "test-advanced.content.md"
         });
         newFiles.push({
             filename: `test-tool-groups-${group}-part${part}.md`,
@@ -36,12 +36,19 @@ for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
             tools: chunk,
             contentPartial: "test-tool-groups.content.md"
         });
+        newFiles.push({
+            filename: `test-usability-direct-${group}-part${part}.md`,
+            directory: "test-usability-direct",
+            group: group,
+            tools: chunk,
+            contentPartial: "test-usability-direct.content.md"
+        });
         part++;
     }
 }
 
 newFiles.push({
-    filename: `test-codemode-sandbox.md`,
+    filename: `test-codemode-codemode-part1.md`,
     directory: "test-codemode",
     group: "codemode",
     tools: ["sqlite_execute_code"],
