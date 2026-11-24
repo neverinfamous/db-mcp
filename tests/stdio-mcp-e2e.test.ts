@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
   CallToolResultSchema,
+  ProgressNotificationSchema,
   ResourceUpdatedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import * as fs from "node:fs";
@@ -215,6 +216,21 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
         { ALLOWED_IO_ROOTS: tempDir },
       );
 
+      // [INVARIANT] Register a direct ProgressNotificationSchema handler rather than relying solely on
+      // callTool({ onprogress }), because MCP SDK's Protocol._onnotification dispatches notifications via
+      // Promise.resolve().then(...) while _onresponse synchronously deletes _progressHandlers. When bursty
+      // stdio tools (e.g. sqlite_read_query stream) coalesce notifications and response into one pipe chunk
+      // under load, synchronous _onresponse deletion drops queued _onprogress callbacks.
+      let activeEvents: Array<{ progress: number; total?: number }> = [];
+      client.setNotificationHandler(ProgressNotificationSchema, (notif) => {
+        const p = notif.params;
+        activeEvents.push(
+          p.total !== undefined
+            ? { progress: p.progress, total: p.total }
+            : { progress: p.progress },
+        );
+      });
+
       try {
         await client.callTool({ name: "sqlite_migration_init", arguments: {} });
 
@@ -285,21 +301,17 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
 
         for (const tc of cases) {
           const events: Array<{ progress: number; total?: number }> = [];
+          activeEvents = events;
           const res = await client.callTool(
             { name: tc.name, arguments: tc.args },
             CallToolResultSchema,
             {
-              onprogress: (p) => {
-                events.push(
-                  p.total !== undefined
-                    ? { progress: p.progress, total: p.total }
-                    : { progress: p.progress },
-                );
-              },
+              // Keep onprogress defined so Protocol.request attaches _meta.progressToken on the wire.
+              onprogress: () => {},
             },
           );
           expect(res.isError, `${tc.name} returned isError`).toBeFalsy();
-          await new Promise((r) => setTimeout(r, 100));
+          await new Promise((r) => setTimeout(r, 50));
           expect(
             events.length,
             `${tc.name} expected >= ${tc.minEvents} progress events, got ${events.length}`,
