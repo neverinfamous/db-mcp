@@ -1,8 +1,13 @@
 ---
 name: dd-monitors
-description: Monitor management - list, search, file-based create, and alerting best practices.
+description: >
+  Datadog monitors and alerting. List and search monitors, create or update them
+  from files, tune thresholds and notifications, and apply alerting best practices.
+  Use for a Datadog monitor or alert request ("create a datadog monitor", "this
+  alert is flapping", "audit our monitors"). Not for Prometheus or New Relic alerts,
+  or for health checks inside an application.
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
   author: datadog-labs
   repository: https://github.com/datadog-labs/agent-skills
   tags: datadog,monitors,alerting,alerts,dd-monitors
@@ -131,7 +136,7 @@ Threshold: {{threshold}}
 
 ## NEVER Delete Monitors Directly
 
-Use safe deletion workflow (same as dashboards):
+Use a safe mark-for-deletion workflow before deleting (`pup monitors update <monitor-id> --file monitor.json` after user confirmation):
 
 ```python
 def safe_mark_monitor_for_deletion(monitor_id: str, client) -> bool:
@@ -164,11 +169,11 @@ def safe_mark_monitor_for_deletion(monitor_id: str, client) -> bool:
 ## Audit Monitors
 
 ```bash
-# Find monitors without owners
-pup monitors list | jq '.[] | select(.tags | contains(["team:"]) | not) | {id, name}'
+# Find monitors without owners (if installed pup returns a flat array instead of {data: [...]}, replace .data[] with .[])
+pup monitors list | jq '.data[] | select(.tags | contains(["team:"]) | not) | {id, name}'
 
 # Find noisy monitors (high alert count)
-pup monitors list | jq 'sort_by(.overall_state_modified) | .[:10] | .[] | {id, name, status: .overall_state}'
+pup monitors list | jq '.data | sort_by(.overall_state_modified) | .[:10] | .[] | {id, name, status: .overall_state}'
 ```
 
 ## Downtime vs Muting

@@ -245,7 +245,7 @@ The `dd-audit` directory contains several skills for investigating Datadog Audit
 
 #### Prerequisites
 
-These skills use the Datadog Audit REST API directly (no `pup audit` command exists yet). You need an API key + App key with `audit_logs_read` scope:
+These skills use `pup audit-logs` (or the Datadog Audit REST API) with `audit_logs_read` scope:
 
 ```bash
 export DD_API_KEY=<your-api-key>

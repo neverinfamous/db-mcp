@@ -66,10 +66,11 @@ COPY LICENSE ./
 # Create data directory for SQLite database with proper permissions
 RUN mkdir -p /app/data && chmod 700 /app/data
 
-# Create non-root user for security
+# Create non-root user for security (only /app and /app/data need non-root write ownership;
+# keeping dist/ and node_modules/ root-owned read-only avoids overlayfs copy-up and hardens runtime)
 RUN addgroup -g 1001 -S appgroup && \
     adduser -u 1001 -S appuser -G appgroup && \
-    chown -R appuser:appgroup /app
+    chown appuser:appgroup /app /app/data
 
 # Set environment variables
 ENV NODE_ENV=production

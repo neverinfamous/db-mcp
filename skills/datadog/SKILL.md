@@ -1,182 +1,113 @@
 ---
 name: datadog
-version: 2.0.0
+version: 3.0.0
 tags:
   - "agent-skill"
+compatibility: "pup CLI (local v1.6.2; upstream v2.6.1+), Node.js 22+ for npx @datadog/pup, Docker/WSL2"
 description: |
-  Use when working with Datadog: monitoring, dashboards, APM, logs, RUM, SLOs, downtimes, 
-  or auth via the pup CLI.
-  Triggers on: "Datadog", "DD_API_KEY", "pup", "monitors", "APM", "RUM", "SLO", "downtime".
-  Do NOT trigger for generic observability/tracing without Datadog explicitly mentioned (use opentelemetry instead).
-dependencies: "node>=18"
+  Datadog monitoring, dashboards, APM, logs, RUM, SLOs, Audit Trail, downtimes, WSL2 agent hardening, and `pup` CLI workflows (`v1.6.2` local / `v2.6.1+` vNext). Use when working with Datadog resources, `DD_API_KEY`, `pup`, Datadog app URLs, or Datadog container integrations. Do NOT trigger for generic observability/tracing without Datadog explicitly mentioned (use opentelemetry instead).
 references:
+  - dd-pup
   - dd-monitors
   - dd-logs
+  - dd-audit
+  - dd-docs
   - dd-apm
-  - dd-pup
-  - dd-software-delivery
-  - agent-observability
 ---
 
-# Datadog Skills
+# Datadog Skills (`pup v1.6.2` Local / `v2.6.1+` vNext)
 
-Unified guide for interacting with Datadog via the `pup` CLI.
+Unified guide for interacting with Datadog via the `pup` CLI and hardening Datadog Agent deployments on WSL2 Docker hosts. Load specialized sub-skills as needed: [`dd-pup`](dd-pup/SKILL.md), [`dd-monitors`](dd-monitors/SKILL.md), [`dd-logs`](dd-logs/SKILL.md), [`dd-audit`](dd-audit/SKILL.md), [`dd-docs`](dd-docs/SKILL.md), and [`dd-apm`](dd-apm/SKILL.md).
 
-<instructions>
 ## Security Gates (CRITICAL)
 
 > [!CAUTION]
 > **HITL GATE**: Stop and ask the user for explicit confirmation before:
 > - Creating or modifying downtimes (`pup downtime create`)
-> - Muting/deleting monitors
-> - Any operation that modifies production alerting state
+> - Muting/deleting monitors or modifying production dashboards/alerting state
+> - Trusting unlisted hostnames via `--trust-site` or `trusted_sites` (verify the exact hostname first so API credentials never leak to a lookalike host)
 >
-> **Secrets**: NEVER log, echo, or commit `DD_API_KEY` or `DD_APP_KEY`. Use env vars exclusively.
+> - **Secrets**: Never log, echo, or commit `DD_API_KEY` or `DD_APP_KEY`; configure secrets via env vars or CI secret stores outside the agent session.
+> - **Agent Auto-Approval Hazard (`pup v1.6.2+ & v2.x`)**: When `pup` detects an agent environment (already active in local `1.6.2`), it defaults to JSON output and auto-approves confirmation prompts unless `--no-agent` or `--read-only` is passed. Always pass `--read-only` for read-only investigations and obtain HITL approval before running mutating commands.
 
-Before performing any Datadog operations via CLI, ensure the required authentication variables are set:
-- **DD_API_KEY**: Datadog API key
-- **DD_APP_KEY**: Datadog Application key
-- **DD_SITE**: Datadog site (e.g., `datadoghq.com`, `us5.datadoghq.com`)
+Required auth env vars (when not using `pup auth login` OAuth2): `DD_API_KEY`, `DD_APP_KEY`, and `DD_SITE` (`datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `ddog-gov.com`).
 
-If any are missing or unclear, ask the user to provide them.
-</instructions>
+## 1. Using the `pup` CLI (`v1.6.2` Local & `v2.6.1+` vNext)
 
-<context>
-## 1. Using the `pup` CLI
+Check `pup --version` and `pup <command> --help` before assuming subcommand syntax — the local host binary runs **`pup 1.6.2`** while upstream is **`v2.6.1`**.
 
-Utilize the `pup` CLI for Datadog interactions.
+### URL Routing & Execution Policy
 
-### Command Execution Policy
+- **Datadog App URLs**: Prefer `pup` over browser automation for Datadog app links (notebooks, dashboards, monitors, logs, metrics, traces, SLOs, incidents, audit logs) across all Datadog sites unless visual UI inspection is explicitly requested.
+- **Discovery Order**: Check conversation context first -> run discovery (`list`/`search`) when IDs/tags are missing -> ask the user if ambiguous -> run the target command without speculative placeholders.
 
-1. Check context first (conversation, prior outputs, known values).
-2. Run discovery commands when required values are missing.
-3. Ask the user only when values remain ambiguous.
-4. Run the target command after required inputs are known.
-5. Avoid speculative commands likely to fail.
-
-### Quick Reference
+### Quick Reference & Key Flags
 
 | Task | Command |
-|------|---------|
-| Search error logs | `pup logs search --query "status:error" --from 1h` |
-| List monitors | `pup monitors list` |
+|---|---|
+| Search error logs (`flex` if past hot retention) | `pup logs search --query "status:error" --from 1h` |
+| List / diff monitors | `pup monitors list` / `pup monitors diff <id> monitor.json` |
 | Schedule downtime | `pup downtime create --file downtime.json` |
-| Find slow traces | `pup traces search --query "service:api @duration:>500ms" --from 1h` |
+| Live dashboard URL (`v2.x`) | `pup dashboards url <id> --from now-1h --to now --live true` |
+| Slow traces (`@duration` in ns: `500ms = 500000000`) | `pup traces search --query "service:<svc> @duration:>500000000" --from 1h` |
 | Query metrics | `pup metrics query --query "avg:system.cpu.user{*}"` |
-| Check auth | `pup auth status` |
-| List dashboards | `pup dashboards list -o json` |
-| Get dashboard | `pup dashboards get <id> -o json` |
-| Update dashboard | `pup dashboards update <id> --file <file.json> -y` |
+| Audit logs & auth status | `pup audit-logs search --query "@action:deleted" --from 24h` / `pup auth status` |
 
-### Key Flags
+- **Core Flags (`1.6.2+`)**: `-o json`, `--jq "<expr>"`, `--org <name>`, `--read-only` (blocks create/update/delete), `--no-agent`, `--trust-site`, and `-y` / `--yes`.
+- **Agent-Exec Clarification**: `--agent-bypass` and `--silent` are **not** valid `pup` flags (they belong to `agent-exec` interceptors); do not pass them to `pup`.
+- **Auth Lifecycle**: `pup auth login [--site <site>] [--org <name>]`, `pup auth status`, `pup auth refresh`, `pup auth test` (tokens last ~1h; `401` triggers refresh, `403` means missing scope such as `--extra-scopes`).
 
-| Flag | Purpose |
-|------|---------|
-| `-o json` | Output format (`json`, `table`, `yaml`, `csv`) |
-| `--jq "<expr>"` | Filter output through a jq expression (applied before formatting) |
-| `-y` | Auto-approve destructive operations (non-interactive) |
+### Version Notes (`pup 1.6.2` Local vs `v2.0.0`–`v2.6.1` vNext)
 
-> [!WARNING]
-> `--agent-bypass` and `--silent` are **NOT** valid pup flags. They are agent-exec interceptor flags. Do not pass them to pup.
-
-### Setup & Auth
-```bash
-# Install core skills (if not already installed)
-npx skills add datadog-labs/agent-skills --skill dd-pup --skill dd-monitors --skill dd-logs --skill dd-apm --full-depth -y
-
-pup auth login          # OAuth2 (recommended)
-pup auth status         # Check token
-pup auth refresh        # Refresh expired token
-```
-**Token Expiry**: OAuth tokens expire (~1 hour). Run `pup auth refresh` if commands fail with 401/403.
+- **Cost Cloud Configs Syntax (`1.6.2+` & `2.x`)**: Always use `pup costs datadog <aws|azure|gcp>-config ...` (`cost` works as an alias of `costs`, while `pup cost aws-config` omitting `datadog` is invalid even in `1.6.2`).
+- **`v2.x`-Only Commands (Unavailable in Local `1.6.2`)**: `pup docs api`, `pup dashboards diff`, `pup logs patterns`, `pup logs saved-views`, `pup notebooks ... --markdown` / `--name` (`/api/unstable/notebooks`), `pup agent schema`, `pup setup` (`v2.1.0+`), and generated security findings triage (`v2.4.4+`) require `pup v2.x` (`pup monitors diff`, `pup logs-restriction list`, `--read-only`, `--no-agent`, `--trust-site`, and `--yes` already work in `1.6.2`).
+- **v2.4–v2.6 Runtime & Distribution Changes**: Accepts `YYYY-MM-DDThh` timestamps (`v2.4.0`), compiles out mock-server overrides from standard release builds (`v2.5.0`), defaults datastore OAuth scopes while narrowing `--read-only` OAuth scopes (`v2.5.2`), and ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI Preview 2 (`pup_wasi.wasm`) and Browser WASM (`PupClient`) artifacts.
 
 ## 2. Dashboard Management
 
-### Backup Pattern
-Download dashboards with a jq filter to strip API-only metadata and keep only the definition:
+### Backup & Immutable Snapshot Pattern
+Strip API-only response fields cleanly before writing portable backups (`id`, `author_handle`, `author_name`, `created_at`, `modified_at`, `url`). Note that omitting `id` makes backups environment-agnostic, so updates must resolve the target `id` via `pup dashboards list -o json` (and preserve `layout_type`, `reflow_type`, and recursive widget `layout` coordinates):
+
 ```powershell
-pup dashboards get <id> -o json --jq "{title, description, widgets, template_variables, layout_type, notify_list, pause_auto_refresh, reflow_type}" | Out-File "dashboard.json" -Encoding utf8NoBOM
+pup dashboards get <id> --read-only -o json --jq "{title, description, widgets, template_variables, layout_type, notify_list, pause_auto_refresh, reflow_type}" | Out-File "dashboard.json" -Encoding utf8NoBOM
 ```
 
-> [!NOTE]
-> **Dashboard ID Omission**: The above `--jq` filter explicitly strips the `id` field from the JSON to make it environment-agnostic. To update an existing dashboard later, you cannot read the `id` from the file; you must query `pup dashboards list -o json` to match the `title` to its current `id`.
-
-### Upload Pattern
+### Upload Pattern & `$scope` Safety
 ```powershell
+pup dashboards diff <id> dashboard.json      # Preview diff (v2.x)
 pup dashboards update <id> --file dashboard.json -y
 ```
 
 > [!CAUTION]
-> **`$scope` Variable Safety**: When constructing dashboard JSON programmatically (e.g., via `node -e`), the `$scope` template variable in metric queries like `avg:metric{$scope}` will be stripped by shell variable expansion (both PowerShell and the agent-exec rewriter). Use `String.fromCharCode(36) + 'scope'` in Node.js scripts, or write queries to a file first rather than inline.
+> **`$scope` Variable Safety**: When constructing dashboard JSON programmatically (e.g., `node -e`), `$scope` inside queries such as `avg:metric{$scope}` can be stripped by PowerShell or `agent-exec` variable expansion. Build it as `String.fromCharCode(36) + 'scope'` or write JSON to a file first.
 
 ### Ecosystem Batch Scripts (`backup-dashboards.mjs` & `upload-dashboards.mjs`)
-For bulk ecosystem dashboard synchronization:
-1. Ensure `/datadog` auth is active (`pup auth status`).
-2. **Backup & sanitize dashboards locally**:
-   ```pwsh
-   node <infra_dir>/scripts/backup-dashboards.mjs
-   ```
-   Verify modified `.json` definitions via `get-git-history-json.ts --cwd <repo_path> --uncommitted --stats` and commit with explicit paths via `commit.ts`.
-3. **Upload validated dashboards to Datadog**:
-   ```pwsh
-   node <infra_dir>/scripts/upload-dashboards.mjs
-   ```
-   Verify each dashboard outputs `-> Successfully uploaded.` and spot-check live widgets in Datadog.
+1. Confirm auth (`pup auth status`).
+2. Run `node <infra_dir>/scripts/backup-dashboards.mjs`, inspect deltas via `get-git-history-json.ts --cwd <repo_path> --uncommitted --stats`, and commit explicit paths via `commit.ts`.
+3. Upload via `node <infra_dir>/scripts/upload-dashboards.mjs`, verify `-> Successfully uploaded.`, and spot-check live widgets.
 
 ## 3. Integration Configuration Anti-Patterns
 
-### Duplicate Autodiscovery (CRITICAL)
-**NEVER** combine a static `conf.d/<check>.d/conf.yaml` file AND Docker Autodiscovery labels (`com.datadoghq.ad.check_names`) for the same integration. This causes the Datadog agent to run the check **twice** per interval, generating duplicate metrics, wasting agent resources, and masking alerting signals.
+- **No Duplicate Autodiscovery**: Never combine static `conf.d/<check>.d/conf.yaml` files with Docker Autodiscovery labels (`com.datadoghq.ad.check_names`) for the same integration; it doubles check execution and skews alerts. Reserve static `conf.yaml` strictly for host-level system checks (`cpu`, `memory`, `disk`).
+- **OpenMetrics Endpoint Timeout**: Always set `timeout: 10` on OpenMetrics/Prometheus scrape instances so hung endpoints cannot stall the entire agent check cycle.
 
-**Rule**: Use Docker Autodiscovery labels exclusively for containerized services. Reserve static `conf.yaml` files only for host-level system checks (cpu, memory, disk, etc.) that have no container to attach labels to.
+## 4. WSL2 Container Agent Hardening
 
-### OpenMetrics Endpoint Timeout
-**ALWAYS** add `timeout: 10` to OpenMetrics/Prometheus scrape instances. Without it, if the target endpoint hangs, the agent check stalls indefinitely, blocking the entire check cycle.
+| Setting | Minimum / Value | Rationale |
+|---|---|---|
+| `stop_grace_period` | `30s` | Allows agent and proxies (`mysql-router`, `proxysql`) to flush buffers before SIGKILL |
+| `mem_limit` | `1536m` | Full-stack agent (APM + Process + eBPF + Logs + 5+ checks) approaches 1 GB under spikes |
+| `pid: host` | Required | Accurate WSL2 host/container process collection |
+| `cgroupns_mode: host` | Daemon config only | Docker Compose v5+ rejects `cgroupns_mode` in Compose YAML; set `"default-cgroupns-mode": "host"` in `/etc/docker/daemon.json` |
+| `DD_EXTRA_PERFORMANCE_METRICS` | `false` | Avoids unneeded profiling metric ingestion cost/noise |
 
-## 4. WSL Container Agent Hardening
-
-When running the Datadog agent in a WSL2 Docker container with full observability (APM + eBPF System Probe + Live Processes + Logs + multiple integration checks):
-
-| Setting | Minimum | Rationale |
-|---------|---------|-----------|
-| `stop_grace_period` | `30s` | Agent needs time to flush pending metrics, traces, and logs during container cycling |
-| `mem_limit` | `1536m` | Full-stack agent (APM + Processes + eBPF + Logs + 5+ integrations) can approach 1GB during metric spikes |
-| `pid: host` | Required | Accurate process collection in WSL2 |
-| `cgroupns_mode: host` | Recommended | **NOT a valid Compose property** — Docker Compose v5+ rejects it. Set `"default-cgroupns-mode": "host"` in `/etc/docker/daemon.json` instead |
-| `DD_EXTRA_PERFORMANCE_METRICS` | `false` | Disable to prevent high metric ingestion costs and spam from unneeded system profiling |
-
-Database-tier proxies (`mysql-router`, `proxysql`) that handle active connections should also use `stop_grace_period: 30s` to prevent in-flight query failures during restarts.
-
-### Container Healthcheck Compatibility
-Many observability images have moved to distroless or slim bases that break `CMD-SHELL` healthchecks:
-
-| Image | Issue | Fix |
-|-------|-------|-----|
-| `grafana/loki:3.6+` | **Distroless** — no `/bin/sh`, `wget`, `grep` | `healthcheck: { disable: true }` (validate via external script) |
-| recent `grafana/alloy` images | Has `/bin/sh` but no `wget`/`curl` | `grep -q ':PORT_HEX' /proc/net/tcp /proc/net/tcp6 || exit 1` |
-
-> [!WARNING]
-> Go services (Loki, Promtail, Prometheus) often bind on **IPv6 dual-stack**. Always check **both** `/proc/net/tcp` and `/proc/net/tcp6` in healthchecks, or the port won't be found.
-
-### WSL2/Windows Inotify Log Tailing Bug (CRITICAL)
-
-When the Datadog Agent runs in a WSL2 Docker container and uses a **volume bind-mount** to tail log files that are actively written to by a **native Windows process** (e.g., an MCP server running via `node.exe` on the Windows host):
-- The Linux `inotify` subsystem **does not trigger** when the Windows host modifies the file over the 9P mount.
-- The Datadog Agent's tailer will **stall indefinitely** at the file size read during container startup, and its `Bytes Read` metric will freeze.
-- **Workaround:** Restart the Datadog Agent container (`docker restart datadog-unified`) to force a fresh file scan, or run the writing process natively within WSL2 so file modifications originate from the Linux kernel.
-
-### ProxySQL and MySQL Router Expected Errors
-
-In heavily monitored or tested environments (like those driven by MCP test suites), certain log patterns are expected and should not trigger alarms:
-
-- **ProxySQL (`1064`, `1539`, etc.)**: ProxySQL intercepts and logs all intentional MySQL errors thrown by test suites (e.g., dropping non-existent events, syntax errors) to `stdout`. These are natively ingested by Datadog via the `com.datadoghq.ad.logs` label. You do not need to mount custom error log files; simply add a Log Stream Widget filtering on `source:proxysql status:(error OR warn)` to your dashboards.
-- **MySQL Router (`generic:74 Bad message`)**: Errors like `classic::loop() processor failed: Bad message (generic:74)` are completely normal. They occur when liveness probes (like Datadog's TCP check or Docker's healthcheck) connect to the router's port and immediately disconnect without sending a valid MySQL protocol payload.
+- **Distroless & Slim Container Healthchecks**: `grafana/loki:3.6+` is distroless (`healthcheck: { disable: true }` + external check); slim `grafana/alloy` lacks `wget`/`curl` (`grep -q ':PORT_HEX' /proc/net/tcp /proc/net/tcp6 || exit 1` — Go services often bind IPv6 dual-stack).
+- **WSL2/Windows Inotify Log Tailing Bug**: Linux `inotify` does not fire when native Windows processes write over a 9P bind mount, stalling the Datadog Agent tailer. Restart the agent container (`docker restart datadog-unified`) to force a rescan, or run the writer natively in WSL2.
+- **ProxySQL & MySQL Router Expected Logs**: ProxySQL intentionally logs test-suite SQL errors (`1064`, `1539`) to `stdout` (`source:proxysql status:(error OR warn)`). MySQL Router `classic::loop() processor failed: Bad message (generic:74)` errors are normal TCP liveness-probe disconnects.
 
 ## 5. Custom Queries for InnoDB Cluster
 
-The default Datadog MySQL integration does not track Group Replication specifics. For containerized databases, use Docker autodiscovery labels (`com.datadoghq.ad.instances`) to inject custom queries for InnoDB Cluster telemetry. **Never** combine static `conf.yaml` files with containerized databases.
-
-Example Docker label for custom queries:
+Use Docker Autodiscovery labels (`com.datadoghq.ad.instances`) for Group Replication metrics rather than static `conf.yaml`:
 
 ```yaml
 com.datadoghq.ad.instances: |
@@ -196,6 +127,3 @@ com.datadoghq.ad.instances: |
     }
   ]
 ```
-
-This surfaces transaction queue backlog and applier lag, which are invisible to the default integration but critical for detecting cluster health degradation.
-</context>
