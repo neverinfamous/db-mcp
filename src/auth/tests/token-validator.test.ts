@@ -11,6 +11,7 @@ import type { TokenValidatorConfig } from "../types.js";
 
 // Mock jose to avoid real JWKS fetching
 vi.mock("jose", () => ({
+  customFetch: Symbol("customFetch"),
   createRemoteJWKSet: vi.fn(() => vi.fn()),
   jwtVerify: vi.fn(),
   errors: {

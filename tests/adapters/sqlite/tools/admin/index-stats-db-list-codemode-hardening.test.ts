@@ -493,7 +493,7 @@ describe("sqlite_index_stats and sqlite_pragma_database_list Pass 3 hardening & 
       table: "orders",
       schema: "main",
     });
-    expect(normalizeParams("indexes", [false], "core")).toEqual({
+    expect(normalizeParams("indexes", [false], "schema")).toEqual({
       excludeSystemIndexes: false,
     });
     expect(normalizeParams("indexes", [false], "introspection")).toEqual({

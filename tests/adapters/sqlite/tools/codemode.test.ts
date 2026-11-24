@@ -162,7 +162,7 @@ describe("sqlite_execute_code handler - validation", () => {
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(false);
-    expect(result.code).toBe("VALIDATION_ERROR");
+    expect(result.code).toBe("CODEMODE_VALIDATION_FAILED");
     expect(String(result.error)).toContain("500");
   });
 
@@ -176,7 +176,7 @@ describe("sqlite_execute_code handler - validation", () => {
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(false);
-    expect(result.code).toBe("VALIDATION_ERROR");
+    expect(result.code).toBe("CODEMODE_VALIDATION_FAILED");
   });
 
   it("should execute code successfully", async () => {
@@ -244,7 +244,7 @@ describe("sqlite_execute_code handler - readonly guards", () => {
     )) as Record<string, unknown>;
 
     expect(result.success).toBe(false);
-    expect(result.code).toBe("VALIDATION_ERROR");
+    expect(result.code).toBe("CODEMODE_VALIDATION_FAILED");
   });
 
   it("should reject unparseable string timeout with validation error", async () => {

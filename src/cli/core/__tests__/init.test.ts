@@ -66,7 +66,7 @@ describe("init command core logic", () => {
       expect(mockFs.writeFile).toHaveBeenCalledWith(
         "/path/to/config.json",
         JSON.stringify(config, null, 2),
-        "utf-8"
+        { encoding: "utf-8", mode: 0o600 }
       );
     });
   });

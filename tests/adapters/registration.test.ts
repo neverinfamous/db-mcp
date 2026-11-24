@@ -446,7 +446,7 @@ describe("registerPromptImpl", () => {
     );
   });
 
-  it("should register a prompt without argsSchema when all args are optional", () => {
+  it("should register a prompt with optional argsSchema when all args are optional", () => {
     const prompt: PromptDefinition = {
       name: "suggest_query",
       description: "Suggest a query",
@@ -462,7 +462,8 @@ describe("registerPromptImpl", () => {
       string,
       unknown
     >;
-    expect(opts.argsSchema).toBeUndefined();
+    expect(opts.argsSchema).toBeDefined();
+    expect(opts.argsSchema).toHaveProperty("context");
   });
 
   it("should register a prompt without argsSchema when no arguments", () => {

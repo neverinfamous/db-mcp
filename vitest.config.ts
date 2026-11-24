@@ -13,6 +13,7 @@ const BASE_EXCLUDE = [
  * dedicated module graph isolation (`isolate: true`).
  */
 const ISOLATED_MOCK_TESTS = [
+  "src/auth/tests/authorization-server-discovery.test.ts",
   "src/auth/tests/token-validator.test.ts",
   "src/utils/__tests__/security-utils.test.ts",
   "tests/adapters/database-adapter-base.test.ts",
@@ -25,6 +26,7 @@ const ISOLATED_MOCK_TESTS = [
   "tests/adapters/sqlite/tools/virtual/extensions.test.ts",
   "tests/adapters/sqlite/tools/virtual/vtable.test.ts",
   "tests/audit/backup-manager.test.ts",
+  "tests/auth/authorization-server-discovery.test.ts",
   "tests/auth/token-validator.test.ts",
   "tests/codemode/sandbox.test.ts",
   "tests/observability/system-db.test.ts",
