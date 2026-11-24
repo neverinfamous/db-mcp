@@ -294,7 +294,7 @@ export class AuditLogger {
         .prepare(
           `
         SELECT * FROM audit_logs
-        ORDER BY timestamp DESC
+        ORDER BY timestamp DESC, id DESC
         LIMIT ?
       `,
         )
@@ -372,7 +372,7 @@ export class AuditLogger {
           ? Number(countRow.c)
           : 0;
 
-      sql += " ORDER BY timestamp DESC LIMIT ? OFFSET ?";
+      sql += " ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?";
       params.push(filters.limit ?? 50);
       params.push(filters.offset ?? 0);
 

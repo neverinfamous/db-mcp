@@ -4,31 +4,19 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { logger } from "../utils/logger/index.js";
 import { DbMcpError } from "../utils/errors/base.js";
 import { ErrorCategory } from "../utils/errors/categories.js";
-import type { HttpTransportConfig } from "../transports/http/types.js";
+import {
+  HTTP_REQUEST_TIMEOUT_MS,
+  HTTP_KEEP_ALIVE_TIMEOUT_MS,
+  HTTP_HEADERS_TIMEOUT_MS,
+  type HttpTransportConfig,
+} from "../transports/http/types.js";
+import { parseHostHeaderHostname } from "../transports/http/middleware.js";
+
+export { parseHostHeaderHostname };
 
 export interface ServerTransportHandle {
   close: () => Promise<void>;
   address?: () => string | { port: number } | null;
-}
-
-export function parseHostHeaderHostname(
-  hostHeader: string | undefined,
-): string | undefined {
-  if (!hostHeader) return undefined;
-  const trimmed = hostHeader.trim().toLowerCase();
-  if (trimmed === "" || /[@/?#\\\s]/.test(trimmed)) return undefined;
-  if (trimmed.startsWith("[")) {
-    const closeIdx = trimmed.indexOf("]");
-    if (closeIdx <= 1) return undefined;
-    const rest = trimmed.slice(closeIdx + 1);
-    if (rest !== "" && !/^:\d+$/.test(rest)) return undefined;
-    return trimmed.slice(1, closeIdx);
-  }
-  const colonIdx = trimmed.indexOf(":");
-  if (colonIdx === -1) return trimmed;
-  if (colonIdx === 0) return undefined;
-  const port = trimmed.slice(colonIdx + 1);
-  return /^\d+$/.test(port) ? trimmed.slice(0, colonIdx) : undefined;
 }
 
 function isPrivateIpv4Literal(host: string): boolean {
@@ -159,6 +147,9 @@ async function startStdio(
         },
       );
     });
+    metricsServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
+    metricsServer.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
+    metricsServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
     metricsServer.on("error", (err) => {
       logger.error("Stdio Prometheus metrics server error", {
         module: "SERVER",

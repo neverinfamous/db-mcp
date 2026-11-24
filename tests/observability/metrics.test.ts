@@ -1,8 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { MetricsRegistry } from "../../src/observability/metrics.js";
+import {
+  MetricsRegistry,
+  metrics as globalMetrics,
+} from "../../src/observability/metrics.js";
 import { SystemDb } from "../../src/observability/system-db.js";
 import { formatPrometheus } from "../../src/observability/prometheus.js";
-import { estimateToolOutputTokens } from "../../src/audit/interceptor.js";
+import {
+  estimateToolOutputTokens,
+  executeWithToolMetrics,
+} from "../../src/audit/interceptor.js";
 
 describe("Observability & Metrics", () => {
   let metrics: MetricsRegistry;
@@ -275,6 +281,25 @@ describe("Observability & Metrics", () => {
         'db_mcp_resource_reads_total{resource="sqlite://res\\\\\\"one\\ntwo"} 1',
       );
       expect(populated).toContain('db_mcp_http_errors_total{status_code="403"} 1');
+    });
+
+    it("estimates fallback error output tokens when executeWithToolMetrics throws", async () => {
+      const toolName = "thrown_metrics_tool";
+      const before = globalMetrics.getToolSnapshot().get(toolName);
+      const beforeCalls = before?.calls ?? 0;
+      const beforeErrors = before?.errors ?? 0;
+      const beforeOut = before?.outputTokens ?? 0;
+
+      await expect(
+        executeWithToolMetrics(toolName, { q: "SELECT 1" }, () =>
+          Promise.reject(new Error("unexpected failure")),
+        ),
+      ).rejects.toThrow("unexpected failure");
+
+      const after = globalMetrics.getToolSnapshot().get(toolName);
+      expect(after?.calls).toBe(beforeCalls + 1);
+      expect(after?.errors).toBe(beforeErrors + 1);
+      expect(after?.outputTokens ?? 0).toBeGreaterThan(beforeOut);
     });
   });
 });

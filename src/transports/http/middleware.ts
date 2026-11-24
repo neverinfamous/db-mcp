@@ -69,6 +69,30 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
 // =============================================================================
 
 /**
+ * Strictly extract and lowercase the hostname from an HTTP `Host` header,
+ * rejecting missing, malformed, or delimiter-injected values.
+ */
+export function parseHostHeaderHostname(
+  hostHeader: string | undefined,
+): string | undefined {
+  if (!hostHeader) return undefined;
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (trimmed === "" || /[@/?#\\\s]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx <= 1) return undefined;
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest !== "" && !/^:\d+$/.test(rest)) return undefined;
+    return trimmed.slice(1, closeIdx);
+  }
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx === -1) return trimmed;
+  if (colonIdx === 0) return undefined;
+  const port = trimmed.slice(colonIdx + 1);
+  return /^\d+$/.test(port) ? trimmed.slice(0, colonIdx) : undefined;
+}
+
+/**
  * Validates the Host header to prevent DNS rebinding attacks.
  */
 export function setupHostValidation(state: HttpTransportState): void {
@@ -79,12 +103,8 @@ export function setupHostValidation(state: HttpTransportState): void {
     : [];
 
   state.app.use((req: Request, res: Response, next: () => void) => {
-    const rawHost = req.headers.host;
-    if (
-      typeof rawHost !== "string" ||
-      rawHost.trim() === "" ||
-      /[@/?#\\]/.test(rawHost)
-    ) {
+    const parsedRawHost = parseHostHeaderHostname(req.headers.host);
+    if (parsedRawHost === undefined) {
       logger.warn("Rejected request with missing or malformed Host header", {
         module: "HTTP",
         code: "AUTH_HOST_REJECTED",
@@ -96,8 +116,15 @@ export function setupHostValidation(state: HttpTransportState): void {
       return;
     }
 
-    // req.hostname is derived from the Host header (or X-Forwarded-Host if trust proxy is on)
-    const host = req.hostname?.toLowerCase();
+    // req.hostname is derived from the Host header (or X-Forwarded-Host if trust proxy is on);
+    // Express 5 preserves brackets on IPv6 literals (e.g., "[::1]"), so strip them.
+    const rawHostname = req.hostname?.toLowerCase();
+    const host =
+      rawHostname !== undefined &&
+      rawHostname.startsWith("[") &&
+      rawHostname.endsWith("]")
+        ? rawHostname.slice(1, -1)
+        : rawHostname;
 
     // Always allow localhost and loopback addresses
     if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
@@ -106,7 +133,7 @@ export function setupHostValidation(state: HttpTransportState): void {
     }
 
     // Check against allowed hosts
-    if (host && allowedHosts.length > 0 && allowedHosts.includes(host)) {
+    if (host !== undefined && host !== "" && allowedHosts.length > 0 && allowedHosts.includes(host)) {
       next();
       return;
     }

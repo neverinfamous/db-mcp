@@ -238,4 +238,44 @@ describe("AuditLogger", () => {
     expect(errText).toContain("[AUDIT] Search failed:");
     stderrSpy.mockRestore();
   });
+
+  it("orders recent() and search() deterministically by id DESC when timestamps tie", async () => {
+    logger = new AuditLogger(
+      { enabled: true, logPath: "db", logRetentionDays: 1 },
+      systemDb,
+    );
+
+    const sharedTimestamp = "2024-02-01T00:00:00Z";
+    logger.log({
+      timestamp: sharedTimestamp,
+      requestId: "req-tie-1",
+      tool: "tool_first",
+      category: "read",
+      scope: "read",
+      durationMs: 10,
+      success: true,
+      scopes: [],
+    } as AuditEntry);
+    logger.log({
+      timestamp: sharedTimestamp,
+      requestId: "req-tie-2",
+      tool: "tool_second",
+      category: "read",
+      scope: "read",
+      durationMs: 12,
+      success: true,
+      scopes: [],
+    } as AuditEntry);
+
+    await logger.flush();
+
+    const recent = await logger.recent(10);
+    expect(recent.map((e) => e.tool)).toEqual(["tool_second", "tool_first"]);
+
+    const searched = await logger.search({ category: "read", limit: 10 });
+    expect(searched.entries.map((e) => e.tool)).toEqual([
+      "tool_second",
+      "tool_first",
+    ]);
+  });
 });

@@ -183,6 +183,50 @@ describe("setupHostValidation", () => {
     expect(next).toHaveBeenCalled();
   });
 
+  it("should allow Express 5 bracketed IPv6 loopback Host header ([::1]:3100)", () => {
+    const state = createMockState();
+    setupHostValidation(state);
+
+    const middleware = (state.app as any)._middlewares[0];
+    const res = createMockRes();
+    const next = vi.fn();
+    middleware(
+      createMockReq({
+        headers: { host: "[::1]:3100" },
+        hostname: "[::1]",
+      }),
+      res,
+      next,
+    );
+
+    expect(next).toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it("should reject malformed IPv6 suffixes and non-numeric ports with 403", () => {
+    const state = createMockState();
+    setupHostValidation(state);
+
+    const middleware = (state.app as any)._middlewares[0];
+    for (const [hostHeader, hostname] of [
+      ["[::1]evil.com", "[::1]"],
+      ["localhost:abc", "localhost"],
+    ]) {
+      const res = createMockRes();
+      const next = vi.fn();
+      middleware(
+        createMockReq({
+          headers: { host: hostHeader },
+          hostname,
+        }),
+        res,
+        next,
+      );
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).not.toHaveBeenCalled();
+    }
+  });
+
   it("should allow configured ALLOWED_HOSTS and reject unrecognized hosts", () => {
     process.env["ALLOWED_HOSTS"] = "api.example.com";
     const state = createMockState();

@@ -176,6 +176,22 @@ export function estimateToolOutputTokens(result: unknown): number | undefined {
   return undefined;
 }
 
+/** Estimate output tokens for a thrown exception matching the registration fallback payload. */
+function estimateThrownErrorTokens(err: unknown): number {
+  const error = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+  return estimateTokens(
+    JSON.stringify({
+      success: false,
+      error,
+      code: "INTERNAL_ERROR",
+      category: "internal",
+      recoverable: false,
+      _meta: { tokenEstimate: 0 },
+    }),
+    "json",
+  );
+}
+
 /** Execute a tool callback directly while recording latency, failure, and tokens. */
 export async function executeWithToolMetrics<T>(
   toolName: string,
@@ -202,6 +218,7 @@ export async function executeWithToolMetrics<T>(
     return result;
   } catch (err) {
     success = false;
+    outputTokens = estimateThrownErrorTokens(err);
     throw err;
   } finally {
     const durationMs = Math.round(performance.now() - start);
@@ -425,20 +442,7 @@ export function createAuditInterceptor(
         error = sanitizeErrorMessage(
           err instanceof Error ? err.message : String(err),
         );
-
-        // Match registration layer raw exception fallback token calculation
-        const errorResult = {
-          success: false,
-          error: error,
-          code: "INTERNAL_ERROR",
-          category: "internal",
-          recoverable: false,
-        };
-        const enriched = JSON.stringify({
-          ...errorResult,
-          _meta: { tokenEstimate: 0 },
-        });
-        tokenEstimate = estimateTokens(enriched, "json");
+        tokenEstimate = estimateThrownErrorTokens(err);
 
         throw err; // Re-throw — don't swallow
       } finally {
