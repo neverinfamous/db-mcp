@@ -271,13 +271,19 @@
         "type": "query_value",
         "requests": [
           {
-            "formulas": [{ "formula": "query1" }],
+            "formulas": [{ "formula": "completion_tokens / clamp_min(calls, 1)" }],
             "queries": [
               {
                 "data_source": "metrics",
-                "name": "query1",
-                "query": "avg:db_mcp.gen_ai_usage_completion_tokens_per_call{$tool}",
-                "aggregator": "avg"
+                "name": "completion_tokens",
+                "query": "sum:db_mcp.gen_ai_usage_completion_tokens.count{$tool}.as_count()",
+                "aggregator": "sum"
+              },
+              {
+                "data_source": "metrics",
+                "name": "calls",
+                "query": "sum:db_mcp.db_mcp_tool_calls.count{$tool}.as_count()",
+                "aggregator": "sum"
               }
             ],
             "response_format": "scalar"
@@ -360,7 +366,7 @@
               {
                 "data_source": "metrics",
                 "name": "query1",
-                "query": "sum:db_mcp.db_mcp_http_errors.count{*} by {status_code}.as_count()",
+                "query": "sum:db_mcp.db_mcp_http_errors.count{*}.as_count()",
                 "aggregator": "sum"
               }
             ],

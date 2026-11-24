@@ -47,10 +47,12 @@ tracer.startActiveSpan('database.query', (span) => {
 })
 ```
 
-## 3. Metrics
+## 3. Metrics & Exposition Hygiene
 
 - **RED Metrics**: Focus on Rate (requests/sec), Errors (error rate), and Duration (latency distribution).
 - **Histograms over Summaries**: Use Histograms for latency measurements to allow accurate percentile aggregations across distributed instances.
+- **OTLP Cumulative Monotonic Sum Invariant**: Only export `aggregationTemporality: CUMULATIVE` with `isMonotonic: true` for values that strictly increase over the process lifetime. Snapshots of active resources that drop when connections close (such as open MySQL Router connection byte totals) **MUST** be emitted as `gauge` (or accumulated monotonically across closed connections), never as monotonic cumulative sums.
+- **Prometheus 0.0.4 `/metrics` Hygiene**: Serve `Content-Type: text/plain; version=0.0.4; charset=utf-8`, escape `\`, `"`, and `\n` in label values, never emit `# HELP`/`# TYPE` headers with zero sample lines, and protect `0.0.0.0`-bound `/metrics` listeners with `ALLOWED_HOSTS` / loopback Host validation (exposing scrape endpoints to rate-limit bypass without unauthenticated leak).
 
 ## 4. Exporters and Infrastructure
 
@@ -72,5 +74,12 @@ tracer.startActiveSpan('database.query', (span) => {
 ## 7. Security Gates
 
 - **PII / Secrets Scrubbing**: Ensure sensitive PII, API keys, and secrets are scrubbed before logging attributes to spans or metrics. Never include passwords or tokens in trace attributes.
-- **Audit Logging**: Always configure the `AUDIT_LOG_PATH` environment variable when dealing with security-relevant audit telemetry or exporter logic.
+- **Audit Logging**: Configure each server's explicit audit log variable cleanly when separating live audit writes from metrics read-back (e.g., `AUDIT_LOG_PATH` + `--audit-log` in `mysql-mcp-exporter`, or `AUDIT_LOG` / `--audit-log` in `db-mcp`).
+
+## 8. Related Skills
+
+- **`datadog`**: OpenMetrics v2 scraping (`openmetrics_endpoint`, `timeout: 10`, `.count` counter translation), OTLP HTTP `:4318` ingestion, and `pup` CLI telemetry validation.
+- **`mysql-mcp-infrastructure`**: Exporter Compose deployment, `ALLOWED_HOSTS`, `AUDIT_LOG_PATH`, and `mysql-router-telemetry` OTLP sidecar configuration.
+- **`mysql-router`** & **`proxysql`**: Router REST API endpoints polled for OTLP telemetry and proxy connection-pool health.
+- **`docker`** & **`wsl`**: Native WSL2 container networking (`host.docker.internal`, loopback relays) and Compose v5 deployment standards.
 

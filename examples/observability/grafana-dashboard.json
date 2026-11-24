@@ -69,14 +69,32 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "1 - (rate(db_mcp_tool_errors_total[5m]) / rate(db_mcp_tool_calls_total[5m]))",
+          "expr": "1 - (rate(db_mcp_tool_errors_total[5m]) / clamp_min(rate(db_mcp_tool_calls_total[5m]), 1e-9))",
           "legendFormat": "success % {{tool}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^errors\\/s /"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ops"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
       }
     },
     {

@@ -20,7 +20,10 @@ import {
   isToolEnabled,
 } from "../filtering/tool-filter.js";
 import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
-import { startServerTransport } from "./transports.js";
+import {
+  startServerTransport,
+  type ServerTransportHandle,
+} from "./transports.js";
 
 import { logger } from "../utils/logger/index.js";
 
@@ -61,6 +64,7 @@ export class DbMcpServer {
   private systemDb: SystemDb | null = null;
   private auditInterceptor: AuditInterceptor | null = null;
   private auditInitPromise: Promise<void> | null = null;
+  private transportHandle: ServerTransportHandle | undefined;
   public readonly subscriptionManager: SubscriptionManager;
 
   constructor(config: McpServerConfig) {
@@ -285,7 +289,7 @@ export class DbMcpServer {
    * Start the server with the configured transport
    */
   async start(): Promise<void> {
-    await startServerTransport(this.config, this.server);
+    this.transportHandle = await startServerTransport(this.config, this.server);
   }
 
   /**
@@ -293,6 +297,11 @@ export class DbMcpServer {
    */
   async shutdown(): Promise<void> {
     logger.info("Shutting down db-mcp server...", { module: "SERVER" });
+
+    if (this.transportHandle) {
+      await this.transportHandle.close();
+      this.transportHandle = undefined;
+    }
 
     // Disconnect all adapters
     for (const [id, adapter] of this.adapters) {

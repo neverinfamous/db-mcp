@@ -88,8 +88,10 @@ pup dashboards update <id> --file dashboard.json -y
 
 ## 3. Integration Configuration Anti-Patterns
 
-- **No Duplicate Autodiscovery**: Never combine static `conf.d/<check>.d/conf.yaml` files with Docker Autodiscovery labels (`com.datadoghq.ad.check_names`) for the same integration; it doubles check execution and skews alerts. Reserve static `conf.yaml` strictly for host-level system checks (`cpu`, `memory`, `disk`).
-- **OpenMetrics Endpoint Timeout**: Always set `timeout: 10` on OpenMetrics/Prometheus scrape instances so hung endpoints cannot stall the entire agent check cycle.
+- **No Duplicate Autodiscovery**: Never combine static `conf.d/<check>.d/conf.yaml` files with Docker Autodiscovery labels (`com.datadoghq.ad.check_names`) for the same integration; it doubles check execution and skews alerts. Reserve static `conf.yaml` strictly for host-level system checks (`cpu`, `memory`, `disk`) or endpoints without an AD container check.
+- **OpenMetrics v2 & Cardinality Caps**: Always use OpenMetrics v2 (`openmetrics_endpoint`, never legacy v1 `prometheus_url`, which emits `_total` instead of `.count`), set `timeout: 10` so hung endpoints cannot stall the agent check cycle, and set `max_returned_metrics: 10000` (the default `2000` cap silently truncates MCP servers with ~1,700+ pre-registered tool series).
+- **Satellite Agent Isolation (`DD_CONTAINER_INCLUDE` / `DD_CONTAINER_EXCLUDE`)**: Co-located agents running `DD_LOGS_CONFIG_CONTAINER_COLLECT_ALL=true` over `/var/run/docker.sock` double-ship logs and container metrics unless bidirectionally isolated. Never use unanchored regexes (e.g., `name:datadog-unified` also matches `mj-datadog-unified`). On satellite stacks, set `DD_CONTAINER_INCLUDE=name:^<prefix>-.*` + `DD_CONTAINER_EXCLUDE=name:.*`; on the primary agent, anchor exclusions with `DD_CONTAINER_EXCLUDE=name:^<prefix>-.*`.
+- **ProxySQL `check_status` Widget Grouping**: When ProxySQL Autodiscovery connects via `%%host%%` (container IP), `check_status` dashboard widgets must use `"group": "*"` rather than hardcoded `proxysql_server:localhost` or `host:docker-desktop`.
 
 ## 4. WSL2 Container Agent Hardening
 
@@ -127,3 +129,11 @@ com.datadoghq.ad.instances: |
     }
   ]
 ```
+
+## 6. Related Skills
+
+- **`opentelemetry`**: OTLP HTTP/gRPC export (`:4318`), `gen_ai.*` semantic conventions, cumulative monotonic sum invariants, and Prometheus `/metrics` formatting.
+- **`mysql-mcp-infrastructure`**: Docker Compose topology, `mysql-mcp-exporter`, Alloy/Loki `9p` log routing, and `check-status.mjs` orchestration.
+- **`mysql-router`** & **`proxysql`**: Router REST API (`:8443` `http_check` / `:6446-6447` `tcp_check`) and ProxySQL Admin (`:6032`) integration labels and expected log patterns.
+- **`docker`** & **`wsl`**: Compose v5 schema rules (`cgroup: host`), container healthchecks, and WSL2 `9p` bind-mount log-tailing behavior.
+- **Workflow counterparts**: `observability-audit` (full pipeline metric/dashboard audit) and `docker-db-ecosystem` (cluster lifecycle & sync).

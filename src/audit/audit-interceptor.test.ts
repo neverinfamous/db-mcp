@@ -6,9 +6,10 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createAuditInterceptor } from "./interceptor.js";
+import { createAuditInterceptor, extractToolFailure } from "./interceptor.js";
 import { AuditLogger } from "./logger.js";
 import { SystemDb } from "../observability/system-db.js";
+import { metrics } from "../observability/metrics.js";
 import { rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -313,5 +314,72 @@ describe("AuditInterceptor", () => {
     const entry = recent[0]!;
     expect(entry.user).toBeNull();
     expect(entry.scopes).toEqual(["read"]);
+  });
+
+  it("extracts failures from structuredContent, isError, and wrapped database_output payloads", async () => {
+    expect(
+      extractToolFailure({
+        structuredContent: { success: false, error: "Constraint violated" },
+        content: [],
+      }),
+    ).toEqual({ failed: true, error: "Constraint violated" });
+
+    expect(
+      extractToolFailure({
+        isError: true,
+        content: [{ type: "text", text: "Unhandled SQL error" }],
+      }),
+    ).toEqual({ failed: true, error: "Unhandled SQL error" });
+
+    expect(
+      extractToolFailure({
+        content: [
+          {
+            type: "text",
+            text: '[WARNING: untrusted]\n<database_output>\n{"success":false,"error":"Syntax error"}\n</database_output>',
+          },
+        ],
+      }),
+    ).toEqual({ failed: true, error: "Syntax error" });
+
+    const config = makeConfig(dir, { auditReads: false });
+    systemDb = new SystemDb({ dbPath: config.logPath });
+    await systemDb.init();
+    const logger = new AuditLogger(config, systemDb);
+    const interceptor = createAuditInterceptor(logger);
+
+    const wrappedTool = `wrapped_err_${Date.now()}`;
+    registerToolScope(wrappedTool, "write");
+    await interceptor.around(wrappedTool, {}, "req-wrap-1", async () => ({
+      content: [
+        {
+          type: "text",
+          text: '<database_output>{"success":false,"error":"Wrapped failure"}</database_output>',
+        },
+      ],
+      isError: true,
+    }));
+
+    const readTool = `read_metrics_only_${Date.now()}`;
+    registerToolScope(readTool, "read");
+    await interceptor.around(
+      readTool,
+      { sql: "SELECT 1" },
+      "req-read-1",
+      async () => ({ success: true }),
+    );
+
+    await logger.close();
+
+    const wrappedStats = metrics.getToolSnapshot().get(wrappedTool);
+    expect(wrappedStats?.calls).toBe(1);
+    expect(wrappedStats?.errors).toBe(1);
+
+    // Read tool recorded metrics even when auditReads is false, without audit DB row
+    const readStats = metrics.getToolSnapshot().get(readTool);
+    expect(readStats?.calls).toBe(1);
+    expect(readStats?.errors).toBe(0);
+    const readRows = await logger.recent(10);
+    expect(readRows.some((r) => r.tool === readTool)).toBe(false);
   });
 });

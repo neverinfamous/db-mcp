@@ -32,6 +32,88 @@ import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
 import { isRecord } from "../utils/type-guards.js";
 
+/** Result of inspecting a tool return value for graceful/wrapped failures. */
+export interface ToolFailureResult {
+  failed: boolean;
+  error?: string;
+}
+
+/** Extract failure status and message from raw, ToolResponse, or wrapped `<database_output>` payloads. */
+export function extractToolFailure(result: unknown): ToolFailureResult {
+  if (!isRecord(result)) {
+    return { failed: false };
+  }
+
+  // 1. Direct `{ success: false, error? }` payload
+  if (result["success"] === false) {
+    const msg =
+      typeof result["error"] === "string"
+        ? sanitizeErrorMessage(result["error"])
+        : "Tool execution failed";
+    return { failed: true, error: msg };
+  }
+
+  // 2. MCP structuredContent `{ success: false, error? }`
+  const structured = result["structuredContent"];
+  if (isRecord(structured) && structured["success"] === false) {
+    const msg =
+      typeof structured["error"] === "string"
+        ? sanitizeErrorMessage(structured["error"])
+        : "Tool execution failed";
+    return { failed: true, error: msg };
+  }
+
+  // 3. Wrapped text content (e.g. `<database_output>{"success":false}</database_output>` or raw JSON)
+  const content = result["content"];
+  let textMessage: string | undefined;
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      if (isRecord(item) && item["type"] === "text" && typeof item["text"] === "string") {
+        const text = item["text"];
+        if (textMessage === undefined && text.trim().length > 0) {
+          textMessage = text;
+        }
+        const openTag = "<database_output>";
+        const closeTag = "</database_output>";
+        const startIdx = text.indexOf(openTag);
+        const endIdx = text.lastIndexOf(closeTag);
+        const jsonCandidate =
+          startIdx !== -1 && endIdx > startIdx + openTag.length
+            ? text.slice(startIdx + openTag.length, endIdx).trim()
+            : text.trim().startsWith("{")
+              ? text.trim()
+              : undefined;
+        if (jsonCandidate !== undefined) {
+          try {
+            const parsed: unknown = JSON.parse(jsonCandidate);
+            if (isRecord(parsed) && parsed["success"] === false) {
+              const msg =
+                typeof parsed["error"] === "string"
+                  ? sanitizeErrorMessage(parsed["error"])
+                  : "Tool execution failed";
+              return { failed: true, error: msg };
+            }
+          } catch {
+            // Non-JSON text content is valid; continue checking
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Explicit MCP `isError: true` response without JSON `success: false`
+  if (result["isError"] === true) {
+    const structuredError =
+      isRecord(structured) && typeof structured["error"] === "string"
+        ? structured["error"]
+        : undefined;
+    const rawMsg = structuredError ?? textMessage ?? "Tool execution failed";
+    return { failed: true, error: sanitizeErrorMessage(rawMsg) };
+  }
+
+  return { failed: false };
+}
+
 /**
  * Keys that are always redacted from audit log args, regardless of the
  * global `redact` setting. Prevents credential echo (M-5 mitigation).
@@ -187,11 +269,10 @@ export function createAuditInterceptor(
       const scope = getRequiredScope(toolName);
       const authCtx = getAuthContext();
       const isCodeModeTool = ALWAYS_AUDITED_TOOLS.has(toolName);
-
-      // Read-scoped tools are only audited when --audit-reads is enabled (except Code Mode)
-      if (!ALWAYS_AUDITED_SCOPES.has(scope) && !isCodeModeTool && !auditReads) {
-        return fn();
-      }
+      // Read-scoped tools are only audit-logged when --audit-reads is enabled (except Code Mode),
+      // while Prometheus metrics ALWAYS record every tool invocation.
+      const shouldAudit =
+        ALWAYS_AUDITED_SCOPES.has(scope) || isCodeModeTool || auditReads;
 
       const effectiveScope =
         isCodeModeTool && !isReadonlyCodeModeInvocation(args, authCtx?.scopes)
@@ -217,6 +298,7 @@ export function createAuditInterceptor(
 
       // Pre-mutation snapshot (before tool executes)
       if (
+        shouldAudit &&
         backupManager !== undefined &&
         currentQueryAdapter !== undefined &&
         backupManager.shouldSnapshot(toolName)
@@ -237,15 +319,12 @@ export function createAuditInterceptor(
       try {
         const result = await fn();
 
-        // If the tool handler gracefully caught an error and returned a payload with success=false, 
-        // we must bubble that up to the metrics/audit layer.
-        if (typeof result === "object" && result !== null && "success" in result && result.success === false) {
+        // Detect graceful `{ success: false }`, MCP `isError`, `structuredContent`,
+        // and `<database_output>` wrapped failure payloads.
+        const failure = extractToolFailure(result);
+        if (failure.failed) {
           success = false;
-          if ("error" in result && typeof result.error === "string") {
-            error = sanitizeErrorMessage(result.error);
-          } else {
-            error = "Tool execution failed";
-          }
+          error = failure.error ?? "Tool execution failed";
         }
 
         // Compute token estimate from result (~4 bytes per token)
@@ -302,37 +381,42 @@ export function createAuditInterceptor(
           tokenEstimate ?? 0,
         );
 
-        if (isReadScope) {
-          // Compact read entries — omit args, user, scopes for ~100 byte entries
-          auditLogger.log({
-            timestamp: new Date().toISOString(),
-            requestId,
-            tool: options?.logAs ?? toolName,
-            category: "read",
-            scope: effectiveScope,
-            durationMs,
-            success,
-            error,
-            tokenEstimate,
-          });
-        } else {
-          auditLogger.log({
-            timestamp: new Date().toISOString(),
-            requestId,
-            tool: options?.logAs ?? toolName,
-            category: scopeToCategory(effectiveScope),
-            scope: effectiveScope,
-            user: authCtx?.claims?.sub ?? null,
-            scopes: authCtx?.scopes ?? [],
-            durationMs,
-            success,
-            error,
-            args: auditLogger.config.redact
-              ? undefined
-              : ({ ...(redactSensitiveKeys(args) ?? {}) }),
-            backup: backupRef,
-            tokenEstimate,
-          });
+        if (shouldAudit) {
+          // Mark local requestId BEFORE writing to SQLite so syncFromDb skips double-counting
+          metrics.trackLocalRequestId(requestId);
+
+          if (isReadScope) {
+            // Compact read entries — omit args, user, scopes for ~100 byte entries
+            auditLogger.log({
+              timestamp: new Date().toISOString(),
+              requestId,
+              tool: options?.logAs ?? toolName,
+              category: "read",
+              scope: effectiveScope,
+              durationMs,
+              success,
+              error,
+              tokenEstimate,
+            });
+          } else {
+            auditLogger.log({
+              timestamp: new Date().toISOString(),
+              requestId,
+              tool: options?.logAs ?? toolName,
+              category: scopeToCategory(effectiveScope),
+              scope: effectiveScope,
+              user: authCtx?.claims?.sub ?? null,
+              scopes: authCtx?.scopes ?? [],
+              durationMs,
+              success,
+              error,
+              args: auditLogger.config.redact
+                ? undefined
+                : ({ ...(redactSensitiveKeys(args) ?? {}) }),
+              backup: backupRef,
+              tokenEstimate,
+            });
+          }
         }
       }
     },

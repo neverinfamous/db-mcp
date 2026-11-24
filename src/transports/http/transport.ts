@@ -136,6 +136,16 @@ export class HttpTransport {
     // Security headers on all responses
     setupSecurityHeaders(this.state);
 
+    // Track all HTTP 4xx/5xx responses (including Host/auth/rate-limit rejections)
+    this.state.app.use((_req, res, next) => {
+      res.on("finish", () => {
+        if (res.statusCode >= 400) {
+          metrics.recordHttpError(res.statusCode);
+        }
+      });
+      next();
+    });
+
     // Host validation to protect against DNS rebinding
     setupHostValidation(this.state);
 
@@ -227,20 +237,10 @@ export class HttpTransport {
 
     if (this.state.config.metricsExport === "prometheus") {
       this.state.app.get("/metrics", (_req, res) => {
-        res.set("Content-Type", "text/plain");
+        res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
         res.send(metrics.toPrometheus());
       });
     }
-
-    // Track HTTP error responses (4xx/5xx) for observability
-    this.state.app.use((_req, res, next) => {
-      res.on("finish", () => {
-        if (res.statusCode >= 400) {
-          metrics.recordHttpError(res.statusCode);
-        }
-      });
-      next();
-    });
 
     // Bind authenticated context to AsyncLocalStorage for audit identity capture.
     // Must be AFTER auth middleware (which sets req.auth) and BEFORE endpoint

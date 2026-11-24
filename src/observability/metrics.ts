@@ -27,11 +27,13 @@ import { z } from "zod";
 /** `SELECT MAX(id) as max_id FROM audit_logs` */
 const MaxIdRowSchema = z.object({ max_id: z.number().nullable() });
 
-/** Per-tool aggregate rows synced from `audit_logs` */
-const ToolAggregateRowSchema = z.object({
+/** Per-row delta synced from `audit_logs` */
+const AuditSyncRowSchema = z.object({
+  id: z.number(),
+  requestId: z.string(),
   tool: z.string(),
-  calls: z.number(),
-  errors: z.number(),
+  durationMs: z.number(),
+  success: z.number(),
   tokens: z.number(),
 });
 
@@ -44,6 +46,8 @@ function parseMaxId(raw: unknown): number | undefined {
 }
 
 export class MetricsRegistry {
+  private static readonly MAX_LOCAL_REQUEST_IDS = 10_000;
+
   private tools = new Map<string, ToolMetric>();
   private resources = new Map<string, ResourceMetric>();
   private cache = new CacheMetric();
@@ -51,6 +55,7 @@ export class MetricsRegistry {
   private systemDb: SystemDb | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
+  private localRequestIds = new Set<string>();
 
   // ── OTel instruments (no-ops when no MeterProvider is registered) ──
   private readonly otelMeter: api.Meter;
@@ -94,6 +99,18 @@ export class MetricsRegistry {
   setSystemDb(systemDb: SystemDb): void {
     this.systemDb = systemDb;
     this.loadHistorical();
+    try {
+      const db = systemDb.getDb();
+      this.lastAuditLogId =
+        parseMaxId(db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get()) ??
+        0;
+    } catch (err) {
+      this.lastAuditLogId = 0;
+      logger.warning("Failed to initialize audit log watermark", {
+        module: "METRICS",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    }
     this.startFlushTimer();
   }
 
@@ -141,49 +158,64 @@ export class MetricsRegistry {
 
   private lastAuditLogId = 0;
 
-  private syncFromDb(): void {
+  /**
+   * Track request IDs already recorded in-process so periodic audit_logs
+   * polling only imports external sibling-process calls.
+   */
+  trackLocalRequestId(requestId: string): void {
+    if (this.localRequestIds.size >= MetricsRegistry.MAX_LOCAL_REQUEST_IDS) {
+      const oldest = this.localRequestIds.values().next();
+      if (!oldest.done) {
+        this.localRequestIds.delete(oldest.value);
+      }
+    }
+    this.localRequestIds.add(requestId);
+  }
+
+  /**
+   * Sync incremental tool execution rows written to `audit_logs` by external
+   * processes (for example, stdio servers sharing SQLite SystemDb).
+   */
+  public syncFromDb(): void {
     if (!this.systemDb) return;
     try {
       const db = this.systemDb.getDb();
-      // Initialize lastAuditLogId on first run
-      if (this.lastAuditLogId === 0) {
-        const maxId = parseMaxId(db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get());
-        if (maxId !== undefined) {
-          this.lastAuditLogId = maxId;
-        }
-        return;
-      }
-
-      const rawRows = db.prepare(`
-        SELECT tool, COUNT(*) as calls, SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as errors, SUM(ifnull(tokenEstimate, 0)) as tokens
+      const rawRows = db
+        .prepare(
+          `
+        SELECT id, requestId, tool, durationMs, success, ifnull(tokenEstimate, 0) as tokens
         FROM audit_logs
         WHERE id > ?
-        GROUP BY tool
-      `).all(this.lastAuditLogId);
+        ORDER BY id ASC
+      `,
+        )
+        .all(this.lastAuditLogId);
 
       for (const rawRow of rawRows) {
-        const parsedRow = ToolAggregateRowSchema.safeParse(rawRow);
+        const parsedRow = AuditSyncRowSchema.safeParse(rawRow);
         if (!parsedRow.success) continue;
         const row = parsedRow.data;
+        if (row.id > this.lastAuditLogId) {
+          this.lastAuditLogId = row.id;
+        }
+        // Skip rows already recorded locally via recordToolCall()
+        if (this.localRequestIds.delete(row.requestId)) {
+          continue;
+        }
         const metric = this.getOrCreateTool(row.tool);
-        
-        // Restore DB-sync increments for calls/errors since stdio processes
-        // are separate from the metrics daemon and rely on DB aggregation.
-        metric.calls += row.calls;
-        metric.errors += row.errors;
-        
-        // Estimate token split for gen_ai metrics compatibility
         const inputTokens = Math.floor(row.tokens * 0.2);
-        metric.inputTokens += inputTokens;
-        metric.outputTokens += (row.tokens - inputTokens);
+        metric.record(
+          row.durationMs,
+          row.success !== 0,
+          inputTokens,
+          row.tokens - inputTokens,
+        );
       }
-
-      const maxIdAfter = parseMaxId(db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get());
-      if (maxIdAfter !== undefined) {
-        this.lastAuditLogId = maxIdAfter;
-      }
-    } catch {
-      // Ignore gracefully
+    } catch (err) {
+      logger.warning("Failed to sync metrics from audit_logs", {
+        module: "METRICS",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
     }
   }
 
@@ -248,6 +280,7 @@ export class MetricsRegistry {
       this.syncTimer = null;
     }
     this.flushToDb();
+    this.localRequestIds.clear();
   }
 
   // ── Pre-registration (Datadog monotonic_diff compatibility) ──

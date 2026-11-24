@@ -57,7 +57,7 @@ function collectProcessMetrics(): {
  * - `db_mcp_resource_reads_total{resource}` — counter
  * - `db_mcp_cache_hits_total` — counter
  * - `db_mcp_cache_misses_total` — counter
- * - `db_mcp_cache_items_total` — gauge
+ * - `db_mcp_cache_items` — gauge
  * - `db_mcp_cache_evictions_total` — counter
  * - `db_mcp_http_errors_total{status_code}` — counter
  * - `db_mcp_uptime_seconds` — gauge
@@ -101,8 +101,16 @@ export function formatPrometheus(registry: MetricsRegistry): string {
     tokensPerCall: []
   };
 
+/** Escape backslash, double quote, and newline per Prometheus text exposition format. */
+function escapePromLabel(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n");
+}
+
   for (const [name, summary] of toolSnapshot) {
-    const labels = `{tool="${name}"}`;
+    const labels = `{tool="${escapePromLabel(name)}"}`;
     const tokensPerCall =
       summary.calls > 0
         ? Math.round(summary.outputTokens / summary.calls)
@@ -161,7 +169,7 @@ export function formatPrometheus(registry: MetricsRegistry): string {
 
   const resourceSnapshot = registry.getResourceSnapshot();
   for (const [uri, summary] of resourceSnapshot) {
-    const labels = `{resource="${uri}"}`;
+    const labels = `{resource="${escapePromLabel(uri)}"}`;
     lines.push(`db_mcp_resource_reads_total${labels} ${summary.reads}`);
   }
 

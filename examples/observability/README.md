@@ -76,13 +76,18 @@ services:
       --audit-log /data/audit.db
       --audit-reads
     labels:
+      tags.datadoghq.com/env: development
+      tags.datadoghq.com/service: db-mcp
+      tags.datadoghq.com/version: 5.0.1
       com.datadoghq.ad.check_names: '["openmetrics"]'
       com.datadoghq.ad.init_configs: '[{}]'
       com.datadoghq.ad.instances: |-
         [{
+          "reported_hostname": "adamic-wsl2",
           "openmetrics_endpoint": "http://%%host%%:3100/metrics",
           "namespace": "db_mcp",
           "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
+          "max_returned_metrics": 10000,
           "send_monotonic_counter": true,
           "timeout": 10,
           "min_collection_interval": 15,
@@ -91,11 +96,16 @@ services:
       com.datadoghq.ad.logs: |-
         [{
           "source": "db_mcp",
-          "service": "db_mcp"
+          "service": "db-mcp"
         }]
 ```
 
-> **Note:** In `docker-compose.monitoring.yml`, `"openmetrics_endpoint"` is set to `"http://192.168.48.1:3130/metrics"` so a WSL2 Datadog Agent scrapes live tool/token metrics from a Windows host IDE running `db-mcp` in `stdio` mode (`--metrics-export prometheus --port 3130 --audit-log <path> --audit-reads`). In production HTTP deployments, replace `--no-auth-enforcement` with `--oauth-enabled` (and add `/metrics` to `oauth.publicPaths` or configure scraper bearer auth).
+> **Note:** In `docker-compose.monitoring.yml`, `"openmetrics_endpoint"` defaults to `"http://${WINDOWS_HOST_IP:-192.168.48.1}:3130/metrics"` with `"reported_hostname": "adamic-wsl2"` so a single WSL2 Datadog Agent Autodiscovery v2 check scrapes live tool/token metrics from a Windows host IDE running `db-mcp` in `stdio` mode (`--metrics-export prometheus --port 3130 --audit-log <path> --audit-reads`). Do **not** pair Docker AD labels with a static `openmetrics.d/conf.yaml` file (duplicate scraping emits conflicting v1/v2 metrics). In production HTTP deployments, replace `--no-auth-enforcement` with `--oauth-enabled` (and add `/metrics` to `oauth.publicPaths` or configure scraper bearer auth).
+
+**Host Validation, Audit Sync & Error Tracking:**
+- Both HTTP mode and the stdio `/metrics` listener serve `text/plain; version=0.0.4; charset=utf-8` and enforce `Host` header validation (`ALLOWED_HOSTS`; `docker-compose.monitoring.yml` includes `db-mcp,db-mcp-monitoring,host.docker.internal,${WINDOWS_HOST_IP:-192.168.48.1}`, while stdio on `0.0.0.0` auto-allows loopback + RFC1918 IPv4 literals when `ALLOWED_HOSTS` is unset).
+- Prometheus `/metrics` and `/health` bypass HTTP rate limiting; HTTP 4xx/5xx error tracking sits ahead of Host/auth/rate-limit middleware so all rejections count.
+- Tool metrics always record read-scoped calls (even when `--audit-reads` is off) and inspect wrapped MCP payloads (`structuredContent`, `isError`, `<database_output>` JSON), while `SystemDb` `audit_logs` sync deduplicates local `requestId`s to prevent 2x double-counting.
 
 **Datadog Metric Mapping:**
 - Prometheus counters ending in `_total` (such as `db_mcp_tool_calls_total`) are automatically mapped to Datadog monotonic count metrics (`db_mcp.db_mcp_tool_calls.count`).

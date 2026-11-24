@@ -140,5 +140,57 @@ describe("Observability & Metrics", () => {
 
       newMetrics.close();
     });
+
+    it("deduplicates same-process audit_logs writes and syncs external stdio calls", () => {
+      metrics.setSystemDb(systemDb);
+      const db = systemDb.getDb();
+
+      // Local in-process call: tracked via trackLocalRequestId + recordToolCall
+      metrics.trackLocalRequestId("req-local-1");
+      metrics.recordToolCall("sync_test_tool", 25, true, 10, 20);
+      db.prepare(
+        `
+        INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, durationMs, success, tokenEstimate)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      ).run(
+        new Date().toISOString(),
+        "req-local-1",
+        "sync_test_tool",
+        "write",
+        "write",
+        25,
+        1,
+        30,
+      );
+
+      // Sync should skip req-local-1 (no 2x double-count)
+      metrics.syncFromDb();
+      let toolMetrics = metrics.getToolSnapshot().get("sync_test_tool");
+      expect(toolMetrics?.calls).toBe(1);
+      expect(toolMetrics?.errors).toBe(0);
+
+      // External sibling-process call inserted directly into SQLite SystemDb
+      db.prepare(
+        `
+        INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, durationMs, success, tokenEstimate)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      ).run(
+        new Date().toISOString(),
+        "req-external-2",
+        "sync_test_tool",
+        "write",
+        "write",
+        40,
+        0,
+        50,
+      );
+
+      metrics.syncFromDb();
+      toolMetrics = metrics.getToolSnapshot().get("sync_test_tool");
+      expect(toolMetrics?.calls).toBe(2);
+      expect(toolMetrics?.errors).toBe(1);
+    });
   });
 });

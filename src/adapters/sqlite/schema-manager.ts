@@ -23,7 +23,7 @@ export interface QueryExecutor {
 
 /**
  * Default cache TTL in milliseconds (configurable via METADATA_CACHE_TTL_MS env var)
- * SQLite is embedded/local, so 5s default (vs mysql-mcp's 30s for network latency)
+ * Aligns with mysql-mcp's 30s default metadata cache TTL.
  */
 const DEFAULT_CACHE_TTL_MS = parseInt(
   process.env["METADATA_CACHE_TTL_MS"] ?? "30000",
@@ -90,6 +90,7 @@ export class SchemaManager {
    * Clear cache for a specific table
    */
   clearTableCache(tableName: string): void {
+    const sizeBefore = this.metadataCache.size;
     const unquoted = unquoteIdentifier(tableName).toLowerCase();
     const parsed = parseTableReference(tableName);
     const baseLower = parsed.table.toLowerCase();
@@ -115,6 +116,14 @@ export class SchemaManager {
     this.metadataCache.delete("schema");
     this.metadataCache.delete("raw_tables");
     this.metadataCache.delete("all_indexes");
+
+    const evicted = sizeBefore - this.metadataCache.size;
+    if (evicted > 0) {
+      for (let i = 0; i < evicted; i++) {
+        metrics.recordCacheEviction();
+      }
+      metrics.setCacheItems(this.metadataCache.size);
+    }
   }
 
   /**
