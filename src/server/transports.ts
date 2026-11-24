@@ -63,6 +63,7 @@ export async function startServerTransport(
       return await startStdio(config, server);
     case "http":
       return await startHttp(config, server);
+    case "sse":
     default:
       throw new DbMcpError(
         `Unsupported transport: ${config.transport}`,

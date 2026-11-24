@@ -258,7 +258,7 @@ export function createJsonGroupArrayTool(
           result.rows?.map((row) => {
             const parsedRow: Record<string, unknown> = { ...row };
             if (
-              Object.prototype.hasOwnProperty.call(parsedRow, "array_result")
+              Object.hasOwn(parsedRow, "array_result")
             ) {
               parsedRow["array_result"] = parseJsonValue(
                 parsedRow["array_result"],
@@ -266,7 +266,7 @@ export function createJsonGroupArrayTool(
             }
             if (
               groupAliasKey &&
-              Object.prototype.hasOwnProperty.call(parsedRow, groupAliasKey)
+              Object.hasOwn(parsedRow, groupAliasKey)
             ) {
               const gv = parsedRow[groupAliasKey];
               if (gv instanceof Buffer || gv instanceof Uint8Array) {

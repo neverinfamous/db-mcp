@@ -154,8 +154,8 @@ const isNormalizeResultEnvelope = (
   record: Record<string, unknown>,
 ): boolean => {
   const hasVector =
-    Object.prototype.hasOwnProperty.call(record, "normalized") ||
-    Object.prototype.hasOwnProperty.call(record, "vector");
+    Object.hasOwn(record, "normalized") ||
+    Object.hasOwn(record, "vector");
   if (record["success"] !== true || !hasVector) {
     return false;
   }
@@ -173,7 +173,7 @@ const isNormalizeResultEnvelope = (
 };
 
 const extractEnvelopeVector = (record: Record<string, unknown>): unknown =>
-  Object.prototype.hasOwnProperty.call(record, "normalized")
+  Object.hasOwn(record, "normalized")
     ? record["normalized"]
     : record["vector"];
 
@@ -218,7 +218,7 @@ const unwrapVectorNormalizeInput = (val: unknown): unknown => {
   // unwrap only when `vector` is the sole key so conflicting outer+inner keys fail strictly.
   if (
     Object.keys(copied).length === 1 &&
-    Object.prototype.hasOwnProperty.call(copied, "vector")
+    Object.hasOwn(copied, "vector")
   ) {
     const nestedRecord = unwrapNestedVectorRecord(copied["vector"]);
     if (nestedRecord !== undefined) {

@@ -53,9 +53,9 @@ export const SAVEPOINT_ALIAS_KEYS = [
 export const SAVEPOINT_NAME_KEYS = ["name", ...SAVEPOINT_ALIAS_KEYS] as const;
 
 export const hasOwnProtoKey = (val: object): boolean =>
-  Object.prototype.hasOwnProperty.call(val, "__proto__") ||
-  Object.prototype.hasOwnProperty.call(val, "constructor") ||
-  Object.prototype.hasOwnProperty.call(val, "prototype");
+  Object.hasOwn(val, "__proto__") ||
+  Object.hasOwn(val, "constructor") ||
+  Object.hasOwn(val, "prototype");
 
 export const defineOwnProp = (
   target: Record<string, unknown>,

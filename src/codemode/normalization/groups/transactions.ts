@@ -53,7 +53,7 @@ const FORBIDDEN_OWN_KEYS = ["__proto__", "constructor", "prototype"] as const;
 
 function hasForbiddenOwnKey(val: object): boolean {
   return FORBIDDEN_OWN_KEYS.some((key) =>
-    Object.prototype.hasOwnProperty.call(val, key),
+    Object.hasOwn(val, key),
   );
 }
 
@@ -422,7 +422,7 @@ export function normalizeSingleArgTransactionExecute(
     !Array.isArray(arg) &&
     !isMapLike(arg) &&
     !isSetLike(arg) &&
-    Object.prototype.hasOwnProperty.call(arg, "__proto__")
+    Object.hasOwn(arg, "__proto__")
   ) {
     return arg;
   }

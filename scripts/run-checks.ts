@@ -90,7 +90,7 @@ let success = true
 
 if (!target || target === 'lint') {
     console.log('Running lint...')
-    const passed = runCommand('pnpm', ['exec', 'eslint', 'src', '--cache', '--cache-location', 'node_modules/.cache/eslintcache'])
+    const passed = runCommand('pnpm', ['exec', 'eslint', 'src', '--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache'])
     console.log('Checking file lengths (<= 500 lines)...')
     const lengthsOk = checkFileLengths()
     lintOk = passed && lengthsOk

@@ -243,7 +243,7 @@ export const normalizeVectorDistanceInput = (
   }
   if (
     Object.getOwnPropertySymbols(rootVal).length > 0 ||
-    Object.prototype.hasOwnProperty.call(rootVal, "__proto__")
+    Object.hasOwn(rootVal, "__proto__")
   ) {
     return INVALID_VECTOR_INPUT;
   }

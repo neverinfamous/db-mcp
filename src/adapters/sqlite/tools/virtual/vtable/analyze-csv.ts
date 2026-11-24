@@ -164,7 +164,7 @@ export function createAnalyzeCsvSchemaTool(
           const samples: string[] = [];
           const lookupKey =
             name === "__proto__" &&
-            Object.prototype.hasOwnProperty.call(
+            Object.hasOwn(
               sampleResult.rows?.[0] ?? {},
               "__mcp_proto_col__",
             )
@@ -172,7 +172,7 @@ export function createAnalyzeCsvSchemaTool(
               : name;
 
           for (const row of sampleResult.rows ?? []) {
-            const val = Object.prototype.hasOwnProperty.call(row, lookupKey)
+            const val = Object.hasOwn(row, lookupKey)
               ? row[lookupKey]
               : null;
             const strVal =

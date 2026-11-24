@@ -109,7 +109,7 @@ export const extractWrappedVector = (v: unknown): unknown => {
   const hasDistanceVectorAlias = Object.keys(v).some((k) => {
     if (k === "vector1" || k === "vector2" || k === "vectors") return true;
     if (
-      !Object.prototype.hasOwnProperty.call(VECTOR_DISTANCE_ALIASES, k) ||
+      !Object.hasOwn(VECTOR_DISTANCE_ALIASES, k) ||
       VECTOR_DISTANCE_ALIASES[k] === "metric"
     ) {
       return false;
@@ -278,7 +278,7 @@ export const coerceDistanceOptionsRecord = (
   if (
     (proto !== Object.prototype && proto !== null) ||
     Object.getOwnPropertySymbols(candidate).length > 0 ||
-    Object.prototype.hasOwnProperty.call(candidate, "__proto__")
+    Object.hasOwn(candidate, "__proto__")
   ) {
     return undefined;
   }

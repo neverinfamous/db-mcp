@@ -36,7 +36,7 @@ export const defineDirectProp = (
 
 const hasSparseArrayHole = (arr: readonly unknown[]): boolean => {
   for (let i = 0; i < arr.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+    if (!Object.hasOwn(arr, i)) {
       return true;
     }
   }
@@ -219,7 +219,7 @@ export const promoteAliasGroupCanonicalWins = (
   aliases: readonly string[],
 ): void => {
   const hasCanonical =
-    Object.prototype.hasOwnProperty.call(target, canonical) &&
+    Object.hasOwn(target, canonical) &&
     target[canonical] !== undefined;
 
   if (!hasCanonical) {
@@ -228,7 +228,7 @@ export const promoteAliasGroupCanonicalWins = (
         continue;
       }
       if (
-        Object.prototype.hasOwnProperty.call(target, alias) &&
+        Object.hasOwn(target, alias) &&
         target[alias] !== undefined
       ) {
         defineDirectProp(target, canonical, target[alias]);
@@ -279,7 +279,7 @@ export const validateDirectScalarAndUnknownKeys = (
   const seen = new WeakSet();
   seen.add(target);
   for (const key of scalarKeys) {
-    if (!Object.prototype.hasOwnProperty.call(target, key)) {
+    if (!Object.hasOwn(target, key)) {
       continue;
     }
     const val = target[key];

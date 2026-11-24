@@ -149,7 +149,7 @@ export const preprocessAnalyzeJsonSchemaDirectInput = (
     return INVALID_JSON_CORE_INPUT;
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "sampleSize")) {
+  if (Object.hasOwn(safe, "sampleSize")) {
     const sampleVal = safe["sampleSize"];
     if (
       typeof sampleVal === "object" ||
@@ -170,7 +170,7 @@ export const preprocessAnalyzeJsonSchemaDirectInput = (
 const sanitizeDirectCollectionIndexesSlot = (
   safe: Record<string, unknown>,
 ): boolean => {
-  if (!Object.prototype.hasOwnProperty.call(safe, "indexes")) {
+  if (!Object.hasOwn(safe, "indexes")) {
     return true;
   }
   const rawIndexes = safe["indexes"];
@@ -276,7 +276,7 @@ export const preprocessCreateJsonCollectionDirectInput = (
     return INVALID_JSON_CORE_INPUT;
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "timestamps")) {
+  if (Object.hasOwn(safe, "timestamps")) {
     const tsVal = safe["timestamps"];
     if (typeof tsVal === "object" || typeof tsVal === "bigint") {
       return INVALID_JSON_CORE_INPUT;

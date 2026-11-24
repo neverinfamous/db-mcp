@@ -169,7 +169,7 @@ const normalizeDirectExtractFilters = (
   promoteAliasGroupCanonicalWins(safe, "conditions", EXTRACT_CONDITION_KEYS);
   promoteAliasGroupCanonicalWins(safe, "whereClause", EXTRACT_WHERE_KEYS);
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       hasDirtyCoreDirectValue(whereClauseVal, new WeakSet([safe]), false) ||
@@ -186,7 +186,7 @@ const normalizeDirectExtractFilters = (
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -237,14 +237,14 @@ export const preprocessJsonExtractDirectInput = (rawVal: unknown): unknown => {
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "limit") &&
+    Object.hasOwn(safe, "limit") &&
     typeof safe["limit"] === "number" &&
     Object.is(safe["limit"], -0)
   ) {
     defineDirectProp(safe, "limit", 0);
   }
   if (
-    Object.prototype.hasOwnProperty.call(safe, "offset") &&
+    Object.hasOwn(safe, "offset") &&
     typeof safe["offset"] === "number" &&
     Object.is(safe["offset"], -0)
   ) {

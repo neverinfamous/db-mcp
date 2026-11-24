@@ -119,7 +119,7 @@ function normalizeDirectAdditionalColumnItem(
   const cleanItem = omitNullishDocumentedKeys(item, ADDITIONAL_COL_DIRECT_KEYS);
   for (const key of ADDITIONAL_COL_DIRECT_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(cleanItem, key) &&
+      Object.hasOwn(cleanItem, key) &&
       typeof cleanItem[key] !== "string"
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
@@ -143,7 +143,7 @@ export function preprocessLoadSpatialiteDirectInput(rawVal: unknown): unknown {
   const clean = omitNullishDocumentedKeys(safe, LOAD_SPATIALITE_DIRECT_KEYS);
   for (const key of LOAD_SPATIALITE_DIRECT_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
+      Object.hasOwn(clean, key) &&
       typeof clean[key] !== "boolean"
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
@@ -174,7 +174,7 @@ export function preprocessCreateSpatialTableDirectInput(
 
   for (const key of CREATE_TABLE_STRING_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
+      Object.hasOwn(clean, key) &&
       typeof clean[key] !== "string"
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
@@ -182,7 +182,7 @@ export function preprocessCreateSpatialTableDirectInput(
   }
 
   for (const key of CREATE_TABLE_SRID_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+    if (Object.hasOwn(clean, key)) {
       const coerced = coerceDirectSpatialNumber(clean[key]);
       if (coerced === INVALID_SPATIAL_DIRECT_INPUT) {
         return INVALID_SPATIAL_DIRECT_INPUT;
@@ -192,7 +192,7 @@ export function preprocessCreateSpatialTableDirectInput(
   }
 
   for (const key of CREATE_TABLE_ADDCOLS_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+    if (Object.hasOwn(clean, key)) {
       const rawCols = clean[key];
       if (!Array.isArray(rawCols)) {
         return INVALID_SPATIAL_DIRECT_INPUT;

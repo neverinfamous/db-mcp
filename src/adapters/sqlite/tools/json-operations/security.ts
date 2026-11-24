@@ -351,7 +351,7 @@ export function createJsonSecurityScanTool(
             if (!isRecord(obj)) return;
 
             for (const key in obj) {
-              if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+              if (!Object.hasOwn(obj, key)) continue;
               const value = obj[key];
               const currentPath = path === "$" ? `$.${key}` : `${path}.${key}`;
 

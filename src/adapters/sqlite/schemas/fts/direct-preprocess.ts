@@ -122,7 +122,7 @@ export function normalizeFtsRecordKeys(
 ): Record<string, unknown> {
   const normalized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (!Object.prototype.hasOwnProperty.call(snakeToCamel, key)) {
+    if (!Object.hasOwn(snakeToCamel, key)) {
       normalized[key] = value;
     }
   }
@@ -210,7 +210,7 @@ export function normalizeDirectFtsRecordKeys(
 ): Record<string, unknown> {
   const normalized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
-    if (!Object.prototype.hasOwnProperty.call(snakeToCamel, key)) {
+    if (!Object.hasOwn(snakeToCamel, key)) {
       normalized[key] = value;
     }
   }

@@ -55,12 +55,12 @@ function parseGroupObjectRows(
   return (
     rows?.map((row) => {
       const parsedRow: Record<string, unknown> = { ...row };
-      if (Object.prototype.hasOwnProperty.call(parsedRow, "object_result")) {
+      if (Object.hasOwn(parsedRow, "object_result")) {
         parsedRow["object_result"] = parseJsonValue(parsedRow["object_result"]);
       }
       if (
         groupAliasKey !== undefined &&
-        Object.prototype.hasOwnProperty.call(parsedRow, groupAliasKey)
+        Object.hasOwn(parsedRow, groupAliasKey)
       ) {
         const gv = parsedRow[groupAliasKey];
         if (gv instanceof Buffer || gv instanceof Uint8Array) {

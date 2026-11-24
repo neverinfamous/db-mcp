@@ -324,10 +324,10 @@ function preprocessCodeModeSelectOrQueryInput(
   ) {
     return INVALID_JSON_CORE_INPUT;
   }
-  if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
+  if (Object.hasOwn(normalized, "conditions")) {
     normalized["conditions"] = normalizeConditionSlot(normalized["conditions"]);
   }
-  if (Object.prototype.hasOwnProperty.call(normalized, "whereClause")) {
+  if (Object.hasOwn(normalized, "whereClause")) {
     normalized["whereClause"] = normalizeConditionSlot(
       normalized["whereClause"],
     );

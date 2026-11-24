@@ -286,7 +286,7 @@ export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
               }
             } else {
               for (const key in row) {
-                if (Object.prototype.hasOwnProperty.call(row, key)) {
+                if (Object.hasOwn(row, key)) {
                   const cellVal = row[key];
                   const outKey =
                     key === fullColAlias ? resolvedMainCol : key;

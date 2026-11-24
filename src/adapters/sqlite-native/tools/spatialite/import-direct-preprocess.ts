@@ -252,14 +252,14 @@ export function preprocessSpatialImportDirectInput(rawVal: unknown): unknown {
 
   for (const key of IMPORT_STRING_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
+      Object.hasOwn(clean, key) &&
       typeof clean[key] !== "string"
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
   }
   for (const key of IMPORT_SRID_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+    if (Object.hasOwn(clean, key)) {
       const coerced = coerceDirectSpatialNumber(clean[key]);
       if (
         coerced === INVALID_SPATIAL_DIRECT_INPUT ||
@@ -272,14 +272,14 @@ export function preprocessSpatialImportDirectInput(rawVal: unknown): unknown {
   }
   for (const key of IMPORT_DATA_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
+      Object.hasOwn(clean, key) &&
       hasUnsafeDirectGeoDataInput(clean[key])
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
   }
   for (const key of IMPORT_ADDITIONAL_DATA_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+    if (Object.hasOwn(clean, key)) {
       const val = clean[key];
       if (
         typeof val !== "string" &&
@@ -291,13 +291,13 @@ export function preprocessSpatialImportDirectInput(rawVal: unknown): unknown {
   }
 
   const hasCanonicalData =
-    Object.prototype.hasOwnProperty.call(clean, "data") &&
+    Object.hasOwn(clean, "data") &&
     clean["data"] !== undefined;
   let winningDataAlias: string | undefined;
   if (!hasCanonicalData) {
     for (const alias of IMPORT_DATA_ALIASES) {
       if (
-        Object.prototype.hasOwnProperty.call(clean, alias) &&
+        Object.hasOwn(clean, alias) &&
         clean[alias] !== undefined
       ) {
         winningDataAlias = alias;

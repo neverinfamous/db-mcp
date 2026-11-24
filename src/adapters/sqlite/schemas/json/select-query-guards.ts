@@ -165,7 +165,7 @@ function hasArrayExtraOwnProps(
     return true;
   }
   for (let i = 0; i < arr.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+    if (!Object.hasOwn(arr, i)) {
       return true;
     }
   }

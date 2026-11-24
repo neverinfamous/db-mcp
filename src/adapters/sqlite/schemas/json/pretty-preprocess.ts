@@ -231,7 +231,7 @@ export const preprocessJsonPrettyDirectInput = (rawVal: unknown): unknown => {
     return INVALID_JSON_CORE_INPUT;
   }
   if (
-    Object.prototype.hasOwnProperty.call(safe, "json") &&
+    Object.hasOwn(safe, "json") &&
     isDirtyPrettyJsonValue(safe["json"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;
@@ -301,7 +301,7 @@ export const preprocessJsonPrettyInput = (
     return INVALID_JSON_CORE_INPUT;
   }
   if (
-    Object.prototype.hasOwnProperty.call(safe, "json") &&
+    Object.hasOwn(safe, "json") &&
     isDirtyPrettyJsonValue(safe["json"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;

@@ -56,7 +56,7 @@ export function stripInternalConditionMapMarker(val: unknown): unknown {
     !isPlainZeroArgObject(val) ||
     !("conditions" in val) ||
     Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.prototype.hasOwnProperty.call(val, "__proto__") ||
+    Object.hasOwn(val, "__proto__") ||
     Object.getOwnPropertyNames(val).includes("__proto__")
   ) {
     return val;
@@ -72,7 +72,7 @@ export function stripInternalConditionMapMarker(val: unknown): unknown {
     !desc.configurable ||
     desc.writable ||
     Object.getOwnPropertySymbols(cond).length > 0 ||
-    Object.prototype.hasOwnProperty.call(cond, "__proto__")
+    Object.hasOwn(cond, "__proto__")
   ) {
     return val;
   }

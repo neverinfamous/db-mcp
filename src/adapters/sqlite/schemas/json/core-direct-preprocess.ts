@@ -149,14 +149,14 @@ export const preprocessJsonInsertDirectInput = (rawVal: unknown): unknown => {
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "data") &&
+    Object.hasOwn(safe, "data") &&
     !isSafeDirectJsonPayload(safe["data"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "otherColumns") &&
+    Object.hasOwn(safe, "otherColumns") &&
     !isSafeDirectOtherColumns(safe["otherColumns"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;
@@ -175,7 +175,7 @@ const normalizeDirectUpdateFilters = (
   ]);
   promoteAliasGroupCanonicalWins(safe, "whereClause", ["where_clause"]);
 
-  if (Object.prototype.hasOwnProperty.call(safe, "where")) {
+  if (Object.hasOwn(safe, "where")) {
     const whereVal = safe["where"];
     Reflect.deleteProperty(safe, "where");
     if (
@@ -197,7 +197,7 @@ const normalizeDirectUpdateFilters = (
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -220,7 +220,7 @@ const normalizeDirectUpdateFilters = (
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       hasDirtyCoreDirectValue(whereClauseVal, new WeakSet([safe]), false) ||
@@ -273,13 +273,13 @@ export const preprocessJsonUpdateDirectInput = (rawVal: unknown): unknown => {
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "value") &&
+    Object.hasOwn(safe, "value") &&
     !isSafeDirectJsonPayload(safe["value"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "expectedVersion")) {
+  if (Object.hasOwn(safe, "expectedVersion")) {
     const ver = safe["expectedVersion"];
     if (typeof ver === "bigint" || typeof ver === "object") {
       return INVALID_JSON_CORE_INPUT;

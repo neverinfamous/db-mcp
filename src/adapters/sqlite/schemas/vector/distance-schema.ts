@@ -199,7 +199,7 @@ const preprocessStrictVectorDistance = (
   }
   if (
     Object.getOwnPropertySymbols(normalized).length > 0 ||
-    Object.prototype.hasOwnProperty.call(normalized, "__proto__")
+    Object.hasOwn(normalized, "__proto__")
   ) {
     return INVALID_VECTOR_INPUT;
   }

@@ -243,7 +243,7 @@ const moveJsonPayloadAliases = (
   aliases: readonly string[],
 ): void => {
   for (const alias of aliases) {
-    if (!Object.prototype.hasOwnProperty.call(target, alias)) {
+    if (!Object.hasOwn(target, alias)) {
       continue;
     }
     const aliasVal = target[alias];
@@ -252,7 +252,7 @@ const moveJsonPayloadAliases = (
       continue;
     }
     if (
-      !Object.prototype.hasOwnProperty.call(target, canonical) ||
+      !Object.hasOwn(target, canonical) ||
       target[canonical] === undefined
     ) {
       target[canonical] = aliasVal;
@@ -270,7 +270,7 @@ const moveStandardAliasGroups = (
       Reflect.deleteProperty(target, canonical);
     }
     for (const alias of aliases) {
-      if (!Object.prototype.hasOwnProperty.call(target, alias)) {
+      if (!Object.hasOwn(target, alias)) {
         continue;
       }
       const aliasVal = target[alias];

@@ -153,7 +153,7 @@ const normalizeDirectGroupArrayFilters = (
     GROUP_ARRAY_WHERE_ALIASES,
   );
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       hasDirtyCoreDirectValue(whereClauseVal, new WeakSet([safe]), false) ||
@@ -170,7 +170,7 @@ const normalizeDirectGroupArrayFilters = (
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -252,14 +252,14 @@ export const preprocessJsonGroupArrayDirectInput = (
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "allowExpressions") &&
+    Object.hasOwn(safe, "allowExpressions") &&
     typeof safe["allowExpressions"] === "object"
   ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   for (const intKey of ["limit", "offset"] as const) {
-    if (Object.prototype.hasOwnProperty.call(safe, intKey)) {
+    if (Object.hasOwn(safe, intKey)) {
       const v = safe[intKey];
       if (typeof v === "object" || typeof v === "boolean") {
         return INVALID_JSON_CORE_INPUT;

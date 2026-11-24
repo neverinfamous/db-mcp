@@ -179,7 +179,7 @@ export function hasDirtyMigrationObjectKeys(
     Object.getOwnPropertySymbols(obj).length > 0 ||
     (groupName === "geo" && !isPlainZeroArgObject(obj)) ||
     ["__proto__", "constructor", "prototype"].some((k) =>
-      Object.prototype.hasOwnProperty.call(obj, k),
+      Object.hasOwn(obj, k),
     )
   );
 }

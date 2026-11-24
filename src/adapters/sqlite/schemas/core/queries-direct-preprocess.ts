@@ -309,13 +309,13 @@ const resolveDirectAliasGroup = (
   aliases: readonly string[],
 ): void => {
   const canonicalExists =
-    Object.prototype.hasOwnProperty.call(record, canonical) &&
+    Object.hasOwn(record, canonical) &&
     record[canonical] !== undefined;
 
   if (!canonicalExists) {
     for (const alias of aliases) {
       if (
-        Object.prototype.hasOwnProperty.call(record, alias) &&
+        Object.hasOwn(record, alias) &&
         record[alias] !== undefined
       ) {
         Object.defineProperty(record, canonical, {

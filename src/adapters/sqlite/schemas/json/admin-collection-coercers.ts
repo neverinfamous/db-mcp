@@ -37,7 +37,7 @@ export const unwrapCleanListContainer = (
       return INVALID_JSON_CORE_INPUT;
     }
     for (let i = 0; i < val.length; i += 1) {
-      if (!Object.prototype.hasOwnProperty.call(val, i)) {
+      if (!Object.hasOwn(val, i)) {
         return INVALID_JSON_CORE_INPUT;
       }
     }

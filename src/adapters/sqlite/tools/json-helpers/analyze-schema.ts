@@ -325,9 +325,9 @@ export function createAnalyzeJsonSchemaTool(
                 if (key === "__proto__" || key === "constructor" || key === "prototype") {
                   continue;
                 }
-                if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
+                if (!Object.hasOwn(obj, key)) continue;
 
-                if (!Object.prototype.hasOwnProperty.call(targetProps, key)) {
+                if (!Object.hasOwn(targetProps, key)) {
                   if (propCount >= 100) continue;
                   propCount++;
                   Object.defineProperty(targetProps, key, {

@@ -274,7 +274,7 @@ export function preprocessSpatialIndexDirectInput(rawVal: unknown): unknown {
   const clean = omitNullishDocumentedKeys(safe, SPATIAL_INDEX_STRING_KEYS);
   for (const key of SPATIAL_INDEX_STRING_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
+      Object.hasOwn(clean, key) &&
       typeof clean[key] !== "string"
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
@@ -303,21 +303,21 @@ export function preprocessGeometryTransformDirectInput(rawVal: unknown): unknown
 
   for (const key of TRANSFORM_STRING_KEYS) {
     if (
-      Object.prototype.hasOwnProperty.call(clean, key) &&
+      Object.hasOwn(clean, key) &&
       typeof clean[key] !== "string"
     ) {
       return INVALID_SPATIAL_DIRECT_INPUT;
     }
   }
   for (const key of TRANSFORM_GEOM_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+    if (Object.hasOwn(clean, key)) {
       if (!isValidDirectGeometryInput(clean[key])) {
         return INVALID_SPATIAL_DIRECT_INPUT;
       }
     }
   }
   for (const key of TRANSFORM_NUMBER_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(clean, key)) {
+    if (Object.hasOwn(clean, key)) {
       const numVal = clean[key];
       if (typeof numVal !== "number" || !Number.isFinite(numVal)) {
         return INVALID_SPATIAL_DIRECT_INPUT;

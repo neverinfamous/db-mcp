@@ -180,7 +180,7 @@ function promoteGroupObjectAliases(
   for (const { canonical, aliases } of JSON_GROUP_OBJECT_ALIAS_GROUPS) {
     let current = safe[canonical];
     for (const alias of aliases) {
-      if (!Object.prototype.hasOwnProperty.call(safe, alias)) {
+      if (!Object.hasOwn(safe, alias)) {
         continue;
       }
       const aliasVal = safe[alias];
@@ -209,7 +209,7 @@ function disambiguateGenericColumnAliases(safe: Record<string, unknown>): void {
   let sawGeneric = false;
 
   for (const alias of JSON_GROUP_OBJECT_GENERIC_COLUMN_ALIASES) {
-    if (!Object.prototype.hasOwnProperty.call(safe, alias)) {
+    if (!Object.hasOwn(safe, alias)) {
       continue;
     }
     const candidate = safe[alias];

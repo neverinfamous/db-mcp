@@ -135,7 +135,7 @@ function unwrapInspectTupleParam(params: unknown): unknown {
     isPlainZeroArgObject(params) &&
     !hasForbiddenCoreOwnKeys(params) &&
     Object.keys(params).length === 1 &&
-    Object.prototype.hasOwnProperty.call(params, "table")
+    Object.hasOwn(params, "table")
   ) {
     const tblVal = params["table"];
     if (Array.isArray(tblVal)) {
@@ -213,7 +213,7 @@ function safeUnwrapInspectTupleParam(params: unknown): unknown {
     isPlainZeroArgObject(params) &&
     !hasForbiddenCoreOwnKeys(params) &&
     Object.keys(params).length === 1 &&
-    Object.prototype.hasOwnProperty.call(params, "table")
+    Object.hasOwn(params, "table")
   ) {
     const size = getContainerSize(params["table"]);
     if (size !== null && size >= 2) {

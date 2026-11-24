@@ -201,7 +201,7 @@ const normalizeDirectSelectQueryFilters = (
   );
   promoteAliasGroupCanonicalWins(safe, "whereClause", ["where_clause"]);
 
-  if (Object.prototype.hasOwnProperty.call(safe, "where")) {
+  if (Object.hasOwn(safe, "where")) {
     const whereVal = safe["where"];
     Reflect.deleteProperty(safe, "where");
     if (
@@ -223,7 +223,7 @@ const normalizeDirectSelectQueryFilters = (
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       Array.isArray(whereClauseVal) ||
@@ -241,7 +241,7 @@ const normalizeDirectSelectQueryFilters = (
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -295,7 +295,7 @@ const sanitizeDirectPathsSlot = (
   safe: Record<string, unknown>,
   key: "paths" | "selectPaths",
 ): boolean => {
-  if (!Object.prototype.hasOwnProperty.call(safe, key)) {
+  if (!Object.hasOwn(safe, key)) {
     return true;
   }
   const rawPaths = safe[key];
@@ -358,7 +358,7 @@ const sanitizeDirectPathsSlot = (
 const sanitizeDirectFilterPathsSlot = (
   safe: Record<string, unknown>,
 ): boolean => {
-  if (!Object.prototype.hasOwnProperty.call(safe, "filterPaths")) {
+  if (!Object.hasOwn(safe, "filterPaths")) {
     return true;
   }
   const rawFp = safe["filterPaths"];
@@ -431,7 +431,7 @@ const preprocessSelectOrQueryDirectInput = (
   }
 
   for (const intKey of ["limit", "offset"] as const) {
-    if (Object.prototype.hasOwnProperty.call(safe, intKey)) {
+    if (Object.hasOwn(safe, intKey)) {
       const numVal = safe[intKey];
       if (
         typeof numVal === "object" ||

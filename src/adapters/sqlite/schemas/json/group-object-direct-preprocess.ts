@@ -91,7 +91,7 @@ function disambiguateDirectGenericColumnAliases(
   let sawGeneric = false;
 
   for (const alias of JSON_GROUP_OBJECT_GENERIC_COLUMN_ALIASES) {
-    if (!Object.prototype.hasOwnProperty.call(safe, alias)) {
+    if (!Object.hasOwn(safe, alias)) {
       continue;
     }
     const candidate = safe[alias];
@@ -107,17 +107,17 @@ function disambiguateDirectGenericColumnAliases(
   }
 
   const hasKeyCol =
-    Object.prototype.hasOwnProperty.call(safe, "keyColumn") &&
+    Object.hasOwn(safe, "keyColumn") &&
     safe["keyColumn"] !== undefined;
   const hasValOrAgg =
-    (Object.prototype.hasOwnProperty.call(safe, "valueColumn") &&
+    (Object.hasOwn(safe, "valueColumn") &&
       hasNonBlankDirectValue(safe["valueColumn"])) ||
-    (Object.prototype.hasOwnProperty.call(safe, "aggregateFunction") &&
+    (Object.hasOwn(safe, "aggregateFunction") &&
       hasNonBlankDirectValue(safe["aggregateFunction"]));
 
   const targetField = !hasKeyCol && hasValOrAgg ? "keyColumn" : "valueColumn";
   if (
-    !Object.prototype.hasOwnProperty.call(safe, targetField) ||
+    !Object.hasOwn(safe, targetField) ||
     safe[targetField] === undefined
   ) {
     defineDirectProp(safe, targetField, genericVal);
@@ -138,7 +138,7 @@ function normalizeDirectGroupObjectFilters(
     JSON_GROUP_OBJECT_WHERE_ALIASES,
   );
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       Array.isArray(whereClauseVal) ||
@@ -156,7 +156,7 @@ function normalizeDirectGroupObjectFilters(
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -261,14 +261,14 @@ export const preprocessJsonGroupObjectDirectInput = (
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "allowExpressions") &&
+    Object.hasOwn(safe, "allowExpressions") &&
     typeof safe["allowExpressions"] === "object"
   ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   for (const intKey of ["limit", "offset"] as const) {
-    if (Object.prototype.hasOwnProperty.call(safe, intKey)) {
+    if (Object.hasOwn(safe, intKey)) {
       const v = safe[intKey];
       if (typeof v === "object" || typeof v === "boolean") {
         return INVALID_JSON_CORE_INPUT;

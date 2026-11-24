@@ -37,7 +37,7 @@ export function hasForbiddenContainerKey(rawVal: unknown): boolean {
     return false;
   }
   for (const key of FORBIDDEN_SPATIAL_OWN_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(rawVal, key)) {
+    if (Object.hasOwn(rawVal, key)) {
       return true;
     }
   }

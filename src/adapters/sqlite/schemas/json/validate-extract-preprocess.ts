@@ -436,7 +436,7 @@ export const preprocessJsonInspectInput = (
   const working: Record<string, unknown> = { ...rawVal };
 
   for (const condKey of INSPECT_CONDITION_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(working, condKey)) {
+    if (Object.hasOwn(working, condKey)) {
       const condVal = working[condKey];
       if (condVal !== undefined && !hasDirtyContainer(condVal)) {
         const unwrappedMapCond: unknown = Array.isArray(condVal)
@@ -448,7 +448,7 @@ export const preprocessJsonInspectInput = (
             : condVal;
         const normalized = resolveConditionsPolymorphism({ conditions: unwrappedMapCond });
         if (isRecord(normalized)) {
-          if (Object.prototype.hasOwnProperty.call(normalized, "conditions")) {
+          if (Object.hasOwn(normalized, "conditions")) {
             working[condKey] = normalized["conditions"];
           } else if (typeof normalized["whereClause"] === "string") {
             const condWhere = stripLeadingWhereSql(normalized["whereClause"]);
@@ -478,7 +478,7 @@ export const preprocessJsonInspectInput = (
 
   let preservedMultiArrayPath: unknown[] | undefined;
   for (const pathKey of INSPECT_PATH_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(working, pathKey)) {
+    if (!Object.hasOwn(working, pathKey)) {
       continue;
     }
     const pathVal = working[pathKey];
@@ -493,7 +493,7 @@ export const preprocessJsonInspectInput = (
   }
 
   const preprocessed = preprocessJsonExtractInput(working, isCodeMode);
-  if (preservedMultiArrayPath !== undefined && isRecord(preprocessed) && !Object.prototype.hasOwnProperty.call(preprocessed, "path")) {
+  if (preservedMultiArrayPath !== undefined && isRecord(preprocessed) && !Object.hasOwn(preprocessed, "path")) {
     preprocessed["path"] = preservedMultiArrayPath;
   }
   return preprocessed;

@@ -177,7 +177,7 @@ const copyCleanPlainRecord = (
 const sanitizeDirectMergeDataSlot = (
   safe: Record<string, unknown>,
 ): boolean => {
-  if (!Object.prototype.hasOwnProperty.call(safe, "mergeData")) {
+  if (!Object.hasOwn(safe, "mergeData")) {
     return true;
   }
   const rawData = safe["mergeData"];
@@ -220,7 +220,7 @@ const normalizeDirectMergeFilters = (safe: Record<string, unknown>): boolean => 
   );
   promoteAliasGroupCanonicalWins(safe, "whereClause", ["where_clause"]);
 
-  if (Object.prototype.hasOwnProperty.call(safe, "where")) {
+  if (Object.hasOwn(safe, "where")) {
     const whereVal = safe["where"];
     Reflect.deleteProperty(safe, "where");
     if (
@@ -242,7 +242,7 @@ const normalizeDirectMergeFilters = (safe: Record<string, unknown>): boolean => 
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       Array.isArray(whereClauseVal) ||
@@ -260,7 +260,7 @@ const normalizeDirectMergeFilters = (safe: Record<string, unknown>): boolean => 
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -362,7 +362,7 @@ export const preprocessJsonMergeDirectInput = (
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "expectedVersion") &&
+    Object.hasOwn(safe, "expectedVersion") &&
     typeof safe["expectedVersion"] === "number" &&
     Object.is(safe["expectedVersion"], -0)
   ) {

@@ -93,7 +93,7 @@ export const preprocessJsonNormalizeColumnDirectInput = (
   if (typeof safe === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
-  if (Object.prototype.hasOwnProperty.call(safe, "outputFormat")) {
+  if (Object.hasOwn(safe, "outputFormat")) {
     const fmtVal = safe["outputFormat"];
     if (
       typeof fmtVal === "object" ||

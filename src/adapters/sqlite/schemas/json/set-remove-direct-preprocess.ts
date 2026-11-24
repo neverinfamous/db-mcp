@@ -149,7 +149,7 @@ const normalizeDirectFilters = (safe: Record<string, unknown>): boolean => {
   promoteAliasGroupCanonicalWins(safe, "conditions", ["condition", "filter"]);
   promoteAliasGroupCanonicalWins(safe, "whereClause", ["where_clause"]);
 
-  if (Object.prototype.hasOwnProperty.call(safe, "where")) {
+  if (Object.hasOwn(safe, "where")) {
     const whereVal = safe["where"];
     Reflect.deleteProperty(safe, "where");
     if (
@@ -171,7 +171,7 @@ const normalizeDirectFilters = (safe: Record<string, unknown>): boolean => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       hasDirtyCoreDirectValue(whereClauseVal, new WeakSet([safe]), false) ||
@@ -188,7 +188,7 @@ const normalizeDirectFilters = (safe: Record<string, unknown>): boolean => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -243,7 +243,7 @@ const prepareDirectBase = (
     return null;
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "expectedVersion")) {
+  if (Object.hasOwn(safe, "expectedVersion")) {
     const ver = safe["expectedVersion"];
     if (typeof ver === "bigint" || typeof ver === "object") {
       return null;
@@ -257,7 +257,7 @@ const prepareDirectBase = (
     return null;
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "path")) {
+  if (Object.hasOwn(safe, "path")) {
     defineDirectProp(safe, "path", trimDollarPath(safe["path"]));
   }
 
@@ -411,14 +411,14 @@ export const preprocessJsonSetDirectInput = (rawVal: unknown): unknown => {
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "value") &&
+    Object.hasOwn(safe, "value") &&
     !isSafeDirectJsonPayload(safe["value"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "sets") &&
+    Object.hasOwn(safe, "sets") &&
     !sanitizeDirectSetItems(safe, safe["sets"])
   ) {
     return INVALID_JSON_CORE_INPUT;
@@ -442,7 +442,7 @@ export const preprocessJsonRemoveDirectInput = (rawVal: unknown): unknown => {
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "paths") &&
+    Object.hasOwn(safe, "paths") &&
     !sanitizeDirectRemovePaths(safe, safe["paths"])
   ) {
     return INVALID_JSON_CORE_INPUT;
@@ -469,7 +469,7 @@ export const preprocessJsonArrayAppendDirectInput = (
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(safe, "value") &&
+    Object.hasOwn(safe, "value") &&
     !isSafeDirectJsonPayload(safe["value"], new WeakSet([safe]))
   ) {
     return INVALID_JSON_CORE_INPUT;

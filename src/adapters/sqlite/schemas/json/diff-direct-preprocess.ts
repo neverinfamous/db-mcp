@@ -92,7 +92,7 @@ const normalizeDirectDiffFilters = (safe: Record<string, unknown>): boolean => {
   promoteAliasGroupCanonicalWins(safe, "conditions", JSON_DIFF_CONDITIONS_ALIASES);
   promoteAliasGroupCanonicalWins(safe, "whereClause", ["where_clause"]);
 
-  if (Object.prototype.hasOwnProperty.call(safe, "where")) {
+  if (Object.hasOwn(safe, "where")) {
     const whereVal = safe["where"];
     Reflect.deleteProperty(safe, "where");
     if (
@@ -114,7 +114,7 @@ const normalizeDirectDiffFilters = (safe: Record<string, unknown>): boolean => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "whereClause")) {
+  if (Object.hasOwn(safe, "whereClause")) {
     const whereClauseVal = safe["whereClause"];
     if (
       Array.isArray(whereClauseVal) ||
@@ -132,7 +132,7 @@ const normalizeDirectDiffFilters = (safe: Record<string, unknown>): boolean => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "conditions")) {
+  if (Object.hasOwn(safe, "conditions")) {
     const condVal = safe["conditions"];
     if (
       hasDirtyConditionPayload(condVal, new WeakSet([safe]), false) ||
@@ -205,7 +205,7 @@ const parseDirectStringPaths = (
 };
 
 const sanitizeDirectDiffPaths = (safe: Record<string, unknown>): boolean => {
-  if (!Object.prototype.hasOwnProperty.call(safe, "paths")) {
+  if (!Object.hasOwn(safe, "paths")) {
     return true;
   }
   const rawPaths = safe["paths"];
@@ -302,7 +302,7 @@ export const preprocessJsonDiffDirectInput = (rawVal: unknown): unknown => {
   }
 
   for (const intKey of ["limit", "offset"] as const) {
-    if (Object.prototype.hasOwnProperty.call(safe, intKey)) {
+    if (Object.hasOwn(safe, intKey)) {
       const numVal = safe[intKey];
       if (
         typeof numVal === "object" ||
@@ -317,7 +317,7 @@ export const preprocessJsonDiffDirectInput = (rawVal: unknown): unknown => {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(safe, "onlyDifferences")) {
+  if (Object.hasOwn(safe, "onlyDifferences")) {
     const flagVal = safe["onlyDifferences"];
     if (typeof flagVal === "object" || typeof flagVal === "bigint") {
       return INVALID_JSON_CORE_INPUT;
