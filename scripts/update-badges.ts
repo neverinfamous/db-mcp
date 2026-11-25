@@ -2,8 +2,33 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { commitUpdatedBadges, type ExecRunner } from "./update-badges-commit.js";
+import {
+  countE2eSpecFiles,
+  getBadgeColor,
+  isEnoentError,
+  isPartialPlaywrightRun,
+  readCoverageMetric,
+  readPlaywrightStats,
+  type CoverageMetric,
+  type MetricReadResult,
+  type PlaywrightProjectConfig,
+  type PlaywrightRunConfig,
+  type PlaywrightStats,
+} from "./update-badges-metrics.js";
 
-export type { ExecRunner };
+export {
+  countE2eSpecFiles,
+  getBadgeColor,
+  isPartialPlaywrightRun,
+  readCoverageMetric,
+  readPlaywrightStats,
+  type CoverageMetric,
+  type ExecRunner,
+  type MetricReadResult,
+  type PlaywrightProjectConfig,
+  type PlaywrightRunConfig,
+  type PlaywrightStats,
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,9 +38,7 @@ const COVERAGE_BADGE_RE =
   /!\[Coverage\]\(https:\/\/img\.shields\.io\/badge\/Coverage-[0-9.]+[^)]*\.svg\)/g;
 const E2E_BADGE_RE = /!\[E2E\]\(https:\/\/img\.shields\.io\/badge\/E2E-[^)]+\)/g;
 const LICENSE_ANCHOR_RE = /(\[!\[License: MIT\]\([^)]+\)\]\([^)]+\))/;
-const SPEC_FILE_EXT_RE = /\.(spec|test)\.(?:[cm]?[jt]sx?)$/i;
 const CRLF_RE = /\r\n/g;
-const MAX_BADGE_JSON_BYTES = 5 * 1024 * 1024;
 const TARGET_DOC_FILES = ["README.md", "DOCKER_README.md"] as const;
 
 export type ParsedBadgeArgs =
@@ -28,22 +51,6 @@ export type ParsedBadgeArgs =
       allowPartial: boolean;
     }
   | { ok: false; error: string };
-
-export type MetricReadResult<T> =
-  | { status: "ok"; data: T }
-  | { status: "missing" }
-  | { status: "invalid"; error: string };
-
-export interface CoverageMetric {
-  linesPct: number;
-  color: string;
-}
-
-export interface PlaywrightStats {
-  passing: number;
-  skipped: number;
-  suites?: readonly unknown[] | undefined;
-}
 
 export interface BadgeApplyOptions {
   coverageBadge?: string | undefined;
@@ -92,127 +99,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedBadgeArgs {
   }
 
   return { ok: true, strict, noCommit, coverageOnly, e2eOnly, allowPartial };
-}
-
-export function getBadgeColor(percentage: number): string {
-  if (percentage >= 95) return "brightgreen";
-  if (percentage >= 85) return "green";
-  if (percentage >= 75) return "yellowgreen";
-  if (percentage >= 65) return "yellow";
-  if (percentage >= 50) return "orange";
-  return "red";
-}
-
-function isEnoentError(err: unknown): boolean {
-  return typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT";
-}
-
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
-
-function readOptionalJsonFile(
-  filePath: string,
-): { status: "ok"; text: string } | { status: "missing" } | { status: "invalid"; error: string } {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  if (st === undefined) return { status: "missing" };
-  if (st.isSymbolicLink() || !st.isFile()) {
-    return { status: "invalid", error: `Refusing to read symlink or non-regular JSON file: ${filePath}` };
-  }
-  if (st.size > MAX_BADGE_JSON_BYTES) {
-    return {
-      status: "invalid",
-      error: `Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`,
-    };
-  }
-  try {
-    const raw = fs.readFileSync(filePath, "utf-8");
-    return { status: "ok", text: raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw };
-  } catch (err: unknown) {
-    if (isEnoentError(err)) return { status: "missing" };
-    return {
-      status: "invalid",
-      error: `Failed to read ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-}
-
-export function readCoverageMetric(summaryPath: string): MetricReadResult<CoverageMetric> {
-  const fileRes = readOptionalJsonFile(summaryPath);
-  if (fileRes.status !== "ok") return fileRes;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fileRes.text);
-  } catch (err: unknown) {
-    return {
-      status: "invalid",
-      error: `Invalid JSON in ${summaryPath}: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-
-  if (!isPlainRecord(parsed) || !isPlainRecord(parsed["total"]) || !isPlainRecord(parsed["total"]["lines"])) {
-    return { status: "invalid", error: `Missing total.lines in ${summaryPath}` };
-  }
-
-  const pct = parsed["total"]["lines"]["pct"];
-  if (typeof pct !== "number" || !Number.isFinite(pct) || pct < 0 || pct > 100) {
-    return {
-      status: "invalid",
-      error: `Invalid coverage percentage in ${summaryPath}: expected number 0..100`,
-    };
-  }
-
-  return { status: "ok", data: { linesPct: pct, color: getBadgeColor(pct) } };
-}
-
-export function readPlaywrightStats(playwrightPath: string): MetricReadResult<PlaywrightStats> {
-  const fileRes = readOptionalJsonFile(playwrightPath);
-  if (fileRes.status !== "ok") return fileRes;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fileRes.text);
-  } catch (err: unknown) {
-    return {
-      status: "invalid",
-      error: `Invalid JSON in ${playwrightPath}: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-
-  if (!isPlainRecord(parsed) || !isPlainRecord(parsed["stats"])) {
-    return { status: "invalid", error: `Missing stats object in ${playwrightPath}` };
-  }
-
-  const suitesRaw = parsed["suites"];
-  if (suitesRaw !== undefined && !Array.isArray(suitesRaw)) {
-    return { status: "invalid", error: `Invalid suites array in ${playwrightPath}` };
-  }
-
-  const expected = parsed["stats"]["expected"] ?? 0;
-  const skipped = parsed["stats"]["skipped"] ?? 0;
-  if (
-    typeof expected !== "number" ||
-    !Number.isSafeInteger(expected) ||
-    expected < 0 ||
-    typeof skipped !== "number" ||
-    !Number.isSafeInteger(skipped) ||
-    skipped < 0
-  ) {
-    return {
-      status: "invalid",
-      error: `Invalid Playwright expected/skipped counts in ${playwrightPath}`,
-    };
-  }
-
-  return {
-    status: "ok",
-    data: {
-      passing: expected,
-      skipped,
-      ...(suitesRaw !== undefined ? { suites: suitesRaw } : {}),
-    },
-  };
 }
 
 function replaceAllRegexSinglePass(
@@ -289,37 +175,6 @@ export function applyBadgesToContent(
     changed: updated !== originalNormalized,
     missingCoverageAnchor,
   };
-}
-
-export function countE2eSpecFiles(e2eDir: string): number {
-  const rootStat = fs.lstatSync(e2eDir, { throwIfNoEntry: false });
-  if (rootStat === undefined || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return 0;
-  let count = 0;
-  const stack: string[] = [e2eDir];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (current === undefined) continue;
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
-        stack.push(path.join(current, entry.name));
-      } else if (entry.isFile() && SPEC_FILE_EXT_RE.test(entry.name)) {
-        count += 1;
-      }
-    }
-  }
-  return count;
-}
-
-export function isPartialPlaywrightRun(
-  pw: { suites?: readonly unknown[] | undefined },
-  rootDir: string,
-  allowPartial = false,
-  totalSpecsOverride?: number,
-): boolean {
-  if (allowPartial || pw.suites === undefined) return false;
-  const totalSpecs = totalSpecsOverride ?? countE2eSpecFiles(path.join(rootDir, "tests", "e2e"));
-  return totalSpecs > 0 && pw.suites.length < totalSpecs;
 }
 
 function updateDocFiles(
@@ -410,7 +265,7 @@ function resolveE2eBadge(
   }
   const totalSpecs =
     !allowPartial && pwRes.data.suites !== undefined
-      ? countE2eSpecFiles(path.join(rootDir, "tests", "e2e"))
+      ? countE2eSpecFiles(path.join(rootDir, "tests", "e2e"), pwRes.data.config?.projects)
       : 0;
   if (isPartialPlaywrightRun(pwRes.data, rootDir, allowPartial, totalSpecs)) {
     const executedSpecs = pwRes.data.suites?.length ?? 0;

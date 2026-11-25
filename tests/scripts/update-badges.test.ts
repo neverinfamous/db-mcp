@@ -124,14 +124,34 @@ describe("scripts/update-badges.ts", () => {
   });
 
   describe("countE2eSpecFiles & isPartialPlaywrightRun", () => {
-    it("detects partial Playwright runs and honors --allow-partial", () => {
+    it("detects partial Playwright runs and honors project testIgnore, filters, and --allow-partial", () => {
       const root = createTempRepo();
       tempDirs.push(root);
-      createSpecFiles(root, ["a.spec.ts", "nested/b.test.ts", "helpers.ts"]);
+      createSpecFiles(root, ["a.spec.ts", "nested/b.test.ts", "auth.spec.ts", "native.spec.ts", "helpers.ts"]);
 
-      expect(countE2eSpecFiles(join(root, "tests", "e2e"))).toBe(2);
+      const projects = [
+        { testIgnore: ["/auth\\./", "/native\\./"] },
+        { testIgnore: ["/auth\\./"] },
+      ];
+      expect(countE2eSpecFiles(join(root, "tests", "e2e"))).toBe(4);
+      expect(countE2eSpecFiles(join(root, "tests", "e2e"), projects)).toBe(3);
       expect(isPartialPlaywrightRun({ suites: [{}] }, root, false)).toBe(true);
-      expect(isPartialPlaywrightRun({ suites: [{}, {}] }, root, false)).toBe(false);
+      expect(isPartialPlaywrightRun({ suites: [{}, {}, {}], config: { projects } }, root, false)).toBe(false);
+      expect(isPartialPlaywrightRun({ suites: [{}, {}], config: { projects } }, root, false)).toBe(true);
+      expect(
+        isPartialPlaywrightRun(
+          { suites: [{}, {}, {}], config: { projects, filteredProjectCount: 1 } },
+          root,
+          false,
+        ),
+      ).toBe(true);
+      expect(
+        isPartialPlaywrightRun(
+          { suites: [{}, {}, {}], config: { projects, hasActiveFilter: true } },
+          root,
+          false,
+        ),
+      ).toBe(true);
       expect(isPartialPlaywrightRun({ suites: [{}] }, root, true)).toBe(false);
     });
   });
