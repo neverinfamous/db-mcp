@@ -51,12 +51,13 @@ function createStaticBearerMiddleware(
 
   return (req, res, next) => {
     const isPublic =
-      req.path.startsWith("/.well-known/") ||
-      publicPaths.some((p) =>
-        p === "/"
-          ? req.path === "/"
-          : req.path === p || req.path.startsWith(`${p}/`),
-      );
+      (req.method === "GET" || req.method === "HEAD") &&
+      (req.path.startsWith("/.well-known/") ||
+        publicPaths.some((p) =>
+          p === "/"
+            ? req.path === "/"
+            : req.path === p || req.path.startsWith(`${p}/`),
+        ));
     if (isPublic) {
       next();
       return;

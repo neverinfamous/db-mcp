@@ -278,4 +278,37 @@ describe("AuditLogger", () => {
       "tool_first",
     ]);
   });
+
+  it("caps re-queued audit buffer after repeated DB write failures", async () => {
+    logger = new AuditLogger(
+      { enabled: true, logPath: "db", logRetentionDays: 1 },
+      systemDb,
+    );
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+
+    systemDb.getDb().exec("DROP TABLE audit_logs");
+
+    for (let i = 0; i < 10_050; i++) {
+      logger.log({
+        timestamp: "2024-02-01T00:00:00Z",
+        requestId: `req-${String(i)}`,
+        tool: "overflow_tool",
+        category: "read",
+        scope: "read",
+        durationMs: 1,
+        success: true,
+        scopes: [],
+      } as AuditEntry);
+    }
+
+    await logger.flush();
+
+    expect((logger as any).buffer.length).toBeLessThanOrEqual(10_000);
+    const errText = stderrSpy.mock.calls.map((c) => c.join(" ")).join(" ");
+    expect(errText).toContain("[AUDIT] Buffer overflow");
+
+    stderrSpy.mockRestore();
+  });
 });

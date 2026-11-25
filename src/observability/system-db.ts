@@ -67,6 +67,7 @@ export class SystemDb {
         );
 
         CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_request_id ON audit_logs(requestId);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_tool ON audit_logs(tool);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_category ON audit_logs(category);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_success ON audit_logs(success);
@@ -84,6 +85,7 @@ export class SystemDb {
         );
 
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool ON metrics_snapshots(tool);
       `);
 
       logger.info(`System database initialized at ${this.config.dbPath}`, {

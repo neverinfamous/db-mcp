@@ -56,6 +56,7 @@ export class MetricsRegistry {
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private localRequestIds = new Map<string, number>();
+  private lastFlushedCalls = new Map<string, number>();
 
   // ── OTel instruments (no-ops when no MeterProvider is registered) ──
   private readonly otelMeter: api.Meter;
@@ -144,6 +145,7 @@ export class MetricsRegistry {
         const inputTokens = Math.floor(maxTokens * 0.2);
         metric.inputTokens = inputTokens;
         metric.outputTokens = maxTokens - inputTokens;
+        this.lastFlushedCalls.set(tool, maxCalls);
       }
       logger.info(`Loaded historical metrics for ${rows.length} tools`, {
         module: "METRICS",
@@ -257,6 +259,15 @@ export class MetricsRegistry {
 
   private flushToDb(): void {
     if (!this.systemDb) return;
+    const changed: { name: string; summary: MetricSummary }[] = [];
+    for (const [name, metric] of this.tools.entries()) {
+      const summary = metric.getSummary();
+      if (summary.calls > 0 && this.lastFlushedCalls.get(name) !== summary.calls) {
+        changed.push({ name, summary });
+      }
+    }
+    if (changed.length === 0) return;
+
     try {
       const db = this.systemDb.getDb();
       const stmt = db.prepare(`
@@ -265,8 +276,7 @@ export class MetricsRegistry {
       `);
       const timestamp = new Date().toISOString();
       const transaction = db.transaction(() => {
-        for (const [name, metric] of this.tools.entries()) {
-          const summary = metric.getSummary();
+        for (const { name, summary } of changed) {
           stmt.run(
             timestamp,
             name,
@@ -280,6 +290,9 @@ export class MetricsRegistry {
         }
       });
       transaction.immediate();
+      for (const { name, summary } of changed) {
+        this.lastFlushedCalls.set(name, summary.calls);
+      }
     } catch (err) {
       logger.warning("Failed to flush metrics to db", {
         module: "METRICS",
@@ -299,6 +312,7 @@ export class MetricsRegistry {
     }
     this.flushToDb();
     this.localRequestIds.clear();
+    this.lastFlushedCalls.clear();
   }
 
   // ── Pre-registration (Datadog monotonic_diff compatibility) ──

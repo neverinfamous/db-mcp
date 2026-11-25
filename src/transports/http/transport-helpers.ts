@@ -69,19 +69,11 @@ export function registerPublicStatusEndpoints(state: HttpTransportState): void {
   const app = state.app;
   if (!app) return;
 
-  app.get("/health", (req, res) => {
-    const response: Record<string, unknown> = {
+  app.get("/health", (_req, res) => {
+    res.json({
       status: "healthy",
       timestamp: new Date().toISOString(),
-    };
-
-    if (req.auth) {
-      response["oauth"] = state.config.oauth.enabled;
-      response["mode"] = state.config.stateless ? "stateless" : "stateful";
-      response["activeSessions"] = state.transports.size;
-    }
-
-    res.json(response);
+    });
   });
 
   app.get("/", (_req, res) => {

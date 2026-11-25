@@ -1,9 +1,12 @@
 import { readFile, readdir, mkdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
 import { isRecord } from "../utils/type-guards.js";
 import type { BackupConfig, SnapshotMetadata, SnapshotContent } from "./types.js";
 
+const gunzipAsync = promisify(gunzip);
+const MAX_SNAPSHOT_DECOMPRESSED_BYTES = 100 * 1024 * 1024;
 const SNAPSHOT_EXT = ".snapshot.json.gz";
 const SNAPSHOT_EXT_LEGACY = ".snapshot.json";
 
@@ -56,7 +59,9 @@ export async function readSnapshotFile(
 
   // Gzip files start with 0x1f 0x8b magic bytes
   if (raw[0] === 0x1f && raw[1] === 0x8b) {
-    const decompressed = gunzipSync(raw);
+    const decompressed = await gunzipAsync(raw, {
+      maxOutputLength: MAX_SNAPSHOT_DECOMPRESSED_BYTES,
+    });
     return parseSnapshotJson(decompressed.toString("utf-8"));
   }
 
@@ -127,8 +132,11 @@ export async function cleanupSnapshots(
       }
     }
 
-    // Sort oldest first
-    fileInfos.sort((a, b) => a.mtime.getTime() - b.mtime.getTime());
+    // Sort oldest first with deterministic filename tie-breaker
+    fileInfos.sort(
+      (a, b) =>
+        a.mtime.getTime() - b.mtime.getTime() || a.name.localeCompare(b.name),
+    );
 
     const now = Date.now();
     const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;

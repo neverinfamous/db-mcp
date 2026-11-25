@@ -35,7 +35,14 @@ describe("SystemDb", () => {
   describe("init", () => {
     it("should initialize with in-memory db", async () => {
       await expect(systemDb.init()).resolves.not.toThrow();
-      expect(systemDb.getDb()).toBeDefined();
+      const db = systemDb.getDb();
+      expect(db).toBeDefined();
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("idx_audit_logs_request_id"),
+      );
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("idx_metrics_snapshots_tool"),
+      );
     });
 
     it("should initialize with file path and create directories", async () => {

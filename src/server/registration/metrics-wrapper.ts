@@ -18,7 +18,7 @@ export function withToolMetrics<TArgs extends unknown[], TResult>(
   return (...args: TArgs): Promise<TResult> =>
     executeWithToolMetrics(
       toolName,
-      args.length > 0 ? args[0] : undefined,
+      args.length >= 2 ? args[0] : undefined,
       () => Promise.resolve(handler(...args)),
     );
 }

@@ -92,6 +92,11 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       const healthRes = await fetch(`${baseUrl}/health`);
       expect(healthRes.status).toBe(200);
 
+      const postHealthRes = await fetch(`${baseUrl}/health`, {
+        method: "POST",
+      });
+      expect(postHealthRes.status).toBe(401);
+
       const wkRes = await fetch(`${baseUrl}/.well-known/oauth-protected-resource`);
       expect(wkRes.status).toBe(200);
 
@@ -250,6 +255,8 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       expect(metricsRes.headers.get("content-type")).toBe(
         "text/plain; version=0.0.4; charset=utf-8",
       );
+      expect(metricsRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(metricsRes.headers.get("cache-control")).toBe("no-store");
       expect(metricsRes.headers.get("x-powered-by")).toBeNull();
 
       const notFoundRes = await fetch(`http://127.0.0.1:${String(port)}/unknown`);
@@ -321,7 +328,7 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
 
   it("parses valid Host headers strictly and rejects malformed or delimiter-injected values", () => {
     expect(parseHostHeaderHostname("localhost:3130")).toBe("localhost");
-    expect(parseHostHeaderHostname("192.168.48.1:3130")).toBe("192.168.48.1");
+    expect(parseHostHeaderHostname("192.168.1.10:3130")).toBe("192.168.1.10");
     expect(parseHostHeaderHostname("[::1]:3130")).toBe("::1");
     expect(parseHostHeaderHostname("[::1]")).toBe("::1");
     expect(parseHostHeaderHostname(undefined)).toBeUndefined();

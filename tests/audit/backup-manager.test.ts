@@ -8,7 +8,14 @@ import * as fs from "node:fs/promises";
 
 vi.mock("node:zlib", () => ({
   gzip: (buf: Buffer, cb: (err: any, result: Buffer) => void) => cb(null, buf),
-  gunzipSync: (buf: Buffer) => buf,
+  gunzip: (
+    buf: Buffer,
+    _opts: unknown,
+    cb?: (err: any, result: Buffer) => void,
+  ) => {
+    const callback = typeof _opts === "function" ? _opts : cb;
+    callback?.(null, buf);
+  },
 }));
 
 vi.mock("node:fs/promises", () => ({
@@ -273,5 +280,138 @@ describe("BackupManager", () => {
     );
     const deletedCount = await manager.cleanup();
     expect(deletedCount).toBe(0);
+  });
+
+  it("resolves canonical and alias target keys across all snapshotted DDL and backup tools", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+
+    const queriedObjects: string[] = [];
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async (sql: string, params?: unknown[]) => {
+        if (sql.includes("sql FROM sqlite_master") && typeof params?.[0] === "string") {
+          queriedObjects.push(params[0]);
+          return { rows: [{ sql: `CREATE INDEX "${params[0]}" ON t(c)` }] };
+        }
+        return { rows: [] };
+      },
+    };
+
+    const writtenTargets: string[] = [];
+    vi.mocked(fs.writeFile).mockImplementation(async (_p, data) => {
+      const parsed = JSON.parse(data.toString()) as { metadata?: { target?: string } };
+      if (parsed.metadata?.target !== undefined) {
+        writtenTargets.push(parsed.metadata.target);
+      }
+    });
+
+    const idxPath = await manager.createSnapshot(
+      "sqlite_drop_index",
+      { indexName: "idx_orders_user" },
+      "req-idx",
+      mockAdapter,
+    );
+    const tblPath = await manager.createSnapshot(
+      "sqlite_drop_table",
+      { tableName: "orders_archive" },
+      "req-tbl",
+      mockAdapter,
+    );
+    const viewPath = await manager.createSnapshot(
+      "sqlite_drop_view",
+      { view: "v_active_users" },
+      "req-view",
+      mockAdapter,
+    );
+    const backupPath = await manager.createSnapshot(
+      "sqlite_backup",
+      { backupPath: "/tmp/out.db" },
+      "req-bkp",
+      mockAdapter,
+    );
+
+    expect(idxPath).toContain("idx_orders_user");
+    expect(tblPath).toContain("orders_archive");
+    expect(viewPath).toContain("v_active_users");
+    expect(backupPath).toBeDefined();
+    expect(writtenTargets).toEqual([
+      "idx_orders_user",
+      "orders_archive",
+      "v_active_users",
+      "/tmp/out.db",
+    ]);
+    expect(queriedObjects).toEqual([
+      "idx_orders_user",
+      "orders_archive",
+      "v_active_users",
+      "/tmp/out.db",
+    ]);
+  });
+
+  it("escapes embedded double quotes in table and column identifiers during backup capture", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: true },
+      auditLogPath,
+    );
+
+    const executedSql: string[] = [];
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async (sql: string) => {
+        executedSql.push(sql);
+        if (sql.includes("type FROM sqlite_master")) {
+          return { rows: [{ type: "table" }] };
+        }
+        if (sql.includes("pragma_page_count")) {
+          return { rows: [{ total_size: 1024 }] };
+        }
+        if (sql.includes("SELECT COUNT(*)")) {
+          return { rows: [{ row_count: 1 }] };
+        }
+        if (sql.includes("SELECT * FROM")) {
+          return { rows: [{ 'col"1': "val" }] };
+        }
+        return { rows: [{ sql: 'CREATE TABLE "bad""tbl" ("col""1" TEXT)' }] };
+      },
+    };
+
+    let writtenContent = "";
+    vi.mocked(fs.writeFile).mockImplementation(async (_p, data) => {
+      writtenContent = data.toString();
+    });
+
+    await manager.createSnapshot(
+      "sqlite_drop_table",
+      { tableName: 'bad"tbl' },
+      "req-quote",
+      mockAdapter,
+    );
+
+    expect(executedSql.some((s) => s.includes('FROM "bad""tbl"'))).toBe(true);
+    expect(writtenContent).toContain('INSERT INTO \\"bad\\"\\"tbl\\" (\\"col\\"\\"1\\")');
+  });
+
+  it("breaks cleanup snapshot mtime ties deterministically by filename", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 1, includeData: true },
+      auditLogPath,
+    );
+
+    vi.mocked(fs.readdir).mockResolvedValue([
+      "z_snap.snapshot.json.gz",
+      "a_snap.snapshot.json.gz",
+    ] as any);
+
+    const sameMtime = new Date(Date.now() - 1000);
+    vi.mocked(fs.stat).mockResolvedValue({ mtime: sameMtime } as any);
+    const unlinkSpy = vi.mocked(fs.unlink).mockResolvedValue(undefined as never);
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    const deletedCount = await manager.cleanup();
+    expect(deletedCount).toBe(1);
+    expect(unlinkSpy).toHaveBeenCalledWith(join(snapshotDir, "a_snap.snapshot.json.gz"));
+
+    stderrSpy.mockRestore();
   });
 });

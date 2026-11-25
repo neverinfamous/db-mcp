@@ -3,7 +3,8 @@
 # Adds Prometheus and Grafana alongside db-mcp for self-hosted monitoring.
 # Grafana auto-provisions the Prometheus datasource and db-mcp dashboard.
 #
-# Usage (standalone — builds db-mcp from source):
+# Usage (standalone — create external network once, then build db-mcp from source):
+#   docker network create unified-database-ecosystem-net
 #   docker compose -f examples/observability/docker-compose.monitoring.yml up -d
 #
 # Usage (extending prod compose — single-source Datadog Docker AD v2):

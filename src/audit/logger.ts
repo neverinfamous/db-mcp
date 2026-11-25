@@ -113,6 +113,9 @@ function redactAuditEntry(entry: AuditEntry): AuditEntry {
 /** Maximum entries to buffer before forcing a flush */
 const BUFFER_HIGH_WATER = 50;
 
+/** Hard cap on re-queued failed audit entries to bound heap growth */
+const MAX_AUDIT_BUFFER_SIZE = 10_000;
+
 /** Auto-flush interval in milliseconds */
 const FLUSH_INTERVAL_MS = 100;
 
@@ -245,8 +248,15 @@ export class AuditLogger {
         // Never throw — audit must not break tool execution
         const message = err instanceof Error ? err.message : String(err);
         process.stderr.write(`[AUDIT] Write failed: ${message}\n`);
-        // Re-queue the failed entries so they aren't lost
+        // Re-queue the failed entries so they aren't lost, capped to bound heap growth
         this.buffer.unshift(...entries);
+        if (this.buffer.length > MAX_AUDIT_BUFFER_SIZE) {
+          const dropped = this.buffer.length - MAX_AUDIT_BUFFER_SIZE;
+          this.buffer.splice(0, dropped);
+          process.stderr.write(
+            `[AUDIT] Buffer overflow: dropped ${String(dropped)} oldest entries\n`,
+          );
+        }
       }
     };
 

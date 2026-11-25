@@ -9,6 +9,7 @@ import {
   estimateToolOutputTokens,
   executeWithToolMetrics,
 } from "../../src/audit/interceptor.js";
+import { withToolMetrics } from "../../src/server/registration/metrics-wrapper.js";
 
 describe("Observability & Metrics", () => {
   let metrics: MetricsRegistry;
@@ -300,6 +301,60 @@ describe("Observability & Metrics", () => {
       expect(after?.calls).toBe(beforeCalls + 1);
       expect(after?.errors).toBe(beforeErrors + 1);
       expect(after?.outputTokens ?? 0).toBeGreaterThan(beforeOut);
+    });
+
+    it("skips zero-call pre-registered tools and unchanged call counts in flushToDb", () => {
+      metrics.preRegisterTools(["idle_tool_a", "idle_tool_b"]);
+      metrics.setSystemDb(systemDb);
+
+      // Nothing called yet -> flush should insert 0 rows
+      (metrics as any).flushToDb();
+      const db = systemDb.getDb();
+      expect(
+        (db.prepare("SELECT COUNT(*) as cnt FROM metrics_snapshots").get() as { cnt: number }).cnt,
+      ).toBe(0);
+
+      // Call one tool once -> flush writes 1 row
+      metrics.recordToolCall("idle_tool_a", 12, true, 5, 10);
+      (metrics as any).flushToDb();
+      expect(
+        (db.prepare("SELECT COUNT(*) as cnt FROM metrics_snapshots").get() as { cnt: number }).cnt,
+      ).toBe(1);
+
+      // Repeated flush with no new calls writes 0 additional rows
+      (metrics as any).flushToDb();
+      expect(
+        (db.prepare("SELECT COUNT(*) as cnt FROM metrics_snapshots").get() as { cnt: number }).cnt,
+      ).toBe(1);
+    });
+
+    it("does not count RequestHandlerExtra as input tokens for zero-schema withToolMetrics handlers", async () => {
+      const zeroSchemaName = "zero_schema_probe_tool";
+      const paramToolName = "param_schema_probe_tool";
+      const zeroHandler = withToolMetrics(zeroSchemaName, () => ({
+        content: [{ type: "text", text: "ok" }],
+      }));
+      const paramHandler = withToolMetrics(paramToolName, (_args: unknown) => ({
+        content: [{ type: "text", text: "ok" }],
+      }));
+
+      const fakeExtra = {
+        requestId: "req-extra-1",
+        signal: new AbortController().signal,
+        sessionId: "sess-12345",
+      };
+
+      const beforeZero = globalMetrics.getToolSnapshot().get(zeroSchemaName)?.inputTokens ?? 0;
+      const beforeParam = globalMetrics.getToolSnapshot().get(paramToolName)?.inputTokens ?? 0;
+
+      await zeroHandler(fakeExtra);
+      await paramHandler({ query: "SELECT 1", longField: "abcdef" }, fakeExtra);
+
+      const afterZero = globalMetrics.getToolSnapshot().get(zeroSchemaName)?.inputTokens ?? 0;
+      const afterParam = globalMetrics.getToolSnapshot().get(paramToolName)?.inputTokens ?? 0;
+
+      expect(afterZero - beforeZero).toBe(0);
+      expect(afterParam - beforeParam).toBeGreaterThan(0);
     });
   });
 });

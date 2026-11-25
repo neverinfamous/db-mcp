@@ -92,6 +92,26 @@ export function parseHostHeaderHostname(
   return /^\d+$/.test(port) ? trimmed.slice(0, colonIdx) : undefined;
 }
 
+function extractForwardedHostname(req: Request): string | undefined | null {
+  const rawForwarded = req.headers["x-forwarded-host"];
+  const forwardedHeader = Array.isArray(rawForwarded)
+    ? rawForwarded[0]
+    : rawForwarded;
+  if (forwardedHeader === undefined) return null;
+  const firstToken = forwardedHeader.split(",")[0]?.trim();
+  return parseHostHeaderHostname(firstToken);
+}
+
+function isAllowedHostValue(
+  host: string,
+  allowedHosts: readonly string[],
+): boolean {
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+    return true;
+  }
+  return allowedHosts.length > 0 && allowedHosts.includes(host);
+}
+
 /**
  * Validates the Host header to prevent DNS rebinding attacks.
  */
@@ -119,35 +139,50 @@ export function setupHostValidation(state: HttpTransportState): void {
       return;
     }
 
-    // req.hostname is derived from the Host header (or X-Forwarded-Host if trust proxy is on);
-    // Express 5 preserves brackets on IPv6 literals (e.g., "[::1]"), so strip them.
-    const rawHostname = req.hostname?.toLowerCase();
-    const host =
-      rawHostname !== undefined &&
-      rawHostname.startsWith("[") &&
-      rawHostname.endsWith("]")
-        ? rawHostname.slice(1, -1)
-        : rawHostname;
+    const reqApp = (req as { app?: { get?: (name: string) => unknown } }).app;
+    const trustProxySetting: unknown =
+      typeof reqApp?.get === "function"
+        ? reqApp.get("trust proxy")
+        : typeof state.app?.get === "function"
+          ? state.app.get("trust proxy")
+          : state.config.trustedProxyIps;
+    const trustProxy =
+      trustProxySetting !== undefined &&
+      trustProxySetting !== false &&
+      (!Array.isArray(trustProxySetting) || trustProxySetting.length > 0);
 
-    // Always allow localhost and loopback addresses
-    if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+    let host = parsedRawHost;
+    if (trustProxy) {
+      const forwardedHost = extractForwardedHostname(req);
+      if (forwardedHost === undefined) {
+        logger.warn("Rejected request with malformed X-Forwarded-Host header", {
+          module: "HTTP",
+          code: "AUTH_HOST_REJECTED",
+        });
+        res.status(403).json({
+          error: "forbidden",
+          error_description: "Malformed X-Forwarded-Host header.",
+        });
+        return;
+      }
+      if (forwardedHost !== null) {
+        host = forwardedHost;
+      }
+    }
+
+    if (isAllowedHostValue(host, allowedHosts)) {
       next();
       return;
     }
 
-    // Check against allowed hosts
-    if (host !== undefined && host !== "" && allowedHosts.length > 0 && allowedHosts.includes(host)) {
-      next();
-      return;
-    }
-
-    logger.warn(`Rejected request with unrecognized host: ${host ?? "<empty>"}`, {
+    logger.warn(`Rejected request with unrecognized host: ${host}`, {
       module: "HTTP",
       code: "AUTH_HOST_REJECTED",
     });
     res.status(403).json({
       error: "forbidden",
-      error_description: "Unrecognized Host header. Configure ALLOWED_HOSTS to allow this domain.",
+      error_description:
+        "Unrecognized Host header. Configure ALLOWED_HOSTS to allow this domain.",
     });
   });
 }

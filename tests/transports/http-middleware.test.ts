@@ -258,6 +258,64 @@ describe("setupHostValidation", () => {
     expect(badRes.status).toHaveBeenCalledWith(403);
     expect(badNext).not.toHaveBeenCalled();
   });
+
+  it("ignores X-Forwarded-Host when trust proxy is off and validates it strictly when enabled", () => {
+    process.env["ALLOWED_HOSTS"] = "api.example.com";
+
+    // trust proxy disabled -> ignores X-Forwarded-Host: localhost, validates Host directly
+    const noProxyState = createMockState();
+    setupHostValidation(noProxyState);
+    const noProxyMw = (noProxyState.app as any)._middlewares[0];
+    const noProxyRes = createMockRes();
+    const noProxyNext = vi.fn();
+    noProxyMw(
+      createMockReq({
+        headers: { host: "evil.example.net", "x-forwarded-host": "localhost" },
+        hostname: "localhost",
+      }),
+      noProxyRes,
+      noProxyNext,
+    );
+    expect(noProxyRes.status).toHaveBeenCalledWith(403);
+    expect(noProxyNext).not.toHaveBeenCalled();
+
+    // trust proxy enabled -> rejects malformed X-Forwarded-Host and allows valid allowlisted value
+    const proxyState = createMockState({ trustedProxyIps: ["10.0.0.1"] });
+    setupHostValidation(proxyState);
+    const proxyMw = (proxyState.app as any)._middlewares[0];
+
+    const malformedRes = createMockRes();
+    const malformedNext = vi.fn();
+    proxyMw(
+      createMockReq({
+        headers: {
+          host: "127.0.0.1:3100",
+          "x-forwarded-host": "evil.com@localhost",
+        },
+        hostname: "localhost",
+      }),
+      malformedRes,
+      malformedNext,
+    );
+    expect(malformedRes.status).toHaveBeenCalledWith(403);
+    expect(malformedNext).not.toHaveBeenCalled();
+
+    const okRes = createMockRes();
+    const okNext = vi.fn();
+    proxyMw(
+      createMockReq({
+        headers: {
+          host: "internal.service:3100",
+          "x-forwarded-host": "api.example.com, proxy.internal",
+        },
+        hostname: "api.example.com",
+      }),
+      okRes,
+      okNext,
+    );
+    expect(okNext).toHaveBeenCalled();
+    expect(okRes.status).not.toHaveBeenCalled();
+  });
 });
 
 // =============================================================================

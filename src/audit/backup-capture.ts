@@ -1,5 +1,6 @@
 import type { SnapshotQueryAdapter } from "./backup-manager.js";
 import type { BackupConfig } from "./types.js";
+import { quoteSingleIdentifier } from "../utils/identifiers.js";
 
 export async function buildDdl(objectName: string, adapter: SnapshotQueryAdapter): Promise<string> {
     {
@@ -36,8 +37,9 @@ export async function captureVolumeMetadata(tableName: string, adapter: Snapshot
           const objType = typeResult.rows?.[0]?.["type"];
           if (objType !== "table") return {};
 
+          const quotedTable = quoteSingleIdentifier(tableName);
           const countResult = await adapter.executeQuery(
-            `SELECT COUNT(*) as row_count FROM "${tableName}"`,
+            `SELECT COUNT(*) as row_count FROM ${quotedTable}`,
           );
           const rawCount = countResult.rows?.[0]?.["row_count"];
           if (typeof rawCount === "number") {
@@ -96,14 +98,15 @@ export async function captureTableData(tableName: string, adapter: SnapshotQuery
         }
 
         try {
+          const quotedTable = quoteSingleIdentifier(tableName);
           const result = await adapter.executeQuery(
-            `SELECT * FROM "${tableName}" LIMIT ${String(100)}`,
+            `SELECT * FROM ${quotedTable} LIMIT ${String(100)}`,
           );
           if (result.rows && result.rows.length > 0) {
             const firstRow = result.rows[0];
             if (firstRow) {
               const cols = Object.keys(firstRow)
-                .map((c) => `"${c}"`)
+                .map((c) => quoteSingleIdentifier(c))
                 .join(", ");
               const data = result.rows
                 .map((row) => {
@@ -117,7 +120,7 @@ export async function captureTableData(tableName: string, adapter: SnapshotQuery
                       return `'${JSON.stringify(v).replace(/'/g, "''")}'`;
                 })
                 .join(", ");
-              return `INSERT INTO "${tableName}" (${cols}) VALUES (${vals});`;
+                  return `INSERT INTO ${quotedTable} (${cols}) VALUES (${vals});`;
                 })
                 .join("\n");
               return { data, dataSkipped: false };
