@@ -207,6 +207,7 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     }
     app.get("/health", (_req, res) => res.json({ ok: true }));
     app.get("/metrics", (_req, res) => res.send("ok"));
+    app.post("/metrics", (_req, res) => res.send("ok"));
     app.get("/limited", (_req, res) => res.json({ ok: true }));
 
     await withServer(app, async (baseUrl) => {
@@ -216,6 +217,8 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       expect((await fetch(`${baseUrl}/health`)).status).toBe(200);
       expect((await fetch(`${baseUrl}/limited`)).status).toBe(200);
       expect((await fetch(`${baseUrl}/limited`)).status).toBe(429);
+      // Non-GET/HEAD requests to /metrics must NOT bypass rate limiting
+      expect((await fetch(`${baseUrl}/metrics`, { method: "POST" })).status).toBe(429);
     });
   });
 
@@ -410,9 +413,16 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
         });
 
       expect(await probe(portAll, `host.docker.internal:${String(portAll)}`)).toBe(200);
+      expect(await probe(portAll, `10.0.0.5:${String(portAll)}`)).toBe(200);
+      expect(await probe(portAll, `172.16.0.5:${String(portAll)}`)).toBe(200);
+      expect(await probe(portAll, `192.168.10.5:${String(portAll)}`)).toBe(200);
+      expect(await probe(portAll, `8.8.8.8:${String(portAll)}`)).toBe(403);
       expect(await probe(portAll, "evil.example")).toBe(403);
       expect(
         await probe(portLoopback, `host.docker.internal:${String(portLoopback)}`),
+      ).toBe(403);
+      expect(
+        await probe(portLoopback, `192.168.10.5:${String(portLoopback)}`),
       ).toBe(403);
     } finally {
       await handleAllIfaces?.close();
@@ -421,5 +431,36 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
         process.env["ALLOWED_HOSTS"] = prevAllowed;
       }
     }
+  });
+
+  it("validates X-Forwarded-Host when trust proxy is enabled", async () => {
+    const prev = process.env["ALLOWED_HOSTS"];
+    process.env["ALLOWED_HOSTS"] = "db-mcp.internal";
+    const app = express();
+    app.set("trust proxy", 1);
+    try {
+      setupHostValidation(createHttpState(app));
+    } finally {
+      if (prev === undefined) delete process.env["ALLOWED_HOSTS"];
+      else process.env["ALLOWED_HOSTS"] = prev;
+    }
+    app.get("/metrics", (_req, res) => res.status(200).send("ok"));
+
+    await withServer(app, async (baseUrl) => {
+      const allowed = await fetch(`${baseUrl}/metrics`, {
+        headers: { "X-Forwarded-Host": "db-mcp.internal" },
+      });
+      expect(allowed.status).toBe(200);
+
+      const rejected = await fetch(`${baseUrl}/metrics`, {
+        headers: { "X-Forwarded-Host": "evil.example" },
+      });
+      expect(rejected.status).toBe(403);
+
+      const malformed = await fetch(`${baseUrl}/metrics`, {
+        headers: { "X-Forwarded-Host": "evil.example@db-mcp.internal" },
+      });
+      expect(malformed.status).toBe(403);
+    });
   });
 });

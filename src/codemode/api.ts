@@ -22,7 +22,6 @@ import { scopesGrantToolAccess } from "../auth/scopes/enforcement.js";
 import { formatHandlerError, AuthorizationError } from "../utils/errors/index.js";
 import { normalizeParams } from "./normalization/index.js";
 import { runInReadonlyContext } from "./readonly-context.js";
-import { metrics } from "../observability/metrics.js";
 
 export interface SqliteApiOptions {
   /** Whether execution is restricted to read-only operations */
@@ -69,22 +68,57 @@ const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
   "upper", "uppercase", "toUpperCase", "lower", "lowercase", "toLowerCase",
 ]);
 
-function createScopeDeniedStub(toolName: string): ApiBindingFn {
-  return () => {
-    metrics.recordToolCall(toolName, 0, false, 0, 0);
-    return Promise.resolve(
-      formatHandlerError(
-        new AuthorizationError(
-          `Forbidden: Required scope for tool '${toolName}' not granted.`,
-          "INSUFFICIENT_SCOPE",
-          {
-            suggestion:
-              "Authenticate with a token granting the required scope (read < write < admin).",
-          },
-        ),
-      ),
+function buildScopeDeniedError(
+  toolName: string,
+  includeSuggestion: boolean,
+): AuthorizationError {
+  return new AuthorizationError(
+    `Forbidden: Required scope for tool '${toolName}' not granted.`,
+    "INSUFFICIENT_SCOPE",
+    includeSuggestion
+      ? {
+          suggestion:
+            "Authenticate with a token granting the required scope (read < write < admin).",
+        }
+      : undefined,
+  );
+}
+
+async function executeScopeDeniedCall(
+  toolName: string,
+  args: unknown[],
+  baseContext: RequestContext | undefined,
+  auditInterceptor: AuditInterceptor | null,
+  includeSuggestion: boolean,
+): Promise<unknown> {
+  const argsPayload =
+    args.length === 1 ? args[0] : args.length > 1 ? args : {};
+  const requestId = baseContext?.requestId ?? crypto.randomUUID();
+  const denyFn = (): Promise<unknown> =>
+    Promise.resolve(
+      formatHandlerError(buildScopeDeniedError(toolName, includeSuggestion)),
     );
-  };
+
+  if (auditInterceptor !== null) {
+    return await auditInterceptor.around(
+      toolName,
+      argsPayload,
+      requestId,
+      denyFn,
+      { skipSnapshot: true },
+    );
+  }
+
+  return await executeWithToolMetrics(toolName, argsPayload, denyFn);
+}
+
+function createScopeDeniedStub(
+  toolName: string,
+  baseContext: RequestContext | undefined,
+  auditInterceptor: AuditInterceptor | null,
+): ApiBindingFn {
+  return (...args: unknown[]) =>
+    executeScopeDeniedCall(toolName, args, baseContext, auditInterceptor, true);
 }
 
 function buildInvocationContext(
@@ -122,10 +156,12 @@ function createBoundMethod(
         baseContext?.auth !== undefined &&
         !scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)
       ) {
-        metrics.recordToolCall(tool.name, 0, false, 0, 0);
-        throw new AuthorizationError(
-          `Forbidden: Required scope for tool '${tool.name}' not granted.`,
-          "INSUFFICIENT_SCOPE",
+        return await executeScopeDeniedCall(
+          tool.name,
+          args,
+          baseContext,
+          auditInterceptor,
+          false,
         );
       }
 
@@ -182,15 +218,25 @@ function attachDeniedToolStubs(
   groupName: string,
   deniedTools: ToolDefinition[] | undefined,
   aliases: Record<string, string> | undefined,
+  baseContext: RequestContext | undefined,
+  auditInterceptor: AuditInterceptor | null,
 ): void {
   if (deniedTools === undefined || deniedTools.length === 0) return;
   const aliasEntries = aliases ? Object.entries(aliases) : [];
   for (const denied of deniedTools) {
     const deniedMethod = toolNameToMethodName(denied.name, groupName);
-    api[deniedMethod] ??= createScopeDeniedStub(denied.name);
+    api[deniedMethod] ??= createScopeDeniedStub(
+      denied.name,
+      baseContext,
+      auditInterceptor,
+    );
     for (const [aliasName, canonicalName] of aliasEntries) {
       if (canonicalName === deniedMethod) {
-        api[aliasName] ??= createScopeDeniedStub(denied.name);
+        api[aliasName] ??= createScopeDeniedStub(
+          denied.name,
+          baseContext,
+          auditInterceptor,
+        );
       }
     }
   }
@@ -233,7 +279,14 @@ function createGroupApi(
 
   const aliases = METHOD_ALIASES[groupName];
   attachGroupAliases(api, discoverableMethods, toolByCanonicalName, aliases, bindMethod);
-  attachDeniedToolStubs(api, groupName, deniedTools, aliases);
+  attachDeniedToolStubs(
+    api,
+    groupName,
+    deniedTools,
+    aliases,
+    baseContext,
+    auditInterceptor,
+  );
 
   api["help"] = (): Promise<{
     group: string;

@@ -427,8 +427,12 @@ describe("SchemaManager", () => {
 
         await zeroTtlManager.listTables();
         const firstCalls = mockExecuteReadQuery.mock.calls.length;
+        const cacheBefore = metrics.getCacheSnapshot();
         await zeroTtlManager.listTables();
         expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(firstCalls);
+        const cacheAfter = metrics.getCacheSnapshot();
+        expect(cacheAfter.evictions).toBeGreaterThanOrEqual(cacheBefore.evictions + 1);
+        expect(cacheAfter.misses).toBeGreaterThanOrEqual(cacheBefore.misses + 1);
       } finally {
         if (prevTtl === undefined) {
           delete process.env["METADATA_CACHE_TTL_MS"];

@@ -10,6 +10,7 @@ import {
   formatAuditToolError,
   formatAuditToolSuccess,
   redactSqlLiterals,
+  splitSqlStatements,
   validateDdl,
   type AuditToolJsonResponse,
 } from "../helpers.js";
@@ -33,10 +34,9 @@ async function applyRestoreDdlStatements(
   adapter: DatabaseAdapter,
   ddl: string,
 ): Promise<AuditToolJsonResponse> {
-  const statements = ddl
-    .split(";")
-    .map((s: string) => s.trim())
-    .filter((s: string) => stripSqlComments(s).trim().length > 0);
+  const statements = splitSqlStatements(ddl).filter(
+    (s: string) => stripSqlComments(s).trim().length > 0,
+  );
 
   if (statements.length === 0) {
     return formatAuditToolSuccess({
@@ -50,7 +50,7 @@ async function applyRestoreDdlStatements(
     validateDdl(stmt);
   }
 
-  await adapter.executeQuery("BEGIN TRANSACTION;");
+  await adapter.executeQuery("BEGIN IMMEDIATE;");
   try {
     await statements.reduce<Promise<void>>(async (prevPromise, stmt) => {
       await prevPromise;

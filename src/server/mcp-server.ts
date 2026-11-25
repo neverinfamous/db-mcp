@@ -165,6 +165,7 @@ export class DbMcpServer {
     // Initialize audit subsystem if configured
     if (config.audit?.enabled) {
       this.auditInitPromise = this.initializeAudit(config);
+      void this.auditInitPromise.catch(() => undefined);
     }
 
     // Periodically push health updates if there are subscribers
@@ -263,11 +264,15 @@ export class DbMcpServer {
       module: "SERVER",
     });
 
-    // Pre-register all enabled tools and resources for metrics (Datadog monotonic_diff)
-    const enabledToolNames = toolDefs
-      .filter((t) => isToolEnabled(t, this.toolFilter))
-      .map((t) => t.name);
-    metrics.preRegisterTools(enabledToolNames);
+    // Pre-register all enabled tools and resources for metrics (Datadog monotonic_diff).
+    // When Code Mode is active, pre-register all inner adapter tools too so first-call deltas
+    // are captured on fresh DBs without losing the initial monotonic_diff sample.
+    const preRegisterToolNames = this.toolFilter.enabledGroups.has("codemode")
+      ? toolDefs.map((t) => t.name)
+      : toolDefs
+          .filter((t) => isToolEnabled(t, this.toolFilter))
+          .map((t) => t.name);
+    metrics.preRegisterTools(preRegisterToolNames);
 
     const resourceDefs = adapter.getResourceDefinitions?.() ?? [];
     const resourceUris = resourceDefs.map(
@@ -294,6 +299,9 @@ export class DbMcpServer {
    * Start the server with the configured transport
    */
   async start(): Promise<void> {
+    if (this.auditInitPromise) {
+      await this.auditInitPromise;
+    }
     this.transportHandle = await startServerTransport(this.config, this.server);
   }
 
@@ -360,7 +368,7 @@ export class DbMcpServer {
     const auditConfig = config.audit;
     if (!auditConfig?.enabled) return;
 
-    if (auditConfig.logPath !== "stderr") {
+    if (auditConfig.logPath.toLowerCase() !== "stderr") {
       this.systemDb = new SystemDb({ dbPath: auditConfig.logPath });
       await this.systemDb.init();
       metrics.setSystemDb(this.systemDb);

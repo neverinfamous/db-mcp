@@ -26,8 +26,9 @@ vi.mock("node:fs/promises", () => ({
   unlink: vi.fn(),
   readFile: vi.fn(),
   stat: vi.fn(),
+  lstat: vi.fn(),
   mkdtemp: vi.fn(),
-  rmdir: vi.fn(),
+  rm: vi.fn(),
 }));
 
 describe("BackupManager", () => {
@@ -40,8 +41,12 @@ describe("BackupManager", () => {
     vi.mocked(fs.rename).mockResolvedValue(undefined as never);
     vi.mocked(fs.readdir).mockResolvedValue([]);
     vi.mocked(fs.unlink).mockResolvedValue(undefined as never);
+    vi.mocked(fs.lstat).mockResolvedValue({
+      isSymbolicLink: () => false,
+      isFile: () => true,
+    } as never);
     vi.mocked(fs.mkdtemp).mockResolvedValue(join(snapshotDir, ".tmp-abc123"));
-    vi.mocked(fs.rmdir).mockResolvedValue(undefined as never);
+    vi.mocked(fs.rm).mockResolvedValue(undefined as never);
   });
 
   afterEach(() => {
@@ -459,5 +464,46 @@ describe("BackupManager", () => {
       "/tmp/o.db",
       "/tmp/f.db",
     ]);
+  });
+
+  it("cleans up temp directory in finally when writeFile or rename fails", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async () => ({ rows: [{ sql: "CREATE TABLE t (id INT)" }] }),
+    };
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation(() => true);
+    vi.mocked(fs.rename).mockRejectedValueOnce(new Error("rename failed"));
+
+    await manager.createSnapshot("sqlite_drop_table", { table: "t" }, "req-rm", mockAdapter);
+    await manager.flush();
+
+    expect(fs.rm).toHaveBeenCalledWith(join(snapshotDir, ".tmp-abc123"), {
+      recursive: true,
+      force: true,
+    });
+    stderrSpy.mockRestore();
+  });
+
+  it("rejects non-snapshot filenames and symlinks in getSnapshot", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+
+    expect(await manager.getSnapshot("../etc/passwd")).toBeNull();
+    expect(await manager.getSnapshot("notes.json")).toBeNull();
+    expect(fs.readFile).not.toHaveBeenCalled();
+
+    vi.mocked(fs.lstat).mockResolvedValueOnce({
+      isSymbolicLink: () => true,
+      isFile: () => false,
+    } as never);
+    expect(await manager.getSnapshot("evil.snapshot.json.gz")).toBeNull();
+    expect(fs.readFile).not.toHaveBeenCalled();
   });
 });

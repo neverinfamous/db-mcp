@@ -28,6 +28,7 @@ import { getAuthContext } from "../auth/auth-context.js";
 import { getRequiredScope } from "../auth/scope-map.js";
 import { hasWriteScope } from "../auth/scopes/validation.js";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
+import { logger } from "../utils/logger/index.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
 import { isRecord } from "../utils/type-guards.js";
@@ -66,7 +67,7 @@ export interface AuditInterceptor {
     args: unknown,
     requestId: string,
     fn: () => Promise<T>,
-    options?: { logAs?: string },
+    options?: { logAs?: string; skipSnapshot?: boolean },
   ): Promise<T>;
 
   /**
@@ -135,7 +136,11 @@ async function tryCapturePreMutationSnapshot(
       queryAdapter,
       logAs,
     );
-  } catch {
+  } catch (err: unknown) {
+    logger.warning(`Unexpected error capturing pre-mutation snapshot for ${toolName}`, {
+      module: "AUDIT",
+      error: err instanceof Error ? err : new Error(String(err)),
+    });
     return undefined;
   }
 }
@@ -219,7 +224,7 @@ interface AroundInvocationParams<T> {
   args: unknown;
   requestId: string;
   fn: () => Promise<T>;
-  options: { logAs?: string } | undefined;
+  options: { logAs?: string; skipSnapshot?: boolean } | undefined;
 }
 
 async function runAroundInvocation<T>(
@@ -252,7 +257,7 @@ async function runAroundInvocation<T>(
 
   const inputTokenEstimate = estimateInputTokens(args);
   const backupRef = await tryCapturePreMutationSnapshot(
-    shouldAudit,
+    shouldAudit && options?.skipSnapshot !== true,
     backupManager,
     queryAdapter,
     toolName,
@@ -329,7 +334,7 @@ export function createAuditInterceptor(
       args: unknown,
       requestId: string,
       fn: () => Promise<T>,
-      options?: { logAs?: string },
+      options?: { logAs?: string; skipSnapshot?: boolean },
     ): Promise<T> {
       return runAroundInvocation({
         auditLogger,

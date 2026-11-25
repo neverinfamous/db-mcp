@@ -19,6 +19,16 @@ vi.mock("better-sqlite3", () => {
   };
 });
 
+vi.mock("better-sqlite3-multiple-ciphers", () => {
+  return {
+    default: class MockEncryptedDb {
+      pragma = mockPragma;
+      exec = mockExec;
+      close = mockClose;
+    },
+  };
+});
+
 vi.mock("fs", () => ({
   default: { mkdirSync: vi.fn() },
   mkdirSync: vi.fn(),
@@ -39,10 +49,16 @@ describe("SystemDb", () => {
   });
 
   describe("init", () => {
-    it("should initialize with in-memory db", async () => {
+    it("should initialize with in-memory db and apply safety pragmas before WAL", async () => {
       await expect(systemDb.init()).resolves.not.toThrow();
       const db = systemDb.getDb();
       expect(db).toBeDefined();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+      ]);
       expect(db.exec).toHaveBeenCalledWith(
         expect.stringContaining("idx_audit_logs_request_id"),
       );
@@ -56,15 +72,17 @@ describe("SystemDb", () => {
       await expect(systemDb.init()).resolves.not.toThrow();
     });
 
-    it("should handle encryption key if provided", async () => {
-      // Vitest dynamic import mocking for better-sqlite3-multiple-ciphers is tricky, 
-      // so we'll just test that standard init sets up the tables correctly
+    it("should apply escaped SQLCipher key pragma before schema pragmas when DB_ENCRYPTION_KEY is set", async () => {
       process.env["DB_ENCRYPTION_KEY"] = 'test"key';
-      
-      // We can't easily assert the dynamic import of multiple-ciphers here without a robust mock, 
-      // but we can ensure standard init doesn't crash if encryptionKey is missing
-      delete process.env["DB_ENCRYPTION_KEY"];
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted.sqlite" });
       await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        'key = "test""key"',
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+      ]);
     });
 
     it("closes and nulls db handle if schema initialization throws", async () => {

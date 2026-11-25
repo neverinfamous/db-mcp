@@ -84,14 +84,19 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
     return { failed: true, error: msg };
   }
 
-  // 2. MCP structuredContent `{ success: false, error? }`
+  // 2. MCP structuredContent `{ success: true | false, error? }`
   const structured = result["structuredContent"];
-  if (isRecord(structured) && structured["success"] === false) {
-    const msg =
-      typeof structured["error"] === "string"
-        ? sanitizeErrorMessage(structured["error"])
-        : "Tool execution failed";
-    return { failed: true, error: msg };
+  if (isRecord(structured)) {
+    if (structured["success"] === false) {
+      const msg =
+        typeof structured["error"] === "string"
+          ? sanitizeErrorMessage(structured["error"])
+          : "Tool execution failed";
+      return { failed: true, error: msg };
+    }
+    if (structured["success"] === true && result["isError"] !== true) {
+      return { failed: false };
+    }
   }
 
   // 3. Wrapped text content (e.g. `<database_output>{"success":false}</database_output>` or raw JSON)
@@ -120,7 +125,7 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
 
 /** Keys always redacted from audit log args, regardless of `redact` setting. */
 const SENSITIVE_KEY_PATTERN =
-  /^(password|passwd|token|secret|authorization|api_?key|credential|private_?key|access_?token|refresh_?token)$/i;
+  /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)_?key|(?:access|refresh|auth|bearer|api)_?token)/i;
 
 /** Values matching this pattern are redacted from strings (like SQL queries). */
 const SENSITIVE_VALUE_PATTERN =
@@ -236,6 +241,16 @@ export async function executeWithToolMetrics<T>(
   }
 }
 
+function scrubStringValue(value: string, forceSql: boolean): string {
+  const isSql =
+    forceSql ||
+    /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
+      value,
+    );
+  const scrubbed = isSql ? value.replace(/'(?:''|[^'])*'/g, "'***'") : value;
+  return scrubbed.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]");
+}
+
 /**
  * Recursively redact sensitive keys from args before logging.
  * Returns a new object with sensitive values replaced by '[REDACTED]'.
@@ -243,8 +258,14 @@ export async function executeWithToolMetrics<T>(
  */
 export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
   const MAX_DEPTH = 5;
-  if (depth > MAX_DEPTH || value === null || value === undefined) {
+  if (value === null || value === undefined) {
     return value;
+  }
+  if (depth > MAX_DEPTH) {
+    if (typeof value === "string") {
+      return scrubStringValue(value, false);
+    }
+    return typeof value === "object" ? "[REDACTED_DEPTH]" : value;
   }
 
   if (Array.isArray(value)) {
@@ -252,12 +273,7 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
   }
 
   if (typeof value === "string") {
-    const isSql =
-      /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-        value,
-      );
-    const scrubbed = isSql ? value.replace(/'(?:''|[^'])*'/g, "'***'") : value;
-    return scrubbed.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]");
+    return scrubStringValue(value, false);
   }
 
   if (typeof value === "object") {
@@ -268,14 +284,11 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
       } else if (typeof val === "object" && val !== null) {
         result[key] = redactSensitiveKeys(val, depth + 1);
       } else if (typeof val === "string") {
-        const isSql =
-          key.toLowerCase() === "sql" ||
-          key.toLowerCase() === "query" ||
-          /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-            val,
-          );
-        const scrubbed = isSql ? val.replace(/'(?:''|[^'])*'/g, "'***'") : val;
-        result[key] = scrubbed.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]");
+        const lowerKey = key.toLowerCase();
+        result[key] = scrubStringValue(
+          val,
+          lowerKey === "sql" || lowerKey === "query",
+        );
       } else {
         result[key] = val;
       }

@@ -9,6 +9,22 @@ import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
 import * as yaml from "yaml";
 
+function redactPayloadStrings(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === "string") return redactSqlLiterals(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => redactPayloadStrings(item, depth + 1));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactPayloadStrings(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
  * Register the sqlite://audit resource for agent access to audit log.
  */
@@ -44,13 +60,14 @@ export function registerAuditResource(
           },
         };
 
-        const sanitizedPayload = sanitizePromptInjection(payload);
+        const redactedPayload = redactPayloadStrings(payload);
+        const sanitizedPayload = sanitizePromptInjection(redactedPayload);
         const yamlStr = yaml.stringify(sanitizedPayload);
         const tokenEstimate = Math.ceil(yamlStr.length / 3);
         if (isRecord(sanitizedPayload)) {
           sanitizedPayload["_meta"] = { tokenEstimate };
         }
-        
+
         const finalYamlStr = yaml.stringify(sanitizedPayload);
 
         return {
@@ -58,7 +75,7 @@ export function registerAuditResource(
             {
               uri: "sqlite://audit",
               mimeType: "text/yaml",
-              text: redactSqlLiterals(finalYamlStr),
+              text: finalYamlStr,
             },
           ],
         };

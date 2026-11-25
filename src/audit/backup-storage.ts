@@ -1,4 +1,4 @@
-import { readFile, readdir, mkdir, stat, unlink } from "node:fs/promises";
+import { lstat, readFile, readdir, mkdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
@@ -55,6 +55,10 @@ export async function readSnapshotFile(
   filename: string,
 ): Promise<SnapshotContent | null> {
   const filePath = join(snapshotDir, filename);
+  const st = await lstat(filePath);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return null;
+  }
   const raw = await readFile(filePath);
 
   // Gzip files start with 0x1f 0x8b magic bytes

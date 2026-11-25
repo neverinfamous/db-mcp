@@ -35,12 +35,12 @@ describe("Observability & Metrics", () => {
       metrics.recordToolCall("sqlite_test_tool", 150, true, 10);
 
       const summary = metrics.getSummary();
-      const toolMetrics = (summary['tools'] as any)["sqlite_test_tool"];
+      const toolMetrics = summary.tools["sqlite_test_tool"];
 
       expect(toolMetrics).toBeDefined();
-      expect(toolMetrics.calls).toBe(3);
-      expect(toolMetrics.errors).toBe(1);
-      expect(toolMetrics.tokens).toBe(80);
+      expect(toolMetrics?.calls).toBe(3);
+      expect(toolMetrics?.errors).toBe(1);
+      expect(toolMetrics?.tokens).toBe(80);
     });
 
     it("should correctly estimate latency percentiles (p50, p95, p99)", () => {
@@ -50,12 +50,12 @@ describe("Observability & Metrics", () => {
       }
 
       const summary = metrics.getSummary();
-      const toolMetrics = (summary['tools'] as any)["latency_tool"];
+      const toolMetrics = summary.tools["latency_tool"];
 
-      expect(toolMetrics.p50).toBe(51); // Midpoint
+      expect(toolMetrics?.p50).toBe(51); // Midpoint
       // Due to array indexing and rounding (idx = 99 * 0.95 = 94.05) -> val is ~95
-      expect(toolMetrics.p95).toBeGreaterThanOrEqual(95);
-      expect(toolMetrics.p99).toBeGreaterThanOrEqual(99);
+      expect(toolMetrics?.p95).toBeGreaterThanOrEqual(95);
+      expect(toolMetrics?.p99).toBeGreaterThanOrEqual(99);
     });
 
     it("should correctly record resource reads", () => {
@@ -64,11 +64,11 @@ describe("Observability & Metrics", () => {
       metrics.recordResourceRead("sqlite://health");
 
       const summary = metrics.getSummary();
-      const schemaMetrics = (summary['resources'] as any)["sqlite://schema"];
-      const healthMetrics = (summary['resources'] as any)["sqlite://health"];
+      const schemaMetrics = summary.resources["sqlite://schema"];
+      const healthMetrics = summary.resources["sqlite://health"];
 
-      expect(schemaMetrics.reads).toBe(2);
-      expect(healthMetrics.reads).toBe(1);
+      expect(schemaMetrics?.reads).toBe(2);
+      expect(healthMetrics?.reads).toBe(1);
     });
   });
 
@@ -105,17 +105,21 @@ describe("Observability & Metrics", () => {
       metrics.recordToolCall("persisted_tool", 100, true, 50);
 
       // Force flush
-      (metrics as any).flushToDb();
+      (metrics as unknown as { flushToDb: () => void }).flushToDb();
 
       const db = systemDb.getDb();
       const rows = db
         .prepare("SELECT * FROM metrics_snapshots WHERE tool = ?")
-        .all("persisted_tool") as any[];
+        .all("persisted_tool") as {
+        calls: number;
+        tokens: number;
+        p50: number;
+      }[];
 
       expect(rows.length).toBe(1);
-      expect(rows[0].calls).toBe(1);
-      expect(rows[0].tokens).toBe(50);
-      expect(rows[0].p50).toBe(100);
+      expect(rows[0]?.calls).toBe(1);
+      expect(rows[0]?.tokens).toBe(50);
+      expect(rows[0]?.p50).toBe(100);
     });
 
     it("should restore historical counters upon initialization", () => {
@@ -142,12 +146,12 @@ describe("Observability & Metrics", () => {
       newMetrics.setSystemDb(systemDb);
 
       const summary = newMetrics.getSummary();
-      const toolMetrics = (summary['tools'] as any)["historical_tool"];
+      const toolMetrics = summary.tools["historical_tool"];
 
       expect(toolMetrics).toBeDefined();
-      expect(toolMetrics.calls).toBe(50);
-      expect(toolMetrics.errors).toBe(5);
-      expect(toolMetrics.tokens).toBe(1000);
+      expect(toolMetrics?.calls).toBe(50);
+      expect(toolMetrics?.errors).toBe(5);
+      expect(toolMetrics?.tokens).toBe(1000);
 
       newMetrics.close();
     });
@@ -310,7 +314,10 @@ describe("Observability & Metrics", () => {
       metrics.setSystemDb(systemDb);
 
       // Nothing called yet -> flush should insert 0 rows
-      (metrics as any).flushToDb();
+      const flush = (): void => {
+        (metrics as unknown as { flushToDb: () => void }).flushToDb();
+      };
+      flush();
       const db = systemDb.getDb();
       expect(
         (db.prepare("SELECT COUNT(*) as cnt FROM metrics_snapshots").get() as { cnt: number }).cnt,
@@ -318,13 +325,13 @@ describe("Observability & Metrics", () => {
 
       // Call one tool once -> flush writes 1 row
       metrics.recordToolCall("idle_tool_a", 12, true, 5, 10);
-      (metrics as any).flushToDb();
+      flush();
       expect(
         (db.prepare("SELECT COUNT(*) as cnt FROM metrics_snapshots").get() as { cnt: number }).cnt,
       ).toBe(1);
 
       // Repeated flush with no new calls writes 0 additional rows
-      (metrics as any).flushToDb();
+      flush();
       expect(
         (db.prepare("SELECT COUNT(*) as cnt FROM metrics_snapshots").get() as { cnt: number }).cnt,
       ).toBe(1);

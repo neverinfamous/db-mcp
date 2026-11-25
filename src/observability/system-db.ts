@@ -62,10 +62,10 @@ export class SystemDb {
   }
 
   private initializeSchema(db: Database): void {
-    db.pragma("journal_mode = WAL");
-    db.pragma("synchronous = NORMAL");
     db.pragma("trusted_schema = OFF");
     db.pragma("busy_timeout = 5000");
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
 
     db.exec(`
         CREATE TABLE IF NOT EXISTS audit_logs (

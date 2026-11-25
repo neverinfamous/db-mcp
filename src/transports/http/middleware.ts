@@ -357,7 +357,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
     standardHeaders: true,
     legacyHeaders: false,
     ...(store ? { store } : {}),
-    skip: (req) => req.path === "/health" || req.path === "/metrics",
+    skip: (req) =>
+      (req.method === "GET" || req.method === "HEAD") &&
+      (req.path === "/health" || req.path === "/metrics"),
     handler: (_req, res, _next, options) => {
       res.status(options.statusCode).json({
         success: false,

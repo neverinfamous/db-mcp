@@ -11,6 +11,8 @@ import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
+  redactSqlLiterals,
+  splitSqlStatements,
   type AuditToolJsonResponse,
 } from "../helpers.js";
 
@@ -38,10 +40,7 @@ function parseSnapshotDdlObjects(
   snapshotDdl: string,
 ): Map<string, { type: string; sql: string }> {
   const snapshotObjects = new Map<string, { type: string; sql: string }>();
-  const statements = snapshotDdl
-    .split(";")
-    .map((s: string) => s.trim())
-    .filter(Boolean);
+  const statements = splitSqlStatements(snapshotDdl);
 
   for (const stmt of statements) {
     const match =
@@ -65,15 +64,12 @@ function computeSchemaDiffs(
   const diffs: SchemaDiffEntry[] = [];
 
   for (const [name, live] of liveObjects) {
-    if (
-      (name === snapshotTarget || snapshotObjects.has(name)) &&
-      !snapshotObjects.has(name)
-    ) {
+    if (name === snapshotTarget && !snapshotObjects.has(name)) {
       diffs.push({
         object: name,
         type: live.type,
         status: "added",
-        liveDefinition: live.sql,
+        liveDefinition: redactSqlLiterals(live.sql),
       });
     }
   }
@@ -85,15 +81,15 @@ function computeSchemaDiffs(
         object: name,
         type: snap.type,
         status: "removed",
-        snapshotDefinition: snap.sql,
+        snapshotDefinition: redactSqlLiterals(snap.sql),
       });
     } else if (live.sql !== snap.sql) {
       diffs.push({
         object: name,
         type: live.type,
         status: "modified",
-        liveDefinition: live.sql,
-        snapshotDefinition: snap.sql,
+        liveDefinition: redactSqlLiterals(live.sql),
+        snapshotDefinition: redactSqlLiterals(snap.sql),
       });
     }
   }

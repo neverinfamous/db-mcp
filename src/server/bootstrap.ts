@@ -60,7 +60,7 @@ export async function bootstrapServer(
     !config.noAuthEnforcement
   ) {
     throw new Error(
-      "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or --auth-token). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
+      "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or MCP_AUTH_TOKEN). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
     );
   }
 

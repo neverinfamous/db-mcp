@@ -18,7 +18,7 @@ import {
   writeFile,
   rename,
   mkdtemp,
-  rmdir,
+  rm,
 } from "node:fs/promises";
 
 import { join, dirname, basename, sep } from "node:path";
@@ -194,13 +194,18 @@ export class BackupManager {
    * Read a specific snapshot by filename.
    */
   async getSnapshot(filename: string): Promise<SnapshotContent | null> {
-
-        try {
-          const safe = basename(filename);
-          return await readSnapshotFile(this.snapshotDir, safe);
-        } catch {
-          return null;
-        }
+    try {
+      const safe = basename(filename);
+      if (
+        !safe.endsWith(SNAPSHOT_EXT) &&
+        !safe.endsWith(".snapshot.json")
+      ) {
+        return null;
+      }
+      return await readSnapshotFile(this.snapshotDir, safe);
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -307,10 +312,12 @@ export class BackupManager {
     const writePromise = mkdtemp(`${this.snapshotDir}${sep}.tmp-`)
       .then(async (tempDir) => {
         const tmpPath = join(tempDir, filename);
-        await writeFile(tmpPath, compressed, { flag: "wx" });
-        await rename(tmpPath, filePath);
-        // Best-effort cleanup of the temp directory
-        await rmdir(tempDir).catch(() => null);
+        try {
+          await writeFile(tmpPath, compressed, { flag: "wx" });
+          await rename(tmpPath, filePath);
+        } finally {
+          await rm(tempDir, { recursive: true, force: true }).catch(() => null);
+        }
       })
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);

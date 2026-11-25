@@ -1,3 +1,4 @@
+import type { Server as HttpServer } from "node:http";
 import type { McpServerConfig } from "../types/index.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -90,6 +91,33 @@ function isAllowedStdioMetricsHost(
   );
 }
 
+function awaitMetricsServerListening(
+  metricsServer: HttpServer,
+  host: string,
+  port: number,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const onListening = (): void => {
+      metricsServer.off("error", onStartupError);
+      logger.info(
+        `Prometheus metrics exported on http://${host}:${String(port)}/metrics`,
+        { module: "SERVER" },
+      );
+      resolve();
+    };
+    const onStartupError = (err: Error): void => {
+      metricsServer.off("listening", onListening);
+      logger.error("Stdio Prometheus metrics server failed to start", {
+        module: "SERVER",
+        error: err,
+      });
+      reject(err);
+    };
+    metricsServer.once("listening", onListening);
+    metricsServer.once("error", onStartupError);
+  });
+}
+
 async function startStdioMetricsServer(
   config: McpServerConfig,
 ): Promise<ServerTransportHandle> {
@@ -141,16 +169,14 @@ async function startStdioMetricsServer(
     res.send(metrics.toPrometheus());
   });
 
-  const metricsServer = app.listen(port, host, () => {
-    logger.info(
-      `Prometheus metrics exported on http://${host}:${String(port)}/metrics`,
-      { module: "SERVER" },
-    );
-  });
+  const metricsServer = app.listen(port, host);
   metricsServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
   metricsServer.requestTimeout = HTTP_REQUEST_TIMEOUT_MS;
   metricsServer.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
   metricsServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
+
+  await awaitMetricsServerListening(metricsServer, host, port);
+
   metricsServer.on("error", (err) => {
     logger.error("Stdio Prometheus metrics server error", {
       module: "SERVER",

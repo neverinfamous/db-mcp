@@ -87,7 +87,7 @@ db-mcp/
 ├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
 │   ├── adapters/ (764 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
-│   ├── audit/ (10 files)                  # Structured audit logging and snapshot tracking
+│   ├── audit/ (11 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (28 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (23 files)                    # CLI argument parsing and runtime option loaders
 │   ├── codemode/ (137 files)              # Sandboxed Code Mode runtime and SQLite API bridge
@@ -119,7 +119,7 @@ db-mcp/
 │   └── tool-reference.md                  # Complete MCP tool catalog and parameter reference
 ├── tests/                                 # Automated Vitest and Playwright test suites
 │   ├── adapters/ (224 files)              # Native & WASM SQLite adapter unit/integration tests
-│   ├── audit/ (2 files)                   # Audit trail tests
+│   ├── audit/ (3 files)                   # Audit trail tests
 │   ├── auth/ (5 files)                    # OAuth 2.1 and RBAC scope tests
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
 │   ├── cli/ (2 files)                     # CLI option parsing tests

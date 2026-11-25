@@ -119,7 +119,7 @@ services:
 ### `grafana-dashboard.json` & `datadog-dashboard.json`
 
 - **`grafana-dashboard.json`** (auto-provisioned in Grafana `:3011`, 7 panels): Tool Call Rate, Error Rate & Success Ratio, P95 Execution Latency, GenAI Token Usage (`gen_ai_usage_prompt_tokens_total` vs. `gen_ai_usage_completion_tokens_total`), Schema Cache Hit Ratio, HTTP Errors by Status Code, and Node.js Heap/RSS Memory.
-- **`datadog-dashboard.json`** (15 widgets across `Tool Performance`, `Token Analytics (gen_ai.*)`, and `Infrastructure`): Includes P50/P95/P99 latencies, tokens-per-call gauges, cache evictions/items, active handles, and server uptime. Sync via `DD_DASHBOARD_ID=<id> node scripts/upload-dashboard.mjs`.
+- **`datadog-dashboard.json`** (15 widgets across `Tool Performance`, `Token Analytics (gen_ai.*)`, and `Infrastructure`): Includes P50/P95/P99 latencies, weighted Avg Tokens/Call, cache evictions/items, active handles, and server uptime. Sync via `DD_DASHBOARD_ID=<id> node scripts/upload-dashboard.mjs`.
 
 ---
 
