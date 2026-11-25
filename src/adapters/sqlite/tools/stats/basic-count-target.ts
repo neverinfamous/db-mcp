@@ -31,7 +31,7 @@ export async function resolveExplicitStatsSchemaTarget(
   schemaInput: string,
   tableInput: string,
   columnInput: string | undefined,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{
   effectiveTable: string;
   effectiveColumn: string | undefined;

@@ -54,9 +54,11 @@ function getTextCaseKeys(
   const isFixedCase =
     methodName === "upper" || scopedKey === "text.upper" ||
     methodName === "uppercase" || scopedKey === "text.uppercase" ||
+    methodName === "toUpper" || scopedKey === "text.toUpper" ||
     methodName === "toUpperCase" || scopedKey === "text.toUpperCase" ||
     methodName === "lower" || scopedKey === "text.lower" ||
     methodName === "lowercase" || scopedKey === "text.lowercase" ||
+    methodName === "toLower" || scopedKey === "text.toLower" ||
     methodName === "toLowerCase" || scopedKey === "text.toLowerCase";
   return new Set([
     "tableName", "tbl",
@@ -112,9 +114,11 @@ export function getTextTrimCaseSubstringConditionOptionKeys(
     methodName === "textCase" || scopedKey === "text.textCase" ||
     methodName === "upper" || scopedKey === "text.upper" ||
     methodName === "uppercase" || scopedKey === "text.uppercase" ||
+    methodName === "toUpper" || scopedKey === "text.toUpper" ||
     methodName === "toUpperCase" || scopedKey === "text.toUpperCase" ||
     methodName === "lower" || scopedKey === "text.lower" ||
     methodName === "lowercase" || scopedKey === "text.lowercase" ||
+    methodName === "toLower" || scopedKey === "text.toLower" ||
     methodName === "toLowerCase" || scopedKey === "text.toLowerCase"
   ) {
     return getTextCaseKeys(methodName, scopedKey, result, arg, argKeys);

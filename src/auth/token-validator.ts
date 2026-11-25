@@ -18,7 +18,7 @@ import {
   JwksFetchError,
 } from "./errors.js";
 import { parseScopes } from "./scopes/index.js";
-import { createSsrfSafeFetch } from "./jwks-ssrf-guard.js";
+import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
 import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 
@@ -65,9 +65,7 @@ export class TokenValidator {
       process.env["ALLOW_HTTP_JWKS"] !== "true"
     ) {
       const url = new URL(config.jwksUri);
-      const isLocalDev =
-        url.hostname === "localhost" || url.hostname === "127.0.0.1";
-      if (!isLocalDev) {
+      if (!isLoopbackHost(url.hostname)) {
         throw new ConfigurationError(
           `Security: JWKS URI must use HTTPS in production. ` +
             `Got: ${config.jwksUri}. ` +
@@ -142,14 +140,11 @@ export class TokenValidator {
 
     try {
       const parsedJwks = new URL(this.jwksUri);
-      const isConfiguredLoopback =
-        parsedJwks.hostname === "localhost" ||
-        parsedJwks.hostname === "127.0.0.1" ||
-        parsedJwks.hostname === "[::1]";
+      const isConfiguredLoopback = isLoopbackHost(parsedJwks.hostname);
       const allowLoopback =
         process.env["NODE_ENV"] === "development" ||
         process.env["ALLOW_HTTP_JWKS"] === "true" ||
-        (parsedJwks.protocol === "http:" && isConfiguredLoopback);
+        isConfiguredLoopback;
 
       // Create JWKS remote key set with SSRF-guarded fetch
       this.jwks = jose.createRemoteJWKSet(parsedJwks, {

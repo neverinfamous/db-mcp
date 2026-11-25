@@ -322,7 +322,7 @@ export async function resolveOrderOnlyWindowClauses(
   adapter: SqliteAdapter,
   input: OrderOnlyWindowInput,
   unsplitTableCandidate: string | undefined,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{
   tableCheck: { schema: string; table: string };
   orderByExpr: string;

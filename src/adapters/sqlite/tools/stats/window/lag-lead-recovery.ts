@@ -103,6 +103,7 @@ export async function recoverStatsLagLeadExplicitSchemaErr(
         schemaInput,
         unsplitTableCandidate,
         "*",
+        true,
       );
       unsplitExists = true;
     } catch {

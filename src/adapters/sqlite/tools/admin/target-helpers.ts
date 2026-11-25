@@ -349,7 +349,7 @@ export async function resolveAdminTarget(
   adapter: SqliteAdapter,
   targetInput: string,
   schemaInput?: string,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<AdminTargetResolution> {
   const {
     rawUnquotedTarget,

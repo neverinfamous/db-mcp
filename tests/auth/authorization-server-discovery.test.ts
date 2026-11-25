@@ -338,6 +338,36 @@ describe("AuthorizationServerDiscovery", () => {
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
+    it("should allow configured HTTPS loopback and IPv6 [::1] targets in production", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      try {
+        mockLookup.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
+        const localhostUrl = "https://localhost:8443";
+        stubHttpsJson({
+          ...VALID_METADATA,
+          issuer: localhostUrl,
+          token_endpoint: `${localhostUrl}/oauth/token`,
+          jwks_uri: `${localhostUrl}/.well-known/jwks.json`,
+        });
+        const disc = new AuthorizationServerDiscovery({
+          authServerUrl: localhostUrl,
+          cacheTtl: 60,
+          timeout: 1000,
+        });
+        const meta = await disc.discover();
+        expect(meta.issuer).toBe(localhostUrl);
+
+        expect(
+          () =>
+            new AuthorizationServerDiscovery({
+              authServerUrl: "http://[::1]:8080",
+            }),
+        ).not.toThrow();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("should reject HTTP redirects (SSRF protection)", async () => {
       stubHttpsJson({}, { status: 302, statusText: "Found", headers: { location: "http://127.0.0.1/" } });
       const disc = createDiscovery();

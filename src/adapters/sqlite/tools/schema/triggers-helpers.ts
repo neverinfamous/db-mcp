@@ -370,6 +370,7 @@ async function recoverCreateTriggerSchemaSwap(
       !input.temporary && swappedSchema.toLowerCase() !== "temp"
         ? swappedSchema
         : undefined,
+      true,
     );
     return {
       input: { ...input, name: rawInputSchema, schema: swappedSchema },
@@ -387,6 +388,7 @@ async function recoverCreateTriggerSchemaSwap(
       !input.temporary && swappedSchema.toLowerCase() !== "temp"
         ? swappedSchema
         : undefined,
+      true,
     );
     return {
       input: { ...input, table: rawInputSchema, schema: swappedSchema },
@@ -412,7 +414,7 @@ async function recoverCreateTriggerSchemaSwap(
 export async function resolveCreateTriggerExplicitSchema(
   adapter: SqliteAdapter,
   rawInput: CreateTriggerInput,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{ input: CreateTriggerInput; explicitSchema: string | undefined }> {
   let input = rawInput;
   if (

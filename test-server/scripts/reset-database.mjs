@@ -72,7 +72,12 @@ let verbose = false;
 
 for (let i = 0; i < args.length; i++) {
     if (args[i] === '--db-path' || args[i] === '-d') {
-        dbPath = args[++i];
+        const nextVal = args[++i];
+        if (!nextVal || nextVal.trim() === '' || nextVal.startsWith('-')) {
+            writeErr(`Missing or blank value for ${args[i - 1]}`);
+            process.exit(1);
+        }
+        dbPath = nextVal;
     } else if (args[i] === '--skip-verify') {
         skipVerify = true;
     } else if (args[i] === '--verbose' || args[i] === '-v') {
@@ -196,6 +201,7 @@ else writeInfo("No existing database files found");
 writeStep(2, totalSteps, 'Creating database from seed file...');
 
 try {
+    mkdirSync(dirname(dbPath), { recursive: true });
     const db = new Database(dbPath);
     const sql = readFileSync(sqlFile, 'utf-8');
     db.exec(sql);
@@ -291,21 +297,24 @@ if (!skipVerify) {
 
     try {
         const db = new Database(dbPath);
-        const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'test_%'").all();
+        const rows = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all();
+        const existingObjects = new Set(rows.map((r) => r.name));
         
         console.log(`\n${c.yellow}  Table verification:${c.reset}`);
         let allPassed = true;
         
-        for (const table of tables) {
-            const count = db.prepare(`SELECT COUNT(*) as cnt FROM ${quoteIdent(table.name)}`).get().cnt;
-            if (table.name in expectedTables) {
-                const expected = expectedTables[table.name];
-                if (count === expected) {
-                    console.log(`    ${c.green}[pass] ${table.name} (${count} rows)${c.reset}`);
-                } else {
-                    console.log(`    ${c.red}[fail] ${table.name} (expected ${expected}, got ${count})${c.reset}`);
-                    allPassed = false;
-                }
+        for (const [name, expected] of Object.entries(expectedTables)) {
+            if (!existingObjects.has(name)) {
+                console.log(`    ${c.red}[fail] ${name} (missing table/view)${c.reset}`);
+                allPassed = false;
+                continue;
+            }
+            const count = db.prepare(`SELECT COUNT(*) as cnt FROM ${quoteIdent(name)}`).get().cnt;
+            if (count === expected) {
+                console.log(`    ${c.green}[pass] ${name} (${count} rows)${c.reset}`);
+            } else {
+                console.log(`    ${c.red}[fail] ${name} (expected ${expected}, got ${count})${c.reset}`);
+                allPassed = false;
             }
         }
         
@@ -403,7 +412,9 @@ if (!skipVerify) {
 
 // Encrypted copy (generated consistently regardless of --skip-verify)
 console.log(`\n${c.yellow}  Generating encrypted database copy...${c.reset}`);
-const encryptedDbPath = dbPath.replace(/\.db$/, '-encrypted.db');
+const encryptedDbPath = /\.db$/i.test(dbPath)
+    ? dbPath.replace(/\.db$/i, '-encrypted.db')
+    : `${dbPath}-encrypted.db`;
 
 // Clean up old encrypted db
 const encryptFilesToDelete = [encryptedDbPath, `${encryptedDbPath}-shm`, `${encryptedDbPath}-wal`, `${encryptedDbPath}-journal`];
@@ -475,7 +486,8 @@ if (!key) {
         cipherDb.close();
         writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
     } catch (e) {
-        writeWarn(`Failed to encrypt copy: ${e.message}`);
+        writeErr(`Failed to encrypt copy: ${e.message}`);
+        process.exitCode = 1;
     }
 }
 

@@ -232,7 +232,7 @@ export async function resolveScopedTableRef(
   adapter: SqliteAdapter,
   rawTableInput: string,
   explicitSchema?: string | null,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<ResolvedScopedTableRef> {
   const trimmedTableInput = rawTableInput.trim();
   const parsedTable = parseTableReference(trimmedTableInput);

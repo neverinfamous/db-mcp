@@ -27,7 +27,7 @@
 > - Do not autonomously retry on missing files.
 
 > **Baseline DB Note**:
-> - Pre-seeded `data/test.db` exposes `13` non-system/non-FTS objects in `sqlite://tables` (`12` tables + `test_view_jsonb_docs`); running `node test-server/scripts/reset-database.mjs` seeds `25` user objects from `test-database.sql` (`20` tables, `3` FTS5 virtual tables, `2` views).
+> - Pre-seeded `data/test.db` exposes `13` non-system/non-FTS objects in `sqlite://tables` (`12` tables + `test_view_jsonb_docs`); running `node test-server/scripts/reset-database.mjs` seeds `26` user objects from `test-database.sql` (`21` tables, `3` FTS5 virtual tables, `2` views).
 > - Target `schema: "temp"` (`temp_audit_*`) for live mutations, or wrap temporary `main` objects and baseline-row edits in `try/finally` drops before finishing.
 
 > [!IMPORTANT]
@@ -88,7 +88,7 @@
 > 3. **Fail-Closed `readonly` Barrier**: Verify `readonly: true` permits read-only tools (`readOnlyHint === true`) and deterministically blocks all write, DDL, admin, and unannotated tools with structured `{ success: false, error, code, category, suggestion, recoverable }` errors.
 > 4. **Complex Multi-Step Workflows & JS-to-SQLite Type Fidelity**: Verify chained multi-step queries/aggregations across `sqlite.*` namespaces, transaction commit/rollback (Native) vs. graceful degradation (WASM), and exact round-trip fidelity for `NULL`, safe integers, floats, UTF-8/Unicode strings, BLOB/`Uint8Array`, JSON/JSONB, ISO-8601 dates/timestamps, and empty result sets.
 > 5. **Namespace Discovery & Structured Error Contracts**: Verify `sqlite.help()` and exposed namespaces match Native (`177` Code Mode / `188` MCP total) vs. WASM (`151` Code Mode / `162` MCP total) capabilities, and verify expected negative scenarios (invalid SQL, missing table/column, constraint violation, thrown JS error) return structured errors without leaking raw stack traces or poisoning subsequent executions.
-> 6. **Clean Baseline Teardown**: Target `schema: "temp"` or wrap temporary `main` objects and baseline-row mutations in `try/finally` drops so `data/test.db` returns to whichever baseline started the session (pre-seeded `13` objects in `sqlite://tables`, or `25` user objects after `reset-database.mjs`).
+> 6. **Clean Baseline Teardown**: Target `schema: "temp"` or wrap temporary `main` objects and baseline-row mutations in `try/finally` drops so `data/test.db` returns to whichever baseline started the session (pre-seeded `13` objects in `sqlite://tables`, or `26` user objects after `reset-database.mjs`).
 
 ## Tasks
 

@@ -153,7 +153,7 @@ const inferVectorTableFromQualifiedCols = (
 
 export const applyVectorTableScope = (
   val: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): unknown => {
   const rootVal = unwrapRootVectorScopeRecord(val);
   if (!isRecord(rootVal)) {
@@ -232,7 +232,7 @@ export const applyVectorTableScope = (
 
 export const normalizeVectorWhereFields = (
   val: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): unknown => {
   const scoped = applyVectorTableScope(val, isCodeMode);
   if (!isRecord(scoped)) {

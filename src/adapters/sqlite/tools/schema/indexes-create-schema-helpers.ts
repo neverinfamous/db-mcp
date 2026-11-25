@@ -18,11 +18,12 @@ async function anyCandidateTableExists(
   adapter: SqliteAdapter,
   candidates: string[],
   schemaName: string,
+  isCodeMode: boolean,
 ): Promise<boolean> {
   return candidates.reduce<Promise<boolean>>(async (accPromise, cand) => {
     if (await accPromise) return true;
     try {
-      await resolveScopedTableRef(adapter, cand, schemaName);
+      await resolveScopedTableRef(adapter, cand, schemaName, isCodeMode);
       return true;
     } catch {
       return false;
@@ -48,6 +49,7 @@ async function recoverCreateIndexSchemaSwap(
         adapter,
         [rawInputSchema, input.indexName, ...singleCol],
         tblAsSchema,
+        isCodeMode,
       )
     ) {
       return {
@@ -66,6 +68,7 @@ async function recoverCreateIndexSchemaSwap(
         adapter,
         [rawInputSchema, input.table, ...singleCol],
         idxAsSchema,
+        isCodeMode,
       )
     ) {
       return {
@@ -114,6 +117,7 @@ async function recoverCreateIndexConditionAsSchema(
           adapter,
           [input.table, input.indexName, ...singleCol],
           condAsSchema,
+          isCodeMode,
         )
       ) {
         const nextInput: CreateIndexInput = { ...input, schema: condAsSchema };
@@ -163,8 +167,8 @@ async function recoverCreateIndexConditionAsSchema(
           : [];
       const candidates = [input.indexName, rawInputCondition, ...singleCol];
       if (
-        (await anyCandidateTableExists(adapter, candidates, "main")) ||
-        (await anyCandidateTableExists(adapter, candidates, "temp"))
+        (await anyCandidateTableExists(adapter, candidates, "main", isCodeMode)) ||
+        (await anyCandidateTableExists(adapter, candidates, "temp", isCodeMode))
       ) {
         throw schemaErr;
       }
@@ -176,7 +180,7 @@ async function recoverCreateIndexConditionAsSchema(
 export async function resolveCreateIndexSchemaAndCondition(
   adapter: SqliteAdapter,
   initialInput: CreateIndexInput,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{ input: CreateIndexInput; explicitSchema: string | undefined }> {
   if (initialInput.schema !== undefined) {
     const rawInputSchema = initialInput.schema;

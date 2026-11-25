@@ -195,7 +195,7 @@ export async function resolveVectorMetadataTarget(
   tableInput: string,
   vectorColumnInput: string | undefined,
   defaultColWhenSwapped: string | undefined,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   vectorColumn: string | undefined;

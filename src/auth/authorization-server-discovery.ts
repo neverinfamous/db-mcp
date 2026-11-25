@@ -12,7 +12,7 @@ import type {
   AuthServerDiscoveryConfig,
 } from "./types.js";
 import { AuthServerDiscoveryError } from "./errors.js";
-import { createSsrfSafeFetch } from "./jwks-ssrf-guard.js";
+import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
 import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
 import { DbMcpError, ErrorCategory } from "../utils/errors/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
@@ -50,11 +50,7 @@ export class AuthorizationServerDiscovery {
       process.env["NODE_ENV"] !== "test"
     ) {
       const url = new URL(this.authServerUrl);
-      const isLocalDev =
-        url.hostname === "localhost" ||
-        url.hostname === "127.0.0.1" ||
-        url.hostname === "[::1]";
-      if (!isLocalDev) {
+      if (!isLoopbackHost(url.hostname)) {
         throw new ConfigurationError(
           `Security: Authorization server URL must use HTTPS in production. ` +
             `Got: ${this.authServerUrl}. ` +
@@ -124,13 +120,9 @@ export class AuthorizationServerDiscovery {
   private async fetchMetadataJson(metadataUrl: string): Promise<unknown> {
     const MAX_METADATA_BYTES = 1_048_576; // 1 MB
     const parsedUrl = new URL(metadataUrl);
-    const isConfiguredLoopback =
-      parsedUrl.hostname === "localhost" ||
-      parsedUrl.hostname === "127.0.0.1" ||
-      parsedUrl.hostname === "[::1]";
+    const isConfiguredLoopback = isLoopbackHost(parsedUrl.hostname);
     const allowLoopback =
-      process.env["NODE_ENV"] === "development" ||
-      (parsedUrl.protocol === "http:" && isConfiguredLoopback);
+      process.env["NODE_ENV"] === "development" || isConfiguredLoopback;
     const safeFetch = createSsrfSafeFetch({
       allowLoopback,
       timeoutMs: this.timeout,

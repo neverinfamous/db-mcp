@@ -495,7 +495,7 @@ catch (error) {
 | `tests/adapters/tool-annotations.test.ts`    | Vitest invariant — every tool has `annotations` with explicit `readOnlyHint`, per-group checks, title validation                                           |
 | `tests/adapters/tool-output-schemas.test.ts` | Vitest invariant — every tool has `outputSchema`, error response acceptance, centralized schema wiring, no orphans                                         |
 | `tests/`                                     | Vitest unit tests (per-module)                                                                                                                             |
-| `tests/e2e/`                                 | Playwright E2E tests (57 spec files) — HTTP/SSE transport parity                                                                                         |
+| `tests/e2e/`                                 | Playwright E2E tests (56 spec files) — HTTP/SSE transport parity                                                                                         |
 | `tests/benchmarks/`                          | Vitest bench performance benchmarks                                                                                                                        |
 
 ### E2E Spec Files (`tests/e2e/`)

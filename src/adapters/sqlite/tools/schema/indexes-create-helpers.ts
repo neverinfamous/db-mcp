@@ -262,7 +262,7 @@ export async function resolveCreateIndexTargetsWithSwaps(
   adapter: SqliteAdapter,
   initialInput: CreateIndexInput,
   explicitSchema: string | undefined,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{
   input: CreateIndexInput;
   actualIndexName: string;

@@ -160,6 +160,7 @@ export async function recoverNativeLagLeadExplicitSchemaErr(
         schemaInput,
         unsplitTableCandidate,
         "*",
+        true,
       );
       unsplitExists = true;
     } catch {

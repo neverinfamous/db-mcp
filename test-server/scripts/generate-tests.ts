@@ -11,13 +11,17 @@ import {
   renderCoordinatorContent,
   renderEntryMarkdown,
   validateManifestEntries,
+  validateSuiteCompleteness,
 } from './lib/generator-core.ts';
 
 const isCheckMode = process.argv.includes('--check');
 
 function validateSSoT(): void {
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
-  const issues = validateManifestEntries(TEST_FILES, groupsRecord);
+  const issues = [
+    ...validateManifestEntries(TEST_FILES, groupsRecord),
+    ...validateSuiteCompleteness(TEST_FILES, groupsRecord),
+  ];
   if (issues.length > 0) {
     throw new Error(`SSoT Validation Failed:\n- ${issues.join('\n- ')}`);
   }

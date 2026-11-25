@@ -206,6 +206,7 @@ async function resolveRowNumberSchemaOrDotted(
             input.schema,
             unsplitTableCandidate,
             "*",
+            true,
           );
           unsplitExists = true;
         } catch {

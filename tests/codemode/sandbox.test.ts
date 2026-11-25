@@ -477,4 +477,42 @@ describe("SandboxPool", () => {
       expect(stats.max).toBe(10);
     });
   });
+
+  describe("console & egress non-JSON resilience", () => {
+    it("should safely log functions, symbols, and bigints without crashing", async () => {
+      const sandbox = CodeModeSandbox.create({ timeoutMs: 2000 });
+      try {
+        const result = await sandbox.execute(
+          'console.log(() => {}, Symbol("x"), 42n); return "ok";',
+          {},
+        );
+        expect(result.success).toBe(true);
+        expect(result.result).toBe("ok");
+        expect(result.logs[0]).toContain("[Function]");
+        expect(result.logs[0]).toContain("Symbol(x)");
+        expect(result.logs[0]).toContain("42n");
+      } finally {
+        sandbox.dispose();
+      }
+    });
+
+    it("should handle undefined/function/Symbol/BigInt return values safely", async () => {
+      const sandbox = CodeModeSandbox.create({ timeoutMs: 2000 });
+      try {
+        const fnRes = await sandbox.execute("return () => 1;", {});
+        expect(fnRes.success).toBe(true);
+        expect(fnRes.result).toBeUndefined();
+
+        const symRes = await sandbox.execute('return Symbol("s");', {});
+        expect(symRes.success).toBe(true);
+        expect(symRes.result).toBeUndefined();
+
+        const bigRes = await sandbox.execute("return { big: 42n };", {});
+        expect(bigRes.success).toBe(true);
+        expect(bigRes.result).toEqual({ big: "42" });
+      } finally {
+        sandbox.dispose();
+      }
+    });
+  });
 });

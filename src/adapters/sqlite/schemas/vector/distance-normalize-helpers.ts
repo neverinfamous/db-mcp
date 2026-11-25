@@ -270,17 +270,17 @@ export const finalizeDistanceTupleAndWrappedVectors = (
   if (isCodeMode) {
     if (
       isMetricLikeValue(obj["vector1"]) &&
-      isVectorOrWrappedVector(obj["vector2"]) &&
-      isVectorOrWrappedVector(obj["metric"])
+      isVectorOrWrappedVector(obj["vector2"], true) &&
+      isVectorOrWrappedVector(obj["metric"], true)
     ) {
       const metricVal = obj["vector1"];
       obj["vector1"] = obj["vector2"];
       obj["vector2"] = obj["metric"];
       obj["metric"] = metricVal;
     } else if (
-      isVectorOrWrappedVector(obj["vector1"]) &&
+      isVectorOrWrappedVector(obj["vector1"], true) &&
       isMetricLikeValue(obj["vector2"]) &&
-      isVectorOrWrappedVector(obj["metric"])
+      isVectorOrWrappedVector(obj["metric"], true)
     ) {
       const metricVal = obj["vector2"];
       obj["vector2"] = obj["metric"];

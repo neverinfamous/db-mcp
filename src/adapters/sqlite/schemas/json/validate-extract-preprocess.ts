@@ -377,7 +377,7 @@ export const isPlainRecord = isPlainZeroArgObject;
 /** Preprocess `sqlite_json_type` and `sqlite_json_array_length` parameters. */
 export const preprocessJsonInspectInput = (
   rawVal: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): unknown => {
   if (!isPlainRecord(rawVal) || hasForbiddenCoreOwnKeys(rawVal)) {
     return preprocessJsonExtractInput(rawVal, isCodeMode);

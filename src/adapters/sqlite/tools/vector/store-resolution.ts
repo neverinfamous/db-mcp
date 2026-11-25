@@ -149,7 +149,7 @@ export async function tryResolveSwappedAttachedStoreTarget(
 export function normalizeVectorStoreId(
   rawId: string | number,
   idColType: string | undefined,
-  isCodeMode = true,
+  isCodeMode = false,
 ): { bindId: string | number; useIntCast: boolean } {
   const upperType = (idColType ?? "").toUpperCase();
   const isTextCol =
@@ -255,7 +255,7 @@ export async function resolveStoreDimensionsAndColumns(
   adapter: SqliteAdapter,
   inputTable: string,
   state: StoreTargetState,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{
   resolvedTable: { safeTable: string; schema?: string; table: string };
   table: string;

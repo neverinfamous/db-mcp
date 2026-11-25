@@ -245,6 +245,7 @@ export async function recoverStatsCumulativeExplicitSchemaErr(
         schemaInput,
         unsplitTableCandidate,
         "*",
+        true,
       );
       unsplitExists = true;
     } catch {

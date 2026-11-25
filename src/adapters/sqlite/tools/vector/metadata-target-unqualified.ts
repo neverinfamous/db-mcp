@@ -310,7 +310,7 @@ async function resolveFallbackUnqualifiedDotted(
 export async function resolveUnqualifiedVectorMetadataTarget(
   adapter: SqliteAdapter,
   initialResolvedTable: VectorMetadataTargetTable,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<UnqualifiedVectorMetadataTarget> {
   let pragmaRows: Record<string, unknown>[] | undefined;
 

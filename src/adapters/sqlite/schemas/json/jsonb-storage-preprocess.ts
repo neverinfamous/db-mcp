@@ -171,7 +171,7 @@ export const prepareJsonbOrStorageRecord = (
   rawVal: unknown,
   _methodName: "jsonbConvert" | "storageInfo" | "normalizeColumn" | "securityScan",
   aliasGroups: readonly AliasGroup[],
-  isCodeMode = true,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   if (
     rawVal === INVALID_JSON_CORE_INPUT ||
@@ -246,7 +246,7 @@ const normalizeFilterSlot = (rawVal: unknown, marker: unknown): unknown => {
 
 export const finalizePostShiftFilterAndContainers = (
   safe: Record<string, unknown>,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT => {
   if (!isCodeMode) {
     for (const k of ["conditions", "whereClause"] as const) {

@@ -116,7 +116,7 @@ export const extractWrappedVector = (v: unknown): unknown => {
       return false;
     }
     if (!GENERIC_DISTANCE_VECTOR_ALIASES.has(k)) return true;
-    return isCoercibleNumericVector(v[k]) || extractVectorPairTuple(v[k]) !== undefined;
+    return isCoercibleNumericVector(v[k]) || extractVectorPairTuple(v[k], true) !== undefined;
   });
   if (hasDistanceVectorAlias) return undefined;
   for (const key of ["vector", "vec", "embedding", "values", "normalized"]) {
@@ -146,7 +146,7 @@ export const extractMetricFromWrappedVector = (v: unknown): unknown => {
 
 export const isVectorOrWrappedVector = (
   v: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): boolean => {
   if (isMetricLikeValue(v)) return false;
   if (!isCodeMode && isSetInstance(v)) return false;
@@ -162,7 +162,7 @@ export const isVectorOrWrappedVector = (
 
 export const extractVectorPairTuple = (
   v: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): [unknown, unknown] | undefined => {
   let candidate: unknown = v;
   if (isCodeMode && isSetInstance(v)) {
@@ -270,8 +270,8 @@ export const coerceDistanceOptionsRecord = (
     Array.isArray(candidate) ||
     isSetInstance(candidate) ||
     isMetricLikeValue(candidate) ||
-    isVectorOrWrappedVector(candidate) ||
-    extractVectorPairTuple(candidate) !== undefined
+    isVectorOrWrappedVector(candidate, true) ||
+    extractVectorPairTuple(candidate, true) !== undefined
   ) {
     return undefined;
   }
@@ -325,7 +325,7 @@ export const mergeDistanceOptionsWithPositional = (
     if (isMetricLikeValue(rem) && (merged["metric"] === undefined || merged["metric"] === null)) {
       merged["metric"] = rem;
     } else if (
-      extractVectorPairTuple(rem) !== undefined &&
+      extractVectorPairTuple(rem, true) !== undefined &&
       (merged["vector1"] === undefined || merged["vector1"] === null) &&
       (merged["vector2"] === undefined || merged["vector2"] === null) &&
       (merged["vectors"] === undefined || merged["vectors"] === null)
@@ -368,7 +368,7 @@ export const unpackDistanceSequence = (
       return undefined;
     }
   }
-  if (!Array.isArray(candidate) || extractVectorPairTuple(candidate) !== undefined) {
+  if (!Array.isArray(candidate) || extractVectorPairTuple(candidate, true) !== undefined) {
     return undefined;
   }
   const items: unknown[] = candidate.filter((x) => x !== undefined && x !== null);
@@ -376,7 +376,7 @@ export const unpackDistanceSequence = (
     const single: unknown = items[0];
     const singleOpts = coerceDistanceOptionsRecord(single);
     if (singleOpts !== undefined) return singleOpts;
-    const singlePair = extractVectorPairTuple(single);
+    const singlePair = extractVectorPairTuple(single, true);
     if (singlePair !== undefined) {
       return { vector1: singlePair[0], vector2: singlePair[1] };
     }
@@ -384,14 +384,14 @@ export const unpackDistanceSequence = (
   }
   if (items.length >= 2) {
     const isDistanceSlotItem = (el: unknown): boolean =>
-      isVectorOrWrappedVector(el) ||
+      isVectorOrWrappedVector(el, true) ||
       isMetricLikeValue(el) ||
-      extractVectorPairTuple(el) !== undefined ||
+      extractVectorPairTuple(el, true) !== undefined ||
       coerceDistanceOptionsRecord(el) !== undefined;
     const hasVectorOrOptions = items.some(
       (el) =>
-        isVectorOrWrappedVector(el) ||
-        extractVectorPairTuple(el) !== undefined ||
+        isVectorOrWrappedVector(el, true) ||
+        extractVectorPairTuple(el, true) !== undefined ||
         coerceDistanceOptionsRecord(el) !== undefined,
     );
     if (hasVectorOrOptions && items.every(isDistanceSlotItem)) {

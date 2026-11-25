@@ -277,7 +277,7 @@ function synthesizeTopLevelBatchItems(obj: Record<string, unknown>): void {
  */
 export const normalizeBatchStoreInput = (
   val: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): unknown => {
   const candidate = tryParseJsonStructured(val);
   if (

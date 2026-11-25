@@ -170,7 +170,7 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
     whereSql,
     conditions,
     whereParams,
-    isCodeMode = true,
+    isCodeMode = false,
   } = params;
 
   const groupRowsRes = await adapter.executeReadQuery(

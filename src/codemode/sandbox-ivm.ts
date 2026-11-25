@@ -25,6 +25,33 @@ function formatConsoleArg(arg: unknown): string {
   }
 }
 
+const ISOLATE_CONSOLE_SCRIPT_BODY = `
+  let __consoleSealed = false;
+  Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
+  const __safeLogArg = (a) => {
+    if (typeof a === 'function') return '[Function]';
+    if (typeof a === 'symbol') return String(a);
+    if (typeof a === 'bigint') return String(a) + 'n';
+    return a;
+  };
+  const __emitLog = (level, args) => {
+    if (__consoleSealed) return;
+    try {
+      __logRef.applyIgnored(undefined, [level, ...args.map(__safeLogArg)], { arguments: { copy: true } });
+    } catch {
+      __logRef.applyIgnored(undefined, [level, ...args.map((a) => { try { return String(a); } catch { return '[Unserializable]'; } })], { arguments: { copy: true } });
+    }
+  };
+  globalThis.console = {
+    log: (...args) => __emitLog('LOG', args),
+    error: (...args) => __emitLog('ERROR', args),
+    warn: (...args) => __emitLog('WARN', args),
+    info: (...args) => __emitLog('INFO', args),
+    debug: (...args) => __emitLog('DEBUG', args)
+  };
+  globalThis.sqlite = Object.create(null);
+`;
+
 function setupIsolateConsole(
   ivmLib: typeof ivm,
   context: ivm.Context,
@@ -43,20 +70,7 @@ function setupIsolateConsole(
 
   if (supportsEvalClosure) {
     context.evalClosureSync(
-      `
-      const __logRef = $0;
-      let __consoleSealed = false;
-      Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
-      const __emitLog = (level, args) => { if (!__consoleSealed) __logRef.applyIgnored(undefined, [level, ...args], { arguments: { copy: true } }); };
-      globalThis.console = {
-        log: (...args) => __emitLog('LOG', args),
-        error: (...args) => __emitLog('ERROR', args),
-        warn: (...args) => __emitLog('WARN', args),
-        info: (...args) => __emitLog('INFO', args),
-        debug: (...args) => __emitLog('DEBUG', args)
-      };
-      globalThis.sqlite = Object.create(null);
-      `,
+      `const __logRef = $0;\n${ISOLATE_CONSOLE_SCRIPT_BODY}`,
       [logRef],
     );
   } else {
@@ -65,17 +79,7 @@ function setupIsolateConsole(
       (() => {
         const __logRef = globalThis.__ivm_logRef;
         delete globalThis.__ivm_logRef;
-        let __consoleSealed = false;
-        Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
-        const __emitLog = (level, args) => { if (!__consoleSealed) __logRef.applyIgnored(undefined, [level, ...args], { arguments: { copy: true } }); };
-        globalThis.console = {
-          log: (...args) => __emitLog('LOG', args),
-          error: (...args) => __emitLog('ERROR', args),
-          warn: (...args) => __emitLog('WARN', args),
-          info: (...args) => __emitLog('INFO', args),
-          debug: (...args) => __emitLog('DEBUG', args)
-        };
-        globalThis.sqlite = Object.create(null);
+        ${ISOLATE_CONSOLE_SCRIPT_BODY}
       })();
     `);
   }
@@ -308,13 +312,16 @@ function buildWrappedSandboxCode(code: string): string {
     }
     // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
     if (__ivm_res === undefined) return undefined;
-    return __ivmJsonParse(__ivmJsonStringify(__ivm_res, (_k, v) => {
+    const __ivm_json = __ivmJsonStringify(__ivm_res, (_k, v) => {
+      if (typeof v === "bigint") return v.toString();
       if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
       if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
         return "[Unresolved Promise — use await]";
       }
       return v;
-    }));
+    });
+    if (__ivm_json === undefined) return undefined;
+    return __ivmJsonParse(__ivm_json);
   })()`;
 }
 

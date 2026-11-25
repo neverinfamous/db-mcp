@@ -28,6 +28,14 @@ export const ALL_TEST_DIRECTORIES: readonly TestDirectory[] = [
   'test-usability-direct',
 ];
 
+export const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
+  'test-codemode': 'test-codemode.content.md',
+  'test-advanced': 'test-advanced.content.md',
+  'test-tool-groups': 'test-tool-groups.content.md',
+  'test-usability': 'test-usability-fuzzing.content.md',
+  'test-usability-direct': 'test-usability-direct.content.md',
+};
+
 export const ALLOWED_NON_MANIFEST_FILES = new Set([
   'coordinator-workflow.md',
   'AGENT_README.md',
@@ -172,8 +180,8 @@ export function renderCoordinatorContent(
     `1. **Session Orientation & Artifact State Management:** Read \`memory://briefing/db-mcp\` once at session start (\`workspace_id: "db-mcp"\`, \`project_number: 15\`). Initialize \`<Artifact Directory>/task.md\` with all ${totalFiles} \`[ ]\` checkboxes grouped by phase and a top-level \`**Running Tally:** **0 Prompt Fixes / 0 Code Fixes / 0 Infrastructure Absent**\` header. Keep \`coordinator-workflow.md\` and all \`test-server/${directory}/*.md\` checklists **strictly read-only** on disk.`,
     '2. **Sequential Subagent Chaining (Intra-Phase):** Execute tests **strictly sequentially** (one active subagent at a time because tests share live `.db` files in `<repo_root>/data` and the git working tree). Do not execute test files directly in the main coordinator thread. Invoke a fresh `self` subagent (`Model: "inherit"`) for each file and wait reactively for its completion (never poll `manage_subagents list` in a loop). As soon as each subagent reports back: (a) kill it via `manage_subagents` (`Action: "kill"`, `ConversationIds: ["<id>"]`), (b) update `[x]` and inline counts in `<Artifact Directory>/task.md` plus the cumulative running tally, and (c) immediately launch the next file in the active phase **without** stopping or handing back to plan mode mid-phase (unless an unrecoverable blocker occurs).',
     phaseBoundaryRule,
-    `4. **Running Tally & Reporting Format:** Always maintain and report the cumulative running tally in \`X Prompt Fixes / Y Code Fixes\` format alongside per-file results:`,
-    `   \`Test X (<filename>) out of ${totalFiles}: A Prompt Fixes / B Code Fixes / C Infrastructure Absent | Running Tally: TotalA Prompt Fixes / TotalB Code Fixes\``,
+    `4. **Running Tally & Reporting Format:** Always maintain and report the cumulative running tally in \`X Prompt Fixes / Y Code Fixes / Z Infrastructure Absent\` format alongside per-file results:`,
+    `   \`Test X (<filename>) out of ${totalFiles}: A Prompt Fixes / B Code Fixes / C Infrastructure Absent | Running Tally: TotalA Prompt Fixes / TotalB Code Fixes / TotalC Infrastructure Absent\``,
     `5. **Final Post-Suite Validation & Session Summary:** Once all ${totalFiles} files across all phases finish, run full repository validation **sequentially** (never concurrently, never \`pnpm run check\`, never \`bun test\`): \`pnpm test\`, \`pnpm run lint\`, and \`pnpm run typecheck\`. Fix and commit any cross-suite regressions, confirm \`fileCount: 0\` uncommitted files via \`bun <agent_scripts>/get-git-history-json.ts --cwd <repo_root> --uncommitted --stats\`, and record a \`session-summary\` (\`entry_type: "retrospective"\` with exact H2 headers \`## Accomplished\`, \`## Unfinished / Blocked\`, \`## Context for Next Session\`, \`## Commits\`) in \`memory-journal-mcp\` (\`workspace_id: "db-mcp"\`, \`project_number: 15\`).`,
     '',
     '## Subagent Instructions',
@@ -343,6 +351,48 @@ export function validateManifestEntries(
         );
       }
       seenTools.add(tool);
+    }
+  }
+
+  return issues;
+}
+
+export function validateSuiteCompleteness(
+  entries: readonly TestFileEntry[],
+  groupsRecord: Record<string, string[]>,
+): string[] {
+  const issues: string[] = [];
+  const allGroupTools = new Set(
+    Object.values(groupsRecord)
+      .flat()
+      .filter((t) => t !== 'execute_code')
+      .map((t) => `sqlite_${t}`),
+  );
+
+  for (const [dir, expectedPartial] of Object.entries(EXPECTED_PARTIAL_BY_DIR) as Array<
+    [TestDirectory, string]
+  >) {
+    const dirEntries = entries.filter((t) => t.directory === dir);
+    const toolsInDir = new Set(dirEntries.flatMap((t) => t.tools));
+    const expectedTools =
+      dir === 'test-codemode' ? new Set(['sqlite_execute_code']) : allGroupTools;
+
+    for (const tool of expectedTools) {
+      if (!toolsInDir.has(tool)) {
+        issues.push(`Missing tool '${tool}' in '${dir}'.`);
+      }
+    }
+    for (const tool of toolsInDir) {
+      if (!expectedTools.has(tool)) {
+        issues.push(`Unexpected tool '${tool}' in '${dir}'.`);
+      }
+    }
+    for (const entry of dirEntries) {
+      if (entry.contentPartial !== expectedPartial) {
+        issues.push(
+          `Taxonomy mismatch in '${dir}/${entry.filename}': '${entry.contentPartial ?? 'none'}' !== '${expectedPartial}'.`,
+        );
+      }
     }
   }
 

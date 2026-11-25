@@ -169,6 +169,7 @@ async function resolveRankExplicitSchema(
           input.schema,
           unsplitTableCandidate,
           "*",
+          true,
         );
         unsplitExists = true;
       } catch {

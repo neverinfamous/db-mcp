@@ -122,6 +122,7 @@ export async function recoverNativeRowNumberExplicitSchemaErr(
         schemaInput,
         unsplitTableCandidate,
         "*",
+        true,
       );
       unsplitExists = true;
     } catch {

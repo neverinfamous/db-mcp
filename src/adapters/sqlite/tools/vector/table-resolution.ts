@@ -81,7 +81,7 @@ async function resolveDottedVectorTable(
 export async function resolveVectorTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{ safeTable: string; schema?: string; table: string }> {
   const trimmedTable = tableName.trim();
   const rawUnquoted = unquoteIdentifier(trimmedTable);

@@ -271,7 +271,7 @@ export async function resolveValueColumnWindowTarget(
   unsplitTableCandidate: string | undefined,
   unsplitMissingField: "column" | "orderBy",
   rawSelectColumnsWasSingleString: boolean,
-  isCodeMode = true,
+  isCodeMode = false,
 ): Promise<{
   tableCheck: { schema: string; table: string };
   resolvedCol: string;

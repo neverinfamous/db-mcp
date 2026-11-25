@@ -264,7 +264,7 @@ export function startSessionSweepTimer(
         });
         const t = state.transports.get(sid);
         if (t) {
-          void t.close();
+          void Promise.resolve(t.close()).catch(() => undefined);
         }
       }
     }

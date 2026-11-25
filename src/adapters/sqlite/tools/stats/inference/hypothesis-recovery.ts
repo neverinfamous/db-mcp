@@ -136,6 +136,7 @@ export async function recoverHypothesisExplicitSchemaErr(
         schemaInput,
         unsplitTableCandidate,
         "*",
+        true,
       );
       unsplitExists = true;
     } catch {

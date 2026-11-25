@@ -142,6 +142,7 @@ export async function recoverNativeRankExplicitSchemaErr(
         schemaInput,
         unsplitTableCandidate,
         "*",
+        true,
       );
       unsplitExists = true;
     } catch {

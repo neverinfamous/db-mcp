@@ -7277,5 +7277,36 @@ describe("codemode api", () => {
         pattern: "test_%",
       });
     });
+
+    it("should preserve trailing options for text.toUpper and text.toLower aliases", async () => {
+      const textCaseTool: ToolDefinition = {
+        name: "sqlite_text_case",
+        description: "Text case",
+        group: "text",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+
+      const api = createSqliteApi([textCaseTool]);
+      const textApi = api.text as unknown as Record<
+        string,
+        (...args: unknown[]) => Promise<unknown>
+      >;
+
+      await textApi["toUpper"]?.("users", "name", {
+        limit: 5,
+      });
+      expect(textCaseTool.handler).toHaveBeenLastCalledWith(
+        { table: "users", column: "name", mode: "upper", limit: 5 },
+        expect.any(Object),
+      );
+
+      await textApi["toLower"]?.("users", "name", {
+        where: "id > 0",
+      });
+      expect(textCaseTool.handler).toHaveBeenLastCalledWith(
+        { table: "users", column: "name", mode: "lower", whereClause: "id > 0" },
+        expect.any(Object),
+      );
+    });
   });
 });

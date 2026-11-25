@@ -43,7 +43,7 @@ The project has a robust testing framework located in `test-server/` (generated 
   - **Direct MCP Fuzzing**: [`test-server/test-usability-direct/AGENT_README.md`](test-server/test-usability-direct/AGENT_README.md) - JSON payload fuzzing via direct `sqlite_*` MCP calls ONLY, enforcing `allowSwappedSchema = false` and sentinel-free `buildValidatedPreprocessSchema()`.
 
 ### Testing Directives for Agents:
-- **Pre-requisite**: Always reset the testing database (`node test-server/scripts/reset-database.mjs`) before running manual test flows, or preserve whichever baseline is active (pre-seeded `data/test.db` exposes `13` objects in `sqlite://tables`; `reset-database.mjs` seeds `25` user objects from `test-database.sql`) by targeting `schema: "temp"` and cleaning up in `try/finally`.
+- **Pre-requisite**: Always reset the testing database (`node test-server/scripts/reset-database.mjs`) before running manual test flows, or preserve whichever baseline is active (pre-seeded `data/test.db` exposes `13` objects in `sqlite://tables`; `reset-database.mjs` seeds `26` user objects from `test-database.sql`) by targeting `schema: "temp"` and cleaning up in `try/finally`.
 - **Active Connection Lock**: The MCP server holds a lock on the database. Ensure your Code Mode scripts explicitly drop any `temp_*` tables created during testing *before* running the reset script.
 - **Targeted Live MCP Server Refresh**: After rebuilding `dist/` (`pnpm run build:js`; `pnpm run build:types`), Antigravity agents refresh the targeted `db-mcp` server directly via the host cleanup utility using non-interactive CLI flags only (`--mcp db-mcp`; NEVER pass `-i`/`--interactive`, which requires a human TTY and fails for agents; Antigravity auto-respawns and reconnects in ~5–15 seconds, verified via `server_info`). Never kill `--mcp all` or `--all-node`, and do NOT pause to ask the user to click Refresh unless `mcp_config.json` changed or tool-list schema refresh is required.
 - **Sequential Validation Gates**: Run `pnpm run lint`, `pnpm run typecheck`, `pnpm test`, and `pnpm run test:e2e` strictly sequentially (never concurrently).
@@ -124,7 +124,7 @@ db-mcp/
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
 │   ├── cli/ (2 files)                     # CLI option parsing tests
 │   ├── codemode/ (7 files)                # Code Mode sandbox isolation and bridge tests
-│   ├── e2e/ (57 files)                    # Playwright MCP protocol and HTTP transport E2E specs
+│   ├── e2e/ (58 files)                    # Playwright MCP protocol and HTTP transport E2E specs
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (1 file)                  # Repository helper script unit tests

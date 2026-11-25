@@ -197,7 +197,7 @@ const prepareDistanceRootObject = (
  */
 export const normalizeVectorDistanceInput = (
   val: unknown,
-  isCodeMode = true,
+  isCodeMode = false,
 ): unknown => {
   if (isCodeMode) {
     const directTuple = extractVectorPairTuple(val, true);

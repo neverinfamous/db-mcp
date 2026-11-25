@@ -6,6 +6,7 @@ import { TestDirectory } from './lib/types.ts';
 import {
   ALLOWED_NON_MANIFEST_FILES,
   CONTENT_DIR,
+  EXPECTED_PARTIAL_BY_DIR,
   INSTRUCTIONS_MD_DIR,
   TEST_DIR,
   groupManifestByDirectory,
@@ -13,14 +14,6 @@ import {
   renderEntryMarkdown,
   validateManifestEntries,
 } from './lib/generator-core.ts';
-
-const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
-  'test-codemode': 'test-codemode.content.md',
-  'test-advanced': 'test-advanced.content.md',
-  'test-tool-groups': 'test-tool-groups.content.md',
-  'test-usability': 'test-usability-fuzzing.content.md',
-  'test-usability-direct': 'test-usability-direct.content.md',
-};
 
 function checkEntryGroupAndDuplicates(
   dir: TestDirectory,

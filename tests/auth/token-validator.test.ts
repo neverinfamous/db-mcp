@@ -72,6 +72,46 @@ describe("TokenValidator", () => {
       });
       expect(custom).toBeInstanceOf(TokenValidator);
     });
+
+    it("should allow configured IPv6 [::1] HTTP and HTTPS localhost JWKS in production", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("ALLOW_HTTP_JWKS", "false");
+      try {
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "http://[::1]:8080/.well-known/jwks.json",
+              issuer: "http://[::1]:8080",
+              audience: "db-mcp",
+            }),
+        ).not.toThrow();
+
+        const httpsLocalValidator = new TokenValidator({
+          jwksUri: "https://localhost:8443/.well-known/jwks.json",
+          issuer: "https://localhost:8443",
+          audience: "db-mcp",
+        });
+        mockJwtVerify.mockResolvedValueOnce({
+          payload: {
+            sub: "user-local",
+            scope: "read",
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            iat: Math.floor(Date.now() / 1000),
+            iss: "https://localhost:8443",
+            aud: "db-mcp",
+          },
+          protectedHeader: { alg: "RS256" },
+        });
+        const res = await httpsLocalValidator.validate("local.jwt.token");
+        expect(res.valid).toBe(true);
+        const jwksOpts = mockCreateRemoteJWKSet.mock.calls.at(-1)?.[1] as
+          | Record<symbol, unknown>
+          | undefined;
+        expect(typeof jwksOpts?.[jose.customFetch]).toBe("function");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 
   // ===========================================================================

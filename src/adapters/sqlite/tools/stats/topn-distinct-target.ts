@@ -219,6 +219,7 @@ async function resolveExplicitSingleColSchemaTarget(
           explicitSchema,
           unsplitTableOrColumnInput,
           "*",
+          true,
         );
         unsplitExists = true;
       } catch {

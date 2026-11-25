@@ -361,7 +361,7 @@ export function extractExplicitVectorSchema(
   params: unknown,
   unwrap: (input: unknown) => unknown,
   aliasMap: Record<string, string>,
-  isCodeMode = true,
+  isCodeMode = false,
 ): string | undefined {
   if (isVectorTypedArrayOrBinary(params)) {
     return undefined;
