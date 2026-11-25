@@ -36,13 +36,13 @@ The translation from the direct MCP tool name (`sqlite_foo_bar`) to the Code Mod
 ## Live MCP Server Self-Refresh (Antigravity)
 - After rebuilding `dist/` (`pnpm run build:js`; `pnpm run build:types`), **do NOT stop to ask the user to click Refresh**. Antigravity auto-respawns and reconnects targeted MCP servers in ~5–15 seconds when terminated using **non-interactive CLI flags only** (e.g., `--mcp db-mcp`, `--list-mcp --json`, `--dry-run --json`):
   ```powershell
-  bun C:\Users\chris\Desktop\adamic\.agents\scripts\cleanup-processes.ts --mcp db-mcp
+  bun <agent_scripts>/cleanup-processes.ts --mcp db-mcp
   ```
 - Wait ~10s via `schedule` (`DurationSeconds: 10`; never `Start-Sleep`/`sleep`) and verify `server_info` reports `adapters[0].connected === true`.
 - **NEVER use `-i` / `--interactive`** (requires a human TTY and fails/hangs for agents), `--mcp all`, `--all-node`, `process.exit(0)`, or raw `Stop-Process -Name node`.
-- **Code Mode vs. Direct `--tool-filter` Switching:** Code Mode suites (`test-codemode/`, `test-advanced/`, `test-usability/`) **never** change tool groups or edit `mcp_config.json` — they only self-refresh `db-mcp` on `dist/` rebuilds. Direct suites (`test-tool-groups/`, `test-usability-direct/`) have the **coordinator only** switch `mcpServers["db-mcp"].args` (`--tool-filter`) and `env.TRIGGER_RELOAD` in `C:\Users\chris\.gemini\config\mcp_config.json` via a temporary `<Artifact Directory>/scratch/switch-db-mcp-filter.ts` (`try/finally` cleanup, never echoing secrets, never direct `write_file`/`edit_file`), then run non-interactive `cleanup-processes.ts --mcp db-mcp`, wait ~10s via `schedule`, and verify `server_info` (`toolFilter.enabledGroups`), restoring the initial filter at session end. Subagents never touch `mcp_config.json`.
+- **Code Mode vs. Direct `--tool-filter` Switching:** Code Mode suites (`test-codemode/`, `test-advanced/`, `test-usability/`) **never** change tool groups or edit `mcp_config.json` — they only self-refresh `db-mcp` on `dist/` rebuilds. Direct suites (`test-tool-groups/`, `test-usability-direct/`) have the **coordinator only** switch `mcpServers["db-mcp"].args` (`--tool-filter`) and `env.TRIGGER_RELOAD` in `~/.gemini/config/mcp_config.json` via a temporary `<Artifact Directory>/scratch/switch-db-mcp-filter.ts` (`try/finally` cleanup, never echoing secrets, never direct `write_file`/`edit_file`), then run non-interactive `cleanup-processes.ts --mcp db-mcp`, wait ~10s via `schedule`, and verify `server_info` (`toolFilter.enabledGroups`), restoring the initial filter at session end. Subagents never touch `mcp_config.json`.
 
 ## Reporting & Local Commits
 - Use `pnpm` exclusively (`pnpm run lint`, `pnpm run typecheck`, `pnpm exec vitest run <file>`, sequentially — never `bun test` or `pnpm run check`).
 - Write temporary scratch files only to `<Artifact Directory>/scratch/` (never inside the repository).
-- Commit explicit modified paths locally (`--add <paths...>`, never `--add .`, never push) via `bun C:\Users\chris\Desktop\adamic\.agents\scripts\commit.ts --cwd C:\Users\chris\Desktop\db-mcp ...`.
+- Commit explicit modified paths locally (`--add <paths...>`, never `--add .`, never push) via `bun <agent_scripts>/commit.ts --cwd <repo_root> ...`.

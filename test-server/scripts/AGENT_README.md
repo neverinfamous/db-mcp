@@ -15,9 +15,9 @@
 3. **Templates & Coordinator Rules:** Edit `scripts/lib/render-template.ts` or `scripts/generate-tests.ts`.
 4. **Regenerate & Audit (Sequential `pnpm` Commands):**
    ```powershell
-   Set-Location 'C:\Users\chris\Desktop\db-mcp'; pnpm exec tsx test-server/scripts/generate-tests.ts
-   Set-Location 'C:\Users\chris\Desktop\db-mcp'; pnpm exec tsx test-server/scripts/verify-ssot.ts '<scratch_dir>\ssot-mapping.md'
-   Set-Location 'C:\Users\chris\Desktop\db-mcp'; pnpm exec tsx test-server/scripts/dynamic-audit.ts
+   Set-Location '<repo_root>'; pnpm exec tsx test-server/scripts/generate-tests.ts
+   Set-Location '<repo_root>'; pnpm exec tsx test-server/scripts/verify-ssot.ts '<scratch_dir>\ssot-mapping.md'
+   Set-Location '<repo_root>'; pnpm exec tsx test-server/scripts/dynamic-audit.ts
    ```
    *(Always delete `<scratch_dir>\ssot-mapping.md` in `try/finally`; never run `verify-ssot.ts` bare because it writes tracked root `ssot-mapping.md`.)*
 
