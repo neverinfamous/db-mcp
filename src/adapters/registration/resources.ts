@@ -42,7 +42,7 @@ async function readAndSanitizeResource(
 }> {
   const uriStr = resourceUri.toString();
   enforceResourceScope(uriStr);
-  metrics.recordResourceRead(uriStr);
+  metrics.recordResourceRead(resource.uri);
   const context = adapter.createContext();
   const content = await resource.handler(uriStr, context);
   const sanitizedContent = sanitizePromptInjection(content);

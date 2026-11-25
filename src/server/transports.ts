@@ -166,6 +166,7 @@ async function startStdioMetricsServer(
           return;
         }
         metricsServer.close(() => resolve());
+        metricsServer.closeIdleConnections();
       }),
     address: () => metricsServer.address(),
   };

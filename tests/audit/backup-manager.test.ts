@@ -414,4 +414,50 @@ describe("BackupManager", () => {
 
     stderrSpy.mockRestore();
   });
+
+  it("resolves Code Mode snake_case target keys across all 5 snapshotted tools", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 20, includeData: false },
+      auditLogPath,
+    );
+
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async (sql: string, params?: unknown[]) => {
+        if (sql.includes("sql FROM sqlite_master") && typeof params?.[0] === "string") {
+          return { rows: [{ sql: `CREATE TABLE "${params[0]}" (id INT)` }] };
+        }
+        return { rows: [] };
+      },
+    };
+
+    const writtenTargets: string[] = [];
+    vi.mocked(fs.writeFile).mockImplementation(async (_p, data) => {
+      const parsed = JSON.parse(data.toString()) as { metadata?: { target?: string } };
+      if (parsed.metadata?.target !== undefined) {
+        writtenTargets.push(parsed.metadata.target);
+      }
+    });
+
+    await manager.createSnapshot("sqlite_drop_table", { table_name: "snake_tbl" }, "r1", mockAdapter);
+    await manager.createSnapshot("sqlite_drop_index", { index_name: "snake_idx" }, "r2", mockAdapter);
+    await manager.createSnapshot("sqlite_drop_view", { view_name: "snake_view" }, "r3", mockAdapter);
+    await manager.createSnapshot("sqlite_create_csv_table", { table_name: "snake_csv_tbl" }, "r4", mockAdapter);
+    await manager.createSnapshot("sqlite_create_csv_table", { virtual_table: "snake_vtable" }, "r5", mockAdapter);
+    await manager.createSnapshot("sqlite_backup", { target_path: "/tmp/t.db" }, "r6", mockAdapter);
+    await manager.createSnapshot("sqlite_backup", { backup_path: "/tmp/b.db" }, "r7", mockAdapter);
+    await manager.createSnapshot("sqlite_backup", { output_path: "/tmp/o.db" }, "r8", mockAdapter);
+    await manager.createSnapshot("sqlite_backup", { file_path: "/tmp/f.db" }, "r9", mockAdapter);
+
+    expect(writtenTargets).toEqual([
+      "snake_tbl",
+      "snake_idx",
+      "snake_view",
+      "snake_csv_tbl",
+      "snake_vtable",
+      "/tmp/t.db",
+      "/tmp/b.db",
+      "/tmp/o.db",
+      "/tmp/f.db",
+    ]);
+  });
 });

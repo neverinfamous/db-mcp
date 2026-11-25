@@ -3,13 +3,19 @@ import { SystemDb } from "../../../src/observability/system-db.ts";
 import { InternalError } from "../../../src/utils/errors/classes.ts";
 
 
+const { mockPragma, mockExec, mockClose } = vi.hoisted(() => ({
+  mockPragma: vi.fn(),
+  mockExec: vi.fn(),
+  mockClose: vi.fn(),
+}));
+
 vi.mock("better-sqlite3", () => {
   return {
     default: class MockDb {
-      pragma = vi.fn();
-      exec = vi.fn();
-      close = vi.fn();
-    }
+      pragma = mockPragma;
+      exec = mockExec;
+      close = mockClose;
+    },
   };
 });
 
@@ -59,6 +65,16 @@ describe("SystemDb", () => {
       // but we can ensure standard init doesn't crash if encryptionKey is missing
       delete process.env["DB_ENCRYPTION_KEY"];
       await expect(systemDb.init()).resolves.not.toThrow();
+    });
+
+    it("closes and nulls db handle if schema initialization throws", async () => {
+      mockExec.mockImplementationOnce(() => {
+        throw new Error("schema boom");
+      });
+
+      await expect(systemDb.init()).rejects.toThrow("schema boom");
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      expect(() => systemDb.getDb()).toThrow(InternalError);
     });
   });
 

@@ -60,19 +60,21 @@ export function redactSqlLiterals(text: string): string {
   return text.replace(/'(?:''|[^'])*'/g, "'***'");
 }
 
+const FORBIDDEN_DDL_COMMAND_RE = /\b(?:ATTACH|DETACH|PRAGMA)\b/i;
+const FORBIDDEN_LOAD_EXT_RE = /\bLOAD_EXTENSION\s*\(/i;
+const FORBIDDEN_TRIGGER_TARGET_RE =
+  /\bON\s+(?:["'`[]?(?:MAIN|TEMP)["'`\]]?\s*\.)/i;
+
 /**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations from tampered backups.
  */
 export function validateDdl(sql: string): void {
   const cleanSql = stripSqlComments(sql);
-  const upperSql = cleanSql.toUpperCase();
   // Reject potentially destructive or unauthorized statements
   if (
-    upperSql.includes("ATTACH ") ||
-    upperSql.includes("DETACH ") ||
-    upperSql.includes("PRAGMA ") ||
-    upperSql.includes("LOAD_EXTENSION(")
+    FORBIDDEN_DDL_COMMAND_RE.test(cleanSql) ||
+    FORBIDDEN_LOAD_EXT_RE.test(cleanSql)
   ) {
     throw new ValidationError(
       `DDL validation failed: unauthorized command or function call`,
@@ -80,7 +82,7 @@ export function validateDdl(sql: string): void {
   }
 
   // Ensure triggers do not attempt to target other databases explicitly
-  if (upperSql.includes(" ON MAIN.") || upperSql.includes(" ON TEMP.")) {
+  if (FORBIDDEN_TRIGGER_TARGET_RE.test(cleanSql)) {
     throw new ValidationError(
       `DDL validation failed: trigger attempts to target a specific database`,
     );

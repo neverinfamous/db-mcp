@@ -170,7 +170,12 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
   } = payload;
 
   // Mark local requestId BEFORE writing to SQLite so syncFromDb skips double-counting
-  metrics.trackLocalRequestId(requestId, loggedToolName);
+  if (
+    auditLogger.config.enabled &&
+    auditLogger.config.logPath.toLowerCase() !== "stderr"
+  ) {
+    metrics.trackLocalRequestId(requestId, loggedToolName);
+  }
 
   if (effectiveScope === "read") {
     auditLogger.log({

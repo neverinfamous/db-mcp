@@ -40,7 +40,14 @@ async function executeGetBackup(
     });
   }
 
-  const result = { success: true, ...snapshot };
+  const redactedSnapshot = {
+    ...snapshot,
+    ddl: redactSqlLiterals(snapshot.ddl),
+    ...(snapshot.data !== undefined
+      ? { data: redactSqlLiterals(snapshot.data) }
+      : {}),
+  };
+  const result = { success: true, ...redactedSnapshot };
   const sanitizedResult = sanitizePromptInjection(result);
   const snapshotStr = JSON.stringify(sanitizedResult, null, 2);
   const structured =

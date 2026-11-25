@@ -43,12 +43,31 @@ export class SystemDb {
       }
 
       // Initialize schema
-      this.db.pragma("journal_mode = WAL");
-      this.db.pragma("synchronous = NORMAL");
-      this.db.pragma("trusted_schema = OFF");
-      this.db.pragma("busy_timeout = 5000");
+      this.initializeSchema(this.db);
 
-      this.db.exec(`
+      logger.info(`System database initialized at ${this.config.dbPath}`, {
+        module: "SYSTEM_DB",
+      });
+    } catch (err) {
+      this.closeOnInitFailure();
+      logger.error(
+        "Failed to initialize SystemDb. better-sqlite3 may not be installed.",
+        {
+          module: "SYSTEM_DB",
+          error: err instanceof Error ? err : new Error(String(err)),
+        },
+      );
+      throw err;
+    }
+  }
+
+  private initializeSchema(db: Database): void {
+    db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
+    db.pragma("trusted_schema = OFF");
+    db.pragma("busy_timeout = 5000");
+
+    db.exec(`
         CREATE TABLE IF NOT EXISTS audit_logs (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           timestamp TEXT NOT NULL,
@@ -87,19 +106,20 @@ export class SystemDb {
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool ON metrics_snapshots(tool);
       `);
+  }
 
-      logger.info(`System database initialized at ${this.config.dbPath}`, {
+  private closeOnInitFailure(): void {
+    if (!this.db) return;
+    try {
+      this.db.close();
+    } catch (closeErr) {
+      logger.warning("Failed to close partially initialized SystemDb", {
         module: "SYSTEM_DB",
+        error:
+          closeErr instanceof Error ? closeErr : new Error(String(closeErr)),
       });
-    } catch (err) {
-      logger.error(
-        "Failed to initialize SystemDb. better-sqlite3 may not be installed.",
-        {
-          module: "SYSTEM_DB",
-          error: err instanceof Error ? err : new Error(String(err)),
-        },
-      );
-      throw err;
+    } finally {
+      this.db = null;
     }
   }
 

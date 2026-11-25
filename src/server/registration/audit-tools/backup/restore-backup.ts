@@ -14,6 +14,7 @@ import {
   type AuditToolJsonResponse,
 } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
+import { logger } from "../../../../utils/logger/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 
 interface SnapshotRecord {
@@ -45,16 +46,29 @@ async function applyRestoreDdlStatements(
     });
   }
 
+  for (const stmt of statements) {
+    validateDdl(stmt);
+  }
+
   await adapter.executeQuery("BEGIN TRANSACTION;");
   try {
     await statements.reduce<Promise<void>>(async (prevPromise, stmt) => {
       await prevPromise;
-      validateDdl(stmt);
       await adapter.executeQuery(`${stmt};`);
     }, Promise.resolve());
     await adapter.executeQuery("COMMIT;");
   } catch (e) {
-    await adapter.executeQuery("ROLLBACK;");
+    try {
+      await adapter.executeQuery("ROLLBACK;");
+    } catch (rollbackErr: unknown) {
+      logger.warning("Failed to rollback restore backup transaction", {
+        module: "AUDIT",
+        error:
+          rollbackErr instanceof Error
+            ? rollbackErr
+            : new Error(String(rollbackErr)),
+      });
+    }
     throw e;
   }
 

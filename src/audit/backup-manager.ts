@@ -41,20 +41,47 @@ import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, 
  * Tools not in this map are audited but don't trigger snapshots.
  */
 const SNAPSHOT_TOOL_ARGS: Record<string, { readonly targetKeys: readonly string[] }> = {
-  sqlite_drop_table: { targetKeys: ["table", "tableName", "name", "tbl"] },
-  sqlite_drop_index: { targetKeys: ["indexName", "index", "name"] },
+  sqlite_drop_table: {
+    targetKeys: ["table", "tableName", "table_name", "name", "tbl"],
+  },
+  sqlite_drop_index: {
+    targetKeys: ["indexName", "index_name", "index", "name"],
+  },
   sqlite_drop_view: {
-    targetKeys: ["viewName", "view", "name", "tableName", "table", "tbl"],
+    targetKeys: [
+      "viewName",
+      "view_name",
+      "view",
+      "name",
+      "tableName",
+      "table_name",
+      "table",
+      "tbl",
+    ],
   },
   sqlite_create_csv_table: {
-    targetKeys: ["tableName", "table", "tbl", "name", "vtable", "virtualTable", "target"],
+    targetKeys: [
+      "tableName",
+      "table_name",
+      "table",
+      "tbl",
+      "name",
+      "vtable",
+      "virtualTable",
+      "virtual_table",
+      "target",
+    ],
   },
   sqlite_backup: {
     targetKeys: [
       "targetPath",
+      "target_path",
       "backupPath",
+      "backup_path",
       "outputPath",
+      "output_path",
       "filePath",
+      "file_path",
       "filepath",
       "path",
       "file",

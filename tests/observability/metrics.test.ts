@@ -1,10 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   MetricsRegistry,
   metrics as globalMetrics,
 } from "../../src/observability/metrics.js";
 import { SystemDb } from "../../src/observability/system-db.js";
 import { formatPrometheus } from "../../src/observability/prometheus.js";
+import { registerResourceImpl } from "../../src/adapters/registration/resources.js";
 import {
   estimateToolOutputTokens,
   executeWithToolMetrics,
@@ -355,6 +357,64 @@ describe("Observability & Metrics", () => {
 
       expect(afterZero - beforeZero).toBe(0);
       expect(afterParam - beforeParam).toBeGreaterThan(0);
+    });
+
+    it("detaches systemDb on close() so later syncFromDb or close() skips closed DB", () => {
+      metrics.setSystemDb(systemDb);
+      metrics.close();
+      systemDb.close();
+
+      expect(() => metrics.syncFromDb()).not.toThrow();
+      expect(() => metrics.close()).not.toThrow();
+      expect((metrics as unknown as { systemDb: unknown }).systemDb).toBeNull();
+    });
+
+    it("records template resource reads under bounded resource.uri instead of expanded URI", async () => {
+      const templateUri = "sqlite://table/{tableName}/schema";
+      let capturedHandler:
+        | ((
+            uri: URL,
+            vars: Record<string, string | string[]>,
+          ) => Promise<{ contents: { uri: string; mimeType: string; text: string }[] }>)
+        | undefined;
+
+      const fakeServer = {
+        registerResource: (
+          _name: string,
+          _template: unknown,
+          _meta: unknown,
+          handler: typeof capturedHandler,
+        ) => {
+          capturedHandler = handler;
+        },
+      } as unknown as McpServer;
+
+      const fakeAdapter = {
+        createContext: () => ({ requestId: "req-res-1", timestamp: new Date() }),
+      };
+
+      registerResourceImpl(fakeAdapter, fakeServer, {
+        name: "table_schema",
+        uri: templateUri,
+        description: "Table schema",
+        mimeType: "application/json",
+        handler: () => Promise.resolve({ columns: [] }),
+      });
+
+      const beforeTemplate =
+        globalMetrics.getResourceSnapshot().get(templateUri)?.reads ?? 0;
+
+      const expanded = "sqlite://table/arbitrary_user_input_123/schema";
+      const out = await capturedHandler?.(new URL(expanded), {
+        tableName: "arbitrary_user_input_123",
+      });
+
+      expect(out?.contents[0]?.uri).toBe(expanded);
+      expect(globalMetrics.getResourceSnapshot().get(templateUri)?.reads).toBe(
+        beforeTemplate + 1,
+      );
+      expect(globalMetrics.getResourceSnapshot().has(expanded)).toBe(false);
+      vi.restoreAllMocks();
     });
   });
 });

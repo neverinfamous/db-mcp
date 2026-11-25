@@ -311,4 +311,67 @@ describe("AuditLogger", () => {
 
     stderrSpy.mockRestore();
   });
+
+  it("serializes 3+ concurrent flush() callers without overlapping or dropping entries", async () => {
+    logger = new AuditLogger(
+      { enabled: true, logPath: "db", logRetentionDays: 1 },
+      systemDb,
+    );
+
+    const db = systemDb.getDb();
+    const origPrepare = db.prepare.bind(db);
+    let prepareCount = 0;
+    vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
+      prepareCount++;
+      if (prepareCount === 1) {
+        logger.log({
+          timestamp: "2024-03-01T00:00:01Z",
+          requestId: "req-conc-2",
+          tool: "tool_conc_2",
+          category: "read",
+          scope: "read",
+          durationMs: 5,
+          success: true,
+          scopes: [],
+        } as AuditEntry);
+      } else if (prepareCount === 2) {
+        logger.log({
+          timestamp: "2024-03-01T00:00:02Z",
+          requestId: "req-conc-3",
+          tool: "tool_conc_3",
+          category: "read",
+          scope: "read",
+          durationMs: 5,
+          success: true,
+          scopes: [],
+        } as AuditEntry);
+      }
+      return origPrepare(sql);
+    }) as typeof db.prepare);
+
+    logger.log({
+      timestamp: "2024-03-01T00:00:00Z",
+      requestId: "req-conc-1",
+      tool: "tool_conc_1",
+      category: "read",
+      scope: "read",
+      durationMs: 5,
+      success: true,
+      scopes: [],
+    } as AuditEntry);
+
+    const p1 = logger.flush();
+    const p2 = logger.flush();
+    const p3 = logger.flush();
+    const p4 = logger.flush();
+    await Promise.all([p1, p2, p3, p4]);
+    await logger.flush();
+
+    const recent = await logger.recent(10);
+    expect(recent.map((e) => e.requestId)).toEqual([
+      "req-conc-3",
+      "req-conc-2",
+      "req-conc-1",
+    ]);
+  });
 });

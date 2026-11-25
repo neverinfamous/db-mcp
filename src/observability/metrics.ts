@@ -311,6 +311,7 @@ export class MetricsRegistry {
       this.syncTimer = null;
     }
     this.flushToDb();
+    this.systemDb = null;
     this.localRequestIds.clear();
     this.lastFlushedCalls.clear();
   }

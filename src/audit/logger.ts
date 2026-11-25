@@ -130,7 +130,7 @@ export class AuditLogger {
 
   private buffer: AuditEntry[] = [];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
-  private activeFlush: Promise<void> | null = null;
+  private activeFlush: Promise<boolean> | null = null;
   private closed = false;
   private readonly stderrMode: boolean;
   private systemDb: SystemDb | null;
@@ -184,9 +184,57 @@ export class AuditLogger {
     const safeEntry = redactAuditEntry(entry);
     this.buffer.push(safeEntry);
 
-    // Eagerly flush when the buffer is full
-    if (this.buffer.length >= BUFFER_HIGH_WATER) {
+    // Eagerly flush when the buffer is full (avoid queuing thousands of waiters)
+    if (this.buffer.length >= BUFFER_HIGH_WATER && !this.activeFlush) {
       void this.flush();
+    }
+  }
+
+  private writeEntries(entries: AuditEntry[]): void {
+    if (this.stderrMode) {
+      const lines = entries.map((e) => JSON.stringify(e));
+      process.stderr.write(lines.join("\n") + "\n");
+      return;
+    }
+    if (!this.systemDb) return;
+
+    const db = this.systemDb.getDb();
+    const stmt = db.prepare(`
+      INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, user, scopesJson, durationMs, success, tokenEstimate, error, argsJson, backupPath)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const transaction = db.transaction((logs: AuditEntry[]) => {
+      for (const log of logs) {
+        stmt.run(
+          log.timestamp,
+          log.requestId,
+          log.tool,
+          log.category,
+          log.scope,
+          log.user ?? null,
+          log.scopes !== undefined ? JSON.stringify(log.scopes) : null,
+          log.durationMs,
+          log.success ? 1 : 0,
+          log.tokenEstimate ?? null,
+          log.error ?? null,
+          log.args ? JSON.stringify(log.args) : null,
+          log.backup ?? null,
+        );
+      }
+    });
+
+    transaction.immediate(entries);
+  }
+
+  private requeueEntries(entries: AuditEntry[]): void {
+    this.buffer.unshift(...entries);
+    if (this.buffer.length > MAX_AUDIT_BUFFER_SIZE) {
+      const dropped = this.buffer.length - MAX_AUDIT_BUFFER_SIZE;
+      this.buffer.splice(0, dropped);
+      process.stderr.write(
+        `[AUDIT] Buffer overflow: dropped ${String(dropped)} oldest entries\n`,
+      );
     }
   }
 
@@ -195,68 +243,32 @@ export class AuditLogger {
    * Safe to call concurrently — serialises via `this.activeFlush` Promise.
    */
   async flush(): Promise<void> {
-    // If a flush is currently running, wait for it to finish
+    // Re-enter flush() after awaiting so 3+ concurrent waiters serialize synchronously;
+    // abort re-entry when the active flush failed to avoid spinning on re-queued entries.
     if (this.activeFlush) {
-      await this.activeFlush;
-      // If the buffer is empty after waiting, return
-      if (this.buffer.length === 0) return;
+      const ok = await this.activeFlush;
+      if (!ok) return;
+      return this.flush();
     }
 
     if (this.buffer.length === 0) return;
 
-    const doFlush = async (): Promise<void> => {
+    const doFlush = async (): Promise<boolean> => {
       await Promise.resolve();
       // Swap the buffer so new entries can accumulate while we write
       const entries = this.buffer;
       this.buffer = [];
 
       try {
-        if (this.stderrMode) {
-          // Stderr mode: write directly
-          const lines = entries.map((e) => JSON.stringify(e));
-          process.stderr.write(lines.join("\n") + "\n");
-        } else if (this.systemDb) {
-          const db = this.systemDb.getDb();
-          const stmt = db.prepare(`
-            INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, user, scopesJson, durationMs, success, tokenEstimate, error, argsJson, backupPath)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-
-          const transaction = db.transaction((logs: AuditEntry[]) => {
-            for (const log of logs) {
-              stmt.run(
-                log.timestamp,
-                log.requestId,
-                log.tool,
-                log.category,
-                log.scope,
-                log.user ?? null,
-                log.scopes !== undefined ? JSON.stringify(log.scopes) : null,
-                log.durationMs,
-                log.success ? 1 : 0,
-                log.tokenEstimate ?? null,
-                log.error ?? null,
-                log.args ? JSON.stringify(log.args) : null,
-                log.backup ?? null,
-              );
-            }
-          });
-
-          transaction.immediate(entries);
-        }
+        this.writeEntries(entries);
+        return true;
       } catch (err) {
         // Never throw — audit must not break tool execution
         const message = err instanceof Error ? err.message : String(err);
         process.stderr.write(`[AUDIT] Write failed: ${message}\n`);
         // Re-queue the failed entries so they aren't lost, capped to bound heap growth
-        this.buffer.unshift(...entries);
-        if (this.buffer.length > MAX_AUDIT_BUFFER_SIZE) {
-          const dropped = this.buffer.length - MAX_AUDIT_BUFFER_SIZE;
-          this.buffer.splice(0, dropped);
-          process.stderr.write(
-            `[AUDIT] Buffer overflow: dropped ${String(dropped)} oldest entries\n`,
-          );
-        }
+        this.requeueEntries(entries);
+        return false;
       }
     };
 
