@@ -86,24 +86,24 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (764 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── adapters/ (923 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (11 files)                  # Structured audit logging and snapshot tracking
-│   ├── auth/ (28 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
+│   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (23 files)                    # CLI argument parsing and runtime option loaders
-│   ├── codemode/ (137 files)              # Sandboxed Code Mode runtime and SQLite API bridge
+│   ├── codemode/ (162 files)              # Sandboxed Code Mode runtime and SQLite API bridge
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
-│   ├── observability/ (7 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
-│   ├── server/ (21 files)                 # MCP server factory, capabilities, and protocol handlers
-│   ├── transports/ (11 files)             # stdio, Streamable HTTP, and Legacy SSE transports
+│   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
+│   ├── server/ (22 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── transports/ (14 files)             # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
-│   ├── utils/ (36 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── utils/ (37 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
 │   ├── index.ts                           # Programmatic library and server entrypoint
 │   ├── README.md                          # Source code architecture overview
 │   └── version.ts                         # Runtime package.json version loader
 ├── test-server/                           # Manual QA suites, seed datasets, and code maps
-│   ├── scripts/ (24 files)                # Test manifest SSoT, generator engine, and DB reset scripts
+│   ├── scripts/ (17 files)                # Test manifest SSoT, generator engine, and DB reset scripts
 │   ├── test-advanced/ (93 files)          # Second-pass edge-case and boundary test prompts
 │   ├── test-codemode/ (3 files)           # Code Mode deterministic validation prompts
 │   ├── test-tool-groups/ (93 files)       # Direct tool-group deterministic checklists
@@ -118,20 +118,21 @@ db-mcp/
 │   ├── test-resources.md                  # SQLite MCP resource URI validation checklist
 │   └── tool-reference.md                  # Complete MCP tool catalog and parameter reference
 ├── tests/                                 # Automated Vitest and Playwright test suites
-│   ├── adapters/ (224 files)              # Native & WASM SQLite adapter unit/integration tests
+│   ├── adapters/ (244 files)              # Native & WASM SQLite adapter unit/integration tests
 │   ├── audit/ (3 files)                   # Audit trail tests
 │   ├── auth/ (5 files)                    # OAuth 2.1 and RBAC scope tests
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
 │   ├── cli/ (2 files)                     # CLI option parsing tests
-│   ├── codemode/ (5 files)                # Code Mode sandbox isolation and bridge tests
+│   ├── codemode/ (7 files)                # Code Mode sandbox isolation and bridge tests
 │   ├── e2e/ (57 files)                    # Playwright MCP protocol and HTTP transport E2E specs
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (1 file)                  # Repository helper script unit tests
-│   ├── security/ (8 files)                # SQL injection and prompt-sanitization security tests
-│   ├── transports/ (5 files)              # HTTP/SSE/stdio transport tests
+│   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
+│   ├── transports/ (7 files)              # HTTP/SSE/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
 │   ├── build-externals.test.ts            # Built bundle externals smoke test
+│   ├── bundled-skills.test.ts             # Bundled SQLite and OpenTelemetry skill hygiene tests
 │   ├── cli-e2e.test.ts                    # CLI end-to-end execution test
 │   ├── README.md                          # Automated test runner overview
 │   └── stdio-mcp-e2e.test.ts              # stdio MCP protocol round-trip E2E test
