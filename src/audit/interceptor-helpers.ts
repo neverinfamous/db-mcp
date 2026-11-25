@@ -6,6 +6,7 @@
  */
 
 import { performance } from "node:perf_hooks";
+import { isUint8Array } from "node:util/types";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
@@ -269,22 +270,39 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
     return scrubStringValue(value, false);
   }
 
+  if (isUint8Array(value)) {
+    if (value.length > 256) {
+      return `[Buffer: ${value.length} bytes]`;
+    }
+    const hex = Array.from(value)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return `[Buffer: ${hex}]`;
+  }
+
   if (typeof value === "object") {
     const result: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value)) {
+      let safeValue: unknown;
       if (SENSITIVE_KEY_REGEX.test(key)) {
-        result[key] = "[REDACTED]";
+        safeValue = "[REDACTED]";
       } else if (typeof val === "object" && val !== null) {
-        result[key] = redactSensitiveKeys(val, depth + 1);
+        safeValue = redactSensitiveKeys(val, depth + 1);
       } else if (typeof val === "string") {
         const lowerKey = key.toLowerCase();
-        result[key] = scrubStringValue(
+        safeValue = scrubStringValue(
           val,
           lowerKey === "sql" || lowerKey === "query",
         );
       } else {
-        result[key] = val;
+        safeValue = val;
       }
+      Object.defineProperty(result, key, {
+        value: safeValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return result;
   }

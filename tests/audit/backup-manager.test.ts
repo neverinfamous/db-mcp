@@ -687,4 +687,30 @@ describe("BackupManager", () => {
     expect(seenSql.some((s) => s.includes("type IN ('table', 'view', 'index')"))).toBe(true);
     expect(seenSql.some((s) => s.includes("type = 'table'"))).toBe(true);
   });
+
+  it("strips newlines from non-existent objectName in buildDdl() fallback comment", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async () => ({ rows: [] }),
+    };
+
+    let writtenContent = "";
+    vi.mocked(fs.writeFile).mockImplementation(async (_p, data) => {
+      writtenContent = data.toString();
+    });
+
+    await manager.createSnapshot(
+      "sqlite_drop_table",
+      { table: "foo\nCREATE TABLE injected(x INT); --" },
+      "req-nl-breakout",
+      mockAdapter,
+    );
+
+    const parsed = JSON.parse(writtenContent) as { ddl: string };
+    expect(parsed.ddl).not.toContain("\nCREATE TABLE injected");
+    expect(parsed.ddl.startsWith("-- Object ")).toBe(true);
+  });
 });

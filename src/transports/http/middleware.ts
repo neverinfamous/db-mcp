@@ -311,68 +311,116 @@ export function setupCors(state: HttpTransportState): void {
 /**
  * Set up per-IP sliding-window rate limiting using express-rate-limit
  */
+interface LazyRedisClientState {
+  isClosed: () => boolean;
+  setClient: (
+    client: { readonly isOpen: boolean; quit: () => Promise<unknown> } | undefined,
+  ) => void;
+  getSavedOptions: () => Options | undefined;
+  onResolved: (store: Store) => void;
+}
+
+async function connectLazyRedisStore(
+  redisUrl: string,
+  state: LazyRedisClientState,
+): Promise<Store> {
+  const [{ createClient }, { default: RedisStore }] = await Promise.all([
+    import("redis"),
+    import("rate-limit-redis"),
+  ]);
+  if (state.isClosed()) {
+    throw new Error("Redis rate-limit store closed");
+  }
+  const redisClient = createClient({ url: redisUrl });
+  redisClient.on("error", (err: unknown) => {
+    logger.error("Redis rate-limit client error", {
+      module: "HTTP",
+      error: err instanceof Error ? err : new Error(String(err)),
+    });
+  });
+  state.setClient(redisClient);
+  try {
+    await redisClient.connect();
+  } catch (err: unknown) {
+    state.setClient(undefined);
+    logger.error("Redis connection failed", {
+      module: "HTTP",
+      error: err instanceof Error ? err : new Error(String(err)),
+    });
+    throw err;
+  }
+  if (state.isClosed()) {
+    state.setClient(undefined);
+    await redisClient.quit().catch(() => undefined);
+    throw new Error("Redis rate-limit store closed");
+  }
+  const inner: Store = new RedisStore({
+    sendCommand: (...args: string[]) => redisClient.sendCommand(args),
+  });
+  state.onResolved(inner);
+  const savedOptions = state.getSavedOptions();
+  if (savedOptions !== undefined) {
+    void inner.init?.(savedOptions);
+  }
+  return inner;
+}
+
 function createLazyRedisStore(redisUrl: string): {
   store: Store;
   cleanup: () => Promise<void>;
 } {
   let savedOptions: Options | undefined;
   let resolvedStore: Store | undefined;
+  let closed = false;
+  let storePromise: Promise<Store> | undefined;
   let activeClient:
     | { readonly isOpen: boolean; quit: () => Promise<unknown> }
     | undefined;
 
-  const storePromise: Promise<Store> = Promise.all([
-    import("redis"),
-    import("rate-limit-redis"),
-  ]).then(async ([{ createClient }, { default: RedisStore }]) => {
-    const redisClient = createClient({ url: redisUrl });
-    redisClient.on("error", (err: unknown) => {
-      logger.error("Redis rate-limit client error", {
-        module: "HTTP",
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
-    });
-    activeClient = redisClient;
-    try {
-      await redisClient.connect();
-    } catch (err: unknown) {
-      logger.error("Redis connection failed", {
-        module: "HTTP",
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
+  const getOrCreateStore = (): Promise<Store> => {
+    if (resolvedStore !== undefined) return Promise.resolve(resolvedStore);
+    if (closed) return Promise.reject(new Error("Redis rate-limit store closed"));
+    if (storePromise !== undefined) return storePromise;
+    const pending = connectLazyRedisStore(redisUrl, {
+      isClosed: () => closed,
+      setClient: (client) => {
+        activeClient = client;
+      },
+      getSavedOptions: () => savedOptions,
+      onResolved: (inner) => {
+        resolvedStore = inner;
+      },
+    }).catch((err: unknown) => {
+      storePromise = undefined;
       throw err;
-    }
-    const inner: Store = new RedisStore({
-      sendCommand: (...args: string[]) => redisClient.sendCommand(args),
     });
-    resolvedStore = inner;
-    if (savedOptions !== undefined) {
-      void inner.init?.(savedOptions);
-    }
-    return inner;
-  });
-  // Prevent unhandled rejection when Redis is unreachable before first request
-  void storePromise.catch(() => undefined);
+    storePromise = pending;
+    return pending;
+  };
+
+  void getOrCreateStore().catch(() => undefined);
 
   const store: Store = {
     localKeys: false,
     init(options: Options): void {
       savedOptions = options;
-      if (resolvedStore !== undefined) {
-        void resolvedStore.init?.(options);
-      }
+      if (resolvedStore !== undefined) void resolvedStore.init?.(options);
     },
-    increment: async (key: string) => (await storePromise).increment(key),
-    decrement: async (key: string) => (await storePromise).decrement(key),
-    resetKey: async (key: string) => (await storePromise).resetKey(key),
-    get: async (key: string) => (await storePromise).get?.(key),
+    increment: async (key: string) => (await getOrCreateStore()).increment(key),
+    decrement: async (key: string) => (await getOrCreateStore()).decrement(key),
+    resetKey: async (key: string) => (await getOrCreateStore()).resetKey(key),
+    get: async (key: string) => (await getOrCreateStore()).get?.(key),
   };
 
   const cleanup = async (): Promise<void> => {
-    try {
-      await storePromise;
-    } catch {
-      // Connection may already have failed during startup
+    closed = true;
+    const inflight = storePromise;
+    if (inflight !== undefined) {
+      try {
+        await inflight;
+      } catch {
+        // Connection may already have failed during startup
+      }
     }
     if (activeClient?.isOpen) {
       try {

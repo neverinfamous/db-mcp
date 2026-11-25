@@ -33,6 +33,7 @@ import type {
   SnapshotContent,
 } from "./types.js";
 import { buildDdl, captureVolumeMetadata, captureTableData } from "./backup-capture.js";
+import { redactString } from "../utils/redaction.js";
 import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, listSnapshotFiles } from "./backup-storage.js";
 
 /**
@@ -172,7 +173,9 @@ export class BackupManager {
         adapter,
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = redactString(
+        err instanceof Error ? err.message : String(err),
+      );
       process.stderr.write(
         `[AUDIT-BACKUP] Snapshot failed for ${toolName}: ${message}\n`,
       );
@@ -326,7 +329,9 @@ export class BackupManager {
         }
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = redactString(
+          err instanceof Error ? err.message : String(err),
+        );
         process.stderr.write(
           `[AUDIT-BACKUP] Async write failed for ${filename}: ${msg}\n`,
         );

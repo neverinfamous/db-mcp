@@ -21,10 +21,10 @@ export class SystemDb {
   }
 
   async init(): Promise<void> {
+    const encryptionKey = process.env["DB_ENCRYPTION_KEY"];
     try {
-      const encryptionKey = process.env["DB_ENCRYPTION_KEY"];
       let BetterSqlite3;
-      if (encryptionKey) {
+      if (encryptionKey !== undefined && encryptionKey !== "") {
         BetterSqlite3 = (await import("better-sqlite3-multiple-ciphers"))
           .default;
       } else {
@@ -54,7 +54,13 @@ export class SystemDb {
       });
     } catch (err) {
       this.closeOnInitFailure();
-      const rawMsg = err instanceof Error ? err.message : String(err);
+      let rawMsg = err instanceof Error ? err.message : String(err);
+      if (encryptionKey !== undefined && encryptionKey !== "") {
+        const escapedKey = encryptionKey.replace(/"/g, '""');
+        rawMsg = rawMsg
+          .replaceAll(escapedKey, "[REDACTED]")
+          .replaceAll(encryptionKey, "[REDACTED]");
+      }
       const safeErr = new Error(redactString(rawMsg));
       logger.error(
         "Failed to initialize SystemDb. better-sqlite3 may not be installed.",

@@ -36,6 +36,7 @@ import {
 } from "../schemas/codemode.js";
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
+import { redactString } from "../../../utils/redaction.js";
 import { wrapReadonlyGuards } from "./codemode-readonly-guards.js";
 
 // =============================================================================
@@ -49,7 +50,10 @@ let pool: ISandboxPool | null = null;
 let security: CodeModeSecurityManager | null = null;
 
 function getCodeModeRateLimit(): number {
-  return Number(process.env["MCP_CODEMODE_RATE_LIMIT"]) || 60;
+  const raw = Number(process.env["MCP_CODEMODE_RATE_LIMIT"]);
+  return Number.isFinite(raw) && raw >= 1
+    ? Math.min(Math.floor(raw), 10_000)
+    : 60;
 }
 
 function getCodeModeSecurity(): CodeModeSecurityManager {
@@ -225,7 +229,9 @@ function handleExecuteCodeFailure(
     "Code Mode leaked an active transaction on error. Automatically rolling back.",
   );
 
-  const errorMsg = error instanceof Error ? error.message : String(error);
+  const errorMsg = redactString(
+    error instanceof Error ? error.message : String(error),
+  );
   logger.error(`Code execution error: ${errorMsg}`, {
     module: "CODEMODE" as const,
     operation: "executeCode",
@@ -351,6 +357,12 @@ async function handleExecuteCode(
     );
     const tokenEstimate = estimateResultTokens(sanitizedResult);
 
+    rollbackLeakedTransaction(
+      adapter,
+      wasInTransaction,
+      "Code Mode leaked an active transaction. Automatically rolling back.",
+    );
+
     if (
       !result.success &&
       typeof result.error === "string" &&
@@ -363,12 +375,6 @@ async function handleExecuteCode(
         }),
       );
     }
-
-    rollbackLeakedTransaction(
-      adapter,
-      wasInTransaction,
-      "Code Mode leaked an active transaction. Automatically rolling back.",
-    );
 
     return formatExecuteCodeOutcome(result, sanitizedResult, tokenEstimate);
   } catch (error: unknown) {

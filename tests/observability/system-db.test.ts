@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { SystemDb } from "../../../src/observability/system-db.ts";
 import { InternalError } from "../../../src/utils/errors/classes.ts";
+import { redactString } from "../../../src/utils/redaction.ts";
 
 
 const { mockPragma, mockExec, mockClose, mockImmediate, mockTransaction } =
@@ -161,6 +162,23 @@ describe("SystemDb", () => {
       await expect(systemDb.init()).rejects.toThrow("schema boom [REDACTED]");
       expect(mockClose).toHaveBeenCalledTimes(1);
       expect(() => systemDb.getDb()).toThrow(InternalError);
+    });
+
+    it("redacts DB_ENCRYPTION_KEY and PRAGMA key strings without redacting benign JSON key fields", async () => {
+      process.env["DB_ENCRYPTION_KEY"] = "superSecretDbKey42";
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted-err.sqlite" });
+      mockPragma.mockImplementationOnce(() => {
+        throw new Error('PRAGMA key = "superSecretDbKey42" failed');
+      });
+
+      await expect(systemDb.init()).rejects.toSatisfy((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return !msg.includes("superSecretDbKey42") && msg.includes("[REDACTED]");
+      });
+
+      expect(redactString('DB_ENCRYPTION_KEY="myKey99"')).toBe("[REDACTED]");
+      expect(redactString('encryption_key=myKey99')).toBe("[REDACTED]");
+      expect(redactString('{"key": "hello"}')).toBe('{"key": "hello"}');
     });
   });
 

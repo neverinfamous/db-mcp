@@ -18,7 +18,7 @@ export interface AuthMiddlewareConfig {
   publicPaths?: string[];
 }
 
-function isPublicPath(path: string, publicPaths: string[]): boolean {
+export function isPublicPath(path: string, publicPaths: string[]): boolean {
   if (path.startsWith("/.well-known/")) {
     return true;
   }

@@ -474,5 +474,27 @@ describe("CodeModeSecurityManager", () => {
         if (prevForce !== undefined) process.env["FORCE_IN_MEMORY_RATE_LIMIT"] = prevForce;
       }
     });
+
+    it("does not leak cleanupTimer when constructor throws under production without REDIS_URL", () => {
+      const prevNodeEnv = process.env["NODE_ENV"];
+      const prevRedis = process.env["REDIS_URL"];
+      const prevForce = process.env["FORCE_IN_MEMORY_RATE_LIMIT"];
+      process.env["NODE_ENV"] = "production";
+      delete process.env["REDIS_URL"];
+      delete process.env["FORCE_IN_MEMORY_RATE_LIMIT"];
+      const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+      try {
+        expect(() => new CodeModeSecurityManager()).toThrow(
+          /REDIS_URL is required/,
+        );
+        expect(setIntervalSpy).not.toHaveBeenCalled();
+      } finally {
+        setIntervalSpy.mockRestore();
+        if (prevNodeEnv === undefined) delete process.env["NODE_ENV"];
+        else process.env["NODE_ENV"] = prevNodeEnv;
+        if (prevRedis !== undefined) process.env["REDIS_URL"] = prevRedis;
+        if (prevForce !== undefined) process.env["FORCE_IN_MEMORY_RATE_LIMIT"] = prevForce;
+      }
+    });
   });
 });

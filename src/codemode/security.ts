@@ -130,12 +130,23 @@ export class CodeModeSecurityManager {
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
+    const redisUrl = process.env["REDIS_URL"];
+    if (
+      (redisUrl === undefined || redisUrl === "") &&
+      process.env["NODE_ENV"] === "production" &&
+      process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
+    ) {
+      throw new Error(
+        "CRITICAL: REDIS_URL is required for Code Mode rate limiting in production to prevent amplification attacks.",
+      );
+    }
+
     this.cleanupTimer = setInterval(
       () => this.cleanupRateLimits(),
       5 * 60 * 1000,
     );
     this.cleanupTimer.unref();
-    const redisUrl = process.env["REDIS_URL"];
+
     if (redisUrl !== undefined && redisUrl !== "") {
       this.redisInitPromise = import("redis")
         .then(async ({ createClient }) => {
@@ -156,17 +167,10 @@ export class CodeModeSecurityManager {
             error: err instanceof Error ? err : new Error(String(err)),
           });
         });
-    } else if (
-      process.env["NODE_ENV"] === "production" &&
-      process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
-    ) {
-      throw new Error(
-        "CRITICAL: REDIS_URL is required for Code Mode rate limiting in production to prevent amplification attacks."
-      );
     } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
       logger.warn(
         "SECURITY WARNING: Using in-memory rate limit store for Code Mode due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
-        { module: "CODEMODE" }
+        { module: "CODEMODE" },
       );
     }
   }

@@ -264,7 +264,9 @@ export class AuditLogger {
         return true;
       } catch (err) {
         // Never throw — audit must not break tool execution
-        const message = err instanceof Error ? err.message : String(err);
+        const message = redactString(
+          err instanceof Error ? err.message : String(err),
+        );
         process.stderr.write(`[AUDIT] Write failed: ${message}\n`);
         // Re-queue the failed entries so they aren't lost, capped to bound heap growth
         this.requeueEntries(entries);
@@ -326,7 +328,9 @@ export class AuditLogger {
 
       return rows.map(rowToAuditEntry);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = redactString(
+        err instanceof Error ? err.message : String(err),
+      );
       process.stderr.write(`[AUDIT] Read failed: ${message}\n`);
       return [];
     }
@@ -405,7 +409,9 @@ export class AuditLogger {
 
       return { entries, totalCount };
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = redactString(
+        err instanceof Error ? err.message : String(err),
+      );
       process.stderr.write(`[AUDIT] Search failed: ${message}\n`);
       return { entries: [], totalCount: 0 };
     }

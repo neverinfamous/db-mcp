@@ -12,6 +12,7 @@ import {
   applyAuthMiddleware,
   applyScopeEnforcementMiddleware,
 } from "../../src/transports/http/oauth.js";
+import { registerPrometheusMetricsEndpoint } from "../../src/transports/http/transport.js";
 import {
   setupHostValidation,
   setupRateLimiting,
@@ -518,6 +519,50 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
       });
       expect(res.status).toBe(200);
+    });
+  });
+
+  it("enforces read scope on GET /metrics when req.auth is present", async () => {
+    const app = express();
+    app.use((req, _res, next) => {
+      const scopeHeader = req.headers["x-test-scopes"];
+      if (typeof scopeHeader === "string") {
+        req.auth = {
+          sub: "test-user",
+          scopes: scopeHeader === "" ? [] : scopeHeader.split(","),
+          exp: Math.floor(Date.now() / 1000) + 60,
+          iat: Math.floor(Date.now() / 1000),
+        };
+      }
+      next();
+    });
+    registerPrometheusMetricsEndpoint(
+      createHttpState(app, { metricsExport: "prometheus" }),
+    );
+
+    await withServer(app, async (baseUrl) => {
+      const denied = await fetch(`${baseUrl}/metrics`, {
+        headers: { "x-test-scopes": "" },
+      });
+      expect(denied.status).toBe(403);
+      expect(denied.headers.get("www-authenticate")).toContain("insufficient_scope");
+
+      const allowed = await fetch(`${baseUrl}/metrics`, {
+        headers: { "x-test-scopes": "read" },
+      });
+      expect(allowed.status).toBe(200);
+    });
+  });
+
+  it("uses exact / /* public-path matching in static bearer middleware", async () => {
+    const app = express();
+    applyAuthMiddleware(createHttpState(app, { authToken: "secret-bearer-token" }));
+    app.get("/health", (_req, res) => res.json({ ok: true }));
+    app.get("/health/extra", (_req, res) => res.json({ ok: true }));
+
+    await withServer(app, async (baseUrl) => {
+      expect((await fetch(`${baseUrl}/health`)).status).toBe(200);
+      expect((await fetch(`${baseUrl}/health/extra`)).status).toBe(401);
     });
   });
 });

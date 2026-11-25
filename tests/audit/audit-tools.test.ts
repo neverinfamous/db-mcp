@@ -3,16 +3,21 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseAdapter } from "../../src/adapters/database-adapter.js";
 import type { BackupManager } from "../../src/audit/backup-manager.js";
 import {
+  redactPayloadStrings,
   splitSqlStatements,
   validateDdl,
 } from "../../src/server/registration/audit-tools/helpers.js";
+import { registerBuiltInTools } from "../../src/server/registration/built-in-tools.js";
 import { registerDiffBackupTool } from "../../src/server/registration/audit-tools/backup/diff-backup.js";
 import { registerGetBackupTool } from "../../src/server/registration/audit-tools/backup/get-backup.js";
 import { registerRestoreBackupTool } from "../../src/server/registration/audit-tools/backup/restore-backup.js";
 import { registerAuditSearchTool } from "../../src/server/registration/audit-tools/search.js";
 import { registerAuditResource } from "../../src/server/registration/audit-tools/resource.js";
 import { InsufficientScopeError } from "../../src/auth/errors.js";
-import { registerToolScope } from "../../src/auth/scope-map.js";
+import {
+  getRequiredScope,
+  registerToolScope,
+} from "../../src/auth/scope-map.js";
 import type { AuditLogger } from "../../src/audit/logger.js";
 import { registerToolImpl } from "../../src/adapters/registration/tools.js";
 import { runWithAuthContext } from "../../src/auth/auth-context.js";
@@ -699,6 +704,76 @@ describe("Audit Backup Tool Hardening", () => {
           helpHandler?.(),
         ),
       ).toThrow(InsufficientScopeError);
+    });
+
+    it("rejects apostrophe-in-quoted-identifier validateDdl() bypasses and unterminated quotes while allowing valid quoted apostrophes", () => {
+      expect(() =>
+        validateDdl('CREATE TABLE "o\'reilly" (id INT PRIMARY KEY)'),
+      ).not.toThrow();
+
+      expect(() =>
+        validateDdl(
+          "CREATE TRIGGER \"a'b\" AFTER INSERT ON other.t BEGIN SELECT load_extension('x'); END",
+        ),
+      ).toThrow(/unauthorized|specific database/i);
+
+      expect(() =>
+        validateDdl(
+          "CREATE TRIGGER `a'b` AFTER INSERT ON t BEGIN SELECT load_extension('x'); END",
+        ),
+      ).toThrow(/unauthorized/i);
+
+      expect(() =>
+        validateDdl(
+          "CREATE TRIGGER [a'b] AFTER INSERT ON t BEGIN SELECT load_extension('x'); END",
+        ),
+      ).toThrow(/unauthorized/i);
+
+      expect(() =>
+        validateDdl('CREATE TABLE "unterminated (id INT)'),
+      ).toThrow(/unterminated quote/i);
+    });
+
+    it("redacts Bearer tokens, credentials, and __proto__ safely in redactPayloadStrings()", () => {
+      const input = JSON.parse(
+        '{"msg":"Authorization: Bearer secretTok123 password=\\"pw99\\"","sql":"INSERT INTO t VALUES (\'lit\')","__proto__":{"polluted":true}}',
+      ) as Record<string, unknown>;
+      const redacted = redactPayloadStrings(input) as Record<string, unknown>;
+      expect(redacted["msg"]).not.toContain("secretTok123");
+      expect(redacted["msg"]).not.toContain("pw99");
+      expect(redacted["sql"]).toBe("INSERT INTO t VALUES ('***')");
+      expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+    });
+
+    it("handles Uint8Array/Buffer in redactSensitiveKeys() without byte-index expansion", () => {
+      const redacted = redactSensitiveKeys({
+        payload: Buffer.from("abcd"),
+        nested: { token: "secret123" },
+      }) as Record<string, unknown>;
+      expect(redacted["payload"]).toBe("[Buffer: 61626364]");
+      expect((redacted["nested"] as Record<string, unknown>)["token"]).toBe(
+        "[REDACTED]",
+      );
+    });
+
+    it("registers read scope in scope-map for built-in tools so AuditInterceptor does not classify them as admin", () => {
+      const mockServer = {
+        registerTool: vi.fn(),
+      } as unknown as McpServer;
+      registerBuiltInTools(
+        mockServer,
+        new Map(),
+        {
+          name: "db-mcp-test",
+          version: "0.0.0",
+          transport: "stdio",
+          databases: [],
+        },
+        parseToolFilter("codemode"),
+      );
+      expect(getRequiredScope("server_info")).toBe("read");
+      expect(getRequiredScope("server_health")).toBe("read");
+      expect(getRequiredScope("list_adapters")).toBe("read");
     });
   });
 });

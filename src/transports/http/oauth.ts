@@ -11,6 +11,7 @@ import { TokenValidator } from "../../auth/token-validator.js";
 import {
   createAuthMiddleware,
   extractBearerToken,
+  isPublicPath,
 } from "../../auth/middleware/index.js";
 import { SUPPORTED_SCOPES } from "../../auth/scopes/index.js";
 import {
@@ -43,7 +44,7 @@ const JSON_RPC_BODY_SCHEMA = z
 
 type JsonRpcBody = z.infer<typeof JSON_RPC_BODY_SCHEMA>;
 
-function createStaticBearerMiddleware(
+export function createStaticBearerMiddleware(
   authToken: string,
   publicPaths: string[],
 ): RequestHandler {
@@ -52,12 +53,7 @@ function createStaticBearerMiddleware(
   return (req, res, next) => {
     const isPublic =
       (req.method === "GET" || req.method === "HEAD") &&
-      (req.path.startsWith("/.well-known/") ||
-        publicPaths.some((p) =>
-          p === "/"
-            ? req.path === "/"
-            : req.path === p || req.path.startsWith(`${p}/`),
-        ));
+      isPublicPath(req.path, publicPaths);
     if (isPublic) {
       next();
       return;

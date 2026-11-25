@@ -36,7 +36,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Token-Optimized Payloads**     | Every tool response is designed for minimal token footprint with `compact`, `nodesOnly`, `maxOutliers`, `minSeverity`, and `maxInvalid` parameters — letting agents control response size without losing data access. Every response includes `_meta.tokenEstimate` so agents know their token cost                                                                                                                                            |
 | **Dual SQLite Backends**         | WASM (sql.js) for zero-compilation portability, Native (better-sqlite3) for full features including transactions, window functions, and SpatiaLite GIS                                                                                                                                                                                                                                                                                         |
 | **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`, `db:*`, `table:*:*`), and Keycloak integration                                                                                                                                                                                                                                                                                     |
-| **Smart Tool Filtering**         | 10 tool groups + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                                               |
+| **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                                               |
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) + legacy SSE (`/sse`) with auth, security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                                                                     |
 | **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 29 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and build provenance |
 | **Encryption at Rest**           | Native SQLCipher support via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as an env var to also encrypt the sidecar `SystemDb` audit log). Dynamically loads `better-sqlite3-multiple-ciphers` to protect sensitive queries from leaking                                                                                                                                                                                                             |
@@ -144,9 +144,9 @@ Specify exactly the groups you need:
 | `minimal`    | 25     | 25     | +4         | Core only                      |
 | `full`       | 143    | 170    | +4         | Everything enabled             |
 
-### Tool Groups (10 Available)
+### Tool Groups (14 Available: 13 Domain + Code Mode)
 
-10 granular tool groups (e.g., `core`, `json`, `text`, `stats`, `vector`, `admin`) let you precisely control exposed capabilities. For advanced syntax (whitelisting individual tools, additive `+` and subtractive `-` filters) and the complete tool group list, refer to the [GitHub Repository](https://github.com/neverinfamous/db-mcp).
+14 tool groups (13 domain groups such as `core`, `schema`, `json`, `text`, `stats`, `performance`, `monitoring`, `vector`, `admin`, plus `codemode`) let you precisely control exposed capabilities. For advanced syntax (whitelisting individual tools, additive `+` and subtractive `-` filters) and the complete tool group list, refer to the [GitHub Repository](https://github.com/neverinfamous/db-mcp).
 
 ## 🛡️ Supply Chain Security
 
@@ -189,8 +189,8 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
 | `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Max Code Mode result payload in bytes (default 10MB, cap 50MB)                 |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
-| `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP rate limiting in production          |
-| `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory rate limiting in production when `REDIS_URL` is unset |
+| `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
+| `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
 | `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
 | `CSV_EXTENSION_PATH`        | —           | Path to CSV extension binary (native only)                                     |
 | `SPATIALITE_PATH`           | —           | Path to SpatiaLite extension binary (native only)                              |

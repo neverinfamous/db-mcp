@@ -4,6 +4,7 @@ import { getAuthContext } from "../../../auth/auth-context.js";
 import { scopesGrantToolAccess } from "../../../auth/scopes/enforcement.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
 import { isRecord } from "../../../utils/type-guards.js";
+import { redactString } from "../../../utils/redaction.js";
 
 /** Standard MCP JSON tool response shape for audit backup tools. */
 export interface AuditToolJsonResponse {
@@ -53,32 +54,119 @@ export function formatAuditToolSuccess(
   };
 }
 
+function findClosingDoubledQuote(
+  text: string,
+  start: number,
+  quote: string,
+): number {
+  let j = start + 1;
+  while (j < text.length) {
+    if (text[j] === quote) {
+      if (text[j + 1] === quote) {
+        j += 2;
+        continue;
+      }
+      return j;
+    }
+    j++;
+  }
+  return -1;
+}
+
+function scanSqlStringLiterals(text: string): {
+  masked: string;
+  hasUnterminatedQuote: boolean;
+} {
+  let out = "";
+  let i = 0;
+  let hasUnterminatedQuote = false;
+
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (ch === "-" && next === "-") {
+      const nl = text.indexOf("\n", i + 2);
+      const end = nl === -1 ? text.length : nl + 1;
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      const close = text.indexOf("*/", i + 2);
+      if (close === -1) {
+        hasUnterminatedQuote = true;
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, close + 2);
+      i = close + 2;
+      continue;
+    }
+
+    if (ch === '"' || ch === "`" || ch === "'") {
+      const closeIdx = findClosingDoubledQuote(text, i, ch);
+      if (closeIdx === -1) {
+        hasUnterminatedQuote = true;
+        out += text.slice(i);
+        break;
+      }
+      out += ch === "'" ? "'***'" : text.slice(i, closeIdx + 1);
+      i = closeIdx + 1;
+      continue;
+    }
+
+    if (ch === "[") {
+      const close = text.indexOf("]", i + 1);
+      if (close === -1) {
+        hasUnterminatedQuote = true;
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, close + 1);
+      i = close + 1;
+      continue;
+    }
+
+    out += ch ?? "";
+    i++;
+  }
+
+  return { masked: out, hasUnterminatedQuote };
+}
+
 /**
  * Force redaction of SQL string literals to prevent secret exposure
  * in audit logs and backups, regardless of operator configuration.
  */
 export function redactSqlLiterals(text: string): string {
-  return text.replace(/'(?:''|[^'])*'/g, "'***'");
+  return scanSqlStringLiterals(text).masked;
 }
 
 /**
- * Recursively redact SQL string literals in nested payload records/arrays
- * prior to YAML or JSON serialization.
+ * Recursively redact SQL string literals and credentials in nested payload
+ * records/arrays prior to YAML or JSON serialization.
  */
 export function redactPayloadStrings(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value;
   if (depth > 8) {
-    if (typeof value === "string") return redactSqlLiterals(value);
+    if (typeof value === "string") return redactString(redactSqlLiterals(value));
     return typeof value === "object" ? "[REDACTED_DEPTH]" : value;
   }
-  if (typeof value === "string") return redactSqlLiterals(value);
+  if (typeof value === "string") return redactString(redactSqlLiterals(value));
   if (Array.isArray(value)) {
     return value.map((item) => redactPayloadStrings(item, depth + 1));
   }
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = redactPayloadStrings(v, depth + 1);
+      Object.defineProperty(out, k, {
+        value: redactPayloadStrings(v, depth + 1),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   }
@@ -287,7 +375,13 @@ export function validateDdl(sql: string): void {
 
   const singleStmt = parts[0] ?? "";
   const cleanSql = stripSqlComments(singleStmt).trim();
-  const maskedSql = redactSqlLiterals(cleanSql);
+  const { masked: maskedSql, hasUnterminatedQuote } =
+    scanSqlStringLiterals(cleanSql);
+  if (hasUnterminatedQuote) {
+    throw new ValidationError(
+      "DDL validation failed: unterminated quote or identifier",
+    );
+  }
 
   // Strict allowlist: only CREATE TABLE/INDEX/VIEW/TRIGGER statements may run
   if (

@@ -40,9 +40,35 @@ import {
   applyScopeEnforcementMiddleware,
 } from "./oauth.js";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
+import { hasReadScope } from "../../auth/scopes/index.js";
 import { metrics } from "../../observability/metrics.js";
 
 const logger = createModuleLogger("HTTP");
+
+/**
+ * Register the Prometheus `/metrics` endpoint on the Express app, enforcing
+ * `read` scope when OAuth/auth context is attached.
+ */
+export function registerPrometheusMetricsEndpoint(
+  state: HttpTransportState,
+): void {
+  if (!state.app || state.config.metricsExport !== "prometheus") return;
+  state.app.get("/metrics", (req, res) => {
+    if (req.auth !== undefined && !hasReadScope(req.auth.scopes)) {
+      res.setHeader(
+        "WWW-Authenticate",
+        'Bearer error="insufficient_scope", scope="read"',
+      );
+      res.status(403).json({
+        error: "insufficient_scope",
+        error_description: "Access to '/metrics' requires 'read' scope",
+      });
+      return;
+    }
+    res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    res.send(metrics.toPrometheus());
+  });
+}
 
 // =============================================================================
 // HTTP Transport
@@ -140,14 +166,7 @@ export class HttpTransport {
     registerPublicStatusEndpoints(this.state);
     applyAuthMiddleware(this.state);
     applyScopeEnforcementMiddleware(this.state);
-
-    if (this.state.config.metricsExport === "prometheus") {
-      this.state.app.get("/metrics", (_req, res) => {
-        res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
-        res.send(metrics.toPrometheus());
-      });
-    }
-
+    registerPrometheusMetricsEndpoint(this.state);
     registerAuthContextMiddleware(this.state);
 
     if (this.state.config.stateless) {

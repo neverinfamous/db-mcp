@@ -12,7 +12,7 @@ import {
   sanitizePromptInjection,
 } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
-import type { AuditToolJsonResponse } from "../helpers.js";
+import { redactPayloadStrings, type AuditToolJsonResponse } from "../helpers.js";
 
 async function executeListBackups(
   args: unknown,
@@ -54,7 +54,7 @@ async function executeListBackups(
     count: snapshots.length,
     totalCount: total,
   };
-  const sanitizedResult = sanitizePromptInjection(result);
+  const sanitizedResult = sanitizePromptInjection(redactPayloadStrings(result));
   const tokenEstimate = estimateTokens(
     JSON.stringify(sanitizedResult),
     "json",

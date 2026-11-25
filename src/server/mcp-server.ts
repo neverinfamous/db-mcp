@@ -46,6 +46,7 @@ import {
   registerAdminTools,
 } from "./registration/index.js";
 import { registerToolScopes } from "../auth/scopes/enforcement.js";
+import { registerToolScope } from "../auth/scope-map.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { applyErrorPatch, applyScopePatches } from "./patches.js";
 import {
@@ -242,7 +243,7 @@ export class DbMcpServer {
       void this.subscriptionManager.notifySchemaSubscribers();
     });
 
-    // Register tool scopes dynamically for auth enforcement
+    // Register tool scopes dynamically for auth enforcement and audit categorization
     const toolDefs = adapter.getToolDefinitions();
     const scopesMap = new Map<string, string[]>();
     for (const tool of toolDefs) {
@@ -250,6 +251,7 @@ export class DbMcpServer {
         scopesMap.set(tool.name, tool.requiredScopes);
         scopesMap.set(`sqlite_${tool.name}`, tool.requiredScopes);
       }
+      registerToolScope(tool.name, tool.requiredScopes?.[0] ?? "admin");
     }
     registerToolScopes(scopesMap);
 
@@ -315,6 +317,10 @@ export class DbMcpServer {
    */
   async shutdown(): Promise<void> {
     logger.info("Shutting down db-mcp server...", { module: "SERVER" });
+
+    if (this.auditInitPromise) {
+      await this.auditInitPromise.catch(() => undefined);
+    }
 
     if (this.healthInterval !== undefined) {
       clearInterval(this.healthInterval);

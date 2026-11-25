@@ -7,9 +7,11 @@ import {
   registerToolScopes,
   scopesGrantToolAccess,
 } from "../../auth/scopes/enforcement.js";
+import { registerToolScope } from "../../auth/scope-map.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import type { AuditInterceptor } from "../../audit/interceptor.js";
+import { redactString } from "../../utils/redaction.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
 function registerServerInfoTool(
@@ -107,7 +109,7 @@ function registerServerHealthTool(
                 id,
                 {
                   connected: false,
-                  error: rawMsg.replace(/(:[^:@/]+@)/g, ":***@"),
+                  error: redactString(rawMsg.replace(/(:[^:@/]+@)/g, ":***@")),
                 },
               ] as const;
             }
@@ -202,7 +204,7 @@ export function registerBuiltInTools(
   registerServerHealthTool(server, adaptersMap, getAuditInterceptor);
   registerListAdaptersTool(server, adaptersMap, getAuditInterceptor);
 
-  // Map scopes so these tools don't fail closed
+  // Map scopes so these tools don't fail closed in enforcement or audit logging
   registerToolScopes(
     new Map([
       ["server_info", ["read"]],
@@ -210,4 +212,7 @@ export function registerBuiltInTools(
       ["list_adapters", ["read"]],
     ]),
   );
+  registerToolScope("server_info", "read");
+  registerToolScope("server_health", "read");
+  registerToolScope("list_adapters", "read");
 }

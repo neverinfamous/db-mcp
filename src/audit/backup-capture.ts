@@ -1,6 +1,7 @@
 import type { SnapshotQueryAdapter } from "./backup-manager.js";
 import type { BackupConfig } from "./types.js";
 import { quoteSingleIdentifier } from "../utils/identifiers.js";
+import { redactString } from "../utils/redaction.js";
 
 function formatSqlValue(v: unknown): string {
   if (v === null || v === undefined) return "NULL";
@@ -42,12 +43,13 @@ export async function buildDdl(
       }
     }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = redactString(e instanceof Error ? e.message : String(e));
     process.stderr.write(
       `[AUDIT-BACKUP] DDL capture failed for ${objectName}: ${msg}\n`,
     );
   }
-  return `-- Object "${objectName}" does not exist or cannot be described`;
+  const safeName = objectName.replace(/[\r\n]+/g, " ");
+  return `-- Object "${safeName}" does not exist or cannot be described`;
 }
 
 export async function captureVolumeMetadata(
@@ -146,7 +148,7 @@ export async function captureTableData(
       }
     }
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = redactString(err instanceof Error ? err.message : String(err));
     process.stderr.write(
       `[AUDIT-BACKUP] Data capture failed for ${tableName}: ${msg}\n`,
     );
