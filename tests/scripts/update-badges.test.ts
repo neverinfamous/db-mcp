@@ -1,26 +1,30 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyBadgesToContent,
+  countE2eSpecFiles,
+  isPartialPlaywrightRun,
   parseCliArgs,
   readCoverageMetric,
   readPlaywrightStats,
   updateBadges,
 } from "../../scripts/update-badges.js";
+import {
+  commitUpdatedBadges,
+  resolveCommitRunner,
+} from "../../scripts/update-badges-commit.js";
 
 function createTempRepo(): string {
   return mkdtempSync(join(tmpdir(), "db-mcp-update-badges-"));
 }
 
-function writeCoverageJson(root: string, payload: unknown): void {
+function writeCoverageJson(root: string, payload: unknown, withBom = false): void {
   const dir = join(root, ".test-output", "coverage");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, "coverage-summary.json"),
-    typeof payload === "string" ? payload : JSON.stringify(payload),
-  );
+  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
+  writeFileSync(join(dir, "coverage-summary.json"), withBom ? `\uFEFF${body}` : body);
 }
 
 function writePlaywrightJson(root: string, payload: unknown): void {
@@ -30,6 +34,14 @@ function writePlaywrightJson(root: string, payload: unknown): void {
     join(dir, "playwright-results.json"),
     typeof payload === "string" ? payload : JSON.stringify(payload),
   );
+}
+
+function createSpecFiles(root: string, relPaths: readonly string[]): void {
+  for (const rel of relPaths) {
+    const full = join(root, "tests", "e2e", rel);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, "// spec\n");
+  }
 }
 
 describe("scripts/update-badges.ts", () => {
@@ -43,17 +55,25 @@ describe("scripts/update-badges.ts", () => {
   });
 
   describe("parseCliArgs", () => {
-    it("accepts empty, --strict, and --no-commit", () => {
-      expect(parseCliArgs([])).toEqual({ ok: true, strict: false, noCommit: false });
-      expect(parseCliArgs(["--strict"])).toEqual({ ok: true, strict: true, noCommit: false });
-      expect(parseCliArgs(["--strict", "--no-commit"])).toEqual({
+    it("accepts valid flags and rejects blank or unknown args", () => {
+      expect(parseCliArgs([])).toEqual({
+        ok: true,
+        strict: false,
+        noCommit: false,
+        coverageOnly: false,
+        e2eOnly: false,
+        allowPartial: false,
+      });
+      expect(
+        parseCliArgs(["--strict", "--no-commit", "--coverage-only", "--e2e-only", "--allow-partial"]),
+      ).toEqual({
         ok: true,
         strict: true,
         noCommit: true,
+        coverageOnly: true,
+        e2eOnly: true,
+        allowPartial: true,
       });
-    });
-
-    it("rejects blank arguments, unknown flags, and positional args", () => {
       expect(parseCliArgs([""])).toMatchObject({ ok: false });
       expect(parseCliArgs(["--unknown"])).toMatchObject({ ok: false });
       expect(parseCliArgs(["README.md"])).toMatchObject({ ok: false });
@@ -61,7 +81,7 @@ describe("scripts/update-badges.ts", () => {
   });
 
   describe("metric readers", () => {
-    it("validates coverage percentages and Playwright integer stats", () => {
+    it("validates coverage/Playwright JSON, strips UTF-8 BOM, and rejects out-of-range or symlinked JSON", () => {
       const root = createTempRepo();
       tempDirs.push(root);
       const covPath = join(root, ".test-output", "coverage", "coverage-summary.json");
@@ -70,7 +90,7 @@ describe("scripts/update-badges.ts", () => {
       expect(readCoverageMetric(covPath)).toEqual({ status: "missing" });
       expect(readPlaywrightStats(pwPath)).toEqual({ status: "missing" });
 
-      writeCoverageJson(root, { total: { lines: { pct: 96.4 } } });
+      writeCoverageJson(root, { total: { lines: { pct: 96.4 } } }, true);
       expect(readCoverageMetric(covPath)).toEqual({
         status: "ok",
         data: { linesPct: 96.4, color: "brightgreen" },
@@ -82,37 +102,69 @@ describe("scripts/update-badges.ts", () => {
       writeCoverageJson(root, "{bad json");
       expect(readCoverageMetric(covPath)).toMatchObject({ status: "invalid" });
 
-      writePlaywrightJson(root, { stats: { expected: 1206, skipped: 2 } });
+      writePlaywrightJson(root, { suites: [{}], stats: { expected: 1206, skipped: 2 } });
       expect(readPlaywrightStats(pwPath)).toEqual({
         status: "ok",
-        data: { passing: 1206, skipped: 2 },
+        data: { passing: 1206, skipped: 2, suites: [{}] },
       });
 
       writePlaywrightJson(root, { stats: { expected: -1, skipped: 0 } });
       expect(readPlaywrightStats(pwPath)).toMatchObject({ status: "invalid" });
+
+      const target = join(root, "real.json");
+      writeFileSync(target, JSON.stringify({ total: { lines: { pct: 80 } } }));
+      const symPath = join(root, "sym.json");
+      try {
+        symlinkSync(target, symPath, "file");
+        expect(readCoverageMetric(symPath)).toMatchObject({ status: "invalid" });
+      } catch {
+        // Symlink creation may require elevated privileges on Windows
+      }
+    });
+  });
+
+  describe("countE2eSpecFiles & isPartialPlaywrightRun", () => {
+    it("detects partial Playwright runs and honors --allow-partial", () => {
+      const root = createTempRepo();
+      tempDirs.push(root);
+      createSpecFiles(root, ["a.spec.ts", "nested/b.test.ts", "helpers.ts"]);
+
+      expect(countE2eSpecFiles(join(root, "tests", "e2e"))).toBe(2);
+      expect(isPartialPlaywrightRun({ suites: [{}] }, root, false)).toBe(true);
+      expect(isPartialPlaywrightRun({ suites: [{}, {}] }, root, false)).toBe(false);
+      expect(isPartialPlaywrightRun({ suites: [{}] }, root, true)).toBe(false);
     });
   });
 
   describe("applyBadgesToContent", () => {
-    it("updates existing badges without spanning sibling badges and inserts after License badge", () => {
+    it("updates badges in a single pass, preserves sibling badges, and inserts after License anchor", () => {
       const covBadge = "![Coverage](https://img.shields.io/badge/Coverage-95%25-brightgreen.svg)";
-      const e2eBadge = "![E2E](https://img.shields.io/badge/E2E-1200%20passing%20%C2%B7%200%20skipped-blue.svg)";
+      const e2eBadge =
+        "![E2E](https://img.shields.io/badge/E2E-1200%20passing%20%C2%B7%200%20skipped-blue.svg)";
 
       const existing = [
-        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)",
+        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)",
         "![Coverage](https://img.shields.io/badge/Coverage-80.5%25-yellowgreen.svg)",
         "![Extra](https://img.shields.io/badge/Other-v1.svg)",
         "![E2E](https://img.shields.io/badge/E2E-100%20passing%20%C2%B7%200%20skipped-blue.svg)",
       ].join(" ");
 
-      const updated = applyBadgesToContent(existing, {
-        coverageBadge: covBadge,
-        e2eBadge,
-      });
+      const updated = applyBadgesToContent(existing, { coverageBadge: covBadge, e2eBadge });
       expect(updated.changed).toBe(true);
       expect(updated.content).toContain("![Extra](https://img.shields.io/badge/Other-v1.svg)");
       expect(updated.content).toContain(covBadge);
       expect(updated.content).toContain(e2eBadge);
+      expect(applyBadgesToContent(updated.content, { coverageBadge: covBadge, e2eBadge }).changed).toBe(
+        false,
+      );
+
+      const inserted = applyBadgesToContent(
+        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)\n",
+        { coverageBadge: covBadge, e2eBadge },
+      );
+      expect(inserted.changed).toBe(true);
+      expect(inserted.missingCoverageAnchor).toBe(false);
+      expect(inserted.content).toContain(`${covBadge} ${e2eBadge}`);
 
       const noAnchor = applyBadgesToContent("# Plain Doc", { coverageBadge: covBadge });
       expect(noAnchor.missingCoverageAnchor).toBe(true);
@@ -120,52 +172,64 @@ describe("scripts/update-badges.ts", () => {
     });
   });
 
-  describe("updateBadges", () => {
-    it("updates docs, passes only modified files to execFn, and skips commit when unchanged", () => {
+  describe("updateBadges & commit helper", () => {
+    it("logs summaries, updates docs, skips commit when unchanged, and respects partial/only flags", () => {
       const root = createTempRepo();
       tempDirs.push(root);
+      createSpecFiles(root, ["a.spec.ts", "b.spec.ts"]);
 
       writeFileSync(
         join(root, "README.md"),
-        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)\n",
+        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)\n",
       );
       writeFileSync(
         join(root, "DOCKER_README.md"),
-        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)\n",
+        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)\n",
       );
       writeCoverageJson(root, { total: { lines: { pct: 91.2 } } });
-      writePlaywrightJson(root, { stats: { expected: 500, skipped: 0 } });
+      writePlaywrightJson(root, { suites: [{}], stats: { expected: 20, skipped: 0 } });
 
       const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       const execSpy = vi.fn();
-      const code1 = updateBadges({ rootDir: root, argv: [], env: {}, execFn: execSpy });
-      expect(code1).toBe(0);
-      expect(execSpy).toHaveBeenCalledOnce();
-      expect(execSpy.mock.calls[0]?.[1]).toContain("README.md");
-      expect(execSpy.mock.calls[0]?.[1]).toContain("DOCKER_README.md");
-      expect(readFileSync(join(root, "README.md"), "utf-8")).toContain("Coverage-91.2%25-green.svg");
-      expect(logSpy.mock.calls.map((c) => c[0])).toEqual(
-        expect.arrayContaining([
-          "Coverage summary: 91.2% (green)",
-          "Playwright E2E summary: 500 passing, 0 skipped",
-        ]),
-      );
 
-      // Second run with identical metrics must not invoke commit even if repo had other changes
+      // Partial Playwright run should skip E2E badge unless --allow-partial is passed
+      expect(updateBadges({ rootDir: root, argv: [], env: {}, execFn: execSpy })).toBe(0);
+      expect(warnSpy).toHaveBeenCalled();
+      expect(readFileSync(join(root, "README.md"), "utf-8")).toContain("Coverage-91.2%25-green.svg");
+      expect(readFileSync(join(root, "README.md"), "utf-8")).not.toContain("E2E-20");
+      expect(execSpy).toHaveBeenCalledOnce();
+
+      // --e2e-only + --allow-partial updates only E2E badge and logs summary
       execSpy.mockClear();
       logSpy.mockClear();
-      const code2 = updateBadges({ rootDir: root, argv: [], env: {}, execFn: execSpy });
-      expect(code2).toBe(0);
+      expect(
+        updateBadges({
+          rootDir: root,
+          argv: ["--e2e-only", "--allow-partial"],
+          env: {},
+          execFn: execSpy,
+        }),
+      ).toBe(0);
+      expect(readFileSync(join(root, "README.md"), "utf-8")).toContain("E2E-20%20passing");
+      expect(logSpy.mock.calls.map((c) => c[0])).toEqual(
+        expect.arrayContaining(["Playwright E2E summary: 20 passing, 0 skipped"]),
+      );
+
+      // Subsequent run with identical metrics must not call commit
+      execSpy.mockClear();
+      logSpy.mockClear();
+      expect(updateBadges({ rootDir: root, argv: ["--allow-partial"], env: {}, execFn: execSpy })).toBe(0);
       expect(execSpy).not.toHaveBeenCalled();
       expect(logSpy.mock.calls.map((c) => c[0])).toEqual(
         expect.arrayContaining([
           "Coverage summary: 91.2% (green)",
-          "Playwright E2E summary: 500 passing, 0 skipped",
+          "Playwright E2E summary: 20 passing, 0 skipped",
         ]),
       );
     });
 
-    it("returns exit code 1 on corrupt JSON, strict missing coverage, or commit failure", () => {
+    it("resolves commit runner and fails closed on commit error or corrupt JSON", () => {
       const root = createTempRepo();
       tempDirs.push(root);
       writeFileSync(join(root, "README.md"), "# No anchor\n");
@@ -175,15 +239,15 @@ describe("scripts/update-badges.ts", () => {
       writeCoverageJson(root, "{corrupt");
       expect(updateBadges({ rootDir: root, argv: ["--no-commit"], env: {} })).toBe(1);
 
-      writeCoverageJson(root, { total: { lines: { pct: 90 } } });
-      writeFileSync(
-        join(root, "README.md"),
-        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)\n",
-      );
+      const agentsCommit = join(root, ".agents", "scripts", "commit.ts");
+      mkdirSync(join(root, ".agents", "scripts"), { recursive: true });
+      writeFileSync(agentsCommit, "// stub\n");
+      expect(resolveCommitRunner(root)).toEqual({ kind: "bun", script: agentsCommit });
+
       const failingExec = vi.fn(() => {
         throw new Error("git failed");
       });
-      expect(updateBadges({ rootDir: root, argv: [], env: {}, execFn: failingExec })).toBe(1);
+      expect(commitUpdatedBadges(root, ["README.md"], failingExec)).toBe(false);
     });
   });
 });
