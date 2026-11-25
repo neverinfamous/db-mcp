@@ -26,13 +26,7 @@ interface LazyRedisClient {
   disconnect?: () => unknown;
 }
 
-type JsLexMode =
-  | "normal"
-  | "single"
-  | "double"
-  | "template"
-  | "lineComment"
-  | "blockComment";
+type JsLexMode = "normal" | "single" | "double" | "template" | "lineComment" | "blockComment";
 
 function advanceQuotedLiteral(
   code: string,
@@ -115,25 +109,30 @@ function stripJsComments(code: string): string {
   return out;
 }
 
+function toRedactedError(err: unknown): Error {
+  return new Error(redactString(err instanceof Error ? err.message : String(err)));
+}
+
 /**
  * Security manager for Code Mode executions
  */
 export class CodeModeSecurityManager {
   private readonly config: SecurityConfig;
-  private readonly rateLimitMap = new Map<
-    string,
-    { count: number; resetTime: number }
-  >();
+  private readonly redisUrl: string | undefined;
+  private readonly rateLimitMap = new Map<string, { count: number; resetTime: number }>();
   private redisClient?: LazyRedisClient | undefined;
   private redisInitPromise?: Promise<void> | undefined;
+  private lastRedisRetryAt = 0;
   private closed = false;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
+  private static readonly REDIS_RETRY_COOLDOWN_MS = 10_000;
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
     const redisUrl = process.env["REDIS_URL"];
+    this.redisUrl = redisUrl !== undefined && redisUrl !== "" ? redisUrl : undefined;
     if (
-      (redisUrl === undefined || redisUrl === "") &&
+      this.redisUrl === undefined &&
       process.env["NODE_ENV"] === "production" &&
       process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
     ) {
@@ -142,56 +141,76 @@ export class CodeModeSecurityManager {
       );
     }
 
-    this.cleanupTimer = setInterval(
-      () => this.cleanupRateLimits(),
-      5 * 60 * 1000,
-    );
+    this.cleanupTimer = setInterval(() => this.cleanupRateLimits(), 5 * 60 * 1000);
     this.cleanupTimer.unref();
 
-    if (redisUrl !== undefined && redisUrl !== "") {
-      this.redisInitPromise = import("redis")
-        .then(async ({ createClient }) => {
-          if (this.closed) return;
-          const client = createClient({
-            url: redisUrl,
-            socket: {
-              connectTimeout: 5000,
-              reconnectStrategy: (retries: number) =>
-                retries >= 3 ? false : Math.min(retries * 200, 1000),
-            },
-          });
-          client.on("error", (err: unknown) => {
-            const safeMsg = redactString(
-              err instanceof Error ? err.message : String(err),
-            );
-            logger.error("Redis client error in CodeModeSecurityManager", {
-              module: "CODEMODE",
-              error: new Error(safeMsg),
-            });
-          });
-          this.redisClient = client;
-          await client.connect();
-          if (this.closed) {
-            this.redisClient = undefined;
-            await client.quit().catch(() => client.disconnect?.());
-          }
-        })
-        .catch((err: unknown) => {
-          this.redisClient = undefined;
-          this.redisInitPromise = undefined;
-          const safeMsg = redactString(
-            err instanceof Error ? err.message : String(err),
-          );
-          logger.error("Redis connection failed in CodeModeSecurityManager", {
-            module: "CODEMODE",
-            error: new Error(safeMsg),
-          });
-        });
+    if (this.redisUrl !== undefined) {
+      this.initRedisClient();
     } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
       logger.warn(
         "SECURITY WARNING: Using in-memory rate limit store for Code Mode due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
         { module: "CODEMODE" },
       );
+    }
+  }
+
+  private initRedisClient(): void {
+    if (this.closed || this.redisUrl === undefined || this.redisClient !== undefined || this.redisInitPromise !== undefined) {
+      return;
+    }
+    this.lastRedisRetryAt = Date.now();
+    const redisUrl = this.redisUrl;
+    this.redisInitPromise = import("redis")
+      .then(async ({ createClient }) => {
+        if (this.closed) return;
+        const client = createClient({
+          url: redisUrl,
+          socket: {
+            connectTimeout: 5000,
+            reconnectStrategy: (retries: number) =>
+              retries >= 3 ? false : Math.min(retries * 200, 1000),
+          },
+        });
+        client.on("error", (err: unknown) => {
+          logger.error("Redis client error in CodeModeSecurityManager", {
+            module: "CODEMODE",
+            error: toRedactedError(err),
+          });
+        });
+        this.redisClient = client;
+        try {
+          await client.connect();
+        } catch (connectErr: unknown) {
+          this.redisClient = undefined;
+          await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+          throw connectErr;
+        }
+        if (this.closed) {
+          this.redisClient = undefined;
+          await client.quit().catch(() => client.disconnect?.());
+        }
+      })
+      .catch((err: unknown) => {
+        this.redisClient = undefined;
+        logger.error("Redis connection failed in CodeModeSecurityManager", {
+          module: "CODEMODE",
+          error: toRedactedError(err),
+        });
+      })
+      .finally(() => {
+        this.redisInitPromise = undefined;
+      });
+  }
+
+  private maybeRetryRedis(): void {
+    if (
+      !this.closed &&
+      this.redisUrl !== undefined &&
+      this.redisClient === undefined &&
+      this.redisInitPromise === undefined &&
+      Date.now() - this.lastRedisRetryAt >= CodeModeSecurityManager.REDIS_RETRY_COOLDOWN_MS
+    ) {
+      this.initRedisClient();
     }
   }
 
@@ -243,6 +262,7 @@ export class CodeModeSecurityManager {
    * @returns true if within limits, false if rate limited
    */
   async checkRateLimit(clientId: string): Promise<boolean> {
+    this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
         const windowMs = 60000;
@@ -252,9 +272,10 @@ export class CodeModeSecurityManager {
           await this.redisClient.pExpire(key, windowMs);
         }
         return current <= this.config.maxExecutionsPerMinute;
-      } catch (err) {
+      } catch (err: unknown) {
         logger.error("Redis rate limit error, falling back to memory", {
-          error: err instanceof Error ? err : new Error(String(err)),
+          module: "CODEMODE",
+          error: toRedactedError(err),
         });
       }
     }
@@ -300,14 +321,18 @@ export class CodeModeSecurityManager {
    * Get remaining rate limit for a client
    */
   async getRateLimitRemaining(clientId: string): Promise<number> {
+    this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
         const key = `codemode:rl:${clientId}`;
         const current = await this.redisClient.get(key);
         const count = current ? parseInt(current, 10) : 0;
         return Math.max(0, this.config.maxExecutionsPerMinute - count);
-      } catch {
-        // Fall back to memory
+      } catch (err: unknown) {
+        logger.debug("Redis rate limit remaining check failed, falling back to memory", {
+          module: "CODEMODE",
+          error: toRedactedError(err),
+        });
       }
     }
 
@@ -450,9 +475,7 @@ export class CodeModeSecurityManager {
         } catch (err: unknown) {
           logger.warning("Error closing Redis client in CodeModeSecurityManager", {
             module: "CODEMODE",
-            error: new Error(
-              redactString(err instanceof Error ? err.message : String(err)),
-            ),
+            error: toRedactedError(err),
           });
           await Promise.resolve(client.disconnect?.()).catch(() => undefined);
         }

@@ -503,5 +503,100 @@ describe("CodeModeSecurityManager", () => {
         if (prevForce !== undefined) process.env["FORCE_IN_MEMORY_RATE_LIMIT"] = prevForce;
       }
     });
+
+    it("cleans up failed Redis connect via disconnect(), retries after cooldown, and redacts rate-limit errors", async () => {
+      const disconnect1 = vi.fn().mockResolvedValue(undefined);
+      const connect1 = vi
+        .fn()
+        .mockRejectedValue(
+          new Error("ECONNREFUSED redis://user:initSecretPass@localhost:6379"),
+        );
+      const client1 = {
+        isOpen: false,
+        on: vi.fn(),
+        incr: vi.fn(),
+        pExpire: vi.fn(),
+        get: vi.fn(),
+        connect: connect1,
+        quit: vi.fn().mockResolvedValue("OK"),
+        disconnect: disconnect1,
+      };
+
+      const incr2 = vi
+        .fn()
+        .mockResolvedValueOnce(1)
+        .mockRejectedValueOnce(
+          new Error("ERR auth redis://user:superSecretPass@localhost:6379"),
+        );
+      const pExpire2 = vi.fn().mockResolvedValue(1);
+      const quit2 = vi.fn().mockResolvedValue("OK");
+      const client2 = {
+        isOpen: true,
+        on: vi.fn(),
+        incr: incr2,
+        pExpire: pExpire2,
+        get: vi.fn().mockResolvedValue("1"),
+        connect: vi.fn().mockResolvedValue(undefined),
+        quit: quit2,
+        disconnect: vi.fn(),
+      };
+
+      let callCount = 0;
+      const createClient = vi.fn(() => {
+        callCount += 1;
+        return callCount === 1 ? client1 : client2;
+      });
+      vi.doMock("redis", () => ({ createClient }));
+
+      const errSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+      let nowMs = 1_000_000;
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+      const prevRedisUrl = process.env["REDIS_URL"];
+      process.env["REDIS_URL"] = "redis://user:initSecretPass@localhost:6379";
+
+      const mgr = new CodeModeSecurityManager({ maxExecutionsPerMinute: 5 });
+      try {
+        // Wait for initial lazy import + failed connect to settle
+        await vi.waitFor(() => {
+          expect(disconnect1).toHaveBeenCalledTimes(1);
+        });
+        expect(createClient).toHaveBeenCalledTimes(1);
+
+        // Before cooldown elapses: falls back to memory without retrying Redis
+        nowMs += 5_000;
+        await expect(mgr.checkRateLimit("client-a")).resolves.toBe(true);
+        expect(createClient).toHaveBeenCalledTimes(1);
+
+        // After 10s cooldown: triggers retry, connects client2, and uses Redis on next call
+        nowMs += 6_000;
+        await expect(mgr.checkRateLimit("client-a")).resolves.toBe(true);
+        await vi.waitFor(() => {
+          expect(client2.connect).toHaveBeenCalledTimes(1);
+        });
+        expect(createClient).toHaveBeenCalledTimes(2);
+
+        await expect(mgr.checkRateLimit("client-a")).resolves.toBe(true);
+        expect(incr2).toHaveBeenCalledTimes(1);
+        expect(pExpire2).toHaveBeenCalledWith("codemode:rl:client-a", 60000);
+
+        // Redis incr() failure falls back to memory and logs redacted error
+        await expect(mgr.checkRateLimit("client-a")).resolves.toBe(true);
+        expect(incr2).toHaveBeenCalledTimes(2);
+        const lastErrCall = errSpy.mock.calls.at(-1);
+        expect(lastErrCall?.[0]).toBe(
+          "Redis rate limit error, falling back to memory",
+        );
+        const loggedCtx = lastErrCall?.[1] as { module?: string; error?: Error };
+        expect(loggedCtx.module).toBe("CODEMODE");
+        expect(loggedCtx.error?.message).not.toContain("superSecretPass");
+      } finally {
+        nowSpy.mockRestore();
+        errSpy.mockRestore();
+        await mgr.close();
+        if (prevRedisUrl === undefined) delete process.env["REDIS_URL"];
+        else process.env["REDIS_URL"] = prevRedisUrl;
+        vi.doUnmock("redis");
+      }
+    });
   });
 });
