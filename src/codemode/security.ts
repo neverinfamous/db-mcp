@@ -204,12 +204,20 @@ export class CodeModeSecurityManager {
 
   private maybeRetryRedis(): void {
     if (
-      !this.closed &&
-      this.redisUrl !== undefined &&
-      this.redisClient === undefined &&
-      this.redisInitPromise === undefined &&
-      Date.now() - this.lastRedisRetryAt >= CodeModeSecurityManager.REDIS_RETRY_COOLDOWN_MS
+      this.closed ||
+      this.redisUrl === undefined ||
+      this.redisInitPromise !== undefined ||
+      Date.now() - this.lastRedisRetryAt <
+        CodeModeSecurityManager.REDIS_RETRY_COOLDOWN_MS
     ) {
+      return;
+    }
+    if (this.redisClient !== undefined && !this.redisClient.isOpen) {
+      const stale = this.redisClient;
+      this.redisClient = undefined;
+      void Promise.resolve(stale.disconnect?.()).catch(() => undefined);
+    }
+    if (this.redisClient === undefined) {
       this.initRedisClient();
     }
   }

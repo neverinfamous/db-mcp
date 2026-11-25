@@ -37,6 +37,7 @@ services:
         max-file: "3"
     environment:
       - NODE_ENV=development
+      - MCP_ALLOW_INSECURE_NON_LOOPBACK=true
       - ALLOWED_HOSTS=localhost,127.0.0.1,db-mcp,db-mcp-monitoring,host.docker.internal,${WINDOWS_HOST_IP:-host.docker.internal}
       - LOG_LEVEL=debug
     command: >

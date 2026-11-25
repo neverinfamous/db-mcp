@@ -80,6 +80,28 @@ async function connectLazyRedisStore(
   return inner;
 }
 
+const REDIS_RETRY_COOLDOWN_MS = 10_000;
+const REDIS_COOLDOWN_ERR =
+  "Redis rate-limit store unavailable (retry cooldown active)";
+
+async function closeLazyRedisClient(client: LazyRedisClient): Promise<void> {
+  if (!client.isOpen) {
+    await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+    return;
+  }
+  try {
+    await client.quit();
+  } catch (err: unknown) {
+    logger.warn("Error closing Redis rate-limit client", {
+      module: "HTTP",
+      error: new Error(
+        redactString(err instanceof Error ? err.message : String(err)),
+      ),
+    });
+    await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+  }
+}
+
 /**
  * Create an express-rate-limit RedisStore wrapper that connects lazily, retries
  * transient startup failures, and closes gracefully on transport shutdown.
@@ -93,11 +115,24 @@ export function createLazyRedisStore(redisUrl: string): {
   let closed = false;
   let storePromise: Promise<Store> | undefined;
   let activeClient: LazyRedisClient | undefined;
+  let lastRetryAt = 0;
 
   const getOrCreateStore = (): Promise<Store> => {
-    if (resolvedStore !== undefined) return Promise.resolve(resolvedStore);
     if (closed) return Promise.reject(new Error("Redis rate-limit store closed"));
+    if (resolvedStore !== undefined && (activeClient === undefined || activeClient.isOpen)) {
+      return Promise.resolve(resolvedStore);
+    }
     if (storePromise !== undefined) return storePromise;
+    if (lastRetryAt > 0 && Date.now() - lastRetryAt < REDIS_RETRY_COOLDOWN_MS) {
+      return Promise.reject(new Error(REDIS_COOLDOWN_ERR));
+    }
+    if (resolvedStore !== undefined && activeClient !== undefined) {
+      resolvedStore = undefined;
+      const stale = activeClient;
+      activeClient = undefined;
+      void Promise.resolve(stale.disconnect?.()).catch(() => undefined);
+    }
+    lastRetryAt = Date.now();
     const pending = connectLazyRedisStore(redisUrl, {
       isClosed: () => closed,
       setClient: (client) => {
@@ -107,10 +142,16 @@ export function createLazyRedisStore(redisUrl: string): {
       onResolved: (inner) => {
         resolvedStore = inner;
       },
-    }).catch((err: unknown) => {
-      storePromise = undefined;
-      throw err;
-    });
+    }).then(
+      (inner) => {
+        storePromise = undefined;
+        return inner;
+      },
+      (err: unknown) => {
+        storePromise = undefined;
+        throw err;
+      },
+    );
     storePromise = pending;
     return pending;
   };
@@ -142,21 +183,7 @@ export function createLazyRedisStore(redisUrl: string): {
     if (activeClient !== undefined) {
       const client = activeClient;
       activeClient = undefined;
-      if (client.isOpen) {
-        try {
-          await client.quit();
-        } catch (err: unknown) {
-          logger.warn("Error closing Redis rate-limit client", {
-            module: "HTTP",
-            error: new Error(
-              redactString(err instanceof Error ? err.message : String(err)),
-            ),
-          });
-          await Promise.resolve(client.disconnect?.()).catch(() => undefined);
-        }
-      } else {
-        await Promise.resolve(client.disconnect?.()).catch(() => undefined);
-      }
+      await closeLazyRedisClient(client);
     }
   };
 

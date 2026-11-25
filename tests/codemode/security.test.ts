@@ -598,5 +598,79 @@ describe("CodeModeSecurityManager", () => {
         vi.doUnmock("redis");
       }
     });
+
+    it("recovers after post-connect permanent Redis disconnect once cooldown elapses", async () => {
+      const disconnect1 = vi.fn().mockResolvedValue(undefined);
+      const client1 = {
+        isOpen: true,
+        on: vi.fn(),
+        incr: vi.fn().mockResolvedValue(1),
+        pExpire: vi.fn().mockResolvedValue(1),
+        get: vi.fn().mockResolvedValue("1"),
+        connect: vi.fn().mockResolvedValue(undefined),
+        quit: vi.fn().mockResolvedValue("OK"),
+        disconnect: disconnect1,
+      };
+
+      const incr2 = vi.fn().mockResolvedValue(1);
+      const client2 = {
+        isOpen: true,
+        on: vi.fn(),
+        incr: incr2,
+        pExpire: vi.fn().mockResolvedValue(1),
+        get: vi.fn().mockResolvedValue("1"),
+        connect: vi.fn().mockResolvedValue(undefined),
+        quit: vi.fn().mockResolvedValue("OK"),
+        disconnect: vi.fn().mockResolvedValue(undefined),
+      };
+
+      let callCount = 0;
+      const createClient = vi.fn(() => {
+        callCount += 1;
+        return callCount === 1 ? client1 : client2;
+      });
+      vi.doMock("redis", () => ({ createClient }));
+
+      let nowMs = 2_000_000;
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+      const prevRedisUrl = process.env["REDIS_URL"];
+      process.env["REDIS_URL"] = "redis://localhost:6379";
+
+      const mgr = new CodeModeSecurityManager({ maxExecutionsPerMinute: 5 });
+      try {
+        await vi.waitFor(() => {
+          expect(client1.connect).toHaveBeenCalledTimes(1);
+        });
+        await expect(mgr.checkRateLimit("client-b")).resolves.toBe(true);
+        expect(client1.incr).toHaveBeenCalledTimes(1);
+
+        // Simulate post-connect permanent disconnect (reconnectStrategy exhausted)
+        client1.isOpen = false;
+
+        // Before 10s cooldown: falls back to memory without creating a new client
+        nowMs += 4_000;
+        await expect(mgr.checkRateLimit("client-b")).resolves.toBe(true);
+        expect(createClient).toHaveBeenCalledTimes(1);
+        expect(disconnect1).not.toHaveBeenCalled();
+
+        // After 10s cooldown: disconnects stale client and reconnects a fresh client
+        nowMs += 7_000;
+        await expect(mgr.checkRateLimit("client-b")).resolves.toBe(true);
+        await vi.waitFor(() => {
+          expect(client2.connect).toHaveBeenCalledTimes(1);
+        });
+        expect(disconnect1).toHaveBeenCalledTimes(1);
+        expect(createClient).toHaveBeenCalledTimes(2);
+
+        await expect(mgr.checkRateLimit("client-b")).resolves.toBe(true);
+        expect(incr2).toHaveBeenCalledTimes(1);
+      } finally {
+        nowSpy.mockRestore();
+        await mgr.close();
+        if (prevRedisUrl === undefined) delete process.env["REDIS_URL"];
+        else process.env["REDIS_URL"] = prevRedisUrl;
+        vi.doUnmock("redis");
+      }
+    });
   });
 });
