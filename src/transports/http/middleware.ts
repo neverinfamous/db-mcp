@@ -6,9 +6,7 @@
  */
 
 import cors from "cors";
-import rateLimit from "express-rate-limit";
-import RedisStore from "rate-limit-redis";
-import { createClient } from "redis";
+import rateLimit, { type Options, type Store } from "express-rate-limit";
 import type { Request, Response } from "express";
 import {
   DEFAULT_RATE_LIMIT_WINDOW_MS,
@@ -282,6 +280,45 @@ export function setupCors(state: HttpTransportState): void {
 /**
  * Set up per-IP sliding-window rate limiting using express-rate-limit
  */
+function createLazyRedisStore(redisUrl: string): Store {
+  let savedOptions: Options | undefined;
+  let resolvedStore: Store | undefined;
+
+  const storePromise: Promise<Store> = Promise.all([
+    import("redis"),
+    import("rate-limit-redis"),
+  ]).then(([{ createClient }, { default: RedisStore }]) => {
+    const redisClient = createClient({ url: redisUrl });
+    redisClient.connect().catch((err: unknown) => {
+      logger.error("Redis connection failed", {
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    });
+    const inner: Store = new RedisStore({
+      sendCommand: (...args: string[]) => redisClient.sendCommand(args),
+    });
+    resolvedStore = inner;
+    if (savedOptions !== undefined) {
+      void inner.init?.(savedOptions);
+    }
+    return inner;
+  });
+
+  return {
+    localKeys: false,
+    init(options: Options): void {
+      savedOptions = options;
+      if (resolvedStore !== undefined) {
+        void resolvedStore.init?.(options);
+      }
+    },
+    increment: async (key: string) => (await storePromise).increment(key),
+    decrement: async (key: string) => (await storePromise).decrement(key),
+    resetKey: async (key: string) => (await storePromise).resetKey(key),
+    get: async (key: string) => (await storePromise).get?.(key),
+  };
+}
+
 export function setupRateLimiting(state: HttpTransportState): void {
   if (!state.app) return;
 
@@ -295,17 +332,10 @@ export function setupRateLimiting(state: HttpTransportState): void {
   // L-4: Clamp max requests to a safe range (1 to 10000)
   const maxRequests = Math.max(1, Math.min(safeParsedMax, 10000));
   // M-4: Warning: The default express-rate-limit in-memory store is per-process.
-  let store;
-  if (process.env["REDIS_URL"]) {
-    const redisClient = createClient({ url: process.env["REDIS_URL"] });
-    redisClient.connect().catch((err: unknown) => {
-      logger.error("Redis connection failed", {
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
-    });
-    store = new RedisStore({
-      sendCommand: (...args: string[]) => redisClient.sendCommand(args),
-    });
+  let store: Store | undefined;
+  const redisUrl = process.env["REDIS_URL"];
+  if (redisUrl !== undefined && redisUrl !== "") {
+    store = createLazyRedisStore(redisUrl);
     logger.info("Configured RedisStore for rate limiting", { module: "HTTP" });
   } else if (
     process.env["NODE_ENV"] === "production" &&

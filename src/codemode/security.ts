@@ -12,10 +12,16 @@ import {
   type ExecutionRecord,
   type SandboxResult,
 } from "./types.js";
-import { createClient, type RedisClientType } from "redis";
 import { SENSITIVE_KEY_PATTERN, redactObject } from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { sanitizePromptInjection } from "../utils/index.js";
+
+interface LazyRedisClient {
+  readonly isOpen: boolean;
+  incr(key: string): Promise<number>;
+  pExpire(key: string, milliseconds: number): Promise<number | boolean>;
+  get(key: string): Promise<string | null>;
+}
 
 type JsLexMode =
   | "normal"
@@ -115,18 +121,24 @@ export class CodeModeSecurityManager {
     string,
     { count: number; resetTime: number }
   >();
-  private redisClient?: RedisClientType;
+  private redisClient?: LazyRedisClient;
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
     setInterval(() => this.cleanupRateLimits(), 5 * 60 * 1000).unref();
-    if (process.env["REDIS_URL"]) {
-      this.redisClient = createClient({ url: process.env["REDIS_URL"] });
-      this.redisClient.connect().catch((err: unknown) => {
-        logger.error("Redis connection failed in CodeModeSecurityManager", {
-          error: err instanceof Error ? err : new Error(String(err)),
+    const redisUrl = process.env["REDIS_URL"];
+    if (redisUrl !== undefined && redisUrl !== "") {
+      void import("redis")
+        .then(({ createClient }) => {
+          const client = createClient({ url: redisUrl });
+          this.redisClient = client;
+          return client.connect();
+        })
+        .catch((err: unknown) => {
+          logger.error("Redis connection failed in CodeModeSecurityManager", {
+            error: err instanceof Error ? err : new Error(String(err)),
+          });
         });
-      });
     } else if (
       process.env["NODE_ENV"] === "production" &&
       process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"

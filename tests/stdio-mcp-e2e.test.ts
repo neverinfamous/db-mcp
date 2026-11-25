@@ -45,6 +45,8 @@ async function createStdioClient(
     env: buildCleanEnv(envExtra),
     stderr: "pipe",
   });
+  // Drain child stderr so OS pipe backpressure never blocks stdio logging/audit writes
+  transport.stderr?.resume();
   const client = new Client(
     { name: "vitest-stdio-e2e", version: "1.0.0" },
     { capabilities: {} },
