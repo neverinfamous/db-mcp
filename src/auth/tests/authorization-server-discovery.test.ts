@@ -13,9 +13,13 @@ import {
 
 const mockFetch = vi.hoisted(() => vi.fn());
 
-vi.mock("../jwks-ssrf-guard.js", () => ({
-  createSsrfSafeFetch: vi.fn(() => mockFetch),
-}));
+vi.mock("../jwks-ssrf-guard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../jwks-ssrf-guard.js")>();
+  return {
+    ...actual,
+    createSsrfSafeFetch: vi.fn(() => mockFetch),
+  };
+});
 
 describe("AuthorizationServerDiscovery", () => {
   beforeEach(() => {
