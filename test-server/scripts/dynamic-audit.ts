@@ -102,6 +102,48 @@ function checkOnDiskParity(dir: TestDirectory, entries: typeof TEST_FILES): stri
   return issues;
 }
 
+const HARDCODED_PATH_EXTS = new Set(['.md', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
+const HARDCODED_USER_PATH_RE =
+  /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/)/i;
+
+/** Recursively collects auditable files under a root directory. */
+function collectFilesForPathAudit(dir: string, out: string[]): void {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === '.git') continue;
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectFilesForPathAudit(fullPath, out);
+      continue;
+    }
+    if (entry.isFile() && HARDCODED_PATH_EXTS.has(path.extname(entry.name).toLowerCase())) {
+      out.push(fullPath);
+    }
+  }
+}
+
+/** Ensures test templates, scripts, guides, and generated markdown contain no hardcoded user paths. */
+function checkPathNeutrality(rootDir: string): string[] {
+  const files: string[] = [];
+  collectFilesForPathAudit(rootDir, files);
+  const issues: string[] = [];
+
+  for (const filePath of files) {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i] ?? '';
+      const match = HARDCODED_USER_PATH_RE.exec(line);
+      if (match !== null) {
+        const rel = path.relative(rootDir, filePath).replace(/\\/g, '/');
+        issues.push(`${rel}:${String(i + 1)}: ${match[0]}`);
+        break;
+      }
+    }
+  }
+
+  return issues;
+}
+
 function runAudit(): void {
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
   const allGroupTools = new Set(
@@ -147,6 +189,20 @@ function runAudit(): void {
         `Directory ${dir}: OK (${entries.length} files, ${toolsInDir.size} tools, partial=${expectedPartial})`,
       );
     }
+  }
+
+  const pathIssues = checkPathNeutrality(TEST_DIR);
+  if (pathIssues.length > 0) {
+    hasError = true;
+    console.log(`\nPath neutrality audit FAILED (${String(pathIssues.length)} file(s)):`);
+    for (const issue of pathIssues.slice(0, 20)) {
+      console.log(`  ${issue}`);
+    }
+    if (pathIssues.length > 20) {
+      console.log(`  ... and ${String(pathIssues.length - 20)} more`);
+    }
+  } else {
+    console.log('Path neutrality (test-server/): OK (0 hardcoded user paths)');
   }
 
   if (hasError) {
