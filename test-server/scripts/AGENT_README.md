@@ -12,7 +12,7 @@
 2. **Suite Mode Partials (`scripts/content/*.content.md`):**
    - Determinative (Zero Fuzzing): `test-codemode.content.md`, `test-advanced.content.md`, `test-tool-groups.content.md`.
    - Fuzzy (Thorough Fuzzing): `test-usability-fuzzing.content.md`, `test-usability-direct.content.md`.
-3. **Templates & Coordinator Rules:** Edit `scripts/lib/render-template.ts` or `scripts/generate-tests.ts`.
+3. **Templates & Coordinator Rules:** Edit `scripts/lib/render-template.ts` or `scripts/lib/generator-core.ts`.
 4. **Regenerate & Audit (Sequential `pnpm` Commands):**
    ```powershell
    Set-Location '<repo_root>'; pnpm exec tsx test-server/scripts/generate-tests.ts

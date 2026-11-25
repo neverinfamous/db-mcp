@@ -276,3 +276,75 @@ export function groupManifestByDirectory(
 
   return byDir;
 }
+
+export function validateManifestEntries(
+  entries: readonly TestFileEntry[],
+  groupsRecord: Record<string, string[]>,
+): string[] {
+  const issues: string[] = [];
+  const validDirs = new Set<string>(ALL_TEST_DIRECTORIES);
+  const allValidTools = new Set(Object.values(groupsRecord).flat());
+  const seenFilesByDir = new Map<string, Set<string>>();
+  const seenToolsByDir = new Map<string, Set<string>>();
+
+  for (const entry of entries) {
+    if (!validDirs.has(entry.directory)) {
+      issues.push(
+        `Unknown directory '${String(entry.directory)}' in file '${entry.filename}'.`,
+      );
+      continue;
+    }
+
+    let seenFiles = seenFilesByDir.get(entry.directory);
+    if (!seenFiles) {
+      seenFiles = new Set();
+      seenFilesByDir.set(entry.directory, seenFiles);
+    }
+    if (seenFiles.has(entry.filename)) {
+      issues.push(
+        `Duplicate manifest filename '${entry.filename}' in directory '${entry.directory}'.`,
+      );
+    }
+    seenFiles.add(entry.filename);
+
+    const groupTools = Object.hasOwn(groupsRecord, entry.group)
+      ? new Set(groupsRecord[entry.group])
+      : null;
+    if (!groupTools) {
+      issues.push(`Unknown group '${entry.group}' in file '${entry.filename}'.`);
+      continue;
+    }
+
+    let seenTools = seenToolsByDir.get(entry.directory);
+    if (!seenTools) {
+      seenTools = new Set();
+      seenToolsByDir.set(entry.directory, seenTools);
+    }
+
+    for (const tool of entry.tools) {
+      if (!tool.startsWith('sqlite_')) {
+        issues.push(
+          `Tool '${tool}' in '${entry.directory}/${entry.filename}' must start with 'sqlite_'.`,
+        );
+      }
+      const stripped = tool.replace(/^sqlite_/, '');
+      if (!allValidTools.has(stripped)) {
+        issues.push(
+          `Tool '${tool}' in '${entry.directory}/${entry.filename}' does not exist in TOOL_GROUPS.`,
+        );
+      } else if (!groupTools.has(stripped)) {
+        issues.push(
+          `Tool '${tool}' in '${entry.directory}/${entry.filename}' does not belong to group '${entry.group}'.`,
+        );
+      }
+      if (seenTools.has(tool)) {
+        issues.push(
+          `Duplicate tool '${tool}' in '${entry.directory}' (${entry.filename}).`,
+        );
+      }
+      seenTools.add(tool);
+    }
+  }
+
+  return issues;
+}

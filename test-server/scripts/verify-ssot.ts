@@ -2,11 +2,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_FILES } from './test-manifest.ts';
-import { ALL_TEST_DIRECTORIES } from './lib/generator-core.ts';
+import {
+  ALL_TEST_DIRECTORIES,
+  validateManifestEntries,
+} from './lib/generator-core.ts';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 
-const outPath =
-  process.argv[2] || path.join(os.tmpdir(), 'db-mcp-ssot-mapping.md');
+const rawOutArg = process.argv[2];
+if (rawOutArg !== undefined && rawOutArg.trim() === '') {
+  console.error('verify-ssot.ts: output path argument cannot be blank.');
+  process.exit(1);
+}
+const outPath = rawOutArg ?? path.join(os.tmpdir(), 'db-mcp-ssot-mapping.md');
 
 const allToolsInGroups = new Set<string>();
 const nonCodemodeToolsInGroups = new Set<string>();
@@ -54,6 +61,8 @@ for (const entry of TEST_FILES) {
   }
 }
 
+const manifestIssues = validateManifestEntries(TEST_FILES, groupsRecord);
+
 const missingTools = [...allToolsInGroups].filter((t) => !toolsInManifest.has(t));
 const extraTools = [...toolsInManifest].filter((t) => !allToolsInGroups.has(t));
 
@@ -84,12 +93,16 @@ if (perDirIssues.length > 0) {
 if (groupIssues.length > 0) {
   console.log('Group Membership Issues:', groupIssues);
 }
+if (manifestIssues.length > 0) {
+  console.log('Manifest Integrity Issues:', manifestIssues);
+}
 
 if (
   missingTools.length > 0 ||
   extraTools.length > 0 ||
   perDirIssues.length > 0 ||
-  groupIssues.length > 0
+  groupIssues.length > 0 ||
+  manifestIssues.length > 0
 ) {
   process.exitCode = 1;
 } else {

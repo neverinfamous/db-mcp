@@ -666,7 +666,7 @@ Performance benchmarks measure framework overhead on critical hot paths using [V
 - **Schema cache hits:** ~4.8–6.0M ops/sec — metadata and schema cache lookups avoid redundant queries (~0.2 µs)
 - **Debug log (filtered):** ~10.1M ops/sec — disabled log levels are true no-ops (~0.1 µs)
 - **Code Mode security:** ~355K validations/sec for typical short code (~2.9 µs), with blocked patterns rejected in ~0.6 µs (~1.71M ops/sec)
-- **Sandbox execution:** ~208–413 executions/sec — trivial code round-trips through the isolated worker/V8 sandbox in ~2.5–2.7 ms (~5.2 ms with full 13-group API bindings)
+- **Sandbox execution:** ~208–413 executions/sec — trivial code round-trips through the isolated V8 sandbox (`isolated-vm`) in ~2.5–2.7 ms (~5.2 ms with full 13-group API bindings)
 
 ```bash
 pnpm run bench            # Run all benchmarks

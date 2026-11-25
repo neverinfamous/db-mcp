@@ -186,7 +186,7 @@ function resolvePreferredTableRow(
 export async function validateTableExists(
   adapter: SqliteAdapter,
   tableName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ schema: string; table: string }> {
   validateIdentifierReference(tableName);
   const trimmedTableName = tableName.trim();

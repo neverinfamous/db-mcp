@@ -256,7 +256,7 @@ export async function validateColumnExists(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const resolved = await validateTableExists(adapter, tableName, allowSwappedSchema);
   const schema: string | null = resolved.schema;
@@ -380,7 +380,7 @@ export async function validateColumnsExist(
   adapter: SqliteAdapter,
   tableName: string,
   columnNames: string[],
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string[]> {
   const resolved = await validateTableExists(adapter, tableName, allowSwappedSchema);
   const existingColumns = await fetchTableColumnMap(

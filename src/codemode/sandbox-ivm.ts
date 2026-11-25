@@ -14,6 +14,17 @@ interface RpcState {
   ended: boolean;
 }
 
+function formatConsoleArg(arg: unknown): string {
+  if (typeof arg !== "object" || arg === null) {
+    return String(arg);
+  }
+  try {
+    return JSON.stringify(arg);
+  } catch {
+    return Object.prototype.toString.call(arg);
+  }
+}
+
 function setupIsolateConsole(
   ivmLib: typeof ivm,
   context: ivm.Context,
@@ -22,11 +33,7 @@ function setupIsolateConsole(
 ): ivm.Reference<unknown> {
   const logRef = new ivmLib.Reference((level: string, ...args: unknown[]) => {
     if (logs.length >= MAX_LOGS) return;
-    const msg = args
-      .map((a) =>
-        typeof a === "object" && a !== null ? JSON.stringify(a) : String(a),
-      )
-      .join(" ");
+    const msg = args.map((a) => formatConsoleArg(a)).join(" ");
     const truncatedMsg =
       msg.length > MAX_LOG_LENGTH
         ? msg.substring(0, MAX_LOG_LENGTH) + "... [TRUNCATED]"

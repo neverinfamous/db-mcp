@@ -27,7 +27,7 @@
 > - Do not autonomously retry on missing files.
 
 > **Baseline DB Note**:
-> - Pre-seeded `data/test.db` contains `13` baseline objects in `sqlite://tables` (`12` tables + `test_view_jsonb_docs`).
+> - Pre-seeded `data/test.db` exposes `13` non-system/non-FTS objects in `sqlite://tables` (`12` tables + `test_view_jsonb_docs`); running `node test-server/scripts/reset-database.mjs` seeds `25` user objects from `test-database.sql` (`20` tables, `3` FTS5 virtual tables, `2` views).
 > - Target `schema: "temp"` (`temp_audit_*`) for live mutations, or wrap temporary `main` objects and baseline-row edits in `try/finally` drops before finishing.
 
 > [!IMPORTANT]
@@ -89,7 +89,7 @@
 > 2. **Strict Schema Adherence (No Usability Fuzzing)**: This suite is **NOT** open-ended fuzzing (`test-usability` and `test-usability-direct` cover fuzzing). Strictly adhere to documented tool schemas in `tool-reference.md` and `src/adapters/sqlite/schemas/`. Do **NOT** pass undocumented parameter aliases, wrong parameter types to test coercions, nested wrapper objects, or synthetic multi-dot identifier collisions.
 > 3. **Exhaustive Happy Path, Options & Boundary Coverage**: Exercise primary happy paths, optional parameters/enums/defaults, realistic domain data (no lazy placeholders like `foo` or `bar`), empty tables, `NULL`s, Unicode/special characters, numeric boundaries, and Native (`188`) vs. WASM (`162`) capability parity.
 > 4. **Deterministic Validation & Domain Error Paths**: Test documented negative scenarios using valid schema structures (missing required fields, valid-type out-of-range values, non-existent tables/columns, constraint violations, invalid SQL/JSON path) and verify structured `{ success: false, error, code, category, suggestion, recoverable }` errors (zero `"received symbol"`, raw stack traces, or raw MCP `-32602`). Verify Direct MCP isolation (`context.isCodeMode !== true`, `allowSwappedSchema = false`).
-> 5. **Bounded Code Fixes & Baseline DB Preservation**: Only apply a code fix if a **schema-compliant** call fails, produces incorrect SQLite results, or leaks an unhandled exception. Under partial `--tool-filter` groups without `sqlite_drop_table`, target `schema: "temp"` for live mutations so `data/test.db` remains at exact baseline (`13` objects). If you modify any handler or validation logic, run the corresponding Vitest unit tests (`pnpm exec vitest run tests/adapters/sqlite/tools/...`).
+> 5. **Bounded Code Fixes & Baseline DB Preservation**: Only apply a code fix if a **schema-compliant** call fails, produces incorrect SQLite results, or leaks an unhandled exception. Under partial `--tool-filter` groups without `sqlite_drop_table`, target `schema: "temp"` for live mutations so `data/test.db` remains at baseline (pre-seeded `13` objects in `sqlite://tables`, or `25` user objects after `reset-database.mjs`). If you modify any handler or validation logic, run the corresponding Vitest unit tests (`pnpm exec vitest run tests/adapters/sqlite/tools/...`).
 
 ## Tasks
 

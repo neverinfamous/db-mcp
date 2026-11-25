@@ -68,6 +68,7 @@ function validateAst(
   node: unknown,
   parentType?: string,
   parentKey?: string,
+  parentComputed = false,
 ): void {
   if (node === null || node === undefined || typeof node !== "object") return;
   const nodeType =
@@ -78,10 +79,12 @@ function validateAst(
   if (nodeType === "MemberExpression") {
     validateMemberExpression(node);
   }
+  const isComputed = "computed" in node && node.computed === true;
   const isNonComputedPropertyKey =
-    (parentType === "MemberExpression" && parentKey === "property") ||
-    (parentType === "Property" && parentKey === "key") ||
-    (parentType === "MethodDefinition" && parentKey === "key");
+    !parentComputed &&
+    ((parentType === "MemberExpression" && parentKey === "property") ||
+      (parentType === "Property" && parentKey === "key") ||
+      (parentType === "MethodDefinition" && parentKey === "key"));
   if (
     nodeType === "Identifier" &&
     !isNonComputedPropertyKey &&
@@ -94,9 +97,9 @@ function validateAst(
   for (const [key, value] of Object.entries(node)) {
     if (key === "loc" || key === "start" || key === "end") continue;
     if (Array.isArray(value)) {
-      for (const item of value) validateAst(item, nodeType, key);
+      for (const item of value) validateAst(item, nodeType, key, isComputed);
     } else {
-      validateAst(value, nodeType, key);
+      validateAst(value, nodeType, key, isComputed);
     }
   }
 }

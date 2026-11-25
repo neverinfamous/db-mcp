@@ -4,11 +4,12 @@
  * Tests for the SQLite adapter core functionality.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../utils/test-adapter.js";
+import { SqliteAdapter } from "../../../src/adapters/sqlite/sqlite-adapter.js";
 
 describe("SqliteAdapter", () => {
   let adapter: TestAdapter;
@@ -264,6 +265,46 @@ describe("SqliteAdapter", () => {
       const schemas = await adapter.listSchemas();
 
       expect(schemas).toEqual(["main"]);
+    });
+  });
+
+  describe("getAvailableToolDefinitions", () => {
+    it("should filter all 7 sqlite_spatialite_* tools when geospatial capability is false", () => {
+      const wasmAdapter = new SqliteAdapter();
+      const baseTools = wasmAdapter.getToolDefinitions();
+      const syntheticSpatialiteTools = [
+        "sqlite_spatialite_load",
+        "sqlite_spatialite_create_table",
+        "sqlite_spatialite_query",
+        "sqlite_spatialite_analyze",
+        "sqlite_spatialite_index",
+        "sqlite_spatialite_transform",
+        "sqlite_spatialite_import",
+      ].map((name) => ({
+        name,
+        description: name,
+        group: "geo" as const,
+        inputSchema: {} as never,
+        handler: vi.fn(),
+      }));
+
+      vi.spyOn(wasmAdapter, "getToolDefinitions").mockReturnValueOnce([
+        ...baseTools,
+        ...syntheticSpatialiteTools,
+      ]);
+      vi.spyOn(wasmAdapter, "getCapabilities").mockReturnValueOnce({
+        ...wasmAdapter.getCapabilities(),
+        geospatial: false,
+      });
+
+      const availableNames = new Set(
+        wasmAdapter.getAvailableToolDefinitions().map((t) => t.name),
+      );
+
+      for (const tool of syntheticSpatialiteTools) {
+        expect(availableNames.has(tool.name)).toBe(false);
+      }
+      expect(availableNames.has("sqlite_geo_distance")).toBe(true);
     });
   });
 });

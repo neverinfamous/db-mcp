@@ -369,13 +369,13 @@ export class SqliteAdapter extends DatabaseAdapter {
       }
       if (!capabilities.geospatial) {
         const spatialiteTools = [
-          "sqlite_geo_load_spatialite",
-          "sqlite_geo_spatial_table",
-          "sqlite_geo_spatial_query",
-          "sqlite_geo_spatial_analysis",
-          "sqlite_geo_spatial_index",
-          "sqlite_geo_transform",
-          "sqlite_geo_import",
+          "sqlite_spatialite_load",
+          "sqlite_spatialite_create_table",
+          "sqlite_spatialite_query",
+          "sqlite_spatialite_analyze",
+          "sqlite_spatialite_index",
+          "sqlite_spatialite_transform",
+          "sqlite_spatialite_import",
         ];
         if (spatialiteTools.includes(tool.name)) {
           return false;

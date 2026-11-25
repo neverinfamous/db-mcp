@@ -57,6 +57,9 @@ function handleSetServerConfig(
         error: "Missing setting or value for set action",
         code: "INVALID_CONFIG",
         category: "validation",
+        suggestion:
+          'Provide setting: "logLevel" and a valid level value (e.g., "info", "debug", "warn", "error").',
+        recoverable: false,
       },
       true,
     );
@@ -72,6 +75,8 @@ function handleSetServerConfig(
         error: `Invalid log level: ${safeValue}. Must be one of: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}`,
         code: "INVALID_CONFIG",
         category: "validation",
+        suggestion: `Provide a valid logLevel value: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
+        recoverable: false,
       },
       true,
     );

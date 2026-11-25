@@ -205,6 +205,26 @@ describe("CodeModeSandbox", () => {
       expect(result.error).toContain("Access to 'require' is forbidden");
     });
 
+    it("should block forbidden identifiers in computed keys while allowing non-computed property names", async () => {
+      for (const expr of [
+        "const obj = {}; return obj[globalThis];",
+        "const obj = {}; return obj[process];",
+        "return { [globalThis]: 1 };",
+        "class C { [globalThis]() {} } return 1;",
+      ]) {
+        const blocked = await sandbox.execute(expr, {});
+        expect(blocked.success).toBe(false);
+        expect(blocked.error).toMatch(/Access to '(globalThis|process)' is forbidden/);
+      }
+
+      const allowed = await sandbox.execute(
+        "const obj = { process: 1 }; class C { process() { return 2; } } return obj.process + new C().process();",
+        {},
+      );
+      expect(allowed.success).toBe(true);
+      expect(allowed.result).toBe(3);
+    });
+
     it("should provide access to safe builtins", async () => {
       const result = await sandbox.execute(
         "return JSON.stringify({ a: 1 });",
@@ -308,6 +328,17 @@ describe("CodeModeSandbox", () => {
       const output2 = sandbox.getConsoleOutput();
       expect(output1).toEqual(output2);
       expect(output1).not.toBe(output2);
+    });
+
+    it("should safely format circular objects and BigInt values in console output", async () => {
+      const result = await sandbox.execute(
+        "const circular = { name: 'loop' }; circular.self = circular; console.log(circular, 42n); return 'ok';",
+        {},
+      );
+      expect(result.success).toBe(true);
+      expect(result.result).toBe("ok");
+      const output = sandbox.getConsoleOutput();
+      expect(output.length).toBeGreaterThan(0);
     });
   });
 

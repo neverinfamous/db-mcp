@@ -142,12 +142,12 @@ src/
 │       └── index.ts                # Barrel
 │
 ├── codemode/                       # Code Mode sandbox (secure JS execution)
-│   ├── sandbox.ts                  # SandboxPool lifecycle manager
+│   ├── sandbox.ts                  # AST/pattern validator and isolate wrapper
 │   ├── sandbox-factory.ts          # Sandbox creation factory
-│   ├── sandbox-ivm.ts              # isolated-vm V8 isolate sandbox (with quota enforcement & structured uncloneable RPC arg handling)
+│   ├── sandbox-ivm.ts              # isolated-vm V8 isolate sandbox (quota enforcement, RPC & egress sealing)
+│   ├── sandbox-pool.ts             # SandboxPool lifecycle manager
+│   ├── readonly-context.ts         # AsyncLocalStorage readonly barrier for Code Mode calls
 │   ├── auto-return.ts              # Last-expression auto-return transform (IIFE helper)
-│   ├── worker-sandbox.ts           # Worker thread sandbox (MessagePort RPC bridge)
-│   ├── worker-script.ts            # Worker thread entry point (isolated-vm restrictions)
 │   ├── api.ts                      # sqlite.* API bridge (SqliteApi, createSqliteApi, toolNameToMethodName)
 │   ├── api-constants.ts            # API bridge constants and JSON-RPC codes
 │   ├── normalization/              # Positional & named parameter normalization (split from api.ts)
@@ -495,7 +495,7 @@ catch (error) {
 | `tests/adapters/tool-annotations.test.ts`    | Vitest invariant — every tool has `annotations` with explicit `readOnlyHint`, per-group checks, title validation                                           |
 | `tests/adapters/tool-output-schemas.test.ts` | Vitest invariant — every tool has `outputSchema`, error response acceptance, centralized schema wiring, no orphans                                         |
 | `tests/`                                     | Vitest unit tests (per-module)                                                                                                                             |
-| `tests/e2e/`                                 | Playwright E2E tests (~50 spec files, ~300+ tests) — HTTP/SSE transport parity                                                                             |
+| `tests/e2e/`                                 | Playwright E2E tests (57 spec files) — HTTP/SSE transport parity                                                                                         |
 | `tests/benchmarks/`                          | Vitest bench performance benchmarks                                                                                                                        |
 
 ### E2E Spec Files (`tests/e2e/`)
@@ -515,7 +515,7 @@ catch (error) {
 | `boundary.spec.ts`                             | Empty tables, NULLs, idempotency, edge cases, vector empty table edges                                                                                     |
 | `help-resources.spec.ts`                       | Root + 13 group help resources listed, readable, non-empty                                                                                                 |
 | `aliases.spec.ts`                              | Backward-compatible parameter aliases (14 tests)                                                                                                           |
-| `resources.spec.ts`                            | MCP resource verification (schema, tables, indexes, health, meta, insights, help)                                                                          |
+| `resources.spec.ts`                            | MCP resource verification (schema, tables, indexes, health, meta, metrics, help)                                                                           |
 | `prompts.spec.ts`                              | MCP prompt verification (argsSchema, required args, content assertions)                                                                                    |
 | `transactions-nested.spec.ts`                  | Nested savepoint data correctness (~4 tests)                                                                                                               |
 | `integration-workflows.spec.ts`                | Cross-group pipelines (~8 tests)                                                                                                                           |

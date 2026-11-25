@@ -25,12 +25,12 @@ function enforceReadScope(): void {
  */
 export function registerObservabilityResources(server: McpServer): void {
   server.registerResource(
-    "sqlite://metrics",
+    "sqlite_metrics",
     "sqlite://metrics",
     {
       description:
         "Returns in-memory streaming metrics including p50/p95/p99 latency percentiles and token usage.",
-      mimeType: "application/yaml",
+      mimeType: "text/yaml",
       annotations: withTimestamp(ASSISTANT_FOCUSED),
     },
     () => {
@@ -43,7 +43,7 @@ export function registerObservabilityResources(server: McpServer): void {
         contents: [
           {
             uri: "sqlite://metrics",
-            mimeType: "application/yaml",
+            mimeType: "text/yaml",
             text: yamlText,
           },
         ],

@@ -10,36 +10,16 @@ import {
   groupManifestByDirectory,
   renderCoordinatorContent,
   renderEntryMarkdown,
+  validateManifestEntries,
 } from './lib/generator-core.ts';
 
 const isCheckMode = process.argv.includes('--check');
 
 function validateSSoT(): void {
-  const allValidTools = new Set(Object.values(TOOL_GROUPS).flat());
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
-
-  for (const entry of TEST_FILES) {
-    const groupTools = Object.hasOwn(groupsRecord, entry.group)
-      ? new Set(groupsRecord[entry.group])
-      : null;
-    if (!groupTools) {
-      throw new Error(
-        `SSoT Validation Failed: Unknown group '${entry.group}' in file '${entry.filename}'.`,
-      );
-    }
-    for (const tool of entry.tools) {
-      const stripped = tool.replace(/^sqlite_/, '');
-      if (!allValidTools.has(stripped)) {
-        throw new Error(
-          `SSoT Validation Failed: Tool '${tool}' in file '${entry.filename}' does not exist in TOOL_GROUPS.`,
-        );
-      }
-      if (!groupTools.has(stripped)) {
-        throw new Error(
-          `SSoT Validation Failed: Tool '${tool}' in file '${entry.filename}' does not belong to group '${entry.group}'.`,
-        );
-      }
-    }
+  const issues = validateManifestEntries(TEST_FILES, groupsRecord);
+  if (issues.length > 0) {
+    throw new Error(`SSoT Validation Failed:\n- ${issues.join('\n- ')}`);
   }
 }
 

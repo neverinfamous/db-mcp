@@ -145,7 +145,7 @@ sqlite_hybrid_search({
   vectorWeight: 1.0, // weight for vector rank in RRF score (default: 1.0)
   limit: 10,
 });
-// ⚠️ Requires an FTS5 table (Native only) and a vector column in the source table
+// ⚠️ FTS5 full-text branch requires an FTS5 table (Native only); vector-only mode (ftsWeight: 0) works on both Native and WASM
 
 // Sentiment analysis — text analysis (can analyze raw text or database columns)
 sqlite_text_sentiment({ text: "This product is amazing and wonderful!" });

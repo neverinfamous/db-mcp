@@ -11,6 +11,7 @@ import {
   groupManifestByDirectory,
   renderCoordinatorContent,
   renderEntryMarkdown,
+  validateManifestEntries,
 } from './lib/generator-core.ts';
 
 const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
@@ -190,7 +191,14 @@ function runAudit(): void {
       .map((t) => `sqlite_${t}`),
   );
   const groupedManifest = groupManifestByDirectory(TEST_FILES);
+  const manifestIssues = validateManifestEntries(TEST_FILES, groupsRecord);
   let hasError = false;
+
+  if (manifestIssues.length > 0) {
+    hasError = true;
+    console.log('\nManifest integrity audit FAILED:');
+    for (const issue of manifestIssues) console.log(`  ${issue}`);
+  }
 
   for (const [dir, expectedPartial] of Object.entries(EXPECTED_PARTIAL_BY_DIR) as Array<
     [TestDirectory, string]
