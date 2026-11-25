@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkFileLengths,
+  countBufferLines,
   loadHealthStatus,
   parseCliArgs,
 } from "../../scripts/run-checks.js";
@@ -79,6 +80,33 @@ describe("scripts/run-checks.ts", () => {
       expect(failRes.ok).toBe(false);
       expect(failRes.violations).toHaveLength(1);
       expect(failRes.violations[0]?.path).toContain("distribution.ts");
+    });
+
+    it("emits path boundary warning when src/ file uses path.resolve(...).startsWith(...)", () => {
+      const root = createTempRepo();
+      tempDirs.push(root);
+      mkdirSync(join(root, "src", "utils"), { recursive: true });
+      writeFileSync(
+        join(root, "src", "utils", "path-check.ts"),
+        "export const bad = (p: string, base: string) => path.resolve(p).startsWith(base);\n",
+      );
+
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const res = checkFileLengths(root);
+      expect(res.ok).toBe(true);
+      expect(warnSpy).toHaveBeenCalledOnce();
+      expect(warnSpy.mock.calls[0]?.[0]).toContain("Path boundary warning");
+    });
+  });
+
+  describe("countBufferLines", () => {
+    it("matches split(/\\r?\\n/) line counting across LF, CRLF, empty, and non-terminated inputs", () => {
+      const cases = ["", "a", "a\n", "a\r\n", "\n", "a\nb", "a\r\nb\r\n", "a\n\n"];
+      for (const sample of cases) {
+        const segments = sample.split(/\r?\n/);
+        const expected = segments.at(-1) === "" ? segments.length - 1 : segments.length;
+        expect(countBufferLines(Buffer.from(sample, "utf-8"))).toBe(expected);
+      }
     });
   });
 

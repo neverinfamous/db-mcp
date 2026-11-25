@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { type Dirent, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export type CheckTarget = 'lint' | 'typecheck' | undefined
@@ -38,13 +38,23 @@ const SKIP_DIRS = new Set([
   '.test-output',
 ])
 
-const WALK_TARGETS: ReadonlyArray<{ dir: string; includeMarkdown: boolean }> = [
-  { dir: 'src', includeMarkdown: false },
-  { dir: 'scripts', includeMarkdown: false },
-  { dir: 'tests', includeMarkdown: false },
-  { dir: join('skills', 'sqlite'), includeMarkdown: true },
-  { dir: join('skills', 'opentelemetry'), includeMarkdown: true },
+const WALK_TARGETS: ReadonlyArray<{ dir: string; includeMarkdown: boolean; isSrc: boolean }> = [
+  { dir: 'src', includeMarkdown: false, isSrc: true },
+  { dir: 'scripts', includeMarkdown: false, isSrc: false },
+  { dir: 'tests', includeMarkdown: false, isSrc: false },
+  { dir: join('skills', 'sqlite'), includeMarkdown: true, isSrc: false },
+  { dir: join('skills', 'opentelemetry'), includeMarkdown: true, isSrc: false },
 ]
+
+const CODE_EXT_RE = /\.(ts|tsx|js|mjs|cjs)$/
+const MD_EXT_RE = /\.md$/
+const EXCLUDED_TEST_RE = /\.(test|spec|bench)\./
+const DTS_EXT_RE = /\.d\.ts$/
+const PATH_STARTS_WITH_RE =
+  /(?:realpathSync|path\.resolve)\([^)]*\)(?:(?!path\.relative)[\s\S]){0,120}\.startsWith\((?!['"]\.\.['"])/
+const BUF_STARTS_WITH = Buffer.from('.startsWith(')
+const BUF_REALPATH = Buffer.from('realpathSync')
+const BUF_PATH_RESOLVE = Buffer.from('path.resolve')
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let target: CheckTarget
@@ -90,11 +100,26 @@ function runCommand(command: string, args: readonly string[]): boolean {
   return result.status === 0
 }
 
+function isEnoentError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOENT'
+}
+
+export function countBufferLines(buf: Buffer): number {
+  if (buf.length === 0) return 0
+  let newlines = 0
+  let pos = buf.indexOf(0x0a, 0)
+  while (pos !== -1) {
+    newlines++
+    pos = buf.indexOf(0x0a, pos + 1)
+  }
+  return buf[buf.length - 1] === 0x0a ? newlines : newlines + 1
+}
+
 function isAuditedFile(name: string, includeMarkdown: boolean): boolean {
-  const isCode = /\.(ts|tsx|js|mjs|cjs)$/.test(name)
-  const isSkillDoc = includeMarkdown && /\.md$/.test(name)
+  const isCode = CODE_EXT_RE.test(name)
+  const isSkillDoc = includeMarkdown && MD_EXT_RE.test(name)
   if (!isCode && !isSkillDoc) return false
-  return !/\.(test|spec|bench)\./.test(name) && !/\.d\.ts$/.test(name)
+  return !EXCLUDED_TEST_RE.test(name) && !DTS_EXT_RE.test(name)
 }
 
 export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
@@ -102,25 +127,27 @@ export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
   const violations: Array<{ path: string; lines: number }> = []
   let scanned = 0
 
-  const walk = (dir: string, includeMarkdown: boolean): void => {
-    if (!existsSync(dir)) return
-    const relDir = relative(rootDir, dir)
-    const isSrcDir = relDir === 'src' || relDir.startsWith(`src${sep}`)
+  const walk = (dir: string, includeMarkdown: boolean, isSrcDir: boolean): void => {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch (err: unknown) {
+      if (isEnoentError(err)) return
+      throw err
+    }
 
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name) || entry.isSymbolicLink()) continue
       const fullPath = join(dir, entry.name)
       if (entry.isDirectory()) {
-        walk(fullPath, includeMarkdown)
+        walk(fullPath, includeMarkdown, isSrcDir)
         continue
       }
       if (!entry.isFile() || !isAuditedFile(entry.name, includeMarkdown)) continue
 
       scanned++
-      const content = readFileSync(fullPath, 'utf-8')
-      const segments = content.split(/\r?\n/)
-      // [INVARIANT] A trailing newline does not start a new line (parity with editor/PowerShell counts).
-      const lines = segments.at(-1) === '' ? segments.length - 1 : segments.length
+      const buf = readFileSync(fullPath)
+      const lines = countBufferLines(buf)
       if (lines > 500) {
         violations.push({ path: fullPath, lines })
       } else if (lines >= 451) {
@@ -128,9 +155,9 @@ export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
       }
       if (
         isSrcDir &&
-        /(?:realpathSync|path\.resolve)\([^)]*\)(?:(?!path\.relative)[\s\S]){0,120}\.startsWith\((?!['"]\.\.['"])/.test(
-          content,
-        )
+        buf.includes(BUF_STARTS_WITH) &&
+        (buf.includes(BUF_REALPATH) || buf.includes(BUF_PATH_RESOLVE)) &&
+        PATH_STARTS_WITH_RE.test(buf.toString('utf-8'))
       ) {
         console.warn(
           `⚠️  Path boundary warning: prefer path.relative() over .startsWith() after path.resolve/realpathSync in ${fullPath}`,
@@ -139,8 +166,8 @@ export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
     }
   }
 
-  for (const { dir, includeMarkdown } of WALK_TARGETS) {
-    walk(join(rootDir, dir), includeMarkdown)
+  for (const { dir, includeMarkdown, isSrc } of WALK_TARGETS) {
+    walk(join(rootDir, dir), includeMarkdown, isSrc)
   }
 
   if (warnings.length > 0) {
@@ -158,10 +185,18 @@ export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
 
 export function loadHealthStatus(filePath: string): HealthStatus {
   const defaults: HealthStatus = { lintOk: true, typecheckOk: true }
-  if (!existsSync(filePath)) return defaults
+  let rawText: string
+  try {
+    rawText = readFileSync(filePath, 'utf-8')
+  } catch (err: unknown) {
+    if (isEnoentError(err)) return defaults
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn(`⚠️  Failed to read ${filePath}: ${msg}`)
+    return defaults
+  }
 
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf-8'))
+    const parsed: unknown = JSON.parse(rawText)
     if (typeof parsed !== 'object' || parsed === null) {
       console.warn(`⚠️  Ignoring non-object health status in ${filePath}`)
       return defaults
