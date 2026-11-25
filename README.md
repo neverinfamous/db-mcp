@@ -14,9 +14,9 @@
 [![Security](https://img.shields.io/badge/Security-Enhanced-green.svg)](SECURITY.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
-![E2E](https://img.shields.io/badge/E2E-1206%20passing%20%C2%B7%200%20skipped-blue.svg)
+![E2E](https://img.shields.io/badge/E2E-22%20passing%20%C2%B7%200%20skipped-blue.svg)
 [![Benchmarks](https://img.shields.io/badge/Benchmarks-44_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
-[![Coverage](https://img.shields.io/badge/Coverage-83.66%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
+[![Coverage](https://img.shields.io/badge/Coverage-83.63%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](CHANGELOG.md)**
 
