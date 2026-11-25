@@ -88,9 +88,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 }
 
 function runCommand(command: string, args: readonly string[]): boolean {
-  const result = spawnSync(command, [...args], {
+  const [exe, finalArgs] =
+    process.platform === 'win32'
+      ? [process.env['ComSpec'] ?? 'cmd.exe', ['/d', '/c', command, ...args]]
+      : [command, [...args]]
+  const result = spawnSync(exe, finalArgs, {
     stdio: 'inherit',
-    shell: process.platform === 'win32',
     windowsHide: true,
   })
   if (result.error) {

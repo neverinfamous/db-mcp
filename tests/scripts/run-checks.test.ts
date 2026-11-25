@@ -128,18 +128,18 @@ describe("scripts/run-checks.ts", () => {
 
   describe("CLI entrypoint", () => {
     it("fails closed with non-zero exit code on unknown target", () => {
-      const res = spawnSync(
-        "pnpm",
-        ["exec", "tsx", "scripts/run-checks.ts", "nonexistent-target"],
-        {
-          cwd: process.cwd(),
-          encoding: "utf-8",
-          shell: process.platform === "win32",
-          windowsHide: true,
-        },
-      );
+      const [exe, args] =
+        process.platform === "win32"
+          ? [process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", "pnpm", "exec", "tsx", "scripts/run-checks.ts", "nonexistent-target"]]
+          : ["pnpm", ["exec", "tsx", "scripts/run-checks.ts", "nonexistent-target"]];
+      const res = spawnSync(exe, args, {
+        cwd: process.cwd(),
+        encoding: "utf-8",
+        windowsHide: true,
+      });
       expect(res.status).not.toBe(0);
       expect(res.stdout).not.toContain("Checks passed!");
+      expect(res.stderr).not.toContain("DEP0190");
     });
   });
 });
