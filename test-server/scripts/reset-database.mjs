@@ -1,10 +1,9 @@
-import { existsSync, rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { existsSync, rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import CipherDatabase from 'better-sqlite3-multiple-ciphers';
 
 import { execSync } from 'node:child_process';
 
@@ -200,12 +199,12 @@ else writeInfo("No existing database files found");
 // ============================================================================
 writeStep(2, totalSteps, 'Creating database from seed file...');
 
+let step2Db;
 try {
     mkdirSync(dirname(dbPath), { recursive: true });
-    const db = new Database(dbPath);
+    step2Db = new Database(dbPath);
     const sql = readFileSync(sqlFile, 'utf-8');
-    db.exec(sql);
-    db.close();
+    step2Db.exec(sql);
     writeSuccess("Database created using Node.js (better-sqlite3)");
 } catch (err) {
     if (err.message.includes('database is locked') || err.message.includes('SQLITE_BUSY') || err.message.includes('EBUSY')) {
@@ -215,6 +214,8 @@ try {
         writeErr(`Failed to create database: ${err.message}`);
     }
     process.exit(1);
+} finally {
+    step2Db?.close();
 }
 
 // Seed audit snapshot
@@ -295,8 +296,9 @@ if (!skipVerify) {
         "_mcp_migrations", "dot.test", "stress_dot.test"
     ];
 
+    let db;
     try {
-        const db = new Database(dbPath);
+        db = new Database(dbPath);
         const rows = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all();
         const existingObjects = new Set(rows.map((r) => r.name));
         
@@ -395,18 +397,19 @@ if (!skipVerify) {
 
         console.log(`\n${c.yellow}  Checkpointing WAL file...${c.reset}`);
         const cpResult = db.pragma('wal_checkpoint(TRUNCATE)');
-        const cpBusy = Array.isArray(cpResult) && cpResult[0] ? cpResult[0].busy : 0;
+        const cpBusy = Array.isArray(cpResult) && cpResult[0] && typeof cpResult[0].busy === 'number' ? cpResult[0].busy : 1;
         if (cpBusy !== 0) {
             writeErr(`WAL checkpoint remained busy (busy=${cpBusy})`);
             process.exitCode = 1;
         } else {
             writeSuccess("WAL checkpointed to main database file");
         }
-        db.close();
 
     } catch (e) {
         writeErr(`Verification failed: ${e.message}`);
         process.exitCode = 1;
+    } finally {
+        db?.close();
     }
 }
 
@@ -477,17 +480,20 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
 if (!key) {
     writeInfo("Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)");
 } else {
+    let cipherDb;
     try {
-        const cipherDb = new CipherDatabase(encryptedDbPath);
+        const { default: CipherDatabase } = await import('better-sqlite3-multiple-ciphers');
+        cipherDb = new CipherDatabase(encryptedDbPath);
         const escapedKey = key.replace(/"/g, '""');
         cipherDb.pragma(`key = "${escapedKey}"`);
         const sql = readFileSync(sqlFile, 'utf-8');
         cipherDb.exec(sql);
-        cipherDb.close();
         writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
     } catch (e) {
         writeErr(`Failed to encrypt copy: ${e.message}`);
         process.exitCode = 1;
+    } finally {
+        cipherDb?.close();
     }
 }
 

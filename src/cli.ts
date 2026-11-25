@@ -8,8 +8,7 @@
 import { logger } from "./utils/logger/index.js";
 import { createCli } from "./cli/index.js";
 import { ExitCode } from "./cli/constants.js";
-import { outputJson, getGlobalCliFlags } from "./cli/utils.js";
-import pc from "picocolors";
+import { outputJson, getGlobalCliFlags, handleCliError } from "./cli/utils.js";
 
 /**
  * Main entry point
@@ -36,49 +35,28 @@ async function main(): Promise<void> {
         process.exit('exitCode' in err && typeof err.exitCode === 'number' ? err.exitCode : 0);
       }
 
-      const msg = err instanceof Error ? err.message : String(err);
-      outputJson({ valid: false, errors: [msg] });
-      const exitCode = (err !== null && typeof err === 'object' && 'exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : ExitCode.ERROR;
-      process.exit(exitCode);
+      if (err instanceof Error && 'code' in err && typeof err.code === 'string' && err.code.startsWith('commander.')) {
+        outputJson({ valid: false, errors: [err.message] });
+        const exitCode = ('exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : ExitCode.ERROR;
+        process.exit(exitCode);
+      }
+
+      handleCliError(err, true);
     }
 
-    if (err instanceof Error) {
-      if ('code' in err && typeof err.code === 'string' && err.code.startsWith('commander.')) {
-        if (err.code !== 'commander.helpDisplayed' && err.code !== 'commander.version') {
-          program.outputHelp({ error: true });
-        }
-        process.exit('exitCode' in err && typeof err.exitCode === 'number' ? err.exitCode : ExitCode.VALIDATION);
-      } else {
-        console.error(pc.red(`✖ Unhandled fatal error: ${err.message}`));
-        if (flags.isDebug || flags.isVerbose) {
-          logger.error("Unhandled fatal error", { error: err });
-        }
-        process.exit(ExitCode.ERROR);
+    if (err instanceof Error && 'code' in err && typeof err.code === 'string' && err.code.startsWith('commander.')) {
+      if (err.code !== 'commander.helpDisplayed' && err.code !== 'commander.version') {
+        program.outputHelp({ error: true });
       }
-    } else {
-      console.error(pc.red(`✖ Unhandled fatal error: ${String(err)}`));
-      if (flags.isDebug || flags.isVerbose) {
-        logger.error("Unhandled fatal error", { error: new Error(String(err)) });
-      }
-      process.exit(ExitCode.ERROR);
+      process.exit('exitCode' in err && typeof err.exitCode === 'number' ? err.exitCode : ExitCode.VALIDATION);
     }
+
+    handleCliError(err, false);
   }
 }
 
 // Run
 main().catch((error: unknown) => {
   const flags = getGlobalCliFlags();
-  const isJson = flags.isJson;
-  if (isJson) {
-    const msg = error instanceof Error ? error.message : String(error);
-    outputJson({ valid: false, errors: [msg] });
-    process.exit(ExitCode.ERROR);
-  }
-
-  const rootError = error instanceof Error ? error : new Error(String(error));
-  console.error(pc.red(`✖ Unhandled fatal error: ${rootError.message}`));
-  if (flags.isDebug || flags.isVerbose) {
-    logger.error("Unhandled fatal error", { error: rootError });
-  }
-  process.exit(ExitCode.ERROR);
+  handleCliError(error, flags.isJson);
 });

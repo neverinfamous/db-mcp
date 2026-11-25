@@ -184,13 +184,13 @@ Full OAuth 2.1 for production multi-tenant deployments:
 
 - ✅ **Minimal base image**: `node:24-alpine`
 - ✅ **Multi-stage build**: Build dependencies not in production image
-- ✅ **Production pruning**: `npm prune --omit=dev` after build
+- ✅ **Production pruning**: `pnpm prune --prod` after build
 - ✅ **Health check**: Built-in `HEALTHCHECK` instruction (transport-aware for HTTP/SSE/stdio)
 - ✅ **Process isolation** from host system
 
 ### **Dependency Patching**
 
-The Dockerfile patches npm-bundled transitive dependencies for Docker Scout compliance:
+The Dockerfile strips `npm`, `pnpm`, and `node_modules/protobufjs/cli` from the runtime image, while `package.json` `overrides`/`resolutions` pin transitive dependency versions for `pnpm audit` and Docker Scout compliance:
 
 - ✅ `diff@9.0.0` — GHSA-73rr-hh4g-fpgx
 - ✅ `@isaacs/brace-expansion@5.0.1` — CVE-2026-25547
@@ -198,7 +198,7 @@ The Dockerfile patches npm-bundled transitive dependencies for Docker Scout comp
 - ✅ `minimatch@11.0.3` — CVE-2026-26996
 - ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
 
-Additional `package.json` overrides mirror these patches for `npm audit` compliance. The `dockerfile-patch-drift.yml` CI workflow runs weekly to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
+The `dockerfile-patch-drift.yml` CI workflow runs weekly to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
 
 ### **Volume Mounting Security**
 
@@ -316,7 +316,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Transitive dependency CVE patching (Dockerfile + package.json overrides)
 - [x] Patch drift detection (weekly CI workflow)
 - [x] Lockfile integrity verification (SHA-256 + git diff in CI)
-- [x] CI/CD security pipeline (CodeQL, npm audit, secrets scanning on push+PR)
+- [x] CI/CD security pipeline (CodeQL, pnpm audit, secrets scanning on push+PR)
 - [x] Artifact retention limited to 1 day for sensitive workflow outputs
 - [x] Structured error responses (no internal details leaked)
 

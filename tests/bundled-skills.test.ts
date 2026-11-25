@@ -20,7 +20,7 @@ const EXTERNAL_TOOL_FLAGS = new Set([
   "--rm",
   "--cpus",
   "--memory",
-  "--omit",
+  "--prod",
   "--frozen-lockfile",
 ]);
 const ROOT_DIR = resolve(import.meta.dirname, "..");
