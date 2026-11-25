@@ -6,31 +6,25 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { lookup } from "node:dns/promises";
 import {
   AuthorizationServerDiscovery,
   createAuthServerDiscovery,
 } from "../authorization-server-discovery.js";
 
-vi.mock("node:dns/promises", () => ({
-  lookup: vi.fn().mockResolvedValue([{ address: "93.184.216.34", family: 4 }]),
+const mockFetch = vi.hoisted(() => vi.fn());
+
+vi.mock("../jwks-ssrf-guard.js", () => ({
+  createSsrfSafeFetch: vi.fn(() => mockFetch),
 }));
-
-const mockLookup = lookup as unknown as ReturnType<typeof vi.fn>;
-
-// Track fetch calls for assertions
-const mockFetch = vi.fn();
 
 describe("AuthorizationServerDiscovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
-    vi.stubGlobal("fetch", mockFetch);
+    mockFetch.mockReset();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
   });
 
   const validMetadata = {

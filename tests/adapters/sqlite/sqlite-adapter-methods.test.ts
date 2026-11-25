@@ -297,7 +297,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     adapter.getToolDefinitions = () => [
       ...originalGetTools(),
       {
-        name: "sqlite_geo_spatial_query",
+        name: "sqlite_spatialite_query",
         group: "geo",
         handler: vi.fn(),
         description: "",
@@ -316,7 +316,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     let names = tools.map((t) => t.name);
 
     expect(names).toContain("sqlite_vector_search");
-    expect(names).not.toContain("sqlite_geo_spatial_query"); // filtered out (geo=false)
+    expect(names).not.toContain("sqlite_spatialite_query"); // filtered out (geo=false)
     expect(names).not.toContain("sqlite_fts_search"); // filtered out (fts=false)
 
     const originalCaps = adapter.getCapabilities.bind(adapter);
@@ -332,7 +332,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     names = tools.map((t) => t.name);
 
     expect(names).not.toContain("sqlite_vector_search"); // filtered out (vector=false)
-    expect(names).toContain("sqlite_geo_spatial_query"); // included (geo=true)
+    expect(names).toContain("sqlite_spatialite_query"); // included (geo=true)
     expect(names).toContain("sqlite_fts_search"); // included (fts=true)
     expect(names).not.toContain("sqlite_transaction_begin"); // filtered out (transactions=false)
   });

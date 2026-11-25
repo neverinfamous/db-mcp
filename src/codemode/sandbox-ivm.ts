@@ -46,7 +46,7 @@ function setupIsolateConsole(
       `
       const __logRef = $0;
       let __consoleSealed = false;
-      Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: false, writable: false });
+      Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
       const __emitLog = (level, args) => { if (!__consoleSealed) __logRef.applyIgnored(undefined, [level, ...args], { arguments: { copy: true } }); };
       globalThis.console = {
         log: (...args) => __emitLog('LOG', args),
@@ -66,7 +66,7 @@ function setupIsolateConsole(
         const __logRef = globalThis.__ivm_logRef;
         delete globalThis.__ivm_logRef;
         let __consoleSealed = false;
-        Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: false, writable: false });
+        Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
         const __emitLog = (level, args) => { if (!__consoleSealed) __logRef.applyIgnored(undefined, [level, ...args], { arguments: { copy: true } }); };
         globalThis.console = {
           log: (...args) => __emitLog('LOG', args),
@@ -165,7 +165,7 @@ function injectApiBindings(
   const closureRefs: ivm.Reference<unknown>[] = [];
   let batchedClosureBody =
     "let __rpcSealed = false;\n" +
-    "Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: false, writable: false });\n";
+    "Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: true, writable: false });\n";
 
   const registerRpc = (
     targetExpr: string,
@@ -289,17 +289,21 @@ function releaseSafely(releasable: { release(): void } | undefined): void {
 function buildWrappedSandboxCode(code: string): string {
   return `"use strict";
 (async () => {
+    const __ivmSealRpc = globalThis.__ivmSealRpc;
+    const __ivmSealConsole = globalThis.__ivmSealConsole;
+    delete globalThis.__ivmSealRpc;
+    delete globalThis.__ivmSealConsole;
     const __ivmJsonStringify = JSON.stringify;
     const __ivmJsonParse = JSON.parse;
     let __ivm_res;
     try {
       __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
     } finally {
-      if (typeof globalThis.__ivmSealRpc === "function") {
-        globalThis.__ivmSealRpc();
+      if (typeof __ivmSealRpc === "function") {
+        __ivmSealRpc();
       }
-      if (typeof globalThis.__ivmSealConsole === "function") {
-        globalThis.__ivmSealConsole();
+      if (typeof __ivmSealConsole === "function") {
+        __ivmSealConsole();
       }
     }
     // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
