@@ -10,6 +10,7 @@ import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
 import { isRecord } from "../utils/type-guards.js";
+import { redactString, SENSITIVE_KEY_REGEX } from "../utils/redaction.js";
 
 /** Result of inspecting a tool return value for graceful/wrapped failures. */
 export interface ToolFailureResult {
@@ -122,14 +123,6 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
 
   return { failed: false };
 }
-
-/** Keys always redacted from audit log args, regardless of `redact` setting. */
-const SENSITIVE_KEY_PATTERN =
-  /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)_?key|(?:access|refresh|auth|bearer|api)_?token)/i;
-
-/** Values matching this pattern are redacted from strings (like SQL queries). */
-const SENSITIVE_VALUE_PATTERN =
-  /(?:sk-|Bearer |token\s*[:=]\s*|password\s*[:=]\s*|secret\s*[:=]\s*|apikey\s*[:=]\s*|api_key\s*[:=]\s*|AWS_SECRET_ACCESS_KEY\s*[:=]\s*|GITHUB_TOKEN\s*[:=]\s*|ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AZURE_[A-Z_]*\s*[:=]\s*|DATABASE_URL\s*[:=]\s*|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{4,}/gi;
 
 function extractContentTextParts(content: unknown[]): string[] {
   const textParts: string[] = [];
@@ -248,7 +241,7 @@ function scrubStringValue(value: string, forceSql: boolean): string {
       value,
     );
   const scrubbed = isSql ? value.replace(/'(?:''|[^'])*'/g, "'***'") : value;
-  return scrubbed.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]");
+  return redactString(scrubbed);
 }
 
 /**
@@ -279,7 +272,7 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
   if (typeof value === "object") {
     const result: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value)) {
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
+      if (SENSITIVE_KEY_REGEX.test(key)) {
         result[key] = "[REDACTED]";
       } else if (typeof val === "object" && val !== null) {
         result[key] = redactSensitiveKeys(val, depth + 1);

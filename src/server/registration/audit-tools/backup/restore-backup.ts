@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
+import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { z } from "zod";
@@ -170,6 +171,7 @@ export function registerRestoreBackupTool(
   _server: McpServer,
   _backupManager: BackupManager,
   _adaptersMap: Map<string, DatabaseAdapter>,
+  auditInterceptor?: AuditInterceptor | null,
 ): void {
   _server.registerTool(
     "sqlite_audit_restore_backup",
@@ -196,8 +198,11 @@ export function registerRestoreBackupTool(
         sensitiveHint: true,
       }),
     },
-    withToolMetrics("sqlite_audit_restore_backup", (args: unknown) =>
-      executeRestoreBackup(args, _backupManager, _adaptersMap),
+    withToolMetrics(
+      "sqlite_audit_restore_backup",
+      (args: unknown) =>
+        executeRestoreBackup(args, _backupManager, _adaptersMap),
+      auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );
 }

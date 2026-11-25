@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from "child_process";
-import { existsSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -107,6 +107,32 @@ const DASHBOARD_FILE = join(
 
 if (!existsSync(DASHBOARD_FILE)) {
   console.error(`Error: Dashboard file not found: ${DASHBOARD_FILE}`);
+  process.exit(1);
+}
+
+try {
+  const dashboardJson = JSON.parse(readFileSync(DASHBOARD_FILE, "utf-8"));
+  if (
+    dashboardJson === null ||
+    typeof dashboardJson !== "object" ||
+    Array.isArray(dashboardJson) ||
+    !Array.isArray(dashboardJson.widgets)
+  ) {
+    console.error(
+      `Error: Dashboard file ${DASHBOARD_FILE} must be a JSON object with a widgets array.`,
+    );
+    process.exit(1);
+  }
+  if (dashboardJson.pause_auto_refresh === null) {
+    console.error(
+      `Error: Dashboard file ${DASHBOARD_FILE} must omit null 'pause_auto_refresh' to avoid live-vs-local drift.`,
+    );
+    process.exit(1);
+  }
+} catch (error) {
+  console.error(
+    `Error parsing dashboard file ${DASHBOARD_FILE}: ${error.message}`,
+  );
   process.exit(1);
 }
 

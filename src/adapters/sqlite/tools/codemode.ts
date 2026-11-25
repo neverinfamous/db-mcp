@@ -45,11 +45,19 @@ import { wrapReadonlyGuards } from "./codemode-readonly-guards.js";
 /** Shared sandbox pool (lazy-initialized) */
 let pool: ISandboxPool | null = null;
 
-/** Shared security manager — honor MCP_CODEMODE_RATE_LIMIT env var for tests */
-const codemodeRateLimit = Number(process.env["MCP_CODEMODE_RATE_LIMIT"]) || 60;
-const security = new CodeModeSecurityManager({
-  maxExecutionsPerMinute: codemodeRateLimit,
-});
+/** Shared security manager (lazy-initialized) */
+let security: CodeModeSecurityManager | null = null;
+
+function getCodeModeRateLimit(): number {
+  return Number(process.env["MCP_CODEMODE_RATE_LIMIT"]) || 60;
+}
+
+function getCodeModeSecurity(): CodeModeSecurityManager {
+  security ??= new CodeModeSecurityManager({
+    maxExecutionsPerMinute: getCodeModeRateLimit(),
+  });
+  return security;
+}
 
 /** Stable process-level identifier for STDIO mode where each agent has its own process */
 const processId = crypto.randomUUID();
@@ -174,12 +182,13 @@ function formatExecuteCodeOutcome(
   sanitizedResult: unknown,
   tokenEstimate: number,
 ): Record<string, unknown> {
+  const sec = getCodeModeSecurity();
   return {
     success: result.success,
     result: sanitizedResult,
     error: result.error
       ? (() => {
-          const s = security.sanitizeResult(result.error);
+          const s = sec.sanitizeResult(result.error);
           return typeof s === "string" ? s : JSON.stringify(s);
         })()
       : undefined,
@@ -194,7 +203,7 @@ function formatExecuteCodeOutcome(
         }),
     consoleOutput: result.logs
       ? (() => {
-          const s = security.sanitizeResult(result.logs);
+          const s = sec.sanitizeResult(result.logs);
           return Array.isArray(s) ? s.map(String) : [JSON.stringify(s)];
         })()
       : undefined,
@@ -271,20 +280,22 @@ async function prepareValidatedCodeModeRequest(
     };
   }
 
+  const sec = getCodeModeSecurity();
+  const rateLimit = getCodeModeRateLimit();
   const clientId = context.auth?.sub ?? context.clientIp ?? processId;
-  if (!(await security.checkRateLimit(clientId))) {
+  if (!(await sec.checkRateLimit(clientId))) {
     throw new RateLimitError(
-      `Rate limit exceeded. Maximum ${String(codemodeRateLimit)} executions per minute.`,
+      `Rate limit exceeded. Maximum ${String(rateLimit)} executions per minute.`,
       "CODEMODE_RATE_LIMITED",
       {
         suggestion:
           "Wait before retrying. Combine multiple operations into fewer execute_code calls.",
-        limit: codemodeRateLimit,
+        limit: rateLimit,
       },
     );
   }
 
-  const validation = security.validateCode(code);
+  const validation = sec.validateCode(code);
   if (!validation.valid) {
     return {
       ok: false,
@@ -331,11 +342,12 @@ async function handleExecuteCode(
         )
       : await activePool.execute(code, bindings, timeoutMs);
 
+    const sec = getCodeModeSecurity();
     const sanitizedResult = result.success
-      ? security.sanitizeResult(result.result)
+      ? sec.sanitizeResult(result.result)
       : undefined;
-    security.auditLog(
-      security.createExecutionRecord(code, result, isReadonly, clientId),
+    sec.auditLog(
+      sec.createExecutionRecord(code, result, isReadonly, clientId),
     );
     const tokenEstimate = estimateResultTokens(sanitizedResult);
 
@@ -430,5 +442,9 @@ export function cleanupCodeMode(): void {
  * Close the shared CodeModeSecurityManager (timer + optional Redis client).
  */
 export async function closeCodeModeSecurity(): Promise<void> {
-  await security.close();
+  const current = security;
+  security = null;
+  if (current) {
+    await current.close();
+  }
 }

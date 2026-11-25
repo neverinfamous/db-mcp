@@ -122,11 +122,11 @@ export class MetricsRegistry {
       const rows = loadHistoricalSnapshots(this.systemDb);
       for (const row of rows) {
         const metric = this.getOrCreateTool(row.tool);
-        metric.calls = row.max_calls;
-        metric.errors = row.max_errors;
+        metric.calls += row.max_calls;
+        metric.errors += row.max_errors;
         const { inputTokens, outputTokens } = resolveHistoricalTokenSplit(row);
-        metric.inputTokens = inputTokens;
-        metric.outputTokens = outputTokens;
+        metric.inputTokens += inputTokens;
+        metric.outputTokens += outputTokens;
         this.lastFlushedCalls.set(row.tool, row.max_calls);
       }
       logger.info(`Loaded historical metrics for ${String(rows.length)} tools`, {
@@ -401,6 +401,7 @@ export class MetricsRegistry {
     tools: Record<string, MetricSummary>;
     resources: Record<string, ResourceMetricSummary>;
     cache: CacheMetricSummary;
+    httpErrors: Record<string, number>;
     timestamp: string;
   } {
     const toolsSummary: Record<string, MetricSummary> = {};
@@ -413,10 +414,16 @@ export class MetricsRegistry {
       resourcesSummary[uri] = metric.getSummary();
     }
 
+    const httpErrorsSummary: Record<string, number> = {};
+    for (const [code, count] of this.getHttpErrorSnapshot().entries()) {
+      httpErrorsSummary[String(code)] = count;
+    }
+
     return {
       tools: toolsSummary,
       resources: resourcesSummary,
       cache: this.cache.getSummary(),
+      httpErrors: httpErrorsSummary,
       timestamp: new Date().toISOString(),
     };
   }

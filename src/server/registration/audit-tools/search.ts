@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { AuditInterceptor } from "../../../audit/interceptor.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { logger } from "../../../utils/logger/index.js";
 import { formatHandlerError } from "../../../utils/errors/index.js";
@@ -18,7 +19,71 @@ import {
   sanitizePromptInjection,
 } from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
-import { redactPayloadStrings } from "./helpers.js";
+import { redactPayloadStrings, type AuditToolJsonResponse } from "./helpers.js";
+
+async function executeAuditSearch(
+  args: unknown,
+  auditLogger: AuditLogger,
+): Promise<AuditToolJsonResponse> {
+  try {
+    const authCtx = getAuthContext();
+    if (
+      authCtx &&
+      !scopesGrantToolAccess(authCtx.scopes, "sqlite_audit_search")
+    ) {
+      throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+    }
+
+    const parsed = AuditSearchSchema.parse(args ?? {});
+    const { entries, totalCount } = await auditLogger.search(parsed);
+
+    const result = {
+      success: true,
+      entries,
+      count: entries.length,
+      totalCount,
+    };
+
+    const redactedResult = redactPayloadStrings(result);
+    const sanitizedResult = sanitizePromptInjection(redactedResult);
+
+    const tokenEstimate = estimateTokens(
+      JSON.stringify(sanitizedResult),
+      "json",
+    );
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(
+            typeof sanitizedResult === "object" && sanitizedResult !== null
+              ? { ...sanitizedResult, _meta: { tokenEstimate } }
+              : { _meta: { tokenEstimate } },
+            null,
+            2,
+          ),
+        },
+      ],
+      structuredContent:
+        typeof sanitizedResult === "object" && sanitizedResult !== null
+          ? { ...sanitizedResult }
+          : {},
+    };
+  } catch (error: unknown) {
+    const structured = formatHandlerError(error);
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(structured, null, 2),
+        },
+      ],
+      isError: true,
+      structuredContent: { ...structured },
+    };
+  }
+}
 
 /**
  * Register the sqlite_audit_search tool.
@@ -26,6 +91,7 @@ import { redactPayloadStrings } from "./helpers.js";
 export function registerAuditSearchTool(
   server: McpServer,
   auditLogger: AuditLogger | null,
+  auditInterceptor?: AuditInterceptor | null,
 ): void {
   if (!auditLogger) return;
 
@@ -45,63 +111,11 @@ export function registerAuditSearchTool(
         sensitiveHint: true,
       }),
     },
-    withToolMetrics("sqlite_audit_search", async (args: unknown) => {
-      try {
-        const authCtx = getAuthContext();
-        if (
-          authCtx &&
-          !scopesGrantToolAccess(authCtx.scopes, "sqlite_audit_search")
-        ) {
-          throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
-        }
-
-        const parsed = AuditSearchSchema.parse(args ?? {});
-        const { entries, totalCount } = await auditLogger.search(parsed);
-
-        const result = {
-          success: true,
-          entries,
-          count: entries.length,
-          totalCount,
-        };
-
-        const redactedResult = redactPayloadStrings(result);
-        const sanitizedResult = sanitizePromptInjection(redactedResult);
-
-        const tokenEstimate = estimateTokens(
-          JSON.stringify(sanitizedResult),
-          "json",
-        );
-
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify(
-                typeof sanitizedResult === "object" && sanitizedResult !== null 
-                  ? { ...sanitizedResult, _meta: { tokenEstimate } }
-                  : { _meta: { tokenEstimate } },
-                null,
-                2,
-              ),
-            },
-          ],
-          structuredContent: typeof sanitizedResult === "object" && sanitizedResult !== null ? { ...sanitizedResult } : {},
-        };
-      } catch (error: unknown) {
-        const structured = formatHandlerError(error);
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify(structured, null, 2),
-            },
-          ],
-          isError: true,
-          structuredContent: { ...structured },
-        };
-      }
-    }),
+    withToolMetrics(
+      "sqlite_audit_search",
+      (args: unknown) => executeAuditSearch(args, auditLogger),
+      auditInterceptor ? () => auditInterceptor : undefined,
+    ),
   );
 
   registerToolScopes(new Map([["sqlite_audit_search", ["admin", "full"]]]));

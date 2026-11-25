@@ -8,7 +8,10 @@ import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { applyAuthMiddleware } from "../../src/transports/http/oauth.js";
+import {
+  applyAuthMiddleware,
+  applyScopeEnforcementMiddleware,
+} from "../../src/transports/http/oauth.js";
 import {
   setupHostValidation,
   setupRateLimiting,
@@ -498,6 +501,23 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
         req.on("error", reject);
       });
       expect(spoofedStatus).toBe(403);
+    });
+  });
+
+  it("accepts case-insensitive application/json Content-Type with charset in scope middleware", async () => {
+    const app = express();
+    app.use(express.json());
+    const state = createHttpState(app);
+    applyScopeEnforcementMiddleware(state);
+    app.post("/mcp", (_req, res) => res.json({ ok: true }));
+
+    await withServer(app, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "APPLICATION/JSON; charset=utf-8" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      });
+      expect(res.status).toBe(200);
     });
   });
 });

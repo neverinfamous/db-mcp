@@ -150,6 +150,7 @@ interface AuditLogPayload {
   requestId: string;
   loggedToolName: string;
   effectiveScope: string;
+  preserveIdentity: boolean;
   durationMs: number;
   success: boolean;
   error: string | undefined;
@@ -165,6 +166,7 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
     requestId,
     loggedToolName,
     effectiveScope,
+    preserveIdentity,
     durationMs,
     success,
     error,
@@ -182,7 +184,7 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
     metrics.trackLocalRequestId(requestId, loggedToolName);
   }
 
-  if (effectiveScope === "read") {
+  if (effectiveScope === "read" && !preserveIdentity) {
     auditLogger.log({
       timestamp: new Date().toISOString(),
       requestId,
@@ -300,6 +302,7 @@ async function runAroundInvocation<T>(
         requestId,
         loggedToolName,
         effectiveScope,
+        preserveIdentity: isCodeModeTool,
         durationMs,
         success,
         error,

@@ -31,7 +31,7 @@ export async function buildDdl(
 ): Promise<string> {
   try {
     const result = await adapter.executeQuery(
-      "SELECT sql FROM sqlite_master WHERE name = ?",
+      "SELECT sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
       [objectName],
     );
     if (result.rows && result.rows.length > 0) {
@@ -55,9 +55,9 @@ export async function captureVolumeMetadata(
   adapter: SnapshotQueryAdapter,
 ): Promise<{ rowCount?: number }> {
   try {
-    // Only attempt COUNT for tables (not indexes/views)
+    // Only attempt COUNT for tables (not indexes/views/triggers)
     const typeResult = await adapter.executeQuery(
-      "SELECT type FROM sqlite_master WHERE name = ?",
+      "SELECT type FROM sqlite_master WHERE name = ? AND type = 'table' LIMIT 1",
       [tableName],
     );
     const objType = typeResult.rows?.[0]?.["type"];
@@ -95,7 +95,7 @@ export async function captureTableData(
   // Check table type first — only capture data from tables
   try {
     const typeResult = await adapter.executeQuery(
-      "SELECT type FROM sqlite_master WHERE name = ?",
+      "SELECT type FROM sqlite_master WHERE name = ? AND type = 'table' LIMIT 1",
       [tableName],
     );
     const objType = typeResult.rows?.[0]?.["type"];

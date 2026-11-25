@@ -652,4 +652,39 @@ describe("BackupManager", () => {
     expect(snapshots).toHaveLength(1);
     expect(total).toBe(1);
   });
+
+  it("queries sqlite_master with explicit type filter so triggers cannot shadow tables", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: true },
+      auditLogPath,
+    );
+    const seenSql: string[] = [];
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async (sql: string) => {
+        seenSql.push(sql);
+        if (sql.includes("type FROM sqlite_master")) {
+          return { rows: [{ type: "table" }] };
+        }
+        if (sql.includes("pragma_page_count")) {
+          return { rows: [{ total_size: 512 }] };
+        }
+        if (sql.includes("SELECT COUNT(*)")) {
+          return { rows: [{ row_count: 0 }] };
+        }
+        if (sql.includes("sql FROM sqlite_master")) {
+          return { rows: [{ sql: "CREATE TABLE orders (id INT)" }] };
+        }
+        return { rows: [] };
+      },
+    };
+
+    await manager.createSnapshot(
+      "sqlite_drop_table",
+      { table: "orders" },
+      "req-trigger-shadow",
+      mockAdapter,
+    );
+    expect(seenSql.some((s) => s.includes("type IN ('table', 'view', 'index')"))).toBe(true);
+    expect(seenSql.some((s) => s.includes("type = 'table'"))).toBe(true);
+  });
 });

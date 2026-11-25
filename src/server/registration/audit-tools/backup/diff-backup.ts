@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
+import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { z } from "zod";
@@ -37,13 +38,19 @@ function isSnapshotRecord(obj: unknown): obj is SnapshotRecord {
   return typeof obj === "object" && obj !== null;
 }
 
+interface ParsedObjectDef {
+  name: string;
+  type: string;
+  sql: string;
+}
+
 const DDL_OBJECT_RE =
   /^CREATE\s+(?:VIRTUAL\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(TABLE|INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"((?:""|[^"])+)"|`((?:``|[^`])+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*))/i;
 
 function parseSnapshotDdlObjects(
   snapshotDdl: string,
-): Map<string, { type: string; sql: string }> {
-  const snapshotObjects = new Map<string, { type: string; sql: string }>();
+): Map<string, ParsedObjectDef> {
+  const snapshotObjects = new Map<string, ParsedObjectDef>();
   const statements = splitSqlStatements(snapshotDdl);
 
   for (const stmt of statements) {
@@ -58,7 +65,7 @@ function parseSnapshotDdlObjects(
             ? match[3].replace(/``/g, "`")
             : (match[4] ?? match[5] ?? "");
       if (name !== "") {
-        snapshotObjects.set(name, { type, sql: stmt });
+        snapshotObjects.set(`${type}:${name}`, { name, type, sql: stmt });
       }
     }
   }
@@ -66,16 +73,16 @@ function parseSnapshotDdlObjects(
 }
 
 function computeSchemaDiffs(
-  liveObjects: Map<string, { type: string; sql: string }>,
-  snapshotObjects: Map<string, { type: string; sql: string }>,
+  liveObjects: Map<string, ParsedObjectDef>,
+  snapshotObjects: Map<string, ParsedObjectDef>,
   snapshotTarget: string | undefined,
 ): SchemaDiffEntry[] {
   const diffs: SchemaDiffEntry[] = [];
 
-  for (const [name, live] of liveObjects) {
-    if (name === snapshotTarget && !snapshotObjects.has(name)) {
+  for (const [key, live] of liveObjects) {
+    if (live.name === snapshotTarget && !snapshotObjects.has(key)) {
       diffs.push({
-        object: name,
+        object: live.name,
         type: live.type,
         status: "added",
         liveDefinition: redactSqlLiterals(live.sql),
@@ -83,18 +90,18 @@ function computeSchemaDiffs(
     }
   }
 
-  for (const [name, snap] of snapshotObjects) {
-    const live = liveObjects.get(name);
+  for (const [key, snap] of snapshotObjects) {
+    const live = liveObjects.get(key);
     if (!live) {
       diffs.push({
-        object: name,
+        object: snap.name,
         type: snap.type,
         status: "removed",
         snapshotDefinition: redactSqlLiterals(snap.sql),
       });
     } else if (live.sql !== snap.sql) {
       diffs.push({
-        object: name,
+        object: live.name,
         type: live.type,
         status: "modified",
         liveDefinition: redactSqlLiterals(live.sql),
@@ -147,10 +154,13 @@ async function executeDiffBackup(
     const liveResult = await adapter.executeReadQuery(
       "SELECT name, type, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type, name",
     );
-    const liveObjects = new Map<string, { type: string; sql: string }>();
+    const liveObjects = new Map<string, ParsedObjectDef>();
     for (const row of liveResult.rows ?? []) {
-      liveObjects.set(String(row["name"]), {
-        type: String(row["type"]),
+      const name = String(row["name"]);
+      const type = String(row["type"]).toLowerCase();
+      liveObjects.set(`${type}:${name}`, {
+        name,
+        type,
         sql: String(row["sql"]),
       });
     }
@@ -185,6 +195,7 @@ export function registerDiffBackupTool(
   _server: McpServer,
   _backupManager: BackupManager,
   _adaptersMap: Map<string, DatabaseAdapter>,
+  auditInterceptor?: AuditInterceptor | null,
 ): void {
   _server.registerTool(
     "sqlite_audit_diff_backup",
@@ -209,8 +220,11 @@ export function registerDiffBackupTool(
         sensitiveHint: true,
       }),
     },
-    withToolMetrics("sqlite_audit_diff_backup", (args: unknown) =>
-      executeDiffBackup(args, _backupManager, _adaptersMap),
+    withToolMetrics(
+      "sqlite_audit_diff_backup",
+      (args: unknown) =>
+        executeDiffBackup(args, _backupManager, _adaptersMap),
+      auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );
 }

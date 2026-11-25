@@ -12,16 +12,29 @@ import { registerRestoreBackupTool } from "../../src/server/registration/audit-t
 import { registerAuditSearchTool } from "../../src/server/registration/audit-tools/search.js";
 import { registerAuditResource } from "../../src/server/registration/audit-tools/resource.js";
 import { InsufficientScopeError } from "../../src/auth/errors.js";
+import { registerToolScope } from "../../src/auth/scope-map.js";
 import type { AuditLogger } from "../../src/audit/logger.js";
 import { registerToolImpl } from "../../src/adapters/registration/tools.js";
 import { runWithAuthContext } from "../../src/auth/auth-context.js";
-import type { AuditInterceptor } from "../../src/audit/interceptor.js";
+import {
+  createAuditInterceptor,
+  type AuditInterceptor,
+} from "../../src/audit/interceptor.js";
+import { registerAdminTools } from "../../src/server/registration/admin-tools.js";
+import { registerCleanupTool } from "../../src/server/registration/audit-tools/backup/cleanup.js";
+import { registerObservabilityResources } from "../../src/server/registration/observability-resources.js";
+import { registerHelpResources } from "../../src/server/registration/help-resources.js";
+import { parseToolFilter } from "../../src/filtering/tool-filter.js";
 import {
   extractToolFailure,
   redactSensitiveKeys,
 } from "../../src/audit/interceptor-helpers.js";
+import { redactObject, redactString } from "../../src/utils/redaction.js";
 
-type RegisteredToolHandler = (args: unknown) => Promise<{
+type RegisteredToolHandler = (
+  args?: unknown,
+  extra?: unknown,
+) => Promise<{
   content: { type: "text"; text: string }[];
   isError?: boolean;
   structuredContent: Record<string, unknown>;
@@ -151,6 +164,21 @@ describe("Audit Backup Tool Hardening", () => {
       ).toThrow("unauthorized command");
       expect(() =>
         validateDdl(
+          'CREATE VIEW v AS SELECT "load_extension"(\'/tmp/evil.so\')',
+        ),
+      ).toThrow("unauthorized command");
+      expect(() =>
+        validateDdl(
+          "CREATE VIEW v AS SELECT `load_extension`('/tmp/evil.so')",
+        ),
+      ).toThrow("unauthorized command");
+      expect(() =>
+        validateDdl(
+          "CREATE VIEW v AS SELECT [load_extension]('/tmp/evil.so')",
+        ),
+      ).toThrow("unauthorized command");
+      expect(() =>
+        validateDdl(
           'CREATE TRIGGER tr AFTER INSERT ON "main".t BEGIN SELECT 1; END',
         ),
       ).toThrow("target a specific database");
@@ -194,6 +222,40 @@ describe("Audit Backup Tool Hardening", () => {
       expect(res.content[0]?.text).not.toContain("top-secret-default");
       expect(res.content[0]?.text).not.toContain("live-api-key");
       expect(res.content[0]?.text).toContain("'***'");
+    });
+
+    it("produces valid JSON when snapshot metadata contains apostrophes", async () => {
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue({
+          metadata: {
+            timestamp: "2026-01-01T00:00:00Z",
+            tool: "sqlite_drop_table",
+            target: "user's_secrets",
+            type: "ddl",
+            requestId: "req-apo-1",
+            sizeBytes: 64,
+            dataSkippedReason: "can't capture oversized table",
+          },
+          ddl: "CREATE TABLE t (token TEXT DEFAULT 'secret-val');",
+        }),
+      } as unknown as BackupManager;
+
+      const handler = captureToolHandler((server) =>
+        registerGetBackupTool(server, fakeManager),
+      );
+      const res = await handler({ filename: "apo.snapshot.json.gz" });
+
+      expect(res.isError).toBeUndefined();
+      expect(() => JSON.parse(res.content[0]?.text ?? "")).not.toThrow();
+      const parsedText = JSON.parse(res.content[0]?.text ?? "") as {
+        ddl?: string;
+        metadata?: { target?: string; dataSkippedReason?: string };
+      };
+      expect(parsedText.ddl).toBe("CREATE TABLE t (token TEXT DEFAULT '***');");
+      expect(parsedText.metadata?.target).toBe("user's_secrets");
+      expect(parsedText.metadata?.dataSkippedReason).toBe(
+        "can't capture oversized table",
+      );
     });
   });
 
@@ -470,6 +532,173 @@ describe("Audit Backup Tool Hardening", () => {
         () => handler(),
       );
       expect(fullRes.contents[0]?.uri).toBe("sqlite://audit");
+    });
+  });
+
+  describe("new observability & redaction hardening", () => {
+    it("redacts quoted credentials in redactString, redactObject, and redactSensitiveKeys", () => {
+      const sample =
+        'const password = "superSecret123"; secret=\'mySecret\'; {"api_key": "key12345"}; DATABASE_URL="postgres://u:p@h/db"';
+      const scrubbed = redactString(sample);
+      expect(scrubbed).not.toContain("superSecret123");
+      expect(scrubbed).not.toContain("mySecret");
+      expect(scrubbed).not.toContain("key12345");
+      expect(scrubbed).not.toContain("postgres://u:p@h/db");
+
+      const argsScrubbed = redactSensitiveKeys({
+        code: sample,
+        nested: { note: "token: 'tokSecret99'" },
+      }) as { code: string; nested: { note: string } };
+      expect(argsScrubbed.code).not.toContain("superSecret123");
+      expect(argsScrubbed.nested.note).not.toContain("tokSecret99");
+
+      const nullProtoView = Object.assign(
+        Object.create(null) as Record<string, unknown>,
+        new Uint8Array([1, 2]),
+      );
+      expect(() => redactObject(nullProtoView)).not.toThrow();
+    });
+
+    it("distinguishes same-named tables and triggers in sqlite_audit_diff_backup", async () => {
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue({
+          metadata: { timestamp: "2026-01-01T00:00:00Z", target: "orders" },
+          ddl: [
+            "CREATE TABLE orders (id INT);",
+            "CREATE TRIGGER orders AFTER INSERT ON orders BEGIN SELECT 1; END;",
+          ].join("\n"),
+        }),
+      } as unknown as BackupManager;
+      const executeReadQuery = vi.fn().mockResolvedValue({
+        rows: [
+          { name: "orders", type: "table", sql: "CREATE TABLE orders (id INT, total REAL)" },
+          {
+            name: "orders",
+            type: "trigger",
+            sql: "CREATE TRIGGER orders AFTER INSERT ON orders BEGIN SELECT 1; END",
+          },
+        ],
+      });
+      const adapters = new Map<string, DatabaseAdapter>([
+        ["default", { executeReadQuery } as unknown as DatabaseAdapter],
+      ]);
+      const handler = captureToolHandler((server) =>
+        registerDiffBackupTool(server, fakeManager, adapters),
+      );
+      const res = await handler({ filename: "same-name.snapshot.json.gz" });
+      expect(res.isError).toBeUndefined();
+      const diffs = res.structuredContent["diffs"] as Array<{
+        object: string;
+        type: string;
+        status: string;
+      }>;
+      expect(diffs).toEqual([
+        expect.objectContaining({ object: "orders", type: "table", status: "modified" }),
+      ]);
+    });
+
+    it("routes server admin and audit tools through auditInterceptor when wired", async () => {
+      const around = vi.fn(
+        async (
+          _tool: string,
+          _args: unknown,
+          _reqId: string,
+          fn: () => Promise<unknown>,
+        ) => fn(),
+      );
+      const interceptor = { around } as unknown as AuditInterceptor;
+      const fakeBackup = {
+        cleanup: vi.fn().mockResolvedValue(2),
+      } as unknown as BackupManager;
+
+      const configHandler = captureToolHandler((server) =>
+        registerAdminTools(server, () => interceptor),
+      );
+      const cleanupHandler = captureToolHandler((server) =>
+        registerCleanupTool(server, fakeBackup, interceptor),
+      );
+
+      await configHandler({ action: "get" }, {});
+      await cleanupHandler({});
+
+      expect(around).toHaveBeenCalledWith(
+        "sqlite_server_config",
+        { action: "get" },
+        expect.any(String),
+        expect.any(Function),
+        { skipSnapshot: true },
+      );
+      expect(around).toHaveBeenCalledWith(
+        "sqlite_audit_cleanup",
+        undefined,
+        expect.any(String),
+        expect.any(Function),
+        { skipSnapshot: true },
+      );
+    });
+
+    it("preserves user, scopes, and redacted args on read-only sqlite_execute_code audit entries", async () => {
+      registerToolScope("sqlite_execute_code", "read");
+      const logged: Record<string, unknown>[] = [];
+      const fakeLogger = {
+        config: { enabled: true, logPath: "stderr", redact: false, auditReads: false },
+        log: vi.fn((entry: Record<string, unknown>) => {
+          logged.push(entry);
+        }),
+      } as unknown as AuditLogger;
+      const interceptor = createAuditInterceptor(fakeLogger);
+
+      await runWithAuthContext(
+        { authenticated: true, scopes: ["read"], claims: { sub: "reader@example.com" } },
+        () =>
+          interceptor.around(
+            "sqlite_execute_code",
+            { code: 'const secret = "hidden123"; return 1;', readonly: true },
+            "req-cm-ro",
+            () => Promise.resolve({ content: [{ type: "text", text: "1" }] }),
+          ),
+      );
+
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.["scope"]).toBe("read");
+      expect(logged[0]?.["user"]).toBe("reader@example.com");
+      expect(logged[0]?.["scopes"]).toEqual(["read"]);
+      expect(
+        JSON.stringify(logged[0]?.["args"]),
+      ).not.toContain("hidden123");
+    });
+
+    it("enforces read scope on sqlite://metrics and sqlite://help* when authCtx is present", async () => {
+      const resourceHandlers = new Map<string, () => unknown>();
+      const mockServer = {
+        registerResource: (
+          _name: string,
+          uri: string,
+          _meta: unknown,
+          handler: () => unknown,
+        ) => {
+          resourceHandlers.set(uri, handler);
+        },
+      } as unknown as McpServer;
+
+      registerObservabilityResources(mockServer);
+      registerHelpResources(mockServer, parseToolFilter("core"));
+
+      const metricsHandler = resourceHandlers.get("sqlite://metrics");
+      const helpHandler = resourceHandlers.get("sqlite://help");
+      expect(metricsHandler).toBeDefined();
+      expect(helpHandler).toBeDefined();
+
+      expect(() =>
+        runWithAuthContext({ authenticated: true, scopes: [] }, () =>
+          metricsHandler?.(),
+        ),
+      ).toThrow(InsufficientScopeError);
+      expect(() =>
+        runWithAuthContext({ authenticated: true, scopes: [] }, () =>
+          helpHandler?.(),
+        ),
+      ).toThrow(InsufficientScopeError);
     });
   });
 });

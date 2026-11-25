@@ -9,6 +9,7 @@ import {
 } from "../../auth/scopes/enforcement.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import type { AuditInterceptor } from "../../audit/interceptor.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
 function registerServerInfoTool(
@@ -16,6 +17,7 @@ function registerServerInfoTool(
   adaptersMap: Map<string, DatabaseAdapter>,
   config: McpServerConfig,
   toolFilter: ToolFilterConfig,
+  getAuditInterceptor?: () => AuditInterceptor | null,
 ): void {
   const serverInfoOpts: Record<string, unknown> = {
     title: "Server Info",
@@ -28,45 +30,50 @@ function registerServerInfoTool(
   server.registerTool(
     "server_info",
     serverInfoOpts,
-    withToolMetrics("server_info", () => {
-      const authCtx = getAuthContext();
-      if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_info")) {
-        throw new InsufficientScopeError(["read"], authCtx.scopes);
-      }
+    withToolMetrics(
+      "server_info",
+      () => {
+        const authCtx = getAuthContext();
+        if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_info")) {
+          throw new InsufficientScopeError(["read"], authCtx.scopes);
+        }
 
-      const adapterInfo = [...adaptersMap.entries()].map(([id, adapter]) => ({
-        id,
-        ...adapter.getInfo(),
-      }));
+        const adapterInfo = [...adaptersMap.entries()].map(([id, adapter]) => ({
+          id,
+          ...adapter.getInfo(),
+        }));
 
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(
-              {
-                name: config.name,
-                version: config.version,
-                transport: config.transport,
-                adapters: adapterInfo,
-                toolFilter: {
-                  raw: toolFilter.raw,
-                  enabledGroups: [...toolFilter.enabledGroups],
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(
+                {
+                  name: config.name,
+                  version: config.version,
+                  transport: config.transport,
+                  adapters: adapterInfo,
+                  toolFilter: {
+                    raw: toolFilter.raw,
+                    enabledGroups: [...toolFilter.enabledGroups],
+                  },
                 },
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
-    }),
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      },
+      getAuditInterceptor,
+    ),
   );
 }
 
 function registerServerHealthTool(
   server: McpServer,
   adaptersMap: Map<string, DatabaseAdapter>,
+  getAuditInterceptor?: () => AuditInterceptor | null,
 ): void {
   const healthOpts: Record<string, unknown> = {
     title: "Server Health",
@@ -78,51 +85,59 @@ function registerServerHealthTool(
   server.registerTool(
     "server_health",
     healthOpts,
-    withToolMetrics("server_health", async () => {
-      const authCtx = getAuthContext();
-      if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "server_health")) {
-        throw new InsufficientScopeError(["read"], authCtx.scopes);
-      }
+    withToolMetrics(
+      "server_health",
+      async () => {
+        const authCtx = getAuthContext();
+        if (
+          authCtx &&
+          !scopesGrantToolAccess(authCtx.scopes, "server_health")
+        ) {
+          throw new InsufficientScopeError(["read"], authCtx.scopes);
+        }
 
-      const entries = await Promise.all(
-        [...adaptersMap.entries()].map(async ([id, adapter]) => {
-          try {
-            return [id, await adapter.getHealth()] as const;
-          } catch (error: unknown) {
-            const rawMsg =
-              error instanceof Error ? error.message : "Unknown error";
-            return [
-              id,
-              {
-                connected: false,
-                error: rawMsg.replace(/(:[^:@/]+@)/g, ":***@"),
-              },
-            ] as const;
-          }
-        }),
-      );
+        const entries = await Promise.all(
+          [...adaptersMap.entries()].map(async ([id, adapter]) => {
+            try {
+              return [id, await adapter.getHealth()] as const;
+            } catch (error: unknown) {
+              const rawMsg =
+                error instanceof Error ? error.message : "Unknown error";
+              return [
+                id,
+                {
+                  connected: false,
+                  error: rawMsg.replace(/(:[^:@/]+@)/g, ":***@"),
+                },
+              ] as const;
+            }
+          }),
+        );
 
-      const health: Record<string, unknown> = {
-        server: "healthy",
-        timestamp: new Date().toISOString(),
-        adapters: Object.fromEntries(entries),
-      };
+        const health: Record<string, unknown> = {
+          server: "healthy",
+          timestamp: new Date().toISOString(),
+          adapters: Object.fromEntries(entries),
+        };
 
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(health, null, 2),
-          },
-        ],
-      };
-    }),
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(health, null, 2),
+            },
+          ],
+        };
+      },
+      getAuditInterceptor,
+    ),
   );
 }
 
 function registerListAdaptersTool(
   server: McpServer,
   adaptersMap: Map<string, DatabaseAdapter>,
+  getAuditInterceptor?: () => AuditInterceptor | null,
 ): void {
   const listAdaptersOpts: Record<string, unknown> = {
     title: "List Adapters",
@@ -134,29 +149,36 @@ function registerListAdaptersTool(
   server.registerTool(
     "list_adapters",
     listAdaptersOpts,
-    withToolMetrics("list_adapters", () => {
-      const authCtx = getAuthContext();
-      if (authCtx && !scopesGrantToolAccess(authCtx.scopes, "list_adapters")) {
-        throw new InsufficientScopeError(["read"], authCtx.scopes);
-      }
+    withToolMetrics(
+      "list_adapters",
+      () => {
+        const authCtx = getAuthContext();
+        if (
+          authCtx &&
+          !scopesGrantToolAccess(authCtx.scopes, "list_adapters")
+        ) {
+          throw new InsufficientScopeError(["read"], authCtx.scopes);
+        }
 
-      const adapters = [...adaptersMap.values()].map((adapter) => ({
-        id: `${adapter.type}:default`,
-        type: adapter.type,
-        name: adapter.name,
-        version: adapter.version,
-        connected: adapter.isConnected(),
-      }));
+        const adapters = [...adaptersMap.values()].map((adapter) => ({
+          id: `${adapter.type}:default`,
+          type: adapter.type,
+          name: adapter.name,
+          version: adapter.version,
+          connected: adapter.isConnected(),
+        }));
 
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(adapters, null, 2),
-          },
-        ],
-      };
-    }),
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(adapters, null, 2),
+            },
+          ],
+        };
+      },
+      getAuditInterceptor,
+    ),
   );
 }
 
@@ -168,10 +190,17 @@ export function registerBuiltInTools(
   adaptersMap: Map<string, DatabaseAdapter>,
   config: McpServerConfig,
   toolFilter: ToolFilterConfig,
+  getAuditInterceptor?: () => AuditInterceptor | null,
 ): void {
-  registerServerInfoTool(server, adaptersMap, config, toolFilter);
-  registerServerHealthTool(server, adaptersMap);
-  registerListAdaptersTool(server, adaptersMap);
+  registerServerInfoTool(
+    server,
+    adaptersMap,
+    config,
+    toolFilter,
+    getAuditInterceptor,
+  );
+  registerServerHealthTool(server, adaptersMap, getAuditInterceptor);
+  registerListAdaptersTool(server, adaptersMap, getAuditInterceptor);
 
   // Map scopes so these tools don't fail closed
   registerToolScopes(

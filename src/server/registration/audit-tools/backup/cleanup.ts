@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { scopesGrantToolAccess } from "../../../../auth/scopes/enforcement.js";
 import { getAuthContext } from "../../../../auth/auth-context.js";
@@ -7,7 +8,11 @@ import { AuditCleanupOutputSchema } from "../../../../adapters/sqlite/schemas/ad
 import { toSDK } from "../../../../utils/annotations.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 
-export function registerCleanupTool(_server: McpServer, _backupManager: BackupManager): void {
+export function registerCleanupTool(
+  _server: McpServer,
+  _backupManager: BackupManager,
+  auditInterceptor?: AuditInterceptor | null,
+): void {
     _server.registerTool(
         "sqlite_audit_cleanup",
         {
@@ -49,6 +54,7 @@ export function registerCleanupTool(_server: McpServer, _backupManager: BackupMa
             ],
             structuredContent: result,
           };
-        }),
+        },
+        auditInterceptor ? () => auditInterceptor : undefined),
       );
 }

@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactSqlLiterals,
+  redactPayloadStrings,
   type AuditToolJsonResponse,
 } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
@@ -40,27 +41,21 @@ async function executeGetBackup(
     });
   }
 
-  const redactedSnapshot = {
-    ...snapshot,
-    ddl: redactSqlLiterals(snapshot.ddl),
-    ...(snapshot.data !== undefined
-      ? { data: redactSqlLiterals(snapshot.data) }
-      : {}),
-  };
-  const result = { success: true, ...redactedSnapshot };
-  const sanitizedResult = sanitizePromptInjection(result);
+  const redactedResult = redactPayloadStrings({ success: true, ...snapshot });
+  const sanitizedResult = sanitizePromptInjection(redactedResult);
   const snapshotStr = JSON.stringify(sanitizedResult, null, 2);
   const structured =
     typeof sanitizedResult === "object" && sanitizedResult !== null
       ? { ...sanitizedResult }
       : {};
 
-  return formatAuditToolSuccess(structured, redactSqlLiterals(snapshotStr));
+  return formatAuditToolSuccess(structured, snapshotStr);
 }
 
 export function registerGetBackupTool(
   _server: McpServer,
   _backupManager: BackupManager,
+  auditInterceptor?: AuditInterceptor | null,
 ): void {
   _server.registerTool(
     "sqlite_audit_get_backup",
@@ -83,8 +78,10 @@ export function registerGetBackupTool(
         sensitiveHint: true,
       }),
     },
-    withToolMetrics("sqlite_audit_get_backup", (args: unknown) =>
-      executeGetBackup(args, _backupManager),
+    withToolMetrics(
+      "sqlite_audit_get_backup",
+      (args: unknown) => executeGetBackup(args, _backupManager),
+      auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );
 }

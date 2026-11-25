@@ -4,6 +4,7 @@ import { logger } from "../utils/logger/index.js";
 import { dirname } from "path";
 import { mkdirSync } from "fs";
 import { InternalError } from "../utils/errors/classes.js";
+import { redactString } from "../utils/redaction.js";
 
 const TableInfoColsSchema = z.array(z.object({ name: z.string() }));
 
@@ -53,14 +54,16 @@ export class SystemDb {
       });
     } catch (err) {
       this.closeOnInitFailure();
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const safeErr = new Error(redactString(rawMsg));
       logger.error(
         "Failed to initialize SystemDb. better-sqlite3 may not be installed.",
         {
           module: "SYSTEM_DB",
-          error: err instanceof Error ? err : new Error(String(err)),
+          error: safeErr,
         },
       );
-      throw err;
+      throw safeErr;
     }
   }
 

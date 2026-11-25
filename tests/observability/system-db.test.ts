@@ -153,12 +153,12 @@ describe("SystemDb", () => {
       ]);
     });
 
-    it("closes and nulls db handle if schema initialization throws", async () => {
+    it("closes and nulls db handle if schema initialization throws and redacts secrets in error", async () => {
       mockExec.mockImplementationOnce(() => {
-        throw new Error("schema boom");
+        throw new Error('schema boom token="superSecret99"');
       });
 
-      await expect(systemDb.init()).rejects.toThrow("schema boom");
+      await expect(systemDb.init()).rejects.toThrow("schema boom [REDACTED]");
       expect(mockClose).toHaveBeenCalledTimes(1);
       expect(() => systemDb.getDb()).toThrow(InternalError);
     });

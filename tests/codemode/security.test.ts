@@ -454,5 +454,25 @@ describe("CodeModeSecurityManager", () => {
         vi.doUnmock("redis");
       }
     });
+
+    it("does not eagerly construct CodeModeSecurityManager on import under production without REDIS_URL", async () => {
+      const prevNodeEnv = process.env["NODE_ENV"];
+      const prevRedis = process.env["REDIS_URL"];
+      const prevForce = process.env["FORCE_IN_MEMORY_RATE_LIMIT"];
+      process.env["NODE_ENV"] = "production";
+      delete process.env["REDIS_URL"];
+      delete process.env["FORCE_IN_MEMORY_RATE_LIMIT"];
+      vi.resetModules();
+      try {
+        const mod = await import("../../src/adapters/sqlite/tools/codemode.js");
+        await expect(mod.closeCodeModeSecurity()).resolves.toBeUndefined();
+        expect(() => mod.cleanupCodeMode()).not.toThrow();
+      } finally {
+        if (prevNodeEnv === undefined) delete process.env["NODE_ENV"];
+        else process.env["NODE_ENV"] = prevNodeEnv;
+        if (prevRedis !== undefined) process.env["REDIS_URL"] = prevRedis;
+        if (prevForce !== undefined) process.env["FORCE_IN_MEMORY_RATE_LIMIT"] = prevForce;
+      }
+    });
   });
 });

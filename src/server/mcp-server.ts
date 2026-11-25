@@ -48,7 +48,10 @@ import {
 import { registerToolScopes } from "../auth/scopes/enforcement.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { applyErrorPatch, applyScopePatches } from "./patches.js";
-import { closeCodeModeSecurity } from "../adapters/sqlite/tools/codemode.js";
+import {
+  cleanupCodeMode,
+  closeCodeModeSecurity,
+} from "../adapters/sqlite/tools/codemode.js";
 
 /**
  * Main db-mcp server class
@@ -150,13 +153,14 @@ export class DbMcpServer {
       this.adapters,
       this.config,
       this.toolFilter,
+      () => this.auditInterceptor,
     );
     registerHelpResources(this.server, this.toolFilter);
     registerObservabilityResources(this.server);
 
     // Register admin tools if the admin group is enabled
     if (this.toolFilter.enabledGroups.has("admin")) {
-      registerAdminTools(this.server);
+      registerAdminTools(this.server, () => this.auditInterceptor);
     }
 
     // M-8: Monkey-patch list endpoints at protocol layer to filter based on OAuth scopes
@@ -356,7 +360,8 @@ export class DbMcpServer {
       logger.info("Backup manager flushed", { module: "AUDIT" });
     }
 
-    // Close Code Mode security manager (rate-limit timer + optional Redis client)
+    // Dispose Code Mode sandbox pool and close security manager (timer + optional Redis client)
+    cleanupCodeMode();
     await closeCodeModeSecurity();
 
     // Close MCP server
@@ -401,12 +406,21 @@ export class DbMcpServer {
 
     // Register audit backup tools only if admin group is enabled in the tool filter
     if (this.backupManager && this.toolFilter.enabledGroups.has("admin")) {
-      registerAuditBackupTools(this.server, this.backupManager, this.adapters);
+      registerAuditBackupTools(
+        this.server,
+        this.backupManager,
+        this.adapters,
+        this.auditInterceptor,
+      );
     }
 
     // Register sqlite_audit_search tool if admin group is enabled
     if (this.toolFilter.enabledGroups.has("admin")) {
-      registerAuditSearchTool(this.server, this.auditLogger);
+      registerAuditSearchTool(
+        this.server,
+        this.auditLogger,
+        this.auditInterceptor,
+      );
     }
 
     logger.info(

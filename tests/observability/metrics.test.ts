@@ -70,6 +70,15 @@ describe("Observability & Metrics", () => {
       expect(schemaMetrics?.reads).toBe(2);
       expect(healthMetrics?.reads).toBe(1);
     });
+
+    it("includes httpErrors in getSummary()", () => {
+      metrics.recordHttpError(403);
+      metrics.recordHttpError(403);
+      metrics.recordHttpError(404);
+
+      const summary = metrics.getSummary();
+      expect(summary.httpErrors).toEqual({ "403": 2, "404": 1 });
+    });
   });
 
   describe("Prometheus Export", () => {
@@ -154,6 +163,29 @@ describe("Observability & Metrics", () => {
       expect(toolMetrics?.tokens).toBe(1000);
 
       newMetrics.close();
+    });
+
+    it("accumulates historical counters with calls recorded before setSystemDb", () => {
+      const db = systemDb.getDb();
+      db.prepare(
+        `
+        INSERT INTO metrics_snapshots (timestamp, tool, calls, errors, p50, p95, p99, tokens, inputTokens, outputTokens)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      ).run(new Date().toISOString(), "pre_boot_tool", 10, 1, 5, 10, 15, 100, 20, 80);
+
+      const reg = new MetricsRegistry();
+      reg.recordToolCall("pre_boot_tool", 8, true, 3, 7);
+      reg.setSystemDb(systemDb);
+      try {
+        const snap = reg.getToolSnapshot().get("pre_boot_tool");
+        expect(snap?.calls).toBe(11);
+        expect(snap?.errors).toBe(1);
+        expect(snap?.inputTokens).toBe(23);
+        expect(snap?.outputTokens).toBe(87);
+      } finally {
+        reg.close();
+      }
     });
 
     it("deduplicates same-process audit_logs writes and syncs external stdio calls", () => {

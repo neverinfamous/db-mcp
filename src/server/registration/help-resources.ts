@@ -4,7 +4,23 @@ import { HELP_CONTENT } from "../../constants/server-instructions/index.js";
 import { logger } from "../../utils/logger/index.js";
 import { ASSISTANT_FOCUSED } from "../../utils/resource-annotations.js";
 import { metrics } from "../../observability/metrics.js";
+import { getAuthContext } from "../../auth/auth-context.js";
+import { InsufficientScopeError } from "../../auth/errors.js";
 import { getToolGroupIcon } from "../../utils/icons.js";
+
+function enforceReadScope(): void {
+  const authCtx = getAuthContext();
+  if (!authCtx) return;
+  const scopes = authCtx.scopes;
+  const hasRead =
+    scopes.includes("read") ||
+    scopes.includes("write") ||
+    scopes.includes("admin") ||
+    scopes.includes("full");
+  if (!hasRead) {
+    throw new InsufficientScopeError("read", scopes);
+  }
+}
 
 const GROUP_HELP_KEYS: { group: ToolGroup; key: string }[] = [
   { group: "core", key: "core" },
@@ -42,6 +58,7 @@ function registerGotchasHelpResource(server: McpServer): string | undefined {
       ],
     },
     () => {
+      enforceReadScope();
       metrics.recordResourceRead("sqlite://help");
       return {
         contents: [
@@ -77,6 +94,7 @@ function registerGroupHelpResource(
       icons: getToolGroupIcon(group),
     },
     () => {
+      enforceReadScope();
       metrics.recordResourceRead(uri);
       return {
         contents: [{ uri, mimeType: "text/markdown", text: content }],

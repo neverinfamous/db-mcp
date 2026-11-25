@@ -10,6 +10,7 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { formatHandlerError } from "../../utils/errors/index.js";
 import { toSDK } from "../../utils/annotations.js";
+import type { AuditInterceptor } from "../../audit/interceptor.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
 const VALID_LOG_LEVEL_MAP = new Map<string, LogLevel>([
@@ -118,7 +119,10 @@ function handleServerConfigArgs(args: unknown): AdminTextResponse {
 /**
  * Register administrative tools
  */
-export function registerAdminTools(server: McpServer): void {
+export function registerAdminTools(
+  server: McpServer,
+  getAuditInterceptor?: () => AuditInterceptor | null,
+): void {
   server.registerTool(
     "sqlite_server_config",
     {
@@ -148,7 +152,11 @@ export function registerAdminTools(server: McpServer): void {
         sensitiveHint: true,
       }),
     },
-    withToolMetrics("sqlite_server_config", handleServerConfigArgs),
+    withToolMetrics(
+      "sqlite_server_config",
+      handleServerConfigArgs,
+      getAuditInterceptor,
+    ),
   );
 
   registerToolScopes(new Map([["sqlite_server_config", ["admin"]]]));

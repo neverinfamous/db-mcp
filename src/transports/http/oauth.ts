@@ -293,7 +293,10 @@ export function applyScopeEnforcementMiddleware(
       return;
     }
 
-    const contentType = req.headers["content-type"]?.split(";")[0]?.trim();
+    const contentType = req.headers["content-type"]
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase();
     if (contentType !== "application/json") {
       res.status(400).json({
         error: "invalid_request",

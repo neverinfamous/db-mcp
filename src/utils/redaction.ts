@@ -1,5 +1,7 @@
+import { isUint8Array } from "node:util/types";
+
 export const SENSITIVE_KEY_PATTERN =
-  /(?:sk-|Bearer |(?<!unrecognized\s+)token\s*[:=]\s*|password\s*[:=]\s*|secret\s*[:=]\s*|apikey\s*[:=]\s*|api_key\s*[:=]\s*|AWS_SECRET_ACCESS_KEY\s*[:=]\s*|GITHUB_TOKEN\s*[:=]\s*|ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AZURE_[A-Z_]*\s*[:=]\s*|DATABASE_URL\s*[:=]\s*|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,}/i;
+  /(?:["']?(?:(?<!unrecognized\s+)token|password|secret|apikey|api_key|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|DATABASE_URL)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})|(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,})/i;
 
 const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 
@@ -9,17 +11,6 @@ export const SENSITIVE_KEY_REGEX =
 /** Redact sensitive substrings (tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {
   return value.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
-}
-
-/**
- * Detect Uint8Array/Buffer values, including cross-realm instances (e.g.
- * values returned from the Code Mode sandbox) that fail `instanceof`.
- */
-function isByteArray(value: object): value is Uint8Array {
-  if (value instanceof Uint8Array) return true;
-  if (!ArrayBuffer.isView(value)) return false;
-  const ctorName = value.constructor.name;
-  return ctorName === "Uint8Array" || ctorName === "Buffer";
 }
 
 function redactBytes(bytes: Uint8Array): string {
@@ -44,9 +35,15 @@ export function redactRecord(
   const redacted: Record<string, unknown> = {};
   const entries: [string, unknown][] = Object.entries(obj);
   for (const [key, value] of entries) {
-    redacted[key] = SENSITIVE_KEY_REGEX.test(key)
+    const safeValue = SENSITIVE_KEY_REGEX.test(key)
       ? "[REDACTED]"
       : redactObject(value, depth + 1, maxDepth);
+    Object.defineProperty(redacted, key, {
+      value: safeValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return redacted;
 }
@@ -77,7 +74,7 @@ export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
     return obj;
   }
 
-  if (isByteArray(obj)) {
+  if (isUint8Array(obj)) {
     return redactBytes(obj);
   }
 

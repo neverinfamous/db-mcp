@@ -281,6 +281,15 @@ describe("setupHostValidation", () => {
 
     // trust proxy enabled -> rejects malformed X-Forwarded-Host and allows valid allowlisted value
     const proxyState = createMockState({ trustedProxyIps: ["10.0.0.1"] });
+    (proxyState.app as unknown as { get: (k: string) => unknown }).get = (
+      key: string,
+    ) => {
+      if (key === "trust proxy") return ["10.0.0.1"];
+      if (key === "trust proxy fn") {
+        return (addr: string) => addr === "10.0.0.1";
+      }
+      return undefined;
+    };
     setupHostValidation(proxyState);
     const proxyMw = (proxyState.app as any)._middlewares[0];
 
@@ -293,6 +302,7 @@ describe("setupHostValidation", () => {
           "x-forwarded-host": "evil.com@localhost",
         },
         hostname: "localhost",
+        socket: { remoteAddress: "10.0.0.1" },
       }),
       malformedRes,
       malformedNext,
@@ -309,6 +319,7 @@ describe("setupHostValidation", () => {
           "x-forwarded-host": "api.example.com, proxy.internal",
         },
         hostname: "api.example.com",
+        socket: { remoteAddress: "10.0.0.1" },
       }),
       okRes,
       okNext,

@@ -88,7 +88,7 @@ export function redactPayloadStrings(value: unknown, depth = 0): unknown {
 const ALLOWED_DDL_START_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\b/i;
 const FORBIDDEN_DDL_COMMAND_RE = /\b(?:ATTACH|DETACH|PRAGMA)\b/i;
-const FORBIDDEN_LOAD_EXT_RE = /\bLOAD_EXTENSION\s*\(/i;
+const FORBIDDEN_LOAD_EXT_RE = /(?:\b|["`[])LOAD_EXTENSION["`\]]?\s*\(/i;
 const TRIGGER_STATEMENT_RE = /^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i;
 const SCHEMA_QUALIFIED_OBJECT_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_]*)\s*\./i;
