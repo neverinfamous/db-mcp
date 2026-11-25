@@ -1,10 +1,11 @@
 /**
  * Authorization Server Discovery Unit Tests
  *
- * Tests metadata discovery, caching, validation, and accessor methods.
- * Uses vi.fn() to mock global fetch.
+ * Tests metadata discovery, caching, validation, SSRF DNS pinning,
+ * streaming size limits, and accessor methods.
  */
 
+import { EventEmitter } from "node:events";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { lookup } from "node:dns/promises";
 import {
@@ -13,15 +14,20 @@ import {
 } from "../../src/auth/authorization-server-discovery.js";
 import { AuthServerDiscoveryError } from "../../src/auth/errors.js";
 
+const mockHttpsRequest = vi.fn();
+
 vi.mock("node:dns/promises", () => ({
   lookup: vi.fn().mockResolvedValue([{ address: "93.184.216.34", family: 4 }]),
 }));
 
-const mockLookup = lookup as unknown as ReturnType<typeof vi.fn>;
+vi.mock("node:https", () => ({
+  default: {
+    request: (...args: unknown[]) => mockHttpsRequest(...args),
+  },
+  request: (...args: unknown[]) => mockHttpsRequest(...args),
+}));
 
-// =============================================================================
-// Helpers
-// =============================================================================
+const mockLookup = lookup as unknown as ReturnType<typeof vi.fn>;
 
 const AUTH_SERVER_URL = "https://auth.example.com";
 const VALID_METADATA = {
@@ -41,13 +47,80 @@ function createDiscovery(overrides?: Record<string, unknown>) {
   });
 }
 
-// =============================================================================
-// Constructor
-// =============================================================================
+function stubHttpsJson(
+  payload: unknown,
+  options: {
+    status?: number;
+    statusText?: string;
+    headers?: Record<string, string>;
+    rawChunks?: Buffer[];
+  } = {},
+): void {
+  const status = options.status ?? 200;
+  const statusMessage = options.statusText ?? "OK";
+  const headers = options.headers ?? { "content-type": "application/json" };
+  const chunks = options.rawChunks ?? [
+    Buffer.from(typeof payload === "string" ? payload : JSON.stringify(payload)),
+  ];
+
+  mockHttpsRequest.mockImplementation(
+    (
+      _reqOpts: unknown,
+      callback: (res: EventEmitter & { statusCode: number; statusMessage: string; headers: Record<string, string>; resume: () => void; destroy: () => void }) => void,
+    ) => {
+      const req = new EventEmitter() as EventEmitter & {
+        end: () => void;
+        destroy: () => void;
+      };
+      req.destroy = vi.fn();
+      req.end = () => {
+        const res = new EventEmitter() as EventEmitter & {
+          statusCode: number;
+          statusMessage: string;
+          headers: Record<string, string>;
+          resume: () => void;
+          destroy: () => void;
+        };
+        res.statusCode = status;
+        res.statusMessage = statusMessage;
+        res.headers = headers;
+        res.resume = vi.fn();
+        res.destroy = vi.fn();
+
+        queueMicrotask(() => {
+          callback(res);
+          for (const chunk of chunks) {
+            res.emit("data", chunk);
+          }
+          res.emit("end");
+        });
+      };
+      return req;
+    },
+  );
+}
+
+function stubHttpsNetworkError(error: Error): void {
+  mockHttpsRequest.mockImplementation(() => {
+    const req = new EventEmitter() as EventEmitter & {
+      end: () => void;
+      destroy: () => void;
+    };
+    req.destroy = vi.fn();
+    req.end = () => {
+      queueMicrotask(() => {
+        req.emit("error", error);
+      });
+    };
+    return req;
+  });
+}
 
 describe("AuthorizationServerDiscovery", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    mockHttpsRequest.mockReset();
+    mockLookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
   });
 
   afterEach(() => {
@@ -70,19 +143,9 @@ describe("AuthorizationServerDiscovery", () => {
     });
   });
 
-  // ===========================================================================
-  // discover
-  // ===========================================================================
-
   describe("discover", () => {
-    it("should fetch and cache metadata", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+    it("should fetch and cache metadata with pinned DNS lookup", async () => {
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       const metadata = await disc.discover();
@@ -90,95 +153,66 @@ describe("AuthorizationServerDiscovery", () => {
       expect(metadata.issuer).toBe(AUTH_SERVER_URL);
       expect(metadata.token_endpoint).toContain("/oauth/token");
       expect(disc.isCacheValid()).toBe(true);
+
+      const reqOpts = mockHttpsRequest.mock.calls[0]?.[0] as {
+        lookup?: (h: string, o: unknown, cb: (err: null, addr: string, fam: number) => void) => void;
+        servername?: string;
+      };
+      expect(typeof reqOpts.lookup).toBe("function");
+      expect(reqOpts.servername).toBe("auth.example.com");
+      const cb = vi.fn();
+      reqOpts.lookup?.("auth.example.com", {}, cb);
+      expect(cb).toHaveBeenCalledWith(null, "93.184.216.34", 4);
     });
 
     it("should return cached metadata on second call", async () => {
-      const mockFetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve(VALID_METADATA),
-      });
-      vi.stubGlobal("fetch", mockFetch);
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
       await disc.discover();
 
-      // fetch should only be called once
-      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockHttpsRequest).toHaveBeenCalledTimes(1);
     });
 
     it("should throw AuthServerDiscoveryError on HTTP error", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: false,
-          status: 404,
-          statusText: "Not Found",
-        }),
-      );
+      stubHttpsJson({}, { status: 404, statusText: "Not Found" });
 
       const disc = createDiscovery();
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
     it("should throw AuthServerDiscoveryError on network error", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockRejectedValue(new Error("Network error")),
-      );
+      stubHttpsNetworkError(new Error("Network error"));
 
       const disc = createDiscovery();
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
     it("should throw on missing issuer", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve({ token_endpoint: "/token" }),
-        }),
-      );
+      stubHttpsJson({ token_endpoint: "/token" });
 
       const disc = createDiscovery();
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
     it("should throw on missing token_endpoint", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve({ issuer: AUTH_SERVER_URL }),
-        }),
-      );
+      stubHttpsJson({ issuer: AUTH_SERVER_URL });
 
       const disc = createDiscovery();
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
     it("should throw on issuer mismatch (RFC 8414 §3.3 — fail closed)", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              ...VALID_METADATA,
-              issuer: "https://different-issuer.com",
-            }),
-        }),
-      );
+      stubHttpsJson({
+        ...VALID_METADATA,
+        issuer: "https://different-issuer.com",
+      });
 
       const disc = createDiscovery();
-      // F-2: Fail closed on issuer mismatch to prevent key set swapping
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
   });
-
-  // ===========================================================================
-  // Accessor Methods
-  // ===========================================================================
 
   describe("accessor methods", () => {
     it("getMetadata should throw before discover", () => {
@@ -187,13 +221,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getJwksUri should return jwks_uri", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -201,17 +229,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getJwksUri should throw when not present", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              ...VALID_METADATA,
-              jwks_uri: undefined,
-            }),
-        }),
-      );
+      stubHttpsJson({ ...VALID_METADATA, jwks_uri: undefined });
 
       const disc = createDiscovery();
       await disc.discover();
@@ -219,13 +237,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getTokenEndpoint should return endpoint", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -233,13 +245,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getIssuer should return issuer", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -247,13 +253,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getRegistrationEndpoint should return endpoint", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -261,17 +261,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getRegistrationEndpoint should return null when not present", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              ...VALID_METADATA,
-              registration_endpoint: undefined,
-            }),
-        }),
-      );
+      stubHttpsJson({ ...VALID_METADATA, registration_endpoint: undefined });
 
       const disc = createDiscovery();
       await disc.discover();
@@ -279,13 +269,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("supportsClientRegistration should check registration endpoint", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -293,13 +277,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("getSupportedScopes should return scopes", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -307,13 +285,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("isScopeSupported should check scope list", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -322,17 +294,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
 
     it("isScopeSupported should allow all when no scopes listed", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              ...VALID_METADATA,
-              scopes_supported: undefined,
-            }),
-        }),
-      );
+      stubHttpsJson({ ...VALID_METADATA, scopes_supported: undefined });
 
       const disc = createDiscovery();
       await disc.discover();
@@ -340,19 +302,9 @@ describe("AuthorizationServerDiscovery", () => {
     });
   });
 
-  // ===========================================================================
-  // Cache Management
-  // ===========================================================================
-
   describe("cache management", () => {
     it("clearCache should invalidate cache", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve(VALID_METADATA),
-        }),
-      );
+      stubHttpsJson(VALID_METADATA);
 
       const disc = createDiscovery();
       await disc.discover();
@@ -373,7 +325,7 @@ describe("AuthorizationServerDiscovery", () => {
     });
   });
 
-  describe("discover — SSRF and response size guards", () => {
+  describe("discover — SSRF, redirect, and streaming size guards", () => {
     it("should reject metadata URL resolving to private RFC1918 IP", async () => {
       mockLookup.mockResolvedValueOnce([{ address: "10.0.0.5", family: 4 }]);
       const disc = createDiscovery();
@@ -386,33 +338,38 @@ describe("AuthorizationServerDiscovery", () => {
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
-    it("should reject metadata responses exceeding 1 MB", async () => {
-      mockLookup.mockResolvedValueOnce([
-        { address: "93.184.216.34", family: 4 },
-      ]);
+    it("should reject HTTP redirects (SSRF protection)", async () => {
+      stubHttpsJson({}, { status: 302, statusText: "Found", headers: { location: "http://127.0.0.1/" } });
+      const disc = createDiscovery();
+      await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
+    });
+
+    it("should reject metadata responses exceeding 1 MB via Content-Length", async () => {
       const oversizedPayload = JSON.stringify({
         ...VALID_METADATA,
         extra: "x".repeat(1_050_000),
       });
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue({
-          ok: true,
-          headers: new Headers({
-            "content-length": String(Buffer.byteLength(oversizedPayload)),
-          }),
-          text: () => Promise.resolve(oversizedPayload),
-        }),
-      );
+      stubHttpsJson(oversizedPayload, {
+        headers: {
+          "content-length": String(Buffer.byteLength(oversizedPayload)),
+        },
+      });
+
+      const disc = createDiscovery();
+      await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
+    });
+
+    it("should reject chunked streaming metadata responses exceeding 1 MB without Content-Length", async () => {
+      const chunk = Buffer.alloc(400_000, "a");
+      stubHttpsJson("", {
+        headers: { "transfer-encoding": "chunked" },
+        rawChunks: [chunk, chunk, chunk],
+      });
 
       const disc = createDiscovery();
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
   });
-
-  // ===========================================================================
-  // Factory
-  // ===========================================================================
 
   describe("createAuthServerDiscovery", () => {
     it("should create instance with default options", () => {

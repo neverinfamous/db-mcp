@@ -6,6 +6,9 @@ import {
 import { ValidationError } from "../utils/errors/classes.js";
 import type { McpServerConfig } from "../types/index.js";
 import { logger } from "../utils/logger/index.js";
+import { getAuthContext } from "../auth/auth-context.js";
+import { hasReadScope } from "../auth/scopes/index.js";
+import { InsufficientScopeError } from "../auth/errors.js";
 
 /**
  * Manages MCP resource subscriptions for the server.
@@ -29,6 +32,10 @@ export class SubscriptionManager {
     this.server.server.setRequestHandler(
       SubscribeRequestSchema,
       (request, extra) => {
+        const authCtx = getAuthContext();
+        if (authCtx && !hasReadScope(authCtx.scopes)) {
+          throw new InsufficientScopeError(["read"], authCtx.scopes);
+        }
         const uri = request.params.uri;
         let sessionId =
           extra.sessionId ??
@@ -65,6 +72,10 @@ export class SubscriptionManager {
     this.server.server.setRequestHandler(
       UnsubscribeRequestSchema,
       (request, extra) => {
+        const authCtx = getAuthContext();
+        if (authCtx && !hasReadScope(authCtx.scopes)) {
+          throw new InsufficientScopeError(["read"], authCtx.scopes);
+        }
         const uri = request.params.uri;
         let sessionId =
           extra.sessionId ??

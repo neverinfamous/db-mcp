@@ -14,5 +14,4 @@ export interface TestFileEntry {
   group: string;
   tools: string[];
   contentPartial?: string;
-  executionModeOverride?: string;
 }

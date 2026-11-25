@@ -12,7 +12,10 @@ import {
   applyAuthMiddleware,
   applyScopeEnforcementMiddleware,
 } from "../../src/transports/http/oauth.js";
-import { registerPrometheusMetricsEndpoint } from "../../src/transports/http/transport.js";
+import {
+  registerPrometheusMetricsEndpoint,
+  assertHttpBindIsSafe,
+} from "../../src/transports/http/transport.js";
 import {
   setupHostValidation,
   setupRateLimiting,
@@ -351,9 +354,11 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     expect(parseHostHeaderHostname(":3130")).toBeUndefined();
   });
 
-  it("allows host.docker.internal on stdio /metrics bound to 0.0.0.0 when ALLOWED_HOSTS is unset, but rejects on 127.0.0.1", async () => {
+  it("allows host.docker.internal on stdio /metrics bound to 0.0.0.0 when explicitly opted in and ALLOWED_HOSTS is unset, but rejects on 127.0.0.1", async () => {
     const prevAllowed = process.env["ALLOWED_HOSTS"];
+    const prevAllowUnauth = process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"];
     delete process.env["ALLOWED_HOSTS"];
+    process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"] = "true";
     const fakeServer = {
       connect: vi.fn().mockResolvedValue(undefined),
     } as unknown as McpServer;
@@ -433,6 +438,82 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       await handleLoopback?.close();
       if (prevAllowed !== undefined) {
         process.env["ALLOWED_HOSTS"] = prevAllowed;
+      }
+      if (prevAllowUnauth === undefined) {
+        delete process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"];
+      } else {
+        process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"] = prevAllowUnauth;
+      }
+    }
+  });
+
+  it("refuses non-loopback stdio /metrics without opt-in and defaults stdio /metrics host to 127.0.0.1", async () => {
+    const prevAllowUnauth = process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"];
+    delete process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"];
+    const fakeServer = {
+      connect: vi.fn().mockResolvedValue(undefined),
+    } as unknown as McpServer;
+
+    try {
+      await expect(
+        startServerTransport(
+          {
+            name: "db-mcp-test",
+            version: "0.0.0-test",
+            transport: "stdio",
+            port: 0,
+            host: "0.0.0.0",
+            metricsExport: "prometheus",
+            databases: [],
+          },
+          fakeServer,
+        ),
+      ).rejects.toThrow(/non-loopback/);
+
+      const handleDefault = await startServerTransport(
+        {
+          name: "db-mcp-test",
+          version: "0.0.0-test",
+          transport: "stdio",
+          port: 0,
+          metricsExport: "prometheus",
+          databases: [],
+        },
+        fakeServer,
+      );
+      try {
+        const addr = handleDefault?.address?.();
+        expect(typeof addr === "object" && addr !== null).toBe(true);
+        if (typeof addr === "object" && addr !== null && "address" in addr) {
+          expect(addr.address).toBe("127.0.0.1");
+        }
+      } finally {
+        await handleDefault?.close();
+      }
+    } finally {
+      if (prevAllowUnauth === undefined) {
+        delete process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"];
+      } else {
+        process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"] = prevAllowUnauth;
+      }
+    }
+  });
+
+  it("assertHttpBindIsSafe blocks unauthenticated non-loopback HTTP binds unless opted in", () => {
+    const prevAllow = process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"];
+    delete process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"];
+    try {
+      expect(() => assertHttpBindIsSafe("127.0.0.1", false)).not.toThrow();
+      expect(() => assertHttpBindIsSafe("localhost", false)).not.toThrow();
+      expect(() => assertHttpBindIsSafe("0.0.0.0", true)).not.toThrow();
+      expect(() => assertHttpBindIsSafe("0.0.0.0", false)).toThrow(/non-loopback/);
+      process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"] = "true";
+      expect(() => assertHttpBindIsSafe("0.0.0.0", false)).not.toThrow();
+    } finally {
+      if (prevAllow === undefined) {
+        delete process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"];
+      } else {
+        process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"] = prevAllow;
       }
     }
   });

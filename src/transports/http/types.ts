@@ -50,7 +50,7 @@ export interface HttpTransportConfig {
   /** Port to listen on */
   port: number;
 
-  /** Host to bind to (default: '0.0.0.0') */
+  /** Host to bind to (default: '127.0.0.1') */
   host?: string;
 
   /**
@@ -146,6 +146,9 @@ export interface HttpTransportConfig {
 
   /** Maximum number of concurrent stateful sessions (default: 1000) */
   maxSessions?: number;
+
+  /** Optional factory to create an isolated McpServer per stateful HTTP session */
+  serverFactory?: (() => McpServer) | undefined;
 }
 
 // =============================================================================
@@ -163,6 +166,7 @@ export interface HttpTransportState {
 
   // Streamable HTTP session storage (stateful mode)
   transports: Map<string, StreamableHTTPServerTransport>;
+  sessionServers?: Map<string, McpServer>;
 
   // Single transport for stateless mode
   statelessTransport: StreamableHTTPServerTransport | null;

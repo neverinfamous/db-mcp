@@ -18,4 +18,4 @@
 
 Read `sqlite://help` for gotchas and critical usage patterns.
 Read `sqlite://help/{group}` for group-specific tool reference (core, json, text, stats, vector, geo, admin, transactions, introspection, migration, schema, performance, monitoring).
-Only help resources for your enabled tool groups are registered.
+Only help resources for your enabled tool groups are registered (except when `codemode` is enabled alone, which registers all 13 group help resources for Code Mode discovery).

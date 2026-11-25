@@ -27,6 +27,37 @@ export const AuditListBackupsSchema = z.object({
   ),
 }).strict();
 
+export const AuditGetBackupSchema = z.object({
+  filename: z
+    .string()
+    .min(1, "filename is required")
+    .describe("Snapshot filename from sqlite_audit_list_backups results"),
+}).strict();
+
+export const ServerConfigSchema = z.object({
+  action: z
+    .enum(["get", "set"])
+    .describe("Whether to get or set the configuration value"),
+  setting: z
+    .enum(["logLevel"])
+    .optional()
+    .describe("The setting to modify"),
+  value: z
+    .string()
+    .optional()
+    .describe(
+      "The new value for the setting (e.g., 'debug', 'info', 'warning')",
+    ),
+}).strict();
+
+export const ServerConfigOutputSchema = z
+  .object({
+    success: z.boolean(),
+    config: z.object({ logLevel: z.string() }).optional(),
+    message: z.string().optional(),
+  })
+  .extend(ErrorResponseFields.shape);
+
 export const AuditRestoreBackupSchema = z.object({
   filename: z
     .string()
@@ -137,6 +168,10 @@ export const AuditSearchOutputSchema = z
     totalCount: z.number().optional(),
   })
   .extend(ErrorResponseFields.shape);
+
+export type AuditGetBackupInput = z.infer<typeof AuditGetBackupSchema>;
+
+export type ServerConfigInput = z.infer<typeof ServerConfigSchema>;
 
 export type AuditListBackupsInput = z.infer<typeof AuditListBackupsSchema>;
 

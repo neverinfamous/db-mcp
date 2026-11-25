@@ -142,6 +142,7 @@ export function createSessionTransport(
   server: McpServer,
   ownerSub: string | undefined,
   touchFn: (s: HttpTransportState, sid: string) => void,
+  isolatedServer = false,
 ): StreamableHTTPServerTransport {
   const newTransport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
@@ -151,6 +152,9 @@ export function createSessionTransport(
         sessionId: sid,
       });
       state.transports.set(sid, newTransport);
+      if (isolatedServer) {
+        state.sessionServers?.set(sid, server);
+      }
       touchFn(state, sid);
       state.sessionCreatedAt.set(sid, Date.now());
       state.sessionOwners.set(sid, ownerSub);
@@ -172,6 +176,10 @@ export function createSessionTransport(
 
       if (hasSubMgr(server)) {
         server.subscriptionManager.unsubscribeSession(sid);
+      }
+      if (isolatedServer) {
+        state.sessionServers?.delete(sid);
+        void server.close().catch(() => undefined);
       }
     }
   };

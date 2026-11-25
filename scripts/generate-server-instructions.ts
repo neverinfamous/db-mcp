@@ -71,7 +71,7 @@ const header = [
 const overviewLines = [
   header,
   "/**",
-  " * Slim instructions for the MCP instructions field (~600 chars).",
+  " * Slim instructions for the MCP instructions field (~900 chars).",
   " * Points agents to sqlite://help resources for detailed reference.",
   " */",
   "export const INSTRUCTIONS = " + BT + overviewEscaped + BT + ";",

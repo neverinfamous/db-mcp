@@ -178,7 +178,9 @@ function wrapResourcesListHandler(
       const admin = hasAdminScope(authCtx.scopes);
       const read = hasReadScope(authCtx.scopes);
       result.resources = result.resources.filter((r: { uri?: string }) =>
-        r.uri === "sqlite://audit" ? admin : read,
+        typeof r.uri === "string" && r.uri.startsWith("sqlite://audit")
+          ? admin
+          : read,
       );
     }
     return result;
@@ -220,7 +222,7 @@ function wrapResourcesReadHandler(
       "uri" in request.params &&
       typeof request.params.uri === "string"
     ) {
-      const isAdminRes = request.params.uri === "sqlite://audit";
+      const isAdminRes = request.params.uri.startsWith("sqlite://audit");
       if (isAdminRes && !hasAdminScope(authCtx.scopes)) {
         throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
       }
@@ -253,6 +255,18 @@ function wrapPromptsListHandler(
 }
 
 function wrapPromptsGetHandler(original: McpRequestHandler): McpRequestHandler {
+  return async (request, extra) => {
+    const authCtx = getAuthContext();
+    if (authCtx && !hasReadScope(authCtx.scopes)) {
+      throw new InsufficientScopeError(["read"], authCtx.scopes);
+    }
+    return original(request, extra);
+  };
+}
+
+function wrapResourcesSubscribeHandler(
+  original: McpRequestHandler,
+): McpRequestHandler {
   return async (request, extra) => {
     const authCtx = getAuthContext();
     if (authCtx && !hasReadScope(authCtx.scopes)) {
@@ -299,6 +313,8 @@ export function applyScopePatches(mcpServer: McpServer): void {
   patchHandler("resources/list", wrapResourcesListHandler);
   patchHandler("resources/templates/list", wrapResourceTemplatesListHandler);
   patchHandler("resources/read", wrapResourcesReadHandler);
+  patchHandler("resources/subscribe", wrapResourcesSubscribeHandler);
+  patchHandler("resources/unsubscribe", wrapResourcesSubscribeHandler);
   patchHandler("prompts/list", wrapPromptsListHandler);
   patchHandler("prompts/get", wrapPromptsGetHandler);
 }

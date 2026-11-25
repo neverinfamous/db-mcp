@@ -105,6 +105,9 @@ function buildRpcWrapperSnippet(
   return `{
     const __fnRef = ${refAccessor};
     ${targetExpr} = async (...args) => {
+      if (__rpcSealed) {
+        throw new Error("Sandbox execution has ended; RPC calls are disabled during result serialization");
+      }
       try {
         const res = await __fnRef.apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
         if (res && typeof res === 'object' && Object.hasOwn(res, '__ivmError')) throw new Error(res.__ivmError);
@@ -141,7 +144,9 @@ function injectApiBindings(
 ): void {
   // Inject apiBindings inside lexical closures so zero ivm.Reference handles remain on globalThis
   const closureRefs: ivm.Reference<unknown>[] = [];
-  let batchedClosureBody = "";
+  let batchedClosureBody =
+    "let __rpcSealed = false;\n" +
+    "Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: false, writable: false });\n";
 
   const registerRpc = (
     targetExpr: string,
@@ -234,13 +239,17 @@ function installSnakeCaseProxy(context: ivm.Context): void {
   `);
 }
 
-function waitForPendingRpcs(rpcState: RpcState): Promise<void> {
+function waitForPendingRpcs(
+  rpcState: RpcState,
+  maxWaitMs = 5_000,
+): Promise<void> {
   if (rpcState.activeRpcCount <= 0) {
     return Promise.resolve();
   }
+  const deadline = Date.now() + maxWaitMs;
   return new Promise((resolve) => {
     const check = (): void => {
-      if (rpcState.activeRpcCount <= 0) {
+      if (rpcState.activeRpcCount <= 0 || Date.now() >= deadline) {
         resolve();
         return;
       }
@@ -259,9 +268,12 @@ function releaseSafely(releasable: { release(): void } | undefined): void {
 }
 
 function buildWrappedSandboxCode(code: string): string {
-  return `(async () => {
-    "use strict";
+  return `"use strict";
+(async () => {
     const __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
+    if (typeof globalThis.__ivmSealRpc === "function") {
+      globalThis.__ivmSealRpc();
+    }
     // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
     if (__ivm_res === undefined) return undefined;
     return JSON.parse(JSON.stringify(__ivm_res, (_k, v) => {
@@ -327,7 +339,7 @@ export async function executeIsolatedVm(
   } finally {
     // Wait for all active RPCs to finish to prevent isolated-vm from crashing the process
     // if an isolate is disposed while host promises are still pending.
-    await waitForPendingRpcs(rpcState);
+    await waitForPendingRpcs(rpcState, Math.min(effectiveTimeout, 5_000));
     for (const ref of refCleanup) releaseSafely(ref);
     releaseSafely(logRef);
     releaseSafely(script);

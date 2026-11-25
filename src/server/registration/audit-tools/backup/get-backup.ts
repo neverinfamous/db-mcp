@@ -2,8 +2,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { z } from "zod";
-import { AuditGetBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import {
+  AuditGetBackupOutputSchema,
+  AuditGetBackupSchema,
+} from "../../../../adapters/sqlite/schemas/admin.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
@@ -23,9 +25,7 @@ async function executeGetBackup(
 
   let filename: string;
   try {
-    const parsed = z
-      .object({ filename: z.string().min(1, "filename is required") })
-      .parse(args);
+    const parsed = AuditGetBackupSchema.parse(args);
     filename = parsed.filename;
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });
@@ -63,12 +63,7 @@ export function registerGetBackupTool(
       title: "Get Audit Backup",
       description:
         "Retrieve a specific pre-mutation DDL snapshot by filename. Returns the full snapshot content including DDL and optional data.",
-      inputSchema: z.object({
-        filename: z
-          .string()
-          .default("")
-          .describe("Snapshot filename from sqlite_audit_list_backups results"),
-      }),
+      inputSchema: AuditGetBackupSchema,
       outputSchema: AuditGetBackupOutputSchema,
       annotations: toSDK({
         readOnlyHint: true,

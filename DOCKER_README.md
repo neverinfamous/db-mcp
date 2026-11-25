@@ -38,7 +38,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak integration                                                                                                                                                                                                                                                                                     |
 | **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                                               |
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) + legacy SSE (`/sse`) with auth, security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                                                                     |
-| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 29 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and build provenance |
+| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 31 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and build provenance |
 | **Encryption at Rest**           | Native SQLCipher support via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as an env var to also encrypt the sidecar `SystemDb` audit log). Dynamically loads `better-sqlite3-multiple-ciphers` to protect sensitive queries from leaking                                                                                                                                                                                                             |
 | **Deterministic Error Handling** | Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses — no raw exceptions. Agents get enriched error context with actionable suggestions instead of cryptic SQLite codes                                                                                                                                                                                                                         |
 
@@ -112,9 +112,9 @@ Restart Cursor or your MCP client and start querying SQLite databases!
 
 The Quick Start above uses **Code Mode** (`--tool-filter codemode`) — the recommended default. If you prefer individual tool calls instead:
 
-#### Starter (core + json)
+#### Starter (core + schema + json)
 
-`starter` provides Core + JSON:
+`starter` provides Core, Schema, and JSON:
 
 ```json
 {
@@ -273,7 +273,7 @@ Node.js 24 on Alpine Linux • Multi-stage build • Non-root user • better-sq
 ## 📚 Documentation & Resources
 
 - **[GitHub Wiki](https://github.com/neverinfamous/db-mcp/wiki)** — Complete documentation
-- **[Build from Source](https://github.com/neverinfamous/db-mcp#-build-from-source)** — Clone, build, and run locally
+- **[Build from Source](https://github.com/neverinfamous/db-mcp#-quick-start)** — Clone, build, and run locally
 - **[Issues](https://github.com/neverinfamous/db-mcp/issues)** — Bug reports & feature requests
 
 ## 📄 License

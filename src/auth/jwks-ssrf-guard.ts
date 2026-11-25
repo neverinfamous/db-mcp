@@ -7,6 +7,8 @@
  */
 
 import { lookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import { isIP, isIPv4, isIPv6 } from "node:net";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -177,7 +179,7 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   return false;
 }
 
-function isLoopbackHost(hostname: string): boolean {
+export function isLoopbackHost(hostname: string): boolean {
   const clean = stripIpv6Decorations(hostname).toLowerCase();
   return clean === "localhost" || (isIP(clean) !== 0 && isLoopbackIp(clean));
 }
@@ -186,10 +188,16 @@ export interface SafeRemoteUrlOptions {
   allowLoopback?: boolean | undefined;
 }
 
-export async function assertSafeRemoteUrl(
+interface ResolvedRemoteTarget {
+  url: URL;
+  pinnedIp: string;
+  family: 4 | 6;
+}
+
+async function resolveAndValidateRemoteUrl(
   rawUrl: string,
   options: SafeRemoteUrlOptions = {},
-): Promise<URL> {
+): Promise<ResolvedRemoteTarget> {
   const allowLoopback = options.allowLoopback ?? false;
   const url = new URL(rawUrl);
 
@@ -231,7 +239,7 @@ export async function assertSafeRemoteUrl(
         `Security: Remote IP "${cleanHost}" is in a private or reserved range (SSRF protection).`,
       );
     }
-    return url;
+    return { url, pinnedIp: cleanHost, family: isIPv4(cleanHost) ? 4 : 6 };
   }
 
   const resolved = await lookup(cleanHost, { all: true, verbatim: true });
@@ -250,65 +258,163 @@ export async function assertSafeRemoteUrl(
     }
   }
 
+  const primary = resolved[0];
+  if (!primary) {
+    throw new Error(`Security: Failed to resolve hostname "${url.hostname}".`);
+  }
+  return {
+    url,
+    pinnedIp: primary.address,
+    family: primary.family === 6 ? 6 : 4,
+  };
+}
+
+export async function assertSafeRemoteUrl(
+  rawUrl: string,
+  options: SafeRemoteUrlOptions = {},
+): Promise<URL> {
+  const { url } = await resolveAndValidateRemoteUrl(rawUrl, options);
   return url;
 }
 
-async function readResponseWithSizeCap(
-  response: Response,
+type RequestHeadersInput = Headers | Record<string, string> | [string, string][];
+
+function toHeaderRecord(headers: RequestHeadersInput | undefined): Record<string, string> {
+  const record: Record<string, string> = {};
+  if (headers === undefined) return record;
+  new Headers(headers).forEach((value, key) => {
+    record[key] = value;
+  });
+  return record;
+}
+
+function toWebHeaders(rawHeaders: http.IncomingHttpHeaders): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item);
+      }
+    } else if (value !== undefined) {
+      headers.set(key, value);
+    }
+  }
+  return headers;
+}
+
+function handlePinnedResponse(
+  res: http.IncomingMessage,
+  req: http.ClientRequest,
   maxBytes: number,
-): Promise<Response> {
-  const contentLength = response.headers.get("content-length");
-  if (contentLength !== null) {
+  resolve: (value: Response) => void,
+  fail: (err: Error) => void,
+  markSettled: () => boolean,
+): void {
+  const status = res.statusCode ?? 0;
+  if (status >= 300 && status < 400) {
+    res.resume();
+    req.destroy();
+    fail(
+      new Error(
+        "Security: HTTP redirects are disabled for remote auth endpoints (SSRF protection).",
+      ),
+    );
+    return;
+  }
+
+  const contentLength = res.headers["content-length"];
+  if (typeof contentLength === "string") {
     const declared = Number(contentLength);
     if (Number.isFinite(declared) && declared > maxBytes) {
-      await response.body?.cancel();
-      throw new Error(
-        `Security: Remote response Content-Length (${String(declared)} bytes) exceeds ${String(maxBytes)}-byte limit.`,
+      res.resume();
+      req.destroy();
+      fail(
+        new Error(
+          `Security: Remote response Content-Length (${String(declared)} bytes) exceeds ${String(maxBytes)}-byte limit.`,
+        ),
       );
+      return;
     }
   }
 
-  if (response.body) {
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    const writable = new WritableStream<Uint8Array>({
-      write(chunk): void {
-        if (!(chunk instanceof Uint8Array)) {
-          throw new Error("Security: Unexpected non-binary remote response chunk.");
-        }
-        total += chunk.byteLength;
-        if (total > maxBytes) {
-          throw new Error(
-            `Security: Remote response body exceeds ${String(maxBytes)}-byte limit.`,
-          );
-        }
-        chunks.push(chunk);
-      },
-    });
-    await response.body.pipeTo(writable);
-    const combined = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      combined.set(chunk, offset);
-      offset += chunk.byteLength;
+  const chunks: Buffer[] = [];
+  let total = 0;
+  res.on("data", (chunk: Buffer | string) => {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    total += buf.byteLength;
+    if (total > maxBytes) {
+      res.destroy();
+      req.destroy();
+      fail(
+        new Error(
+          `Security: Remote response body exceeds ${String(maxBytes)}-byte limit.`,
+        ),
+      );
+      return;
     }
-    return new Response(combined, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    });
-  }
-
-  const buffer = new Uint8Array(await response.arrayBuffer());
-  if (buffer.byteLength > maxBytes) {
-    throw new Error(
-      `Security: Remote response body exceeds ${String(maxBytes)}-byte limit.`,
+    chunks.push(buf);
+  });
+  res.on("end", () => {
+    if (!markSettled()) return;
+    const body =
+      (status === 204 || status === 304) && total === 0
+        ? null
+        : Buffer.concat(chunks, total);
+    resolve(
+      new Response(body, {
+        status,
+        statusText: res.statusMessage ?? "",
+        headers: toWebHeaders(res.headers),
+      }),
     );
-  }
-  return new Response(buffer, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
+  });
+  res.on("error", (err) => fail(err));
+}
+
+function executePinnedHttpGet(
+  target: ResolvedRemoteTarget,
+  headers: RequestHeadersInput | undefined,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<Response> {
+  const { url, pinnedIp, family } = target;
+  const isHttps = url.protocol === "https:";
+  const cleanHost = stripIpv6Decorations(url.hostname);
+  const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
+  const requestHeaders = toHeaderRecord(headers);
+  requestHeaders["host"] ??= url.host;
+
+  return new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const markSettled = (): boolean => {
+      if (settled) return false;
+      settled = true;
+      return true;
+    };
+    const fail = (err: Error): void => {
+      if (markSettled()) reject(err);
+    };
+
+    const requester = isHttps ? https.request : http.request;
+    const reqOptions: https.RequestOptions = {
+      hostname: cleanHost,
+      port,
+      path: `${url.pathname}${url.search}`,
+      method: "GET",
+      headers: requestHeaders,
+      signal,
+      lookup: (_hostname, _opts, cb) => {
+        cb(null, pinnedIp, family);
+      },
+      ...(isHttps && isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
+    };
+
+    const req = requester(reqOptions, (res) => {
+      handlePinnedResponse(res, req, maxBytes, resolve, fail, markSettled);
+    });
+
+    req.on("error", (err) => fail(err));
+    req.end();
   });
 }
 
@@ -326,36 +432,38 @@ export function createSsrfSafeFetch(options: SsrfSafeFetchOptions = {}) {
   return async (
     url: string,
     init: {
-      headers: Headers;
-      method: "GET";
-      redirect: "manual";
-      signal: AbortSignal;
-    },
+      headers?: RequestHeadersInput;
+      method?: string;
+      redirect?: "manual" | "error" | "follow";
+      signal?: AbortSignal;
+    } = {},
   ): Promise<Response> => {
-    await assertSafeRemoteUrl(url, { allowLoopback });
+    const target = await resolveAndValidateRemoteUrl(url, { allowLoopback });
 
     const controller = new AbortController();
+    const externalSignal = init.signal;
     const onExternalAbort = (): void => {
-      controller.abort(init.signal.reason);
+      controller.abort(externalSignal?.reason);
     };
-    if (init.signal.aborted) {
-      controller.abort(init.signal.reason);
-    } else {
-      init.signal.addEventListener("abort", onExternalAbort, { once: true });
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason);
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
     }
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const response = await fetch(url, {
-        headers: init.headers,
-        method: init.method,
-        redirect: "error",
-        signal: controller.signal,
-      });
-      return await readResponseWithSizeCap(response, maxBytes);
+      return await executePinnedHttpGet(
+        target,
+        init.headers,
+        controller.signal,
+        maxBytes,
+      );
     } finally {
       clearTimeout(timer);
-      init.signal.removeEventListener("abort", onExternalAbort);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
   };
 }

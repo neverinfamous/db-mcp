@@ -1,5 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
+import {
+  ServerConfigOutputSchema,
+  ServerConfigSchema,
+} from "../../adapters/sqlite/schemas/admin.js";
 import { logger } from "../../utils/logger/index.js";
 import type { LogLevel } from "../../utils/logger/types.js";
 import {
@@ -37,6 +40,7 @@ function formatTextResponse(
 ): AdminTextResponse {
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    structuredContent: { ...payload },
     ...(isError ? { isError: true } : {}),
   };
 }
@@ -91,13 +95,7 @@ function handleServerConfigArgs(args: unknown): AdminTextResponse {
     throw new InsufficientScopeError(["admin"], authCtx.scopes);
   }
   try {
-    const parsed = z
-      .object({
-        action: z.enum(["get", "set"]),
-        setting: z.enum(["logLevel"]).optional(),
-        value: z.string().optional(),
-      })
-      .parse(args ?? {});
+    const parsed = ServerConfigSchema.parse(args ?? {});
 
     if (parsed.action === "get") {
       return formatTextResponse({
@@ -129,21 +127,8 @@ export function registerAdminTools(
       title: "Server Configuration",
       description:
         "Get or update runtime configuration values for the server. Currently supports updating the log level.",
-      inputSchema: z.object({
-        action: z
-          .enum(["get", "set"])
-          .describe("Whether to get or set the configuration value"),
-        setting: z
-          .enum(["logLevel"])
-          .optional()
-          .describe("The setting to modify"),
-        value: z
-          .string()
-          .optional()
-          .describe(
-            "The new value for the setting (e.g., 'debug', 'info', 'warning')",
-          ),
-      }),
+      inputSchema: ServerConfigSchema,
+      outputSchema: ServerConfigOutputSchema,
       annotations: toSDK({
         readOnlyHint: false,
         destructiveHint: false,

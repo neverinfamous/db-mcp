@@ -1,0 +1,134 @@
+/**
+ * db-mcp - MCP Server Instance Builder
+ *
+ * Factors per-instance McpServer creation and capability registration so both
+ * the primary server and isolated stateful HTTP session servers share identical
+ * tools, resources, prompts, subscriptions, and scope/error patches.
+ */
+
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type {
+  McpServerConfig,
+  ToolFilterConfig,
+} from "../types/index.js";
+import type { DatabaseAdapter } from "../adapters/database-adapter.js";
+import type { AuditLogger } from "../audit/logger.js";
+import type { BackupManager } from "../audit/backup-manager.js";
+import type { AuditInterceptor } from "../audit/interceptor.js";
+import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
+import { SubscriptionManager } from "./subscription-manager.js";
+import { applyErrorPatch, applyScopePatches } from "./patches.js";
+import {
+  registerBuiltInTools,
+  registerHelpResources,
+  registerObservabilityResources,
+  registerAdminTools,
+} from "./registration/index.js";
+import {
+  registerAuditResource,
+  registerAuditBackupTools,
+  registerAuditSearchTool,
+} from "./registration/audit-tools/index.js";
+
+export interface McpServerInstanceDeps {
+  config: McpServerConfig;
+  toolFilter: ToolFilterConfig;
+  adapters: Map<string, DatabaseAdapter>;
+  getAuditInterceptor: () => AuditInterceptor | null;
+  auditLogger: AuditLogger | null;
+  backupManager: BackupManager | null;
+  includeAdapters?: boolean;
+}
+
+export interface BuiltMcpServerInstance {
+  server: McpServer;
+  subscriptionManager: SubscriptionManager;
+}
+
+/**
+ * Construct and wire an McpServer instance with built-in tools, help/observability
+ * resources, optional audit/admin tools, optional registered adapters, and scope/error patches.
+ */
+export function buildMcpServerInstance(
+  deps: McpServerInstanceDeps,
+): BuiltMcpServerInstance {
+  const { config, toolFilter, adapters, getAuditInterceptor } = deps;
+
+  const server = new McpServer(
+    {
+      name: config.name,
+      version: config.version,
+    },
+    {
+      capabilities: {
+        logging: {},
+      },
+      instructions: INSTRUCTIONS,
+      maxToolInputElements: 25_000,
+    },
+  );
+
+  applyErrorPatch(server);
+
+  const subscriptionManager = new SubscriptionManager(server);
+  Object.assign(server, { subscriptionManager });
+
+  server.server.registerCapabilities({
+    resources: {
+      subscribe: true,
+    },
+  });
+  subscriptionManager.registerHandlers(config);
+
+  registerBuiltInTools(
+    server,
+    adapters,
+    config,
+    toolFilter,
+    getAuditInterceptor,
+  );
+  registerHelpResources(server, toolFilter);
+  registerObservabilityResources(server);
+
+  if (toolFilter.enabledGroups.has("admin")) {
+    registerAdminTools(server, getAuditInterceptor);
+  }
+
+  registerAuditCapabilitiesOnServer(server, deps);
+
+  if (deps.includeAdapters) {
+    for (const adapter of adapters.values()) {
+      adapter.registerTools(server, toolFilter);
+      adapter.registerResources(server);
+      adapter.registerPrompts(server);
+    }
+  }
+
+  applyScopePatches(server);
+
+  return { server, subscriptionManager };
+}
+
+/**
+ * Register audit resource, audit backup tools, and audit search tool on an McpServer.
+ */
+export function registerAuditCapabilitiesOnServer(
+  server: McpServer,
+  deps: McpServerInstanceDeps,
+): void {
+  const interceptor = deps.getAuditInterceptor();
+  if (deps.auditLogger) {
+    registerAuditResource(server, deps.auditLogger, deps.backupManager);
+  }
+  if (deps.backupManager && deps.toolFilter.enabledGroups.has("admin")) {
+    registerAuditBackupTools(
+      server,
+      deps.backupManager,
+      deps.adapters,
+      interceptor,
+    );
+  }
+  if (deps.auditLogger && deps.toolFilter.enabledGroups.has("admin")) {
+    registerAuditSearchTool(server, deps.auditLogger, interceptor);
+  }
+}

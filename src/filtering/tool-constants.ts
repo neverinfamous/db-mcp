@@ -168,7 +168,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "vector_distance",
   ],
   admin: [
-    // Admin Tools (12: backup.ts, verify.ts, pragma.ts)
+    // Admin Tools (11: backup.ts, verify.ts, pragma.ts)
     "backup",
     "analyze",
     "integrity_check",

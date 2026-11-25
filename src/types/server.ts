@@ -34,7 +34,7 @@ export interface McpServerConfig {
   /** HTTP port (for http/sse transports) */
   port?: number;
 
-  /** Host/IP to bind to (for http/sse transports, default: 0.0.0.0) */
+  /** Host/IP to bind to (for http/sse transports, default: 127.0.0.1) */
   host?: string;
 
   /** Database configurations */

@@ -75,7 +75,7 @@ Code Mode executes user-provided JavaScript inside a **process-level `isolated-v
 
 - ✅ **Strict Memory Separation** — `isolated-vm` enforces true, native V8 isolates. The executing code has absolutely no memory access to the host Node.js environment, `worker_threads`, or shared `vm` namespaces.
 - ✅ **Blocked globals** — `require`, `process`, `global`, `globalThis`, `module`, `exports`, `setTimeout`, `setInterval`, `setImmediate`, `Proxy` are strictly undefined.
-- ✅ **Blocked patterns** — 29 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
+- ✅ **Blocked patterns** — 31 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
 - ✅ **RPC boundary enforcement** — Host-side API capabilities (e.g. `sqlite.*` tools) are explicitly bridged into the isolate via private lexical-closure C++ `Reference` instances (`evalClosureSync`), leaving zero host `Reference` handles exposed on `globalThis`. The isolate cannot bridge out to host functions arbitrarily.
 - ✅ **Multi-layer Readonly & Scope Guards** — In `readonly: true` mode (and `readOnly` / `read_only` fail-safe aliases, or when forced for `read`-scoped OAuth clients), every write tool, shorthand `METHOD_ALIASES` entry, and top-level binding is wrapped with post-normalization + Dual-Schema Zod readonly guards and backed by a fail-closed reference sweep plus an `AsyncLocalStorage` adapter-level readonly barrier across both Native and WASM backends. Scope-restricted groups/methods return structured `INSUFFICIENT_SCOPE` authorization errors instead of undefined property exceptions.
 - ✅ **Execution timeout** — 30s hard limit (configurable), enforced strictly by the isolate engine.
@@ -194,9 +194,9 @@ The Dockerfile patches npm-bundled transitive dependencies for Docker Scout comp
 
 - ✅ `diff@9.0.0` — GHSA-73rr-hh4g-fpgx
 - ✅ `@isaacs/brace-expansion@5.0.1` — CVE-2026-25547
-- ✅ `tar@7.5.15` — CVE-2026-23950, CVE-2026-24842, CVE-2026-26960
-- ✅ `minimatch@10.2.5` — CVE-2026-26996
-- ✅ `brace-expansion@5.0.6` — CVE-2026-45149, CVE-2026-33750
+- ✅ `tar@7.5.22` — CVE-2026-23950, CVE-2026-24842, CVE-2026-26960
+- ✅ `minimatch@11.0.3` — CVE-2026-26996
+- ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
 
 Additional `package.json` overrides mirror these patches for `npm audit` compliance. The `dockerfile-patch-drift.yml` CI workflow runs weekly to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
 
@@ -254,7 +254,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 2. **Use OAuth 2.1 authentication** for HTTP transport in production — never expose HTTP transport without OAuth
 3. **Restrict database user permissions** to minimum required
 4. **Restrict filesystem access** to only the required database directory
-5. **Enable HSTS** when running over HTTPS (`--enableHSTS`)
+5. **Enable HSTS** when running over HTTPS (`--enable-hsts`)
 6. **Configure CORS origins explicitly** — avoid wildcards
 7. **Use resource limits** — apply Docker `--memory` and `--cpus` limits
 8. **Apply rate limiting at the proxy layer** when deploying behind a reverse proxy
@@ -284,7 +284,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with `"use strict";`, `Object.create(null)` namespaces, and C++ memory boundary)
 - [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `.constructor`, `.__proto__`, and `with`)
 - [x] Code Mode private closure `Reference` bridging (zero host references exposed on `globalThis`)
-- [x] Code Mode blocked patterns (32 static regex rules + Unicode escape blocking)
+- [x] Code Mode blocked patterns (31 static regex rules + Unicode escape blocking)
 - [x] Code Mode `Proxy` constructor nullified in sandbox context after `sqlite.*` initialization
 - [x] Code Mode RPC allowlist & tiered OAuth scope validation (host-side method authorization)
 - [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + `readOnly`/`read_only` aliases + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
@@ -326,15 +326,11 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Recursive structural JSON credential redaction (deep-clone) in audit logs to prevent serialization corruption
 - [x] WWW-Authenticate header sanitization (quote stripping, truncation)
 - [x] Generic token validation error responses (no internal URL leakage)
-- [x] Code Mode vm sandbox gated to non-production environments
-- [x] Per-execution UUID filenames in vm.Script for forensic traceability
-- [x] Implicit prototype traversal prevention (Object.getPrototypeOf) in worker sandbox
-- [x] Code Mode buffer uninitialized memory read prevention
+- [x] Per-execution UUID filenames in `isolated-vm` for forensic traceability
 - [x] Strict HTTPS JWKS enforcement in production (via ALLOW_HTTP_JWKS)
 - [x] CI/CD pipeline Trivy SHA-pinning
 - [x] SQL string literal credential redaction in audit logs
 - [x] DSN/URI regex credential scrubbing in error formatters
-- [x] Code Mode worker sandbox Function constructor nullification
 - [x] Strict PRAGMA blocklist extended for DoS prevention (`locking_mode`, `mmap_size`)
 - [x] Strict path boundary blocking for in-memory virtual paths (`:memory:`)
 - [x] Scope enforcement without implicit admin fallback

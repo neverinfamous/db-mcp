@@ -73,9 +73,30 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
       it("stays well below 500 lines and avoids hardcoded host paths", () => {
         expect(lines.length).toBeLessThan(500);
         expect(content).not.toMatch(/C:\\Users\\/i);
-        expect(content).not.toMatch(/\/home\/chris/i);
-        expect(content).not.toContain("adamic-wsl2");
-        expect(content).not.toContain("192.168.48.1");
+        expect(content).not.toMatch(/\/home\/[^/\s]+/i);
+        expect(content).not.toMatch(/\/mnt\/[a-z]\//i);
+        expect(content).not.toMatch(
+          /\b(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)\b/,
+        );
+      });
+
+      it("documents only real CLI flags registered in src/cli/commands/start.ts", () => {
+        const startCmdSrc = readFileSync(
+          resolve(ROOT_DIR, "src/cli/commands/start.ts"),
+          "utf8",
+        );
+        const registeredFlags = new Set(
+          [...startCmdSrc.matchAll(/--([a-z0-9-]+)/g)].map((m) => `--${m[1]}`),
+        );
+        const mentionedFlags = new Set(
+          [...content.matchAll(/`(--[a-z][a-z0-9-]*)/g)].map((m) => m[1]),
+        );
+        for (const flag of mentionedFlags) {
+          expect(
+            registeredFlags.has(flag),
+            `Unrecognized CLI flag '${flag}' referenced in skills/${skillName}/SKILL.md`,
+          ).toBe(true);
+        }
       });
     });
   }

@@ -12,7 +12,7 @@ import type {
   AuthServerDiscoveryConfig,
 } from "./types.js";
 import { AuthServerDiscoveryError } from "./errors.js";
-import { assertSafeRemoteUrl } from "./jwks-ssrf-guard.js";
+import { createSsrfSafeFetch } from "./jwks-ssrf-guard.js";
 import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
 import { DbMcpError, ErrorCategory } from "../utils/errors/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
@@ -122,22 +122,18 @@ export class AuthorizationServerDiscovery {
   }
 
   private async fetchMetadataJson(metadataUrl: string): Promise<unknown> {
+    const MAX_METADATA_BYTES = 1_048_576; // 1 MB
     const allowLoopback = process.env["NODE_ENV"] === "development";
-    await assertSafeRemoteUrl(metadataUrl, { allowLoopback });
+    const safeFetch = createSsrfSafeFetch({
+      allowLoopback,
+      timeoutMs: this.timeout,
+      maxBytes: MAX_METADATA_BYTES,
+    });
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-    let response: Response;
-    try {
-      response = await fetch(metadataUrl, {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        redirect: "error",
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    const response = await safeFetch(metadataUrl, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
 
     if (!response.ok) {
       throw new DbMcpError(
@@ -147,42 +143,7 @@ export class AuthorizationServerDiscovery {
       );
     }
 
-    const MAX_METADATA_BYTES = 1_048_576; // 1 MB
-    const contentLength = response.headers?.get?.("content-length");
-    if (contentLength !== null && contentLength !== undefined) {
-      const declaredBytes = Number(contentLength);
-      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_METADATA_BYTES) {
-        await response.body?.cancel?.();
-        throw new DbMcpError(
-          `Authorization server metadata Content-Length (${String(declaredBytes)} bytes) exceeds ${String(MAX_METADATA_BYTES)}-byte limit`,
-          ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
-          ErrorCategory.VALIDATION,
-        );
-      }
-    }
-
-    if (typeof response.text === "function") {
-      const rawText = await response.text();
-      if (Buffer.byteLength(rawText, "utf8") > MAX_METADATA_BYTES) {
-        throw new DbMcpError(
-          `Authorization server metadata exceeds ${String(MAX_METADATA_BYTES)}-byte limit`,
-          ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
-          ErrorCategory.VALIDATION,
-        );
-      }
-      return JSON.parse(rawText) as unknown;
-    }
-
-    const metadata: unknown = await response.json();
-    const serialized = JSON.stringify(metadata) ?? "";
-    if (Buffer.byteLength(serialized, "utf8") > MAX_METADATA_BYTES) {
-      throw new DbMcpError(
-        `Authorization server metadata exceeds ${String(MAX_METADATA_BYTES)}-byte limit`,
-        ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
-        ErrorCategory.VALIDATION,
-      );
-    }
-    return metadata;
+    return await response.json();
   }
 
   /**

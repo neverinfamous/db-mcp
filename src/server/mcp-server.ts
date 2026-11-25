@@ -5,7 +5,7 @@
  * HTTP/SSE transport, and dynamic tool filtering.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
   McpServerConfig,
   DatabaseConfig,
@@ -19,14 +19,13 @@ import {
   getToolFilterFromEnv,
   isToolEnabled,
 } from "../filtering/tool-filter.js";
-import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
 import {
   startServerTransport,
   type ServerTransportHandle,
 } from "./transports.js";
 
 import { logger } from "../utils/logger/index.js";
-
+import { ConfigurationError } from "../utils/errors/classes.js";
 
 import { AuditLogger } from "../audit/logger.js";
 import { SystemDb } from "../observability/system-db.js";
@@ -34,21 +33,15 @@ import { BackupManager } from "../audit/backup-manager.js";
 import { metrics } from "../observability/metrics.js";
 import { createAuditInterceptor } from "../audit/interceptor.js";
 import type { AuditInterceptor } from "../audit/interceptor.js";
-import {
-  registerAuditResource,
-  registerAuditBackupTools,
-  registerAuditSearchTool,
-} from "./registration/audit-tools/index.js";
-import {
-  registerBuiltInTools,
-  registerHelpResources,
-  registerObservabilityResources,
-  registerAdminTools,
-} from "./registration/index.js";
 import { registerToolScopes } from "../auth/scopes/enforcement.js";
 import { registerToolScope } from "../auth/scope-map.js";
-import { SubscriptionManager } from "./subscription-manager.js";
-import { applyErrorPatch, applyScopePatches } from "./patches.js";
+import type { SubscriptionManager } from "./subscription-manager.js";
+import { applyScopePatches } from "./patches.js";
+import {
+  buildMcpServerInstance,
+  registerAuditCapabilitiesOnServer,
+  type McpServerInstanceDeps,
+} from "./mcp-server-setup.js";
 import {
   cleanupCodeMode,
   closeCodeModeSecurity,
@@ -71,6 +64,8 @@ export class DbMcpServer {
   private auditInitPromise: Promise<void> | null = null;
   private transportHandle: ServerTransportHandle | undefined;
   private healthInterval: ReturnType<typeof setInterval> | undefined;
+  private sessionServers = new Set<McpServer>();
+  private subscriptionManagers = new Set<SubscriptionManager>();
   public readonly subscriptionManager: SubscriptionManager;
 
   constructor(config: McpServerConfig) {
@@ -82,7 +77,7 @@ export class DbMcpServer {
       if (config.transport === "http") {
         const errorMsg = `FATAL: Refusing to bind HTTP transport without explicit ALLOWED_IO_ROOTS. You MUST specify --allowed-io-roots (or ALLOWED_IO_ROOTS env var) to prevent ambient filesystem authority.`;
         logger.error(errorMsg, { module: "SERVER" });
-        process.exit(1);
+        throw new ConfigurationError(errorMsg);
       }
       allowedIoRoots = []; // Empty array means NO filesystem access
       logger.warning(
@@ -104,37 +99,10 @@ export class DbMcpServer {
       ? parseToolFilter(config.toolFilter)
       : getToolFilterFromEnv();
 
-    // Initialize MCP server with slim instructions (~600 chars)
-    this.server = new McpServer(
-      {
-        name: config.name,
-        version: config.version,
-      },
-      {
-        capabilities: {
-          logging: {},
-        },
-        instructions: INSTRUCTIONS,
-        maxToolInputElements: 25_000,
-      },
-    );
-
-    applyErrorPatch(this.server);
-
-    this.subscriptionManager = new SubscriptionManager(this.server);
-    Object.assign(this.server, {
-      subscriptionManager: this.subscriptionManager,
-    });
-
-    // Register subscription capability
-    this.server.server.registerCapabilities({
-      resources: {
-        subscribe: true,
-      },
-    });
-
-    // Register subscription handlers
-    this.subscriptionManager.registerHandlers(this.config);
+    const built = buildMcpServerInstance(this.buildServerDeps(false));
+    this.server = built.server;
+    this.subscriptionManager = built.subscriptionManager;
+    this.subscriptionManagers.add(this.subscriptionManager);
 
     // Log filter summary
     logger.info(getFilterSummary(this.toolFilter), { module: "FILTER" });
@@ -148,26 +116,6 @@ export class DbMcpServer {
       capabilities: ["logging"],
     });
 
-    // Register built-in tools and help resources
-    registerBuiltInTools(
-      this.server,
-      this.adapters,
-      this.config,
-      this.toolFilter,
-      () => this.auditInterceptor,
-    );
-    registerHelpResources(this.server, this.toolFilter);
-    registerObservabilityResources(this.server);
-
-    // Register admin tools if the admin group is enabled
-    if (this.toolFilter.enabledGroups.has("admin")) {
-      registerAdminTools(this.server, () => this.auditInterceptor);
-    }
-
-    // M-8: Monkey-patch list endpoints at protocol layer to filter based on OAuth scopes
-    // We must do this AFTER tools are registered, because the SDK lazily registers the 'tools/list' handler
-    applyScopePatches(this.server);
-
     // Initialize audit subsystem if configured
     if (config.audit?.enabled) {
       this.auditInitPromise = this.initializeAudit(config);
@@ -176,11 +124,43 @@ export class DbMcpServer {
 
     // Periodically push health updates if there are subscribers
     this.healthInterval = setInterval(() => {
-      if (this.subscriptionManager.hasSubscribers("sqlite://health")) {
-        void this.subscriptionManager.notifyResourceUpdated("sqlite://health");
+      for (const subMgr of this.subscriptionManagers) {
+        if (subMgr.hasSubscribers("sqlite://health")) {
+          void subMgr.notifyResourceUpdated("sqlite://health");
+        }
       }
     }, 60_000);
     this.healthInterval.unref();
+  }
+
+  private buildServerDeps(includeAdapters: boolean): McpServerInstanceDeps {
+    return {
+      config: this.config,
+      toolFilter: this.toolFilter,
+      adapters: this.adapters,
+      getAuditInterceptor: () => this.auditInterceptor,
+      auditLogger: this.auditLogger,
+      backupManager: this.backupManager,
+      includeAdapters,
+    };
+  }
+
+  /** Create an isolated McpServer instance for a single stateful HTTP session. */
+  createSessionServer(): McpServer {
+    const { server, subscriptionManager } = buildMcpServerInstance(
+      this.buildServerDeps(true),
+    );
+    this.sessionServers.add(server);
+    this.subscriptionManagers.add(subscriptionManager);
+
+    const originalClose = server.close.bind(server);
+    server.close = async (): Promise<void> => {
+      this.subscriptionManagers.delete(subscriptionManager);
+      this.sessionServers.delete(server);
+      await originalClose();
+    };
+
+    return server;
   }
 
   /**
@@ -238,9 +218,11 @@ export class DbMcpServer {
     // Re-apply idempotently so lazily initialized prompt/template handlers are scope-patched
     applyScopePatches(this.server);
 
-    // Wire up schema changed event to push resource updates
+    // Wire up schema changed event to push resource updates across active sessions
     adapter.on("schemaChanged", () => {
-      void this.subscriptionManager.notifySchemaSubscribers();
+      for (const subMgr of this.subscriptionManagers) {
+        void subMgr.notifySchemaSubscribers();
+      }
     });
 
     // Register tool scopes dynamically for auth enforcement and audit categorization
@@ -309,7 +291,11 @@ export class DbMcpServer {
     if (this.auditInitPromise) {
       await this.auditInitPromise;
     }
-    this.transportHandle = await startServerTransport(this.config, this.server);
+    this.transportHandle = await startServerTransport(
+      this.config,
+      this.server,
+      () => this.createSessionServer(),
+    );
   }
 
   /**
@@ -330,6 +316,13 @@ export class DbMcpServer {
     if (this.transportHandle) {
       await this.transportHandle.close();
       this.transportHandle = undefined;
+    }
+
+    if (this.sessionServers.size > 0) {
+      await Promise.allSettled(
+        [...this.sessionServers].map((sessionServer) => sessionServer.close()),
+      );
+      this.sessionServers.clear();
     }
 
     // Disconnect all adapters
@@ -407,27 +400,8 @@ export class DbMcpServer {
       this.backupManager ?? undefined,
     );
 
-    // Register sqlite://audit resource
-    registerAuditResource(this.server, this.auditLogger, this.backupManager);
-
-    // Register audit backup tools only if admin group is enabled in the tool filter
-    if (this.backupManager && this.toolFilter.enabledGroups.has("admin")) {
-      registerAuditBackupTools(
-        this.server,
-        this.backupManager,
-        this.adapters,
-        this.auditInterceptor,
-      );
-    }
-
-    // Register sqlite_audit_search tool if admin group is enabled
-    if (this.toolFilter.enabledGroups.has("admin")) {
-      registerAuditSearchTool(
-        this.server,
-        this.auditLogger,
-        this.auditInterceptor,
-      );
-    }
+    registerAuditCapabilitiesOnServer(this.server, this.buildServerDeps(false));
+    applyScopePatches(this.server);
 
     logger.info(
       `Audit logging enabled (${auditConfig.logPath}, redact=${String(auditConfig.redact)}, reads=${String(auditConfig.auditReads)}, backup=${String(!!auditConfig.backup?.enabled)})`,

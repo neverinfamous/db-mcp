@@ -76,7 +76,10 @@ function extractResources(): { uri: string, name: string }[] {
 
         const regex3 = /server\.registerResource\(\s*['"]([^'"]+)['"]\s*,\s*['"](sqlite:\/\/[^'"]+)['"]/g
         while ((match = regex3.exec(content)) !== null) {
-            resources.push({ uri: match[2], name: match[1] })
+            const rawName = match[1]!
+            const uri = match[2]!
+            const normalizedName = rawName === uri ? uri.replace('sqlite://', 'sqlite_') : rawName
+            resources.push({ uri, name: normalizedName })
         }
     }
     
@@ -145,6 +148,18 @@ function updateCodeMap() {
     let promptsMd = '| Prompt | Description |\n| ------ | ----------- |\n'
     for (const p of prompts) {
         promptsMd += `| \`${p.name}\` | ${p.description.replace(/\n/g, ' ').substring(0, 80)}${p.description.length > 80 ? '...' : ''} |\n`
+    }
+
+    const requiredMarkers = [
+        ['<!-- BEGIN: TOOL_MAPPING -->', '<!-- END: TOOL_MAPPING -->'],
+        ['<!-- BEGIN: RESOURCES -->', '<!-- END: RESOURCES -->'],
+        ['<!-- BEGIN: PROMPTS -->', '<!-- END: PROMPTS -->'],
+    ] as const
+    for (const [startMarker, endMarker] of requiredMarkers) {
+        if (!content.includes(startMarker) || !content.includes(endMarker)) {
+            console.error(`Missing code-map marker pair ${startMarker} ... ${endMarker} in ${codeMapPath}`)
+            process.exit(1)
+        }
     }
 
     // Inject into markers

@@ -3,7 +3,6 @@ import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { z } from "zod";
 import {
   AuditDiffBackupOutputSchema,
   AuditDiffBackupSchema,
@@ -206,14 +205,7 @@ export function registerDiffBackupTool(
       title: "Diff Audit Backup",
       description:
         "Compare a pre-mutation DDL snapshot against the live database schema. Shows objects that have been added, removed, or modified since the snapshot was taken.",
-      inputSchema: z.object({
-        filename: z
-          .string()
-          .default("")
-          .describe(
-            "Snapshot filename to compare against the live database schema",
-          ),
-      }),
+      inputSchema: AuditDiffBackupSchema,
       outputSchema: AuditDiffBackupOutputSchema,
       annotations: toSDK({
         readOnlyHint: true,

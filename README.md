@@ -40,7 +40,7 @@
 | **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak integration                                                                                                                                                                                                                                                                                                                         |
 | **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                              |
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) for modern clients + legacy SSE (`/sse`) for backward compatibility — both protocols supported simultaneously with security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                       |
-| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 29 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps`, opt-in HSTS, non-root Docker, and build provenance |
+| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 31 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps`, opt-in HSTS, non-root Docker, and build provenance |
 | **Encryption at Rest**           | Native SQLCipher support via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as an env var to also encrypt the sidecar `SystemDb` audit log). Dynamically loads `better-sqlite3-multiple-ciphers` to protect sensitive queries from leaking                                                                                                                                                                                                                                   |
 | **Strict TypeScript**            | 100% type-safe codebase with strict mode, no `any` types, automated Vitest unit/integration suites, and 1206+ Playwright E2E tests                                                                                                                                                                                                                                                                                                                               |
 | **Deterministic Error Handling** | Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses — no raw exceptions, no silent failures. Agents get enriched error context with actionable suggestions instead of cryptic SQLite codes                                                                                                                                                                                                                                         |
@@ -182,9 +182,9 @@ This exposes just `sqlite_execute_code` plus built-in tools. The agent writes Ja
 
 ### Quick Start: Recommended Configurations
 
-#### Starter (core + json)
+#### Starter (core + schema + json)
 
-If you prefer individual tool calls, `starter` provides Core + JSON:
+If you prefer individual tool calls, `starter` provides Core, Schema, and JSON:
 
 ```json
 {
@@ -246,7 +246,7 @@ Specify exactly the groups you need:
 | _(none)_ | Tool     | `read_query`    | **Whitelist Mode:** Enable ONLY this tool     |
 | `+`      | Group    | `+vector`       | Add tools from this group to current set      |
 | `-`      | Group    | `-admin`        | Remove tools in this group from current set   |
-| `+`      | Tool     | `+fuzzy_search` | Add one specific tool                         |
+| `+`      | Tool     | `+fuzzy_match`  | Add one specific tool                         |
 | `-`      | Tool     | `-drop_table`   | Remove one specific tool                      |
 
 ### Custom Tool Selection
@@ -262,13 +262,13 @@ Enable exactly 3 tools (whitelist mode):
 Mix tools from different groups:
 
 ```bash
---tool-filter "read_query,fuzzy_search,vector_search"
+--tool-filter "read_query,fuzzy_match,vector_search"
 ```
 
 Combine with a shortcut or group:
 
 ```bash
---tool-filter "starter,+vector_search,+fuzzy_search"
+--tool-filter "starter,+vector_search,+fuzzy_match"
 ```
 
 This is useful for scripted or automated clients that need a minimal, precise set of capabilities.
@@ -286,7 +286,7 @@ This is useful for scripted or automated clients that need a minimal, precise se
 If you start with a negative filter (e.g., `-vector,-geo`), it assumes you want to start with _all_ tools enabled and then subtract.
 
 ```bash
---tool-filter "-stats,-vector,-geo,-backup,-monitoring,-transactions,-window"
+--tool-filter "-stats,-vector,-geo,-admin,-monitoring,-transactions"
 ```
 
 ## 🔌 SQLite Extensions

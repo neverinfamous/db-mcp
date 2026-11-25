@@ -1,3 +1,4 @@
+// Run via: pnpm exec tsx test-server/scripts/scaffold-manifest.mjs
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -9,8 +10,8 @@ const newFiles = [];
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     if (group === 'codemode') continue; // Handled specially
     
-    // Chunk tools into groups of 3
-    const chunkSize = 3;
+    // Chunk tools into groups of 2 (aligned with test-manifest.ts)
+    const chunkSize = 2;
     let part = 1;
     for (let i = 0; i < tools.length; i += chunkSize) {
         const chunk = tools.slice(i, i + chunkSize).map(t => `sqlite_${t}`);

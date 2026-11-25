@@ -41,9 +41,29 @@ import {
 } from "./oauth.js";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
 import { hasReadScope } from "../../auth/scopes/index.js";
+import { isLoopbackHost } from "../../auth/jwks-ssrf-guard.js";
 import { metrics } from "../../observability/metrics.js";
 
 const logger = createModuleLogger("HTTP");
+
+/**
+ * Fail closed when attempting to bind an unauthenticated HTTP transport
+ * to a non-loopback interface unless explicitly opted in.
+ */
+export function assertHttpBindIsSafe(host: string, hasAuth: boolean): void {
+  if (
+    !isLoopbackHost(host) &&
+    !hasAuth &&
+    process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"] !== "true"
+  ) {
+    throw new DbMcpError(
+      `Security: Refusing to bind unauthenticated HTTP transport to non-loopback address '${host}'. ` +
+        `Configure OAuth (--oauth-enabled), set MCP_AUTH_TOKEN, bind to 127.0.0.1, or set MCP_ALLOW_INSECURE_NON_LOOPBACK=true to explicitly allow.`,
+      "AUTH_REQUIRED",
+      ErrorCategory.CONFIGURATION,
+    );
+  }
+}
 
 /**
  * Register the Prometheus `/metrics` endpoint on the Express app, enforcing
@@ -103,6 +123,7 @@ export class HttpTransport {
       app: null,
       httpServer: null,
       transports: new Map(),
+      sessionServers: new Map(),
       sessionOwners: new Map(),
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
@@ -149,6 +170,11 @@ export class HttpTransport {
         ErrorCategory.CONFIGURATION,
       );
     }
+
+    assertHttpBindIsSafe(
+      this.state.config.host ?? "127.0.0.1",
+      this.state.config.oauth.enabled || Boolean(this.state.config.authToken),
+    );
 
     if (this.state.config.oauth.enabled) {
       if (
@@ -271,6 +297,12 @@ export class HttpTransport {
       ),
     );
     this.state.transports.clear();
+    if (this.state.sessionServers && this.state.sessionServers.size > 0) {
+      await Promise.allSettled(
+        [...this.state.sessionServers.values()].map((s) => s.close()),
+      );
+      this.state.sessionServers.clear();
+    }
     this.state.sessionOwners.clear();
 
     // Close stateless transport if in use

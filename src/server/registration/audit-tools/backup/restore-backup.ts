@@ -3,7 +3,6 @@ import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { z } from "zod";
 import {
   AuditRestoreBackupOutputSchema,
   AuditRestoreBackupSchema,
@@ -225,16 +224,7 @@ export function registerRestoreBackupTool(
       title: "Restore Audit Backup",
       description:
         "Restore a pre-mutation DDL snapshot by executing its DDL statements against the live database. Use dryRun=true to preview the DDL without applying changes.",
-      inputSchema: z.object({
-        filename: z
-          .string()
-          .default("")
-          .describe("Snapshot filename to restore from"),
-        dryRun: z
-          .unknown()
-          .optional()
-          .describe("If true, returns the DDL without executing it (boolean)"),
-      }),
+      inputSchema: AuditRestoreBackupSchema,
       outputSchema: AuditRestoreBackupOutputSchema,
       annotations: toSDK({
         readOnlyHint: false,

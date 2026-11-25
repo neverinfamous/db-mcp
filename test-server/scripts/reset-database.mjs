@@ -1,5 +1,6 @@
 import { existsSync, rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { homedir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -380,10 +381,12 @@ if (!skipVerify) {
     
     let key = process.env.DB_ENCRYPTION_KEY || process.env.DB_ENCRYPTION_KEY_HEX;
     
-    // Check mcp_config.json first as it's the source of truth for the server
+    // Check MCP_CONFIG_PATH (or default ~/.gemini/config/mcp_config.json) for encryption key
     if (!key) {
         try {
-            const mcpConfigPath = 'C:\\Users\\chris\\.gemini\\config\\mcp_config.json';
+            const mcpConfigPath =
+                process.env.MCP_CONFIG_PATH ||
+                join(homedir(), '.gemini', 'config', 'mcp_config.json');
             if (existsSync(mcpConfigPath)) {
                 const content = readFileSync(mcpConfigPath, 'utf8');
                 const config = JSON.parse(content);
@@ -396,9 +399,9 @@ if (!skipVerify) {
         } catch (e) {}
     }
 
-    if (!key) {
+    if (!key && process.env.ADAMIC_SECRETS_ENV) {
         try {
-            const secretsPath = 'C:\\Users\\chris\\Desktop\\adamic\\secrets.env';
+            const secretsPath = process.env.ADAMIC_SECRETS_ENV;
             if (existsSync(secretsPath)) {
                 const content = readFileSync(secretsPath, 'utf8');
                 const matches = content.match(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm);

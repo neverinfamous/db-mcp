@@ -1,6 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 import { TEST_FILES } from './test-manifest.ts';
 import { TestDirectory } from './lib/types.ts';
+
+const TEST_DIR = path.resolve('./test-server');
+const CONTENT_DIR = path.join(TEST_DIR, 'scripts', 'content');
+const INSTRUCTIONS_MD_DIR = path.resolve('./src/constants/server-instructions/markdown');
 
 const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
   'test-codemode': 'test-codemode.content.md',
@@ -10,12 +16,99 @@ const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
   'test-usability-direct': 'test-usability-direct.content.md',
 };
 
-function runAudit() {
+const ALLOWED_NON_MANIFEST_FILES = new Set(['coordinator-workflow.md', 'AGENT_README.md']);
+
+function checkEntryGroupAndDuplicates(
+  dir: TestDirectory,
+  entries: typeof TEST_FILES,
+  groupsRecord: Record<string, string[]>,
+): string[] {
+  const issues: string[] = [];
+  const seenFiles = new Set<string>();
+  const seenTools = new Set<string>();
+
+  for (const entry of entries) {
+    if (seenFiles.has(entry.filename)) {
+      issues.push(`Duplicate manifest filename: ${entry.filename}`);
+    }
+    seenFiles.add(entry.filename);
+
+    const groupTools = Object.hasOwn(groupsRecord, entry.group)
+      ? new Set(groupsRecord[entry.group])
+      : null;
+    if (!groupTools) {
+      issues.push(`Unknown group '${entry.group}' in ${entry.filename}`);
+      continue;
+    }
+
+    const helpFile =
+      entry.group === 'codemode'
+        ? path.join(INSTRUCTIONS_MD_DIR, 'gotchas.md')
+        : path.join(INSTRUCTIONS_MD_DIR, `${entry.group}.md`);
+    if (!fs.existsSync(helpFile)) {
+      issues.push(`Missing help markdown for group '${entry.group}': ${helpFile}`);
+    }
+
+    if (entry.contentPartial) {
+      const partialPath = path.join(CONTENT_DIR, entry.contentPartial);
+      if (!fs.existsSync(partialPath)) {
+        issues.push(`Missing contentPartial '${entry.contentPartial}' for ${entry.filename}`);
+      }
+    }
+
+    for (const tool of entry.tools) {
+      const stripped = tool.replace(/^sqlite_/, '');
+      if (!groupTools.has(stripped)) {
+        issues.push(`Tool '${tool}' in ${entry.filename} does not belong to group '${entry.group}'`);
+      }
+      if (seenTools.has(tool)) {
+        issues.push(`Duplicate tool '${tool}' in ${dir} (${entry.filename})`);
+      }
+      seenTools.add(tool);
+    }
+  }
+
+  return issues;
+}
+
+function checkOnDiskParity(dir: TestDirectory, entries: typeof TEST_FILES): string[] {
+  const issues: string[] = [];
+  const dirPath = path.join(TEST_DIR, dir);
+  const expectedFiles = new Set(entries.map((e) => e.filename));
+
+  if (!fs.existsSync(dirPath)) {
+    return [`Missing directory on disk: ${dirPath}`];
+  }
+
+  for (const expected of expectedFiles) {
+    if (!fs.existsSync(path.join(dirPath, expected))) {
+      issues.push(`Missing generated file on disk: ${dir}/${expected}`);
+    }
+  }
+
+  for (const extraDoc of ALLOWED_NON_MANIFEST_FILES) {
+    if (!fs.existsSync(path.join(dirPath, extraDoc))) {
+      issues.push(`Missing guide/coordinator file on disk: ${dir}/${extraDoc}`);
+    }
+  }
+
+  for (const onDisk of fs.readdirSync(dirPath)) {
+    if (!onDisk.endsWith('.md')) continue;
+    if (!expectedFiles.has(onDisk) && !ALLOWED_NON_MANIFEST_FILES.has(onDisk)) {
+      issues.push(`Orphan markdown file on disk: ${dir}/${onDisk}`);
+    }
+  }
+
+  return issues;
+}
+
+function runAudit(): void {
+  const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
   const allGroupTools = new Set(
     Object.values(TOOL_GROUPS)
       .flat()
       .filter((t) => t !== 'execute_code')
-      .map((t) => `sqlite_${t}`)
+      .map((t) => `sqlite_${t}`),
   );
   let hasError = false;
 
@@ -32,25 +125,26 @@ function runAudit() {
     const wrongPartials = entries
       .filter((t) => t.contentPartial !== expectedPartial)
       .map((t) => `${t.filename} (${t.contentPartial ?? 'none'} !== ${expectedPartial})`);
+    const groupAndDupIssues = checkEntryGroupAndDuplicates(dir, entries, groupsRecord);
+    const diskIssues = checkOnDiskParity(dir, entries);
 
-    if (missing.length > 0 || extra.length > 0 || wrongPartials.length > 0) {
+    if (
+      missing.length > 0 ||
+      extra.length > 0 ||
+      wrongPartials.length > 0 ||
+      groupAndDupIssues.length > 0 ||
+      diskIssues.length > 0
+    ) {
       hasError = true;
       console.log(`\nDirectory ${dir} audit FAILED:`);
-      if (missing.length > 0) {
-        console.log('  Missing tools:');
-        missing.forEach((m) => console.log(`    - ${m}`));
-      }
-      if (extra.length > 0) {
-        console.log('  Extra tools:');
-        extra.forEach((e) => console.log(`    - ${e}`));
-      }
-      if (wrongPartials.length > 0) {
-        console.log('  Taxonomy / contentPartial mismatches:');
-        wrongPartials.forEach((w) => console.log(`    - ${w}`));
-      }
+      for (const m of missing) console.log(`  Missing tool: ${m}`);
+      for (const e of extra) console.log(`  Extra tool: ${e}`);
+      for (const w of wrongPartials) console.log(`  Taxonomy mismatch: ${w}`);
+      for (const g of groupAndDupIssues) console.log(`  Group/Duplicate/Doc issue: ${g}`);
+      for (const d of diskIssues) console.log(`  On-disk parity issue: ${d}`);
     } else {
       console.log(
-        `Directory ${dir}: OK (${entries.length} files, ${toolsInDir.size} tools, partial=${expectedPartial})`
+        `Directory ${dir}: OK (${entries.length} files, ${toolsInDir.size} tools, partial=${expectedPartial})`,
       );
     }
   }

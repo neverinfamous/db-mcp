@@ -107,7 +107,8 @@ if (!target || target === 'typecheck') {
 if (!target) {
     // Also run code-map if running all
     console.log('Running code-map generation...')
-    runCommand('pnpm', ['exec', 'tsx', 'scripts/update-code-map.ts'])
+    const codeMapOk = runCommand('pnpm', ['exec', 'tsx', 'scripts/update-code-map.ts'])
+    if (!codeMapOk) success = false
 }
 
 const overallOk = lintOk && typecheckOk

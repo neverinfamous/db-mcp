@@ -5,7 +5,7 @@
  */
 
 /**
- * Slim instructions for the MCP instructions field (~600 chars).
+ * Slim instructions for the MCP instructions field (~900 chars).
  * Points agents to sqlite://help resources for detailed reference.
  */
 export const INSTRUCTIONS = `# db-mcp (SQLite MCP Server)
@@ -28,4 +28,4 @@ export const INSTRUCTIONS = `# db-mcp (SQLite MCP Server)
 
 Read \`sqlite://help\` for gotchas and critical usage patterns.
 Read \`sqlite://help/{group}\` for group-specific tool reference (core, json, text, stats, vector, geo, admin, transactions, introspection, migration, schema, performance, monitoring).
-Only help resources for your enabled tool groups are registered.`;
+Only help resources for your enabled tool groups are registered (except when \`codemode\` is enabled alone, which registers all 13 group help resources for Code Mode discovery).`;

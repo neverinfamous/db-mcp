@@ -194,6 +194,29 @@ src/
 
 ## Handler → Tool Mapping
 
+### Group Tool Index
+
+<!-- BEGIN: TOOL_MAPPING -->
+| Group | Tools |
+| ----- | ----- |
+| **admin** | `sqlite_analyze`, `sqlite_attach_database`, `sqlite_detach_database`, `sqlite_backup`, `sqlite_dump`, `sqlite_restore`, `sqlite_vacuum_into`, `sqlite_index_stats`, `sqlite_integrity_check`, `sqlite_optimize`, `sqlite_pragma_settings`, `sqlite_pragma_database_list`, `sqlite_pragma_optimize`, `sqlite_pragma_table_info`, `sqlite_reindex`, `sqlite_verify_backup`, `sqlite_wal`, `sqlite_dbstat`, `sqlite_create_rtree_table`, `sqlite_create_series_table`, `sqlite_vacuum`, `sqlite_analyze_csv_schema`, `sqlite_create_csv_table`, `sqlite_drop_virtual_table`, `sqlite_virtual_table_info`, `sqlite_list_virtual_tables` |
+| **codemode** | `sqlite_execute_code` |
+| **core** | `sqlite_batch_insert`, `sqlite_count`, `sqlite_exists`, `sqlite_truncate`, `sqlite_date_add`, `sqlite_date_diff`, `sqlite_read_query`, `sqlite_upsert`, `sqlite_check_version`, `sqlite_disable_versioning`, `sqlite_enable_versioning`, `sqlite_conditional_update`, `sqlite_write_query` |
+| **geo** | `sqlite_geo_distance`, `sqlite_geo_nearby`, `sqlite_geo_bounding_box`, `sqlite_geo_cluster`, `sqlite_spatialite_analyze`, `sqlite_spatialite_import`, `sqlite_spatialite_index`, `sqlite_spatialite_query`, `sqlite_spatialite_create_table`, `sqlite_spatialite_load`, `sqlite_spatialite_transform` |
+| **groupIndex** | `table` |
+| **introspection** | `table`, `sqlite_schema_diff`, `sqlite_migration_risks`, `sqlite_schema_snapshot`, `sqlite_query_plan`, `sqlite_storage_analysis`, `sqlite_topological_sort` |
+| **json** | `sqlite_json_analyze_schema`, `sqlite_create_json_collection`, `sqlite_json_insert`, `sqlite_json_merge`, `sqlite_json_query`, `sqlite_json_validate_path`, `sqlite_json_select`, `table`, `sqlite_json_group_array`, `sqlite_json_array_append`, `sqlite_json_diff`, `sqlite_json_group_object`, `sqlite_json_type`, `sqlite_json_array_length`, `sqlite_jsonb_convert`, `sqlite_json_normalize_column`, `sqlite_json_keys`, `sqlite_json_each`, `sqlite_json_remove`, `sqlite_json_security_scan`, `sqlite_json_set`, `sqlite_json_storage_info`, `sqlite_json_pretty`, `sqlite_json_valid`, `sqlite_json_extract` |
+| **migration** | `sqlite_migration_apply`, `sqlite_migration_history`, `sqlite_migration_init`, `sqlite_migration_record`, `sqlite_migration_rollback`, `sqlite_migration_status` |
+| **monitoring** | `sqlite_pragma_compile_options`, `sqlite_active_locks`, `sqlite_wal_size`, `sqlite_memory_usage`, `sqlite_database_stats` |
+| **performance** | `sqlite_detect_query_anomalies`, `sqlite_detect_bloat_risk`, `sqlite_explain_query`, `sqlite_query_cost`, `sqlite_index_hit_rate`, `sqlite_detect_schema_risks` |
+| **schema** | `sqlite_alter_table`, `sqlite_list_constraints`, `sqlite_generate_series`, `sqlite_create_index`, `sqlite_drop_index`, `sqlite_get_indexes`, `sqlite_create_table`, `sqlite_describe_table`, `sqlite_drop_table`, `sqlite_list_tables`, `sqlite_create_trigger`, `sqlite_drop_trigger`, `sqlite_list_triggers`, `sqlite_drop_view`, `sqlite_list_views`, `sqlite_create_view` |
+| **stats** | `sqlite_stats_distinct`, `sqlite_stats_frequency`, `sqlite_stats_basic`, `sqlite_stats_correlation`, `sqlite_stats_count`, `sqlite_stats_group_by`, `sqlite_stats_histogram`, `sqlite_stats_hypothesis`, `sqlite_stats_outliers`, `sqlite_stats_regression`, `sqlite_stats_percentile`, `sqlite_stats_sample`, `sqlite_stats_summary`, `sqlite_stats_top_n`, `sqlite_stats_windowLagLead`, `sqlite_stats_windowMovingAvg`, `sqlite_stats_windowNtile`, `sqlite_stats_windowRank`, `sqlite_stats_windowRowNumber`, `sqlite_stats_windowRunningTotal`, `sqlite_window_lag_lead`, `sqlite_window_moving_avg`, `sqlite_window_ntile`, `sqlite_window_rank`, `sqlite_window_row_number`, `sqlite_window_running_total` |
+| **text** | `sqlite_advanced_search`, `sqlite_text_case`, `sqlite_text_concat`, `sqlite_fts_create`, `sqlite_fts_headline`, `sqlite_fts_match_info`, `sqlite_fts_rebuild`, `sqlite_fts_search`, `sqlite_hybrid_search`, `sqlite_regex_extract`, `sqlite_regex_match`, `sqlite_text_replace`, `sqlite_fuzzy_match`, `sqlite_phonetic_match`, `sqlite_text_sentiment`, `sqlite_text_split`, `sqlite_text_substring`, `sqlite_text_trim`, `sqlite_text_normalize`, `sqlite_text_validate` |
+| **transactions** | `sqlite_transaction_execute`, `sqlite_transaction_begin`, `sqlite_transaction_status`, `sqlite_transaction_commit`, `sqlite_transaction_rollback`, `sqlite_transaction_savepoint`, `sqlite_transaction_release`, `sqlite_transaction_rollback_to` |
+| **vector** | `sqlite_vector_batch_store`, `sqlite_vector_create_table`, `sqlite_vector_delete`, `sqlite_vector_count`, `sqlite_vector_stats`, `sqlite_vector_dimensions`, `sqlite_vector_normalize`, `sqlite_vector_distance`, `sqlite_vector_search`, `sqlite_vector_get`, `sqlite_vector_store` |
+
+<!-- END: TOOL_MAPPING -->
+
 ### Migration Tools (`sqlite.migration.*`)
 
 | Tool Name | Code Mode Method / Aliases | Implementation File | Schema File | Dependencies / Helpers |
@@ -301,7 +324,7 @@ Zod schemas that define the `outputSchema` for MCP tool responses. All output sc
 | `sqlite://meta` | sqlite_meta |
 | `sqlite://compile_options` | sqlite_compile_options |
 | `sqlite://pragma` | sqlite_pragma |
-| `sqlite://metrics` | sqlite://metrics |
+| `sqlite://metrics` | sqlite_metrics |
 | `sqlite://audit` | sqlite_audit |
 | `sqlite://help` | sqlite_help |
 
@@ -429,26 +452,38 @@ catch (error) {
 
 ## Test Infrastructure
 
+<!-- AUTO_GENERATED_COUNTS_START -->
+## Tool Count Taxonomy
+
+| Scope | What it includes | Native | WASM |
+| --- | --- | --- | --- |
+| **Group tools** | 13 domain groups (excluding Code Mode) | 177 | 151 |
+| **Audit tools** | Server-level audit & admin tools | 7 | 7 |
+| **Inventory** | Group + Audit | 184 | 158 |
+| **Built-in** | server_info, server_health, list_adapters, sqlite_execute_code | 4 | 4 |
+| **MCP total** | Inventory + Built-in | 188 | 162 |
+
+<!-- AUTO_GENERATED_COUNTS_END -->
+
 | File / Directory                             | Purpose                                                                                                                                                    |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test-server/README.md`                      | Agent testing orchestration doc                                                                                                                            |
+| `test-server/AGENT_README.md`                | Agent testing orchestration guide                                                                                                                          |
 | `test-server/test-database.sql`              | Seed DDL+DML (10 tables, ~400 rows)                                                                                                                        |
 | `test-server/scripts/reset-database.mjs`     | Reset script — drops + re-seeds `test.db`                                                                                                                  |
-| `test-server/tool-reference.md`              | Tool inventory (174N/148W group+audit; 178N/152W MCP total) with [Tool Count Taxonomy](test-server/tool-reference.md#tool-count-taxonomy) and descriptions |
+| `test-server/tool-reference.md`              | Tool inventory (184N/158W group+audit; 188N/162W MCP total) with [Tool Count Taxonomy](test-server/tool-reference.md#tool-count-taxonomy) and descriptions |
 | `test-server/test-preflight.md`              | Pre-test verification checklist                                                                                                                            |
-| `test-server/test-tool-groups/`              | 20 self-contained test prompts — sub-group granularity (e.g., core-data, core-schema). Direct calls only.                                                  |
-| `test-server/test-codemode/`                 | 12 self-contained test prompts — 10 tool groups + sandbox + wasm-degradation meta-tests. Code Mode execution only.                                         |
-| `test-server/test-advanced/`                 | 10 self-contained advanced stress test prompts — one per tool group.                                                                                       |
+| `test-server/test-codemode/`                 | 1 deterministic Code Mode integration checklist + coordinator + AGENT_README                                                                               |
+| `test-server/test-advanced/`                 | 91 deterministic Code Mode second-pass stress checklists + coordinator + AGENT_README                                                                      |
+| `test-server/test-tool-groups/`              | 91 deterministic direct-MCP checklists + coordinator + AGENT_README                                                                                        |
+| `test-server/test-usability/`                | 91 Code Mode usability fuzzing checklists + coordinator + AGENT_README                                                                                     |
+| `test-server/test-usability-direct/`         | 91 direct-MCP usability fuzzing checklists + coordinator + AGENT_README                                                                                    |
 | `test-server/test-resources.md`              | MCP resource verification prompts                                                                                                                          |
-| `test-server/test-prompts.md`                | MCP prompt verification prompts                                                                                                                            |
-| `test-server/test-agent-experience.md`       | 20 open-ended scenarios — validates help resource sufficiency                                                                                              |
-| `test-server/test-help-resources.mjs`        | Integration test — slim instructions + help resource filtering                                                                                             |
-| `test-server/test-tool-annotations.mjs`      | Integration test — openWorldHint annotation verification                                                                                                   |
+| `test-server/test-prompts-notes.md`          | MCP prompt verification notes                                                                                                                              |
 | `tests/adapters/tool-annotations.test.ts`    | Vitest invariant — every tool has `annotations` with explicit `readOnlyHint`, per-group checks, title validation                                           |
 | `tests/adapters/tool-output-schemas.test.ts` | Vitest invariant — every tool has `outputSchema`, error response acceptance, centralized schema wiring, no orphans                                         |
 | `tests/`                                     | Vitest unit tests (per-module)                                                                                                                             |
 | `tests/e2e/`                                 | Playwright E2E tests (~50 spec files, ~300+ tests) — HTTP/SSE transport parity                                                                             |
-| `benchmarks/`                                | Vitest bench performance benchmarks                                                                                                                        |
+| `tests/benchmarks/`                          | Vitest bench performance benchmarks                                                                                                                        |
 
 ### E2E Spec Files (`tests/e2e/`)
 

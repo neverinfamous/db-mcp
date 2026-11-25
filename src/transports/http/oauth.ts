@@ -148,7 +148,11 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
 
 function wrapListResponseScopeFilter(
   res: Response,
-  rpcMethod: "tools/list" | "resources/list" | "prompts/list",
+  rpcMethod:
+    | "tools/list"
+    | "resources/list"
+    | "resources/templates/list"
+    | "prompts/list",
   scopes: string[],
 ): void {
   const originalJson = res.json;
@@ -175,6 +179,12 @@ function wrapListResponseScopeFilter(
             ? hasAdminScope(scopes)
             : hasReadScope(scopes);
         });
+      } else if (
+        rpcMethod === "resources/templates/list" &&
+        Array.isArray(result["resourceTemplates"]) &&
+        !hasReadScope(scopes)
+      ) {
+        result["resourceTemplates"] = [];
       } else if (
         rpcMethod === "prompts/list" &&
         Array.isArray(result["prompts"]) &&
@@ -321,6 +331,7 @@ export function applyScopeEnforcementMiddleware(
     if (
       rpcMethod === "tools/list" ||
       rpcMethod === "resources/list" ||
+      rpcMethod === "resources/templates/list" ||
       rpcMethod === "prompts/list"
     ) {
       wrapListResponseScopeFilter(res, rpcMethod, req.auth.scopes);

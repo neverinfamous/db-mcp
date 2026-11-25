@@ -208,6 +208,47 @@ describe("Stateful Sessions", () => {
         }
         expect(mockState.transports.size).toBe(0);
       });
+
+      it("should isolate McpServer instances per session when serverFactory is provided", async () => {
+        const sessionServer1 = {
+          connect: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        const sessionServer2 = {
+          connect: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        const serverFactory = vi
+          .fn()
+          .mockReturnValueOnce(sessionServer1 as any)
+          .mockReturnValueOnce(sessionServer2 as any);
+
+        mockState.sessionServers = new Map();
+        mockState.config.serverFactory = serverFactory;
+
+        const initReq = {
+          headers: {},
+          body: {
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+        };
+
+        await postHandler(initReq, createMockRes());
+        await postHandler(initReq, createMockRes());
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(serverFactory).toHaveBeenCalledTimes(2);
+        expect(sessionServer1.connect).toHaveBeenCalledTimes(1);
+        expect(sessionServer2.connect).toHaveBeenCalledTimes(1);
+        expect(sessionServer1.close).not.toHaveBeenCalled();
+        expect(mockState.transports.size).toBe(2);
+        expect(mockState.sessionServers.size).toBe(2);
+      });
     });
 
     describe("GET /mcp", () => {

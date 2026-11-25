@@ -391,6 +391,7 @@ describe("Tool Output Schema Invariants (Native)", () => {
         "AuditDiffBackupOutputSchema",
         "AuditRestoreBackupOutputSchema",
         "AuditSearchOutputSchema",
+        "ServerConfigOutputSchema",
       ]);
 
       const orphans: string[] = [];

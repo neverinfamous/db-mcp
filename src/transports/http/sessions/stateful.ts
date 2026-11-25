@@ -102,13 +102,20 @@ async function handlePostMcpRequest(
     if (!checkNewSessionCapacity(state, res, req.auth?.sub)) {
       return;
     }
+    const sessionServer = state.config.serverFactory?.();
+    const targetServer = sessionServer ?? server;
     const newTransport = createSessionTransport(
       state,
-      server,
+      targetServer,
       req.auth?.sub,
       touchSession,
+      sessionServer !== undefined,
     );
-    await connectSessionTransport(server, newTransport);
+    if (sessionServer !== undefined) {
+      await sessionServer.connect(newTransport);
+    } else {
+      await connectSessionTransport(server, newTransport);
+    }
     await runWithSessionLock(
       state,
       newTransport,

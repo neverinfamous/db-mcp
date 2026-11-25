@@ -109,7 +109,7 @@ async function generateDocs(): Promise<void> {
       `| **Group tools** | ${domainGroupCount} domain groups (excluding Code Mode) | ${nativeGroupTools.length} | ${wasmGroupTools.length} |`,
       `| **Audit tools** | Server-level audit & admin tools | ${auditTools.length} | ${auditTools.length} |`,
       `| **Inventory** | Group + Audit | ${nativeInventory} | ${wasmInventory} |`,
-      `| **Built-in** | server_info, server_health, list_adapters, execute_code | ${builtinCount} | ${builtinCount} |`,
+      `| **Built-in** | server_info, server_health, list_adapters, sqlite_execute_code | ${builtinCount} | ${builtinCount} |`,
       `| **MCP total** | Inventory + Built-in | ${nativeTotal} | ${wasmTotal} |`,
       "",
       "<!-- AUTO_GENERATED_COUNTS_END -->",
@@ -182,12 +182,15 @@ async function generateDocs(): Promise<void> {
 
     const codeMapPath = resolve(testServerDir, "code-map.md");
     let existingCodeMap = readFileSync(codeMapPath, "utf-8");
-    if (existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_START -->")) {
-      const regex =
-        /<!-- AUTO_GENERATED_COUNTS_START -->[\s\S]*<!-- AUTO_GENERATED_COUNTS_END -->/;
-      existingCodeMap = existingCodeMap.replace(regex, taxonomyBlock);
-      writeFileSync(codeMapPath, existingCodeMap);
+    if (!existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_START -->")) {
+      throw new Error(
+        `Missing <!-- AUTO_GENERATED_COUNTS_START --> marker in ${codeMapPath}`,
+      );
     }
+    const regex =
+      /<!-- AUTO_GENERATED_COUNTS_START -->[\s\S]*<!-- AUTO_GENERATED_COUNTS_END -->/;
+    existingCodeMap = existingCodeMap.replace(regex, taxonomyBlock);
+    writeFileSync(codeMapPath, existingCodeMap);
 
     console.log(
       `✅ Generated docs for ${nativeTotal} Native / ${wasmTotal} WASM tools.`,
@@ -198,4 +201,7 @@ async function generateDocs(): Promise<void> {
   }
 }
 
-generateDocs().catch(console.error);
+generateDocs().catch((err: unknown) => {
+  console.error(err);
+  process.exitCode = 1;
+});

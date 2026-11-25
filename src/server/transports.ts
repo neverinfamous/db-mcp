@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { logger } from "../utils/logger/index.js";
 import { DbMcpError } from "../utils/errors/base.js";
 import { ErrorCategory } from "../utils/errors/categories.js";
+import { isLoopbackHost } from "../auth/jwks-ssrf-guard.js";
 import {
   HTTP_REQUEST_TIMEOUT_MS,
   HTTP_KEEP_ALIVE_TIMEOUT_MS,
@@ -54,12 +55,13 @@ function isPrivateIpv4Literal(host: string): boolean {
 export async function startServerTransport(
   config: McpServerConfig,
   server: McpServer,
+  serverFactory?: () => McpServer,
 ): Promise<ServerTransportHandle | undefined> {
   switch (config.transport) {
     case "stdio":
       return await startStdio(config, server);
     case "http":
-      return await startHttp(config, server);
+      return await startHttp(config, server, serverFactory);
     case "sse":
     default:
       throw new DbMcpError(
@@ -86,6 +88,7 @@ function isAllowedStdioMetricsHost(
   }
   return (
     bindHost === "0.0.0.0" &&
+    process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"] === "true" &&
     allowedHosts.length === 0 &&
     (hostname === "host.docker.internal" || isPrivateIpv4Literal(hostname))
   );
@@ -118,9 +121,27 @@ function awaitMetricsServerListening(
   });
 }
 
+function assertSafeStdioMetricsBind(host: string): void {
+  if (
+    !isLoopbackHost(host) &&
+    process.env["MCP_ALLOW_UNAUTHENTICATED_METRICS"] !== "true"
+  ) {
+    throw new DbMcpError(
+      `Security: Refusing to bind unauthenticated stdio /metrics server to non-loopback address '${host}'. ` +
+        `Bind to 127.0.0.1/localhost or set MCP_ALLOW_UNAUTHENTICATED_METRICS=true to explicitly allow.`,
+      "AUTH_REQUIRED",
+      ErrorCategory.CONFIGURATION,
+    );
+  }
+}
+
 async function startStdioMetricsServer(
   config: McpServerConfig,
 ): Promise<ServerTransportHandle> {
+  const port = config.port ?? 3105;
+  const host = config.host ?? "127.0.0.1";
+  assertSafeStdioMetricsBind(host);
+
   const express = await import("express");
   const { metrics } = await import("../observability/metrics.js");
   const app = express.default();
@@ -134,8 +155,6 @@ async function startStdioMetricsServer(
     next();
   });
 
-  const port = config.port ?? 3105;
-  const host = config.host ?? "0.0.0.0";
   const allowedHosts = process.env["ALLOWED_HOSTS"]
     ? process.env["ALLOWED_HOSTS"]
         .split(",")
@@ -227,6 +246,7 @@ async function startStdio(
 async function startHttp(
   config: McpServerConfig,
   server: McpServer,
+  serverFactory?: () => McpServer,
 ): Promise<ServerTransportHandle> {
   const { HttpTransport } = await import("../transports/http/index.js");
 
@@ -264,6 +284,7 @@ async function startHttp(
     ...(config.metricsExport !== undefined && {
       metricsExport: config.metricsExport,
     }),
+    ...(serverFactory !== undefined && { serverFactory }),
   });
 
   await transport.initialize(server);

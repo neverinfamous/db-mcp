@@ -41,5 +41,5 @@ sqlite.migration.migrationStatus();
 ## ⚠️ Gotchas
 
 - Rollback requires `rollbackSql` to have been provided when the migration was recorded/applied
-- Migration group is **opt-in** — not included by default. Enable via `--tool-filter` flag: use `dev-schema` (core+introspection+migration+codemode) or `full` (all groups)
+- Migration group is included in default (all-groups) mode and in the `dev-schema` (`core+schema+introspection+migration+codemode`) and `full` presets via `--tool-filter`
 

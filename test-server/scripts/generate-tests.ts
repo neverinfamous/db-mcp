@@ -48,12 +48,26 @@ const DIRECTORY_CONFIGS: Record<TestDirectory, DirectoryConfig> = {
 
 function validateSSoT() {
   const allValidTools = new Set(Object.values(TOOL_GROUPS).flat());
-  
+  const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
+
   for (const entry of TEST_FILES) {
+    const groupTools = Object.hasOwn(groupsRecord, entry.group)
+      ? new Set(groupsRecord[entry.group])
+      : null;
+    if (!groupTools) {
+      throw new Error(
+        `SSoT Validation Failed: Unknown group '${entry.group}' in file '${entry.filename}'.`,
+      );
+    }
     for (const tool of entry.tools) {
       const stripped = tool.replace(/^sqlite_/, '');
       if (!allValidTools.has(stripped) && tool !== 'sqlite_execute_code') {
         throw new Error(`SSoT Validation Failed: Tool '${tool}' in file '${entry.filename}' does not exist in TOOL_GROUPS.`);
+      }
+      if (!groupTools.has(stripped)) {
+        throw new Error(
+          `SSoT Validation Failed: Tool '${tool}' in file '${entry.filename}' does not belong to group '${entry.group}'.`,
+        );
       }
     }
   }
@@ -102,13 +116,8 @@ function generateFiles() {
     }
 
     // Execution Mode
-    let executionMode = dirConfig.executionMode;
-    let coverageMatrixHeaders = dirConfig.coverageMatrixHeaders;
-    
-    if (entry.executionModeOverride === 'sessions') {
-      executionMode = "Execute the tool checklist using pure terminal HTTP endpoints (`curl` or `Invoke-RestMethod`). Do NOT use `sqlite_execute_code`. Ensure the session ID works for multiple requests.";
-      coverageMatrixHeaders = ["Tool", "HTTP Endpoint (Happy Path)", "HTTP Endpoint (Error)"];
-    }
+    const executionMode = dirConfig.executionMode;
+    const coverageMatrixHeaders = dirConfig.coverageMatrixHeaders;
 
     // Coverage Matrix
     const emptyCols = Array(coverageMatrixHeaders.length - 1).fill("   ").join("|");
@@ -304,4 +313,7 @@ async function main() {
   console.log("Tests generated successfully.");
 }
 
-main().catch(console.error);
+main().catch((err: unknown) => {
+  console.error(err);
+  process.exitCode = 1;
+});
