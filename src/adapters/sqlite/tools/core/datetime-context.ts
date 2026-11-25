@@ -261,7 +261,7 @@ export async function prepareDateMathContext(
   conditions:
     | { column: string; isExpression?: boolean | undefined }[]
     | undefined,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{
   target: { safeTable: string; schema: string; table: string };
   selectCols: string;

@@ -291,7 +291,7 @@ export async function resolveNormalizedConditions<
   rawTable: string,
   resolvedTarget: { table: string; safeTable: string; schema?: string },
   conditions?: T[],
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<T[] | undefined> {
   if (!conditions) return undefined;
   const resolvedColMap = new Map<string, string>();
@@ -327,7 +327,7 @@ export async function resolveValidatedColumnAndConditions<
   resolvedTarget: { table: string; safeTable: string; schema?: string },
   column: string,
   conditions?: T[],
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{
   safeColumn: string;
   normalizedConditions: T[] | undefined;
@@ -368,7 +368,7 @@ export async function resolveAndValidateGroupColumn(
   colInput: string,
   safeTable?: string,
   resolvedSchema?: string | null,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const stripped = stripTablePrefix(colInput, resolvedTableName, resolvedSchema);
   const colPart = unquoteIdentifier(stripped);
@@ -431,6 +431,7 @@ export async function resolveAndValidateAggregateExpression(
   aggExpr: string,
   safeTable?: string,
   resolvedSchema?: string | null,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const match = /^(\w+)\s*\(\s*(DISTINCT\s+)?(.+?)\s*\)$/i.exec(
     aggExpr.trim(),
@@ -459,6 +460,7 @@ export async function resolveAndValidateAggregateExpression(
       jsonExtractMatch[1].trim(),
       safeTable,
       resolvedSchema,
+      allowSwappedSchema,
     );
     if (jsonExtractMatch[3] !== undefined) {
       return `${funcName}(${distinctPart}json_extract(${resolvedCol}, '${jsonExtractMatch[2]}'), ${jsonExtractMatch[3]})`;
@@ -481,6 +483,7 @@ export async function resolveAndValidateAggregateExpression(
     colArg,
     safeTable,
     resolvedSchema,
+    allowSwappedSchema,
   );
   if (sepArg !== undefined) {
     return `${funcName}(${distinctPart}${resolvedCol}, ${sepArg})`;

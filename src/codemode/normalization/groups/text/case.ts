@@ -164,17 +164,21 @@ export function normalizeTextCase(
     methodName === "textCase" || scopedKey === "text.textCase" ||
     methodName === "upper" || scopedKey === "text.upper" ||
     methodName === "uppercase" || scopedKey === "text.uppercase" ||
+    methodName === "toUpper" || scopedKey === "text.toUpper" ||
     methodName === "toUpperCase" || scopedKey === "text.toUpperCase" ||
     methodName === "lower" || scopedKey === "text.lower" ||
     methodName === "lowercase" || scopedKey === "text.lowercase" ||
+    methodName === "toLower" || scopedKey === "text.toLower" ||
     methodName === "toLowerCase" || scopedKey === "text.toLowerCase"
   ) {
     const isFixedModeMethod =
       methodName === "upper" || scopedKey === "text.upper" ||
       methodName === "uppercase" || scopedKey === "text.uppercase" ||
+      methodName === "toUpper" || scopedKey === "text.toUpper" ||
       methodName === "toUpperCase" || scopedKey === "text.toUpperCase" ||
       methodName === "lower" || scopedKey === "text.lower" ||
       methodName === "lowercase" || scopedKey === "text.lowercase" ||
+      methodName === "toLower" || scopedKey === "text.toLower" ||
       methodName === "toLowerCase" || scopedKey === "text.toLowerCase";
     const resolved = resolveCasePrefix(args, isFixedModeMethod);
     if (resolved !== undefined) {

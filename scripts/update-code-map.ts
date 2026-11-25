@@ -148,9 +148,9 @@ function updateCodeMap() {
     }
 
     // Inject into markers
-    content = content.replace(/<!-- BEGIN: TOOL_MAPPING -->[\s\S]*?<!-- END: TOOL_MAPPING -->/, `<!-- BEGIN: TOOL_MAPPING -->\n${toolsMd}\n<!-- END: TOOL_MAPPING -->`)
-    content = content.replace(/<!-- BEGIN: RESOURCES -->[\s\S]*?<!-- END: RESOURCES -->/, `<!-- BEGIN: RESOURCES -->\n${resourcesMd}\n<!-- END: RESOURCES -->`)
-    content = content.replace(/<!-- BEGIN: PROMPTS -->[\s\S]*?<!-- END: PROMPTS -->/, `<!-- BEGIN: PROMPTS -->\n${promptsMd}\n<!-- END: PROMPTS -->`)
+    content = content.replace(/<!-- BEGIN: TOOL_MAPPING -->[\s\S]*?<!-- END: TOOL_MAPPING -->/, () => `<!-- BEGIN: TOOL_MAPPING -->\n${toolsMd}\n<!-- END: TOOL_MAPPING -->`)
+    content = content.replace(/<!-- BEGIN: RESOURCES -->[\s\S]*?<!-- END: RESOURCES -->/, () => `<!-- BEGIN: RESOURCES -->\n${resourcesMd}\n<!-- END: RESOURCES -->`)
+    content = content.replace(/<!-- BEGIN: PROMPTS -->[\s\S]*?<!-- END: PROMPTS -->/, () => `<!-- BEGIN: PROMPTS -->\n${promptsMd}\n<!-- END: PROMPTS -->`)
 
     fs.writeFileSync(codeMapPath, content)
     console.log('code-map.md updated successfully.')

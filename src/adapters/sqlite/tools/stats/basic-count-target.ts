@@ -253,7 +253,7 @@ export async function resolveDottedWithOptionalSchema(
   adapter: SqliteAdapter,
   dottedInput: string,
   schemaHint: unknown,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ table: string; column: string } | null> {
   if (typeof schemaHint === "string") {
     const cleanSchema = unquoteIdentifier(schemaHint.trim()).trim();

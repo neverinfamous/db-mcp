@@ -132,7 +132,7 @@ export async function validateColumnExists(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   try {
     return await baseValidateColumnExists(adapter, tableName, columnName, allowSwappedSchema);
@@ -157,7 +157,7 @@ export async function validateColumnsExist(
   adapter: SqliteAdapter,
   tableName: string,
   columnNames: string[],
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string[]> {
   try {
     return await baseValidateColumnsExist(adapter, tableName, columnNames, allowSwappedSchema);
@@ -247,7 +247,7 @@ export async function buildStatWhereClause(
     conditions?: WhereCondition[] | undefined;
     whereClause?: string | undefined;
   },
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ whereSql: string; whereParams: unknown[] }> {
   const clauses: string[] = [];
   const whereParams: unknown[] = [];

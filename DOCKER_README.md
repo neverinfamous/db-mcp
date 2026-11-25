@@ -150,7 +150,7 @@ Specify exactly the groups you need:
 
 ## 🛡️ Supply Chain Security
 
-For enhanced security, use SHA-pinned multi-arch manifests (`docker pull writenotenow/db-mcp:sha256-<digest>`). Our images feature cryptographic build provenance, SBOMs, non-root execution, and zero critical/high CVEs (Docker Scout scanned). Find exact tags on [Docker Hub](https://hub.docker.com/r/writenotenow/db-mcp/tags).
+For enhanced security, use SHA-pinned multi-arch manifests (`docker pull writenotenow/db-mcp@sha256:<digest>`). Our images feature cryptographic build provenance, SBOMs, non-root execution, and zero critical/high CVEs (Docker Scout scanned). Find exact tags on [Docker Hub](https://hub.docker.com/r/writenotenow/db-mcp/tags).
 
 ### 📁 Resources & Prompts
 

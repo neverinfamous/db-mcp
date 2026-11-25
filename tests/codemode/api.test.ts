@@ -6402,6 +6402,49 @@ describe("codemode api", () => {
         expect.any(Object),
       );
 
+      // Fixed-mode aliases toUpper / toLower (positional & object)
+      await textApi["toUpper"]?.("test_products", "name");
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "name",
+          mode: "upper",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["toUpper"]?.({ table: "test_products", column: "name" });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "name",
+          mode: "upper",
+        },
+        expect.any(Object),
+      );
+
+      await textApi["toLower"]?.("test_products", "name", { id: 1 }, 5);
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "name",
+          mode: "lower",
+          conditions: [{ column: "id", operator: "=", value: 1 }],
+          limit: 5,
+        },
+        expect.any(Object),
+      );
+
+      await textApi["toLower"]?.({ table: "test_products", column: "name" });
+      expect(caseTool.handler).toHaveBeenLastCalledWith(
+        {
+          table: "test_products",
+          column: "name",
+          mode: "lower",
+        },
+        expect.any(Object),
+      );
+
       // Swapped (table, schema, column, mode) on text.case and text.upper
       await textApi["case"]?.("test_products", "main", "name", "upper", {
         id: 1,

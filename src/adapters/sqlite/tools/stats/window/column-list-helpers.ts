@@ -72,7 +72,7 @@ async function stepSelectWindowCols(
   state: WindowColAccumState,
   resolvedTableName?: string,
   resolvedSchema?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<void> {
   const col = selectColumns[index];
   if (col === undefined) return;
@@ -150,7 +150,7 @@ async function resolveExplicitWindowColumns(
   selectColumns: string[],
   resolvedTableName?: string,
   resolvedSchema?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ columnList: string; projectedColumns?: string[] }> {
   const state: WindowColAccumState = {
     sanitizedCols: [],
@@ -264,7 +264,7 @@ export async function getWindowColumnList(
   resolvedTableName?: string,
   rankCol?: string,
   resolvedSchema?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
   const describeTarget =
     resolvedTableName !== undefined

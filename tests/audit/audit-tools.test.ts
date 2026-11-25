@@ -862,5 +862,20 @@ describe("Audit Backup Tool Hardening", () => {
       expect(scrubbed["sql"]).toBe("-- don't leak\nSELECT '***' FROM t");
       expect(scrubbed["bigArg"]).toBe("42");
     });
+
+    it("suggests valid logLevel 'warning' (not 'warn') when sqlite_server_config set is missing value", async () => {
+      const serverConfigHandler = captureToolHandler((server) =>
+        registerAdminTools(server, null),
+      );
+      const res = await serverConfigHandler({
+        action: "set",
+        setting: "logLevel",
+      });
+      expect(res.isError).toBe(true);
+      expect(res.structuredContent["code"]).toBe("INVALID_CONFIG");
+      const suggestion = String(res.structuredContent["suggestion"] ?? "");
+      expect(suggestion).toContain('"warning"');
+      expect(suggestion).not.toMatch(/"warn"(?!ing)/);
+    });
   });
 });

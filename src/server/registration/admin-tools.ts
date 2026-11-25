@@ -58,7 +58,7 @@ function handleSetServerConfig(
         code: "INVALID_CONFIG",
         category: "validation",
         suggestion:
-          'Provide setting: "logLevel" and a valid level value (e.g., "info", "debug", "warn", "error").',
+          'Provide setting: "logLevel" and a valid level value (e.g., "info", "debug", "warning", "error").',
         recoverable: false,
       },
       true,

@@ -131,7 +131,7 @@ export async function validateNumericColumn(
   adapter: NativeSqliteAdapter,
   tableNameRef: string,
   columnName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<void> {
   const tableCheck = await validateWindowTableExists(
     adapter,

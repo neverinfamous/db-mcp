@@ -394,5 +394,39 @@ describe("JSON Tools", () => {
       expect(resGroupDotted.success).toBe(true);
       expect(resGroupDotted.rowCount).toBe(2);
     });
+
+    it("should reject swapped schema.table in Direct MCP while allowing it in Code Mode for sqlite_json_group_object", async () => {
+      const directQuoted = (await tools.get("sqlite_json_group_object")?.({
+        table: "main",
+        valueColumn: '"profiles.id"',
+      })) as { success: boolean; code: string };
+      expect(directQuoted.success).toBe(false);
+      expect(directQuoted.code).toBe("TABLE_NOT_FOUND");
+
+      const directAgg = (await tools.get("sqlite_json_group_object")?.({
+        table: "profiles.main",
+        keyColumn: "id",
+        aggregateFunction: "COUNT(id)",
+        conditions: [{ column: "id", operator: ">", value: 0 }],
+      })) as { success: boolean; code: string };
+      expect(directAgg.success).toBe(false);
+      expect(directAgg.code).toBe("TABLE_NOT_FOUND");
+
+      const resQuoted = (await codeModeTools.get("sqlite_json_group_object")?.({
+        table: "main",
+        valueColumn: '"profiles.id"',
+      })) as { success: boolean; rows: { object_result: Record<string, number> }[] };
+      expect(resQuoted.success).toBe(true);
+      expect(resQuoted.rows[0]?.object_result).toEqual({ "1": 1, "2": 2 });
+
+      const resAgg = (await codeModeTools.get("sqlite_json_group_object")?.({
+        table: "profiles.main",
+        keyColumn: "id",
+        aggregateFunction: "COUNT(id)",
+        conditions: [{ column: "id", operator: ">", value: 0 }],
+      })) as { success: boolean; rows: { object_result: Record<string, number> }[] };
+      expect(resAgg.success).toBe(true);
+      expect(resAgg.rows[0]?.object_result).toEqual({ "1": 1, "2": 1 });
+    });
   });
 });

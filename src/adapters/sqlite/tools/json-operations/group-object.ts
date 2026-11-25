@@ -49,6 +49,7 @@ async function executeAggregateGroupObject(
   normalizedConditions: JsonGroupObjectInput["conditions"],
   groupByCol: string | undefined,
   groupAlias: string | undefined,
+  isCodeMode: boolean,
 ): Promise<Record<string, unknown>> {
   const safeTable = resolvedTarget.safeTable;
   validateAggregateFunction(input.aggregateFunction ?? "");
@@ -59,6 +60,7 @@ async function executeAggregateGroupObject(
     input.aggregateFunction ?? "",
     safeTable,
     resolvedTarget.schema,
+    isCodeMode,
   );
   const keyCol = input.keyColumn
     ? await resolveColumnOrExpression(
@@ -70,16 +72,14 @@ async function executeAggregateGroupObject(
         input.allowExpressions,
         "keyColumn",
         resolvedTarget.schema,
+        isCodeMode,
       )
     : "rowid";
 
   const queryParams: unknown[] = [];
   const whereConditions = [`${keyCol} IS NOT NULL`];
   if (normalizedConditions || input.whereClause) {
-    const { sql: whereSql, params: whereParams } = buildWhereClause(
-      normalizedConditions,
-      getWhereClause(input),
-    );
+    const { sql: whereSql, params: whereParams } = buildWhereClause(normalizedConditions, getWhereClause(input));
     if (whereSql !== "") {
       whereConditions.push(`(${whereSql})`);
       queryParams.push(...whereParams);
@@ -194,6 +194,7 @@ async function executeStandardGroupObject(
   normalizedConditions: JsonGroupObjectInput["conditions"],
   groupByCol: string | undefined,
   groupAlias: string | undefined,
+  isCodeMode: boolean,
 ): Promise<Record<string, unknown>> {
   const safeTable = resolvedTarget.safeTable;
   const rawValueCol = input.valueColumn ?? "";
@@ -207,6 +208,7 @@ async function executeStandardGroupObject(
         input.allowExpressions,
         "keyColumn",
         resolvedTarget.schema,
+        isCodeMode,
       )
     : "rowid";
   const valueColumn = await resolveColumnOrExpression(
@@ -218,6 +220,7 @@ async function executeStandardGroupObject(
     input.allowExpressions,
     "valueColumn",
     resolvedTarget.schema,
+    isCodeMode,
   );
   const rowidCols = await resolveUnshadowedImplicitRowidCols(
     adapter,
@@ -288,6 +291,7 @@ async function executeJsonGroupObject(
     input.table,
     resolvedTarget,
     input.conditions,
+    isCodeMode,
   );
 
   let groupByCol: string | undefined;
@@ -302,6 +306,7 @@ async function executeJsonGroupObject(
       input.allowExpressions,
       "groupByColumn",
       resolvedTarget.schema,
+      isCodeMode,
     );
     groupAlias =
       input.allowExpressions ||
@@ -319,6 +324,7 @@ async function executeJsonGroupObject(
       normalizedConditions,
       groupByCol,
       groupAlias,
+      isCodeMode,
     );
   }
   return executeStandardGroupObject(
@@ -329,6 +335,7 @@ async function executeJsonGroupObject(
     normalizedConditions,
     groupByCol,
     groupAlias,
+    isCodeMode,
   );
 }
 

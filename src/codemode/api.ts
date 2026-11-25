@@ -65,7 +65,7 @@ const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
   "lag", "windowLag", "lead", "windowLead",
   "denseRank", "windowDenseRank", "percentRank", "windowPercentRank",
   "cumeDist", "windowCumeDist",
-  "upper", "uppercase", "toUpperCase", "lower", "lowercase", "toLowerCase",
+  "upper", "uppercase", "toUpper", "toUpperCase", "lower", "lowercase", "toLower", "toLowerCase",
 ]);
 
 function buildScopeDeniedError(

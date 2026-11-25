@@ -175,7 +175,8 @@ async function generateDocs(): Promise<void> {
         /<!-- AUTO_GENERATED_DOCS_START -->[\s\S]*<!-- AUTO_GENERATED_DOCS_END -->/;
       const updated = existingRef.replace(
         regex,
-        `<!-- AUTO_GENERATED_DOCS_START -->\n${toolReferenceContent}\n<!-- AUTO_GENERATED_DOCS_END -->`,
+        () =>
+          `<!-- AUTO_GENERATED_DOCS_START -->\n${toolReferenceContent}\n<!-- AUTO_GENERATED_DOCS_END -->`,
       );
       writeFileSync(refPath, updated);
     } else {
@@ -197,7 +198,7 @@ async function generateDocs(): Promise<void> {
     }
     const regex =
       /<!-- AUTO_GENERATED_COUNTS_START -->[\s\S]*<!-- AUTO_GENERATED_COUNTS_END -->/;
-    existingCodeMap = existingCodeMap.replace(regex, taxonomyBlock);
+    existingCodeMap = existingCodeMap.replace(regex, () => taxonomyBlock);
     writeFileSync(codeMapPath, existingCodeMap);
 
     console.log(

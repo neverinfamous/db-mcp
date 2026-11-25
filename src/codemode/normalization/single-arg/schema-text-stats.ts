@@ -138,11 +138,11 @@ const CORR_REG_SCOPED = new Set([
   "stats.statsHypothesis", "stats.hypothesis",
 ]);
 const TEXT_COL_METHODS = new Set([
-  "trim", "textTrim", "upper", "uppercase", "toUpperCase", "lower", "lowercase", "toLowerCase",
+  "trim", "textTrim", "upper", "uppercase", "toUpper", "toUpperCase", "lower", "lowercase", "toLower", "toLowerCase",
 ]);
 const TEXT_COL_SCOPED = new Set([
-  "text.trim", "text.textTrim", "text.upper", "text.uppercase", "text.toUpperCase",
-  "text.lower", "text.lowercase", "text.toLowerCase",
+  "text.trim", "text.textTrim", "text.upper", "text.uppercase", "text.toUpper", "text.toUpperCase",
+  "text.lower", "text.lowercase", "text.toLower", "text.toLowerCase",
 ]);
 
 function normalizeListVirtualTablesArg(arg: unknown): Record<string, unknown> | undefined {

@@ -305,6 +305,26 @@ describe("Stateful Sessions", () => {
         getHandler(req, res);
         expect(mockTransport.handleRequest).toHaveBeenCalled();
       });
+
+      it("should return 500 JSON-RPC error when GET handleRequest rejects before headersSent", async () => {
+        const sid = "00000000-0000-4000-8000-000000000000";
+        const mockTransport = {
+          handleRequest: vi.fn().mockRejectedValue(new Error("stream boom")),
+        } as any;
+        mockState.transports.set(sid, mockTransport);
+        const req = { headers: { "mcp-session-id": sid } };
+        const res = createMockRes();
+        getHandler(req, res);
+        await new Promise((r) => queueMicrotask(r));
+        await new Promise((r) => queueMicrotask(r));
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            jsonrpc: "2.0",
+            error: expect.objectContaining({ code: -32603 }),
+          }),
+        );
+      });
     });
 
     describe("DELETE /mcp", () => {
@@ -324,6 +344,26 @@ describe("Stateful Sessions", () => {
         const res = createMockRes();
         deleteHandler(req, res);
         expect(mockTransport.handleRequest).toHaveBeenCalled();
+      });
+
+      it("should return 500 JSON-RPC error when DELETE handleRequest rejects before headersSent", async () => {
+        const sid = "00000000-0000-4000-8000-000000000000";
+        const mockTransport = {
+          handleRequest: vi.fn().mockRejectedValue(new Error("delete boom")),
+        } as any;
+        mockState.transports.set(sid, mockTransport);
+        const req = { headers: { "mcp-session-id": sid } };
+        const res = createMockRes();
+        deleteHandler(req, res);
+        await new Promise((r) => queueMicrotask(r));
+        await new Promise((r) => queueMicrotask(r));
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            jsonrpc: "2.0",
+            error: expect.objectContaining({ code: -32603 }),
+          }),
+        );
       });
     });
   });

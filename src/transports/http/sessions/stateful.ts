@@ -242,7 +242,20 @@ function handleGetRoute(
     req,
     res,
     touchSession,
-  );
+  ).catch((error: unknown) => {
+    logger.error("Error handling MCP GET request", {
+      code: ERROR_CODES.SERVER.TRANSPORT_ERROR.full,
+      error: error instanceof Error ? error : undefined,
+    });
+    if (!res.headersSent) {
+      sendJsonRpcError(
+        res,
+        500,
+        JSONRPC_INTERNAL_ERROR,
+        "Internal server error",
+      );
+    }
+  });
 }
 
 function handleDeleteRoute(
@@ -265,7 +278,20 @@ function handleDeleteRoute(
     req,
     res,
     touchSession,
-  );
+  ).catch((error: unknown) => {
+    logger.error("Error handling MCP DELETE request", {
+      code: ERROR_CODES.SERVER.TRANSPORT_ERROR.full,
+      error: error instanceof Error ? error : undefined,
+    });
+    if (!res.headersSent) {
+      sendJsonRpcError(
+        res,
+        500,
+        JSONRPC_INTERNAL_ERROR,
+        "Internal server error",
+      );
+    }
+  });
 }
 
 /**

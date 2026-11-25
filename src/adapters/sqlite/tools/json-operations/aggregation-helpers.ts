@@ -68,7 +68,7 @@ export async function resolveColumnOrExpression(
   allowExpressions: boolean,
   paramName: string,
   resolvedSchema?: string | null,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   if (!allowExpressions) {
     return resolveAndValidateGroupColumn(

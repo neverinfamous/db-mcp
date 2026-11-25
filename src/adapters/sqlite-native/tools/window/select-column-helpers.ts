@@ -270,7 +270,7 @@ export async function resolveSelectColumns(
   rankCol?: string,
   options?: { includeProjectedColumns?: boolean; allowSwappedSchema?: boolean },
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
-  const allowSwapped = options?.allowSwappedSchema ?? true;
+  const allowSwapped = options?.allowSwappedSchema ?? false;
   const tableCheck = await validateWindowTableExists(
     adapter,
     table,

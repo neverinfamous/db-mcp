@@ -347,12 +347,12 @@ export function applyMethodAliasDefaults(
   ) {
     target["rankType"] = "cume_dist";
   } else if (
-    (methodName === "upper" || methodName === "uppercase" || methodName === "toUpperCase") &&
+    (methodName === "upper" || methodName === "uppercase" || methodName === "toUpper" || methodName === "toUpperCase") &&
     hasAllEmptyCaseModeKeys(target)
   ) {
     target["mode"] = "upper";
   } else if (
-    (methodName === "lower" || methodName === "lowercase" || methodName === "toLowerCase") &&
+    (methodName === "lower" || methodName === "lowercase" || methodName === "toLower" || methodName === "toLowerCase") &&
     hasAllEmptyCaseModeKeys(target)
   ) {
     target["mode"] = "lower";

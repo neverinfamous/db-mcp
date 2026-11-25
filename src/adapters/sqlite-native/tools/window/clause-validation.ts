@@ -157,7 +157,7 @@ export async function validateOrderByColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   orderBy: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const directSingle = await tryResolveSingleOrderByColumn(orderBy, (col) =>
     validateColumnInTable(adapter, table, col, allowSwappedSchema),
@@ -232,7 +232,7 @@ export async function validatePartitionByColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   partitionBy: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const directSingle = await tryResolveSinglePartitionByColumn(
     partitionBy,
