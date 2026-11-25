@@ -409,7 +409,7 @@ describe("CodeModeSecurityManager", () => {
       warnSpy.mockRestore();
     });
 
-    it("awaits in-flight lazy Redis initialization during close()", async () => {
+    it("awaits in-flight lazy Redis initialization during close() with bounded socket options", async () => {
       const quit = vi.fn().mockResolvedValue("OK");
       let resolveConnect!: () => void;
       let signalConnectCalled!: () => void;
@@ -431,8 +431,9 @@ describe("CodeModeSecurityManager", () => {
         connect,
         quit,
       };
+      const createClient = vi.fn(() => mockClient);
       vi.doMock("redis", () => ({
-        createClient: vi.fn(() => mockClient),
+        createClient,
       }));
 
       const prevRedisUrl = process.env["REDIS_URL"];
@@ -440,6 +441,12 @@ describe("CodeModeSecurityManager", () => {
       try {
         const mgr = new CodeModeSecurityManager();
         await connectCalled;
+        expect(createClient).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: "redis://localhost:6379",
+            socket: expect.objectContaining({ connectTimeout: 5000 }),
+          }),
+        );
         const closePromise = mgr.close();
         resolveConnect();
         await closePromise;

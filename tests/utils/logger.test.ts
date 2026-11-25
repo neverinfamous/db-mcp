@@ -491,5 +491,17 @@ describe("Logger Security", () => {
       const output = stderrOutput[0];
       expect(output).toContain("[QUERY]");
     });
+
+    it("should redact credentials and URL passwords inside stack traces", () => {
+      const err = new Error(
+        "Connect failed redis://:redisSecret99@localhost:6379 token=tokLeak123",
+      );
+      logger.error("Connection failed", { error: err });
+
+      const combined = stderrOutput.join("\n");
+      expect(combined).not.toContain("redisSecret99");
+      expect(combined).not.toContain("tokLeak123");
+      expect(combined).toContain("[REDACTED]");
+    });
   });
 });

@@ -1,10 +1,19 @@
+import { isUint8Array } from "node:util/types";
 import { ValidationError } from "../../../utils/errors/classes.js";
 import { stripSqlComments } from "../../../adapters/sqlite-helpers.js";
 import { getAuthContext } from "../../../auth/auth-context.js";
 import { scopesGrantToolAccess } from "../../../auth/scopes/enforcement.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
 import { isRecord } from "../../../utils/type-guards.js";
-import { redactString } from "../../../utils/redaction.js";
+import {
+  redactBytes,
+  redactSqlLiterals,
+  redactString,
+  scanSqlStringLiterals,
+  SENSITIVE_KEY_REGEX,
+} from "../../../utils/redaction.js";
+
+export { redactSqlLiterals };
 
 /** Standard MCP JSON tool response shape for audit backup tools. */
 export interface AuditToolJsonResponse {
@@ -54,115 +63,54 @@ export function formatAuditToolSuccess(
   };
 }
 
-function findClosingDoubledQuote(
-  text: string,
-  start: number,
-  quote: string,
-): number {
-  let j = start + 1;
-  while (j < text.length) {
-    if (text[j] === quote) {
-      if (text[j + 1] === quote) {
-        j += 2;
-        continue;
-      }
-      return j;
-    }
-    j++;
-  }
-  return -1;
-}
+const SQL_PAYLOAD_KEYS = new Set([
+  "ddl",
+  "data",
+  "sql",
+  "query",
+  "livedefinition",
+  "snapshotdefinition",
+]);
 
-function scanSqlStringLiterals(text: string): {
-  masked: string;
-  hasUnterminatedQuote: boolean;
-} {
-  let out = "";
-  let i = 0;
-  let hasUnterminatedQuote = false;
-
-  while (i < text.length) {
-    const ch = text[i];
-    const next = text[i + 1];
-
-    if (ch === "-" && next === "-") {
-      const nl = text.indexOf("\n", i + 2);
-      const end = nl === -1 ? text.length : nl + 1;
-      out += text.slice(i, end);
-      i = end;
-      continue;
-    }
-
-    if (ch === "/" && next === "*") {
-      const close = text.indexOf("*/", i + 2);
-      if (close === -1) {
-        hasUnterminatedQuote = true;
-        out += text.slice(i);
-        break;
-      }
-      out += text.slice(i, close + 2);
-      i = close + 2;
-      continue;
-    }
-
-    if (ch === '"' || ch === "`" || ch === "'") {
-      const closeIdx = findClosingDoubledQuote(text, i, ch);
-      if (closeIdx === -1) {
-        hasUnterminatedQuote = true;
-        out += text.slice(i);
-        break;
-      }
-      out += ch === "'" ? "'***'" : text.slice(i, closeIdx + 1);
-      i = closeIdx + 1;
-      continue;
-    }
-
-    if (ch === "[") {
-      const close = text.indexOf("]", i + 1);
-      if (close === -1) {
-        hasUnterminatedQuote = true;
-        out += text.slice(i);
-        break;
-      }
-      out += text.slice(i, close + 1);
-      i = close + 1;
-      continue;
-    }
-
-    out += ch ?? "";
-    i++;
-  }
-
-  return { masked: out, hasUnterminatedQuote };
+function scrubPayloadString(value: string, parentKey?: string): string {
+  const lowerKey = parentKey?.toLowerCase();
+  const isSql =
+    (lowerKey !== undefined && SQL_PAYLOAD_KEYS.has(lowerKey)) ||
+    /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA|EXPLAIN)\b/i.test(
+      stripSqlComments(value),
+    );
+  return redactString(redactSqlLiterals(value, isSql));
 }
 
 /**
- * Force redaction of SQL string literals to prevent secret exposure
- * in audit logs and backups, regardless of operator configuration.
+ * Recursively redact SQL string literals, sensitive key values, and credentials
+ * in nested payload records/arrays prior to YAML or JSON serialization.
  */
-export function redactSqlLiterals(text: string): string {
-  return scanSqlStringLiterals(text).masked;
-}
-
-/**
- * Recursively redact SQL string literals and credentials in nested payload
- * records/arrays prior to YAML or JSON serialization.
- */
-export function redactPayloadStrings(value: unknown, depth = 0): unknown {
+export function redactPayloadStrings(
+  value: unknown,
+  depth = 0,
+  parentKey?: string,
+): unknown {
   if (value === null || value === undefined) return value;
   if (depth > 8) {
-    if (typeof value === "string") return redactString(redactSqlLiterals(value));
+    if (typeof value === "string") return scrubPayloadString(value, parentKey);
+    if (typeof value === "bigint") return value.toString();
     return typeof value === "object" ? "[REDACTED_DEPTH]" : value;
   }
-  if (typeof value === "string") return redactString(redactSqlLiterals(value));
+  if (typeof value === "string") return scrubPayloadString(value, parentKey);
+  if (typeof value === "bigint") return value.toString();
+  if (isUint8Array(value)) return redactBytes(value);
   if (Array.isArray(value)) {
-    return value.map((item) => redactPayloadStrings(item, depth + 1));
+    return value.map((item) => redactPayloadStrings(item, depth + 1, parentKey));
   }
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
+      const safeVal = SENSITIVE_KEY_REGEX.test(k)
+        ? "[REDACTED]"
+        : redactPayloadStrings(v, depth + 1, k);
       Object.defineProperty(out, k, {
-        value: redactPayloadStrings(v, depth + 1),
+        value: safeVal,
         enumerable: true,
         writable: true,
         configurable: true,
@@ -374,6 +322,12 @@ export function validateDdl(sql: string): void {
   }
 
   const singleStmt = parts[0] ?? "";
+  const rawScan = scanSqlStringLiterals(singleStmt);
+  if (rawScan.hasUnterminatedQuote) {
+    throw new ValidationError(
+      "DDL validation failed: unterminated quote or identifier",
+    );
+  }
   const cleanSql = stripSqlComments(singleStmt).trim();
   const { masked: maskedSql, hasUnterminatedQuote } =
     scanSqlStringLiterals(cleanSql);

@@ -190,15 +190,15 @@ export class MetricsRegistry {
         this.syncStmt = prepareAuditSyncStatement(db);
         this.syncStmtDb = db;
       }
-      const rows = readAuditSyncBatch(
+      const { rows, maxSeenId } = readAuditSyncBatch(
         this.syncStmt,
         this.lastAuditLogId,
         SYNC_BATCH_LIMIT,
       );
+      if (maxSeenId > this.lastAuditLogId) {
+        this.lastAuditLogId = maxSeenId;
+      }
       for (const row of rows) {
-        if (row.id > this.lastAuditLogId) {
-          this.lastAuditLogId = row.id;
-        }
         // Skip rows already recorded locally via recordToolCall()
         if (
           this.consumeLocalRequestKey(`${row.requestId}\0${row.tool}`) ||

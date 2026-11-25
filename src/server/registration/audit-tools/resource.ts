@@ -7,6 +7,7 @@ import { redactPayloadStrings } from "./helpers.js";
 import { getAuthContext } from "../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
+import { redactString } from "../../../utils/redaction.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
 import * as yaml from "yaml";
@@ -83,7 +84,7 @@ export function registerAuditResource(
         }
         throw new McpError(
           ErrorCode.InternalError,
-          `Failed to read audit resource: ${error instanceof Error ? error.message : String(error)}`
+          `Failed to read audit resource: ${redactString(error instanceof Error ? error.message : String(error))}`,
         );
       }
     },

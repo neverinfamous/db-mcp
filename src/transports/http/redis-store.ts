@@ -1,0 +1,164 @@
+/**
+ * HTTP Transport Lazy Redis Rate-Limit Store
+ *
+ * Defers Redis client connection until rate-limit store usage, bounds socket
+ * timeouts and reconnect retries, redacts errors, and cleans up cleanly.
+ */
+
+import type { Options, Store } from "express-rate-limit";
+import { logger } from "../../utils/logger/index.js";
+import { redactString } from "../../utils/redaction.js";
+
+interface LazyRedisClient {
+  readonly isOpen: boolean;
+  quit: () => Promise<unknown>;
+  disconnect?: () => unknown;
+}
+
+interface LazyRedisClientState {
+  isClosed: () => boolean;
+  setClient: (client: LazyRedisClient | undefined) => void;
+  getSavedOptions: () => Options | undefined;
+  onResolved: (store: Store) => void;
+}
+
+async function connectLazyRedisStore(
+  redisUrl: string,
+  state: LazyRedisClientState,
+): Promise<Store> {
+  const [{ createClient }, { default: RedisStore }] = await Promise.all([
+    import("redis"),
+    import("rate-limit-redis"),
+  ]);
+  if (state.isClosed()) {
+    throw new Error("Redis rate-limit store closed");
+  }
+  const redisClient = createClient({
+    url: redisUrl,
+    socket: {
+      connectTimeout: 5000,
+      reconnectStrategy: (retries: number) =>
+        retries >= 3 ? false : Math.min(retries * 200, 1000),
+    },
+  });
+  redisClient.on("error", (err: unknown) => {
+    logger.error("Redis rate-limit client error", {
+      module: "HTTP",
+      error: new Error(
+        redactString(err instanceof Error ? err.message : String(err)),
+      ),
+    });
+  });
+  state.setClient(redisClient);
+  try {
+    await redisClient.connect();
+  } catch (err: unknown) {
+    state.setClient(undefined);
+    await Promise.resolve(redisClient.disconnect?.()).catch(() => undefined);
+    const safeMsg = redactString(
+      err instanceof Error ? err.message : String(err),
+    );
+    logger.error("Redis connection failed", {
+      module: "HTTP",
+      error: new Error(safeMsg),
+    });
+    throw new Error(safeMsg, { cause: err });
+  }
+  if (state.isClosed()) {
+    state.setClient(undefined);
+    await redisClient.quit().catch(() => redisClient.disconnect?.());
+    throw new Error("Redis rate-limit store closed");
+  }
+  const inner: Store = new RedisStore({
+    sendCommand: (...args: string[]) => redisClient.sendCommand(args),
+  });
+  state.onResolved(inner);
+  const savedOptions = state.getSavedOptions();
+  if (savedOptions !== undefined) {
+    void inner.init?.(savedOptions);
+  }
+  return inner;
+}
+
+/**
+ * Create an express-rate-limit RedisStore wrapper that connects lazily, retries
+ * transient startup failures, and closes gracefully on transport shutdown.
+ */
+export function createLazyRedisStore(redisUrl: string): {
+  store: Store;
+  cleanup: () => Promise<void>;
+} {
+  let savedOptions: Options | undefined;
+  let resolvedStore: Store | undefined;
+  let closed = false;
+  let storePromise: Promise<Store> | undefined;
+  let activeClient: LazyRedisClient | undefined;
+
+  const getOrCreateStore = (): Promise<Store> => {
+    if (resolvedStore !== undefined) return Promise.resolve(resolvedStore);
+    if (closed) return Promise.reject(new Error("Redis rate-limit store closed"));
+    if (storePromise !== undefined) return storePromise;
+    const pending = connectLazyRedisStore(redisUrl, {
+      isClosed: () => closed,
+      setClient: (client) => {
+        activeClient = client;
+      },
+      getSavedOptions: () => savedOptions,
+      onResolved: (inner) => {
+        resolvedStore = inner;
+      },
+    }).catch((err: unknown) => {
+      storePromise = undefined;
+      throw err;
+    });
+    storePromise = pending;
+    return pending;
+  };
+
+  void getOrCreateStore().catch(() => undefined);
+
+  const store: Store = {
+    localKeys: false,
+    init(options: Options): void {
+      savedOptions = options;
+      if (resolvedStore !== undefined) void resolvedStore.init?.(options);
+    },
+    increment: async (key: string) => (await getOrCreateStore()).increment(key),
+    decrement: async (key: string) => (await getOrCreateStore()).decrement(key),
+    resetKey: async (key: string) => (await getOrCreateStore()).resetKey(key),
+    get: async (key: string) => (await getOrCreateStore()).get?.(key),
+  };
+
+  const cleanup = async (): Promise<void> => {
+    closed = true;
+    const inflight = storePromise;
+    if (inflight !== undefined) {
+      try {
+        await inflight;
+      } catch {
+        // Connection may already have failed during startup
+      }
+    }
+    if (activeClient !== undefined) {
+      const client = activeClient;
+      activeClient = undefined;
+      if (client.isOpen) {
+        try {
+          await client.quit();
+        } catch (err: unknown) {
+          logger.warn("Error closing Redis rate-limit client", {
+            module: "HTTP",
+            error: new Error(
+              redactString(err instanceof Error ? err.message : String(err)),
+            ),
+          });
+          await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+        }
+      } else {
+        await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+      }
+    }
+  };
+
+  return { store, cleanup };
+}

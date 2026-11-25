@@ -374,4 +374,28 @@ describe("AuditLogger", () => {
       "req-conc-1",
     ]);
   });
+
+  it("serializes BigInt args cleanly without throwing or dropping entries", async () => {
+    logger = new AuditLogger(
+      { enabled: true, logPath: "db", logRetentionDays: 1, redact: false },
+      systemDb,
+    );
+
+    logger.log({
+      timestamp: "2024-03-01T00:00:10Z",
+      requestId: "req-bigint-1",
+      tool: "sqlite_read_query",
+      category: "read",
+      scope: "read",
+      durationMs: 4,
+      success: true,
+      scopes: [],
+      args: { rowId: 9007199254740995n as unknown as number },
+    } as AuditEntry);
+
+    await logger.flush();
+    const recent = await logger.recent(5);
+    expect(recent).toHaveLength(1);
+    expect(recent[0]?.args).toEqual({ rowId: "9007199254740995" });
+  });
 });

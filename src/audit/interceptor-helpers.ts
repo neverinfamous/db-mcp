@@ -11,7 +11,13 @@ import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
 import { isRecord } from "../utils/type-guards.js";
-import { redactString, SENSITIVE_KEY_REGEX } from "../utils/redaction.js";
+import {
+  redactBytes,
+  redactSqlLiterals,
+  redactString,
+  SENSITIVE_KEY_REGEX,
+} from "../utils/redaction.js";
+import { stripSqlComments } from "../adapters/sqlite-helpers.js";
 
 /** Result of inspecting a tool return value for graceful/wrapped failures. */
 export interface ToolFailureResult {
@@ -238,10 +244,10 @@ export async function executeWithToolMetrics<T>(
 function scrubStringValue(value: string, forceSql: boolean): string {
   const isSql =
     forceSql ||
-    /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-      value,
+    /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA|EXPLAIN)\b/i.test(
+      stripSqlComments(value),
     );
-  const scrubbed = isSql ? value.replace(/'(?:''|[^'])*'/g, "'***'") : value;
+  const scrubbed = isSql ? redactSqlLiterals(value) : value;
   return redactString(scrubbed);
 }
 
@@ -259,6 +265,9 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
     if (typeof value === "string") {
       return scrubStringValue(value, false);
     }
+    if (typeof value === "bigint") {
+      return value.toString();
+    }
     return typeof value === "object" ? "[REDACTED_DEPTH]" : value;
   }
 
@@ -270,14 +279,12 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
     return scrubStringValue(value, false);
   }
 
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+
   if (isUint8Array(value)) {
-    if (value.length > 256) {
-      return `[Buffer: ${value.length} bytes]`;
-    }
-    const hex = Array.from(value)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    return `[Buffer: ${hex}]`;
+    return redactBytes(value);
   }
 
   if (typeof value === "object") {
@@ -288,6 +295,8 @@ export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
         safeValue = "[REDACTED]";
       } else if (typeof val === "object" && val !== null) {
         safeValue = redactSensitiveKeys(val, depth + 1);
+      } else if (typeof val === "bigint") {
+        safeValue = val.toString();
       } else if (typeof val === "string") {
         const lowerKey = key.toLowerCase();
         safeValue = scrubStringValue(

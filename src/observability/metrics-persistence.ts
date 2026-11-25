@@ -119,16 +119,27 @@ export function readAuditSyncBatch(
   stmt: Statement,
   afterId: number,
   limit: number = SYNC_BATCH_LIMIT,
-): AuditSyncRow[] {
+): { rows: AuditSyncRow[]; maxSeenId: number } {
   const rawRows: unknown[] = stmt.all(afterId, limit);
   const rows: AuditSyncRow[] = [];
+  let maxSeenId = afterId;
   for (const rawRow of rawRows) {
+    if (
+      typeof rawRow === "object" &&
+      rawRow !== null &&
+      "id" in rawRow &&
+      typeof rawRow.id === "number" &&
+      Number.isFinite(rawRow.id) &&
+      rawRow.id > maxSeenId
+    ) {
+      maxSeenId = rawRow.id;
+    }
     const parsedRow = AuditSyncRowSchema.safeParse(rawRow);
     if (parsedRow.success) {
       rows.push(parsedRow.data);
     }
   }
-  return rows;
+  return { rows, maxSeenId };
 }
 
 /** Persist changed tool metric snapshots inside an immediate transaction. */

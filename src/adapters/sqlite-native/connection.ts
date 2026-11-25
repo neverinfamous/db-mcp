@@ -11,6 +11,7 @@ import type { SqliteConfig, SqliteOptions } from "../sqlite/types.js";
 import { loadCsvExtension, loadSpatialite } from "./extensions.js";
 import { SchemaManager } from "../sqlite/schema-manager.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
+import { redactString } from "../../utils/redaction.js";
 
 interface SqliteVersionRow {
   "sqlite_version()": string;
@@ -118,16 +119,21 @@ export async function connectNativeDb(
     const schemaManager = new SchemaManager(adapter);
     return { db, schemaManager, sqliteConfig };
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    let rawMsg = error instanceof Error ? error.message : String(error);
+    const encKey = sqliteConfig.options?.encryptionKey;
+    if (encKey !== undefined && encKey !== "") {
+      const escapedKey = encKey.replace(/"/g, '""');
+      rawMsg = rawMsg
+        .replaceAll(escapedKey, "[REDACTED]")
+        .replaceAll(encKey, "[REDACTED]");
+    }
+    const message = redactString(rawMsg);
     log.error(`Failed to connect to native SQLite: ${message}`, {
       code: ERROR_CODES.DB.CONNECT_FAILED.full,
     });
     throw new ConnectionError(
       `Native SQLite connection failed: ${message}`,
       "DB_CONNECT_FAILED",
-      {
-        cause: error instanceof Error ? error : undefined,
-      },
     );
   }
 }

@@ -1,19 +1,123 @@
 import { isUint8Array } from "node:util/types";
 
 export const SENSITIVE_KEY_PATTERN =
-  /(?:["']?(?:(?<!unrecognized\s+)token|password|secret|apikey|api_key|(?:db_)?encryption_key|private_key|auth_key|pragma\s+key|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|DATABASE_URL)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})|(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,})/i;
+  /(?:["']?(?:(?<!unrecognized\s+)token|password|secret|apikey|api_key|(?:db_)?encryption_key|private_key|auth_key|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|DATABASE_URL)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})|(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,})/i;
 
 const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
+const URL_CREDENTIAL_REGEX = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
 
 export const SENSITIVE_KEY_REGEX =
   /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)_?key|(?:access|refresh|auth|bearer|api)_?token|database_url)/i;
 
-/** Redact sensitive substrings (tokens, keys, passwords) from a string. */
+/** Redact sensitive substrings (URL credentials, tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {
-  return value.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
+  return value
+    .replace(URL_CREDENTIAL_REGEX, "$1[REDACTED]$2")
+    .replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
 }
 
-function redactBytes(bytes: Uint8Array): string {
+function findClosingDoubledQuote(
+  text: string,
+  start: number,
+  quote: string,
+): number {
+  let j = start + 1;
+  while (j < text.length) {
+    if (text[j] === quote) {
+      if (text[j + 1] === quote) {
+        j += 2;
+        continue;
+      }
+      return j;
+    }
+    j++;
+  }
+  return -1;
+}
+
+/**
+ * Quote- and comment-aware SQL lexer that masks `'...'` string literals (and
+ * fails closed on unterminated single-quoted strings) while skipping `"..."`,
+ * `` `...` ``, and `[...]` identifiers as well as `--` and `/* ... *\/` comments.
+ */
+export function scanSqlStringLiterals(
+  text: string,
+  maskUnterminated = true,
+): {
+  masked: string;
+  hasUnterminatedQuote: boolean;
+} {
+  let out = "";
+  let i = 0;
+  let hasUnterminatedQuote = false;
+
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (ch === "-" && next === "-") {
+      const nl = text.indexOf("\n", i + 2);
+      const end = nl === -1 ? text.length : nl + 1;
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      const close = text.indexOf("*/", i + 2);
+      if (close === -1) {
+        hasUnterminatedQuote = true;
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, close + 2);
+      i = close + 2;
+      continue;
+    }
+
+    if (ch === '"' || ch === "`" || ch === "'") {
+      const closeIdx = findClosingDoubledQuote(text, i, ch);
+      if (closeIdx === -1) {
+        hasUnterminatedQuote = true;
+        out += ch === "'" && maskUnterminated ? "'***'" : text.slice(i);
+        break;
+      }
+      out += ch === "'" ? "'***'" : text.slice(i, closeIdx + 1);
+      i = closeIdx + 1;
+      continue;
+    }
+
+    if (ch === "[") {
+      const close = text.indexOf("]", i + 1);
+      if (close === -1) {
+        hasUnterminatedQuote = true;
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, close + 1);
+      i = close + 1;
+      continue;
+    }
+
+    out += ch ?? "";
+    i++;
+  }
+
+  return { masked: out, hasUnterminatedQuote };
+}
+
+/**
+ * Force redaction of SQL string literals to prevent secret exposure
+ * in audit logs and backups, regardless of operator configuration.
+ */
+export function redactSqlLiterals(
+  text: string,
+  maskUnterminated = true,
+): string {
+  return scanSqlStringLiterals(text, maskUnterminated).masked;
+}
+
+export function redactBytes(bytes: Uint8Array): string {
   if (bytes.length > 256) {
     return `[Buffer: ${bytes.length} bytes]`;
   }
@@ -68,6 +172,10 @@ export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
 
   if (typeof obj === "string") {
     return redactString(obj);
+  }
+
+  if (typeof obj === "bigint") {
+    return obj.toString();
   }
 
   if (typeof obj !== "object") {

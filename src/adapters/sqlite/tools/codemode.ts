@@ -232,10 +232,21 @@ function handleExecuteCodeFailure(
   const errorMsg = redactString(
     error instanceof Error ? error.message : String(error),
   );
+  const safeError =
+    error instanceof Error
+      ? (() => {
+          const e = new Error(errorMsg);
+          e.name = error.name;
+          if (error.stack !== undefined) {
+            e.stack = redactString(error.stack);
+          }
+          return e;
+        })()
+      : undefined;
   logger.error(`Code execution error: ${errorMsg}`, {
     module: "CODEMODE" as const,
     operation: "executeCode",
-    error: error instanceof Error ? error : undefined,
+    ...(safeError !== undefined ? { error: safeError } : {}),
   });
 
   if (

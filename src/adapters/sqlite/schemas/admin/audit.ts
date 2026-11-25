@@ -30,6 +30,7 @@ export const AuditListBackupsSchema = z.object({
 export const AuditRestoreBackupSchema = z.object({
   filename: z
     .string()
+    .min(1, "filename is required")
     .describe(
       "Snapshot filename from sqlite_audit_list_backups results (e.g., '2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz')",
     ),
@@ -45,6 +46,7 @@ export const AuditRestoreBackupSchema = z.object({
 export const AuditDiffBackupSchema = z.object({
   filename: z
     .string()
+    .min(1, "filename is required")
     .describe("Snapshot filename to compare against the live database schema"),
 }).strict();
 

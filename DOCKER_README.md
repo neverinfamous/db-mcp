@@ -24,7 +24,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 
 | Feature                          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **181+ Specialized Tools**       | The most comprehensive SQLite MCP server available — core CRUD, JSON/JSONB, FTS5 full-text search, statistical analysis, vector search, geospatial/SpatiaLite, introspection, migration, and admin                                                                                                                                                                                                                                             |
+| **188 MCP Tools**       | The most comprehensive SQLite MCP server available — core CRUD, JSON/JSONB, FTS5 full-text search, statistical analysis, vector search, geospatial/SpatiaLite, introspection, migration, and admin                                                                                                                                                                                                                                             |
 | **Deep Observability**           | Built-in Prometheus `/metrics` export, real-time `sqlite://metrics` MCP resource, historical persistence to a `SystemDb` sidecar, and a granular `sqlite_audit_search` tool for compliance and investigation                                                                                                                                                                                                                                   |
 | **Dynamic Configuration**        | Full YAML/JSON config file support (`--config`) with precedence rules, plus a `sqlite_server_config` tool for live runtime config updates (e.g., log levels) without server restarts                                                                                                                                                                                                                                                           |
 | **Advanced Query & Search**      | O(1) cursor-based keyset pagination, faceted search aggregation, and `sqlite_hybrid_search` orchestrating FTS5 + Vector similarity with Reciprocal Rank Fusion (RRF) in a single tool call                                                                                                                                                                                                                                                     |
@@ -32,10 +32,10 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Real-time Subscriptions**      | Native `resources/subscribe` support pushing event-driven notifications for `sqlite://schema` DDL changes and periodic `sqlite://health` updates directly to clients                                                                                                                                                                                                                                                                           |
 | **25 Resources**                 | 11 data resources (schema, tables, table_schema, indexes, views, health, meta, audit, metrics, compile_options, pragma) + 14 help resources (`sqlite://help` + per-group reference) — filtered by `--tool-filter`                                                                                                                                                                                                                              |
 | **10 AI-Powered Prompts**        | Guided workflows for schema exploration, query building, data analysis, optimization, migration, debugging, and hybrid FTS5 + vector search                                                                                                                                                                                                                                                                                                    |
-| **Code Mode**                    | **Massive Token Savings:** Execute complex, multi-step operations inside a **V8 isolate sandbox** with process-level isolation and hard timeouts. Instead of spending thousands of tokens on back-and-forth tool calls, Code Mode exposes all 181+ capabilities locally, reducing token overhead by 70–90% and supercharging AI agent reasoning                                                                                                |
+| **Code Mode**                    | **Massive Token Savings:** Execute complex, multi-step operations inside a **V8 isolate sandbox** with process-level isolation and hard timeouts. Instead of spending thousands of tokens on back-and-forth tool calls, Code Mode exposes all 177+ group capabilities locally, reducing token overhead by 70–90% and supercharging AI agent reasoning                                                                                                |
 | **Token-Optimized Payloads**     | Every tool response is designed for minimal token footprint with `compact`, `nodesOnly`, `maxOutliers`, `minSeverity`, and `maxInvalid` parameters — letting agents control response size without losing data access. Every response includes `_meta.tokenEstimate` so agents know their token cost                                                                                                                                            |
 | **Dual SQLite Backends**         | WASM (sql.js) for zero-compilation portability, Native (better-sqlite3) for full features including transactions, window functions, and SpatiaLite GIS                                                                                                                                                                                                                                                                                         |
-| **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`, `db:*`, `table:*:*`), and Keycloak integration                                                                                                                                                                                                                                                                                     |
+| **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak integration                                                                                                                                                                                                                                                                                     |
 | **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                                               |
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) + legacy SSE (`/sse`) with auth, security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                                                                     |
 | **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 29 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and build provenance |
@@ -46,7 +46,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 
 | Feature              | WASM (sql.js)                                                    | Native (better-sqlite3)         |
 | -------------------- | ---------------------------------------------------------------- | ------------------------------- |
-| **Group Tools**      | 143                                                              | **170**                         |
+| **Group Tools**      | 151                                                              | **177**                         |
 | **Transactions**     | ❌                                                               | ✅ 8 tools                      |
 | **Window Functions** | ❌                                                               | ✅ 6 tools                      |
 | **SpatiaLite GIS**   | ❌                                                               | ✅ 7 tools                      |
@@ -92,7 +92,7 @@ Add to your `~/.cursor/mcp.json` or Claude Desktop config:
 > **⭐ Code Mode** (`--tool-filter codemode`) is the recommended configuration — it exposes `sqlite_execute_code`, a V8 isolate sandbox with process-level isolation providing access to all 170+ tools' worth of capability with 70–90% token savings. See [Tool Filtering](#️-tool-filtering) for alternatives.
 
 > [!TIP]
-> **Switching backends:** The config above uses the **Native** backend (better-sqlite3, 181 MCP tools / 170 group tools). To use the **WASM** backend (sql.js, 154 MCP tools / 143 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options](#backend-options) table for feature differences.
+> **Switching backends:** The config above uses the **Native** backend (better-sqlite3, 188 MCP tools / 177 group tools). To use the **WASM** backend (sql.js, 162 MCP tools / 151 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options](#backend-options) table for feature differences.
 
 ### 3. Restart & Query!
 
@@ -134,15 +134,15 @@ Specify exactly the groups you need:
 
 ### Shortcuts (Predefined Bundles)
 
-| Shortcut     | WASM   | Native | + Built-in | What's Included                |
-| ------------ | ------ | ------ | ---------- | ------------------------------ |
-| `starter`    | **50** | **50** | +4         | Core, JSON                     |
-| `analytics`  | 42     | 48     | +4         | Core, Stats                    |
-| `search`     | 51     | 56     | +4         | Core, Text, Vector             |
-| `spatial`    | 40     | 47     | +4         | Core, Geo, Vector              |
-| `dev-schema` | 41     | 41     | +4         | Core, Introspection, Migration |
-| `minimal`    | 25     | 25     | +4         | Core only                      |
-| `full`       | 143    | 170    | +4         | Everything enabled             |
+| Shortcut     | WASM    | Native  | + Built-in | What's Included                        |
+| ------------ | ------- | ------- | ---------- | -------------------------------------- |
+| `starter`    | **54**  | **54**  | +4         | Core, Schema, JSON                     |
+| `analytics`  | 27      | 33      | +4         | Core, Stats                            |
+| `search`     | 39      | 44      | +4         | Core, Text, Vector                     |
+| `spatial`    | 28      | 35      | +4         | Core, Geo, Vector                      |
+| `dev-schema` | 45      | 45      | +4         | Core, Schema, Introspection, Migration |
+| `minimal`    | 13      | 13      | +4         | Core only                              |
+| `full`       | 151     | 177     | +4 (+7*)   | Everything enabled (*7 audit/admin)    |
 
 ### Tool Groups (14 Available: 13 Domain + Code Mode)
 
@@ -245,7 +245,7 @@ docker run --rm -p 3000:3000 \
   --allowed-io-roots /app/data
 ```
 
-**Scopes:** `full`, `read`, `write`, `admin`, `db:{name}`, `table:{db}:{table}`. See [Keycloak Example](https://github.com/neverinfamous/db-mcp/blob/main/config/db-mcp.keycloak.example.json) for provider configuration.
+**Scopes:** `full`, `read`, `write`, `admin`. See [Keycloak Example](https://github.com/neverinfamous/db-mcp/blob/main/config/db-mcp.keycloak.example.json) for provider configuration.
 
 > **Audit identity:** When OAuth is enabled with audit logging (`--audit-log`), write/admin audit entries capture the authenticated user (`claims.sub`) and granted scopes.
 
@@ -257,10 +257,10 @@ For advanced configuration (raw hex keys vs passphrases, dual-backend audit log 
 
 ## 📦 Image Details
 
-| Platform                  | Features                            |
-| ------------------------- | ----------------------------------- |
-| **AMD64** (x86_64)        | Full: 170 tools, native, SpatiaLite |
-| **ARM64** (Apple Silicon) | Full: 170 tools, native             |
+| Platform                  | Features                                       |
+| ------------------------- | ---------------------------------------------- |
+| **AMD64** (x86_64)        | Full: 177 group / 188 MCP tools, native, SpatiaLite |
+| **ARM64** (Apple Silicon) | Full: 177 group / 188 MCP tools, native        |
 
 Node.js 24 on Alpine Linux • Multi-stage build • Non-root user • better-sqlite3 native
 

@@ -1,11 +1,16 @@
+import { isUint8Array } from "node:util/types";
 import type { SnapshotQueryAdapter } from "./backup-manager.js";
 import type { BackupConfig } from "./types.js";
 import { quoteSingleIdentifier } from "../utils/identifiers.js";
 import { redactString } from "../utils/redaction.js";
 
+function sanitizeStderrLabel(name: string): string {
+  return redactString(name.replace(/[\r\n]+/g, " "));
+}
+
 function formatSqlValue(v: unknown): string {
   if (v === null || v === undefined) return "NULL";
-  if (v instanceof Uint8Array) {
+  if (isUint8Array(v)) {
     return `X'${Buffer.from(v).toString("hex")}'`;
   }
   if (typeof v === "string") {
@@ -45,7 +50,7 @@ export async function buildDdl(
   } catch (e) {
     const msg = redactString(e instanceof Error ? e.message : String(e));
     process.stderr.write(
-      `[AUDIT-BACKUP] DDL capture failed for ${objectName}: ${msg}\n`,
+      `[AUDIT-BACKUP] DDL capture failed for ${sanitizeStderrLabel(objectName)}: ${msg}\n`,
     );
   }
   const safeName = objectName.replace(/[\r\n]+/g, " ");
@@ -150,7 +155,7 @@ export async function captureTableData(
   } catch (err: unknown) {
     const msg = redactString(err instanceof Error ? err.message : String(err));
     process.stderr.write(
-      `[AUDIT-BACKUP] Data capture failed for ${tableName}: ${msg}\n`,
+      `[AUDIT-BACKUP] Data capture failed for ${sanitizeStderrLabel(tableName)}: ${msg}\n`,
     );
     return {
       dataSkipped: true,

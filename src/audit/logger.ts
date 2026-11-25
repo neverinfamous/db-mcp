@@ -119,6 +119,10 @@ const MAX_AUDIT_BUFFER_SIZE = 10_000;
 /** Auto-flush interval in milliseconds */
 const FLUSH_INTERVAL_MS = 100;
 
+/** Explicit column projection for `audit_logs` queries (avoid `SELECT *`). */
+const AUDIT_LOG_SELECT_COLUMNS =
+  "timestamp, requestId, tool, category, scope, user, scopesJson, durationMs, success, tokenEstimate, error, argsJson, backupPath";
+
 /** Default number of recent entries returned by `recent()` */
 const DEFAULT_RECENT_COUNT = 50;
 
@@ -317,7 +321,7 @@ export class AuditLogger {
       const rawRows = db
         .prepare(
           `
-        SELECT * FROM audit_logs
+        SELECT ${AUDIT_LOG_SELECT_COLUMNS} FROM audit_logs
         ORDER BY timestamp DESC, id DESC
         LIMIT ?
       `,
@@ -357,7 +361,7 @@ export class AuditLogger {
 
     try {
       const db = this.systemDb.getDb();
-      let sql = "SELECT * FROM audit_logs WHERE 1=1";
+      let sql = `SELECT ${AUDIT_LOG_SELECT_COLUMNS} FROM audit_logs WHERE 1=1`;
       let countSql = "SELECT COUNT(*) as c FROM audit_logs WHERE 1=1";
       const params: unknown[] = [];
 

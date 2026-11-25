@@ -521,5 +521,23 @@ describe("Observability & Metrics", () => {
       expect(globalMetrics.getResourceSnapshot().has(expanded)).toBe(false);
       vi.restoreAllMocks();
     });
+
+    it("escapes carriage returns in Prometheus label values and advances syncFromDb watermark past malformed rows", () => {
+      metrics.recordToolCall("tool\rname", 10, true, 0, 0);
+      const prom = formatPrometheus(metrics);
+      expect(prom).toContain('tool="tool\\rname"');
+
+      metrics.setSystemDb(systemDb);
+      const db = systemDb.getDb();
+      // Insert a row with NULL durationMs (violates AuditSyncRowSchema) to verify watermark still advances
+      db.exec(`
+        PRAGMA ignore_check_constraints = ON;
+        INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, durationMs, success)
+        VALUES ('2026-01-01T00:00:00Z', 'req-bad', 'bad_tool', 'read', 'read', 'NaN', 1);
+      `);
+      metrics.syncFromDb();
+      const watermark = (metrics as unknown as { lastAuditLogId: number }).lastAuditLogId;
+      expect(watermark).toBeGreaterThanOrEqual(1);
+    });
   });
 });

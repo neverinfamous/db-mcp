@@ -4,6 +4,7 @@ import type { DatabaseAdapter } from "../../src/adapters/database-adapter.js";
 import type { BackupManager } from "../../src/audit/backup-manager.js";
 import {
   redactPayloadStrings,
+  redactSqlLiterals,
   splitSqlStatements,
   validateDdl,
 } from "../../src/server/registration/audit-tools/helpers.js";
@@ -774,6 +775,86 @@ describe("Audit Backup Tool Hardening", () => {
       expect(getRequiredScope("server_info")).toBe("read");
       expect(getRequiredScope("server_health")).toBe("read");
       expect(getRequiredScope("list_adapters")).toBe("read");
+    });
+
+    it("rejects unterminated /* block comments in validateDdl() and masks unterminated single quotes in redactSqlLiterals()", () => {
+      expect(() =>
+        validateDdl("CREATE TABLE t (id INT) /* unterminated"),
+      ).toThrow(/unterminated quote/i);
+      expect(redactSqlLiterals("INSERT INTO t VALUES ('unterminated-secret")).toBe(
+        "INSERT INTO t VALUES ('***'",
+      );
+    });
+
+    it("redacts sensitive key names, URL credentials, BigInt, and SQL comment secrets across audit payloads and diff/restore dryRun", async () => {
+      const redacted = redactPayloadStrings({
+        password: "plain-password",
+        token: "opaque-token",
+        dsn: "postgres://admin:pgSecret@db.internal:5432/app",
+        bigId: 9007199254740993n,
+        raw: Buffer.from("abcd"),
+      }) as Record<string, unknown>;
+      expect(redacted["password"]).toBe("[REDACTED]");
+      expect(redacted["token"]).toBe("[REDACTED]");
+      expect(redacted["dsn"]).toBe("postgres://admin:[REDACTED]@db.internal:5432/app");
+      expect(redacted["bigId"]).toBe("9007199254740993");
+      expect(redacted["raw"]).toBe("[Buffer: 61626364]");
+
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue({
+          metadata: {
+            timestamp: "2026-01-01T00:00:00Z",
+            tool: "sqlite_drop_table",
+            target: "password=targetSecret",
+            type: "ddl",
+            requestId: "req-dry-1",
+            sizeBytes: 100,
+          },
+          ddl: "CREATE TABLE t (id INT) -- api_key=sk_live_commentSecret123\n;",
+        }),
+      } as unknown as BackupManager;
+
+      const adapters = new Map<string, DatabaseAdapter>([
+        [
+          "default",
+          {
+            executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+          } as unknown as DatabaseAdapter,
+        ],
+      ]);
+
+      const restoreHandler = captureToolHandler((server) =>
+        registerRestoreBackupTool(server, fakeManager, adapters),
+      );
+      const dryRes = await restoreHandler({
+        filename: "snap.snapshot.json.gz",
+        dryRun: true,
+      });
+      expect(dryRes.isError).toBeUndefined();
+      expect(String(dryRes.structuredContent["ddl"])).not.toContain(
+        "sk_live_commentSecret123",
+      );
+
+      const diffHandler = captureToolHandler((server) =>
+        registerDiffBackupTool(server, fakeManager, adapters),
+      );
+      const diffRes = await diffHandler({ filename: "snap.snapshot.json.gz" });
+      expect(diffRes.isError).toBeUndefined();
+      expect(JSON.stringify(diffRes.structuredContent)).not.toContain(
+        "sk_live_commentSecret123",
+      );
+      expect(JSON.stringify(diffRes.structuredContent)).not.toContain(
+        "targetSecret",
+      );
+    });
+
+    it("handles apostrophes inside SQL comments and BigInt args in redactSensitiveKeys()", () => {
+      const scrubbed = redactSensitiveKeys({
+        sql: "-- don't leak\nSELECT 'secret-val' FROM t",
+        bigArg: 42n,
+      }) as Record<string, unknown>;
+      expect(scrubbed["sql"]).toBe("-- don't leak\nSELECT '***' FROM t");
+      expect(scrubbed["bigArg"]).toBe("42");
     });
   });
 });

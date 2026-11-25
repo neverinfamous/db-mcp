@@ -10,6 +10,7 @@
 
 import type { LogLevel, LogModule, LogContext } from "./types.js";
 import { ModuleLogger } from "./module-logger.js";
+import { redactString } from "../redaction.js";
 
 // =============================================================================
 // Severity Priority
@@ -315,7 +316,8 @@ export class Logger {
       const stack = context?.stack ?? context?.error?.stack;
       if (stack) {
         // Sanitize stack to remove newlines and control characters (prevents log injection)
-        const sanitizedStack = sanitizeStack(stack);
+        // and scrub embedded credentials/URLs before writing to stderr.
+        const sanitizedStack = redactString(sanitizeStack(stack));
         this.writeToStderr(`  Stack: ${sanitizedStack}`);
       }
     }

@@ -4,13 +4,16 @@ import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { z } from "zod";
-import { AuditRestoreBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import {
+  AuditRestoreBackupOutputSchema,
+  AuditRestoreBackupSchema,
+} from "../../../../adapters/sqlite/schemas/admin.js";
 import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactSqlLiterals,
+  redactPayloadStrings,
   splitSqlStatements,
   validateDdl,
   type AuditToolJsonResponse,
@@ -19,6 +22,32 @@ import { toSDK } from "../../../../utils/annotations.js";
 import { logger } from "../../../../utils/logger/index.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
+import type { Database as BetterSqliteDb } from "better-sqlite3";
+import { isBetterSqliteDb } from "../../../../adapters/sqlite/native-db.js";
+
+interface NativeBackedAdapter {
+  isNativeBackend: () => boolean;
+  getDatabase: () => unknown;
+}
+
+function isNativeBackedAdapter(
+  adapter: DatabaseAdapter,
+): adapter is DatabaseAdapter & NativeBackedAdapter {
+  return (
+    "isNativeBackend" in adapter &&
+    typeof adapter.isNativeBackend === "function" &&
+    "getDatabase" in adapter &&
+    typeof adapter.getDatabase === "function"
+  );
+}
+
+function getNativePragmaDb(adapter: DatabaseAdapter): BetterSqliteDb | null {
+  if (!isNativeBackedAdapter(adapter) || !adapter.isNativeBackend()) {
+    return null;
+  }
+  const db: unknown = adapter.getDatabase();
+  return isBetterSqliteDb(db) ? db : null;
+}
 
 interface SnapshotRecord {
   ddl?: string;
@@ -52,26 +81,47 @@ async function applyRestoreDdlStatements(
     validateDdl(stmt);
   }
 
-  await adapter.executeQuery("BEGIN IMMEDIATE;");
-  try {
-    await statements.reduce<Promise<void>>(async (prevPromise, stmt) => {
-      await prevPromise;
-      await adapter.executeQuery(`${stmt};`);
-    }, Promise.resolve());
-    await adapter.executeQuery("COMMIT;");
-  } catch (e) {
+  const nativeDb = getNativePragmaDb(adapter);
+  let previousTrustedSchema: unknown;
+  if (nativeDb !== null) {
     try {
-      await adapter.executeQuery("ROLLBACK;");
-    } catch (rollbackErr: unknown) {
-      logger.warning("Failed to rollback restore backup transaction", {
-        module: "AUDIT",
-        error:
-          rollbackErr instanceof Error
-            ? rollbackErr
-            : new Error(String(rollbackErr)),
-      });
+      previousTrustedSchema = nativeDb.pragma("trusted_schema", { simple: true });
+      nativeDb.pragma("trusted_schema = OFF");
+    } catch {
+      previousTrustedSchema = undefined;
     }
-    throw e;
+  }
+
+  try {
+    await adapter.executeQuery("BEGIN IMMEDIATE;");
+    try {
+      await statements.reduce<Promise<void>>(async (prevPromise, stmt) => {
+        await prevPromise;
+        await adapter.executeQuery(`${stmt};`);
+      }, Promise.resolve());
+      await adapter.executeQuery("COMMIT;");
+    } catch (e) {
+      try {
+        await adapter.executeQuery("ROLLBACK;");
+      } catch (rollbackErr: unknown) {
+        logger.warning("Failed to rollback restore backup transaction", {
+          module: "AUDIT",
+          error:
+            rollbackErr instanceof Error
+              ? rollbackErr
+              : new Error(String(rollbackErr)),
+        });
+      }
+      throw e;
+    }
+  } finally {
+    if (nativeDb !== null && previousTrustedSchema === 1) {
+      try {
+        nativeDb.pragma("trusted_schema = ON");
+      } catch {
+        // Best-effort restore
+      }
+    }
   }
 
   return formatAuditToolSuccess({
@@ -91,12 +141,7 @@ async function executeRestoreBackup(
   let filename: string;
   let dryRun: boolean;
   try {
-    const parsed = z
-      .object({
-        filename: z.string().min(1, "filename is required"),
-        dryRun: z.boolean().optional().default(false),
-      })
-      .parse(args);
+    const parsed = AuditRestoreBackupSchema.parse(args);
     filename = parsed.filename;
     dryRun = parsed.dryRun;
   } catch (error: unknown) {
@@ -144,12 +189,13 @@ async function executeRestoreBackup(
       for (const stmt of statements) {
         validateDdl(stmt);
       }
-      const sanitized = sanitizePromptInjection({
+      const redacted = redactPayloadStrings({
         success: true,
         message: "Dry run: no changes applied",
         dryRun: true,
-        ddl: redactSqlLiterals(ddl),
+        ddl,
       });
+      const sanitized = sanitizePromptInjection(redacted);
       const payload =
         typeof sanitized === "object" && sanitized !== null
           ? { ...sanitized }

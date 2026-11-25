@@ -4,7 +4,10 @@ import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { z } from "zod";
-import { AuditDiffBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import {
+  AuditDiffBackupOutputSchema,
+  AuditDiffBackupSchema,
+} from "../../../../adapters/sqlite/schemas/admin.js";
 import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
@@ -13,6 +16,7 @@ import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
+  redactPayloadStrings,
   redactSqlLiterals,
   splitSqlStatements,
   type AuditToolJsonResponse,
@@ -122,9 +126,7 @@ async function executeDiffBackup(
 
   let filename: string;
   try {
-    const parsed = z
-      .object({ filename: z.string().min(1, "filename is required") })
-      .parse(args);
+    const parsed = AuditDiffBackupSchema.parse(args);
     filename = parsed.filename;
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });
@@ -175,12 +177,13 @@ async function executeDiffBackup(
       snapRec.metadata?.target,
     );
 
-    const sanitizedResult = sanitizePromptInjection({
+    const redactedResult = redactPayloadStrings({
       success: true,
       diffs,
       snapshotTimestamp: snapRec.metadata?.timestamp ?? "",
       snapshotTarget: snapRec.metadata?.target ?? "",
     });
+    const sanitizedResult = sanitizePromptInjection(redactedResult);
     const structured =
       typeof sanitizedResult === "object" && sanitizedResult !== null
         ? { ...sanitizedResult }

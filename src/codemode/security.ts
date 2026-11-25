@@ -23,6 +23,7 @@ interface LazyRedisClient {
   pExpire(key: string, milliseconds: number): Promise<number | boolean>;
   get(key: string): Promise<string | null>;
   quit(): Promise<unknown>;
+  disconnect?: () => unknown;
 }
 
 type JsLexMode =
@@ -151,20 +152,39 @@ export class CodeModeSecurityManager {
       this.redisInitPromise = import("redis")
         .then(async ({ createClient }) => {
           if (this.closed) return;
-          const client = createClient({ url: redisUrl });
+          const client = createClient({
+            url: redisUrl,
+            socket: {
+              connectTimeout: 5000,
+              reconnectStrategy: (retries: number) =>
+                retries >= 3 ? false : Math.min(retries * 200, 1000),
+            },
+          });
           client.on("error", (err: unknown) => {
+            const safeMsg = redactString(
+              err instanceof Error ? err.message : String(err),
+            );
             logger.error("Redis client error in CodeModeSecurityManager", {
               module: "CODEMODE",
-              error: err instanceof Error ? err : new Error(String(err)),
+              error: new Error(safeMsg),
             });
           });
           this.redisClient = client;
           await client.connect();
+          if (this.closed) {
+            this.redisClient = undefined;
+            await client.quit().catch(() => client.disconnect?.());
+          }
         })
         .catch((err: unknown) => {
+          this.redisClient = undefined;
+          this.redisInitPromise = undefined;
+          const safeMsg = redactString(
+            err instanceof Error ? err.message : String(err),
+          );
           logger.error("Redis connection failed in CodeModeSecurityManager", {
             module: "CODEMODE",
-            error: err instanceof Error ? err : new Error(String(err)),
+            error: new Error(safeMsg),
           });
         });
     } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
@@ -421,16 +441,24 @@ export class CodeModeSecurityManager {
       await this.redisInitPromise;
       this.redisInitPromise = undefined;
     }
-    if (this.redisClient?.isOpen) {
-      try {
-        await this.redisClient.quit();
-      } catch (err: unknown) {
-        logger.warning("Error closing Redis client in CodeModeSecurityManager", {
-          module: "CODEMODE",
-          error: err instanceof Error ? err : new Error(String(err)),
-        });
+    if (this.redisClient !== undefined) {
+      const client = this.redisClient;
+      this.redisClient = undefined;
+      if (client.isOpen) {
+        try {
+          await client.quit();
+        } catch (err: unknown) {
+          logger.warning("Error closing Redis client in CodeModeSecurityManager", {
+            module: "CODEMODE",
+            error: new Error(
+              redactString(err instanceof Error ? err.message : String(err)),
+            ),
+          });
+          await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+        }
+      } else {
+        await Promise.resolve(client.disconnect?.()).catch(() => undefined);
       }
     }
-    this.redisClient = undefined;
   }
 }
