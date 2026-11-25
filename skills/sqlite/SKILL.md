@@ -20,14 +20,17 @@ SQLite allows one writer at a time. To prevent `SQLITE_BUSY` errors and enable c
 - **Configure Timeouts**: Set `PRAGMA busy_timeout=5000;` so writers wait before failing.
 - **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` (`sqlite_transaction_begin({ mode: "immediate" })`) to avoid write-lock upgrade deadlocks.
 - **Synchronization**: `PRAGMA synchronous=NORMAL;` balances durability and throughput under WAL mode.
+- **Batch Multi-Row Writes**: Autocommit is ON by default; wrap multi-row inserts/updates in a single transaction (`sqlite_batch_insert` or `sqlite_transaction_execute`) for 10x–100x throughput over per-row commits.
 - **Query Planner Stats**: Run `PRAGMA optimize;` (`sqlite_pragma_optimize`) before closing connections or after bulk schema/data changes.
+- **Vacuum Disk Headroom**: Deleted data does not shrink the `.db` file; `VACUUM` (`sqlite_vacuum`) requires up to ~2x the database size in temporary disk space.
 
 ## Data Integrity & Type Safety
 
 SQLite uses flexible type affinity and disables foreign keys by default.
 
 - **Foreign Keys**: Execute `PRAGMA foreign_keys=ON;` on every connection (`db-mcp` enforces this per connection; standalone drivers do not persist it).
-- **Strict Typing**: Use `STRICT` on `CREATE TABLE` (`strict: true` in `sqlite_create_table`) to reject affinity coercion bugs.
+- **Strict Typing**: Use `STRICT` on `CREATE TABLE` (`strict: true` in `sqlite_create_table`) to reject affinity coercion bugs; use `ANY` only when you intentionally need untyped storage inside a `STRICT` table.
+- **Schema Migrations**: Because `ALTER TABLE` is limited, wrap complex table changes in a transaction (`CREATE TABLE new ...`, copy rows, `DROP TABLE old`, `ALTER TABLE new RENAME TO old`).
 - **Date/Time & Booleans**: Store timestamps as ISO-8601 `TEXT` or Unix `INTEGER` epoch seconds, and booleans as `INTEGER` (`0`/`1`).
 - **Safe Returning**: Use `RETURNING *` on `INSERT`/`UPDATE`/`DELETE` rather than `last_insert_rowid()`.
 
