@@ -7,10 +7,22 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const BUNDLED_SKILLS = ["sqlite", "opentelemetry"] as const;
+const DOC_FILES_WITH_CLI_FLAGS = [
+  "README.md",
+  "DOCKER_README.md",
+  "SECURITY.md",
+] as const;
+const EXTERNAL_TOOL_FLAGS = new Set([
+  "--rm",
+  "--cpus",
+  "--memory",
+  "--omit",
+  "--frozen-lockfile",
+]);
 const ROOT_DIR = resolve(import.meta.dirname, "..");
 
 function parseFrontmatter(content: string): {
@@ -113,5 +125,34 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
       "utf8",
     );
     expect(dockerReadme.length).toBeLessThan(25_000);
+  });
+
+  it("documents only registered CLI flags across README.md, DOCKER_README.md, and SECURITY.md", () => {
+    const commandsDir = resolve(ROOT_DIR, "src/cli/commands");
+    const registeredFlags = new Set<string>();
+    for (const file of readdirSync(commandsDir)) {
+      if (!file.endsWith(".ts")) continue;
+      const src = readFileSync(resolve(commandsDir, file), "utf8");
+      for (const match of src.matchAll(/--([a-z0-9-]+)/g)) {
+        registeredFlags.add(`--${match[1]}`);
+      }
+    }
+
+    for (const docFile of DOC_FILES_WITH_CLI_FLAGS) {
+      const content = readFileSync(resolve(ROOT_DIR, docFile), "utf8");
+      for (const span of content.matchAll(/`([^`]+)`/g)) {
+        const spanText = span[1] ?? "";
+        for (const flagMatch of spanText.matchAll(
+          /(?:^|[\s,])(--[a-z][a-z0-9-]*)/g,
+        )) {
+          const flag = flagMatch[1];
+          if (flag === undefined || EXTERNAL_TOOL_FLAGS.has(flag)) continue;
+          expect(
+            registeredFlags.has(flag),
+            `Unrecognized CLI flag '${flag}' referenced in ${docFile}`,
+          ).toBe(true);
+        }
+      }
+    }
   });
 });

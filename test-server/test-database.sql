@@ -2,7 +2,7 @@
 -- DB-MCP Test Database - Seed Data
 -- =============================================================================
 -- This file creates all test tables needed for comprehensive testing of
--- the db-mcp SQLite MCP server's 10 tool groups.
+-- the db-mcp SQLite MCP server's 14 tool groups (13 domain + codemode).
 --
 -- Usage: sqlite3 test.db < test-database.sql
 -- =============================================================================

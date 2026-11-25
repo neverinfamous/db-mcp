@@ -166,7 +166,7 @@ async function resolveQualifiedTableTarget(
 export async function resolveConvenienceTableTarget(
   adapter: SqliteAdapter,
   tableName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<ResolvedTableTarget> {
   const trimmed = tableName.trim();
   const isQuoted = isQuotedIdentifierRef(trimmed);
@@ -301,7 +301,7 @@ async function checkTableExistenceFallbacks(
 export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   tableName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<ErrorResponse | null> {
   const trimmed = tableName.trim();
   const isQuoted = isQuotedIdentifierRef(trimmed);

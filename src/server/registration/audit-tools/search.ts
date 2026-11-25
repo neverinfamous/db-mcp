@@ -11,6 +11,7 @@ import { getAuthContext } from "../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
 import {
   AuditSearchSchema,
+  AuditSearchValidationSchema,
   AuditSearchOutputSchema,
 } from "../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../utils/annotations.js";
@@ -39,7 +40,7 @@ async function executeAuditSearch(
       throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
     }
 
-    const parsed = AuditSearchSchema.parse(args ?? {});
+    const parsed = AuditSearchValidationSchema.parse(args ?? {});
     const { entries, totalCount } = await auditLogger.search(parsed);
 
     const result = {

@@ -60,7 +60,7 @@
 > [!IMPORTANT]
 > **Avoid Context Exhaustion:** To save context window tokens, the detailed rules for Code Mode execution, Structured Error Formatting, Dual-Schema verification, and Test Cleanup have been moved to the central READMEs.
 > 
-> You **MUST** adhere to the testing standards defined in the `../AGENT_README.md` file.
+> You **MUST** adhere to the testing standards defined in `./AGENT_README.md` (suite-specific) and `../AGENT_README.md` (core testing guide).
 > - Always return structured error responses (never raw MCP `-32602`).
 > - Always verify structured domain errors and schema contract compliance.
 > - Track progress in your own `task.md` scratchpad.

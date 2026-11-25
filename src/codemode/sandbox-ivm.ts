@@ -11,6 +11,7 @@ const MAX_RPC_CALLS = 50;
 interface RpcState {
   rpcCount: number;
   activeRpcCount: number;
+  ended: boolean;
 }
 
 function setupIsolateConsole(
@@ -80,6 +81,11 @@ function createRpcReference(
   rpcState: RpcState,
 ): ivm.Reference<unknown> {
   return new ivmLib.Reference(async (...args: unknown[]) => {
+    if (rpcState.ended) {
+      return {
+        __ivmError: "Sandbox execution has ended; RPC calls are disabled.",
+      };
+    }
     if (++rpcState.rpcCount > MAX_RPC_CALLS) {
       await new Promise((r) => setTimeout(r, 0));
       return {
@@ -276,16 +282,22 @@ function releaseSafely(releasable: { release(): void } | undefined): void {
 function buildWrappedSandboxCode(code: string): string {
   return `"use strict";
 (async () => {
-    const __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
-    if (typeof globalThis.__ivmSealRpc === "function") {
-      globalThis.__ivmSealRpc();
-    }
-    if (typeof globalThis.__ivmSealConsole === "function") {
-      globalThis.__ivmSealConsole();
+    const __ivmJsonStringify = JSON.stringify;
+    const __ivmJsonParse = JSON.parse;
+    let __ivm_res;
+    try {
+      __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
+    } finally {
+      if (typeof globalThis.__ivmSealRpc === "function") {
+        globalThis.__ivmSealRpc();
+      }
+      if (typeof globalThis.__ivmSealConsole === "function") {
+        globalThis.__ivmSealConsole();
+      }
     }
     // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
     if (__ivm_res === undefined) return undefined;
-    return JSON.parse(JSON.stringify(__ivm_res, (_k, v) => {
+    return __ivmJsonParse(__ivmJsonStringify(__ivm_res, (_k, v) => {
       if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
       if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
         return "[Unresolved Promise — use await]";
@@ -308,7 +320,7 @@ export async function executeIsolatedVm(
   let script: ivm.Script | undefined;
   const refCleanup: ivm.Reference<unknown>[] = [];
   const logs: string[] = [];
-  const rpcState: RpcState = { rpcCount: 0, activeRpcCount: 0 };
+  const rpcState: RpcState = { rpcCount: 0, activeRpcCount: 0, ended: false };
 
   const startTime = performance.now();
   let result: unknown;
@@ -346,6 +358,7 @@ export async function executeIsolatedVm(
     success = false;
     errorMsg = error instanceof Error ? error.message : String(error);
   } finally {
+    rpcState.ended = true;
     // Wait for all active RPCs to finish to prevent isolated-vm from crashing the process
     // if an isolate is disposed while host promises are still pending.
     await waitForPendingRpcs(rpcState, Math.min(effectiveTimeout, 5_000));

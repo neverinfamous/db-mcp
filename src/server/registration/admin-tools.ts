@@ -13,6 +13,7 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { formatHandlerError } from "../../utils/errors/index.js";
 import { toSDK } from "../../utils/annotations.js";
+import { sanitizePromptInjection } from "../../utils/index.js";
 import type { AuditInterceptor } from "../../audit/interceptor.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
@@ -63,10 +64,12 @@ function handleSetServerConfig(
 
   const resolvedLevel = VALID_LOG_LEVEL_MAP.get(value.toLowerCase());
   if (resolvedLevel === undefined) {
+    const sanitized = sanitizePromptInjection(value);
+    const safeValue = typeof sanitized === "string" ? sanitized : "";
     return formatTextResponse(
       {
         success: false,
-        error: `Invalid log level: ${value}. Must be one of: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}`,
+        error: `Invalid log level: ${safeValue}. Must be one of: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}`,
         code: "INVALID_CONFIG",
         category: "validation",
       },
@@ -76,13 +79,13 @@ function handleSetServerConfig(
 
   logger.setLevel(resolvedLevel);
   logger.info(
-    `Log level dynamically changed to ${value} via sqlite_server_config tool`,
+    `Log level dynamically changed to ${resolvedLevel} via sqlite_server_config tool`,
     { module: "SERVER" },
   );
 
   return formatTextResponse({
     success: true,
-    message: `Log level successfully updated to ${value}`,
+    message: `Log level successfully updated to ${resolvedLevel}`,
   });
 }
 

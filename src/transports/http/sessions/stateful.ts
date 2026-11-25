@@ -54,6 +54,49 @@ export function touchSession(
   state.sessionLastActivity.set(sessionId, Date.now());
 }
 
+async function handleNewSessionRequest(
+  state: HttpTransportState,
+  server: McpServer,
+  req: Request,
+  res: Response,
+): Promise<void> {
+  if (!checkNewSessionCapacity(state, res, req.auth?.sub)) {
+    return;
+  }
+  const sessionServer = state.config.serverFactory?.();
+  const targetServer = sessionServer ?? server;
+  const newTransport = createSessionTransport(
+    state,
+    targetServer,
+    req.auth?.sub,
+    touchSession,
+    sessionServer !== undefined,
+  );
+  try {
+    if (sessionServer !== undefined) {
+      await sessionServer.connect(newTransport);
+    } else {
+      await connectSessionTransport(server, newTransport);
+    }
+    await runWithSessionLock(
+      state,
+      newTransport,
+      newTransport.sessionId,
+      req,
+      res,
+      touchSession,
+      req.body as unknown,
+    );
+  } finally {
+    if (
+      sessionServer !== undefined &&
+      (!newTransport.sessionId || !state.transports.has(newTransport.sessionId))
+    ) {
+      await sessionServer.close().catch(() => undefined);
+    }
+  }
+}
+
 async function handlePostMcpRequest(
   state: HttpTransportState,
   server: McpServer,
@@ -99,32 +142,7 @@ async function handlePostMcpRequest(
   }
 
   if (sessionId === undefined && isNewSessionRequest(req.body)) {
-    if (!checkNewSessionCapacity(state, res, req.auth?.sub)) {
-      return;
-    }
-    const sessionServer = state.config.serverFactory?.();
-    const targetServer = sessionServer ?? server;
-    const newTransport = createSessionTransport(
-      state,
-      targetServer,
-      req.auth?.sub,
-      touchSession,
-      sessionServer !== undefined,
-    );
-    if (sessionServer !== undefined) {
-      await sessionServer.connect(newTransport);
-    } else {
-      await connectSessionTransport(server, newTransport);
-    }
-    await runWithSessionLock(
-      state,
-      newTransport,
-      newTransport.sessionId,
-      req,
-      res,
-      touchSession,
-      req.body as unknown,
-    );
+    await handleNewSessionRequest(state, server, req, res);
     return;
   }
 

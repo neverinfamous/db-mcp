@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_FILES } from './test-manifest.ts';
+import { ALL_TEST_DIRECTORIES } from './lib/generator-core.ts';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 
 const outPath =
@@ -9,6 +10,8 @@ const outPath =
 
 const allToolsInGroups = new Set<string>();
 const nonCodemodeToolsInGroups = new Set<string>();
+const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
+
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
   for (const tool of tools) {
     const prefixed = `sqlite_${tool}`;
@@ -22,12 +25,20 @@ for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
 const toolsInManifest = new Set<string>();
 const toolsByDir = new Map<string, Set<string>>();
 const testFileMapping: Record<string, string[]> = {};
+const groupIssues: string[] = [];
 
 for (const entry of TEST_FILES) {
   if (!testFileMapping[entry.directory]) {
     testFileMapping[entry.directory] = [];
   }
   testFileMapping[entry.directory].push(entry.filename);
+
+  const groupTools = Object.hasOwn(groupsRecord, entry.group)
+    ? new Set(groupsRecord[entry.group])
+    : null;
+  if (!groupTools) {
+    groupIssues.push(`${entry.filename}: unknown group '${entry.group}'`);
+  }
 
   let dirSet = toolsByDir.get(entry.directory);
   if (!dirSet) {
@@ -37,20 +48,24 @@ for (const entry of TEST_FILES) {
   for (const tool of entry.tools) {
     toolsInManifest.add(tool);
     dirSet.add(tool);
+    if (groupTools && !groupTools.has(tool.replace(/^sqlite_/, ''))) {
+      groupIssues.push(`${entry.filename}: '${tool}' not in group '${entry.group}'`);
+    }
   }
 }
 
-const missingTools = [...allToolsInGroups].filter(t => !toolsInManifest.has(t));
-const extraTools = [...toolsInManifest].filter(t => !allToolsInGroups.has(t));
+const missingTools = [...allToolsInGroups].filter((t) => !toolsInManifest.has(t));
+const extraTools = [...toolsInManifest].filter((t) => !allToolsInGroups.has(t));
 
 const perDirIssues: string[] = [];
-for (const [dir, dirTools] of toolsByDir.entries()) {
+for (const dir of ALL_TEST_DIRECTORIES) {
+  const dirTools = toolsByDir.get(dir) ?? new Set<string>();
   const expected =
     dir === 'test-codemode'
       ? new Set(['sqlite_execute_code'])
       : nonCodemodeToolsInGroups;
-  const dirMissing = [...expected].filter(t => !dirTools.has(t));
-  const dirExtra = [...dirTools].filter(t => !expected.has(t));
+  const dirMissing = [...expected].filter((t) => !dirTools.has(t));
+  const dirExtra = [...dirTools].filter((t) => !expected.has(t));
   if (dirMissing.length > 0 || dirExtra.length > 0) {
     perDirIssues.push(
       `${dir}: missing=[${dirMissing.join(', ')}], extra=[${dirExtra.join(', ')}]`,
@@ -58,42 +73,50 @@ for (const [dir, dirTools] of toolsByDir.entries()) {
   }
 }
 
-console.log("--- PARITY CHECK ---");
+console.log('--- PARITY CHECK ---');
 console.log(`Tools in TOOL_GROUPS: ${allToolsInGroups.size}`);
 console.log(`Tools tested in TEST_FILES: ${toolsInManifest.size}`);
-console.log(`Missing Tools (in constants, not in manifest):`, missingTools);
-console.log(`Extra Tools (in manifest, not in constants):`, extraTools);
+console.log('Missing Tools (in constants, not in manifest):', missingTools);
+console.log('Extra Tools (in manifest, not in constants):', extraTools);
 if (perDirIssues.length > 0) {
-  console.log(`Per-Directory Parity Issues:`, perDirIssues);
+  console.log('Per-Directory Parity Issues:', perDirIssues);
+}
+if (groupIssues.length > 0) {
+  console.log('Group Membership Issues:', groupIssues);
 }
 
-if (missingTools.length > 0 || extraTools.length > 0 || perDirIssues.length > 0) {
+if (
+  missingTools.length > 0 ||
+  extraTools.length > 0 ||
+  perDirIssues.length > 0 ||
+  groupIssues.length > 0
+) {
   process.exitCode = 1;
-}
-
-let ssotContent = `# SSoT Master Mapping\n\n`;
-ssotContent += `## TOOL_GROUPS (from src/filtering/tool-constants.ts)\n\n`;
-for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
-  ssotContent += `### ${group}\n`;
-  for (const tool of tools) {
-    ssotContent += `- \`${tool}\`\n`;
+} else {
+  let ssotContent = `# SSoT Master Mapping\n\n`;
+  ssotContent += `## TOOL_GROUPS (from src/filtering/tool-constants.ts)\n\n`;
+  for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
+    ssotContent += `### ${group}\n`;
+    for (const tool of tools) {
+      ssotContent += `- \`${tool}\`\n`;
+    }
+    ssotContent += `\n`;
   }
-  ssotContent += `\n`;
-}
 
-ssotContent += `## TEST_FILES Manifest Alignment\n\n`;
-for (const [directory, files] of Object.entries(testFileMapping)) {
-  ssotContent += `### ${directory}\n`;
-  for (const file of files) {
-    ssotContent += `- \`${file}\`\n`;
+  ssotContent += `## TEST_FILES Manifest Alignment\n\n`;
+  for (const [directory, files] of Object.entries(testFileMapping)) {
+    ssotContent += `### ${directory}\n`;
+    for (const file of files) {
+      ssotContent += `- \`${file}\`\n`;
+    }
+    ssotContent += `\n`;
   }
-  ssotContent += `\n`;
-}
 
-const dir = path.dirname(outPath);
-if (dir !== '.') {
-  fs.mkdirSync(dir, { recursive: true });
-}
-fs.writeFileSync(outPath, ssotContent, 'utf8');
+  const dir = path.dirname(outPath);
+  if (dir !== '.') {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  fs.writeFileSync(outPath, ssotContent, 'utf8');
 
-console.log(`\nSSoT mapping written to ${outPath}`);
+  console.log(`\nSSoT mapping written to ${outPath}`);
+}

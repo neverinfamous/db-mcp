@@ -111,7 +111,7 @@ if (existsSync(dbDir)) {
         const files = readdirSync(dbDir);
         let backupCount = 0;
         for (const file of files) {
-            if (file.includes('.db') && file !== 'test.db' && file !== 'test_encrypted.db' && (file.endsWith('.db') || file.endsWith('-wal') || file.endsWith('-shm') || file.endsWith('-journal'))) {
+            if (file.includes('.db') && file !== 'test.db' && file !== 'test-encrypted.db' && (file.endsWith('.db') || file.endsWith('-wal') || file.endsWith('-shm') || file.endsWith('-journal'))) {
                 rmSync(join(dbDir, file), { force: true });
                 if (verbose) writeInfo(`Deleted backup: ${file}`);
                 backupCount++;
@@ -237,6 +237,8 @@ writeSuccess("Seeded 1 audit snapshot file");
 // ============================================================================
 // Step 3: Verification
 // ============================================================================
+const quoteIdent = (name) => `"${String(name).replace(/"/g, '""')}"`;
+
 if (!skipVerify) {
     writeStep(3, totalSteps, 'Verifying database...');
 
@@ -252,7 +254,16 @@ if (!skipVerify) {
         "test_categories": 17,
         "test_events": 100,
         "test_without_rowid": 1,
-        "test_view_jsonb_docs": 6
+        "test_view_jsonb_docs": 6,
+        "test_cycle_a": 0,
+        "test_cycle_b": 0,
+        "test_wide_table": 0,
+        "test_no_pk_large": 3,
+        "test_fk_parent": 0,
+        "test_fk_child1": 0,
+        "test_empty_bloat": 0,
+        "test_json_docs": 6,
+        "test_edge_case": 2
     };
 
     const knownSystemTables = [
@@ -273,7 +284,9 @@ if (!skipVerify) {
         "test_articles_fts_data", "test_articles_fts_docsize", "test_articles_fts_idx",
         "test_embeddings_fts", "test_embeddings_fts_config", "test_embeddings_fts_content",
         "test_embeddings_fts_data", "test_embeddings_fts_docsize", "test_embeddings_fts_idx",
-        "_mcp_migrations", "dot.test"
+        'weird " fts name', 'weird " fts name_config', 'weird " fts name_content',
+        'weird " fts name_data', 'weird " fts name_docsize', 'weird " fts name_idx',
+        "_mcp_migrations", "dot.test", "stress_dot.test"
     ];
 
     try {
@@ -284,7 +297,7 @@ if (!skipVerify) {
         let allPassed = true;
         
         for (const table of tables) {
-            const count = db.prepare(`SELECT COUNT(*) as cnt FROM "${table.name}"`).get().cnt;
+            const count = db.prepare(`SELECT COUNT(*) as cnt FROM ${quoteIdent(table.name)}`).get().cnt;
             if (table.name in expectedTables) {
                 const expected = expectedTables[table.name];
                 if (count === expected) {
@@ -296,8 +309,12 @@ if (!skipVerify) {
             }
         }
         
-        if (allPassed) writeSuccess("All tables verified successfully");
-        else writeWarn("Some tables have unexpected row counts");
+        if (allPassed) {
+            writeSuccess("All tables verified successfully");
+        } else {
+            writeErr("Some tables have unexpected row counts");
+            process.exitCode = 1;
+        }
 
         // Artifact check
         console.log(`\n${c.yellow}  Artifact check:${c.reset}`);
@@ -307,41 +324,56 @@ if (!skipVerify) {
         const unexpectedTables = [];
         
         for (const t of allTables) {
-            const name = t.name;
-            const isExpected = (name in expectedTables) || knownSystemTables.includes(name);
+            const isExpected = (t.name in expectedTables) || knownSystemTables.includes(t.name);
             if (!isExpected) {
-                if (name.startsWith('stress_') || name.startsWith('idx_stress_') || name.startsWith('temp_') || name.startsWith('idx_temp_')) {
-                    temporaryTables.push(name);
+                if (t.name.startsWith('stress_') || t.name.startsWith('idx_stress_') || t.name.startsWith('temp_') || t.name.startsWith('idx_temp_')) {
+                    temporaryTables.push(t);
                 } else {
-                    unexpectedTables.push(name);
+                    unexpectedTables.push(t);
                 }
             }
         }
 
-        const allTablesToDrop = [...temporaryTables, ...unexpectedTables];
-        if (allTablesToDrop.length > 0) {
+        const allObjectsToDrop = [...temporaryTables, ...unexpectedTables];
+        if (allObjectsToDrop.length > 0) {
             if (unexpectedTables.length > 0) writeWarn(`Found ${unexpectedTables.length} unexpected table(s) - stale test artifacts:`);
             if (temporaryTables.length > 0) writeInfo(`Found ${temporaryTables.length} temporary test table(s) (stress_*, temp_*) - cleaning up:`);
             
+            const unexpectedNames = new Set(unexpectedTables.map((t) => t.name));
+            const dropSql = (obj) =>
+                obj.type === 'view'
+                    ? `DROP VIEW IF EXISTS ${quoteIdent(obj.name)}`
+                    : `DROP TABLE IF EXISTS ${quoteIdent(obj.name)}`;
+
             db.pragma('foreign_keys = OFF');
-            // First pass
-            for (const ut of allTablesToDrop) {
-                if (!ut.match(/_(data|idx|docsize|config|content|node|parent|rowid)$/)) {
-                    const prefix = unexpectedTables.includes(ut) ? "[dropping]" : "[cleaning temp]";
-                    const col = unexpectedTables.includes(ut) ? c.yellow : c.cyan;
-                    console.log(`    ${col}${prefix} ${ut}${c.reset}`);
-                    try { db.exec(`DROP TABLE IF EXISTS "${ut}"`); } catch(e){}
-                    try { db.exec(`DROP VIEW IF EXISTS "${ut}"`); } catch(e){}
+            // First pass (primary tables and views)
+            for (const obj of allObjectsToDrop) {
+                if (!obj.name.match(/_(data|idx|docsize|config|content|node|parent|rowid)$/)) {
+                    const isUnexpected = unexpectedNames.has(obj.name);
+                    const prefix = isUnexpected ? "[dropping]" : "[cleaning temp]";
+                    const col = isUnexpected ? c.yellow : c.cyan;
+                    console.log(`    ${col}${prefix} ${obj.name}${c.reset}`);
+                    try {
+                        db.exec(dropSql(obj));
+                    } catch (dropErr) {
+                        writeErr(`Failed to drop ${obj.type} ${obj.name}: ${dropErr.message}`);
+                        process.exitCode = 1;
+                    }
                 }
             }
-            // Second pass (shadow)
-            for (const ut of allTablesToDrop) {
-                if (ut.match(/_(data|idx|docsize|config|content|node|parent|rowid)$/)) {
-                    const prefix = unexpectedTables.includes(ut) ? "[dropping shadow]" : "[cleaning temp shadow]";
-                    const col = unexpectedTables.includes(ut) ? c.yellow : c.cyan;
-                    console.log(`    ${col}${prefix} ${ut}${c.reset}`);
-                    try { db.exec(`DROP TABLE IF EXISTS "${ut}"`); } catch(e){}
-                    try { db.exec(`DROP VIEW IF EXISTS "${ut}"`); } catch(e){}
+            // Second pass (shadow tables)
+            for (const obj of allObjectsToDrop) {
+                if (obj.name.match(/_(data|idx|docsize|config|content|node|parent|rowid)$/)) {
+                    const isUnexpected = unexpectedNames.has(obj.name);
+                    const prefix = isUnexpected ? "[dropping shadow]" : "[cleaning temp shadow]";
+                    const col = isUnexpected ? c.yellow : c.cyan;
+                    console.log(`    ${col}${prefix} ${obj.name}${c.reset}`);
+                    try {
+                        db.exec(dropSql(obj));
+                    } catch (dropErr) {
+                        writeErr(`Failed to drop shadow ${obj.type} ${obj.name}: ${dropErr.message}`);
+                        process.exitCode = 1;
+                    }
                 }
             }
             db.pragma('foreign_keys = ON');
@@ -353,89 +385,97 @@ if (!skipVerify) {
         }
 
         console.log(`\n${c.yellow}  Checkpointing WAL file...${c.reset}`);
-        db.pragma('wal_checkpoint(TRUNCATE)');
-        writeSuccess("WAL checkpointed to main database file");
+        const cpResult = db.pragma('wal_checkpoint(TRUNCATE)');
+        const cpBusy = Array.isArray(cpResult) && cpResult[0] ? cpResult[0].busy : 0;
+        if (cpBusy !== 0) {
+            writeErr(`WAL checkpoint remained busy (busy=${cpBusy})`);
+            process.exitCode = 1;
+        } else {
+            writeSuccess("WAL checkpointed to main database file");
+        }
         db.close();
 
     } catch (e) {
         writeErr(`Verification failed: ${e.message}`);
+        process.exitCode = 1;
     }
+}
 
-    // Encrypted copy
-    console.log(`\n${c.yellow}  Generating encrypted database copy...${c.reset}`);
-    const encryptedDbPath = dbPath.replace(/\.db$/, '-encrypted.db');
-    
-    // Clean up old encrypted db
-    const encryptFilesToDelete = [encryptedDbPath, `${encryptedDbPath}-shm`, `${encryptedDbPath}-wal`, `${encryptedDbPath}-journal`];
-    for (const f of encryptFilesToDelete) {
-        if (existsSync(f)) {
-            try { 
-                rmSync(f, { force: true }); 
-            } catch (e) {
-                writeWarn(`Could not delete ${f} (may be locked). Attempting to kill db-mcp processes...`);
-                killDbMcpProcesses();
-                try {
-                    rmSync(f, { force: true });
-                } catch(e2) {
-                    writeErr(`Failed to delete existing encrypted database (it is STILL locked by your IDE/MCP server). Please stop the server and try again.`);
-                    process.exit(1);
-                }
-            }
-        }
-    }
-    
-    let key = process.env.DB_ENCRYPTION_KEY || process.env.DB_ENCRYPTION_KEY_HEX;
-    
-    // Check MCP_CONFIG_PATH (or default ~/.gemini/config/mcp_config.json) for encryption key
-    if (!key) {
-        try {
-            const mcpConfigPath =
-                process.env.MCP_CONFIG_PATH ||
-                join(homedir(), '.gemini', 'config', 'mcp_config.json');
-            if (existsSync(mcpConfigPath)) {
-                const content = readFileSync(mcpConfigPath, 'utf8');
-                const config = JSON.parse(content);
-                if (config.mcpServers && config.mcpServers['db-mcp'] && config.mcpServers['db-mcp'].env) {
-                    const env = config.mcpServers['db-mcp'].env;
-                    if (env.DB_ENCRYPTION_KEY) key = env.DB_ENCRYPTION_KEY;
-                    else if (env.DB_ENCRYPTION_KEY_HEX) key = env.DB_ENCRYPTION_KEY_HEX;
-                }
-            }
-        } catch (cfgErr) {
-            if (verbose) writeWarn(`Unable to read MCP config for encryption key: ${cfgErr.message}`);
-        }
-    }
+// Encrypted copy (generated consistently regardless of --skip-verify)
+console.log(`\n${c.yellow}  Generating encrypted database copy...${c.reset}`);
+const encryptedDbPath = dbPath.replace(/\.db$/, '-encrypted.db');
 
-    if (!key && process.env.ADAMIC_SECRETS_ENV) {
+// Clean up old encrypted db
+const encryptFilesToDelete = [encryptedDbPath, `${encryptedDbPath}-shm`, `${encryptedDbPath}-wal`, `${encryptedDbPath}-journal`];
+for (const f of encryptFilesToDelete) {
+    if (existsSync(f)) {
         try {
-            const secretsPath = process.env.ADAMIC_SECRETS_ENV;
-            if (existsSync(secretsPath)) {
-                const content = readFileSync(secretsPath, 'utf8');
-                const matches = content.match(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm);
-                if (matches) {
-                    const keys = matches.map(m => m.replace(/^DB_ENCRYPTION_KEY(_HEX)?=/, '').replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim());
-                    const validKeys = keys.filter(k => k !== "x''" && k !== "''" && k !== "");
-                    if (validKeys.length > 0) key = validKeys[validKeys.length - 1];
-                }
-            }
-        } catch (secErr) {
-            if (verbose) writeWarn(`Unable to read secrets file for encryption key: ${secErr.message}`);
-        }
-    }
-
-    if (!key) {
-        writeInfo("Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)");
-    } else {
-        try {
-            const cipherDb = new CipherDatabase(encryptedDbPath);
-            cipherDb.pragma(`key = "${key}"`);
-            const sql = readFileSync(sqlFile, 'utf-8');
-            cipherDb.exec(sql);
-            cipherDb.close();
-            writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
+            rmSync(f, { force: true });
         } catch (e) {
-            writeWarn(`Failed to encrypt copy: ${e.message}`);
+            writeWarn(`Could not delete ${f} (may be locked). Attempting to kill db-mcp processes...`);
+            killDbMcpProcesses();
+            try {
+                rmSync(f, { force: true });
+            } catch (e2) {
+                writeErr(`Failed to delete existing encrypted database (it is STILL locked by your IDE/MCP server). Please stop the server and try again.`);
+                process.exit(1);
+            }
         }
+    }
+}
+
+let key = process.env.DB_ENCRYPTION_KEY || process.env.DB_ENCRYPTION_KEY_HEX;
+
+// Check MCP_CONFIG_PATH (or default ~/.gemini/config/mcp_config.json) for encryption key
+if (!key) {
+    try {
+        const mcpConfigPath =
+            process.env.MCP_CONFIG_PATH ||
+            join(homedir(), '.gemini', 'config', 'mcp_config.json');
+        if (existsSync(mcpConfigPath)) {
+            const content = readFileSync(mcpConfigPath, 'utf8');
+            const config = JSON.parse(content);
+            if (config.mcpServers && config.mcpServers['db-mcp'] && config.mcpServers['db-mcp'].env) {
+                const env = config.mcpServers['db-mcp'].env;
+                if (env.DB_ENCRYPTION_KEY) key = env.DB_ENCRYPTION_KEY;
+                else if (env.DB_ENCRYPTION_KEY_HEX) key = env.DB_ENCRYPTION_KEY_HEX;
+            }
+        }
+    } catch (cfgErr) {
+        if (verbose) writeWarn(`Unable to read MCP config for encryption key: ${cfgErr.message}`);
+    }
+}
+
+if (!key && process.env.ADAMIC_SECRETS_ENV) {
+    try {
+        const secretsPath = process.env.ADAMIC_SECRETS_ENV;
+        if (existsSync(secretsPath)) {
+            const content = readFileSync(secretsPath, 'utf8');
+            const matches = content.match(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm);
+            if (matches) {
+                const keys = matches.map(m => m.replace(/^DB_ENCRYPTION_KEY(_HEX)?=/, '').replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim());
+                const validKeys = keys.filter(k => k !== "x''" && k !== "''" && k !== "");
+                if (validKeys.length > 0) key = validKeys[validKeys.length - 1];
+            }
+        }
+    } catch (secErr) {
+        if (verbose) writeWarn(`Unable to read secrets file for encryption key: ${secErr.message}`);
+    }
+}
+
+if (!key) {
+    writeInfo("Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)");
+} else {
+    try {
+        const cipherDb = new CipherDatabase(encryptedDbPath);
+        const escapedKey = key.replace(/"/g, '""');
+        cipherDb.pragma(`key = "${escapedKey}"`);
+        const sql = readFileSync(sqlFile, 'utf-8');
+        cipherDb.exec(sql);
+        cipherDb.close();
+        writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
+    } catch (e) {
+        writeWarn(`Failed to encrypt copy: ${e.message}`);
     }
 }
 

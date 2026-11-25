@@ -48,7 +48,7 @@ async function resolvePartitionColumnItem(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string | typeof RETRY_QUOTED_SINGLE> {
   const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
   if (/[;()+*/|]/.test(colName)) {
@@ -86,7 +86,7 @@ async function stepPartitionColumns(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const col = columns[index];
   if (col === undefined) return out.join(", ");
@@ -124,7 +124,7 @@ export async function sanitizePartitionBy(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   if (adapter !== undefined && table !== undefined) {
     const directSingle = await tryResolveSinglePartitionByColumn(
@@ -245,7 +245,7 @@ async function resolveSanitizedOrderByColumnName(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string | typeof RETRY_QUOTED_SINGLE> {
   if (adapter === undefined || table === undefined) {
     return formatUnvalidatedColumn(colCandidate, colName, resolvedTableName);
@@ -279,7 +279,7 @@ async function resolveOrderByPart(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string | typeof RETRY_QUOTED_SINGLE | null> {
   const tokens =
     part
@@ -351,7 +351,7 @@ async function stepOrderByParts(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const part = parts[index];
   if (part === undefined) return out.join(", ");
@@ -390,7 +390,7 @@ export async function sanitizeOrderByExpr(
   resolvedTableName?: string,
   adapter?: SqliteAdapter,
   table?: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   if (adapter !== undefined && table !== undefined) {
     const directSingle = await tryResolveSingleOrderByColumn(orderBy, (col) =>

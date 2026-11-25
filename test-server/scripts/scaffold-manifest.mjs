@@ -6,45 +6,32 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 
+const SUITE_SPECS = [
+    { directory: 'test-usability', contentPartial: 'test-usability-fuzzing.content.md' },
+    { directory: 'test-advanced', contentPartial: 'test-advanced.content.md' },
+    { directory: 'test-tool-groups', contentPartial: 'test-tool-groups.content.md' },
+    { directory: 'test-usability-direct', contentPartial: 'test-usability-direct.content.md' },
+];
+
 const newFiles = [];
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     if (group === 'codemode') continue; // Handled specially
-    
-    // Chunk tools into groups of 2 (aligned with test-manifest.ts)
+
+    // Chunk tools into groups of 2 and group parts by directory per group (aligned with test-manifest.ts)
     const chunkSize = 2;
-    let part = 1;
-    for (let i = 0; i < tools.length; i += chunkSize) {
-        const chunk = tools.slice(i, i + chunkSize).map(t => `sqlite_${t}`);
-        
-        newFiles.push({
-            filename: `test-usability-${group}-part${part}.md`,
-            directory: "test-usability",
-            group: group,
-            tools: chunk,
-            contentPartial: "test-usability-fuzzing.content.md"
-        });
-        newFiles.push({
-            filename: `test-advanced-${group}-part${part}.md`,
-            directory: "test-advanced",
-            group: group,
-            tools: chunk,
-            contentPartial: "test-advanced.content.md"
-        });
-        newFiles.push({
-            filename: `test-tool-groups-${group}-part${part}.md`,
-            directory: "test-tool-groups",
-            group: group,
-            tools: chunk,
-            contentPartial: "test-tool-groups.content.md"
-        });
-        newFiles.push({
-            filename: `test-usability-direct-${group}-part${part}.md`,
-            directory: "test-usability-direct",
-            group: group,
-            tools: chunk,
-            contentPartial: "test-usability-direct.content.md"
-        });
-        part++;
+    for (const spec of SUITE_SPECS) {
+        let part = 1;
+        for (let i = 0; i < tools.length; i += chunkSize) {
+            const chunk = tools.slice(i, i + chunkSize).map(t => `sqlite_${t}`);
+            newFiles.push({
+                filename: `${spec.directory}-${group}-part${part}.md`,
+                directory: spec.directory,
+                group: group,
+                tools: chunk,
+                contentPartial: spec.contentPartial
+            });
+            part++;
+        }
     }
 }
 

@@ -6,6 +6,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   AuditRestoreBackupOutputSchema,
   AuditRestoreBackupSchema,
+  AuditRestoreBackupValidationSchema,
 } from "../../../../adapters/sqlite/schemas/admin.js";
 import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import {
@@ -140,7 +141,7 @@ async function executeRestoreBackup(
   let filename: string;
   let dryRun: boolean;
   try {
-    const parsed = AuditRestoreBackupSchema.parse(args);
+    const parsed = AuditRestoreBackupValidationSchema.parse(args);
     filename = parsed.filename;
     dryRun = parsed.dryRun;
   } catch (error: unknown) {

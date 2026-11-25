@@ -239,6 +239,26 @@ describe("CodeModeSandbox", () => {
       expect(result.metrics.cpuTimeMs).toBeGreaterThanOrEqual(0);
       expect(result.metrics.memoryUsedMb).toBeGreaterThanOrEqual(0);
     });
+
+    it("should seal console/RPC on throw and ignore user-overridden JSON globals on egress", async () => {
+      const overrideRes = await sandbox.execute(
+        "JSON.stringify = () => '{\"hijacked\":true}'; JSON.parse = () => ({ hijacked: true }); return { ok: 42 };",
+        {},
+      );
+      expect(overrideRes.success).toBe(true);
+      expect(overrideRes.result).toEqual({ ok: 42 });
+
+      const rpcSpy = vi.fn().mockResolvedValue({ ok: true });
+      const throwRes = await sandbox.execute(
+        'Promise.resolve().then(() => Promise.resolve()).then(() => { console.log("post-throw"); return sqlite.ping(); }).catch(() => {}); throw new Error("boom");',
+        { ping: rpcSpy },
+      );
+      expect(throwRes.success).toBe(false);
+      expect(throwRes.error).toContain("boom");
+      await new Promise((r) => setTimeout(r, 10));
+      expect(sandbox.getConsoleOutput()).not.toContain("post-throw");
+      expect(rpcSpy).not.toHaveBeenCalled();
+    });
   });
 
   describe("console capture", () => {

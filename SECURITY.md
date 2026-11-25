@@ -126,7 +126,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 - ✅ **Built-in Rate Limiting** — 100 requests/minute per IP
 - ✅ **Health Endpoint Bypass** — `/health` bypasses limits to ensure reliable load balancer checks. Unauthenticated requests receive only minimal data (`{ status, timestamp }`) to prevent information disclosure.
 - ✅ **Returns 429 Too Many Requests** with proper `Retry-After` headers when limits are exceeded
-- ✅ **Slowloris DoS Protection** — configurable read timeouts via `MCP_REQUEST_TIMEOUT` and `MCP_HEADERS_TIMEOUT`
+- ✅ **Slowloris DoS Protection** — fixed HTTP & stdio `/metrics` read/keep-alive timeouts (`120s` request, `65s` keep-alive, `66s` headers)
 
 > **⚠️ Reverse Proxy Note:** When `trustedProxyIps` is enabled, rate limiting uses the rightmost `X-Forwarded-For` IPs (up to the trusted proxy count). **Only configure `trustedProxyIps` when deploying behind a trusted reverse proxy** (e.g., nginx, Cloudflare Tunnel) that securely appends to the `X-Forwarded-For` header. Without a trusted proxy, clients can spoof this header to bypass rate limits. When `trustedProxyIps` is unconfigured (the default), `req.socket.remoteAddress` is used directly and behind a proxy all requests share the same source IP — apply rate limiting at the proxy layer instead.
 
@@ -299,7 +299,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] HTTP body size limit (configurable, default 1 MB)
 - [x] CORS deny-all by default (explicit origin configuration required; strict `URL.hostname` wildcard parsing)
 - [x] Rate limiting (100 req/min per IP)
-- [x] Slowloris DoS timeouts (`MCP_REQUEST_TIMEOUT`, `MCP_HEADERS_TIMEOUT`)
+- [x] Slowloris DoS timeouts (`120s` request, `65s` keep-alive, `66s` headers)
 - [x] DNS rebinding protection via strict `Host` header validation (`setupHostValidation`)
 - [x] Security headers (CSP, X-Content-Type-Options, X-Frame-Options, Cache-Control, Referrer-Policy, Permissions-Policy)
 - [x] HSTS (opt-in)

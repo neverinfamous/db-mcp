@@ -12,6 +12,7 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import type { AuditInterceptor } from "../../audit/interceptor.js";
 import { redactString } from "../../utils/redaction.js";
+import { sanitizePromptInjection } from "../../utils/index.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
 function registerServerInfoTool(
@@ -109,7 +110,9 @@ function registerServerHealthTool(
                 id,
                 {
                   connected: false,
-                  error: redactString(rawMsg.replace(/(:[^:@/]+@)/g, ":***@")),
+                  error: sanitizePromptInjection(
+                    redactString(rawMsg.replace(/(:[^:@/]+@)/g, ":***@")),
+                  ),
                 },
               ] as const;
             }

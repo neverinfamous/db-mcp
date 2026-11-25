@@ -6,6 +6,7 @@ import { metrics } from "../../../observability/metrics.js";
 import { redactPayloadStrings } from "./helpers.js";
 import { getAuthContext } from "../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
+import { hasAdminScope } from "../../../auth/scopes/validation.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
 import { redactString } from "../../../utils/redaction.js";
 import { isRecord } from "../../../utils/type-guards.js";
@@ -34,11 +35,7 @@ export function registerAuditResource(
     async () => {
       try {
         const authCtx = getAuthContext();
-        if (
-          authCtx &&
-          !authCtx.scopes.includes("admin") &&
-          !authCtx.scopes.includes("full")
-        ) {
+        if (authCtx && !hasAdminScope(authCtx.scopes)) {
           throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
         }
 

@@ -116,7 +116,7 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
   if (corsOrigins.includes("*") && isPubliclyExposed) {
     throw new ConfigurationError(
       "Security: CORS wildcard origin ('*') is forbidden when authentication is enabled or enforcement is explicitly disabled. " +
-        "Configure explicit origins via --cors-origins for production deployments.",
+        "Configure explicit origins via the corsOrigins config option for production deployments.",
     );
   }
 

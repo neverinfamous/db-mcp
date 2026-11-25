@@ -123,7 +123,14 @@ export class AuthorizationServerDiscovery {
 
   private async fetchMetadataJson(metadataUrl: string): Promise<unknown> {
     const MAX_METADATA_BYTES = 1_048_576; // 1 MB
-    const allowLoopback = process.env["NODE_ENV"] === "development";
+    const parsedUrl = new URL(metadataUrl);
+    const isConfiguredLoopback =
+      parsedUrl.hostname === "localhost" ||
+      parsedUrl.hostname === "127.0.0.1" ||
+      parsedUrl.hostname === "[::1]";
+    const allowLoopback =
+      process.env["NODE_ENV"] === "development" ||
+      (parsedUrl.protocol === "http:" && isConfiguredLoopback);
     const safeFetch = createSsrfSafeFetch({
       allowLoopback,
       timeoutMs: this.timeout,

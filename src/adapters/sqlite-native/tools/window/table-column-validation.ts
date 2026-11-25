@@ -28,7 +28,7 @@ function normalizeSchemaSystemTable(name: string): string {
 export async function validateWindowTableExists(
   adapter: NativeSqliteAdapter,
   table: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ schema?: string; table: string }> {
   const unquoted = unquoteIdentifier(table);
   const parsed = parseTableReference(table);
@@ -275,7 +275,7 @@ export async function validateColumnInTable(
   adapter: NativeSqliteAdapter,
   table: string,
   column: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<string> {
   const tableCheck = await validateWindowTableExists(
     adapter,

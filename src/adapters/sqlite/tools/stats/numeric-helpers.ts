@@ -67,7 +67,7 @@ export async function validateNumericColumn(
   adapter: SqliteAdapter,
   tableName: string,
   columnName: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<void> {
   const resolved = await validateTableExists(
     adapter,
@@ -242,7 +242,7 @@ async function searchDottedCandidates(
 export async function resolveDottedTableAndColumn(
   adapter: SqliteAdapter,
   raw: string,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): Promise<{ table: string; column: string } | null> {
   const candidates = [raw];
   const unquoted = unquoteIdentifier(raw);

@@ -9,23 +9,34 @@ const coerceNumber = (val: unknown): unknown => {
   }
   return val;
 };
-export const AuditListBackupsSchema = z.object({
-  limit: z.preprocess(
-    coerceNumber,
-    z
+export const AuditListBackupsSchema = z
+  .object({
+    limit: z
       .number()
       .int()
       .min(1)
       .max(100)
       .optional()
-      .default(10)
       .describe("Maximum number of snapshots to return (default 10, max 100)"),
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().default(0).describe("Pagination offset"),
-  ),
-}).strict();
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Pagination offset (default 0)"),
+  })
+  .strict();
+
+export const AuditListBackupsValidationSchema = z
+  .object({
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(100).optional())
+      .transform((v) => v ?? 10),
+    offset: z
+      .preprocess(coerceNumber, z.number().int().min(0).optional())
+      .transform((v) => v ?? 0),
+  })
+  .strict();
 
 export const AuditGetBackupSchema = z.object({
   filename: z
@@ -58,21 +69,38 @@ export const ServerConfigOutputSchema = z
   })
   .extend(ErrorResponseFields.shape);
 
-export const AuditRestoreBackupSchema = z.object({
-  filename: z
-    .string()
-    .min(1, "filename is required")
-    .describe(
-      "Snapshot filename from sqlite_audit_list_backups results (e.g., '2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz')",
-    ),
-  dryRun: z
-    .boolean()
-    .optional()
-    .default(false)
-    .describe(
-      "If true, returns the DDL that would be executed without applying changes",
-    ),
-}).strict();
+export const AuditRestoreBackupSchema = z
+  .object({
+    filename: z
+      .string()
+      .min(1, "filename is required")
+      .describe(
+        "Snapshot filename from sqlite_audit_list_backups results (e.g., '2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz')",
+      ),
+    dryRun: z
+      .boolean()
+      .optional()
+      .describe(
+        "If true, returns the DDL that would be executed without applying changes",
+      ),
+    dry_run: z
+      .boolean()
+      .optional()
+      .describe("Compatibility alias for dryRun"),
+  })
+  .strict();
+
+export const AuditRestoreBackupValidationSchema = z
+  .object({
+    filename: z.string().min(1, "filename is required"),
+    dryRun: z.boolean().optional(),
+    dry_run: z.boolean().optional(),
+  })
+  .strict()
+  .transform((data) => ({
+    filename: data.filename,
+    dryRun: data.dryRun === true || data.dry_run === true,
+  }));
 
 export const AuditDiffBackupSchema = z.object({
   filename: z
@@ -81,38 +109,55 @@ export const AuditDiffBackupSchema = z.object({
     .describe("Snapshot filename to compare against the live database schema"),
 }).strict();
 
-export const AuditSearchSchema = z.object({
-  tool: z.string().optional().describe("Filter by exact tool name"),
-  category: z
-    .enum(["read", "write", "admin", "auth", "error"])
-    .optional()
-    .describe("Filter by operation category"),
-  success: z.boolean().optional().describe("Filter by success status"),
-  requestId: z.string().optional().describe("Filter by exact request ID"),
-  fromTimestamp: z
-    .string()
-    .optional()
-    .describe("Filter by start timestamp (ISO 8601)"),
-  toTimestamp: z
-    .string()
-    .optional()
-    .describe("Filter by end timestamp (ISO 8601)"),
-  limit: z.preprocess(
-    coerceNumber,
-    z
+export const AuditSearchSchema = z
+  .object({
+    tool: z.string().optional().describe("Filter by exact tool name"),
+    category: z
+      .enum(["read", "write", "admin", "auth", "error"])
+      .optional()
+      .describe("Filter by operation category"),
+    success: z.boolean().optional().describe("Filter by success status"),
+    requestId: z.string().optional().describe("Filter by exact request ID"),
+    fromTimestamp: z
+      .string()
+      .optional()
+      .describe("Filter by start timestamp (ISO 8601)"),
+    toTimestamp: z
+      .string()
+      .optional()
+      .describe("Filter by end timestamp (ISO 8601)"),
+    limit: z
       .number()
       .int()
       .min(1)
       .max(1000)
       .optional()
-      .default(10)
       .describe("Maximum number of entries to return (default 10)"),
-  ),
-  offset: z.preprocess(
-    coerceNumber,
-    z.number().int().min(0).optional().default(0).describe("Pagination offset"),
-  ),
-}).strict();
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Pagination offset (default 0)"),
+  })
+  .strict();
+
+export const AuditSearchValidationSchema = z
+  .object({
+    tool: z.string().optional(),
+    category: z.enum(["read", "write", "admin", "auth", "error"]).optional(),
+    success: z.boolean().optional(),
+    requestId: z.string().optional(),
+    fromTimestamp: z.string().optional(),
+    toTimestamp: z.string().optional(),
+    limit: z
+      .preprocess(coerceNumber, z.number().int().min(1).max(1000).optional())
+      .transform((v) => v ?? 10),
+    offset: z
+      .preprocess(coerceNumber, z.number().int().min(0).optional())
+      .transform((v) => v ?? 0),
+  })
+  .strict();
 
 export const AuditListBackupsOutputSchema = z
   .object({

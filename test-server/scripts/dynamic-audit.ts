@@ -3,10 +3,15 @@ import path from 'node:path';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 import { TEST_FILES } from './test-manifest.ts';
 import { TestDirectory } from './lib/types.ts';
-
-const TEST_DIR = path.resolve('./test-server');
-const CONTENT_DIR = path.join(TEST_DIR, 'scripts', 'content');
-const INSTRUCTIONS_MD_DIR = path.resolve('./src/constants/server-instructions/markdown');
+import {
+  ALLOWED_NON_MANIFEST_FILES,
+  CONTENT_DIR,
+  INSTRUCTIONS_MD_DIR,
+  TEST_DIR,
+  groupManifestByDirectory,
+  renderCoordinatorContent,
+  renderEntryMarkdown,
+} from './lib/generator-core.ts';
 
 const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
   'test-codemode': 'test-codemode.content.md',
@@ -15,8 +20,6 @@ const EXPECTED_PARTIAL_BY_DIR: Record<TestDirectory, string> = {
   'test-usability': 'test-usability-fuzzing.content.md',
   'test-usability-direct': 'test-usability-direct.content.md',
 };
-
-const ALLOWED_NON_MANIFEST_FILES = new Set(['coordinator-workflow.md', 'AGENT_README.md']);
 
 function checkEntryGroupAndDuplicates(
   dir: TestDirectory,
@@ -71,7 +74,11 @@ function checkEntryGroupAndDuplicates(
   return issues;
 }
 
-function checkOnDiskParity(dir: TestDirectory, entries: typeof TEST_FILES): string[] {
+function checkOnDiskParity(
+  dir: TestDirectory,
+  entries: typeof TEST_FILES,
+  groupsForDir: Map<string, string[]>,
+): string[] {
   const issues: string[] = [];
   const dirPath = path.join(TEST_DIR, dir);
   const expectedFiles = new Set(entries.map((e) => e.filename));
@@ -80,15 +87,31 @@ function checkOnDiskParity(dir: TestDirectory, entries: typeof TEST_FILES): stri
     return [`Missing directory on disk: ${dirPath}`];
   }
 
-  for (const expected of expectedFiles) {
-    if (!fs.existsSync(path.join(dirPath, expected))) {
-      issues.push(`Missing generated file on disk: ${dir}/${expected}`);
+  for (const entry of entries) {
+    const filePath = path.join(dirPath, entry.filename);
+    if (!fs.existsSync(filePath)) {
+      issues.push(`Missing generated file on disk: ${dir}/${entry.filename}`);
+      continue;
+    }
+    const onDisk = fs.readFileSync(filePath, 'utf-8');
+    const expectedContent = renderEntryMarkdown(entry);
+    if (onDisk !== expectedContent) {
+      issues.push(`Stale generated checklist on disk: ${dir}/${entry.filename}`);
     }
   }
 
   for (const extraDoc of ALLOWED_NON_MANIFEST_FILES) {
-    if (!fs.existsSync(path.join(dirPath, extraDoc))) {
+    const docPath = path.join(dirPath, extraDoc);
+    if (!fs.existsSync(docPath)) {
       issues.push(`Missing guide/coordinator file on disk: ${dir}/${extraDoc}`);
+      continue;
+    }
+    if (extraDoc === 'coordinator-workflow.md') {
+      const onDisk = fs.readFileSync(docPath, 'utf-8');
+      const expectedCoordinator = renderCoordinatorContent(dir, groupsForDir);
+      if (onDisk !== expectedCoordinator) {
+        issues.push(`Stale generated coordinator on disk: ${dir}/${extraDoc}`);
+      }
     }
   }
 
@@ -99,6 +122,20 @@ function checkOnDiskParity(dir: TestDirectory, entries: typeof TEST_FILES): stri
     }
   }
 
+  return issues;
+}
+
+function checkUnusedPartials(): string[] {
+  if (!fs.existsSync(CONTENT_DIR)) return [];
+  const referenced = new Set(
+    TEST_FILES.map((e) => e.contentPartial).filter((p): p is string => Boolean(p)),
+  );
+  const issues: string[] = [];
+  for (const file of fs.readdirSync(CONTENT_DIR)) {
+    if (file.endsWith('.md') && !referenced.has(file)) {
+      issues.push(`Unused content partial in test-server/scripts/content/: ${file}`);
+    }
+  }
   return issues;
 }
 
@@ -152,6 +189,7 @@ function runAudit(): void {
       .filter((t) => t !== 'execute_code')
       .map((t) => `sqlite_${t}`),
   );
+  const groupedManifest = groupManifestByDirectory(TEST_FILES);
   let hasError = false;
 
   for (const [dir, expectedPartial] of Object.entries(EXPECTED_PARTIAL_BY_DIR) as Array<
@@ -168,7 +206,11 @@ function runAudit(): void {
       .filter((t) => t.contentPartial !== expectedPartial)
       .map((t) => `${t.filename} (${t.contentPartial ?? 'none'} !== ${expectedPartial})`);
     const groupAndDupIssues = checkEntryGroupAndDuplicates(dir, entries, groupsRecord);
-    const diskIssues = checkOnDiskParity(dir, entries);
+    const diskIssues = checkOnDiskParity(
+      dir,
+      entries,
+      groupedManifest.get(dir) ?? new Map<string, string[]>(),
+    );
 
     if (
       missing.length > 0 ||
@@ -189,6 +231,13 @@ function runAudit(): void {
         `Directory ${dir}: OK (${entries.length} files, ${toolsInDir.size} tools, partial=${expectedPartial})`,
       );
     }
+  }
+
+  const unusedPartials = checkUnusedPartials();
+  if (unusedPartials.length > 0) {
+    hasError = true;
+    console.log('\nContent partial audit FAILED:');
+    for (const issue of unusedPartials) console.log(`  ${issue}`);
   }
 
   const pathIssues = checkPathNeutrality(TEST_DIR);

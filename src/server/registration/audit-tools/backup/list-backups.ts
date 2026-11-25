@@ -5,7 +5,11 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { scopesGrantToolAccess } from "../../../../auth/scopes/enforcement.js";
 import { getAuthContext } from "../../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
-import { AuditListBackupsSchema, AuditListBackupsOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import {
+  AuditListBackupsSchema,
+  AuditListBackupsValidationSchema,
+  AuditListBackupsOutputSchema,
+} from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import {
   estimateTokens,
@@ -27,7 +31,7 @@ async function executeListBackups(
   }
   let parsed;
   try {
-    parsed = AuditListBackupsSchema.parse(args ?? {});
+    parsed = AuditListBackupsValidationSchema.parse(args ?? {});
   } catch (error: unknown) {
     const structured = formatHandlerError(error);
     return {

@@ -10,17 +10,20 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 vi.mock("@modelcontextprotocol/sdk/server/streamableHttp.js", () => {
   return {
     StreamableHTTPServerTransport: class MockTransport {
-      sessionId: string;
+      sessionId: string | undefined;
       onclose: any;
+      private options: any;
       constructor(options: any) {
-        this.sessionId = options.sessionIdGenerator();
-        setTimeout(() => {
-          if (options.onsessioninitialized) {
-            options.onsessioninitialized(this.sessionId);
-          }
-        }, 0);
+        this.options = options;
       }
-      handleRequest = vi.fn().mockResolvedValue(undefined);
+      handleRequest = vi.fn().mockImplementation(async () => {
+        if (!this.sessionId) {
+          this.sessionId = this.options.sessionIdGenerator();
+        }
+        if (this.options.onsessioninitialized) {
+          this.options.onsessioninitialized(this.sessionId);
+        }
+      });
       close = vi.fn().mockImplementation(function(this: any) {
         if (this.onclose) this.onclose();
       });
@@ -248,6 +251,32 @@ describe("Stateful Sessions", () => {
         expect(sessionServer1.close).not.toHaveBeenCalled();
         expect(mockState.transports.size).toBe(2);
         expect(mockState.sessionServers.size).toBe(2);
+      });
+
+      it("should close isolated sessionServer if initialize fails before onsessioninitialized", async () => {
+        const failingServer = {
+          connect: vi.fn().mockRejectedValue(new Error("connect failed")),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        mockState.sessionServers = new Map();
+        mockState.config.serverFactory = vi.fn().mockReturnValue(failingServer as any);
+
+        const initReq = {
+          headers: {},
+          body: {
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+        };
+
+        await postHandler(initReq, createMockRes());
+        expect(failingServer.close).toHaveBeenCalledTimes(1);
+        expect(mockState.transports.size).toBe(0);
+        expect(mockState.sessionServers.size).toBe(0);
       });
     });
 
