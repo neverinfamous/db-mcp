@@ -156,9 +156,13 @@ test.describe("HTTP Transport Security & Limits", () => {
     const isNative = testInfo.project.name === "native";
     const portStr = isNative ? "3027" : "3007";
 
-    // Copy process.env but explicitly omit ALLOWED_IO_ROOTS
+    // Copy process.env but explicitly omit ALLOWED_IO_ROOTS (case-insensitively on Windows)
     const env = { ...process.env };
-    delete env.ALLOWED_IO_ROOTS;
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === "allowed_io_roots") {
+        delete env[key];
+      }
+    }
     env.FORCE_IN_MEMORY_RATE_LIMIT = "true";
 
     const serverProcess = spawn(
@@ -177,14 +181,22 @@ test.describe("HTTP Transport Security & Limits", () => {
       { cwd: process.cwd(), env, stdio: "ignore" },
     );
 
-    const exitCode = await new Promise<number | null>((resolve) => {
-      serverProcess.on("exit", (code) => resolve(code));
-
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
       // Safety timeout in case it actually starts (which is a test failure)
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         serverProcess.kill();
         resolve(-1);
-      }, 15000);
+      }, 45_000);
+      timer.unref();
+
+      serverProcess.once("exit", (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+      serverProcess.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
 
     // Should hard-fail with exit code 1

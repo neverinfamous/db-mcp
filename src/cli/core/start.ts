@@ -1,11 +1,18 @@
 import { z } from "zod";
-import { DEFAULT_CONFIG } from "../../server/mcp-server.js";
+import { NAME, VERSION } from "../../version.js";
 import type {
   McpServerConfig,
   McpServerConfigLayer,
   DatabaseConfig,
   OAuthConfig,
 } from "../../types/index.js";
+
+const DEFAULT_SERVER_CONFIG: Partial<McpServerConfig> = {
+  name: NAME,
+  version: VERSION,
+  transport: "stdio",
+  databases: [],
+};
 import { McpServerConfigSchema, type McpServerConfigType } from "../schema.js";
 import { parseAllowedIoRoots } from "../../utils/security-utils.js";
 import {
@@ -286,7 +293,7 @@ export function resolveServerConfig(
       : undefined;
 
   const merged = {
-    ...DEFAULT_CONFIG,
+    ...DEFAULT_SERVER_CONFIG,
     ...fileConfig,
     ...envConfig,
     ...config,

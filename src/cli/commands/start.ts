@@ -1,11 +1,74 @@
 import type { Command } from "commander";
 
-import { bootstrapServer } from "../../server/bootstrap.js";
+import { logger } from "../../utils/logger/index.js";
 import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { StartOptionsSchema, resolveServerConfig, getSafeConfig } from "../core/start.js";
+
+async function executeStartAction(
+  rawOptions: unknown,
+  command: Command,
+): Promise<void> {
+  const { isJson } = getEnvironmentState(command);
+
+  try {
+    const parsedOptions = StartOptionsSchema.parse(rawOptions);
+    const fileConfig = loadConfigFile(parsedOptions.config) ?? {};
+    const envConfig = loadEnvConfig();
+    const parsedConfig = resolveServerConfig(rawOptions, fileConfig, envConfig);
+
+    if (parsedOptions.dryRun) {
+      const safeConfig = getSafeConfig(parsedConfig);
+
+      if (isJson) {
+        outputJson({ success: true, dryRun: true, config: safeConfig });
+      } else {
+        process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
+      }
+      process.exit(ExitCode.SUCCESS);
+    }
+
+    if (
+      parsedConfig.transport === "http" &&
+      parsedConfig.allowedIoRoots === undefined
+    ) {
+      logger.error(
+        "FATAL: Refusing to bind HTTP transport without explicit ALLOWED_IO_ROOTS. You MUST specify --allowed-io-roots (or ALLOWED_IO_ROOTS env var) to prevent ambient filesystem authority.",
+        { module: "SERVER" },
+      );
+      process.exit(ExitCode.ERROR);
+    }
+
+    const { bootstrapServer } = await import("../../server/bootstrap.js");
+    const server = await bootstrapServer(parsedConfig);
+
+    process.on("SIGINT", () => {
+      void server.shutdown().then(() => {
+        process.exit(ExitCode.SUCCESS);
+      });
+    });
+    process.on("SIGTERM", () => {
+      void server.shutdown().then(() => {
+        process.exit(ExitCode.SUCCESS);
+      });
+    });
+
+    await server.start();
+
+    if (isJson && parsedConfig.transport !== "stdio") {
+      outputJson({
+        success: true,
+        status: "started",
+        transport: parsedConfig.transport,
+        port: parsedConfig.port,
+      });
+    }
+  } catch (error) {
+    handleCliError(error, isJson);
+  }
+}
 
 export function registerStartCommand(program: Command): void {
   program
@@ -46,47 +109,5 @@ export function registerStartCommand(program: Command): void {
     .option("--metrics-export <type>", "Export metrics at HTTP /metrics (stdio defaults to port 3105 on 0.0.0.0)")
     .option("--tool-filter <filter>", "Tool filter string")
     .option("--dry-run", "Preview resolved configuration without starting")
-    .action(async (rawOptions: unknown, command: Command) => {
-      const { isJson } = getEnvironmentState(command);
-      
-      try {
-        const parsedOptions = StartOptionsSchema.parse(rawOptions);
-        const fileConfig = loadConfigFile(parsedOptions.config) ?? {};
-        const envConfig = loadEnvConfig();
-        const parsedConfig = resolveServerConfig(rawOptions, fileConfig, envConfig);
-
-        if (parsedOptions.dryRun) {
-          const safeConfig = getSafeConfig(parsedConfig);
-          
-          if (isJson) {
-            outputJson({ success: true, dryRun: true, config: safeConfig });
-          } else {
-            process.stdout.write(JSON.stringify(safeConfig, null, 2) + "\n");
-          }
-          process.exit(ExitCode.SUCCESS);
-        }
-
-        const server = await bootstrapServer(parsedConfig);
-
-        process.on("SIGINT", () => {
-          void server.shutdown().then(() => { process.exit(ExitCode.SUCCESS); });
-        });
-        process.on("SIGTERM", () => {
-          void server.shutdown().then(() => { process.exit(ExitCode.SUCCESS); });
-        });
-
-        await server.start();
-        
-        if (isJson && parsedConfig.transport !== "stdio") {
-          outputJson({
-            success: true,
-            status: "started",
-            transport: parsedConfig.transport,
-            port: parsedConfig.port
-          });
-        }
-      } catch (error) {
-        handleCliError(error, isJson);
-      }
-    });
+    .action(executeStartAction);
 }
