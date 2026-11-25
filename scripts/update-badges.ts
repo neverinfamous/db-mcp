@@ -422,6 +422,8 @@ export function updateBadges(options: UpdateBadgesOptions = {}): number {
   } else if (covRes.status === "invalid") {
     console.error(covRes.error);
     failed = true;
+  } else {
+    console.log(`Coverage summary: ${covRes.data.linesPct}% (${covRes.data.color})`);
   }
 
   if (pwRes.status === "missing") {
@@ -429,6 +431,10 @@ export function updateBadges(options: UpdateBadgesOptions = {}): number {
   } else if (pwRes.status === "invalid") {
     console.error(pwRes.error);
     failed = true;
+  } else {
+    console.log(
+      `Playwright E2E summary: ${pwRes.data.passing} passing, ${pwRes.data.skipped} skipped`,
+    );
   }
 
   if (failed) return 1;

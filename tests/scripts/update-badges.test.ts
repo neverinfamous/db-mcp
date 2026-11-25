@@ -136,6 +136,7 @@ describe("scripts/update-badges.ts", () => {
       writeCoverageJson(root, { total: { lines: { pct: 91.2 } } });
       writePlaywrightJson(root, { stats: { expected: 500, skipped: 0 } });
 
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
       const execSpy = vi.fn();
       const code1 = updateBadges({ rootDir: root, argv: [], env: {}, execFn: execSpy });
       expect(code1).toBe(0);
@@ -143,12 +144,25 @@ describe("scripts/update-badges.ts", () => {
       expect(execSpy.mock.calls[0]?.[1]).toContain("README.md");
       expect(execSpy.mock.calls[0]?.[1]).toContain("DOCKER_README.md");
       expect(readFileSync(join(root, "README.md"), "utf-8")).toContain("Coverage-91.2%25-green.svg");
+      expect(logSpy.mock.calls.map((c) => c[0])).toEqual(
+        expect.arrayContaining([
+          "Coverage summary: 91.2% (green)",
+          "Playwright E2E summary: 500 passing, 0 skipped",
+        ]),
+      );
 
       // Second run with identical metrics must not invoke commit even if repo had other changes
       execSpy.mockClear();
+      logSpy.mockClear();
       const code2 = updateBadges({ rootDir: root, argv: [], env: {}, execFn: execSpy });
       expect(code2).toBe(0);
       expect(execSpy).not.toHaveBeenCalled();
+      expect(logSpy.mock.calls.map((c) => c[0])).toEqual(
+        expect.arrayContaining([
+          "Coverage summary: 91.2% (green)",
+          "Playwright E2E summary: 500 passing, 0 skipped",
+        ]),
+      );
     });
 
     it("returns exit code 1 on corrupt JSON, strict missing coverage, or commit failure", () => {
