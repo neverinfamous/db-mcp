@@ -21,6 +21,7 @@ import {
   rm,
 } from "node:fs/promises";
 
+import { randomBytes } from "node:crypto";
 import { join, dirname, basename, sep } from "node:path";
 import { gzip as gzipCb } from "node:zlib";
 import { promisify } from "node:util";
@@ -186,8 +187,8 @@ export class BackupManager {
     limit = 10,
     offset = 0,
   ): Promise<{ snapshots: SnapshotMetadata[]; total: number }> {
-
-        return listSnapshotFiles(this.snapshotDir, limit, offset);
+    await this.flush();
+    return listSnapshotFiles(this.snapshotDir, limit, offset);
   }
 
   /**
@@ -195,6 +196,7 @@ export class BackupManager {
    */
   async getSnapshot(filename: string): Promise<SnapshotContent | null> {
     try {
+      await this.flush();
       const safe = basename(filename);
       if (
         !safe.endsWith(SNAPSHOT_EXT) &&
@@ -212,9 +214,9 @@ export class BackupManager {
    * Apply retention policy — delete oldest snapshots that exceed limits.
    */
   async cleanup(): Promise<number> {
-
-        if (!this.config.enabled) return 0;
-        return cleanupSnapshots(this.snapshotDir, this.config);
+    if (!this.config.enabled) return 0;
+    await this.flush();
+    return cleanupSnapshots(this.snapshotDir, this.config);
   }
 
   /**
@@ -232,7 +234,8 @@ export class BackupManager {
     oldestAge?: string;
     totalSizeKB: number;
   }> {
-      return getSnapshotStats(this.snapshotDir);
+    await this.flush();
+    return getSnapshotStats(this.snapshotDir);
   }
 
   // =========================================================================
@@ -272,9 +275,12 @@ export class BackupManager {
     await ensureDirectory(this.snapshotDir);
 
     const timestamp = new Date().toISOString();
-    const safeTarget = target.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeTarget = target.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
     const safeTool = tool.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const filename = `${timestamp.replace(/[:.]/g, "-")}_${safeTool}_${safeTarget}${SNAPSHOT_EXT}`;
+    const safeReqSuffix =
+      requestId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 8) ||
+      randomBytes(4).toString("hex");
+    const filename = `${timestamp.replace(/[:.]/g, "-")}_${safeTool}_${safeTarget}_${safeReqSuffix}${SNAPSHOT_EXT}`;
 
     const content: SnapshotContent = {
       metadata: {

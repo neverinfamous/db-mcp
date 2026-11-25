@@ -3,11 +3,21 @@ import { SystemDb } from "../../../src/observability/system-db.ts";
 import { InternalError } from "../../../src/utils/errors/classes.ts";
 
 
-const { mockPragma, mockExec, mockClose } = vi.hoisted(() => ({
-  mockPragma: vi.fn(),
-  mockExec: vi.fn(),
-  mockClose: vi.fn(),
-}));
+const { mockPragma, mockExec, mockClose, mockImmediate, mockTransaction } =
+  vi.hoisted(() => {
+    const immediate = vi.fn();
+    const transaction = vi.fn((fn: () => void) => {
+      immediate.mockImplementation(fn);
+      return { immediate };
+    });
+    return {
+      mockPragma: vi.fn(),
+      mockExec: vi.fn(),
+      mockClose: vi.fn(),
+      mockImmediate: immediate,
+      mockTransaction: transaction,
+    };
+  });
 
 vi.mock("better-sqlite3", () => {
   return {
@@ -15,6 +25,7 @@ vi.mock("better-sqlite3", () => {
       pragma = mockPragma;
       exec = mockExec;
       close = mockClose;
+      transaction = mockTransaction;
     },
   };
 });
@@ -25,6 +36,7 @@ vi.mock("better-sqlite3-multiple-ciphers", () => {
       pragma = mockPragma;
       exec = mockExec;
       close = mockClose;
+      transaction = mockTransaction;
     },
   };
 });
@@ -58,12 +70,34 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "table_info(metrics_snapshots)",
       ]);
       expect(db.exec).toHaveBeenCalledWith(
         expect.stringContaining("idx_audit_logs_request_id"),
       );
       expect(db.exec).toHaveBeenCalledWith(
         expect.stringContaining("idx_metrics_snapshots_tool"),
+      );
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("inputTokens INTEGER"),
+      );
+    });
+
+    it("migrates legacy metrics_snapshots tables missing inputTokens/outputTokens inside an immediate transaction", async () => {
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "table_info(metrics_snapshots)") {
+          return [{ name: "id" }, { name: "tool" }, { name: "tokens" }];
+        }
+        return undefined;
+      });
+      await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockTransaction).toHaveBeenCalledTimes(1);
+      expect(mockImmediate).toHaveBeenCalledTimes(1);
+      expect(mockExec).toHaveBeenCalledWith(
+        "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
+      );
+      expect(mockExec).toHaveBeenCalledWith(
+        "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
       );
     });
 
@@ -82,6 +116,7 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "table_info(metrics_snapshots)",
       ]);
     });
 

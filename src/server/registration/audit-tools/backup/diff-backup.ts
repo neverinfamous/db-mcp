@@ -4,6 +4,7 @@ import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { z } from "zod";
 import { AuditDiffBackupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
@@ -36,6 +37,9 @@ function isSnapshotRecord(obj: unknown): obj is SnapshotRecord {
   return typeof obj === "object" && obj !== null;
 }
 
+const DDL_OBJECT_RE =
+  /^CREATE\s+(?:VIRTUAL\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(TABLE|INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"((?:""|[^"])+)"|`((?:``|[^`])+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*))/i;
+
 function parseSnapshotDdlObjects(
   snapshotDdl: string,
 ): Map<string, { type: string; sql: string }> {
@@ -43,14 +47,19 @@ function parseSnapshotDdlObjects(
   const statements = splitSqlStatements(snapshotDdl);
 
   for (const stmt of statements) {
-    const match =
-      /CREATE\s+(?:VIRTUAL\s+)?(?:TEMP(?:ORARY)?\s+)?(TABLE|INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|(\S+))/i.exec(
-        stmt,
-      );
+    const clean = stripSqlComments(stmt).trim();
+    const match = DDL_OBJECT_RE.exec(clean);
     if (match) {
       const type = (match[1] ?? "").toLowerCase();
-      const name = match[2] ?? match[3] ?? "";
-      snapshotObjects.set(name, { type, sql: stmt });
+      const name =
+        match[2] !== undefined
+          ? match[2].replace(/""/g, '"')
+          : match[3] !== undefined
+            ? match[3].replace(/``/g, "`")
+            : (match[4] ?? match[5] ?? "");
+      if (name !== "") {
+        snapshotObjects.set(name, { type, sql: stmt });
+      }
     }
   }
   return snapshotObjects;

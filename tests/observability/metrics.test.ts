@@ -247,6 +247,72 @@ describe("Observability & Metrics", () => {
       expect(metrics.getToolSnapshot().get("sqlite_list_tables")?.calls).toBe(1);
       expect(metrics.getToolSnapshot().get("sqlite_write_query")?.calls).toBe(1);
     });
+
+    it("persists and restores exact inputTokens/outputTokens without 20%/80% restart distortion", () => {
+      metrics.setSystemDb(systemDb);
+      metrics.recordToolCall("server_info", 5, true, 0, 241);
+      metrics.recordToolCall("write_heavy", 12, true, 400, 50);
+      (metrics as unknown as { flushToDb: () => void }).flushToDb();
+
+      const reloaded = new MetricsRegistry();
+      reloaded.setSystemDb(systemDb);
+      try {
+        const info = reloaded.getToolSnapshot().get("server_info");
+        expect(info?.inputTokens).toBe(0);
+        expect(info?.outputTokens).toBe(241);
+        expect(info?.tokens).toBe(241);
+
+        const heavy = reloaded.getToolSnapshot().get("write_heavy");
+        expect(heavy?.inputTokens).toBe(400);
+        expect(heavy?.outputTokens).toBe(50);
+        expect(heavy?.tokens).toBe(450);
+      } finally {
+        reloaded.close();
+      }
+    });
+
+    it("does not replay historical audit_logs when initial watermark lookup fails", () => {
+      const db = systemDb.getDb();
+      const now = new Date().toISOString();
+      db.prepare(
+        `
+        INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, durationMs, success, tokenEstimate)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      ).run(now, "hist-1", "old_tool", "write", "write", 10, 1, 50);
+
+      let failOnce = true;
+      const origPrepare = db.prepare.bind(db);
+      vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
+        if (failOnce && sql.includes("MAX(id)")) {
+          failOnce = false;
+          throw new Error("SQLITE_BUSY");
+        }
+        return origPrepare(sql);
+      }) as typeof db.prepare);
+
+      const reg = new MetricsRegistry();
+      try {
+        reg.setSystemDb(systemDb);
+        // First syncFromDb retries watermark initialization without replaying hist-1
+        reg.syncFromDb();
+        expect(reg.getToolSnapshot().get("old_tool")).toBeUndefined();
+
+        // Subsequent external row IS synced
+        db.prepare(
+          `
+          INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, durationMs, success, tokenEstimate)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `,
+        ).run(now, "live-2", "new_tool", "write", "write", 15, 1, 75);
+        reg.syncFromDb();
+        expect(reg.getToolSnapshot().get("new_tool")?.calls).toBe(1);
+        expect(reg.getToolSnapshot().get("old_tool")).toBeUndefined();
+      } finally {
+        reg.close();
+        vi.restoreAllMocks();
+      }
+    });
   });
 
   describe("Token & Prometheus Formatting Hardening", () => {

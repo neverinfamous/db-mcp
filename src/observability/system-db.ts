@@ -1,8 +1,11 @@
 import type { Database } from "better-sqlite3";
+import { z } from "zod";
 import { logger } from "../utils/logger/index.js";
 import { dirname } from "path";
 import { mkdirSync } from "fs";
 import { InternalError } from "../utils/errors/classes.js";
+
+const TableInfoColsSchema = z.array(z.object({ name: z.string() }));
 
 export interface SystemDbConfig {
   dbPath: string;
@@ -100,12 +103,45 @@ export class SystemDb {
           p50 INTEGER NOT NULL,
           p95 INTEGER NOT NULL,
           p99 INTEGER NOT NULL,
-          tokens INTEGER NOT NULL
+          tokens INTEGER NOT NULL,
+          inputTokens INTEGER,
+          outputTokens INTEGER
         );
 
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool ON metrics_snapshots(tool);
       `);
+
+    this.migrateMetricsSnapshotsSchema(db);
+  }
+
+  private migrateMetricsSnapshotsSchema(db: Database): void {
+    const parsedCols = TableInfoColsSchema.safeParse(
+      db.pragma("table_info(metrics_snapshots)"),
+    );
+    if (!parsedCols.success || parsedCols.data.length === 0) return;
+
+    const colNames = new Set(parsedCols.data.map((col) => col.name));
+
+    const alterStmts: string[] = [];
+    if (!colNames.has("inputTokens")) {
+      alterStmts.push(
+        "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
+      );
+    }
+    if (!colNames.has("outputTokens")) {
+      alterStmts.push(
+        "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
+      );
+    }
+    if (alterStmts.length === 0) return;
+
+    const migrate = db.transaction(() => {
+      for (const stmt of alterStmts) {
+        db.exec(stmt);
+      }
+    });
+    migrate.immediate();
   }
 
   private closeOnInitFailure(): void {

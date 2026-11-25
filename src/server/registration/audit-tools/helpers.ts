@@ -3,6 +3,7 @@ import { stripSqlComments } from "../../../adapters/sqlite-helpers.js";
 import { getAuthContext } from "../../../auth/auth-context.js";
 import { scopesGrantToolAccess } from "../../../auth/scopes/enforcement.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
+import { isRecord } from "../../../utils/type-guards.js";
 
 /** Standard MCP JSON tool response shape for audit backup tools. */
 export interface AuditToolJsonResponse {
@@ -60,6 +61,30 @@ export function redactSqlLiterals(text: string): string {
   return text.replace(/'(?:''|[^'])*'/g, "'***'");
 }
 
+/**
+ * Recursively redact SQL string literals in nested payload records/arrays
+ * prior to YAML or JSON serialization.
+ */
+export function redactPayloadStrings(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (depth > 8) {
+    if (typeof value === "string") return redactSqlLiterals(value);
+    return typeof value === "object" ? "[REDACTED_DEPTH]" : value;
+  }
+  if (typeof value === "string") return redactSqlLiterals(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => redactPayloadStrings(item, depth + 1));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactPayloadStrings(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 const ALLOWED_DDL_START_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\b/i;
 const FORBIDDEN_DDL_COMMAND_RE = /\b(?:ATTACH|DETACH|PRAGMA)\b/i;
@@ -113,15 +138,71 @@ function advanceQuotedOrComment(sql: string, i: number): number | undefined {
   return undefined;
 }
 
+function isTriggerHeaderWords(words: readonly string[]): boolean {
+  return (
+    words[0] === "CREATE" &&
+    (words[1] === "TRIGGER" ||
+      ((words[1] === "TEMP" || words[1] === "TEMPORARY") &&
+        words[2] === "TRIGGER"))
+  );
+}
+
+interface StatementScanState {
+  parenDepth: number;
+  blockDepth: number;
+  headerWords: string[];
+  sawTriggerBegin: boolean;
+  sawTriggerEnd: boolean;
+  hasTrailingTokensAfterEnd: boolean;
+  hasOuterSemicolon: boolean;
+}
+
+function createScanState(): StatementScanState {
+  return {
+    parenDepth: 0,
+    blockDepth: 0,
+    headerWords: [],
+    sawTriggerBegin: false,
+    sawTriggerEnd: false,
+    hasTrailingTokensAfterEnd: false,
+    hasOuterSemicolon: false,
+  };
+}
+
+function handleScannedWord(state: StatementScanState, word: string): void {
+  if (state.sawTriggerEnd) {
+    state.hasTrailingTokensAfterEnd = true;
+    return;
+  }
+  if (state.headerWords.length < 3 && state.parenDepth === 0) {
+    state.headerWords.push(word);
+  }
+  if (!isTriggerHeaderWords(state.headerWords) || state.parenDepth > 0) {
+    return;
+  }
+  if (word === "BEGIN") {
+    state.sawTriggerBegin = true;
+    state.blockDepth++;
+  } else if (word === "CASE" && state.blockDepth > 0) {
+    state.blockDepth++;
+  } else if (word === "END" && state.blockDepth > 0) {
+    state.blockDepth--;
+    if (state.blockDepth === 0) {
+      state.sawTriggerEnd = true;
+    }
+  }
+}
+
 /**
  * Split SQLite DDL into individual statements while respecting quoted literals,
- * quoted identifiers, SQL comments, and `CREATE TRIGGER ... BEGIN ... END;`
- * (including nested `CASE ... END` blocks).
+ * quoted identifiers, SQL comments, and `CREATE [TEMP] TRIGGER ... BEGIN ... END;`
+ * (only tracking `BEGIN`/`CASE`/`END` at top-level trigger scope so unquoted
+ * column names like `begin` inside `CREATE TABLE (...)` never swallow `;`).
  */
 export function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
   let start = 0;
-  let blockDepth = 0;
+  let state = createScanState();
   let i = 0;
 
   while (i < sql.length) {
@@ -135,20 +216,20 @@ export function splitSqlStatements(sql: string): string[] {
     if (isWordChar(ch)) {
       let j = i + 1;
       while (j < sql.length && isWordChar(sql[j])) j++;
-      const word = sql.slice(i, j).toUpperCase();
-      if (word === "BEGIN" || word === "CASE") {
-        blockDepth++;
-      } else if (word === "END" && blockDepth > 0) {
-        blockDepth--;
-      }
+      handleScannedWord(state, sql.slice(i, j).toUpperCase());
       i = j;
       continue;
     }
 
-    if (ch === ";" && blockDepth === 0) {
+    if (ch === "(") {
+      state.parenDepth++;
+    } else if (ch === ")" && state.parenDepth > 0) {
+      state.parenDepth--;
+    } else if (ch === ";" && state.blockDepth === 0) {
       const stmt = sql.slice(start, i).trim();
       if (stmt.length > 0) statements.push(stmt);
       start = i + 1;
+      state = createScanState();
     }
     i++;
   }
@@ -158,12 +239,54 @@ export function splitSqlStatements(sql: string): string[] {
   return statements;
 }
 
+function scanSingleStatementStructure(stmt: string): StatementScanState {
+  const state = createScanState();
+  let i = 0;
+  while (i < stmt.length) {
+    const skipped = advanceQuotedOrComment(stmt, i);
+    if (skipped !== undefined) {
+      i = skipped;
+      continue;
+    }
+    const ch = stmt[i];
+    if (isWordChar(ch)) {
+      let j = i + 1;
+      while (j < stmt.length && isWordChar(stmt[j])) j++;
+      handleScannedWord(state, stmt.slice(i, j).toUpperCase());
+      i = j;
+      continue;
+    }
+    if (ch === "(") {
+      if (state.sawTriggerEnd) state.hasTrailingTokensAfterEnd = true;
+      state.parenDepth++;
+    } else if (ch === ")" && state.parenDepth > 0) {
+      state.parenDepth--;
+    } else if (ch === ";" && state.blockDepth === 0) {
+      state.hasOuterSemicolon = true;
+    } else if (state.sawTriggerEnd && ch !== undefined && ch.trim() !== "") {
+      state.hasTrailingTokensAfterEnd = true;
+    }
+    i++;
+  }
+  return state;
+}
+
 /**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations from tampered backups.
  */
 export function validateDdl(sql: string): void {
-  const cleanSql = stripSqlComments(sql).trim();
+  const parts = splitSqlStatements(sql).filter(
+    (s) => stripSqlComments(s).trim().length > 0,
+  );
+  if (parts.length !== 1) {
+    throw new ValidationError(
+      "DDL validation failed: multiple statements are not allowed",
+    );
+  }
+
+  const singleStmt = parts[0] ?? "";
+  const cleanSql = stripSqlComments(singleStmt).trim();
   const maskedSql = redactSqlLiterals(cleanSql);
 
   // Strict allowlist: only CREATE TABLE/INDEX/VIEW/TRIGGER statements may run
@@ -177,6 +300,13 @@ export function validateDdl(sql: string): void {
     );
   }
 
+  const structure = scanSingleStatementStructure(cleanSql);
+  if (structure.hasOuterSemicolon) {
+    throw new ValidationError(
+      "DDL validation failed: multiple statements are not allowed",
+    );
+  }
+
   // Reject explicit cross-schema object creation (e.g. CREATE TABLE other.t)
   if (SCHEMA_QUALIFIED_OBJECT_RE.test(maskedSql)) {
     throw new ValidationError(
@@ -184,8 +314,18 @@ export function validateDdl(sql: string): void {
     );
   }
 
-  // Ensure triggers do not attempt to target another database explicitly
+  // Ensure triggers have balanced BEGIN..END blocks and do not target another database
   if (TRIGGER_STATEMENT_RE.test(maskedSql)) {
+    if (
+      !structure.sawTriggerBegin ||
+      !structure.sawTriggerEnd ||
+      structure.blockDepth !== 0 ||
+      structure.hasTrailingTokensAfterEnd
+    ) {
+      throw new ValidationError(
+        "DDL validation failed: malformed trigger BEGIN...END block",
+      );
+    }
     const beginIdx = maskedSql.search(/\bBEGIN\b/i);
     const triggerHeader =
       beginIdx === -1 ? maskedSql : maskedSql.slice(0, beginIdx);

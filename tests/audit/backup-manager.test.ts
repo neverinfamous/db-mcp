@@ -244,18 +244,19 @@ describe("BackupManager", () => {
     ] as any);
 
     const now = Date.now();
-    vi.mocked(fs.stat).mockImplementation(
+    vi.mocked(fs.lstat).mockImplementation(
       async (path: string | Buffer | URL) => {
         const p = path.toString();
+        const base = { isSymbolicLink: () => false, isFile: () => true };
         // f1 is very old (10 days)
         if (p.includes("f1"))
-          return { mtime: new Date(now - 10 * 24 * 3600 * 1000) } as any;
+          return { ...base, mtime: new Date(now - 10 * 24 * 3600 * 1000) } as any;
         // f2 is moderately old, but max count is 2, so it might be deleted
         if (p.includes("f2"))
-          return { mtime: new Date(now - 2 * 24 * 3600 * 1000) } as any;
+          return { ...base, mtime: new Date(now - 2 * 24 * 3600 * 1000) } as any;
         if (p.includes("f3"))
-          return { mtime: new Date(now - 1 * 24 * 3600 * 1000) } as any;
-        if (p.includes("f4")) return { mtime: new Date(now) } as any;
+          return { ...base, mtime: new Date(now - 1 * 24 * 3600 * 1000) } as any;
+        if (p.includes("f4")) return { ...base, mtime: new Date(now) } as any;
         throw new Error();
       },
     );
@@ -409,7 +410,11 @@ describe("BackupManager", () => {
     ] as any);
 
     const sameMtime = new Date(Date.now() - 1000);
-    vi.mocked(fs.stat).mockResolvedValue({ mtime: sameMtime } as any);
+    vi.mocked(fs.lstat).mockResolvedValue({
+      mtime: sameMtime,
+      isSymbolicLink: () => false,
+      isFile: () => true,
+    } as any);
     const unlinkSpy = vi.mocked(fs.unlink).mockResolvedValue(undefined as never);
     const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
@@ -505,5 +510,111 @@ describe("BackupManager", () => {
     } as never);
     expect(await manager.getSnapshot("evil.snapshot.json.gz")).toBeNull();
     expect(fs.readFile).not.toHaveBeenCalled();
+
+    // Oversized file rejected before readFile
+    vi.mocked(fs.lstat).mockResolvedValueOnce({
+      isSymbolicLink: () => false,
+      isFile: () => true,
+      size: 101 * 1024 * 1024,
+    } as never);
+    expect(await manager.getSnapshot("huge.snapshot.json")).toBeNull();
+    expect(fs.readFile).not.toHaveBeenCalled();
+  });
+
+  it("formats BLOBs as hex literals and safely handles BigInt, NaN, and undefined values", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: true },
+      auditLogPath,
+    );
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async (sql: string) => {
+        if (sql.includes("type FROM sqlite_master")) return { rows: [{ type: "table" }] };
+        if (sql.includes("pragma_page_count")) return { rows: [{ total_size: 1024 }] };
+        if (sql.includes("SELECT * FROM")) {
+          return {
+            rows: [
+              {
+                bin: Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+                big: 9007199254740993n,
+                badNum: Number.NaN,
+                missing: undefined,
+              },
+            ],
+          };
+        }
+        return { rows: [{ sql: "CREATE TABLE b (bin BLOB)" }] };
+      },
+    };
+    let writtenContent = "";
+    vi.mocked(fs.writeFile).mockImplementation(async (_p, data) => {
+      writtenContent = data.toString();
+    });
+
+    const fname = await manager.createSnapshot(
+      "sqlite_drop_table",
+      { table: "a".repeat(120) },
+      "req-blob-1",
+      mockAdapter,
+    );
+    await manager.flush();
+    expect(fname).toBeDefined();
+    expect((fname ?? "").length).toBeLessThan(160);
+    expect(writtenContent).toContain("X'deadbeef'");
+    expect(writtenContent).toContain("9007199254740993");
+    expect(writtenContent).toContain("NULL, NULL");
+  });
+
+  it("flushes pending writes before getSnapshot and ignores symlinks in getStats", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+    let releaseRename!: () => void;
+    let renamed = false;
+    vi.mocked(fs.rename).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseRename = () => {
+            renamed = true;
+            resolve();
+          };
+        }),
+    );
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async () => ({ rows: [{ sql: "CREATE TABLE t (id INT)" }] }),
+    };
+
+    const fname = await manager.createSnapshot("sqlite_drop_table", { table: "t" }, "req-1", mockAdapter);
+    vi.mocked(fs.readFile).mockResolvedValueOnce(
+      Buffer.from(JSON.stringify({ metadata: { timestamp: "2026-01-01", target: "t" }, ddl: "CREATE TABLE t (id INT)" })),
+    );
+    const getPromise = manager.getSnapshot(fname ?? "");
+    expect(renamed).toBe(false);
+    releaseRename();
+    const snap = await getPromise;
+    expect(renamed).toBe(true);
+    expect(snap?.metadata.target).toBe("t");
+
+    // Symlink skipped in getStats
+    vi.mocked(fs.readdir).mockResolvedValueOnce([
+      "real.snapshot.json.gz",
+      "link.snapshot.json.gz",
+    ] as never);
+    vi.mocked(fs.lstat)
+      .mockResolvedValueOnce({
+        isSymbolicLink: () => false,
+        isFile: () => true,
+        size: 2048,
+        mtime: new Date("2026-01-01T00:00:00Z"),
+      } as never)
+      .mockResolvedValueOnce({
+        isSymbolicLink: () => true,
+        isFile: () => false,
+        size: 999999,
+        mtime: new Date("2020-01-01T00:00:00Z"),
+      } as never);
+    const stats = await manager.getStats();
+    expect(stats.count).toBe(1);
+    expect(stats.totalSizeKB).toBe(2);
   });
 });

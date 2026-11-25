@@ -266,6 +266,19 @@ export class HttpTransport {
       }
     }
 
+    if (this.state.cleanupRateLimitStore) {
+      try {
+        await this.state.cleanupRateLimitStore();
+      } catch (error: unknown) {
+        logger.error("Error cleaning up rate limit store", {
+          code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
+          error: error instanceof Error ? error : undefined,
+        });
+      } finally {
+        this.state.cleanupRateLimitStore = undefined;
+      }
+    }
+
     return new Promise((resolve, reject) => {
       if (!this.state.httpServer) {
         resolve();

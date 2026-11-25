@@ -6,7 +6,10 @@ import { getAuthContext } from "../../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { AuditListBackupsSchema, AuditListBackupsOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
-import { sanitizePromptInjection } from "../../../../utils/index.js";
+import {
+  estimateTokens,
+  sanitizePromptInjection,
+} from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 
 export function registerListBackupsTool(_server: McpServer, _backupManager: BackupManager): void {
@@ -64,8 +67,9 @@ export function registerListBackupsTool(_server: McpServer, _backupManager: Back
             totalCount: total,
           };
           const sanitizedResult = sanitizePromptInjection(result);
-          const tokenEstimate = Math.ceil(
-            Buffer.byteLength(JSON.stringify(sanitizedResult), "utf8") / 4,
+          const tokenEstimate = estimateTokens(
+            JSON.stringify(sanitizedResult),
+            "json",
           );
           return {
             content: [

@@ -4,7 +4,7 @@ export const SENSITIVE_KEY_PATTERN =
 const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 
 export const SENSITIVE_KEY_REGEX =
-  /^(password|passwd|token|secret|authorization|api_?key|credential|private_?key|access_?token|refresh_?token|database_url)$/i;
+  /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)_?key|(?:access|refresh|auth|bearer|api)_?token|database_url)/i;
 
 /** Redact sensitive substrings (tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {
@@ -58,8 +58,15 @@ export function redactRecord(
  * descriptive strings, sensitive keys become "[REDACTED]"), hence `unknown`.
  */
 export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
-  if (depth > maxDepth || obj === null || obj === undefined) {
+  if (obj === null || obj === undefined) {
     return obj;
+  }
+
+  if (depth > maxDepth) {
+    if (typeof obj === "string") {
+      return redactString(obj);
+    }
+    return typeof obj === "object" ? "[REDACTED_DEPTH]" : obj;
   }
 
   if (typeof obj === "string") {

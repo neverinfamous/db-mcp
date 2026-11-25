@@ -629,7 +629,7 @@ The server exposes metadata at `/.well-known/oauth-protected-resource`.
 > **Audit identity integration:** When OAuth is enabled alongside audit logging (`--audit-log`), audit entries for write/admin tools automatically capture the authenticated user (`claims.sub`) and granted scopes. This provides a complete forensic trail linking every mutation to a specific identity. Without OAuth, these fields are `null`/`[]`.
 
 > [!WARNING]
-> **HTTP without authentication:** When using `--transport http` without enabling OAuth, all clients have full unrestricted access. Always enable authentication for production HTTP deployments. See [SECURITY.md](SECURITY.md) for details.
+> **HTTP without authentication:** HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is configured. When `--no-auth-enforcement` is set without OAuth or `MCP_AUTH_TOKEN`, all clients have full unrestricted access. Always enable authentication for production HTTP deployments. See [SECURITY.md](SECURITY.md) for details.
 
 ## 🔐 Encryption at Rest (Native Only)
 

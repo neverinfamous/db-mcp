@@ -463,4 +463,41 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       expect(malformed.status).toBe(403);
     });
   });
+
+  it("ignores spoofed X-Forwarded-Host from untrusted peers when trustedProxyIps is restricted", async () => {
+    const prev = process.env["ALLOWED_HOSTS"];
+    process.env["ALLOWED_HOSTS"] = "db-mcp.internal";
+    const app = express();
+    app.set("trust proxy", ["10.0.0.1"]);
+    try {
+      setupHostValidation(createHttpState(app, { trustedProxyIps: ["10.0.0.1"] }));
+    } finally {
+      if (prev === undefined) delete process.env["ALLOWED_HOSTS"];
+      else process.env["ALLOWED_HOSTS"] = prev;
+    }
+    app.get("/metrics", (_req, res) => res.status(200).send("ok"));
+
+    await withServer(app, async (baseUrl) => {
+      const addr = new URL(baseUrl);
+      const spoofedStatus = await new Promise<number>((resolve, reject) => {
+        const req = http.get(
+          {
+            hostname: "127.0.0.1",
+            port: Number(addr.port),
+            path: "/metrics",
+            headers: {
+              Host: "evil.example",
+              "X-Forwarded-Host": "localhost",
+            },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        req.on("error", reject);
+      });
+      expect(spoofedStatus).toBe(403);
+    });
+  });
 });

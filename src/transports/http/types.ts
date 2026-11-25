@@ -86,7 +86,7 @@ export interface HttpTransportConfig {
     /** JWKS URI (auto-discovered if not provided) */
     jwksUri?: string;
 
-    /** Clock tolerance in seconds (default: 60) */
+    /** Clock tolerance in seconds (default: 30) */
     clockTolerance?: number;
 
     /** Paths that bypass authentication */
@@ -184,4 +184,7 @@ export interface HttpTransportState {
 
   // Reference to the MCP server for stateful connections
   mcpServer: McpServer | null;
+
+  // Optional rate-limit store cleanup (e.g., closing lazy Redis connection)
+  cleanupRateLimitStore?: (() => Promise<void>) | undefined;
 }

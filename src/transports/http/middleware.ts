@@ -110,6 +110,49 @@ function isAllowedHostValue(
   return allowedHosts.length > 0 && allowedHosts.includes(host);
 }
 
+function isTrustProxyFn(
+  fn: unknown,
+): fn is (addr: string, hopIndex: number) => boolean {
+  return typeof fn === "function";
+}
+
+function isTrustedProxyRequest(
+  req: Request,
+  state: HttpTransportState,
+): boolean {
+  const reqApp = (req as { app?: { get?: (name: string) => unknown } }).app;
+  const getSetting = (key: string): unknown =>
+    typeof reqApp?.get === "function"
+      ? reqApp.get(key)
+      : typeof state.app?.get === "function"
+        ? state.app.get(key)
+        : undefined;
+
+  const trustProxySetting: unknown =
+    getSetting("trust proxy") ?? state.config.trustedProxyIps;
+  if (
+    trustProxySetting === undefined ||
+    trustProxySetting === false ||
+    trustProxySetting === 0 ||
+    trustProxySetting === "" ||
+    (Array.isArray(trustProxySetting) && trustProxySetting.length === 0)
+  ) {
+    return false;
+  }
+
+  const trustProxyFn: unknown = getSetting("trust proxy fn");
+  if (!isTrustProxyFn(trustProxyFn)) {
+    return false;
+  }
+
+  const remoteAddress = req.socket?.remoteAddress;
+  if (typeof remoteAddress !== "string" || remoteAddress === "") {
+    return false;
+  }
+
+  return trustProxyFn(remoteAddress, 0);
+}
+
 /**
  * Validates the Host header to prevent DNS rebinding attacks.
  */
@@ -137,20 +180,8 @@ export function setupHostValidation(state: HttpTransportState): void {
       return;
     }
 
-    const reqApp = (req as { app?: { get?: (name: string) => unknown } }).app;
-    const trustProxySetting: unknown =
-      typeof reqApp?.get === "function"
-        ? reqApp.get("trust proxy")
-        : typeof state.app?.get === "function"
-          ? state.app.get("trust proxy")
-          : state.config.trustedProxyIps;
-    const trustProxy =
-      trustProxySetting !== undefined &&
-      trustProxySetting !== false &&
-      (!Array.isArray(trustProxySetting) || trustProxySetting.length > 0);
-
     let host = parsedRawHost;
-    if (trustProxy) {
+    if (isTrustedProxyRequest(req, state)) {
       const forwardedHost = extractForwardedHostname(req);
       if (forwardedHost === undefined) {
         logger.warn("Rejected request with malformed X-Forwarded-Host header", {
@@ -280,20 +311,37 @@ export function setupCors(state: HttpTransportState): void {
 /**
  * Set up per-IP sliding-window rate limiting using express-rate-limit
  */
-function createLazyRedisStore(redisUrl: string): Store {
+function createLazyRedisStore(redisUrl: string): {
+  store: Store;
+  cleanup: () => Promise<void>;
+} {
   let savedOptions: Options | undefined;
   let resolvedStore: Store | undefined;
+  let activeClient:
+    | { readonly isOpen: boolean; quit: () => Promise<unknown> }
+    | undefined;
 
   const storePromise: Promise<Store> = Promise.all([
     import("redis"),
     import("rate-limit-redis"),
-  ]).then(([{ createClient }, { default: RedisStore }]) => {
+  ]).then(async ([{ createClient }, { default: RedisStore }]) => {
     const redisClient = createClient({ url: redisUrl });
-    redisClient.connect().catch((err: unknown) => {
-      logger.error("Redis connection failed", {
+    redisClient.on("error", (err: unknown) => {
+      logger.error("Redis rate-limit client error", {
+        module: "HTTP",
         error: err instanceof Error ? err : new Error(String(err)),
       });
     });
+    activeClient = redisClient;
+    try {
+      await redisClient.connect();
+    } catch (err: unknown) {
+      logger.error("Redis connection failed", {
+        module: "HTTP",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+      throw err;
+    }
     const inner: Store = new RedisStore({
       sendCommand: (...args: string[]) => redisClient.sendCommand(args),
     });
@@ -303,8 +351,10 @@ function createLazyRedisStore(redisUrl: string): Store {
     }
     return inner;
   });
+  // Prevent unhandled rejection when Redis is unreachable before first request
+  void storePromise.catch(() => undefined);
 
-  return {
+  const store: Store = {
     localKeys: false,
     init(options: Options): void {
       savedOptions = options;
@@ -317,6 +367,26 @@ function createLazyRedisStore(redisUrl: string): Store {
     resetKey: async (key: string) => (await storePromise).resetKey(key),
     get: async (key: string) => (await storePromise).get?.(key),
   };
+
+  const cleanup = async (): Promise<void> => {
+    try {
+      await storePromise;
+    } catch {
+      // Connection may already have failed during startup
+    }
+    if (activeClient?.isOpen) {
+      try {
+        await activeClient.quit();
+      } catch (err: unknown) {
+        logger.warn("Error closing Redis rate-limit client", {
+          module: "HTTP",
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
+      }
+    }
+  };
+
+  return { store, cleanup };
 }
 
 export function setupRateLimiting(state: HttpTransportState): void {
@@ -335,7 +405,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
   let store: Store | undefined;
   const redisUrl = process.env["REDIS_URL"];
   if (redisUrl !== undefined && redisUrl !== "") {
-    store = createLazyRedisStore(redisUrl);
+    const lazyRedis = createLazyRedisStore(redisUrl);
+    store = lazyRedis.store;
+    state.cleanupRateLimitStore = lazyRedis.cleanup;
     logger.info("Configured RedisStore for rate limiting", { module: "HTTP" });
   } else if (
     process.env["NODE_ENV"] === "production" &&

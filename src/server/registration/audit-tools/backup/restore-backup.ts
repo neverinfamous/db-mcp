@@ -16,6 +16,7 @@ import {
 } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { logger } from "../../../../utils/logger/index.js";
+import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 
 interface SnapshotRecord {
@@ -135,12 +136,27 @@ async function executeRestoreBackup(
   }
 
   if (dryRun) {
-    return formatAuditToolSuccess({
-      success: true,
-      message: "Dry run: no changes applied",
-      dryRun: true,
-      ddl: redactSqlLiterals(ddl),
-    });
+    try {
+      const statements = splitSqlStatements(ddl).filter(
+        (s: string) => stripSqlComments(s).trim().length > 0,
+      );
+      for (const stmt of statements) {
+        validateDdl(stmt);
+      }
+      const sanitized = sanitizePromptInjection({
+        success: true,
+        message: "Dry run: no changes applied",
+        dryRun: true,
+        ddl: redactSqlLiterals(ddl),
+      });
+      const payload =
+        typeof sanitized === "object" && sanitized !== null
+          ? { ...sanitized }
+          : {};
+      return formatAuditToolSuccess(payload);
+    } catch (error: unknown) {
+      return formatAuditToolError({ ...formatHandlerError(error) });
+    }
   }
 
   try {

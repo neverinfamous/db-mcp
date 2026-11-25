@@ -18,9 +18,11 @@ import { sanitizePromptInjection } from "../utils/index.js";
 
 interface LazyRedisClient {
   readonly isOpen: boolean;
+  on(event: "error", listener: (err: unknown) => void): unknown;
   incr(key: string): Promise<number>;
   pExpire(key: string, milliseconds: number): Promise<number | boolean>;
   get(key: string): Promise<string | null>;
+  quit(): Promise<unknown>;
 }
 
 type JsLexMode =
@@ -122,20 +124,32 @@ export class CodeModeSecurityManager {
     { count: number; resetTime: number }
   >();
   private redisClient?: LazyRedisClient;
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
-    setInterval(() => this.cleanupRateLimits(), 5 * 60 * 1000).unref();
+    this.cleanupTimer = setInterval(
+      () => this.cleanupRateLimits(),
+      5 * 60 * 1000,
+    );
+    this.cleanupTimer.unref();
     const redisUrl = process.env["REDIS_URL"];
     if (redisUrl !== undefined && redisUrl !== "") {
       void import("redis")
         .then(({ createClient }) => {
           const client = createClient({ url: redisUrl });
+          client.on("error", (err: unknown) => {
+            logger.error("Redis client error in CodeModeSecurityManager", {
+              module: "CODEMODE",
+              error: err instanceof Error ? err : new Error(String(err)),
+            });
+          });
           this.redisClient = client;
           return client.connect();
         })
         .catch((err: unknown) => {
           logger.error("Redis connection failed in CodeModeSecurityManager", {
+            module: "CODEMODE",
             error: err instanceof Error ? err : new Error(String(err)),
           });
         });
@@ -383,6 +397,26 @@ export class CodeModeSecurityManager {
     for (const [clientId, entry] of this.rateLimitMap) {
       if (now >= entry.resetTime) {
         this.rateLimitMap.delete(clientId);
+      }
+    }
+  }
+
+  /**
+   * Release rate-limit cleanup timer and any open Redis connection.
+   */
+  async close(): Promise<void> {
+    if (this.cleanupTimer !== null) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
+    if (this.redisClient?.isOpen) {
+      try {
+        await this.redisClient.quit();
+      } catch (err: unknown) {
+        logger.warning("Error closing Redis client in CodeModeSecurityManager", {
+          module: "CODEMODE",
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
       }
     }
   }

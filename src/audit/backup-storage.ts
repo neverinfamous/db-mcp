@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir, mkdir, stat, unlink } from "node:fs/promises";
+import { lstat, readFile, readdir, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
@@ -59,6 +59,12 @@ export async function readSnapshotFile(
   if (st.isSymbolicLink() || !st.isFile()) {
     return null;
   }
+  if (
+    typeof st.size === "number" &&
+    st.size > MAX_SNAPSHOT_DECOMPRESSED_BYTES
+  ) {
+    return null;
+  }
   const raw = await readFile(filePath);
 
   // Gzip files start with 0x1f 0x8b magic bytes
@@ -82,14 +88,17 @@ export async function getSnapshotStats(
       (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
     );
     const statResults = await Promise.allSettled(
-      snapshotFiles.map((file) => stat(join(snapshotDir, file))),
+      snapshotFiles.map((file) => lstat(join(snapshotDir, file))),
     );
 
+    let validCount = 0;
     let totalSize = 0;
     let oldestMtime: Date | undefined;
 
     for (const res of statResults) {
       if (res.status !== "fulfilled") continue;
+      if (res.value.isSymbolicLink() || !res.value.isFile()) continue;
+      validCount++;
       totalSize += res.value.size;
       if (!oldestMtime || res.value.mtime < oldestMtime) {
         oldestMtime = res.value.mtime;
@@ -97,7 +106,7 @@ export async function getSnapshotStats(
     }
 
     return {
-      count: snapshotFiles.length,
+      count: validCount,
       ...(oldestMtime && { oldestAge: oldestMtime.toISOString() }),
       totalSizeKB: Math.round(totalSize / 1024),
     };
@@ -124,14 +133,17 @@ export async function cleanupSnapshots(
     const statResults = await Promise.allSettled(
       snapshotFiles.map(async (file) => {
         const filePath = join(snapshotDir, file);
-        const stats = await stat(filePath);
+        const stats = await lstat(filePath);
+        if (stats.isSymbolicLink() || !stats.isFile()) {
+          return null;
+        }
         return { name: file, mtime: stats.mtime, path: filePath };
       }),
     );
 
     const fileInfos: { name: string; mtime: Date; path: string }[] = [];
     for (const res of statResults) {
-      if (res.status === "fulfilled") {
+      if (res.status === "fulfilled" && res.value !== null) {
         fileInfos.push(res.value);
       }
     }

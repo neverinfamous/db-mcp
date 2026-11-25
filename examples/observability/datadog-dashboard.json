@@ -4,7 +4,6 @@
   "layout_type": "ordered",
   "reflow_type": "fixed",
   "notify_list": [],
-  "pause_auto_refresh": null,
   "template_variables": [
     {
       "name": "tool",

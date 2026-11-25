@@ -7,6 +7,7 @@
  */
 
 import * as api from "@opentelemetry/api";
+import type { Database, Statement } from "better-sqlite3";
 import type { SystemDb } from "./system-db.js";
 import {
   ToolMetric,
@@ -20,30 +21,17 @@ import type {
   CacheMetricSummary,
 } from "./types.js";
 import { formatPrometheus } from "./prometheus.js";
+import {
+  SYNC_BATCH_LIMIT,
+  flushToolSnapshots,
+  loadHistoricalSnapshots,
+  prepareAuditSyncStatement,
+  readAuditLogWatermark,
+  readAuditSyncBatch,
+  resolveHistoricalTokenSplit,
+} from "./metrics-persistence.js";
 import { logger } from "../utils/logger/index.js";
 import { VERSION } from "../version.js";
-import { z } from "zod";
-
-/** `SELECT MAX(id) as max_id FROM audit_logs` */
-const MaxIdRowSchema = z.object({ max_id: z.number().nullable() });
-
-/** Per-row delta synced from `audit_logs` */
-const AuditSyncRowSchema = z.object({
-  id: z.number(),
-  requestId: z.string(),
-  tool: z.string(),
-  durationMs: z.number(),
-  success: z.number(),
-  tokens: z.number(),
-});
-
-/** Read `max_id` from a MAX(id) row, or undefined when absent/empty. */
-function parseMaxId(raw: unknown): number | undefined {
-  const parsed = MaxIdRowSchema.safeParse(raw);
-  return parsed.success && parsed.data.max_id !== null
-    ? parsed.data.max_id
-    : undefined;
-}
 
 export class MetricsRegistry {
   private static readonly MAX_LOCAL_REQUEST_IDS = 10_000;
@@ -57,6 +45,10 @@ export class MetricsRegistry {
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private localRequestIds = new Map<string, number>();
   private lastFlushedCalls = new Map<string, number>();
+  private lastAuditLogId = 0;
+  private watermarkInitialized = false;
+  private syncStmt: Statement | null = null;
+  private syncStmtDb: Database | null = null;
 
   // ── OTel instruments (no-ops when no MeterProvider is registered) ──
   private readonly otelMeter: api.Meter;
@@ -99,55 +91,45 @@ export class MetricsRegistry {
 
   setSystemDb(systemDb: SystemDb): void {
     this.systemDb = systemDb;
+    this.syncStmt = null;
+    this.syncStmtDb = null;
+    this.lastAuditLogId = 0;
+    this.watermarkInitialized = false;
     this.loadHistorical();
+    this.tryInitAuditWatermark();
+    this.startFlushTimer();
+  }
+
+  private tryInitAuditWatermark(): boolean {
+    if (!this.systemDb) return false;
     try {
-      const db = systemDb.getDb();
-      this.lastAuditLogId =
-        parseMaxId(db.prepare("SELECT MAX(id) as max_id FROM audit_logs").get()) ??
-        0;
+      this.lastAuditLogId = readAuditLogWatermark(this.systemDb);
+      this.watermarkInitialized = true;
+      return true;
     } catch (err) {
-      this.lastAuditLogId = 0;
+      this.watermarkInitialized = false;
       logger.warning("Failed to initialize audit log watermark", {
         module: "METRICS",
         error: err instanceof Error ? err : new Error(String(err)),
       });
+      return false;
     }
-    this.startFlushTimer();
   }
 
   private loadHistorical(): void {
     if (!this.systemDb) return;
     try {
-      const db = this.systemDb.getDb();
-      const rows = db
-        .prepare(
-          `
-        SELECT tool, MAX(calls) as max_calls, MAX(errors) as max_errors, MAX(tokens) as max_tokens
-        FROM metrics_snapshots
-        GROUP BY tool
-      `,
-        )
-        .all();
-
+      const rows = loadHistoricalSnapshots(this.systemDb);
       for (const row of rows) {
-        if (row === null || row === undefined || typeof row !== "object")
-          continue;
-
-        const tool = "tool" in row ? String(row.tool) : "unknown";
-        const maxCalls = "max_calls" in row ? Number(row.max_calls) : 0;
-        const maxErrors = "max_errors" in row ? Number(row.max_errors) : 0;
-        const maxTokens = "max_tokens" in row ? Number(row.max_tokens) : 0;
-
-        const metric = this.getOrCreateTool(tool);
-        metric.calls = maxCalls;
-        metric.errors = maxErrors;
-        // Estimate token split for gen_ai metrics compatibility
-        const inputTokens = Math.floor(maxTokens * 0.2);
+        const metric = this.getOrCreateTool(row.tool);
+        metric.calls = row.max_calls;
+        metric.errors = row.max_errors;
+        const { inputTokens, outputTokens } = resolveHistoricalTokenSplit(row);
         metric.inputTokens = inputTokens;
-        metric.outputTokens = maxTokens - inputTokens;
-        this.lastFlushedCalls.set(tool, maxCalls);
+        metric.outputTokens = outputTokens;
+        this.lastFlushedCalls.set(row.tool, row.max_calls);
       }
-      logger.info(`Loaded historical metrics for ${rows.length} tools`, {
+      logger.info(`Loaded historical metrics for ${String(rows.length)} tools`, {
         module: "METRICS",
       });
     } catch (err) {
@@ -157,8 +139,6 @@ export class MetricsRegistry {
       });
     }
   }
-
-  private lastAuditLogId = 0;
 
   /**
    * Track request IDs (optionally scoped by tool name) already recorded
@@ -200,23 +180,22 @@ export class MetricsRegistry {
    */
   public syncFromDb(): void {
     if (!this.systemDb) return;
+    if (!this.watermarkInitialized) {
+      this.tryInitAuditWatermark();
+      return;
+    }
     try {
       const db = this.systemDb.getDb();
-      const rawRows = db
-        .prepare(
-          `
-        SELECT id, requestId, tool, durationMs, success, ifnull(tokenEstimate, 0) as tokens
-        FROM audit_logs
-        WHERE id > ?
-        ORDER BY id ASC
-      `,
-        )
-        .all(this.lastAuditLogId);
-
-      for (const rawRow of rawRows) {
-        const parsedRow = AuditSyncRowSchema.safeParse(rawRow);
-        if (!parsedRow.success) continue;
-        const row = parsedRow.data;
+      if (this.syncStmt === null || this.syncStmtDb !== db) {
+        this.syncStmt = prepareAuditSyncStatement(db);
+        this.syncStmtDb = db;
+      }
+      const rows = readAuditSyncBatch(
+        this.syncStmt,
+        this.lastAuditLogId,
+        SYNC_BATCH_LIMIT,
+      );
+      for (const row of rows) {
         if (row.id > this.lastAuditLogId) {
           this.lastAuditLogId = row.id;
         }
@@ -242,7 +221,7 @@ export class MetricsRegistry {
   private startFlushTimer(): void {
     if (this.flushTimer) clearInterval(this.flushTimer);
     if (this.syncTimer) clearInterval(this.syncTimer);
-    
+
     // Poll for live deltas every second to support concurrent lazy processes
     this.syncTimer = setInterval(() => this.syncFromDb(), 1000);
     this.syncTimer.unref();
@@ -268,36 +247,10 @@ export class MetricsRegistry {
     }
     if (changed.length === 0) return;
 
-    try {
-      const db = this.systemDb.getDb();
-      const stmt = db.prepare(`
-        INSERT INTO metrics_snapshots (timestamp, tool, calls, errors, p50, p95, p99, tokens)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      const timestamp = new Date().toISOString();
-      const transaction = db.transaction(() => {
-        for (const { name, summary } of changed) {
-          stmt.run(
-            timestamp,
-            name,
-            summary.calls,
-            summary.errors,
-            summary.p50,
-            summary.p95,
-            summary.p99,
-            summary.tokens,
-          );
-        }
-      });
-      transaction.immediate();
+    if (flushToolSnapshots(this.systemDb, changed)) {
       for (const { name, summary } of changed) {
         this.lastFlushedCalls.set(name, summary.calls);
       }
-    } catch (err) {
-      logger.warning("Failed to flush metrics to db", {
-        module: "METRICS",
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
     }
   }
 
@@ -312,6 +265,9 @@ export class MetricsRegistry {
     }
     this.flushToDb();
     this.systemDb = null;
+    this.syncStmt = null;
+    this.syncStmtDb = null;
+    this.watermarkInitialized = false;
     this.localRequestIds.clear();
     this.lastFlushedCalls.clear();
   }

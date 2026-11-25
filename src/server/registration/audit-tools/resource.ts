@@ -3,27 +3,11 @@ import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import type { BackupManager } from "../../../audit/backup-manager.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { metrics } from "../../../observability/metrics.js";
-import { redactSqlLiterals } from "./helpers.js";
+import { redactPayloadStrings } from "./helpers.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
 import * as yaml from "yaml";
-
-function redactPayloadStrings(value: unknown, depth = 0): unknown {
-  if (depth > 8 || value === null || value === undefined) return value;
-  if (typeof value === "string") return redactSqlLiterals(value);
-  if (Array.isArray(value)) {
-    return value.map((item) => redactPayloadStrings(item, depth + 1));
-  }
-  if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = redactPayloadStrings(v, depth + 1);
-    }
-    return out;
-  }
-  return value;
-}
 
 /**
  * Register the sqlite://audit resource for agent access to audit log.

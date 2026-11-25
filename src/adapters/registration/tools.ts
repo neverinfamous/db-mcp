@@ -204,12 +204,15 @@ export function registerToolImpl(
           progressToken,
         );
 
-        const execFn = async (): Promise<ToolResponse> => {
-          const authCtx = getAuthContext();
-          const requiredScopes = tool.requiredScopes ?? ["admin"];
-          const userScopes = authCtx?.scopes ?? [];
+        const authCtx = getAuthContext();
+        const requiredScopes = tool.requiredScopes ?? ["admin"];
+        const userScopes = authCtx?.scopes ?? [];
+        const scopeDenied = Boolean(
+          authCtx && !scopesGrantToolAccess(userScopes, tool.name),
+        );
 
-          if (authCtx && !scopesGrantToolAccess(userScopes, tool.name)) {
+        const execFn = async (): Promise<ToolResponse> => {
+          if (scopeDenied) {
             throw new InsufficientScopeError(requiredScopes, userScopes);
           }
 
@@ -225,6 +228,7 @@ export function registerToolImpl(
             args,
             context.requestId,
             execFn,
+            scopeDenied ? { skipSnapshot: true } : undefined,
           );
         }
 

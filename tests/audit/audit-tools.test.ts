@@ -9,6 +9,11 @@ import {
 import { registerDiffBackupTool } from "../../src/server/registration/audit-tools/backup/diff-backup.js";
 import { registerGetBackupTool } from "../../src/server/registration/audit-tools/backup/get-backup.js";
 import { registerRestoreBackupTool } from "../../src/server/registration/audit-tools/backup/restore-backup.js";
+import { registerAuditSearchTool } from "../../src/server/registration/audit-tools/search.js";
+import type { AuditLogger } from "../../src/audit/logger.js";
+import { registerToolImpl } from "../../src/adapters/registration/tools.js";
+import { runWithAuthContext } from "../../src/auth/auth-context.js";
+import type { AuditInterceptor } from "../../src/audit/interceptor.js";
 import {
   extractToolFailure,
   redactSensitiveKeys,
@@ -100,6 +105,31 @@ describe("Audit Backup Tool Hardening", () => {
       expect(stmts[1]).toContain("BEGIN INSERT INTO log");
       expect(stmts[1]).toContain("END");
       expect(stmts[2]).toBe("CREATE INDEX idx_t ON t(id)");
+    });
+
+    it("does not swallow stacked statements on unquoted BEGIN/CASE column names and rejects malformed triggers", () => {
+      const validMulti = splitSqlStatements(
+        "CREATE TABLE events (id INT, begin TEXT); CREATE INDEX idx_e ON events(id);",
+      );
+      expect(validMulti).toHaveLength(2);
+      expect(() => validateDdl(validMulti[0] ?? "")).not.toThrow();
+      expect(() => validateDdl(validMulti[1] ?? "")).not.toThrow();
+
+      const attack = splitSqlStatements(
+        "CREATE TABLE t (begin INT); DROP TABLE users;",
+      );
+      expect(attack).toHaveLength(2);
+      expect(() =>
+        validateDdl("CREATE TABLE t (begin INT); DROP TABLE users;"),
+      ).toThrow("multiple statements");
+      expect(() =>
+        validateDdl("CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1;"),
+      ).toThrow("malformed trigger");
+      expect(() =>
+        validateDdl(
+          "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END DROP TABLE x",
+        ),
+      ).toThrow("malformed trigger");
     });
 
     it("rejects unauthorized keywords and schema targets with tabs, newlines, quotes, or whitespace", () => {
@@ -216,9 +246,133 @@ describe("Audit Backup Tool Hardening", () => {
         "secondary rollback failure",
       );
     });
+
+    it("validates DDL during dryRun and rejects tampered snapshots", async () => {
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue({
+          ddl: "CREATE TABLE t (begin INT); DROP TABLE users;",
+        }),
+      } as unknown as BackupManager;
+      const executeQuery = vi.fn();
+      const adapters = new Map<string, DatabaseAdapter>([
+        ["default", { executeQuery } as unknown as DatabaseAdapter],
+      ]);
+      const handler = captureToolHandler((server) =>
+        registerRestoreBackupTool(server, fakeManager, adapters),
+      );
+      const res = await handler({
+        filename: "tampered.snapshot.json.gz",
+        dryRun: true,
+      });
+      expect(res.isError).toBe(true);
+      expect(res.structuredContent["error"]).toContain("unauthorized command");
+      expect(executeQuery).not.toHaveBeenCalled();
+    });
   });
 
   describe("sqlite_audit_diff_backup & interceptor-helpers hardening", () => {
+    it("parses CREATE UNIQUE INDEX, unspaced CREATE TABLE name(...), and escaped quoted names", async () => {
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue({
+          metadata: { timestamp: "2026-01-01T00:00:00Z", target: "users" },
+          ddl: [
+            "CREATE TABLE users(id INT);",
+            "CREATE UNIQUE INDEX idx_u ON users(id);",
+            'CREATE TABLE "my""tbl"(id INT);',
+          ].join("\n"),
+        }),
+      } as unknown as BackupManager;
+      const executeReadQuery = vi.fn().mockResolvedValue({
+        rows: [
+          { name: "users", type: "table", sql: "CREATE TABLE users(id INT, email TEXT)" },
+          { name: "idx_u", type: "index", sql: "CREATE UNIQUE INDEX idx_u ON users(id)" },
+        ],
+      });
+      const adapters = new Map<string, DatabaseAdapter>([
+        ["default", { executeReadQuery } as unknown as DatabaseAdapter],
+      ]);
+      const handler = captureToolHandler((server) =>
+        registerDiffBackupTool(server, fakeManager, adapters),
+      );
+      const res = await handler({ filename: "s.snapshot.json.gz" });
+      expect(res.isError).toBeUndefined();
+      const diffs = res.structuredContent["diffs"] as Array<{
+        object: string;
+        status: string;
+      }>;
+      expect(diffs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ object: "users", status: "modified" }),
+          expect.objectContaining({ object: 'my"tbl', status: "removed" }),
+        ]),
+      );
+      expect(diffs.some((d) => d.object === "idx_u")).toBe(false);
+    });
+
+    it("redacts SQL string literals in sqlite_audit_search results", async () => {
+      const fakeAuditLogger = {
+        search: vi.fn().mockResolvedValue({
+          entries: [
+            {
+              timestamp: "2026-01-01T00:00:00Z",
+              requestId: "r-1",
+              tool: "sqlite_write_query",
+              category: "write",
+              scope: "write",
+              user: null,
+              scopes: [],
+              durationMs: 2,
+              success: false,
+              error: "CHECK failed for 'super-secret-value'",
+            },
+          ],
+          totalCount: 1,
+        }),
+      } as unknown as AuditLogger;
+      const handler = captureToolHandler((server) =>
+        registerAuditSearchTool(server, fakeAuditLogger),
+      );
+      const res = await handler({});
+      expect(res.isError).toBeUndefined();
+      expect(res.content[0]?.text).not.toContain("super-secret-value");
+      expect(res.content[0]?.text).toContain("'***'");
+    });
+
+    it("passes skipSnapshot: true to auditInterceptor when direct tool scope is denied", async () => {
+      const around = vi.fn(
+        async (
+          _tool: string,
+          _args: unknown,
+          _reqId: string,
+          fn: () => Promise<unknown>,
+        ) => fn(),
+      );
+      const fakeAdapter = {
+        createContext: () => ({ requestId: "req-scope-1", timestamp: new Date() }),
+        getAuditInterceptor: () => ({ around }) as unknown as AuditInterceptor,
+      };
+      const handler = captureToolHandler((server) =>
+        registerToolImpl(fakeAdapter, server, {
+          name: "sqlite_drop_table",
+          description: "Drop table",
+          group: "schema",
+          requiredScopes: ["admin"],
+          handler: vi.fn(),
+        }),
+      );
+      const res = await runWithAuthContext(
+        { authenticated: true, scopes: ["read"] },
+        () => handler({ table: "users" }),
+      );
+      expect(res.isError).toBe(true);
+      expect(around).toHaveBeenCalledWith(
+        "sqlite_drop_table",
+        expect.anything(),
+        "req-scope-1",
+        expect.any(Function),
+        { skipSnapshot: true },
+      );
+    });
     it("redacts SQL string literals in diff_backup definitions", async () => {
       const fakeManager = {
         getSnapshot: vi.fn().mockResolvedValue({

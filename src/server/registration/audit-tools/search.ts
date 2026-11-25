@@ -13,8 +13,12 @@ import {
   AuditSearchOutputSchema,
 } from "../../../adapters/sqlite/schemas/admin.js";
 import { toSDK } from "../../../utils/annotations.js";
-import { sanitizePromptInjection } from "../../../utils/index.js";
+import {
+  estimateTokens,
+  sanitizePromptInjection,
+} from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
+import { redactPayloadStrings } from "./helpers.js";
 
 /**
  * Register the sqlite_audit_search tool.
@@ -61,10 +65,12 @@ export function registerAuditSearchTool(
           totalCount,
         };
 
-        const sanitizedResult = sanitizePromptInjection(result);
+        const redactedResult = redactPayloadStrings(result);
+        const sanitizedResult = sanitizePromptInjection(redactedResult);
 
-        const tokenEstimate = Math.ceil(
-          Buffer.byteLength(JSON.stringify(sanitizedResult), "utf8") / 4,
+        const tokenEstimate = estimateTokens(
+          JSON.stringify(sanitizedResult),
+          "json",
         );
 
         return {
