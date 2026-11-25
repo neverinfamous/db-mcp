@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { PromptDefinition, RequestContext } from "../../types/index.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { hasReadScope } from "../../auth/scopes/index.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 import { ValidationError } from "../../utils/errors/classes.js";
 
@@ -44,15 +45,8 @@ interface PromptMessageShape {
 
 function enforcePromptReadScope(): void {
   const authCtx = getAuthContext();
-  if (!authCtx) return;
-  const scopes = authCtx.scopes;
-  const hasRead =
-    scopes.includes("read") ||
-    scopes.includes("write") ||
-    scopes.includes("admin") ||
-    scopes.includes("full");
-  if (!hasRead) {
-    throw new InsufficientScopeError("read", scopes);
+  if (authCtx && !hasReadScope(authCtx.scopes)) {
+    throw new InsufficientScopeError("read", authCtx.scopes);
   }
 }
 

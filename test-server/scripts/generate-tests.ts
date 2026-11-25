@@ -86,7 +86,7 @@ function generateFiles() {
       : entry.tools;
     
     // Schema Ref
-    let schemaRef = `> See \`code-map.md\` in the \`test-server/\` directory for the complete test database schema, and \`tool-reference.md\` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read \`src/adapters/sqlite/schemas/\`.`;
+    let schemaRef = `> See \`test-database.sql\` in the \`test-server/\` directory for the complete test database schema, \`code-map.md\` for the source architecture map, and \`tool-reference.md\` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read \`src/adapters/sqlite/schemas/\`.`;
     
     // Test Content & Tasks
     let testContent = "";

@@ -4,6 +4,7 @@ import type { ResourceDefinition, RequestContext } from "../../types/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { hasAdminScope, hasReadScope } from "../../auth/scopes/index.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 
 // Interface for adapter methods needed by resource registration
@@ -20,15 +21,11 @@ function enforceResourceScope(uri: string): void {
   if (!authCtx) return;
 
   const scopes = authCtx.scopes;
-  const hasAdmin = scopes.includes("admin") || scopes.includes("full");
-  const hasRead =
-    scopes.includes("read") || scopes.includes("write") || hasAdmin;
-
   const isAdminRes = uri === "sqlite://audit";
-  if (isAdminRes && !hasAdmin) {
+  if (isAdminRes && !hasAdminScope(scopes)) {
     throw new InsufficientScopeError("admin", scopes);
   }
-  if (!isAdminRes && !hasRead) {
+  if (!isAdminRes && !hasReadScope(scopes)) {
     throw new InsufficientScopeError("read", scopes);
   }
 }

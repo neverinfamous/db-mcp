@@ -18,8 +18,8 @@
  *
  * Examples:
  *   "core,json"           → Whitelist: only core and json groups
- *   "starter"             → Preset: core + json + text groups
- *   "starter,-fts5"       → Preset minus fts5 group
+ *   "starter"             → Preset: core + schema + json + codemode groups
+ *   "starter,-json"       → Preset minus json group
  *   "-vector,-geo"        → Legacy: all groups except vector and geo
  */
 
@@ -273,7 +273,7 @@ export function parseToolFilter(
  * Uses the tool's group property for matching
  */
 export function isToolEnabled(
-  tool: ToolDefinition,
+  tool: Pick<ToolDefinition, "name" | "group">,
   config: ToolFilterConfig,
 ): boolean {
   const baseName = tool.name.replace(

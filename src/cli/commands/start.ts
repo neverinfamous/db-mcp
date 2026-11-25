@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 
-import { logger } from "../../utils/logger/index.js";
 import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { loadEnvConfig } from "../env.js";
@@ -34,11 +33,9 @@ async function executeStartAction(
       parsedConfig.transport === "http" &&
       parsedConfig.allowedIoRoots === undefined
     ) {
-      logger.error(
+      throw new Error(
         "FATAL: Refusing to bind HTTP transport without explicit ALLOWED_IO_ROOTS. You MUST specify --allowed-io-roots (or ALLOWED_IO_ROOTS env var) to prevent ambient filesystem authority.",
-        { module: "SERVER" },
       );
-      process.exit(ExitCode.ERROR);
     }
 
     const { bootstrapServer } = await import("../../server/bootstrap.js");

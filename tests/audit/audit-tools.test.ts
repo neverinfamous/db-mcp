@@ -252,8 +252,14 @@ describe("Audit Backup Tool Hardening", () => {
       const res = await handler({ filename: "apo.snapshot.json.gz" });
 
       expect(res.isError).toBeUndefined();
-      expect(() => JSON.parse(res.content[0]?.text ?? "")).not.toThrow();
-      const parsedText = JSON.parse(res.content[0]?.text ?? "") as {
+      const rawText = res.content[0]?.text ?? "";
+      expect(rawText).toContain("<database_output>");
+      expect(rawText).toContain("</database_output>");
+      const innerJson = rawText
+        .replace(/^[\s\S]*?<database_output>\n/, "")
+        .replace(/\n<\/database_output>$/, "");
+      expect(() => JSON.parse(innerJson)).not.toThrow();
+      const parsedText = JSON.parse(innerJson) as {
         ddl?: string;
         metadata?: { target?: string; dataSkippedReason?: string };
       };

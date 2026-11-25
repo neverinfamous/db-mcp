@@ -2,6 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DatabaseAdapter } from "../../../adapters/database-adapter.js";
 import type { AuditInterceptor } from "../../../audit/interceptor.js";
 import type { BackupManager } from "../../../audit/backup-manager.js";
+import type { ToolFilterConfig } from "../../../types/index.js";
+import { isToolEnabled } from "../../../filtering/tool-filter.js";
 import { logger } from "../../../utils/logger/index.js";
 import {
   registerToolScopes,
@@ -20,31 +22,47 @@ export function registerAuditBackupTools(
   backupManager: BackupManager | null,
   adaptersMap: Map<string, DatabaseAdapter>,
   auditInterceptor?: AuditInterceptor | null,
+  toolFilter?: ToolFilterConfig,
 ): void {
   if (!backupManager) return;
+
+  const isEnabled = (toolName: string): boolean =>
+    !toolFilter || isToolEnabled({ name: toolName, group: "admin" }, toolFilter);
+
+  const registered: string[] = [];
+  if (isEnabled("sqlite_audit_list_backups")) {
     registerListBackupsTool(server, backupManager, auditInterceptor);
+    registered.push("sqlite_audit_list_backups");
+  }
+  if (isEnabled("sqlite_audit_get_backup")) {
     registerGetBackupTool(server, backupManager, auditInterceptor);
+    registered.push("sqlite_audit_get_backup");
+  }
+  if (isEnabled("sqlite_audit_cleanup")) {
     registerCleanupTool(server, backupManager, auditInterceptor);
+    registered.push("sqlite_audit_cleanup");
+  }
+  if (isEnabled("sqlite_audit_diff_backup")) {
     registerDiffBackupTool(server, backupManager, adaptersMap, auditInterceptor);
-    registerRestoreBackupTool(server, backupManager, adaptersMap, auditInterceptor);
+    registered.push("sqlite_audit_diff_backup");
+  }
+  if (isEnabled("sqlite_audit_restore_backup")) {
+    registerRestoreBackupTool(
+      server,
+      backupManager,
+      adaptersMap,
+      auditInterceptor,
+    );
+    registered.push("sqlite_audit_restore_backup");
+  }
 
-  // sqlite_audit_list_backups
-  // sqlite_audit_get_backup
-  // sqlite_audit_cleanup
-  // sqlite_audit_diff_backup
-  // sqlite_audit_restore_backup
+  if (registered.length === 0) return;
+
   registerToolScopes(
-    new Map([
-      ["sqlite_audit_list_backups", ["admin", "full"]],
-      ["sqlite_audit_get_backup", ["admin", "full"]],
-      ["sqlite_audit_cleanup", ["admin", "full"]],
-      ["sqlite_audit_diff_backup", ["admin", "full"]],
-      ["sqlite_audit_restore_backup", ["admin", "full"]],
-    ]),
+    new Map(registered.map((toolName) => [toolName, ["admin", "full"]])),
   );
 
-  logger.info(
-    "Registered audit backup tools: sqlite_audit_list_backups, sqlite_audit_get_backup, sqlite_audit_cleanup, sqlite_audit_diff_backup, sqlite_audit_restore_backup",
-    { module: "AUDIT" },
-  );
+  logger.info(`Registered audit backup tools: ${registered.join(", ")}`, {
+    module: "AUDIT",
+  });
 }

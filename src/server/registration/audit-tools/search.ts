@@ -19,7 +19,12 @@ import {
   sanitizePromptInjection,
 } from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
-import { redactPayloadStrings, type AuditToolJsonResponse } from "./helpers.js";
+import {
+  formatAuditToolError,
+  formatAuditToolSuccess,
+  redactPayloadStrings,
+  type AuditToolJsonResponse,
+} from "./helpers.js";
 
 async function executeAuditSearch(
   args: unknown,
@@ -52,36 +57,20 @@ async function executeAuditSearch(
       "json",
     );
 
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(
-            typeof sanitizedResult === "object" && sanitizedResult !== null
-              ? { ...sanitizedResult, _meta: { tokenEstimate } }
-              : { _meta: { tokenEstimate } },
-            null,
-            2,
-          ),
-        },
-      ],
-      structuredContent:
-        typeof sanitizedResult === "object" && sanitizedResult !== null
-          ? { ...sanitizedResult }
-          : {},
-    };
+    const structuredPayload =
+      typeof sanitizedResult === "object" && sanitizedResult !== null
+        ? { ...sanitizedResult }
+        : {};
+    const textPayload = JSON.stringify(
+      { ...structuredPayload, _meta: { tokenEstimate } },
+      null,
+      2,
+    );
+
+    return formatAuditToolSuccess(structuredPayload, textPayload);
   } catch (error: unknown) {
     const structured = formatHandlerError(error);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(structured, null, 2),
-        },
-      ],
-      isError: true,
-      structuredContent: { ...structured },
-    };
+    return formatAuditToolError({ ...structured });
   }
 }
 

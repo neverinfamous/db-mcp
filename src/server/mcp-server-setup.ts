@@ -16,6 +16,7 @@ import type { AuditLogger } from "../audit/logger.js";
 import type { BackupManager } from "../audit/backup-manager.js";
 import type { AuditInterceptor } from "../audit/interceptor.js";
 import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
+import { isToolEnabled } from "../filtering/tool-filter.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { applyErrorPatch, applyScopePatches } from "./patches.js";
 import {
@@ -90,7 +91,7 @@ export function buildMcpServerInstance(
   registerHelpResources(server, toolFilter);
   registerObservabilityResources(server);
 
-  if (toolFilter.enabledGroups.has("admin")) {
+  if (isToolEnabled({ name: "sqlite_server_config", group: "admin" }, toolFilter)) {
     registerAdminTools(server, getAuditInterceptor);
   }
 
@@ -120,15 +121,19 @@ export function registerAuditCapabilitiesOnServer(
   if (deps.auditLogger) {
     registerAuditResource(server, deps.auditLogger, deps.backupManager);
   }
-  if (deps.backupManager && deps.toolFilter.enabledGroups.has("admin")) {
+  if (deps.backupManager) {
     registerAuditBackupTools(
       server,
       deps.backupManager,
       deps.adapters,
       interceptor,
+      deps.toolFilter,
     );
   }
-  if (deps.auditLogger && deps.toolFilter.enabledGroups.has("admin")) {
+  if (
+    deps.auditLogger &&
+    isToolEnabled({ name: "sqlite_audit_search", group: "admin" }, deps.toolFilter)
+  ) {
     registerAuditSearchTool(server, deps.auditLogger, interceptor);
   }
 }

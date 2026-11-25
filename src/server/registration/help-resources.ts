@@ -6,19 +6,13 @@ import { ASSISTANT_FOCUSED } from "../../utils/resource-annotations.js";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { hasReadScope } from "../../auth/scopes/index.js";
 import { getToolGroupIcon } from "../../utils/icons.js";
 
 function enforceReadScope(): void {
   const authCtx = getAuthContext();
-  if (!authCtx) return;
-  const scopes = authCtx.scopes;
-  const hasRead =
-    scopes.includes("read") ||
-    scopes.includes("write") ||
-    scopes.includes("admin") ||
-    scopes.includes("full");
-  if (!hasRead) {
-    throw new InsufficientScopeError("read", scopes);
+  if (authCtx && !hasReadScope(authCtx.scopes)) {
+    throw new InsufficientScopeError("read", authCtx.scopes);
   }
 }
 

@@ -25,7 +25,9 @@ function killDbMcpProcesses() {
                                 try {
                                     execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
                                     killed++;
-                                } catch(e) {}
+                                } catch (killErr) {
+                                    if (verbose) writeWarn(`Failed to kill PID ${pid}: ${killErr.message}`);
+                                }
                             }
                         }
                     }
@@ -33,8 +35,8 @@ function killDbMcpProcesses() {
                 if (killed > 0) writeWarn(`Killed ${killed} orphaned db-mcp node process(es) holding file locks`);
             }
         }
-    } catch(e) {
-        // Silently fail if we can't fetch processes
+    } catch (procErr) {
+        if (verbose) writeWarn(`Unable to enumerate db-mcp processes: ${procErr.message}`);
     }
 }
 
@@ -102,20 +104,23 @@ console.log(`${c.green}SQL seed file: ${sqlFile}${c.reset}`);
 // ============================================================================
 writeStep(1, totalSteps, 'Cleaning up test artifacts and deleting database...');
 
-// Clean up backup .db files and WAL/SHM artifacts
-try {
-    const files = readdirSync(__dirname);
-    let backupCount = 0;
-    for (const file of files) {
-        if (file.includes('.db') && file !== 'test.db' && (file.endsWith('.db') || file.endsWith('-wal') || file.endsWith('-shm') || file.endsWith('-journal'))) {
-            rmSync(join(__dirname, file), { force: true });
-            if (verbose) writeInfo(`Deleted backup: ${file}`);
-            backupCount++;
+// Clean up backup .db files and WAL/SHM artifacts in data/
+const dbDir = dirname(dbPath);
+if (existsSync(dbDir)) {
+    try {
+        const files = readdirSync(dbDir);
+        let backupCount = 0;
+        for (const file of files) {
+            if (file.includes('.db') && file !== 'test.db' && file !== 'test_encrypted.db' && (file.endsWith('.db') || file.endsWith('-wal') || file.endsWith('-shm') || file.endsWith('-journal'))) {
+                rmSync(join(dbDir, file), { force: true });
+                if (verbose) writeInfo(`Deleted backup: ${file}`);
+                backupCount++;
+            }
         }
+        if (backupCount > 0) writeSuccess(`Cleaned up ${backupCount} backup file(s)`);
+    } catch (e) {
+        writeWarn(`Failed to clean backup files: ${e.message}`);
     }
-    if (backupCount > 0) writeSuccess(`Cleaned up ${backupCount} backup file(s)`);
-} catch (e) {
-    writeWarn(`Failed to clean backup files: ${e.message}`);
 }
 
 // Clean up snapshots
@@ -137,13 +142,13 @@ if (existsSync(snapshotDir)) {
     }
 }
 
-// Clean up dumps
+// Clean up dumps in test-server/
 try {
-    const files = readdirSync(__dirname);
+    const files = readdirSync(testServerRoot);
     let dumpCount = 0;
     for (const file of files) {
         if (file.endsWith('.sql') && file !== 'test-database.sql') {
-            rmSync(join(__dirname, file), { force: true });
+            rmSync(join(testServerRoot, file), { force: true });
             if (verbose) writeInfo(`Deleted dump: ${file}`);
             dumpCount++;
         }
@@ -396,7 +401,9 @@ if (!skipVerify) {
                     else if (env.DB_ENCRYPTION_KEY_HEX) key = env.DB_ENCRYPTION_KEY_HEX;
                 }
             }
-        } catch (e) {}
+        } catch (cfgErr) {
+            if (verbose) writeWarn(`Unable to read MCP config for encryption key: ${cfgErr.message}`);
+        }
     }
 
     if (!key && process.env.ADAMIC_SECRETS_ENV) {
@@ -411,7 +418,9 @@ if (!skipVerify) {
                     if (validKeys.length > 0) key = validKeys[validKeys.length - 1];
                 }
             }
-        } catch (e) {}
+        } catch (secErr) {
+            if (verbose) writeWarn(`Unable to read secrets file for encryption key: ${secErr.message}`);
+        }
     }
 
     if (!key) {

@@ -12,6 +12,8 @@ import {
   scanSqlStringLiterals,
   SENSITIVE_KEY_REGEX,
 } from "../../../utils/redaction.js";
+import { sanitizePromptInjection } from "../../../utils/index.js";
+import { injectSecurityWarning } from "../../../adapters/registration/tools.js";
 
 export { redactSqlLiterals };
 
@@ -35,15 +37,20 @@ export function assertAuditToolScope(toolName: string): void {
 export function formatAuditToolError(
   errRes: Record<string, unknown>,
 ): AuditToolJsonResponse {
+  const sanitized = sanitizePromptInjection(errRes);
+  const structured =
+    typeof sanitized === "object" && sanitized !== null
+      ? { ...sanitized }
+      : { ...errRes };
   return {
     content: [
       {
         type: "text",
-        text: JSON.stringify(errRes, null, 2),
+        text: injectSecurityWarning(JSON.stringify(structured, null, 2)),
       },
     ],
     isError: true,
-    structuredContent: { ...errRes },
+    structuredContent: structured,
   };
 }
 
@@ -56,7 +63,9 @@ export function formatAuditToolSuccess(
     content: [
       {
         type: "text",
-        text: textOverride ?? JSON.stringify(payload, null, 2),
+        text: injectSecurityWarning(
+          textOverride ?? JSON.stringify(payload, null, 2),
+        ),
       },
     ],
     structuredContent: payload,

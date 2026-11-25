@@ -1,6 +1,6 @@
 # db-mcp Code Mode Integration Test: [codemode]
 
-[![npm version](https://img.shields.io/npm/v/@neverinfamous/db-mcp.svg)](https://npmjs.org/package/@neverinfamous/db-mcp) [![License](https://img.shields.io/npm/l/@neverinfamous/db-mcp.svg)](https://github.com/neverinfamous/db-mcp/blob/main/LICENSE) [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)  
+[![npm version](https://img.shields.io/npm/v/db-mcp.svg)](https://npmjs.org/package/db-mcp) [![License](https://img.shields.io/npm/l/db-mcp.svg)](https://github.com/neverinfamous/db-mcp/blob/main/LICENSE) [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)  
 [![Model Context Protocol](https://img.shields.io/badge/MCP-Protocol-purple.svg)](https://modelcontextprotocol.io/) [![Docker Support](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
 
 
@@ -32,7 +32,7 @@
 
 > [!IMPORTANT]
 > **Core Features & Config**:
-> - Remember core features: OAuth 2.1, Code Mode, Connection Pooling.
+> - Remember core features: OAuth 2.1, Code Mode, Dual Backends (Native `better-sqlite3` & WASM `sql.js`), Audit Snapshots.
 > - Accommodate latest architecture changes in tests.
 > - Support relevant flags (`--audit-log`, `--metrics-export`).
 
@@ -46,7 +46,7 @@
 
 ### Reference the Test Schema & Tool Definitions
 
-> See `code-map.md` in the `test-server/` directory for the complete test database schema, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/`.
+> See `test-database.sql` in the `test-server/` directory for the complete test database schema, `code-map.md` for the source architecture map, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/`.
 
 ## Standardize the Reporting Format
 

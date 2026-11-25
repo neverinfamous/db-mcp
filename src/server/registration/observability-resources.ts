@@ -9,20 +9,14 @@ import { stringify } from "yaml";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
+import { hasReadScope } from "../../auth/scopes/index.js";
 import { ASSISTANT_FOCUSED, withTimestamp } from "../../utils/resource-annotations.js";
 import { estimateTokens } from "../../utils/tokens.js";
 
 function enforceReadScope(): void {
   const authCtx = getAuthContext();
-  if (!authCtx) return;
-  const scopes = authCtx.scopes;
-  const hasRead =
-    scopes.includes("read") ||
-    scopes.includes("write") ||
-    scopes.includes("admin") ||
-    scopes.includes("full");
-  if (!hasRead) {
-    throw new InsufficientScopeError("read", scopes);
+  if (authCtx && !hasReadScope(authCtx.scopes)) {
+    throw new InsufficientScopeError("read", authCtx.scopes);
   }
 }
 

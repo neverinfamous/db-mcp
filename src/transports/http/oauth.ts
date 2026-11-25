@@ -209,6 +209,56 @@ function sendScopeDenied(
   res.json(payload);
 }
 
+function enforceSubscriptionOrPromptScope(
+  res: Response,
+  rpcMethod: string | undefined,
+  body: JsonRpcBody | null,
+  scopes: string[],
+): boolean {
+  if (
+    (rpcMethod === "resources/subscribe" ||
+      rpcMethod === "resources/unsubscribe") &&
+    !hasReadScope(scopes)
+  ) {
+    const resourceUri = body?.params?.uri ?? "";
+    const error = new InsufficientScopeError(
+      `Resource subscription: ${resourceUri}`,
+      scopes,
+    );
+    logger.warning(`Insufficient scope for ${rpcMethod}: ${resourceUri}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      resourceUri,
+      rpcMethod,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `${rpcMethod} requires 'read' scope`,
+    });
+    return false;
+  }
+
+  if (rpcMethod === "prompts/get" && !hasReadScope(scopes)) {
+    const promptName = body?.params?.name ?? "unknown";
+    const error = new InsufficientScopeError(
+      `Prompt access: ${promptName}`,
+      scopes,
+    );
+    logger.warning(`Insufficient scope for prompt: ${promptName}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      promptName,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `Access to prompt '${promptName}' requires 'read' scope`,
+    });
+    return false;
+  }
+
+  return true;
+}
+
 function enforceRpcCallScope(
   res: Response,
   rpcMethod: string | undefined,
@@ -262,25 +312,7 @@ function enforceRpcCallScope(
     return false;
   }
 
-  if (rpcMethod === "prompts/get" && !hasReadScope(scopes)) {
-    const promptName = body?.params?.name ?? "unknown";
-    const error = new InsufficientScopeError(
-      `Prompt access: ${promptName}`,
-      scopes,
-    );
-    logger.warning(`Insufficient scope for prompt: ${promptName}`, {
-      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-      promptName,
-      providedScopes: scopes,
-    });
-    sendScopeDenied(res, error, {
-      error: "insufficient_scope",
-      error_description: `Access to prompt '${promptName}' requires 'read' scope`,
-    });
-    return false;
-  }
-
-  return true;
+  return enforceSubscriptionOrPromptScope(res, rpcMethod, body, scopes);
 }
 
 /**

@@ -13,7 +13,7 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 ## 📁 Agent Navigation Guide
 
 - **Directory Structure & Code Map**: Check [`test-server/code-map.md`](test-server/code-map.md) for a comprehensive directory layout, handler mapping, error hierarchy, and key constants. **This is your SSoT for navigating the repository.**
-- **Tool Reference**: Check [`test-server/tool-reference.md`](test-server/tool-reference.md) for the inventory of all 177+ group tools (188 Native / 162 WASM total MCP tools) across 14 groups + Code Mode.
+- **Tool Reference**: Check [`test-server/tool-reference.md`](test-server/tool-reference.md) for the inventory of all 177+ group tools (188 Native / 162 WASM total MCP tools) across 13 domain groups + Code Mode.
 
 ## 🔧 Architecture & Development Rules
 

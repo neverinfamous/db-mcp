@@ -166,6 +166,11 @@ async function generateDocs(): Promise<void> {
     }
 
     if (existingRef.includes("<!-- AUTO_GENERATED_DOCS_START -->")) {
+      if (!existingRef.includes("<!-- AUTO_GENERATED_DOCS_END -->")) {
+        throw new Error(
+          `Missing <!-- AUTO_GENERATED_DOCS_END --> marker in ${refPath}`,
+        );
+      }
       const regex =
         /<!-- AUTO_GENERATED_DOCS_START -->[\s\S]*<!-- AUTO_GENERATED_DOCS_END -->/;
       const updated = existingRef.replace(
@@ -182,9 +187,12 @@ async function generateDocs(): Promise<void> {
 
     const codeMapPath = resolve(testServerDir, "code-map.md");
     let existingCodeMap = readFileSync(codeMapPath, "utf-8");
-    if (!existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_START -->")) {
+    if (
+      !existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_START -->") ||
+      !existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_END -->")
+    ) {
       throw new Error(
-        `Missing <!-- AUTO_GENERATED_COUNTS_START --> marker in ${codeMapPath}`,
+        `Missing <!-- AUTO_GENERATED_COUNTS_START --> / <!-- AUTO_GENERATED_COUNTS_END --> markers in ${codeMapPath}`,
       );
     }
     const regex =

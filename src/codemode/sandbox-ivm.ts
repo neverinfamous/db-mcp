@@ -37,12 +37,15 @@ function setupIsolateConsole(
     context.evalClosureSync(
       `
       const __logRef = $0;
+      let __consoleSealed = false;
+      Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: false, writable: false });
+      const __emitLog = (level, args) => { if (!__consoleSealed) __logRef.applyIgnored(undefined, [level, ...args], { arguments: { copy: true } }); };
       globalThis.console = {
-        log: (...args) => __logRef.applyIgnored(undefined, ['LOG', ...args], { arguments: { copy: true } }),
-        error: (...args) => __logRef.applyIgnored(undefined, ['ERROR', ...args], { arguments: { copy: true } }),
-        warn: (...args) => __logRef.applyIgnored(undefined, ['WARN', ...args], { arguments: { copy: true } }),
-        info: (...args) => __logRef.applyIgnored(undefined, ['INFO', ...args], { arguments: { copy: true } }),
-        debug: (...args) => __logRef.applyIgnored(undefined, ['DEBUG', ...args], { arguments: { copy: true } })
+        log: (...args) => __emitLog('LOG', args),
+        error: (...args) => __emitLog('ERROR', args),
+        warn: (...args) => __emitLog('WARN', args),
+        info: (...args) => __emitLog('INFO', args),
+        debug: (...args) => __emitLog('DEBUG', args)
       };
       globalThis.sqlite = Object.create(null);
       `,
@@ -54,12 +57,15 @@ function setupIsolateConsole(
       (() => {
         const __logRef = globalThis.__ivm_logRef;
         delete globalThis.__ivm_logRef;
+        let __consoleSealed = false;
+        Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: false, writable: false });
+        const __emitLog = (level, args) => { if (!__consoleSealed) __logRef.applyIgnored(undefined, [level, ...args], { arguments: { copy: true } }); };
         globalThis.console = {
-          log: (...args) => __logRef.applyIgnored(undefined, ['LOG', ...args], { arguments: { copy: true } }),
-          error: (...args) => __logRef.applyIgnored(undefined, ['ERROR', ...args], { arguments: { copy: true } }),
-          warn: (...args) => __logRef.applyIgnored(undefined, ['WARN', ...args], { arguments: { copy: true } }),
-          info: (...args) => __logRef.applyIgnored(undefined, ['INFO', ...args], { arguments: { copy: true } }),
-          debug: (...args) => __logRef.applyIgnored(undefined, ['DEBUG', ...args], { arguments: { copy: true } })
+          log: (...args) => __emitLog('LOG', args),
+          error: (...args) => __emitLog('ERROR', args),
+          warn: (...args) => __emitLog('WARN', args),
+          info: (...args) => __emitLog('INFO', args),
+          debug: (...args) => __emitLog('DEBUG', args)
         };
         globalThis.sqlite = Object.create(null);
       })();
@@ -273,6 +279,9 @@ function buildWrappedSandboxCode(code: string): string {
     const __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
     if (typeof globalThis.__ivmSealRpc === "function") {
       globalThis.__ivmSealRpc();
+    }
+    if (typeof globalThis.__ivmSealConsole === "function") {
+      globalThis.__ivmSealConsole();
     }
     // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
     if (__ivm_res === undefined) return undefined;

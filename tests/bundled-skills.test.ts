@@ -88,9 +88,15 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
         const registeredFlags = new Set(
           [...startCmdSrc.matchAll(/--([a-z0-9-]+)/g)].map((m) => `--${m[1]}`),
         );
-        const mentionedFlags = new Set(
-          [...content.matchAll(/`(--[a-z][a-z0-9-]*)/g)].map((m) => m[1]),
-        );
+        const mentionedFlags = new Set<string>();
+        for (const span of content.matchAll(/`([^`]+)`/g)) {
+          const spanText = span[1] ?? "";
+          for (const flagMatch of spanText.matchAll(/(?:^|[\s,])(--[a-z][a-z0-9-]*)/g)) {
+            if (flagMatch[1] !== undefined) {
+              mentionedFlags.add(flagMatch[1]);
+            }
+          }
+        }
         for (const flag of mentionedFlags) {
           expect(
             registeredFlags.has(flag),
@@ -100,4 +106,12 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
       });
     });
   }
+
+  it("keeps DOCKER_README.md under Docker Hub's 25,000-character limit", () => {
+    const dockerReadme = readFileSync(
+      resolve(ROOT_DIR, "DOCKER_README.md"),
+      "utf8",
+    );
+    expect(dockerReadme.length).toBeLessThan(25_000);
+  });
 });

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TOOL_GROUPS } from '../src/filtering/tool-constants.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
@@ -16,35 +17,11 @@ function getFiles(dir: string): string[] {
     return Array.prototype.concat(...files).filter(f => f.endsWith('.ts'))
 }
 
-// Extract tools
-function extractTools(): Map<string, { file: string, tools: Set<string> }> {
-    const wasmFiles = getFiles(path.join(ROOT, 'src/adapters/sqlite/tools'))
-    const nativeFiles = fs.existsSync(path.join(ROOT, 'src/adapters/sqlite-native/tools')) 
-        ? getFiles(path.join(ROOT, 'src/adapters/sqlite-native/tools')) 
-        : []
-    const toolFiles = [...wasmFiles, ...nativeFiles]
-    const groups = new Map<string, { file: string, tools: Set<string> }>()
-
-    for (const file of toolFiles) {
-        let relativeFile = path.relative(path.join(ROOT, 'src/adapters/sqlite/tools'), file).replace(/\\/g, '/')
-        if (file.includes('sqlite-native')) {
-            relativeFile = path.relative(path.join(ROOT, 'src/adapters/sqlite-native/tools'), file).replace(/\\/g, '/')
-        }
-
-        if (relativeFile === 'index.ts' || relativeFile.endsWith('schemas.ts') || relativeFile.includes('helpers.ts')) continue
-
-        const content = fs.readFileSync(file, 'utf-8')
-        const regex = /name:\s*['"]([^'"]+)['"][\s\S]*?group:\s*['"]([^'"]+)['"]/g
-        let match
-        while ((match = regex.exec(content)) !== null) {
-            const name = match[1]
-            const group = match[2]
-            
-            if (!groups.has(group)) {
-                groups.set(group, { file: relativeFile, tools: new Set() })
-            }
-            groups.get(group)!.tools.add(name)
-        }
+// Extract tools from canonical SSoT (TOOL_GROUPS)
+function extractTools(): Map<string, { tools: Set<string> }> {
+    const groups = new Map<string, { tools: Set<string> }>()
+    for (const [group, toolNames] of Object.entries(TOOL_GROUPS)) {
+        groups.set(group, { tools: new Set(toolNames) })
     }
     return groups
 }
@@ -66,12 +43,12 @@ function extractResources(): { uri: string, name: string }[] {
         const regex1 = /uri:\s*['"]([^'"]+)['"][\s\S]{0,150}?name:\s*['"]([^'"]+)['"]/g
         let match
         while ((match = regex1.exec(content)) !== null) {
-            resources.push({ uri: match[1], name: match[2] })
+            resources.push({ uri: match[1]!, name: match[2]! })
         }
         
         const regex2 = /name:\s*['"]([^'"]+)['"][\s\S]{0,150}?uri:\s*['"]([^'"]+)['"]/g
         while ((match = regex2.exec(content)) !== null) {
-            resources.push({ uri: match[2], name: match[1] })
+            resources.push({ uri: match[2]!, name: match[1]! })
         }
 
         const regex3 = /server\.registerResource\(\s*['"]([^'"]+)['"]\s*,\s*['"](sqlite:\/\/[^'"]+)['"]/g
@@ -81,10 +58,18 @@ function extractResources(): { uri: string, name: string }[] {
             const normalizedName = rawName === uri ? uri.replace('sqlite://', 'sqlite_') : rawName
             resources.push({ uri, name: normalizedName })
         }
+
+        if (file.endsWith('help-resources.ts')) {
+            const groupKeyRegex = /\{\s*group:\s*['"]([^'"]+)['"]\s*,\s*key:\s*['"]([^'"]+)['"]\s*\}/g
+            while ((match = groupKeyRegex.exec(content)) !== null) {
+                const group = match[1]!
+                resources.push({ uri: `sqlite://help/${group}`, name: `sqlite_help_${group}` })
+            }
+        }
     }
     
     // Deduplicate
-    const uniqueResources = new Map()
+    const uniqueResources = new Map<string, { uri: string, name: string }>()
     for (const res of resources) {
         uniqueResources.set(res.uri, res)
     }

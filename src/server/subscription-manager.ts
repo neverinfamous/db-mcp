@@ -53,12 +53,12 @@ export class SubscriptionManager {
           sessionId = "stdio";
         }
 
-        // Allow subscriptions to schema, tables, health, and dynamic table URIs
+        // Allow subscriptions to schema, tables, health, and dynamic table schema URIs
         if (
           !["sqlite://schema", "sqlite://tables", "sqlite://health"].includes(
             uri,
           ) &&
-          !uri.startsWith("sqlite://table/")
+          !/^sqlite:\/\/table\/[^/]+\/schema$/.test(uri)
         ) {
           throw new ValidationError(`Resource ${uri} is not subscribable`);
         }

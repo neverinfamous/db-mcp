@@ -17,7 +17,7 @@ export function renderTestPrompt(config: TemplateConfig): string {
 
   return `# db-mcp ${config.titleType}: [${config.groupName}]
 
-[![npm version](https://img.shields.io/npm/v/@neverinfamous/db-mcp.svg)](https://npmjs.org/package/@neverinfamous/db-mcp) [![License](https://img.shields.io/npm/l/@neverinfamous/db-mcp.svg)](https://github.com/neverinfamous/db-mcp/blob/main/LICENSE) [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)  
+[![npm version](https://img.shields.io/npm/v/db-mcp.svg)](https://npmjs.org/package/db-mcp) [![License](https://img.shields.io/npm/l/db-mcp.svg)](https://github.com/neverinfamous/db-mcp/blob/main/LICENSE) [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)  
 [![Model Context Protocol](https://img.shields.io/badge/MCP-Protocol-purple.svg)](https://modelcontextprotocol.io/) [![Docker Support](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
 
 
@@ -49,7 +49,7 @@ export function renderTestPrompt(config: TemplateConfig): string {
 
 > [!IMPORTANT]
 > **Core Features & Config**:
-> - Remember core features: OAuth 2.1, Code Mode, Connection Pooling.
+> - Remember core features: OAuth 2.1, Code Mode, Dual Backends (Native \`better-sqlite3\` & WASM \`sql.js\`), Audit Snapshots.
 > - Accommodate latest architecture changes in tests.
 > - Support relevant flags (\`--audit-log\`, \`--metrics-export\`).
 

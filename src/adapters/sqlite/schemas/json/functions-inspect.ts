@@ -32,11 +32,6 @@ export const extractPathFieldSchema = z.preprocess(
   z.string().optional(),
 );
 
-export const extractConditionsRegFieldSchema = z.preprocess(
-  coerceOptionalExtractConditions,
-  z.union([z.array(WhereConditionSchema), z.string()]).optional(),
-);
-
 export const extractConditionsFieldSchema = buildValidatedPreprocessSchema(
   coerceOptionalExtractConditions,
   INVALID_FILTER_PATHS_VALUE,
@@ -212,14 +207,6 @@ function buildFilterAndPageFieldsWithSchema<
     ),
   };
 }
-
-export const sharedJsonReadFilterAndPageFields =
-  buildFilterAndPageFieldsWithSchema(
-    extractConditionsRegFieldSchema,
-    extractPathFieldSchema,
-    extractLimitRegFieldSchema,
-    extractOffsetRegFieldSchema,
-  );
 
 export const sharedDirectJsonFilterAndPageFields =
   buildFilterAndPageFieldsWithSchema(

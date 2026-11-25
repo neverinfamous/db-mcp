@@ -403,8 +403,14 @@ function executePinnedHttpGet(
       method: "GET",
       headers: requestHeaders,
       signal,
-      lookup: (_hostname, _opts, cb) => {
-        cb(null, pinnedIp, family);
+      lookup: (_hostname, opts, cb) => {
+        const wantsAll =
+          typeof opts === "object" && opts !== null && opts.all === true;
+        if (wantsAll) {
+          cb(null, [{ address: pinnedIp, family }]);
+        } else {
+          cb(null, pinnedIp, family);
+        }
       },
       ...(isHttps && isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
     };

@@ -19,7 +19,7 @@
    Set-Location '<repo_root>'; pnpm exec tsx test-server/scripts/verify-ssot.ts '<scratch_dir>\ssot-mapping.md'
    Set-Location '<repo_root>'; pnpm exec tsx test-server/scripts/dynamic-audit.ts
    ```
-   *(Always delete `<scratch_dir>\ssot-mapping.md` in `try/finally`; never run `verify-ssot.ts` bare because it writes tracked root `ssot-mapping.md`.)*
+   *(Always delete `<scratch_dir>\ssot-mapping.md` in `try/finally`; passing an explicit scratch path keeps `os.tmpdir()` and the repository clean.)*
 
 ## Commit Scope
 Commit explicit modified files locally (never `--add .`, never push) via `commit.ts` with `--msg "test(scripts): ..."`.
