@@ -48,6 +48,7 @@ import {
 import { registerToolScopes } from "../auth/scopes/enforcement.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { applyErrorPatch, applyScopePatches } from "./patches.js";
+import { closeCodeModeSecurity } from "../adapters/sqlite/tools/codemode.js";
 
 /**
  * Main db-mcp server class
@@ -354,6 +355,9 @@ export class DbMcpServer {
       await this.backupManager.flush();
       logger.info("Backup manager flushed", { module: "AUDIT" });
     }
+
+    // Close Code Mode security manager (rate-limit timer + optional Redis client)
+    await closeCodeModeSecurity();
 
     // Close MCP server
     await this.server.close();

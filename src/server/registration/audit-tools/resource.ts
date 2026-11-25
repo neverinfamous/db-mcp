@@ -4,6 +4,8 @@ import type { BackupManager } from "../../../audit/backup-manager.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { metrics } from "../../../observability/metrics.js";
 import { redactPayloadStrings } from "./helpers.js";
+import { getAuthContext } from "../../../auth/auth-context.js";
+import { InsufficientScopeError } from "../../../auth/errors.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
@@ -30,6 +32,15 @@ export function registerAuditResource(
     },
     async () => {
       try {
+        const authCtx = getAuthContext();
+        if (
+          authCtx &&
+          !authCtx.scopes.includes("admin") &&
+          !authCtx.scopes.includes("full")
+        ) {
+          throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+        }
+
         metrics.recordResourceRead("sqlite://audit");
         const recent = await auditLogger.recent(50);
         const backupStats = backupManager
@@ -64,7 +75,12 @@ export function registerAuditResource(
           ],
         };
       } catch (error) {
-        if (error instanceof McpError) throw error;
+        if (
+          error instanceof McpError ||
+          error instanceof InsufficientScopeError
+        ) {
+          throw error;
+        }
         throw new McpError(
           ErrorCode.InternalError,
           `Failed to read audit resource: ${error instanceof Error ? error.message : String(error)}`

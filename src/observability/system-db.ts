@@ -116,29 +116,23 @@ export class SystemDb {
   }
 
   private migrateMetricsSnapshotsSchema(db: Database): void {
-    const parsedCols = TableInfoColsSchema.safeParse(
-      db.pragma("table_info(metrics_snapshots)"),
-    );
-    if (!parsedCols.success || parsedCols.data.length === 0) return;
-
-    const colNames = new Set(parsedCols.data.map((col) => col.name));
-
-    const alterStmts: string[] = [];
-    if (!colNames.has("inputTokens")) {
-      alterStmts.push(
-        "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
-      );
-    }
-    if (!colNames.has("outputTokens")) {
-      alterStmts.push(
-        "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
-      );
-    }
-    if (alterStmts.length === 0) return;
-
     const migrate = db.transaction(() => {
-      for (const stmt of alterStmts) {
-        db.exec(stmt);
+      const parsedCols = TableInfoColsSchema.safeParse(
+        db.pragma("table_info(metrics_snapshots)"),
+      );
+      if (!parsedCols.success || parsedCols.data.length === 0) return;
+
+      const colNames = new Set(parsedCols.data.map((col) => col.name));
+
+      if (!colNames.has("inputTokens")) {
+        db.exec(
+          "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
+        );
+      }
+      if (!colNames.has("outputTokens")) {
+        db.exec(
+          "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
+        );
       }
     });
     migrate.immediate();

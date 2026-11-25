@@ -4,8 +4,9 @@
  * Tests code validation, rate limiting, result sanitization, and audit logging.
  */
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
+import { logger } from "../../src/utils/logger/index.js";
 
 describe("CodeModeSecurityManager", () => {
   let security: CodeModeSecurityManager;
@@ -374,6 +375,84 @@ describe("CodeModeSecurityManager", () => {
 
     it("should not throw when no entries exist", () => {
       expect(() => security.cleanupRateLimits()).not.toThrow();
+    });
+  });
+
+  // ===========================================================================
+  // global secret redaction & lifecycle cleanup
+  // ===========================================================================
+
+  describe("secret redaction & close", () => {
+    it("redacts multiple secrets in codePreview, error, and stack", () => {
+      const warnSpy = vi.spyOn(logger, "warning").mockImplementation(() => {});
+      const record = security.createExecutionRecord(
+        "const a = 'Bearer secretTokenOne'; const b = 'sk-secretTokenTwo';",
+        {
+          success: false,
+          error: "bad token=alphaSecret123 and password=betaSecret456",
+          stack: "at ghp_firstToken123\nat ghp_secondToken456",
+          metrics: { wallTimeMs: 1, cpuTimeMs: 1, memoryUsedMb: 0 },
+        },
+        false,
+      );
+
+      expect(record.codePreview).not.toContain("secretTokenOne");
+      expect(record.codePreview).not.toContain("secretTokenTwo");
+
+      security.auditLog(record);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const [msg, ctx] = warnSpy.mock.calls[0] ?? [];
+      expect(msg).not.toContain("alphaSecret123");
+      expect(msg).not.toContain("betaSecret456");
+      expect((ctx as { stack?: string }).stack).not.toContain("ghp_firstToken123");
+      expect((ctx as { stack?: string }).stack).not.toContain("ghp_secondToken456");
+      warnSpy.mockRestore();
+    });
+
+    it("awaits in-flight lazy Redis initialization during close()", async () => {
+      const quit = vi.fn().mockResolvedValue("OK");
+      let resolveConnect!: () => void;
+      let signalConnectCalled!: () => void;
+      const connectCalled = new Promise<void>((resolve) => {
+        signalConnectCalled = resolve;
+      });
+      const connect = vi.fn(() => {
+        signalConnectCalled();
+        return new Promise<void>((resolve) => {
+          resolveConnect = resolve;
+        });
+      });
+      const mockClient = {
+        isOpen: true,
+        on: vi.fn(),
+        incr: vi.fn(),
+        pExpire: vi.fn(),
+        get: vi.fn(),
+        connect,
+        quit,
+      };
+      vi.doMock("redis", () => ({
+        createClient: vi.fn(() => mockClient),
+      }));
+
+      const prevRedisUrl = process.env["REDIS_URL"];
+      process.env["REDIS_URL"] = "redis://localhost:6379";
+      try {
+        const mgr = new CodeModeSecurityManager();
+        await connectCalled;
+        const closePromise = mgr.close();
+        resolveConnect();
+        await closePromise;
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(quit).toHaveBeenCalledTimes(1);
+      } finally {
+        if (prevRedisUrl === undefined) {
+          delete process.env["REDIS_URL"];
+        } else {
+          process.env["REDIS_URL"] = prevRedisUrl;
+        }
+        vi.doUnmock("redis");
+      }
     });
   });
 });

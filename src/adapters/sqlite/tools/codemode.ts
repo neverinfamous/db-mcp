@@ -425,3 +425,10 @@ export function cleanupCodeMode(): void {
     });
   }
 }
+
+/**
+ * Close the shared CodeModeSecurityManager (timer + optional Redis client).
+ */
+export async function closeCodeModeSecurity(): Promise<void> {
+  await security.close();
+}

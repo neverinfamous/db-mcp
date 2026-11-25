@@ -101,6 +101,39 @@ describe("SystemDb", () => {
       );
     });
 
+    it("checks table_info inside the immediate transaction to prevent cold-start races", async () => {
+      const events: string[] = [];
+      mockTransaction.mockImplementationOnce((fn: () => void) => {
+        events.push("transaction");
+        mockImmediate.mockImplementationOnce(() => {
+          events.push("immediate:start");
+          fn();
+          events.push("immediate:end");
+        });
+        return { immediate: mockImmediate };
+      });
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "table_info(metrics_snapshots)") {
+          events.push("pragma:table_info");
+          return [
+            { name: "id" },
+            { name: "tool" },
+            { name: "inputTokens" },
+            { name: "outputTokens" },
+          ];
+        }
+        return undefined;
+      });
+
+      await systemDb.init();
+      expect(events).toEqual([
+        "transaction",
+        "immediate:start",
+        "pragma:table_info",
+        "immediate:end",
+      ]);
+    });
+
     it("should initialize with file path and create directories", async () => {
       systemDb = new SystemDb({ dbPath: "path/to/db.sqlite" });
       await expect(systemDb.init()).resolves.not.toThrow();

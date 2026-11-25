@@ -12,7 +12,7 @@ import {
   type ExecutionRecord,
   type SandboxResult,
 } from "./types.js";
-import { SENSITIVE_KEY_PATTERN, redactObject } from "../utils/redaction.js";
+import { redactObject, redactString } from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { sanitizePromptInjection } from "../utils/index.js";
 
@@ -123,7 +123,9 @@ export class CodeModeSecurityManager {
     string,
     { count: number; resetTime: number }
   >();
-  private redisClient?: LazyRedisClient;
+  private redisClient?: LazyRedisClient | undefined;
+  private redisInitPromise?: Promise<void> | undefined;
+  private closed = false;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(config?: Partial<SecurityConfig>) {
@@ -135,8 +137,9 @@ export class CodeModeSecurityManager {
     this.cleanupTimer.unref();
     const redisUrl = process.env["REDIS_URL"];
     if (redisUrl !== undefined && redisUrl !== "") {
-      void import("redis")
-        .then(({ createClient }) => {
+      this.redisInitPromise = import("redis")
+        .then(async ({ createClient }) => {
+          if (this.closed) return;
           const client = createClient({ url: redisUrl });
           client.on("error", (err: unknown) => {
             logger.error("Redis client error in CodeModeSecurityManager", {
@@ -145,7 +148,7 @@ export class CodeModeSecurityManager {
             });
           });
           this.redisClient = client;
-          return client.connect();
+          await client.connect();
         })
         .catch((err: unknown) => {
           logger.error("Redis connection failed in CodeModeSecurityManager", {
@@ -353,10 +356,10 @@ export class CodeModeSecurityManager {
       logger.info(`Code execution completed: ${safePreview}...`, logContext);
     } else {
       const safeError = result.error
-        ? result.error.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]")
+        ? redactString(result.error)
         : "unknown error";
       const safeStack = result.stack
-        ? result.stack.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]")
+        ? redactString(result.stack)
         : undefined;
 
       logger.warning(`Code execution failed: ${safeError}`, {
@@ -376,7 +379,7 @@ export class CodeModeSecurityManager {
     readonly: boolean,
     clientId?: string,
   ): ExecutionRecord {
-    const redactedCode = code.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]");
+    const redactedCode = redactString(code);
     return {
       id: crypto.randomUUID(),
       clientId,
@@ -405,9 +408,14 @@ export class CodeModeSecurityManager {
    * Release rate-limit cleanup timer and any open Redis connection.
    */
   async close(): Promise<void> {
+    this.closed = true;
     if (this.cleanupTimer !== null) {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;
+    }
+    if (this.redisInitPromise) {
+      await this.redisInitPromise;
+      this.redisInitPromise = undefined;
     }
     if (this.redisClient?.isOpen) {
       try {
@@ -419,5 +427,6 @@ export class CodeModeSecurityManager {
         });
       }
     }
+    this.redisClient = undefined;
   }
 }

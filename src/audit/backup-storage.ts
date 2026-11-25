@@ -204,8 +204,21 @@ export async function listSnapshotFiles(
     // Sort newest first by parsing timestamp from filename, but lexicographical works for ISO timestamps
     snapshotFiles.sort((a, b) => b.localeCompare(a));
 
-    const total = snapshotFiles.length;
-    const targetFiles = snapshotFiles.slice(offset, offset + limit);
+    const statResults = await Promise.allSettled(
+      snapshotFiles.map(async (file) => {
+        const st = await lstat(join(snapshotDir, file));
+        return !st.isSymbolicLink() && st.isFile() ? file : null;
+      }),
+    );
+    const regularFiles: string[] = [];
+    for (const res of statResults) {
+      if (res.status === "fulfilled" && res.value !== null) {
+        regularFiles.push(res.value);
+      }
+    }
+
+    const total = regularFiles.length;
+    const targetFiles = regularFiles.slice(offset, offset + limit);
 
     const readResults = await Promise.allSettled(
       targetFiles.map(async (file) => ({

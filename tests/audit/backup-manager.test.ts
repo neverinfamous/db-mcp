@@ -617,4 +617,39 @@ describe("BackupManager", () => {
     expect(stats.count).toBe(1);
     expect(stats.totalSizeKB).toBe(2);
   });
+
+  it("excludes symlinks and non-files from listSnapshots total count", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+
+    vi.mocked(fs.readdir).mockResolvedValueOnce([
+      "valid.snapshot.json.gz",
+      "symlink.snapshot.json.gz",
+      "dir.snapshot.json",
+    ] as never);
+    vi.mocked(fs.lstat).mockImplementation(async (p) => {
+      const s = p.toString();
+      if (s.includes("symlink")) {
+        return { isSymbolicLink: () => true, isFile: () => false } as never;
+      }
+      if (s.includes("dir")) {
+        return { isSymbolicLink: () => false, isFile: () => false } as never;
+      }
+      return { isSymbolicLink: () => false, isFile: () => true } as never;
+    });
+    vi.mocked(fs.readFile).mockResolvedValueOnce(
+      Buffer.from(
+        JSON.stringify({
+          metadata: { timestamp: "2026-01-01", target: "t" },
+          ddl: "CREATE TABLE t (id INT)",
+        }),
+      ),
+    );
+
+    const { snapshots, total } = await manager.listSnapshots();
+    expect(snapshots).toHaveLength(1);
+    expect(total).toBe(1);
+  });
 });

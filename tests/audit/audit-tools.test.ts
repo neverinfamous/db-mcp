@@ -10,6 +10,8 @@ import { registerDiffBackupTool } from "../../src/server/registration/audit-tool
 import { registerGetBackupTool } from "../../src/server/registration/audit-tools/backup/get-backup.js";
 import { registerRestoreBackupTool } from "../../src/server/registration/audit-tools/backup/restore-backup.js";
 import { registerAuditSearchTool } from "../../src/server/registration/audit-tools/search.js";
+import { registerAuditResource } from "../../src/server/registration/audit-tools/resource.js";
+import { InsufficientScopeError } from "../../src/auth/errors.js";
 import type { AuditLogger } from "../../src/audit/logger.js";
 import { registerToolImpl } from "../../src/adapters/registration/tools.js";
 import { runWithAuthContext } from "../../src/auth/auth-context.js";
@@ -423,6 +425,51 @@ describe("Audit Backup Tool Hardening", () => {
       expect(redacted["tokenEstimate"]).toBe(42);
       const deepVal = ((((((redacted["a"] as Record<string, unknown>)["b"] as Record<string, unknown>)["c"] as Record<string, unknown>)["d"] as Record<string, unknown>)["e"] as Record<string, unknown>)["f"]);
       expect(deepVal).toBe("[REDACTED_DEPTH]");
+    });
+  });
+
+  describe("sqlite://audit resource scope enforcement", () => {
+    it("rejects non-admin auth contexts and allows admin or full scopes", async () => {
+      let capturedHandler:
+        | (() => Promise<{ contents: { uri: string; text: string }[] }>)
+        | undefined;
+      const mockServer = {
+        registerResource: (
+          _name: string,
+          _uri: string,
+          _meta: unknown,
+          handler: () => Promise<{ contents: { uri: string; text: string }[] }>,
+        ) => {
+          capturedHandler = handler;
+        },
+      } as unknown as McpServer;
+      const fakeAuditLogger = {
+        recent: vi.fn().mockResolvedValue([]),
+      } as unknown as AuditLogger;
+
+      registerAuditResource(mockServer, fakeAuditLogger, null);
+      if (!capturedHandler) {
+        throw new Error("Expected registerResource callback to be captured");
+      }
+      const handler = capturedHandler;
+
+      await expect(
+        runWithAuthContext({ authenticated: true, scopes: ["read"] }, () =>
+          handler(),
+        ),
+      ).rejects.toThrow(InsufficientScopeError);
+
+      const adminRes = await runWithAuthContext(
+        { authenticated: true, scopes: ["admin"] },
+        () => handler(),
+      );
+      expect(adminRes.contents[0]?.uri).toBe("sqlite://audit");
+
+      const fullRes = await runWithAuthContext(
+        { authenticated: true, scopes: ["full"] },
+        () => handler(),
+      );
+      expect(fullRes.contents[0]?.uri).toBe("sqlite://audit");
     });
   });
 });
