@@ -140,7 +140,7 @@ jobs:
       - name: Smoke test — HTTP transport starts and responds
         run: |
           # Run the container in HTTP mode, verify health endpoint
-          docker run --rm -d --name smoke-http -p 3000:3000 smoke-test:latest \
+          docker run --rm -d --name smoke-http -e FORCE_IN_MEMORY_RATE_LIMIT=true -p 3000:3000 smoke-test:latest \
             --transport http --port 3000 --server-host 0.0.0.0 --no-auth-enforcement --allowed-io-roots /tmp --sqlite /tmp/test.db
           sleep 5
           if ! docker ps --filter name=smoke-http --format '{{.Status}}' | grep -q "Up"; then
@@ -161,7 +161,7 @@ jobs:
       - name: Smoke test — native SQLite backend starts
         run: |
           # Verify better-sqlite3 native bindings load correctly on this platform
-          docker run --rm -d --name smoke-native -p 3001:3000 smoke-test:latest \
+          docker run --rm -d --name smoke-native -e FORCE_IN_MEMORY_RATE_LIMIT=true -p 3001:3000 smoke-test:latest \
             --transport http --port 3000 --server-host 0.0.0.0 --no-auth-enforcement --allowed-io-roots /tmp --sqlite-native /tmp/test.db
           sleep 5
           if ! docker ps --filter name=smoke-native --format '{{.Status}}' | grep -q "Up"; then
@@ -338,7 +338,7 @@ jobs:
 
       - name: Inspect manifest
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.version }}
+          docker buildx imagetools inspect "$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
 
       - name: Inject Version into DOCKER_README
         if: startsWith(github.ref, 'refs/tags/v')

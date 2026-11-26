@@ -15,7 +15,7 @@
   "databases": [
     {
       "type": "sqlite",
-      "connectionString": "./data/demo.db"
+      "connectionString": "/app/data/demo.db"
     }
   ],
   "allowedIoRoots": ["/app/data"],

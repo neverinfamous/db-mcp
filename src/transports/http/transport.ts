@@ -11,7 +11,7 @@
  */
 
 import express from "express";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { oauthErrorHandler } from "../../auth/middleware/index.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
@@ -92,6 +92,48 @@ export function registerPrometheusMetricsEndpoint(
 // =============================================================================
 // HTTP Transport
 // =============================================================================
+
+function handleTerminalHttpError(
+  err: unknown,
+  _req: Request,
+  res: Response,
+  _next: NextFunction,
+): void {
+  if (res.headersSent) return;
+  const errType =
+    typeof err === "object" && err !== null && "type" in err
+      ? err.type
+      : undefined;
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? err.status
+      : undefined;
+  if (
+    errType === "entity.parse.failed" ||
+    (err instanceof SyntaxError && status === 400)
+  ) {
+    res.status(400).json({
+      error: "invalid_request",
+      error_description: "Malformed JSON request body",
+    });
+    return;
+  }
+  if (errType === "entity.too.large" || status === 413) {
+    res.status(413).json({
+      error: "payload_too_large",
+      error_description: "Request body exceeds maximum allowed size",
+    });
+    return;
+  }
+  logger.error("Unhandled HTTP transport error", {
+    code: ERROR_CODES.SERVER.TRANSPORT_ERROR.full,
+    error: err instanceof Error ? err : new Error(String(err)),
+  });
+  res.status(500).json({
+    error: "internal_error",
+    error_description: "Internal server error",
+  });
+}
 
 /**
  * HTTP Transport for MCP with OAuth 2.1 integration.
@@ -204,6 +246,7 @@ export class HttpTransport {
     }
 
     this.state.app.use(oauthErrorHandler);
+    this.state.app.use(handleTerminalHttpError);
     this.state.app.use((_req: Request, res: Response) => {
       res.status(404).json({ error: "Not found" });
     });

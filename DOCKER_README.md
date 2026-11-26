@@ -187,7 +187,7 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL)                               |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
-| `MCP_CODEMODE_RATE_LIMIT`   | `10`        | Max `sqlite_execute_code` executions per minute per client                     |
+| `MCP_CODEMODE_RATE_LIMIT`   | `60`        | Max `sqlite_execute_code` executions per minute per client                     |
 | `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
 | `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
 | `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
@@ -209,12 +209,13 @@ For remote access or web-based clients (pass `-e MCP_AUTH_TOKEN=...`, OAuth flag
 ```bash
 docker run --rm -p 3000:3000 \
   -e MCP_AUTH_TOKEN=replace-me \
+  -e FORCE_IN_MEMORY_RATE_LIMIT=true \
   -v ./data:/app/data \
   writenotenow/db-mcp:latest \
   --transport http --port 3000 --server-host 0.0.0.0 --sqlite-native /app/data/database.db --allowed-io-roots /app/data
 ```
 
-> **Important:** Use `--server-host 0.0.0.0` to bind to all interfaces. Without this, the server may only listen on `localhost` inside the container. Add `--stateless` for serverless deployments (disables `GET /mcp` notification streams and session management).
+> **Important:** Use `--server-host 0.0.0.0` to bind to all interfaces. Without this, the server may only listen on `localhost` inside the container. Add `--stateless` for serverless deployments (disables `GET /mcp` notification streams and session management). Pass `-e REDIS_URL=...` instead of `FORCE_IN_MEMORY_RATE_LIMIT=true` for distributed multi-instance production (including production stdio Code Mode containers).
 
 **Endpoints:**
 
@@ -235,6 +236,7 @@ Full OAuth 2.1 with RFC 9728/8414 compliance:
 
 ```bash
 docker run --rm -p 3000:3000 \
+  -e FORCE_IN_MEMORY_RATE_LIMIT=true \
   -v ./data:/app/data \
   writenotenow/db-mcp:latest \
   --transport http --port 3000 --server-host 0.0.0.0 \

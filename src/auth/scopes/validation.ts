@@ -1,5 +1,13 @@
 import { BASE_SCOPES, SCOPES } from "./constants.js";
 
+export function isAuditResourceUri(rawUri: string): boolean {
+  try {
+    return new URL(rawUri).toString().toLowerCase().startsWith("sqlite://audit");
+  } catch {
+    return rawUri.trim().toLowerCase().startsWith("sqlite://audit");
+  }
+}
+
 export function isValidScope(scope: string): boolean {
   // Check base scopes
   if ((BASE_SCOPES as readonly string[]).includes(scope)) {

@@ -18,6 +18,7 @@ import {
   scopesGrantToolAccess,
   hasAdminScope,
   hasReadScope,
+  isAuditResourceUri,
 } from "../../auth/scopes/index.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { ConfigurationError } from "../../utils/errors/classes.js";
@@ -259,7 +260,7 @@ function enforceRpcCallScope(
       return false;
     }
     const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
-    const requiredScope = resourceUri.toLowerCase().startsWith("sqlite://audit")
+    const requiredScope = isAuditResourceUri(resourceUri)
       ? "admin"
       : "read";
     const hasAccess =

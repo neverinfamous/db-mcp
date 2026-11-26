@@ -46,8 +46,7 @@ You are auditing documentation for the **db-mcp** project — a robust SQLite MC
 ## Step 1: Understand Recent Changes
 
 1. Read the PR diff to understand what code changed.
-2. Read the recent entries in `CHANGELOG.md` (only the latest/unreleased top section, since the file is long).
-3. Read the latest release notes file from `releases/` (the one with the highest version number).
+2. Read the latest release notes file from `releases/` (the one with the highest version number; `CHANGELOG.md` points to git history and `releases/`).
 
 ## Step 2: Audit README.md
 

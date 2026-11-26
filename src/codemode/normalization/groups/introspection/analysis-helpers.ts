@@ -53,6 +53,26 @@ export const stripIntrospectionQuotes = (s: string): string =>
     .replace(/^["'`[]|["'`\]]$/g, "")
     .trim();
 
+const FORBIDDEN_NORM_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function safeAssignNormalizedKeys(
+  target: Record<string, unknown>,
+  rec: Record<string, unknown>,
+  onlyIfUndefined = false,
+): void {
+  for (const [k, v] of Object.entries(rec)) {
+    if (FORBIDDEN_NORM_KEYS.has(k)) continue;
+    if (!onlyIfUndefined || target[k] === undefined) {
+      Object.defineProperty(target, k, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+}
+
 const applySnakeRecordDefaults = (
   target: Record<string, unknown>,
   rec: Record<string, unknown>,
@@ -62,12 +82,14 @@ const applySnakeRecordDefaults = (
     const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
-    if (onlyIfUndefined) {
-      if (target[camelKey] === undefined) {
-        target[camelKey] = v;
-      }
-    } else {
-      target[camelKey] ??= v;
+    if (FORBIDDEN_NORM_KEYS.has(camelKey)) continue;
+    if (onlyIfUndefined ? target[camelKey] === undefined : target[camelKey] === undefined) {
+      Object.defineProperty(target, camelKey, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
 };
@@ -377,10 +399,10 @@ const extractAnalysisOptsAndPosArgs = (
     }
     if (isIntrospectionMapLike(item)) {
       hasExtractedOpts = true;
-      Object.assign(mergedOpts, mapToIntrospectionRecord(item));
+      safeAssignNormalizedKeys(mergedOpts, mapToIntrospectionRecord(item));
     } else if (isPlainAnalysisRecord(item)) {
       hasExtractedOpts = true;
-      Object.assign(mergedOpts, item);
+      safeAssignNormalizedKeys(mergedOpts, item);
     } else {
       posArgs.push(item);
     }

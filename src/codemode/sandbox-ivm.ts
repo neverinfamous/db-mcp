@@ -377,9 +377,9 @@ export async function executeIsolatedVm(
     errorMsg = error instanceof Error ? error.message : String(error);
   } finally {
     rpcState.ended = true;
-    // Wait for all active RPCs to finish to prevent isolated-vm from crashing the process
-    // if an isolate is disposed while host promises are still pending.
-    await waitForPendingRpcs(rpcState, Math.min(effectiveTimeout, 5_000));
+    // Wait for active host RPCs to settle (up to 5s regardless of short sandbox timeoutMs)
+    // to prevent isolated-vm from crashing when disposing an isolate with pending host promises.
+    await waitForPendingRpcs(rpcState, 5_000);
     for (const ref of refCleanup) releaseSafely(ref);
     releaseSafely(logRef);
     releaseSafely(script);

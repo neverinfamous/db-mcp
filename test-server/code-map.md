@@ -53,7 +53,7 @@ src/
 ├── constants/
 │   ├── sqlite-pragmas.ts           # SQLite PRAGMA allowlist & safety metadata
 │   └── server-instructions/        # Generated .ts modules + markdown/*.md SSoT for INSTRUCTIONS & HELP_CONTENT
-│       ├── index.ts                # Generated: slim INSTRUCTIONS constant (~680 chars) + HELP_CONTENT map
+│       ├── index.ts                # Generated: slim INSTRUCTIONS constant (~990 chars) + HELP_CONTENT map
 │       └── markdown/               # Source .md files for each help resource (run pnpm run generate:instructions)
 │           ├── overview.md         # Root slim overview
 │           ├── gotchas.md          # Common gotchas and critical usage patterns (sqlite://help)
@@ -73,7 +73,7 @@ src/
 │
 ├── filtering/
 │   ├── tool-constants.ts           # TOOL_GROUPS arrays, META_GROUPS shortcuts, group→tools map
-│   └── tool-filter.ts              # ToolFilter class — parse/apply --tool-filter expressions
+│   └── tool-filter.ts              # parseToolFilter, filterTools, isToolEnabled, getMetaGroupInfo
 │
 ├── observability/                  # System telemetry and sidecar databases
 │   ├── system-db.ts                # SystemDb — sidecar SQLite for internal metrics/audit storage
@@ -439,9 +439,9 @@ catch (error) {
 
 | What                               | Where                                  | Notes                                                                                                         |
 | ---------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Server instructions (agent prompt) | `src/constants/server-instructions/index.ts` | Generated: slim `INSTRUCTIONS` (~680 chars) + `HELP_CONTENT` map. Source: `server-instructions/markdown/*.md` |
+| Server instructions (agent prompt) | `src/constants/server-instructions/index.ts` | Generated: slim `INSTRUCTIONS` (~990 chars) + `HELP_CONTENT` map. Source: `server-instructions/markdown/*.md` |
 | Tool group arrays                  | `src/filtering/tool-constants.ts`      | `TOOL_GROUPS` map, `META_GROUPS` shortcuts                                                                    |
-| Tool filter logic                  | `src/filtering/tool-filter.ts`         | `ToolFilter` class                                                                                            |
+| Tool filter logic                  | `src/filtering/tool-filter.ts`         | `parseToolFilter`, `filterTools`, `isToolEnabled`                                                             |
 | JSON-RPC constants                 | `src/codemode/api-constants.ts`        | Error codes, method names for sandbox RPC                                                                     |
 | Logger error codes                 | `src/utils/logger/error-codes.ts`      | Module-prefixed codes (`DB_`, `AUTH_`, etc.)                                                                  |
 | Version SSoT                       | `src/version.ts`                       | Reads from `package.json` at runtime. Both adapters `import { VERSION }` — **never hardcode version strings** |
@@ -457,7 +457,7 @@ catch (error) {
 | **Schema Cache**        | `SchemaManager` caches table/column metadata with configurable TTL. Auto-invalidates on DDL ops.                                                                                                                                                                                                                                                        |
 | **Connection Pooling**  | Stateful PRAGMAs or ATTACH DATABASE must use `executeQuery` (writer connection) instead of `executeReadQuery` (reader connections) to be visible across operations in WAL mode.                                                                                                                                                                         |
 | **Code Mode Bridge**    | `sqlite.*` API in `isolated-vm` V8 isolate (`"use strict";` + `Object.create(null)` namespaces). All 13 domain groups exposed (`core`, `schema`, `performance`, `monitoring`, `json`, `text`, `stats`, `vector`, `geo`, `admin`, `transactions`, `introspection`, `migration`). |
-| **Tool Filtering**      | `ToolFilter` parses `--tool-filter` string → whitelist/blacklist of tool names. `codemode` auto-injected unless excluded (`-codemode`, `-all`, or meta-groups such as `-starter`). Help resources filtered to match enabled groups. |
+| **Tool Filtering**      | `parseToolFilter()` parses `--tool-filter` string → whitelist/blacklist of tool names. `codemode` auto-injected unless excluded (`-codemode`, `-all`, or meta-groups such as `-starter`). Help resources filtered to match enabled groups. |
 | **Output Schemas**      | All Zod output schemas live in `schemas/` with named exports — **never inline** in handler files. Handlers import from `../../schemas/core.js` (or group-specific file). All schemas extend `ErrorFieldsMixin.shape`. Domain-specific fields are optional so error responses pass validation. Enforced by `tests/adapters/tool-output-schemas.test.ts`. |
 | **Schema Prefix Fallback** | `parseTableReference()` must be used to extract the schema before executing `PRAGMA table_info` when handling `isColError` for `WITHOUT ROWID` tables, because `PRAGMA table_info("schema.table")` is a syntax error. For composite primary keys, `__mcp_rowid__` is returned as a `json_array` of the primary key columns. |
 | **Input Coercion**      | All numeric params use `z.preprocess(coerceNumber, ...)` so wrong-type strings fall to defaults. All boolean params use `z.preprocess(coerceBoolean, ...)` to handle HTTP string conversion. Required enums use `z.string()` + handler validation. Optional enums use `coerceEnumValues()` factory. Array params coerce non-arrays to empty arrays for SDK `.partial()` compatibility.                                                              |

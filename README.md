@@ -437,7 +437,7 @@ MCP prompts provide AI-assisted database workflows:
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
-| `MCP_CODEMODE_RATE_LIMIT`   | `10`        | Max `sqlite_execute_code` executions per minute per client                     |
+| `MCP_CODEMODE_RATE_LIMIT`   | `60`        | Max `sqlite_execute_code` executions per minute per client                     |
 | `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
 | `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
 | `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
@@ -537,6 +537,7 @@ node dist/cli.js \
 ```bash
 docker run --rm -p 3000:3000 \
   -e MCP_AUTH_TOKEN=replace-me \
+  -e FORCE_IN_MEMORY_RATE_LIMIT=true \
   -v ./data:/app/data \
   writenotenow/db-mcp:latest \
   --transport http --port 3000 --server-host 0.0.0.0 \

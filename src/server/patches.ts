@@ -6,7 +6,7 @@ import {
   getRequiredScopeForTool,
   scopesGrantToolAccess,
 } from "../auth/scopes/enforcement.js";
-import { hasAdminScope, hasReadScope } from "../auth/scopes/validation.js";
+import { hasAdminScope, hasReadScope, isAuditResourceUri } from "../auth/scopes/validation.js";
 import { InsufficientScopeError } from "../auth/errors.js";
 import { redactString } from "../utils/redaction.js";
 import { sanitizePromptInjection } from "../utils/index.js";
@@ -233,10 +233,7 @@ function wrapResourcesReadHandler(
       "uri" in request.params &&
       typeof request.params.uri === "string"
     ) {
-      const isAdminRes = request.params.uri
-        .trim()
-        .toLowerCase()
-        .startsWith("sqlite://audit");
+      const isAdminRes = isAuditResourceUri(request.params.uri);
       if (isAdminRes && !hasAdminScope(authCtx.scopes)) {
         throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
       }

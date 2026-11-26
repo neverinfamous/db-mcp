@@ -89,6 +89,14 @@ function preprocessPercentileArgs(initialArgs: unknown[]): unknown[] {
   return args;
 }
 
+function assignSafeEntries(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  for (const [rk, rv] of Object.entries(source)) {
+    if (rk !== "__proto__" && rk !== "constructor" && rk !== "prototype") {
+      Object.defineProperty(target, rk, { value: rv, enumerable: true, writable: true, configurable: true });
+    }
+  }
+}
+
 export function normalizeStatsPercentile(
   state: PositionalNormalizationState,
   methodName: string,
@@ -116,7 +124,7 @@ export function normalizeStatsPercentile(
       if (idx < args.length) {
         const rem = args[idx];
         if (isRecord(rem) && hasWhereOptionKey(rem)) {
-          Object.assign(result, rem);
+          assignSafeEntries(result, rem);
         } else {
           result["conditions"] = rem;
         }

@@ -688,6 +688,18 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       });
       expect(leadingSpaceAudit.status).toBe(403);
 
+      const controlCharAudit = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 5,
+          method: "resources/read",
+          params: { uri: "sqlite://au\tdit" },
+        }),
+      });
+      expect(controlCharAudit.status).toBe(403);
+
       const extraNonStringUri = await fetch(`${baseUrl}/mcp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

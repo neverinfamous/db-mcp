@@ -30,7 +30,7 @@ export function sanitizeErrorMessage(msg: string): string {
 
   return msg
     .replace(/[a-zA-Z]:\\[^:\n]*\\/g, "<redacted_path>\\")
-    .replace(/(?<![a-zA-Z0-9_])(file:|sqlite:|\/)[^:\s]+(\/[^:\s]*)/g, "<redacted_path>")
+    .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/[^/\s:]+\/[^:\s]*)/g, "<redacted_path>")
     .replace(
       /([a-zA-Z0-9+.-]+:\/\/[^:]+:)[^@\s]+(@)/g,
       "$1<redacted_credential>$2",
@@ -167,6 +167,16 @@ export function formatHandlerError(
   if (error instanceof DbMcpError) {
     const res = error.toResponse();
     res.error = sanitizeErrorMessage(res.error);
+    if (res.suggestion !== undefined) {
+      res.suggestion = sanitizeErrorMessage(res.suggestion);
+    }
+    if (res.details !== undefined) {
+      const sanitizedDetails: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(res.details)) {
+        sanitizedDetails[k] = typeof v === "string" ? sanitizeErrorMessage(v) : v;
+      }
+      res.details = sanitizedDetails;
+    }
     return res;
   }
 

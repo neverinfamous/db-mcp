@@ -5,7 +5,7 @@ import type { ResourceDefinition, RequestContext } from "../../types/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
-import { hasAdminScope, hasReadScope } from "../../auth/scopes/index.js";
+import { hasAdminScope, hasReadScope, isAuditResourceUri } from "../../auth/scopes/index.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
@@ -24,7 +24,7 @@ function enforceResourceScope(uri: string): void {
   if (!authCtx) return;
 
   const scopes = authCtx.scopes;
-  const isAdminRes = uri.trim().toLowerCase().startsWith("sqlite://audit");
+  const isAdminRes = isAuditResourceUri(uri);
   if (isAdminRes && !hasAdminScope(scopes)) {
     throw new InsufficientScopeError("admin", scopes);
   }

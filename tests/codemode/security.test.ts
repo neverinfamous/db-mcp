@@ -120,6 +120,8 @@ describe("CodeModeSecurityManager", () => {
         "const x = " + "[constructor".repeat(600) + ";",
         "const y = obj" + "[a+".repeat(600) + ";",
         "const z = " + "[`prefix${x}".repeat(600) + ";",
+        "const w = [" + "+".repeat(10000) + ";",
+        "const u = [`" + "${".repeat(5000) + ";",
       ];
       const start = performance.now();
       for (const p of payloads) {
@@ -127,6 +129,11 @@ describe("CodeModeSecurityManager", () => {
         expect(typeof res.valid).toBe("boolean");
       }
       expect(performance.now() - start).toBeLessThan(200);
+    });
+
+    it("does not allow RegExp literals with // or /* to mask blocked patterns in stripJsComments", () => {
+      expect(security.validateCode('/https?:\\/\\//; fetch("https://evil.example");').valid).toBe(false);
+      expect(security.validateCode('/\\/\\*/; new Proxy({}, {});').valid).toBe(false);
     });
 
     it("should short-circuit and return the first violation", () => {

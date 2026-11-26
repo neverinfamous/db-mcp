@@ -1,3 +1,4 @@
+import nodeFs from "node:fs";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -40,10 +41,21 @@ function isBackupCapableDb(db: unknown): db is BackupCapableDb {
   );
 }
 
-function isSamePathNormalized(a: string, b: string): boolean {
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+function safeRealpath(p: string): string {
+  try {
+    return nodeFs.realpathSync(p);
+  } catch {
+    return nodePath.resolve(p);
+  }
+}
+
+function isSameFileOrRealpath(a: string, b: string): boolean {
+  const norm = (p: string): string =>
+    process.platform === "win32" ? nodePath.resolve(p).toLowerCase() : nodePath.resolve(p);
+  if (norm(a) === norm(b)) {
+    return true;
+  }
+  return norm(safeRealpath(a)) === norm(safeRealpath(b));
 }
 
 function backupValidationError(
@@ -69,10 +81,7 @@ async function checkBackupNotAttached(
     const dbListResult = await adapter.executeQuery("PRAGMA database_list");
     for (const row of dbListResult.rows ?? []) {
       const attachedFile = rowString(row, "file");
-      if (
-        attachedFile &&
-        isSamePathNormalized(resolvedPath, nodePath.resolve(attachedFile))
-      ) {
+      if (attachedFile && isSameFileOrRealpath(resolvedPath, attachedFile)) {
         return backupValidationError(
           "Cannot backup to a currently attached database file. Detach it first or specify a different target path.",
           targetPath,
@@ -137,7 +146,7 @@ async function validateBackupTarget(
   const { resolvedPath } = pathOutcome;
 
   const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-  if (isSamePathNormalized(resolvedPath, configuredPath)) {
+  if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
     return {
       ok: false,
       errorResponse: backupValidationError(

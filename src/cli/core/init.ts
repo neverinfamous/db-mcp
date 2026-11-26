@@ -67,4 +67,7 @@ export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath
     throw new Error(`Refusing to write configuration through symbolic link '${fullPath}'`);
   }
   await fsModule.writeFile(fullPath, JSON.stringify(config, null, 2), { encoding: "utf-8", mode: 0o600 });
+  if ("chmod" in fsModule && typeof fsModule.chmod === "function") {
+    await fsModule.chmod(fullPath, 0o600);
+  }
 }

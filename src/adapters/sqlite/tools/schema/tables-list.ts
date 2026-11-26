@@ -237,27 +237,6 @@ function filterTablesBySearch(
     });
   }
 
-  const underscoreRegex = effectiveSearch.includes("_")
-    ? new RegExp(
-        "^" +
-          effectiveSearch
-            .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-            .replace(/_/g, "[\\s\\S]") +
-          "$",
-        "i",
-      )
-    : null;
-  const unquotedUnderscoreRegex =
-    rawUnquoted !== effectiveSearch && rawUnquoted.includes("_")
-      ? new RegExp(
-          "^" +
-            rawUnquoted
-              .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-              .replace(/_/g, "[\\s\\S]") +
-            "$",
-          "i",
-        )
-      : null;
   return tables.filter((t) => {
     const quotedName = needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name;
     const lowerName = t.name.toLowerCase();
@@ -265,12 +244,7 @@ function filterTablesBySearch(
     return (
       lowerName.includes(term) ||
       lowerQuoted.includes(term) ||
-      (unquotedTerm !== "" && lowerName.includes(unquotedTerm)) ||
-      (underscoreRegex !== null &&
-        (underscoreRegex.test(t.name) || underscoreRegex.test(quotedName))) ||
-      (unquotedUnderscoreRegex !== null &&
-        (unquotedUnderscoreRegex.test(t.name) ||
-          unquotedUnderscoreRegex.test(quotedName)))
+      (unquotedTerm !== "" && lowerName.includes(unquotedTerm))
     );
   });
 }

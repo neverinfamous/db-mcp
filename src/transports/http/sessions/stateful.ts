@@ -245,6 +245,8 @@ function handleGetRoute(
     req,
     res,
     touchSession,
+    undefined,
+    false,
   ).catch((error: unknown) => {
     logger.error("Error handling MCP GET request", {
       code: ERROR_CODES.SERVER.TRANSPORT_ERROR.full,

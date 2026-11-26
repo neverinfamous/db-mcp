@@ -290,5 +290,9 @@ databases:
     } finally {
       process.chdir(origCwd);
     }
+
+    const brandNewPath = path.join(pkgDir, "brand-new.config.json");
+    const created = await setConfigValue("port", "3123", { config: brandNewPath });
+    expect(JSON.parse(fs.readFileSync(created.filepath, "utf-8"))).toEqual({ port: 3123 });
   });
 });

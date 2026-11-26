@@ -77,9 +77,10 @@ export async function runWithSessionLock(
   res: Response,
   touchFn: (s: HttpTransportState, sid: string) => void,
   body?: unknown,
+  holdLock = true,
 ): Promise<void> {
   try {
-    if (sessionId) {
+    if (sessionId && holdLock) {
       const count = state.sessionLocks.get(sessionId) ?? 0;
       state.sessionLocks.set(sessionId, count + 1);
     }
@@ -90,11 +91,13 @@ export async function runWithSessionLock(
     }
   } finally {
     if (sessionId) {
-      const count = state.sessionLocks.get(sessionId) ?? 0;
-      if (count > 1) {
-        state.sessionLocks.set(sessionId, count - 1);
-      } else {
-        state.sessionLocks.delete(sessionId);
+      if (holdLock) {
+        const count = state.sessionLocks.get(sessionId) ?? 0;
+        if (count > 1) {
+          state.sessionLocks.set(sessionId, count - 1);
+        } else {
+          state.sessionLocks.delete(sessionId);
+        }
       }
       if (state.transports.has(sessionId)) {
         touchFn(state, sessionId);
@@ -278,7 +281,7 @@ export function startSessionSweepTimer(
       const isAbsExpired = ageMs > SESSION_ABSOLUTE_TTL_MS;
       const isIdleExpired = idleMs > SESSION_TIMEOUT_MS;
       if (!isAbsExpired && !isIdleExpired) continue;
-      if ((state.sessionLocks.get(sid) ?? 0) > 0) continue;
+      if (!isAbsExpired && (state.sessionLocks.get(sid) ?? 0) > 0) continue;
 
       if (state.transports.has(sid)) {
         logger.info(

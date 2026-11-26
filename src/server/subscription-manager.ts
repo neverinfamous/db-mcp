@@ -37,6 +37,9 @@ export class SubscriptionManager {
           throw new InsufficientScopeError(["read"], authCtx.scopes);
         }
         const uri = request.params.uri;
+        if (Buffer.byteLength(uri, "utf8") > 512) {
+          throw new ValidationError("Subscription resource URI exceeds maximum length");
+        }
         let sessionId =
           extra.sessionId ??
           extra.requestInfo?.headers["mcp-session-id"] ??
@@ -60,7 +63,7 @@ export class SubscriptionManager {
           ) &&
           !/^sqlite:\/\/table\/[^/]+\/schema$/.test(uri)
         ) {
-          throw new ValidationError(`Resource ${uri} is not subscribable`);
+          throw new ValidationError("Resource URI is not subscribable");
         }
 
         this.subscribe(uri, sessionId);
@@ -77,6 +80,9 @@ export class SubscriptionManager {
           throw new InsufficientScopeError(["read"], authCtx.scopes);
         }
         const uri = request.params.uri;
+        if (Buffer.byteLength(uri, "utf8") > 512) {
+          throw new ValidationError("Subscription resource URI exceeds maximum length");
+        }
         let sessionId =
           extra.sessionId ??
           extra.requestInfo?.headers["mcp-session-id"] ??
@@ -111,6 +117,15 @@ export class SubscriptionManager {
     }
 
     let sessions = this.subscriptions.get(uri);
+    if (!sessions?.has(sessionId)) {
+      let sessionTotal = 0;
+      for (const sids of this.subscriptions.values()) {
+        if (sids.has(sessionId)) sessionTotal++;
+      }
+      if (sessionTotal >= 100) {
+        throw new ValidationError("Maximum concurrent resource subscriptions per session reached");
+      }
+    }
     if (!sessions) {
       sessions = new Set<string>();
       this.subscriptions.set(uri, sessions);

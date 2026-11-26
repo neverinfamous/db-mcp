@@ -6,6 +6,8 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { hasReadScope } from "../../auth/scopes/index.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
+import { sanitizeErrorMessage } from "../../utils/errors/format.js";
+import { redactString } from "../../utils/redaction.js";
 import { ValidationError } from "../../utils/errors/classes.js";
 
 // Interface for adapter methods needed by prompt registration
@@ -143,7 +145,16 @@ export function registerPromptImpl(
       if (error instanceof ValidationError) {
         throw new McpError(ErrorCode.InvalidParams, error.message);
       }
-      throw error;
+      if (error instanceof McpError || error instanceof InsufficientScopeError) {
+        throw error;
+      }
+      const rawMsg = error instanceof Error ? error.message : String(error);
+      const cleaned = sanitizeErrorMessage(redactString(rawMsg));
+      const injected = sanitizePromptInjection(cleaned);
+      throw new McpError(
+        ErrorCode.InternalError,
+        typeof injected === "string" ? injected : cleaned,
+      );
     }
     const sanitizedResult = sanitizePromptInjection(result);
     return { messages: normalizePromptMessages(sanitizedResult) };

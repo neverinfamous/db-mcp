@@ -51,8 +51,7 @@ Run this command in your terminal:
 ## Step 2: Understand Recent Changes
 
 1. Read the PR diff to understand what code changed in the main repository.
-2. Read the recent entries in `CHANGELOG.md` (only the latest/unreleased top section, since the file is long).
-3. Read the latest release notes file from `releases/` (the one with the highest version number).
+2. Read the latest release notes file from `releases/` (the one with the highest version number; `CHANGELOG.md` points to git history and `releases/`).
 
 ## Step 3: Audit Core Wiki Pages
 
@@ -60,7 +59,7 @@ Examine the files in `/tmp/wiki` against the PR diff and unreleased changes:
 
 - **Configuration.md** / **Quick-Start.md** — CLI flags table and env var list must match `src/cli.ts` and `.env.example`.
 - **Home.md** — Module tree must match current `src/` directory structure or component layout.
-- **Code-Mode.md** — API groups table must match `src/filtering/tool-constants.ts` TOOL_GROUPS. Verify documentation of dynamic TS injection and runtime `.schema()` introspection.
+- **Code-Mode.md** — API groups table must match `src/filtering/tool-constants.ts` TOOL_GROUPS. Verify documentation of `sqlite.*` namespaces and runtime `.help()` discovery.
 - **Tool-Reference.md** — Tool parameters, counts, and type lists must match source schemas and code map.
 - **Resources-and-Prompts.md** — Must match resources and prompts defined in source code.
 - **Audit-Trail.md** — Must document current audit capabilities and log formats.

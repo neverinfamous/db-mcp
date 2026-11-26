@@ -15,6 +15,7 @@ import {
 import { redactObject, redactString } from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { sanitizePromptInjection } from "../utils/index.js";
+import { stripJsComments } from "./comment-stripper.js";
 
 interface LazyRedisClient {
   readonly isOpen: boolean;
@@ -24,89 +25,6 @@ interface LazyRedisClient {
   get(key: string): Promise<string | null>;
   quit(): Promise<unknown>;
   disconnect?: () => unknown;
-}
-
-type JsLexMode = "normal" | "single" | "double" | "template" | "lineComment" | "blockComment";
-
-function advanceQuotedLiteral(
-  code: string,
-  index: number,
-  quote: string,
-): { chunk: string; nextIndex: number; closed: boolean } {
-  const ch = code[index] ?? "";
-  if (ch === "\\" && index + 1 < code.length) {
-    return {
-      chunk: ch + (code[index + 1] ?? ""),
-      nextIndex: index + 1,
-      closed: false,
-    };
-  }
-  return { chunk: ch, nextIndex: index, closed: ch === quote };
-}
-
-/**
- * Strip JS line (`//`) and block (`/* ... *\/`) comments while preserving string
- * and template literals so URLs like `"https://..."` are not truncated and comment
- * insertion (`([]).\/*x*\/constructor(...)`) cannot evade static regex validation.
- */
-function stripJsComments(code: string): string {
-  let out = "";
-  let mode: JsLexMode = "normal";
-
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i] ?? "";
-    const next = code[i + 1] ?? "";
-
-    if (mode === "lineComment") {
-      if (ch === "\n" || ch === "\r") {
-        mode = "normal";
-        out += ch;
-      }
-      continue;
-    }
-
-    if (mode === "blockComment") {
-      if (ch === "*" && next === "/") {
-        mode = "normal";
-        out += " ";
-        i++;
-      } else if (ch === "\n" || ch === "\r") {
-        out += ch;
-      }
-      continue;
-    }
-
-    if (mode === "single" || mode === "double" || mode === "template") {
-      const quote = mode === "single" ? "'" : mode === "double" ? '"' : "`";
-      const step = advanceQuotedLiteral(code, i, quote);
-      out += step.chunk;
-      i = step.nextIndex;
-      if (step.closed) mode = "normal";
-      continue;
-    }
-
-    if (ch === "/" && next === "/") {
-      mode = "lineComment";
-      out += " ";
-      i++;
-      continue;
-    }
-
-    if (ch === "/" && next === "*") {
-      mode = "blockComment";
-      out += " ";
-      i++;
-      continue;
-    }
-
-    if (ch === "'") mode = "single";
-    else if (ch === '"') mode = "double";
-    else if (ch === "`") mode = "template";
-
-    out += ch;
-  }
-
-  return out;
 }
 
 function toRedactedError(err: unknown): Error {

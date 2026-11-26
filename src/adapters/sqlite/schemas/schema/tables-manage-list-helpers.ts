@@ -6,6 +6,14 @@ import {
   mapToRecord,
 } from "./tables-preprocess.js";
 
+const safeAssignPlain = (target: Record<string, unknown>, src: Record<string, unknown>): void => {
+  for (const [k, v] of Object.entries(src)) {
+    if (k !== "__proto__" && k !== "constructor" && k !== "prototype") {
+      Object.defineProperty(target, k, { value: v, enumerable: true, writable: true, configurable: true });
+    }
+  }
+};
+
 export const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v) && !isSetLike(v);
 
@@ -146,9 +154,9 @@ export const unwrapListByTableParams = (
   const strItems: string[] = [];
   for (const a of tupleArr) {
     if (isMapLike(a)) {
-      Object.assign(out, mapToRecord(a));
+      safeAssignPlain(out, mapToRecord(a));
     } else if (isPlainRecord(a)) {
-      Object.assign(out, a);
+      safeAssignPlain(out, a);
     } else if (isBoolLikeVal(a) && out[excludeKey] === undefined) {
       out[excludeKey] = a;
     } else if (typeof a === "string") {

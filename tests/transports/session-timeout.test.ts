@@ -134,4 +134,19 @@ describe("Session Timeout Enforcement", () => {
     expect(mockTransport.close).toHaveBeenCalled();
   });
 
+  it("evicts sessions exceeding SESSION_ABSOLUTE_TTL_MS even if a lock is held", () => {
+    const sessionId = "test-session-abs-locked";
+    const mockTransport = {
+      close: vi.fn(),
+    } as unknown as StreamableHTTPServerTransport;
+    state.transports.set(sessionId, mockTransport);
+    state.sessionCreatedAt.set(sessionId, Date.now());
+    touchSession(state, sessionId);
+    state.sessionLocks.set(sessionId, 1);
+
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000 + SESSION_SWEEP_INTERVAL_MS);
+    expect(mockTransport.close).toHaveBeenCalled();
+    expect(state.transports.has(sessionId)).toBe(false);
+  });
+
 });

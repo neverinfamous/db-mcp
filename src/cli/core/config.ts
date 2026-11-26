@@ -85,21 +85,32 @@ function resolveWritableConfigTarget(filepath: string): string {
   }
 }
 
+const SEARCH_CONFIG_PLACES = [
+  "package.json",
+  ".db-mcprc.json",
+  ".db-mcprc.yaml",
+  ".db-mcprc.yml",
+  "db-mcp.config.json",
+  "db-mcp.config.yaml",
+  "db-mcp.config.yml",
+];
+
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
   if (options.config?.trim() === "") {
     throw new Error("Config path cannot be blank");
   }
-  if (options.config !== undefined) {
-    resolveWritableConfigTarget(options.config);
-  }
+  const resolvedExplicitTarget =
+    options.config !== undefined ? resolveWritableConfigTarget(options.config) : undefined;
   const parts = key.split(".");
   if (parts.length === 0 || parts.some((p) => p.trim() === "" || FORBIDDEN_CONFIG_KEYS.has(p))) {
     throw new Error(`Invalid or unsafe configuration key: '${key}'`);
   }
 
-  const explorer = cosmiconfigSync("db-mcp");
-  const result = options.config
-    ? explorer.load(options.config)
+  const explorer = cosmiconfigSync("db-mcp", { searchPlaces: SEARCH_CONFIG_PLACES });
+  const result = resolvedExplicitTarget !== undefined
+    ? fsSync.existsSync(resolvedExplicitTarget)
+      ? explorer.load(resolvedExplicitTarget)
+      : null
     : explorer.search();
 
   let filepath = result?.filepath;
@@ -111,9 +122,9 @@ export async function setConfigValue(key: string, value: string, options: Config
   if (result && !result.isEmpty && isRecord(result.config)) {
     configObj = result.config;
   } else {
-    filepath = resolveWritableConfigTarget(
-      options.config || path.join(process.cwd(), "db-mcp.config.json"),
-    );
+    filepath =
+      resolvedExplicitTarget ??
+      resolveWritableConfigTarget(path.join(process.cwd(), "db-mcp.config.json"));
   }
 
   let parsedValue: unknown = value;
@@ -168,6 +179,7 @@ export async function setConfigValue(key: string, value: string, options: Config
         ? yaml.stringify(configObj)
         : JSON.stringify(configObj, null, 2);
     await fs.writeFile(filepath, serialized, { encoding: "utf-8", mode: 0o600 });
+    await fs.chmod(filepath, 0o600);
   }
 
   return { key, value: parsedValue, filepath: filepath ?? "" };

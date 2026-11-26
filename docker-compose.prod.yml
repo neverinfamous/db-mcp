@@ -43,17 +43,22 @@ services:
     environment:
       - NODE_ENV=production
       - ALLOWED_IO_ROOTS=/data
+      # Rate limiting: set REDIS_URL for distributed multi-instance deployments,
+      # or keep FORCE_IN_MEMORY_RATE_LIMIT=true for single-container operation.
+      - FORCE_IN_MEMORY_RATE_LIMIT=${FORCE_IN_MEMORY_RATE_LIMIT:-true}
+      # - REDIS_URL=redis://redis:6379
+      # Authentication (required for HTTP in production unless --no-auth-enforcement is passed):
+      # Configure OAuth 2.1 below OR supply MCP_AUTH_TOKEN via environment/.env
+      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN or switch to OAuth 2.1}
       # Observability & Audit (optional)
       # - METRICS_EXPORT=prometheus
       # - AUDIT_LOG=/data/audit.db
       # - AUDIT_READS=true
-      # OAuth 2.1 (recommended for production)
+      # OAuth 2.1 (recommended for multi-user production)
       # - OAUTH_ENABLED=true
       # - OAUTH_ISSUER=https://auth.example.com
       # - OAUTH_AUDIENCE=https://api.example.com
       # - OAUTH_JWKS_URI=https://auth.example.com/.well-known/jwks.json
-      # Simple bearer auth (single-tenant fallback)
-      # - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN}
 
     # ── Networking ──
     ports:

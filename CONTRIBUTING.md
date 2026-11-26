@@ -158,7 +158,6 @@ docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.d
 
 - **Strict mode** — `tsconfig.json` enforces strict TypeScript
 - **ESLint** — Run `pnpm run lint` to check, `pnpm run lint:fix` to auto-fix (when available)
-- **Prettier** — Formatting is handled automatically during the release workflow
 - **Type safety** — Avoid `any`; use proper types and Zod schemas
 - **Modularity** — Keep files under ~500 lines; split into sub-modules when approaching the limit
 - **Error handling** — Use structured `{success, error, code, category, suggestion, recoverable}` responses in tool handlers
@@ -179,7 +178,7 @@ Every tool must return structured error responses — never raw exceptions:
   "success": false,
   "error": "Descriptive message with context",
   "code": "MODULE_ERROR_CODE",
-  "category": "VALIDATION_ERROR",
+  "category": "validation",
   "suggestion": "Actionable remediation hint",
   "recoverable": true
 }
@@ -216,7 +215,7 @@ db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`,
 5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/markdown/*.md`, then run `pnpm run generate:instructions`)
 6. **Update the tool reference documentation** in `test-server/tool-reference.md` and the filtering constants in `src/filtering/tool-constants.ts`
 7. **Verify OAuth Scope** — ensure the new tool aligns with its group's defined OAuth 2.1 scope (`read`, `write`, or `admin`)
-8. **Update `CHANGELOG.md`** with your change (see [Changelog](#-changelog) below)
+8. **Document releases** — significant user-facing changes belong in git commit history (`feat`/`fix` scopes) and release notes under `releases/`
 
 ## 🐛 Bug Reports
 
@@ -251,7 +250,7 @@ Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
 - [ ] **Test** your changes (`pnpm run check && pnpm test`)
 - [ ] **Update documentation** if you changed APIs or behavior
 - [ ] **Add examples** for new features
-- [ ] **Update `CHANGELOG.md`** with your change
+- [ ] **Document releases** in commit messages / release notes (`releases/`)
 - [ ] **Check** that existing functionality still works
 
 ### PR Description Should Include
@@ -280,13 +279,7 @@ All checks must pass before merge. Security steps **hard-fail on fixable issues*
 
 ## 📄 Changelog
 
-Log all changes in **[`CHANGELOG.md`](CHANGELOG.md)** at the project root using [Keep a Changelog](https://keepachangelog.com/) format. Use the appropriate header:
-
-- `### Added` — new features or tools
-- `### Changed` — changes to existing functionality
-- `### Fixed` — bug fixes
-- `### Removed` — removed features
-- `### Security` — vulnerability fixes
+See **[`CHANGELOG.md`](CHANGELOG.md)** (which directs to git commit history and release notes under `releases/`). Use conventional commits (`feat`, `fix`, `docs`, `security`) so changes are captured cleanly.
 
 ## 🎯 Development Tips
 
