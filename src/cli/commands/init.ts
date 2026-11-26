@@ -81,9 +81,11 @@ async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
   } else if (authMode === "oauth") {
     const issuer = await p.text({
       message: "OAuth Issuer URL (e.g., https://auth.example.com):",
+      validate: (val) =>
+        val !== undefined && val.trim().length > 0 ? undefined : "OAuth Issuer URL cannot be empty",
     });
     if (p.isCancel(issuer)) process.exit(ExitCode.SUCCESS);
-    state.oauthIssuer = issuer;
+    state.oauthIssuer = issuer.trim();
   }
 
   const toolFilter = await p.text({
@@ -91,7 +93,7 @@ async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
     placeholder: "-admin,+core",
   });
   if (p.isCancel(toolFilter)) process.exit(ExitCode.SUCCESS);
-  if (toolFilter) state.toolFilter = toolFilter;
+  if (toolFilter.trim()) state.toolFilter = toolFilter.trim();
 
   const audit = await p.confirm({
     message: "Enable audit logging?",
@@ -102,9 +104,11 @@ async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
     const auditPath = await p.text({
       message: "Audit log path:",
       defaultValue: "./audit.jsonl",
+      validate: (val) =>
+        val !== undefined && val.trim().length > 0 ? undefined : "Audit log path cannot be empty",
     });
     if (p.isCancel(auditPath)) process.exit(ExitCode.SUCCESS);
-    state.auditLogPath = auditPath;
+    state.auditLogPath = auditPath.trim();
   }
 
   const metrics = await p.confirm({

@@ -16,6 +16,7 @@ const DEFAULT_SERVER_CONFIG: Partial<McpServerConfig> = {
 import { McpServerConfigSchema, type McpServerConfigType } from "../schema.js";
 import { parseAllowedIoRoots } from "../../utils/security-utils.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { redactString } from "../../utils/redaction.js";
 import { isSensitiveConfigKey } from "./redaction.js";
 import {
   DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
@@ -348,12 +349,30 @@ export function getSafeConfig<T extends Partial<McpServerConfig>>(config: T): T 
   if (typeof safeConfig.authToken === "string") {
     safeConfig.authToken = "***REDACTED***";
   }
-  if (safeConfig.oauth && typeof safeConfig.oauth.jwksUri === "string") {
-    safeConfig.oauth.jwksUri = "***REDACTED***";
+  if (safeConfig.oauth) {
+    if (typeof safeConfig.oauth.jwksUri === "string") {
+      safeConfig.oauth.jwksUri = "***REDACTED***";
+    }
+    if (typeof safeConfig.oauth.authorizationServerUrl === "string") {
+      safeConfig.oauth.authorizationServerUrl = redactString(
+        safeConfig.oauth.authorizationServerUrl,
+      );
+    }
+    if (typeof safeConfig.oauth.tokenEndpoint === "string") {
+      safeConfig.oauth.tokenEndpoint = redactString(
+        safeConfig.oauth.tokenEndpoint,
+      );
+    }
+    if (typeof safeConfig.oauth.issuer === "string") {
+      safeConfig.oauth.issuer = redactString(safeConfig.oauth.issuer);
+    }
   }
   if (Array.isArray(safeConfig.databases)) {
     const seen = new WeakSet();
     for (const db of safeConfig.databases) {
+      if (typeof db.connectionString === "string") {
+        db.connectionString = redactString(db.connectionString);
+      }
       if (isRecord(db.options)) {
         redactSensitiveOptionsRecord(db.options, seen);
       }

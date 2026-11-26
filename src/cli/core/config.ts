@@ -86,6 +86,8 @@ export async function setConfigValue(key: string, value: string, options: Config
     const next = Object.hasOwn(current, part) ? current[part] : undefined;
     if (isRecord(next)) {
       current = next;
+    } else if (next !== undefined) {
+      throw new Error(`Cannot set nested key '${key}': '${part}' is not an object`);
     } else {
       const created: Record<string, unknown> = {};
       Object.defineProperty(current, part, {

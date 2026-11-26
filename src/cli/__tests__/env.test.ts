@@ -90,4 +90,18 @@ describe("CLI Env Config Loader", () => {
     expect(config.audit?.redact).toBe(false);
     expect(config.audit?.logPath).toBeUndefined();
   });
+
+  it("should ignore whitespace-only host, token, filter, database, and IO root env vars", () => {
+    process.env["MCP_HOST"] = "   ";
+    process.env["MCP_AUTH_TOKEN"] = "\t  ";
+    process.env["DB_MCP_TOOL_FILTER"] = "  ";
+    process.env["SQLITE_DATABASE"] = "   ";
+    process.env["ALLOWED_IO_ROOTS"] = "  ";
+    const config = loadEnvConfig();
+    expect(config.host).toBeUndefined();
+    expect(config.authToken).toBeUndefined();
+    expect(config.toolFilter).toBeUndefined();
+    expect(config.databases).toBeUndefined();
+    expect(config.allowedIoRoots).toBeUndefined();
+  });
 });

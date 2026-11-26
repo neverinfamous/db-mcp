@@ -205,4 +205,52 @@ databases:
     expect((opts["nested"] as Record<string, unknown>)["label"]).toBe("ok");
     expect(opts["readOnly"]).toBe(true);
   });
+
+  it("redacts snake_case secrets and URL-embedded credentials in getSafeConfig", () => {
+    const safe = getSafeConfig({
+      name: "test",
+      version: "1.0.0",
+      transport: "http",
+      oauth: {
+        enabled: true,
+        authorizationServerUrl: "https://client:oauth-secret@auth.example.com",
+        tokenEndpoint: "https://client:tok-secret@auth.example.com/token",
+        issuer: "https://client:iss-secret@auth.example.com",
+      },
+      databases: [
+        {
+          type: "sqlite",
+          connectionString: "https://user:db-secret@host.example.com/db.sqlite",
+          options: {
+            encryption_key: "snake-enc-secret",
+            auth_key: "snake-auth-secret",
+            private_key: "snake-priv-secret",
+            credential: "cred-secret",
+          },
+        },
+      ],
+    });
+    expect(safe.oauth?.authorizationServerUrl).not.toContain("oauth-secret");
+    expect(safe.oauth?.tokenEndpoint).not.toContain("tok-secret");
+    expect(safe.oauth?.issuer).not.toContain("iss-secret");
+    expect(safe.databases?.[0]?.connectionString).not.toContain("db-secret");
+    const opts = safe.databases?.[0]?.options as Record<string, unknown>;
+    expect(opts["encryption_key"]).toBe("***REDACTED***");
+    expect(opts["auth_key"]).toBe("***REDACTED***");
+    expect(opts["private_key"]).toBe("***REDACTED***");
+    expect(opts["credential"]).toBe("***REDACTED***");
+  });
+
+  it("rejects dotted setConfigValue paths that traverse non-object arrays", async () => {
+    const arrConfigPath = path.join(tempDir, "arr-config.json");
+    fs.writeFileSync(
+      arrConfigPath,
+      JSON.stringify({ databases: [{ type: "sqlite", connectionString: ":memory:" }] }),
+      "utf-8",
+    );
+
+    await expect(
+      setConfigValue("databases.0.connectionString", "other.db", { config: arrConfigPath }),
+    ).rejects.toThrow("is not an object");
+  });
 });

@@ -138,10 +138,10 @@ export function loadEnvConfig(): McpServerConfigLayer {
   const databases: DatabaseConfig[] = [];
 
   const host = env.MCP_HOST ?? env.HOST;
-  if (host) config.host = host;
+  if (host !== undefined && host.trim() !== "") config.host = host;
 
   const authToken = env.MCP_AUTH_TOKEN;
-  if (authToken) {
+  if (authToken !== undefined && authToken.trim() !== "") {
     if (authToken.length < 32) {
       logger.warning(
         "MCP_AUTH_TOKEN is too short (< 32 chars). Use a cryptographically random token.",
@@ -161,13 +161,13 @@ export function loadEnvConfig(): McpServerConfigLayer {
   if (oauth) config.oauth = oauth;
 
   const toolFilter = env.DB_MCP_TOOL_FILTER ?? env.TOOL_FILTER;
-  if (toolFilter) config.toolFilter = toolFilter;
+  if (toolFilter !== undefined && toolFilter.trim() !== "") config.toolFilter = toolFilter;
 
   const auditConfig = parseAuditEnv(env);
   if (auditConfig) config.audit = auditConfig;
 
   const sqliteUri = env.SQLITE_DATABASE ?? env.SQLITE_PATH;
-  if (sqliteUri) {
+  if (sqliteUri !== undefined && sqliteUri.trim() !== "") {
     databases.push({ type: "sqlite", connectionString: sqliteUri });
   }
 
@@ -181,7 +181,7 @@ export function loadEnvConfig(): McpServerConfigLayer {
   }
 
   const allowedIoRoots = env.ALLOWED_IO_ROOTS;
-  if (allowedIoRoots) {
+  if (allowedIoRoots !== undefined && allowedIoRoots.trim() !== "") {
     config.allowedIoRoots = parseAllowedIoRoots(allowedIoRoots);
   }
 

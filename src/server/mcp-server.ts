@@ -259,11 +259,9 @@ export class DbMcpServer {
     // Pre-register all enabled tools and resources for metrics (Datadog monotonic_diff).
     // When Code Mode is active, pre-register all inner adapter tools too so first-call deltas
     // are captured on fresh DBs without losing the initial monotonic_diff sample.
-    const preRegisterToolNames = this.toolFilter.enabledGroups.has("codemode")
+    const preRegisterToolNames = isToolEnabled({ name: "sqlite_execute_code", group: "codemode" }, this.toolFilter)
       ? toolDefs.map((t) => t.name)
-      : toolDefs
-          .filter((t) => isToolEnabled(t, this.toolFilter))
-          .map((t) => t.name);
+      : toolDefs.filter((t) => isToolEnabled(t, this.toolFilter)).map((t) => t.name);
     metrics.preRegisterTools(preRegisterToolNames);
 
     const resourceDefs = adapter.getResourceDefinitions?.() ?? [];

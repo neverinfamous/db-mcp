@@ -6,6 +6,7 @@
  */
 
 import { logger } from "./utils/logger/index.js";
+import { redactString } from "./utils/redaction.js";
 import { createCli } from "./cli/index.js";
 import { ExitCode } from "./cli/constants.js";
 import { outputJson, getGlobalCliFlags, handleCliError } from "./cli/utils.js";
@@ -36,7 +37,7 @@ async function main(): Promise<void> {
       }
 
       if (err instanceof Error && 'code' in err && typeof err.code === 'string' && err.code.startsWith('commander.')) {
-        outputJson({ valid: false, errors: [err.message] });
+        outputJson({ valid: false, errors: [redactString(err.message)] });
         const exitCode = ('exitCode' in err && typeof err.exitCode === 'number') ? err.exitCode : ExitCode.ERROR;
         process.exit(exitCode);
       }

@@ -184,7 +184,6 @@ function checkPathNeutrality(rootDir: string): string[] {
 
 function checkLiveAdapterParity(allGroupToolsWithCodemode: Set<string>): string[] {
   const issues: string[] = [];
-  const wasmSet = new Set<string>(WASM_WINDOW_TOOLS);
   const wasmTools = createSqliteAdapter().getToolDefinitions();
   const nativeTools = createNativeSqliteAdapter().getToolDefinitions();
 

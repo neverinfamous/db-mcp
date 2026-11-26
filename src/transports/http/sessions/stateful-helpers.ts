@@ -95,7 +95,9 @@ export async function runWithSessionLock(
       } else {
         state.sessionLocks.delete(sessionId);
       }
-      touchFn(state, sessionId);
+      if (state.transports.has(sessionId)) {
+        touchFn(state, sessionId);
+      }
     }
   }
 }
