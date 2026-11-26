@@ -148,6 +148,8 @@ Start by examining the schema of ${tableName}.`,
 function buildHybridSearchWorkflowText(useCase: string): string {
   return `# Hybrid Search Workflow: ${useCase}
 
+> **Backend Requirement:** FTS5 full-text search tools (\`sqlite_fts_*\`) require the **Native (\`--sqlite-native\`)** backend. Ensure both the \`text\` and \`vector\` tool groups are enabled.
+
 Implement a hybrid search combining FTS5 keyword search with vector/semantic search.
 
 ## 1. Schema Setup

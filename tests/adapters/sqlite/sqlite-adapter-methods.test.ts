@@ -100,7 +100,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     expect(caps.fullTextSearch).toBe(false);
     expect(caps.vector).toBe(true);
     expect(caps.geospatial).toBe(false);
-    expect(caps.transactions).toBe(true);
+    expect(caps.transactions).toBe(false);
     expect(caps.connectionPooling).toBe(true);
   });
 

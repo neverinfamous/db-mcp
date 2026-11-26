@@ -20,26 +20,35 @@ test.describe("Stateless HTTP Mode", () => {
     await stopServer(STATELESS_PORT);
   });
 
-  test("POST /mcp should accept requests without session ID (stateless)", async () => {
-    const response = await fetch(`${STATELESS_BASE}/mcp`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
+  test("POST /mcp should handle consecutive requests without session ID (stateless)", async () => {
+    const initPayload = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "stateless-test", version: "1.0" },
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "stateless-test", version: "1.0" },
-        },
-      }),
-    });
+    };
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    };
 
-    expect(response.status).toBe(200);
+    const first = await fetch(`${STATELESS_BASE}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(initPayload),
+    });
+    expect(first.status).toBe(200);
+
+    const second = await fetch(`${STATELESS_BASE}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...initPayload, id: 2 }),
+    });
+    expect(second.status).toBe(200);
   });
 
   test("GET /mcp should return 405 (SSE not available in stateless)", async () => {

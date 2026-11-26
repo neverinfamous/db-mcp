@@ -368,6 +368,7 @@ async function runScriptWithWallTimeout(
 
 function scheduleIsolateDisposal(
   rpcState: RpcState,
+  wallTimedOut: boolean,
   refCleanup: ivm.Reference<unknown>[],
   logRef: ivm.Reference<unknown> | undefined,
   script: ivm.Script | undefined,
@@ -389,7 +390,7 @@ function scheduleIsolateDisposal(
     }
   };
   if (rpcState.activeRpcCount > 0) {
-    const forceTimer = setTimeout(cleanupIsolate, 30_000);
+    const forceTimer = setTimeout(cleanupIsolate, wallTimedOut ? 5_000 : 30_000);
     forceTimer.unref();
     rpcState.onDrain = () => {
       clearTimeout(forceTimer);
@@ -456,7 +457,15 @@ export async function executeIsolatedVm(
   } finally {
     rpcState.ended = true;
     await waitForPendingRpcs(rpcState, wallTimedOut ? 50 : 5_000);
-    scheduleIsolateDisposal(rpcState, refCleanup, logRef, script, context, isolate);
+    scheduleIsolateDisposal(
+      rpcState,
+      wallTimedOut,
+      refCleanup,
+      logRef,
+      script,
+      context,
+      isolate,
+    );
   }
 
   const endTime = performance.now();

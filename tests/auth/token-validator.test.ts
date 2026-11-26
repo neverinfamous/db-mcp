@@ -21,6 +21,7 @@ vi.mock("jose", async (importOriginal) => {
 });
 
 import * as jose from "jose";
+import * as ssrfGuard from "../../src/auth/jwks-ssrf-guard.js";
 import {
   TokenValidator,
   createTokenValidator,
@@ -377,6 +378,37 @@ describe("TokenValidator", () => {
     it("should create a TokenValidator instance", () => {
       const tv = createTokenValidator(config);
       expect(tv).toBeInstanceOf(TokenValidator);
+    });
+
+    it("does not enable loopback SSRF bypass for remote JWKS URLs even when NODE_ENV=development or ALLOW_HTTP_JWKS=true", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      vi.stubEnv("ALLOW_HTTP_JWKS", "true");
+      const safeFetchSpy = vi.spyOn(ssrfGuard, "createSsrfSafeFetch");
+      try {
+        const remoteValidator = new TokenValidator({
+          jwksUri: "https://remote.example.com/.well-known/jwks.json",
+          issuer: "https://remote.example.com",
+          audience: "db-mcp",
+        });
+        mockJwtVerify.mockResolvedValueOnce({
+          payload: {
+            sub: "user-remote",
+            scope: "read",
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            iat: Math.floor(Date.now() / 1000),
+            iss: "https://remote.example.com",
+            aud: "db-mcp",
+          },
+          protectedHeader: { alg: "RS256" },
+        });
+        const res = await remoteValidator.validate("remote.jwt.token");
+        expect(res.valid).toBe(true);
+        expect(safeFetchSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ allowLoopback: false }),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 });

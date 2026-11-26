@@ -729,5 +729,12 @@ describe("CodeModeSecurityManager", () => {
       const doubleCharBracket = "const k = obj[cconstructor];";
       expect(security.validateCode(doubleCharBracket).valid).toBe(false);
     });
+
+    it("evaluates bracket+ whitespace payloads without quadratic ReDoS backtracking", () => {
+      const start = performance.now();
+      const res = security.validateCode(`const a = " [${" ".repeat(50_000)}+]";`);
+      expect(typeof res.valid).toBe("boolean");
+      expect(performance.now() - start).toBeLessThan(200);
+    });
   });
 });

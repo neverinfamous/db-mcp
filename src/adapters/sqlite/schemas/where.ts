@@ -6,31 +6,34 @@ import {
   mapLikeToRecord,
 } from "./schema-container-guards.js";
 
-const OPERATOR_ALIASES: Record<string, string> = {
-  eq: "=",
-  "==": "=",
-  ne: "!=",
-  "<>": "!=",
-  gt: ">",
-  gte: ">=",
-  ge: ">=",
-  lt: "<",
-  lte: "<=",
-  le: "<=",
-  like: "LIKE",
-  in: "IN",
-  "not in": "NOT IN",
-  is: "IS",
-  "is not": "IS NOT",
-  "not like": "NOT LIKE",
-};
+const OPERATOR_ALIASES = new Map<string, string>([
+  ["eq", "="],
+  ["==", "="],
+  ["ne", "!="],
+  ["<>", "!="],
+  ["gt", ">"],
+  ["gte", ">="],
+  ["ge", ">="],
+  ["lt", "<"],
+  ["lte", "<="],
+  ["le", "<="],
+  ["like", "LIKE"],
+  ["in", "IN"],
+  ["not in", "NOT IN"],
+  ["is", "IS"],
+  ["is not", "IS NOT"],
+  ["not like", "NOT LIKE"],
+]);
+
+const FORBIDDEN_WHERE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const coerceOperator = (val: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = val.trim();
     const lower = trimmed.toLowerCase();
-    if (OPERATOR_ALIASES[lower]) {
-      return OPERATOR_ALIASES[lower];
+    const mapped = OPERATOR_ALIASES.get(lower);
+    if (mapped !== undefined) {
+      return mapped;
     }
     const upper = trimmed.toUpperCase();
     if (["LIKE", "IN", "NOT IN", "IS", "IS NOT", "NOT LIKE"].includes(upper)) {
@@ -181,7 +184,9 @@ export const normalizeConditions = (val: unknown): unknown => {
     if ("column" in normalized && "operator" in normalized) {
       return [normalized];
     }
-    return Object.entries(normalized).map(([column, value]) => {
+    return Object.entries(normalized)
+      .filter(([column]) => !FORBIDDEN_WHERE_KEYS.has(column))
+      .map(([column, value]) => {
       if (
         isRecord(value) &&
         !Buffer.isBuffer(value) &&

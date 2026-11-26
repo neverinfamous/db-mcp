@@ -321,6 +321,9 @@ function redactSensitiveOptionsValue(
   value: unknown,
   seen: WeakSet<object>,
 ): unknown {
+  if (typeof value === "string") {
+    return redactString(value);
+  }
   if (Array.isArray(value)) {
     if (seen.has(value)) return value;
     seen.add(value);
@@ -346,6 +349,8 @@ function redactSensitiveOptionsRecord(
     for (const [key, value] of Object.entries(record)) {
       if (isSensitiveConfigKey(key) && value !== undefined && value !== null) {
         record[key] = "***REDACTED***";
+      } else if (typeof value === "string") {
+        record[key] = redactString(value);
       } else if (Array.isArray(value)) {
         record[key] = redactSensitiveOptionsValue(value, seen);
       } else if (isRecord(value)) {

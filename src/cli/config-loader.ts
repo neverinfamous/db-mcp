@@ -1,4 +1,5 @@
 import { cosmiconfigSync } from "cosmiconfig";
+import yaml from "yaml";
 import { z } from "zod";
 import type {
   DatabaseConfig,
@@ -120,6 +121,17 @@ function assertSafeReadableConfigPath(targetPath: string): void {
   }
 }
 
+function parseSafeJsonConfig(filepath: string, content: string): unknown {
+  assertSafeReadableConfigPath(filepath);
+  return JSON.parse(content);
+}
+
+function parseSafeYamlConfig(filepath: string, content: string): unknown {
+  assertSafeReadableConfigPath(filepath);
+  const parsed: unknown = yaml.parse(content);
+  return parsed;
+}
+
 /**
  * Load configuration from file (auto-discovered or explicit)
  */
@@ -135,6 +147,11 @@ export function loadConfigFile(
   try {
     const explorer = cosmiconfigSync("db-mcp", {
       searchPlaces: SAFE_CONFIG_SEARCH_PLACES,
+      loaders: {
+        ".json": parseSafeJsonConfig,
+        ".yaml": parseSafeYamlConfig,
+        ".yml": parseSafeYamlConfig,
+      },
     });
     const result = configPath
       ? explorer.load(configPath)

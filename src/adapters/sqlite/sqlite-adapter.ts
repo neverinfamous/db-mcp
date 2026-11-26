@@ -318,7 +318,7 @@ export class SqliteAdapter extends DatabaseAdapter {
       fullTextSearch: false, // FTS5 not available in WASM/sql.js build
       vector: true, // Custom implementation
       geospatial: false, // SpatiaLite not bundled
-      transactions: true,
+      transactions: false, // Transactions require Native better-sqlite3 adapter
       preparedStatements: true,
       connectionPooling: true, // Managed by ReadWriteLock for WASM
     };

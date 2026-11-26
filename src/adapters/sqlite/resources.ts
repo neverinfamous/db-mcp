@@ -21,10 +21,23 @@ import {
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
 } from "./tools/schema/tables.js";
+import { collectShadowTablesInSchema } from "./tools/schema/system-filters.js";
 import { rowString } from "../../utils/row-accessors.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
+
+function isVisibleUserObject(
+  name: string,
+  shadowTables: ReadonlySet<string>,
+): boolean {
+  return (
+    !isSpatialiteSystemTable(name) &&
+    !isSpatialiteSystemView(name) &&
+    !name.startsWith("_mcp_") &&
+    !shadowTables.has(name.toLowerCase())
+  );
+}
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -67,20 +80,19 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
     mimeType: "text/yaml",
     annotations: HIGH_PRIORITY,
     handler: async () => {
-      const rawSchema = await adapter.getSchema();
+      const [rawSchema, shadowTables] = await Promise.all([
+        adapter.getSchema(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
       const schema = {
         ...rawSchema,
-        tables: (rawSchema.tables ?? []).filter(
-          (t) =>
-            !isSpatialiteSystemTable(t.name) &&
-            !isSpatialiteSystemView(t.name) &&
-            !t.name.startsWith("_mcp_"),
+        tables: (rawSchema.tables ?? []).filter((t) =>
+          isVisibleUserObject(t.name, shadowTables),
         ),
         indexes: (rawSchema.indexes ?? []).filter(
           (idx) =>
             !isSpatialiteSystemIndex(idx.name) &&
-            !isSpatialiteSystemTable(idx.tableName) &&
-            !idx.tableName.startsWith("_mcp_"),
+            isVisibleUserObject(idx.tableName, shadowTables),
         ),
       };
 
@@ -104,11 +116,12 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
     mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
-      const tables = (await adapter.listTables()).filter(
-        (t) =>
-          !isSpatialiteSystemTable(t.name) &&
-          !isSpatialiteSystemView(t.name) &&
-          !t.name.startsWith("_mcp_"),
+      const [rawTables, shadowTables] = await Promise.all([
+        adapter.listTables(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
+      const tables = rawTables.filter((t) =>
+        isVisibleUserObject(t.name, shadowTables),
       );
 
       const yamlText = yaml.stringify(tables);
@@ -182,13 +195,15 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
       // Use single cached query via SchemaManager (eliminates N+1)
-      const allRawIndexes = await adapter.getAllIndexes();
+      const [allRawIndexes, shadowTables] = await Promise.all([
+        adapter.getAllIndexes(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
 
       const indexes = allRawIndexes.filter(
         (idx) =>
           !isSpatialiteSystemIndex(idx.name) &&
-          !isSpatialiteSystemTable(idx.tableName) &&
-          !idx.tableName.startsWith("_mcp_"),
+          isVisibleUserObject(idx.tableName, shadowTables),
       );
 
       // Group by table name for output format (Map prevents Object.prototype collisions)

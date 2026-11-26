@@ -82,7 +82,7 @@ Sandboxed JavaScript execution that exposes all enabled domain tool groups throu
 
 ---
 
-## text (20 tools + Code Mode)
+## text (20 Native / 15 WASM tools + Code Mode)
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
@@ -101,11 +101,11 @@ Sandboxed JavaScript execution that exposes all enabled domain tool groups throu
 | `sqlite_advanced_search` | `sqlite.text.advancedSearch` | Advanced search combining exact, fuzzy (Levenshtein), and phonetic (Soundex) matching |
 | `sqlite_hybrid_search` | `sqlite.text.hybridSearch` | Hybrid search combining full-text search and vector similarity using Reciprocal Rank Fusion (RRF). |
 | `sqlite_text_sentiment` | `sqlite.text.sentiment` | Perform basic sentiment analysis on text column using keyword matching. |
-| `sqlite_fts_create` | `sqlite.text.ftsCreate` | Create an FTS5 full-text search virtual table. |
-| `sqlite_fts_search` | `sqlite.text.ftsSearch` | Search an FTS5 table using full-text query syntax. |
-| `sqlite_fts_rebuild` | `sqlite.text.ftsRebuild` | Rebuild an FTS5 index to optimize search performance. |
-| `sqlite_fts_match_info` | `sqlite.text.ftsMatchInfo` | Get FTS5 match ranking information using bm25. |
-| `sqlite_fts_headline` | `sqlite.text.ftsHeadline` | Generate highlighted snippets from FTS5 full-text search results. Returns headline (highlight) and snippet (context window) for each match. |
+| `sqlite_fts_create` | `sqlite.text.ftsCreate` | Create an FTS5 full-text search virtual table. _(Native only)_ |
+| `sqlite_fts_search` | `sqlite.text.ftsSearch` | Search an FTS5 table using full-text query syntax. _(Native only)_ |
+| `sqlite_fts_rebuild` | `sqlite.text.ftsRebuild` | Rebuild an FTS5 index to optimize search performance. _(Native only)_ |
+| `sqlite_fts_match_info` | `sqlite.text.ftsMatchInfo` | Get FTS5 match ranking information using bm25. _(Native only)_ |
+| `sqlite_fts_headline` | `sqlite.text.ftsHeadline` | Generate highlighted snippets from FTS5 full-text search results. Returns headline (highlight) and snippet (context window) for each match. _(Native only)_ |
 
 ---
 
@@ -133,6 +133,8 @@ Sandboxed JavaScript execution that exposes all enabled domain tool groups throu
 | `sqlite_window_moving_avg` | `sqlite.stats.windowMovingAvg` | Calculate moving (rolling) average. Useful for smoothing time series data. |
 | `sqlite_window_ntile` | `sqlite.stats.windowNtile` | Divide rows into N buckets. E.g., 4 buckets = quartiles, 10 = deciles, 100 = percentiles. |
 | `sqlite_stats_sample` | `sqlite.stats.statsSample` | Get a random sample of rows for exploratory analysis. Uses ORDER BY RANDOM() which is O(N) — may be slow on very large tables (>1M rows). |
+
+> **WASM (`--sqlite`):** In the WASM backend, the 6 SQL `sqlite_window_*` tools are replaced by JS-emulated `WASM_WINDOW_TOOLS`: `sqlite_stats_windowRowNumber`, `sqlite_stats_windowRank`, `sqlite_stats_windowLagLead`, `sqlite_stats_windowRunningTotal`, `sqlite_stats_windowMovingAvg`, `sqlite_stats_windowNtile` (same `sqlite.stats.window*` Code Mode signatures).
 
 ---
 
@@ -187,22 +189,22 @@ Sandboxed JavaScript execution that exposes all enabled domain tool groups throu
 
 ---
 
-## transactions (8 tools + Code Mode)
+## transactions (8 Native / 0 WASM tools + Code Mode)
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
-| `sqlite_transaction_begin` | `sqlite.transactions.begin` | Begin a new transaction. Use immediate or exclusive mode for write-heavy operations. |
-| `sqlite_transaction_status` | `sqlite.transactions.status` | Check whether a transaction is currently active. Returns status and a boolean flag. Read-only — does not alter transaction state. |
-| `sqlite_transaction_commit` | `sqlite.transactions.commit` | Commit the current transaction, making all changes permanent. |
-| `sqlite_transaction_rollback` | `sqlite.transactions.rollback` | Rollback the current transaction, discarding all changes. |
-| `sqlite_transaction_savepoint` | `sqlite.transactions.savepoint` | Create a savepoint within the current transaction for partial rollback. |
-| `sqlite_transaction_release` | `sqlite.transactions.release` | Release a savepoint, keeping the changes made since it was created. |
-| `sqlite_transaction_rollback_to` | `sqlite.transactions.rollbackTo` | Rollback to a savepoint, discarding changes made after it was created. |
-| `sqlite_transaction_execute` | `sqlite.transactions.execute` | Execute multiple SQL statements in a single transaction. Automatically commits on success or rolls back on error. |
+| `sqlite_transaction_begin` | `sqlite.transactions.begin` | Begin a new transaction. Use immediate or exclusive mode for write-heavy operations. _(Native only)_ |
+| `sqlite_transaction_status` | `sqlite.transactions.status` | Check whether a transaction is currently active. Returns status and a boolean flag. Read-only — does not alter transaction state. _(Native only)_ |
+| `sqlite_transaction_commit` | `sqlite.transactions.commit` | Commit the current transaction, making all changes permanent. _(Native only)_ |
+| `sqlite_transaction_rollback` | `sqlite.transactions.rollback` | Rollback the current transaction, discarding all changes. _(Native only)_ |
+| `sqlite_transaction_savepoint` | `sqlite.transactions.savepoint` | Create a savepoint within the current transaction for partial rollback. _(Native only)_ |
+| `sqlite_transaction_release` | `sqlite.transactions.release` | Release a savepoint, keeping the changes made since it was created. _(Native only)_ |
+| `sqlite_transaction_rollback_to` | `sqlite.transactions.rollbackTo` | Rollback to a savepoint, discarding changes made after it was created. _(Native only)_ |
+| `sqlite_transaction_execute` | `sqlite.transactions.execute` | Execute multiple SQL statements in a single transaction. Automatically commits on success or rolls back on error. _(Native only)_ |
 
 ---
 
-## geo (11 tools + Code Mode)
+## geo (11 Native / 4 WASM tools + Code Mode)
 
 | MCP Tool Name | Code Mode Name | Description |
 | :--- | :--- | :--- |
@@ -210,13 +212,13 @@ Sandboxed JavaScript execution that exposes all enabled domain tool groups throu
 | `sqlite_geo_nearby` | `sqlite.geo.nearby` | Find points within a radius of a center point. |
 | `sqlite_geo_bounding_box` | `sqlite.geo.boundingBox` | Find points within a rectangular bounding box. |
 | `sqlite_geo_cluster` | `sqlite.geo.cluster` | Cluster geographic points into grid cells. |
-| `sqlite_spatialite_load` | `sqlite.geo.spatialiteLoad` | Load SpatiaLite extension for geospatial capabilities. Required before using other spatial tools. |
-| `sqlite_spatialite_create_table` | `sqlite.geo.spatialiteCreateTable` | Create a spatial table with geometry column using SpatiaLite. |
-| `sqlite_spatialite_query` | `sqlite.geo.spatialiteQuery` | Execute spatial SQL queries using SpatiaLite functions (ST_Distance, ST_Within, etc.). |
-| `sqlite_spatialite_analyze` | `sqlite.geo.spatialiteAnalyze` | Perform spatial analysis: nearest neighbor, point in polygon, distance matrix, spatial_extent. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs. |
-| `sqlite_spatialite_index` | `sqlite.geo.spatialiteIndex` | Create, drop, or check spatial R-Tree index on geometry column. |
-| `sqlite_spatialite_transform` | `sqlite.geo.spatialiteTransform` | Perform geometry operations: buffer, intersection, union, difference, centroid, envelope, simplify. |
-| `sqlite_spatialite_import` | `sqlite.geo.spatialiteImport` | Import geometry data from WKT or GeoJSON into a spatial table. |
+| `sqlite_spatialite_load` | `sqlite.geo.spatialiteLoad` | Load SpatiaLite extension for geospatial capabilities. Required before using other spatial tools. _(Native only)_ |
+| `sqlite_spatialite_create_table` | `sqlite.geo.spatialiteCreateTable` | Create a spatial table with geometry column using SpatiaLite. _(Native only)_ |
+| `sqlite_spatialite_query` | `sqlite.geo.spatialiteQuery` | Execute spatial SQL queries using SpatiaLite functions (ST_Distance, ST_Within, etc.). _(Native only)_ |
+| `sqlite_spatialite_analyze` | `sqlite.geo.spatialiteAnalyze` | Perform spatial analysis: nearest neighbor, point in polygon, distance matrix, spatial_extent. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs. _(Native only)_ |
+| `sqlite_spatialite_index` | `sqlite.geo.spatialiteIndex` | Create, drop, or check spatial R-Tree index on geometry column. _(Native only)_ |
+| `sqlite_spatialite_transform` | `sqlite.geo.spatialiteTransform` | Perform geometry operations: buffer, intersection, union, difference, centroid, envelope, simplify. _(Native only)_ |
+| `sqlite_spatialite_import` | `sqlite.geo.spatialiteImport` | Import geometry data from WKT or GeoJSON into a spatial table. _(Native only)_ |
 
 ---
 

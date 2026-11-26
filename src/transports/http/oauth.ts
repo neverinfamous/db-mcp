@@ -398,10 +398,16 @@ export async function setupOAuth(
 
   try {
     const metadata = await state.authServerDiscovery.discover();
+    const resolvedJwksUri = state.config.oauth.jwksUri ?? metadata.jwks_uri;
+    if (!resolvedJwksUri) {
+      throw new ConfigurationError(
+        "Authorization server metadata missing jwks_uri and no oauth.jwksUri configured",
+      );
+    }
 
     // Create Token Validator
     state.tokenValidator = new TokenValidator({
-      jwksUri: state.config.oauth.jwksUri ?? metadata.jwks_uri ?? "",
+      jwksUri: resolvedJwksUri,
       issuer: state.config.oauth.issuer ?? metadata.issuer,
       audience: state.config.oauth.audience,
       clockTolerance: state.config.oauth.clockTolerance,

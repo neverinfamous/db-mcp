@@ -76,6 +76,8 @@ Add to your `~/.cursor/mcp.json` or Claude Desktop config:
         "run",
         "-i",
         "--rm",
+        "-e",
+        "FORCE_IN_MEMORY_RATE_LIMIT",
         "-v",
         "./data:/app/data",
         "writenotenow/db-mcp:latest",
@@ -83,7 +85,10 @@ Add to your `~/.cursor/mcp.json` or Claude Desktop config:
         "/app/data/database.db",
         "--tool-filter",
         "codemode"
-      ]
+      ],
+      "env": {
+        "FORCE_IN_MEMORY_RATE_LIMIT": "true"
+      }
     }
   }
 }

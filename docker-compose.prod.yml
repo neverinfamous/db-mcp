@@ -11,7 +11,7 @@
 #   - Resource limits — memory and CPU caps
 #   - Health check — HTTP endpoint monitoring
 #
-# ⚠️ Adjust DB_PATH, OAuth, and resource limits to your environment.
+# ⚠️ Adjust port, OAuth, and resource limits to your environment.
 
 services:
   db-mcp:
@@ -37,12 +37,12 @@ services:
       - "--server-host"
       - "0.0.0.0"
       - "--sqlite-native"
-      - "/data/database.db"
+      - "/app/data/database.db"
       - "--allowed-io-roots"
-      - "/data"
+      - "/app/data"
     environment:
       - NODE_ENV=production
-      - ALLOWED_IO_ROOTS=/data
+      - ALLOWED_IO_ROOTS=/app/data
       # Rate limiting: set REDIS_URL for distributed multi-instance deployments,
       # or keep FORCE_IN_MEMORY_RATE_LIMIT=true for single-container operation.
       - FORCE_IN_MEMORY_RATE_LIMIT=${FORCE_IN_MEMORY_RATE_LIMIT:-true}
@@ -52,7 +52,7 @@ services:
       - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN or switch to OAuth 2.1}
       # Observability & Audit (optional)
       # - METRICS_EXPORT=prometheus
-      # - AUDIT_LOG=/data/audit.db
+      # - AUDIT_LOG=/app/data/audit.db
       # - AUDIT_READS=true
       # OAuth 2.1 (recommended for multi-user production)
       # - OAUTH_ENABLED=true
@@ -66,7 +66,7 @@ services:
 
     # ── Volumes ──
     volumes:
-      - db-data:/data
+      - db-data:/app/data
 
     # ── Resource Limits ──
     deploy:

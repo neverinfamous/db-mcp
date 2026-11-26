@@ -134,6 +134,8 @@ async function generateDocs(): Promise<void> {
     toolReferenceContent += `| MCP Tool Name | Code Mode Name | Description |\n| :--- | :--- | :--- |\n`;
     toolReferenceContent += `| ${BT}sqlite_execute_code${BT} | _N/A_ | Execute JavaScript in a sandboxed environment with access to all SQLite tools via the ${BT}sqlite.*${BT} API. Enables complex multi-step operations in a single call with 70–90% token savings. |\n\n---\n\n`;
 
+    const wasmToolNames = new Set(wasmTools.map((t) => t.name));
+
     for (const group of ALL_TOOL_GROUPS) {
       if (group === "codemode") continue;
 
@@ -148,14 +150,32 @@ async function generateDocs(): Promise<void> {
         }
       }
 
-      toolReferenceContent += `## ${group} (${actualGroupTools.length} tools + Code Mode)\n\n`;
+      const wasmGroupToolsForSection = wasmGroupTools.filter((t) =>
+        group === "stats"
+          ? actualGroupTools.some((nt) => nt.name === t.name) || wasmWindowToolNames.has(t.name)
+          : actualGroupTools.some((nt) => nt.name === t.name),
+      );
+      const countSummary =
+        actualGroupTools.length === wasmGroupToolsForSection.length
+          ? `${actualGroupTools.length} tools + Code Mode`
+          : `${actualGroupTools.length} Native / ${wasmGroupToolsForSection.length} WASM tools + Code Mode`;
+
+      toolReferenceContent += `## ${group} (${countSummary})\n\n`;
       toolReferenceContent += `| MCP Tool Name | Code Mode Name | Description |\n| :--- | :--- | :--- |\n`;
 
       for (const t of actualGroupTools) {
         const methodName = toolNameToMethodName(t.name, group);
         const cmName = `${BT}sqlite.${group}.${methodName}${BT}`;
-        const desc = (t.description ?? "").replace(/\n/g, " ").replace(/\|/g, "\\|");
+        let desc = (t.description ?? "").replace(/\n/g, " ").replace(/\|/g, "\\|");
+        if (!wasmToolNames.has(t.name) && group !== "stats") {
+          desc += " _(Native only)_";
+        }
         toolReferenceContent += `| ${BT}${t.name}${BT} | ${cmName} | ${desc} |\n`;
+      }
+      if (group === "stats") {
+        toolReferenceContent += `\n> **WASM (` + `${BT}--sqlite${BT}` + `):** In the WASM backend, the 6 SQL ${BT}sqlite_window_*${BT} tools are replaced by JS-emulated ${BT}WASM_WINDOW_TOOLS${BT}: `;
+        toolReferenceContent += WASM_WINDOW_TOOLS.map((n) => `${BT}sqlite_${n}${BT}`).join(", ");
+        toolReferenceContent += ` (same ${BT}sqlite.stats.window*${BT} Code Mode signatures).\n`;
       }
       toolReferenceContent += `\n---\n\n`;
     }

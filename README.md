@@ -60,6 +60,7 @@ Run with volume mount:
 
 ```bash
 docker run -i --rm \
+  -e FORCE_IN_MEMORY_RATE_LIMIT=true \
   -v $(pwd):/workspace \
   writenotenow/db-mcp:latest \
   --sqlite-native /workspace/database.db
@@ -516,7 +517,7 @@ Add to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 | **CSV extension**      | Add `"--csv"` before `"--tool-filter"` (native only)                                                                                 |
 | **SpatiaLite**         | Add `"--spatialite"` and set `env: { "SPATIALITE_PATH": "/path/to/mod_spatialite" }` (native only)                                   |
 | **Linux/macOS**        | Use forward-slash Unix paths (e.g., `/path/to/db-mcp/dist/cli.js`)                                                                   |
-| **Docker**             | Replace `"command": "node"` with `"command": "docker"` and wrap args in `run -i --rm -v ./data:/app/data writenotenow/db-mcp:latest` |
+| **Docker**             | Replace `"command": "node"` with `"command": "docker"` and wrap args in `run -i --rm -e FORCE_IN_MEMORY_RATE_LIMIT=true -v ./data:/app/data writenotenow/db-mcp:latest` |
 
 > See [Tool Filtering](#-tool-filtering) to customize which tools are exposed.
 

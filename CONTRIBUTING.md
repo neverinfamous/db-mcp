@@ -57,8 +57,8 @@ node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db --a
 # Build the Docker image locally
 docker build -f Dockerfile -t db-mcp-dev .
 
-# Run with a connection string
-docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
+# Run with a connection string (FORCE_IN_MEMORY_RATE_LIMIT=true opts out of REDIS_URL for single-container Code Mode)
+docker run --rm -i -e FORCE_IN_MEMORY_RATE_LIMIT=true db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
 ```
 
 ## 📋 What We're Looking For
@@ -149,7 +149,7 @@ Add your local build to `~/.cursor/mcp.json`:
 ```bash
 # Build and run locally
 docker build -f Dockerfile -t db-mcp-dev .
-docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
+docker run --rm -i -e FORCE_IN_MEMORY_RATE_LIMIT=true db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
 ```
 
 ## 📝 Coding Standards

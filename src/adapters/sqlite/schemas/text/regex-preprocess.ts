@@ -34,27 +34,53 @@ import {
 
 export { INVALID_REGEX_INPUT };
 
-/** Recursively detect non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`). */
-export function hasNonPlainObjectValue(val: unknown): boolean {
+const UNSAFE_NESTED_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_NON_PLAIN_DEPTH = 16;
+
+/** Recursively detect non-plain JS objects (`Date`, `RegExp`, TypedArray, `ArrayBuffer`), cycles, and nested prototype-polluting keys. */
+export function hasNonPlainObjectValue(
+  val: unknown,
+  seen = new WeakSet(),
+  depth = 0,
+): boolean {
   if (val === null || val === undefined || typeof val !== "object") {
     return false;
   }
-  if (isNonPlainObject(val)) {
+  if (depth >= MAX_NON_PLAIN_DEPTH || isNonPlainObject(val)) {
     return true;
   }
-  if (Array.isArray(val)) {
-    return val.some(hasNonPlainObjectValue);
+  if (seen.has(val)) {
+    return true;
   }
-  if (isSetInstance(val)) {
-    return Array.from(val.values()).some(hasNonPlainObjectValue);
+  seen.add(val);
+  try {
+    if (Array.isArray(val)) {
+      return val.some((item) => hasNonPlainObjectValue(item, seen, depth + 1));
+    }
+    if (isSetInstance(val)) {
+      return Array.from(val.values()).some((item) =>
+        hasNonPlainObjectValue(item, seen, depth + 1),
+      );
+    }
+    if (isMapInstance(val)) {
+      return Array.from(val.values()).some((item) =>
+        hasNonPlainObjectValue(item, seen, depth + 1),
+      );
+    }
+    if (isRecord(val)) {
+      for (const k of Object.keys(val)) {
+        if (UNSAFE_NESTED_PROTO_KEYS.has(k)) {
+          return true;
+        }
+      }
+      return Object.values(val).some((item) =>
+        hasNonPlainObjectValue(item, seen, depth + 1),
+      );
+    }
+    return false;
+  } finally {
+    seen.delete(val);
   }
-  if (isMapInstance(val)) {
-    return Array.from(val.values()).some(hasNonPlainObjectValue);
-  }
-  if (isRecord(val)) {
-    return Object.values(val).some(hasNonPlainObjectValue);
-  }
-  return false;
 }
 
 const unwrapSingleScalar = (val: unknown): unknown => {
@@ -221,8 +247,9 @@ function normalizeCodeModeKeysAndAliases(
     if (FORBIDDEN_REGEX_KEYS.has(k) || FORBIDDEN_REGEX_KEYS.has(camelKey)) {
       continue;
     }
+    const existing: unknown = Object.hasOwn(out, camelKey) ? out[camelKey] : undefined;
     if (k === camelKey) {
-      if (v !== undefined || out[camelKey] === undefined) {
+      if (v !== undefined || !Object.hasOwn(out, camelKey)) {
         Object.defineProperty(out, camelKey, {
           value: v,
           enumerable: true,
@@ -230,7 +257,7 @@ function normalizeCodeModeKeysAndAliases(
           configurable: true,
         });
       }
-    } else if ((out[camelKey] === undefined || out[camelKey] === null) && v !== undefined) {
+    } else if ((existing === undefined || existing === null) && v !== undefined) {
       Object.defineProperty(out, camelKey, {
         value: v,
         enumerable: true,

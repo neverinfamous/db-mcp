@@ -384,6 +384,26 @@ describe("AuthorizationServerDiscovery", () => {
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
+    it("should reject metadata URL resolving to loopback IP even in development mode", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      try {
+        mockLookup.mockResolvedValueOnce([{ address: "127.0.0.1", family: 4 }]);
+        const disc = createDiscovery();
+        await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("should reject remote issuer metadata returning a loopback jwks_uri", async () => {
+      stubHttpsJson({
+        ...VALID_METADATA,
+        jwks_uri: "https://127.0.0.1/.well-known/jwks.json",
+      });
+      const disc = createDiscovery();
+      await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
+    });
+
     it("should allow configured HTTPS loopback and IPv6 [::1] targets in production", async () => {
       vi.stubEnv("NODE_ENV", "production");
       try {

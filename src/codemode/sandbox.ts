@@ -25,6 +25,9 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   "globalThis",
   "eval",
   "Function",
+  "Reflect",
+  "WebAssembly",
+  "SharedArrayBuffer",
 ]);
 
 const FORBIDDEN_MEMBER_PROPS = new Set([
@@ -95,6 +98,33 @@ function validateMemberExpression(node: object): void {
   }
 }
 
+function validateObjectPatternProperty(node: object): void {
+  if (!("key" in node) || typeof node.key !== "object" || node.key === null) {
+    return;
+  }
+  const key = node.key;
+  const computed = "computed" in node && node.computed === true;
+  if (
+    !computed &&
+    "type" in key &&
+    key.type === "Identifier" &&
+    "name" in key &&
+    typeof key.name === "string" &&
+    FORBIDDEN_MEMBER_PROPS.has(key.name)
+  ) {
+    throw new ValidationError(`Destructuring property '${key.name}' is forbidden.`);
+  }
+  if (
+    "type" in key &&
+    key.type === "Literal" &&
+    "value" in key &&
+    typeof key.value === "string" &&
+    FORBIDDEN_MEMBER_PROPS.has(key.value)
+  ) {
+    throw new ValidationError(`Destructuring property '${key.value}' is forbidden.`);
+  }
+}
+
 function validateAst(
   node: unknown,
   parentType?: string,
@@ -109,6 +139,9 @@ function validateAst(
   }
   if (nodeType === "MemberExpression") {
     validateMemberExpression(node);
+  }
+  if (parentType === "ObjectPattern" && nodeType === "Property") {
+    validateObjectPatternProperty(node);
   }
   const isComputed = "computed" in node && node.computed === true;
   const isNonComputedPropertyKey =

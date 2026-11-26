@@ -17,18 +17,18 @@ port: 3000
 # Meta-groups include: starter, analytics, search, spatial, dev-schema, minimal, full
 toolFilter: "admin,core,introspection"
 
-# Database Connections
-# You can connect to multiple SQLite databases simultaneously.
+# Database Connection
+# Primary SQLite database (attach additional databases dynamically via sqlite_attach_database).
 databases:
-  # Native adapter (requires better-sqlite3)
+  # Native adapter (recommended, requires better-sqlite3)
   - type: sqlite
     connectionString: ./data/production.db
     options:
       backend: "better-sqlite3"
 
-  # WASM adapter (default, uses sql.js)
-  - type: sqlite
-    connectionString: ./data/analytics.db
+  # Or use WASM adapter (sql.js, zero native compilation):
+  # - type: sqlite
+  #   connectionString: ./data/analytics.db
 
 # Audit Logging & Compliance
 audit:

@@ -147,10 +147,7 @@ export class TokenValidator {
     try {
       const parsedJwks = new URL(this.jwksUri);
       const isConfiguredLoopback = isLoopbackHost(parsedJwks.hostname);
-      const allowLoopback =
-        process.env["NODE_ENV"] === "development" ||
-        process.env["ALLOW_HTTP_JWKS"] === "true" ||
-        isConfiguredLoopback;
+      const allowLoopback = isConfiguredLoopback;
 
       // Create JWKS remote key set with SSRF-guarded fetch
       this.jwks = jose.createRemoteJWKSet(parsedJwks, {

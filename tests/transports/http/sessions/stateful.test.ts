@@ -278,6 +278,54 @@ describe("Stateful Sessions", () => {
         expect(mockState.transports.size).toBe(0);
         expect(mockState.sessionServers.size).toBe(0);
       });
+
+      it("enforces maxSessions atomically across concurrent initialize requests", async () => {
+        mockState.config.maxSessions = 1;
+        let resolveConnect!: () => void;
+        const slowServer1 = {
+          connect: vi.fn(
+            () =>
+              new Promise<void>((resolve) => {
+                resolveConnect = resolve;
+              }),
+          ),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        const server2 = {
+          connect: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        mockState.sessionServers = new Map();
+        mockState.config.serverFactory = vi
+          .fn()
+          .mockReturnValueOnce(slowServer1 as any)
+          .mockReturnValueOnce(server2 as any);
+
+        const initReq = {
+          headers: {},
+          body: {
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+        };
+
+        const res1 = createMockRes();
+        const res2 = createMockRes();
+        const p1 = postHandler(initReq, res1);
+        const p2 = postHandler(initReq, res2);
+        await p2;
+
+        expect(res2.status).toHaveBeenCalledWith(429);
+        expect(server2.connect).not.toHaveBeenCalled();
+
+        resolveConnect();
+        await p1;
+        expect(mockState.transports.size).toBe(1);
+      });
     });
 
     describe("GET /mcp", () => {

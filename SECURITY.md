@@ -107,6 +107,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 - ✅ **Cache-Control: no-store, no-cache, must-revalidate** — prevents caching of sensitive data
 - ✅ **Referrer-Policy: no-referrer** — prevents referrer leakage
 - ✅ **Permissions-Policy: camera=(), microphone=(), geolocation=()** — restricts browser APIs
+- ✅ **X-Permitted-Cross-Domain-Policies: none** — restricts cross-domain Flash/Acrobat policy loading
 
 ### **HSTS Support**
 
@@ -243,7 +244,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - ✅ **Lockfile integrity** — SHA-256 hash and `git diff --exit-code` verification before `pnpm install --frozen-lockfile` to detect post-checkout tampering
 - ✅ **Patch drift detection** — daily CI workflow validates `package.json` dependency overrides against upstream versions and confirms Dockerfile npm/pnpm removal
 - ✅ **Dependabot Action Updates** — proactive weekly `.github/dependabot.yml` policy monitors and updates GitHub Action versions.
-- ✅ **Credential Isolation** — CI workflows strictly pass credentials (`DEST_CREDS`, `NPM_TOKEN`) via environment variables rather than command-line arguments to prevent leakage into intermediate shell evaluations or process listings.
+- ✅ **Credential Isolation** — CI workflows strictly pass credentials (`DOCKER_USERNAME`, `DOCKER_TOKEN`, `NPM_TOKEN`) via environment variables rather than command-line arguments to prevent leakage into intermediate shell evaluations or process listings.
 - ✅ **E2E transport parity** — Playwright suite validates Streamable HTTP security behavior
 - ✅ **Artifact Exposure Limits** — sensitive workflow artifacts are explicitly purged after 24 hours
 

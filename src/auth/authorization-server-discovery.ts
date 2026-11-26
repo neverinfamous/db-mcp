@@ -129,8 +129,7 @@ export class AuthorizationServerDiscovery {
     const MAX_METADATA_BYTES = 1_048_576; // 1 MB
     const parsedUrl = new URL(metadataUrl);
     const isConfiguredLoopback = isLoopbackHost(parsedUrl.hostname);
-    const allowLoopback =
-      process.env["NODE_ENV"] === "development" || isConfiguredLoopback;
+    const allowLoopback = isConfiguredLoopback;
     const safeFetch = createSsrfSafeFetch({
       allowLoopback,
       timeoutMs: this.timeout,
@@ -206,6 +205,41 @@ export class AuthorizationServerDiscovery {
         "AUTH_ISSUER_MISMATCH",
         ErrorCategory.VALIDATION,
       );
+    }
+
+    if (m.jwks_uri !== undefined) {
+      let jwksUrl: URL;
+      try {
+        jwksUrl = new URL(m.jwks_uri);
+      } catch {
+        throw new DbMcpError(
+          "Invalid jwks_uri URL format in authorization server metadata",
+          "AUTH_DISCOVERY_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
+      const authServerIsLoopback = isLoopbackHost(
+        new URL(this.authServerUrl).hostname,
+      );
+      const jwksIsLoopback = isLoopbackHost(jwksUrl.hostname);
+      if (!authServerIsLoopback && jwksIsLoopback) {
+        throw new DbMcpError(
+          "Authorization server metadata cannot advertise a loopback jwks_uri for a remote issuer",
+          "AUTH_DISCOVERY_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
+      if (
+        jwksUrl.protocol !== "https:" &&
+        !jwksIsLoopback &&
+        process.env["ALLOW_HTTP_JWKS"] !== "true"
+      ) {
+        throw new DbMcpError(
+          `Metadata jwks_uri must use HTTPS (got ${jwksUrl.protocol})`,
+          "AUTH_DISCOVERY_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
     }
   }
 

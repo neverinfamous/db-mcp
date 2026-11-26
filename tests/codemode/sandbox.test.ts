@@ -538,5 +538,26 @@ describe("SandboxPool", () => {
         shortSandbox.dispose();
       }
     }, 5000);
+
+    it("blocks ObjectPattern destructuring of forbidden keys like constructor", async () => {
+      const testSandbox = CodeModeSandbox.create({ timeoutMs: 2000 });
+      try {
+        const res = await testSandbox.execute(
+          "const { constructor: F } = () => {}; return F('return 1')();",
+          {},
+        );
+        expect(res.success).toBe(false);
+        expect(res.error).toContain("constructor");
+
+        const literalKeyRes = await testSandbox.execute(
+          'const { ["constructor"]: G } = () => {}; return G;',
+          {},
+        );
+        expect(literalKeyRes.success).toBe(false);
+        expect(literalKeyRes.error).toContain("constructor");
+      } finally {
+        testSandbox.dispose();
+      }
+    });
   });
 });

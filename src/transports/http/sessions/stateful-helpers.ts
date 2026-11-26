@@ -106,6 +106,27 @@ export async function runWithSessionLock(
   }
 }
 
+interface PendingSessionReservations {
+  total: number;
+  byPrincipal: Map<string, number>;
+}
+
+const pendingSessionReservations = new WeakMap<
+  HttpTransportState,
+  PendingSessionReservations
+>();
+
+function getPendingReservations(
+  state: HttpTransportState,
+): PendingSessionReservations {
+  let entry = pendingSessionReservations.get(state);
+  if (!entry) {
+    entry = { total: 0, byPrincipal: new Map() };
+    pendingSessionReservations.set(state, entry);
+  }
+  return entry;
+}
+
 /** Enforce per-principal and global session capacity limits before initialization. */
 export function checkNewSessionCapacity(
   state: HttpTransportState,
@@ -113,8 +134,9 @@ export function checkNewSessionCapacity(
   principalSub: string | undefined,
 ): boolean {
   const MAX_SESSIONS_PER_PRINCIPAL = 50;
+  const pending = pendingSessionReservations.get(state);
   if (principalSub !== undefined) {
-    let principalSessionCount = 0;
+    let principalSessionCount = pending?.byPrincipal.get(principalSub) ?? 0;
     for (const owner of state.sessionOwners.values()) {
       if (owner === principalSub) principalSessionCount++;
     }
@@ -130,7 +152,8 @@ export function checkNewSessionCapacity(
   }
 
   const maxSessions = state.config.maxSessions ?? 1000;
-  if (state.transports.size >= maxSessions) {
+  const activePlusPending = state.transports.size + (pending?.total ?? 0);
+  if (activePlusPending >= maxSessions) {
     sendJsonRpcError(
       res,
       429,
@@ -142,6 +165,41 @@ export function checkNewSessionCapacity(
   return true;
 }
 
+/** Synchronously reserve a session slot across concurrent initialize requests. */
+export function reserveNewSessionSlot(
+  state: HttpTransportState,
+  res: Response,
+  principalSub: string | undefined,
+): (() => void) | null {
+  if (!checkNewSessionCapacity(state, res, principalSub)) {
+    return null;
+  }
+
+  const pending = getPendingReservations(state);
+  pending.total += 1;
+  if (principalSub !== undefined) {
+    pending.byPrincipal.set(
+      principalSub,
+      (pending.byPrincipal.get(principalSub) ?? 0) + 1,
+    );
+  }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    pending.total = Math.max(0, pending.total - 1);
+    if (principalSub !== undefined) {
+      const next = (pending.byPrincipal.get(principalSub) ?? 1) - 1;
+      if (next <= 0) {
+        pending.byPrincipal.delete(principalSub);
+      } else {
+        pending.byPrincipal.set(principalSub, next);
+      }
+    }
+  };
+}
+
 /** Create a new StreamableHTTPServerTransport wired to state cleanup maps. */
 export function createSessionTransport(
   state: HttpTransportState,
@@ -149,6 +207,7 @@ export function createSessionTransport(
   ownerSub: string | undefined,
   touchFn: (s: HttpTransportState, sid: string) => void,
   isolatedServer = false,
+  onInitialized?: () => void,
 ): StreamableHTTPServerTransport {
   const newTransport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
@@ -164,6 +223,7 @@ export function createSessionTransport(
       touchFn(state, sid);
       state.sessionCreatedAt.set(sid, Date.now());
       state.sessionOwners.set(sid, ownerSub);
+      onInitialized?.();
     },
   });
 

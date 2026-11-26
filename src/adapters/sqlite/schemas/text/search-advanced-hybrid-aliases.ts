@@ -116,11 +116,12 @@ export function normalizeCamelCaseKeys(
     if (FORBIDDEN_CAMEL_KEYS.has(k) || FORBIDDEN_CAMEL_KEYS.has(camel)) {
       continue;
     }
+    const existing: unknown = Object.hasOwn(res, camel) ? res[camel] : undefined;
     if (k === camel) {
-      if (v !== undefined || res[camel] === undefined) {
+      if (v !== undefined || !Object.hasOwn(res, camel)) {
         defineSafeCamelProp(res, camel, v);
       }
-    } else if (res[camel] === undefined && v !== undefined) {
+    } else if ((existing === undefined || existing === null) && v !== undefined) {
       defineSafeCamelProp(res, camel, v);
     } else if (!Object.hasOwn(res, camel)) {
       defineSafeCamelProp(res, camel, v);

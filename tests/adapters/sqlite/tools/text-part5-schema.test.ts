@@ -30,6 +30,11 @@ import {
   preprocessFuzzyToolInput,
   preprocessPhoneticToolInput,
 } from "../../../../src/adapters/sqlite/schemas/text/fuzzy-phonetic-preprocess.js";
+import { hasNonPlainObjectValue } from "../../../../src/adapters/sqlite/schemas/text/regex-preprocess.js";
+import {
+  WhereConditionSchema,
+  normalizeConditions,
+} from "../../../../src/adapters/sqlite/schemas/where.js";
 import { getTextTools } from "../../../../src/adapters/sqlite/tools/text/index.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 import { createTestAdapter } from "../../../utils/test-adapter.js";
@@ -837,6 +842,29 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
       });
       expect(fuzzyBlankSchema.schema).toBe("   ");
       expect(fuzzyBlankSchema.table).toBe("products");
+    });
+
+    it("handles cycles/depth caps in hasNonPlainObjectValue and blocks prototype keys in where schemas", () => {
+      const cyclic: Record<string, unknown> = { a: 1 };
+      cyclic["self"] = cyclic;
+      expect(hasNonPlainObjectValue(cyclic)).toBe(true);
+
+      const shared = { ok: 1 };
+      expect(hasNonPlainObjectValue({ a: shared, b: shared })).toBe(false);
+
+      expect(WhereConditionSchema.safeParse({ operator: "toString", value: 1 }).success).toBe(
+        false,
+      );
+
+      const protoObj = Object.defineProperty({ name: "ok" }, "__proto__", {
+        value: { eq: 1 },
+        enumerable: true,
+        configurable: true,
+      });
+      const normalized = normalizeConditions(protoObj) as Array<Record<string, unknown>>;
+      expect(Array.isArray(normalized)).toBe(true);
+      expect(normalized).toHaveLength(1);
+      expect(normalized[0]?.["column"]).toBe("name");
     });
   });
 });

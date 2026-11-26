@@ -211,13 +211,7 @@ async function handleSpatialImport(
         isCodeMode,
       );
     } catch (e) {
-      return {
-        success: false,
-        error: e instanceof Error ? e.message : "Invalid identifier",
-        code: "VALIDATION_ERROR",
-        category: "validation" as const,
-        recoverable: false,
-      };
+      return formatHandlerError(e);
     }
 
     if (input.format === "geojson") {

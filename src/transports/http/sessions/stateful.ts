@@ -19,7 +19,7 @@ import {
   sendJsonRpcError,
   isNewSessionRequest,
   runWithSessionLock,
-  checkNewSessionCapacity,
+  reserveNewSessionSlot,
   createSessionTransport,
   connectSessionTransport,
   evictExpiredSession,
@@ -61,7 +61,8 @@ async function handleNewSessionRequest(
   req: Request,
   res: Response,
 ): Promise<void> {
-  if (!checkNewSessionCapacity(state, res, req.auth?.sub)) {
+  const releaseSlot = reserveNewSessionSlot(state, res, req.auth?.sub);
+  if (!releaseSlot) {
     return;
   }
   const sessionServer = state.config.serverFactory?.();
@@ -72,6 +73,7 @@ async function handleNewSessionRequest(
     req.auth?.sub,
     touchSession,
     sessionServer !== undefined,
+    releaseSlot,
   );
   try {
     if (sessionServer !== undefined) {
@@ -89,6 +91,7 @@ async function handleNewSessionRequest(
       req.body as unknown,
     );
   } finally {
+    releaseSlot();
     if (
       sessionServer !== undefined &&
       (!newTransport.sessionId || !state.transports.has(newTransport.sessionId))
