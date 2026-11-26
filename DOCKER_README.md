@@ -137,12 +137,12 @@ Specify exactly the groups you need:
 | Shortcut     | WASM    | Native  | + Built-in | What's Included                        |
 | ------------ | ------- | ------- | ---------- | -------------------------------------- |
 | `starter`    | **54**  | **54**  | +4         | Core, Schema, JSON                     |
-| `analytics`  | 27      | 33      | +4         | Core, Stats                            |
+| `analytics`  | 33      | 33      | +4         | Core, Stats                            |
 | `search`     | 39      | 44      | +4         | Core, Text, Vector                     |
 | `spatial`    | 28      | 35      | +4         | Core, Geo, Vector                      |
 | `dev-schema` | 45      | 45      | +4         | Core, Schema, Introspection, Migration |
 | `minimal`    | 13      | 13      | +4         | Core only                              |
-| `full`       | 151     | 177     | +4 (+7*)   | Everything enabled (*7 audit/admin)    |
+| `full`       | 157     | 177     | +4 (+7*)   | Everything enabled (*7 audit/admin)    |
 
 ### Tool Groups (14 Available: 13 Domain + Code Mode)
 

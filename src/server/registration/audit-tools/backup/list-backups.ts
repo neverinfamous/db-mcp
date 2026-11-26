@@ -33,28 +33,32 @@ async function executeListBackups(
     return formatAuditToolError({ ...formatHandlerError(error) });
   }
 
-  const limit = parsed.limit ?? 10;
-  const offset = parsed.offset ?? 0;
-  const { snapshots, total } = await backupManager.listSnapshots(
-    limit,
-    offset,
-  );
-  const result = {
-    success: true,
-    snapshots,
-    count: snapshots.length,
-    totalCount: total,
-  };
-  const sanitizedResult = sanitizePromptInjection(redactPayloadStrings(result));
-  const payload =
-    typeof sanitizedResult === "object" && sanitizedResult !== null
-      ? { ...sanitizedResult }
-      : {};
-  const tokenEstimate = estimateTokens(JSON.stringify(payload), "json");
-  return formatAuditToolSuccess(
-    payload,
-    JSON.stringify({ ...payload, _meta: { tokenEstimate } }, null, 2),
-  );
+  try {
+    const limit = parsed.limit ?? 10;
+    const offset = parsed.offset ?? 0;
+    const { snapshots, total } = await backupManager.listSnapshots(
+      limit,
+      offset,
+    );
+    const result = {
+      success: true,
+      snapshots,
+      count: snapshots.length,
+      totalCount: total,
+    };
+    const sanitizedResult = sanitizePromptInjection(redactPayloadStrings(result));
+    const payload =
+      typeof sanitizedResult === "object" && sanitizedResult !== null
+        ? { ...sanitizedResult }
+        : {};
+    const tokenEstimate = estimateTokens(JSON.stringify(payload), "json");
+    return formatAuditToolSuccess(
+      payload,
+      JSON.stringify({ ...payload, _meta: { tokenEstimate } }, null, 2),
+    );
+  } catch (error: unknown) {
+    return formatAuditToolError({ ...formatHandlerError(error) });
+  }
 }
 
 export function registerListBackupsTool(

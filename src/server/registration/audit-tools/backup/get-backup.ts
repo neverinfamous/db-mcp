@@ -31,25 +31,29 @@ async function executeGetBackup(
     return formatAuditToolError({ ...formatHandlerError(error) });
   }
 
-  const snapshot = await backupManager.getSnapshot(filename);
-  if (!snapshot) {
-    return formatAuditToolError({
-      success: false,
-      error: `Snapshot not found: ${filename}`,
-      code: "NOT_FOUND",
-      category: "not_found",
-    });
+  try {
+    const snapshot = await backupManager.getSnapshot(filename);
+    if (!snapshot) {
+      return formatAuditToolError({
+        success: false,
+        error: `Snapshot not found: ${filename}`,
+        code: "NOT_FOUND",
+        category: "not_found",
+      });
+    }
+
+    const redactedResult = redactPayloadStrings({ success: true, ...snapshot });
+    const sanitizedResult = sanitizePromptInjection(redactedResult);
+    const snapshotStr = JSON.stringify(sanitizedResult, null, 2);
+    const structured =
+      typeof sanitizedResult === "object" && sanitizedResult !== null
+        ? { ...sanitizedResult }
+        : {};
+
+    return formatAuditToolSuccess(structured, snapshotStr);
+  } catch (error: unknown) {
+    return formatAuditToolError({ ...formatHandlerError(error) });
   }
-
-  const redactedResult = redactPayloadStrings({ success: true, ...snapshot });
-  const sanitizedResult = sanitizePromptInjection(redactedResult);
-  const snapshotStr = JSON.stringify(sanitizedResult, null, 2);
-  const structured =
-    typeof sanitizedResult === "object" && sanitizedResult !== null
-      ? { ...sanitizedResult }
-      : {};
-
-  return formatAuditToolSuccess(structured, snapshotStr);
 }
 
 export function registerGetBackupTool(

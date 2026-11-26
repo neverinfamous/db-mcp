@@ -912,5 +912,59 @@ describe("Audit Backup Tool Hardening", () => {
       expect(errRes.content[0]?.text).toContain("</database_output>");
       expect(errRes.structuredContent["success"]).toBe(false);
     });
+
+    it("wraps sqlite_audit_cleanup success and error outputs in <database_output> fencing", async () => {
+      const okManager = {
+        cleanup: vi.fn().mockResolvedValue(2),
+      } as unknown as BackupManager;
+      const okHandler = captureToolHandler((server) =>
+        registerCleanupTool(server, okManager),
+      );
+      const okRes = await okHandler({});
+      expect(okRes.isError).toBeUndefined();
+      expect(okRes.content[0]?.text).toContain("<database_output>");
+      expect(okRes.content[0]?.text).toContain("</database_output>");
+      expect(okRes.structuredContent["success"]).toBe(true);
+      expect(okRes.structuredContent["deletedCount"]).toBe(2);
+
+      const failManager = {
+        cleanup: vi.fn().mockRejectedValue(new Error("cleanup failed")),
+      } as unknown as BackupManager;
+      const failHandler = captureToolHandler((server) =>
+        registerCleanupTool(server, failManager),
+      );
+      const failRes = await failHandler({});
+      expect(failRes.isError).toBe(true);
+      expect(failRes.content[0]?.text).toContain("<database_output>");
+      expect(failRes.content[0]?.text).toContain("</database_output>");
+      expect(failRes.structuredContent["success"]).toBe(false);
+      expect(failRes.structuredContent["error"]).toContain("cleanup failed");
+    });
+
+    it("returns fenced structured errors when getSnapshot or listSnapshots rejects", async () => {
+      const failGetManager = {
+        getSnapshot: vi.fn().mockRejectedValue(new Error("snapshot read failed")),
+      } as unknown as BackupManager;
+      const getHandler = captureToolHandler((server) =>
+        registerGetBackupTool(server, failGetManager),
+      );
+      const getRes = await getHandler({ filename: "snap.snapshot.json.gz" });
+      expect(getRes.isError).toBe(true);
+      expect(getRes.content[0]?.text).toContain("<database_output>");
+      expect(getRes.structuredContent["success"]).toBe(false);
+      expect(getRes.structuredContent["error"]).toContain("snapshot read failed");
+
+      const failListManager = {
+        listSnapshots: vi.fn().mockRejectedValue(new Error("list failed")),
+      } as unknown as BackupManager;
+      const listHandler = captureToolHandler((server) =>
+        registerListBackupsTool(server, failListManager),
+      );
+      const listRes = await listHandler({ limit: 5, offset: 0 });
+      expect(listRes.isError).toBe(true);
+      expect(listRes.content[0]?.text).toContain("<database_output>");
+      expect(listRes.structuredContent["success"]).toBe(false);
+      expect(listRes.structuredContent["error"]).toContain("list failed");
+    });
   });
 });

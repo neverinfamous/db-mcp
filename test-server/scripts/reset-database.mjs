@@ -364,6 +364,7 @@ if (!skipVerify && !step2Failed) {
     let db;
     try {
         db = new Database(dbPath);
+        db.pragma('trusted_schema = OFF');
         const rows = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all();
         const existingObjects = new Set(rows.map((r) => r.name));
         
@@ -400,7 +401,7 @@ if (!skipVerify && !step2Failed) {
         const unexpectedTables = [];
         
         for (const t of allTables) {
-            const isExpected = (t.name in expectedTables) || knownSystemTables.includes(t.name);
+            const isExpected = Object.hasOwn(expectedTables, t.name) || knownSystemTables.includes(t.name);
             if (!isExpected) {
                 if (t.name.startsWith('stress_') || t.name.startsWith('idx_stress_') || t.name.startsWith('temp_') || t.name.startsWith('idx_temp_')) {
                     temporaryTables.push(t);
@@ -582,6 +583,7 @@ if (step2Failed || encryptedCleanupFailed) {
             const escapedKey = key.replace(/"/g, '""');
             cipherDb.pragma(`key = "${escapedKey}"`);
         }
+        cipherDb.pragma('trusted_schema = OFF');
         const sql = readFileSync(sqlFile, 'utf-8');
         cipherDb.exec(sql);
         writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);

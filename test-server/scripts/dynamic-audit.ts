@@ -15,29 +15,10 @@ import {
   validateManifestEntries,
 } from './lib/generator-core.ts';
 
-function checkEntryGroupAndDuplicates(
-  dir: TestDirectory,
-  entries: typeof TEST_FILES,
-  groupsRecord: Record<string, string[]>,
-): string[] {
+function checkEntryDocsAndPartials(entries: typeof TEST_FILES): string[] {
   const issues: string[] = [];
-  const seenFiles = new Set<string>();
-  const seenTools = new Set<string>();
 
   for (const entry of entries) {
-    if (seenFiles.has(entry.filename)) {
-      issues.push(`Duplicate manifest filename: ${entry.filename}`);
-    }
-    seenFiles.add(entry.filename);
-
-    const groupTools = Object.hasOwn(groupsRecord, entry.group)
-      ? new Set(groupsRecord[entry.group])
-      : null;
-    if (!groupTools) {
-      issues.push(`Unknown group '${entry.group}' in ${entry.filename}`);
-      continue;
-    }
-
     const helpFile =
       entry.group === 'codemode'
         ? path.join(INSTRUCTIONS_MD_DIR, 'gotchas.md')
@@ -51,17 +32,6 @@ function checkEntryGroupAndDuplicates(
       if (!fs.existsSync(partialPath)) {
         issues.push(`Missing contentPartial '${entry.contentPartial}' for ${entry.filename}`);
       }
-    }
-
-    for (const tool of entry.tools) {
-      const stripped = tool.replace(/^sqlite_/, '');
-      if (!groupTools.has(stripped)) {
-        issues.push(`Tool '${tool}' in ${entry.filename} does not belong to group '${entry.group}'`);
-      }
-      if (seenTools.has(tool)) {
-        issues.push(`Duplicate tool '${tool}' in ${dir} (${entry.filename})`);
-      }
-      seenTools.add(tool);
     }
   }
 
@@ -146,7 +116,7 @@ function checkUnusedPartials(): string[] {
   return issues;
 }
 
-const HARDCODED_PATH_EXTS = new Set(['.md', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
+const HARDCODED_PATH_EXTS = new Set(['.md', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.sql']);
 const HARDCODED_USER_PATH_RE =
   /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/)/i;
 
@@ -222,7 +192,7 @@ function runAudit(): void {
     const wrongPartials = entries
       .filter((t) => t.contentPartial !== expectedPartial)
       .map((t) => `${t.filename} (${t.contentPartial ?? 'none'} !== ${expectedPartial})`);
-    const groupAndDupIssues = checkEntryGroupAndDuplicates(dir, entries, groupsRecord);
+    const docAndPartialIssues = checkEntryDocsAndPartials(entries);
     const diskIssues = checkOnDiskParity(
       dir,
       entries,
@@ -233,7 +203,7 @@ function runAudit(): void {
       missing.length > 0 ||
       extra.length > 0 ||
       wrongPartials.length > 0 ||
-      groupAndDupIssues.length > 0 ||
+      docAndPartialIssues.length > 0 ||
       diskIssues.length > 0
     ) {
       hasError = true;
@@ -241,7 +211,7 @@ function runAudit(): void {
       for (const m of missing) console.log(`  Missing tool: ${m}`);
       for (const e of extra) console.log(`  Extra tool: ${e}`);
       for (const w of wrongPartials) console.log(`  Taxonomy mismatch: ${w}`);
-      for (const g of groupAndDupIssues) console.log(`  Group/Duplicate/Doc issue: ${g}`);
+      for (const g of docAndPartialIssues) console.log(`  Doc/Partial issue: ${g}`);
       for (const d of diskIssues) console.log(`  On-disk parity issue: ${d}`);
     } else {
       console.log(

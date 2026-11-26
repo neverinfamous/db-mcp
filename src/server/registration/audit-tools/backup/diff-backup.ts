@@ -131,7 +131,12 @@ async function executeDiffBackup(
     return formatAuditToolError({ ...formatHandlerError(error) });
   }
 
-  const snapshot = await backupManager.getSnapshot(filename);
+  let snapshot: Awaited<ReturnType<BackupManager["getSnapshot"]>>;
+  try {
+    snapshot = await backupManager.getSnapshot(filename);
+  } catch (error: unknown) {
+    return formatAuditToolError({ ...formatHandlerError(error) });
+  }
   if (!snapshot) {
     return formatAuditToolError({
       success: false,
