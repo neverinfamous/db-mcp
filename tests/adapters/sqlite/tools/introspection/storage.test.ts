@@ -315,5 +315,32 @@ describe("Storage Analysis Tool", () => {
       expect(preParsedRes["success"]).toBe(true);
       expect("tables" in preParsedRes).toBe(false);
     });
+
+    it("excludes FTS5 and R-Tree shadow tables from sqlite_storage_analysis when excludeSystemTables defaults to true", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE user_docs (id INTEGER PRIMARY KEY, body TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE docs_fts USING fts5(body)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE geo_rtree USING rtree(id, minX, maxX, minY, maxY)",
+      );
+
+      const res = (await tools.get("sqlite_storage_analysis")?.({
+        includeTableDetails: true,
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+
+      expect(res.success).toBe(true);
+      const tableNames = res.tables.map((t) => t.name);
+      expect(tableNames).toContain("user_docs");
+      for (const name of tableNames) {
+        expect(name).not.toMatch(/^docs_fts_(data|idx|content|docsize|config)$/);
+        expect(name).not.toMatch(/^geo_rtree_(node|parent|rowid)$/);
+      }
+    });
   });
 });

@@ -281,7 +281,13 @@ export class Logger {
     for (let i = 0; i < sanitizedInput.length; i++) {
       codes[i] = sanitizedInput.charCodeAt(i);
     }
-    const untaintedOutput: string = String.fromCharCode(...codes);
+    const CHUNK_SIZE = 32_768;
+    let untaintedOutput = "";
+    for (let offset = 0; offset < codes.length; offset += CHUNK_SIZE) {
+      untaintedOutput += String.fromCharCode(
+        ...codes.subarray(offset, offset + CHUNK_SIZE),
+      );
+    }
     // Write to stderr (stdout reserved for MCP protocol messages)
     console.error(untaintedOutput);
   }

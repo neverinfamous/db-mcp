@@ -407,7 +407,11 @@ export async function collectShadowTablesInSchema(
         ]) {
           shadowTablesLower.add(`${baseLower}${suffix}`);
         }
-      } else if (moduleName === "rtree" || moduleName === "rtree_i32") {
+      } else if (
+        moduleName === "rtree" ||
+        moduleName === "rtree_i32" ||
+        moduleName === "geopoly"
+      ) {
         for (const suffix of ["_node", "_parent", "_rowid"]) {
           shadowTablesLower.add(`${baseLower}${suffix}`);
         }

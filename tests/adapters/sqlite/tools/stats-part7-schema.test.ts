@@ -26,6 +26,7 @@ import {
   WindowRowNumberSchema,
   WindowRowNumberValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats/advanced.js";
+import { WindowRankCodeModeValidationSchema } from "../../../../src/adapters/sqlite/schemas/stats/window-rank.js";
 import {
   RowNumberCodeModeValidationSchema,
   RowNumberSchema,
@@ -697,5 +698,34 @@ describe("Stats Tools Part 7 (Dual Schema & Preprocess Contract)", () => {
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,
     );
+  });
+
+  it("promotes positional orderBy and partitionBy when trailing Code Mode options carry explicit undefined keys", () => {
+    const rn3 = WindowRowNumberCodeModeValidationSchema.parse([
+      "orders",
+      "amount",
+      { orderBy: undefined, limit: 5 },
+    ]);
+    expect(rn3.table).toBe("orders");
+    expect(rn3.orderBy).toBe("amount");
+    expect(rn3.limit).toBe(5);
+
+    const rn4 = WindowRowNumberCodeModeValidationSchema.parse([
+      "orders",
+      "amount",
+      "region",
+      { orderBy: undefined, partitionBy: undefined, limit: 5 },
+    ]);
+    expect(rn4.orderBy).toBe("amount");
+    expect(rn4.partitionBy).toBe("region");
+
+    const rk4 = WindowRankCodeModeValidationSchema.parse([
+      "orders",
+      "amount",
+      "region",
+      { orderBy: undefined, partitionBy: undefined, limit: 5 },
+    ]);
+    expect(rk4.orderBy).toBe("amount");
+    expect(rk4.partitionBy).toBe("region");
   });
 });

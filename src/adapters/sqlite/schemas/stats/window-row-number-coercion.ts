@@ -246,35 +246,35 @@ function mapWindowRowNumberPositionalTuple(
           orderCandidate = undefined;
         }
         Object.assign(out, opts);
-      } else if (!("conditions" in out)) {
+      } else if (out["conditions"] === undefined) {
         out["conditions"] = arg;
       }
       continue;
     }
     if (isWindowNumericToken(arg)) {
-      if (!("limit" in out)) out["limit"] = arg;
-      else if (!("offset" in out)) out["offset"] = arg;
+      if (out["limit"] === undefined) out["limit"] = arg;
+      else if (out["offset"] === undefined) out["offset"] = arg;
     } else if (
       typeof arg === "string" &&
       WINDOW_DIRECTION_REGEX.test(arg.trim().replace(/^["'`]|["'`]$/g, "").trim()) &&
-      !("direction" in out)
+      out["direction"] === undefined
     ) {
       out["direction"] = arg;
-    } else if (isWindowWhereString(arg) && !("conditions" in out)) {
+    } else if (isWindowWhereString(arg) && out["conditions"] === undefined) {
       out["conditions"] = arg;
-    } else if (orderCandidate === undefined && !("orderBy" in out)) {
+    } else if (orderCandidate === undefined && out["orderBy"] === undefined) {
       orderCandidate = arg;
-    } else if (partitionCandidate === undefined && !("partitionBy" in out)) {
+    } else if (partitionCandidate === undefined && out["partitionBy"] === undefined) {
       partitionCandidate = arg;
-    } else if (!("selectColumns" in out)) {
+    } else if (out["selectColumns"] === undefined) {
       out["selectColumns"] = arg;
     }
   }
 
-  if (orderCandidate !== undefined && !("orderBy" in out)) {
+  if (orderCandidate !== undefined && out["orderBy"] === undefined) {
     out["orderBy"] = orderCandidate;
   }
-  if (partitionCandidate !== undefined && !("partitionBy" in out)) {
+  if (partitionCandidate !== undefined && out["partitionBy"] === undefined) {
     out["partitionBy"] = partitionCandidate;
   }
   return out;

@@ -209,7 +209,7 @@ function mapHypothesisPositionalTuple(
         keys.some((k) => HYPOTHESIS_OPTIONS_KEY_SET.has(k))
       ) {
         Object.assign(out, copySafeOwnStatsProps(arg));
-      } else if (!("conditions" in out)) {
+      } else if (out["conditions"] === undefined) {
         out["conditions"] = arg;
       }
       continue;
@@ -219,36 +219,40 @@ function mapHypothesisPositionalTuple(
       (coercedType === "ttest_one" ||
         coercedType === "ttest_two" ||
         coercedType === "chi_square") &&
-      !("testType" in out)
+      out["testType"] === undefined
     ) {
       out["testType"] = coercedType;
-    } else if (isHypNumericToken(arg) && !("expectedMean" in out)) {
+    } else if (isHypNumericToken(arg) && out["expectedMean"] === undefined) {
       out["expectedMean"] = arg;
     } else if (Array.isArray(arg)) {
       if (
         col1 === undefined &&
         arg.length === 2 &&
         arg.every((c) => typeof c === "string") &&
-        !("columns" in out)
+        out["columns"] === undefined
       ) {
         out["columns"] = arg;
-      } else if (!("conditions" in out)) {
+      } else if (out["conditions"] === undefined) {
         out["conditions"] = arg;
       }
-    } else if (isHypWhereString(arg) && !("conditions" in out)) {
+    } else if (isHypWhereString(arg) && out["conditions"] === undefined) {
       out["conditions"] = arg;
-    } else if (col1 === undefined && !("column" in out) && !("columns" in out)) {
+    } else if (
+      col1 === undefined &&
+      out["column"] === undefined &&
+      out["columns"] === undefined
+    ) {
       col1 = arg;
     } else if (col2OrGroup === undefined) {
       col2OrGroup = arg;
     }
   }
 
-  if (col1 !== undefined && !("column" in out)) out["column"] = col1;
+  if (col1 !== undefined && out["column"] === undefined) out["column"] = col1;
   if (col2OrGroup !== undefined) {
     if (out["testType"] === "chi_square") {
-      if (!("groupColumn" in out)) out["groupColumn"] = col2OrGroup;
-    } else if (!("column2" in out)) {
+      if (out["groupColumn"] === undefined) out["groupColumn"] = col2OrGroup;
+    } else if (out["column2"] === undefined) {
       out["column2"] = col2OrGroup;
     }
   }

@@ -186,55 +186,58 @@ function mapWindowLagLeadPositionalTuple(
         keys.some((k) => LAG_LEAD_OPTIONS_KEY_SET.has(k))
       ) {
         Object.assign(out, copySafeOwnStatsProps(arg));
-      } else if (!("conditions" in out)) {
+      } else if (out["conditions"] === undefined) {
         out["conditions"] = arg;
       }
       continue;
     }
-    if (isLagLeadOpToken(arg) && !("direction" in out)) {
+    if (isLagLeadOpToken(arg) && out["direction"] === undefined) {
       out["direction"] = arg;
-    } else if (isLagLeadOrderModifier(arg) && !("orderDirection" in out)) {
+    } else if (
+      isLagLeadOrderModifier(arg) &&
+      out["orderDirection"] === undefined
+    ) {
       out["orderDirection"] = arg;
-    } else if (isLagLeadStringArray(arg) && !("selectColumns" in out)) {
+    } else if (isLagLeadStringArray(arg) && out["selectColumns"] === undefined) {
       out["selectColumns"] = arg;
     } else if (
       (Array.isArray(arg) || isLagLeadWhereString(arg)) &&
-      !("conditions" in out)
+      out["conditions"] === undefined
     ) {
       out["conditions"] = arg;
     } else if (
       (typeof arg === "boolean" || arg === null) &&
-      !("defaultValue" in out)
+      out["defaultValue"] === undefined
     ) {
       out["defaultValue"] = arg;
     } else if (isLagLeadNumericToken(arg)) {
-      if ("selectColumns" in out || "conditions" in out) {
-        if (!("limit" in out)) out["limit"] = arg;
-        else if (!("pageOffset" in out)) out["pageOffset"] = arg;
-        else if (!("offset" in out)) out["offset"] = arg;
-        else if (!("defaultValue" in out)) out["defaultValue"] = arg;
-      } else if (!("offset" in out)) {
+      if (out["selectColumns"] !== undefined || out["conditions"] !== undefined) {
+        if (out["limit"] === undefined) out["limit"] = arg;
+        else if (out["pageOffset"] === undefined) out["pageOffset"] = arg;
+        else if (out["offset"] === undefined) out["offset"] = arg;
+        else if (out["defaultValue"] === undefined) out["defaultValue"] = arg;
+      } else if (out["offset"] === undefined) {
         out["offset"] = arg;
-      } else if (!("defaultValue" in out)) {
+      } else if (out["defaultValue"] === undefined) {
         out["defaultValue"] = arg;
-      } else if (!("limit" in out)) {
+      } else if (out["limit"] === undefined) {
         out["limit"] = arg;
-      } else if (!("pageOffset" in out)) {
+      } else if (out["pageOffset"] === undefined) {
         out["pageOffset"] = arg;
       }
     } else if (typeof arg === "string") {
-      if ("offset" in out && !("defaultValue" in out)) {
+      if (out["offset"] !== undefined && out["defaultValue"] === undefined) {
         out["defaultValue"] = arg;
-      } else if (!("partitionBy" in out)) {
+      } else if (out["partitionBy"] === undefined) {
         out["partitionBy"] = arg;
-      } else if (!("defaultValue" in out)) {
+      } else if (out["defaultValue"] === undefined) {
         out["defaultValue"] = arg;
-      } else if (!("selectColumns" in out)) {
+      } else if (out["selectColumns"] === undefined) {
         out["selectColumns"] = arg;
-      } else if (!("conditions" in out)) {
+      } else if (out["conditions"] === undefined) {
         out["conditions"] = arg;
       }
-    } else if (!("conditions" in out)) {
+    } else if (out["conditions"] === undefined) {
       out["conditions"] = arg;
     }
   }

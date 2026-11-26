@@ -25,6 +25,7 @@ import {
 } from "../../../schemas/introspection.js";
 import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
 import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import { collectVirtualAndShadowTables } from "./helpers.js";
 import { mapStrictAliases } from "../graph/helpers.js";
 
 // =============================================================================
@@ -168,9 +169,13 @@ async function fetchDbstatStorageTables(
 
   let validRows = dbstatResult.rows ?? [];
   if (excludeSystem) {
-    validRows = validRows.filter(
-      (r) => !isSpatialiteSystemTable(rowString(r, "name")),
-    );
+    const { shadowTables } = await collectVirtualAndShadowTables(adapter, "main.");
+    validRows = validRows.filter((r) => {
+      const name = rowString(r, "name");
+      return (
+        !isSpatialiteSystemTable(name) && !shadowTables.has(name.toLowerCase())
+      );
+    });
   }
   validRows = validRows.slice(0, limit);
 
@@ -210,11 +215,19 @@ async function fetchFallbackStorageTables(
      ORDER BY name`,
   );
 
+  const shadowTables = excludeSystem
+    ? (await collectVirtualAndShadowTables(adapter, "main.")).shadowTables
+    : new Set<string>();
   const safeTables: string[] = [];
   const virtualTables: string[] = [];
   for (const r of tablesResult.rows ?? []) {
     const name = rowString(r, "name");
-    if (excludeSystem && isSpatialiteSystemTable(name)) continue;
+    if (
+      excludeSystem &&
+      (isSpatialiteSystemTable(name) || shadowTables.has(name.toLowerCase()))
+    ) {
+      continue;
+    }
     if (rowString(r, "sql").toUpperCase().includes("VIRTUAL TABLE")) {
       virtualTables.push(name);
     } else {

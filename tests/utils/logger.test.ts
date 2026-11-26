@@ -503,5 +503,12 @@ describe("Logger Security", () => {
       expect(combined).not.toContain("tokLeak123");
       expect(combined).toContain("[REDACTED]");
     });
+
+    it("logs 200,000-character messages without throwing RangeError in writeToStderr chunking", () => {
+      const largeMsg = "x".repeat(200_000);
+      expect(() => logger.warning(largeMsg)).not.toThrow();
+      expect(stderrOutput).toHaveLength(1);
+      expect(stderrOutput[0]).toContain(largeMsg);
+    });
   });
 });

@@ -12,7 +12,53 @@ import {
 } from "../../utils/row-accessors.js";
 import { extractVirtualTableModule } from "./tools/virtual/helpers.js";
 
-const FTS_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
+const FTS_SHADOW_SUFFIXES = [
+  "_data",
+  "_idx",
+  "_content",
+  "_docsize",
+  "_config",
+  "_segments",
+  "_segdir",
+  "_stat",
+];
+const RTREE_SHADOW_SUFFIXES = ["_node", "_parent", "_rowid"];
+
+/** Identify FTS5 virtual tables and all FTS/R-Tree/Geopoly shadow table names from sqlite_master rows. */
+export function collectShadowTablesFromMasterRows(
+  rows: Record<string, unknown>[],
+): { fts5Tables: Set<string>; shadowTablesLower: Set<string> } {
+  const fts5Tables = new Set<string>();
+  const shadowTablesLower = new Set<string>();
+  for (const row of rows) {
+    const name = rowString(row, "name");
+    const sql = rowString(row, "sql");
+    const strippedSql = sql.replace(
+      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
+      "",
+    );
+    if (!/^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql)) continue;
+    const baseLower = name.toLowerCase();
+    const moduleName = extractVirtualTableModule(sql).toLowerCase();
+    if (moduleName.startsWith("fts")) {
+      if (moduleName === "fts5") {
+        fts5Tables.add(name);
+      }
+      for (const suffix of FTS_SHADOW_SUFFIXES) {
+        shadowTablesLower.add(`${baseLower}${suffix}`);
+      }
+    } else if (
+      moduleName === "rtree" ||
+      moduleName === "rtree_i32" ||
+      moduleName === "geopoly"
+    ) {
+      for (const suffix of RTREE_SHADOW_SUFFIXES) {
+        shadowTablesLower.add(`${baseLower}${suffix}`);
+      }
+    }
+  }
+  return { fts5Tables, shadowTablesLower };
+}
 
 function buildInitialTableMap(rows: Record<string, unknown>[]): {
   tableMap: Map<string, TableInfo>;
@@ -23,22 +69,8 @@ function buildInitialTableMap(rows: Record<string, unknown>[]): {
   const safeTables: string[] = [];
   const virtualTables: string[] = [];
 
-  // First pass: identify FTS5 virtual tables to accurately find their shadow tables
-  const ftsTables = new Set<string>();
-  for (const row of rows) {
-    const name = rowString(row, "name");
-    const sql = rowString(row, "sql");
-    const strippedSql = sql.replace(
-      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
-      "",
-    );
-    if (
-      /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql) &&
-      extractVirtualTableModule(sql).toLowerCase() === "fts5"
-    ) {
-      ftsTables.add(name);
-    }
-  }
+  const { fts5Tables, shadowTablesLower } =
+    collectShadowTablesFromMasterRows(rows);
 
   for (const row of rows) {
     const name = rowString(row, "name");
@@ -49,13 +81,10 @@ function buildInitialTableMap(rows: Record<string, unknown>[]): {
       "",
     );
     const isVirtual = /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql);
-    const isShadowTable = FTS_SHADOW_SUFFIXES.some(
-      (suffix) =>
-        name.endsWith(suffix) &&
-        ftsTables.has(name.slice(0, -suffix.length)),
-    );
 
-    if (ftsTables.has(name) || isShadowTable) continue;
+    if (fts5Tables.has(name) || shadowTablesLower.has(name.toLowerCase())) {
+      continue;
+    }
 
     const unquotedNoComments =
       type === "table" && !isVirtual

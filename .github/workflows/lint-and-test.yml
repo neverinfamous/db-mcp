@@ -141,7 +141,7 @@ jobs:
 
       - name: Smoke test — HTTP transport starts
         run: |
-          docker run --rm -d --name pr-smoke -e FORCE_IN_MEMORY_RATE_LIMIT=true -p 3000:3000 pr-smoke-test:latest \
+          docker run --rm -d --name pr-smoke -e FORCE_IN_MEMORY_RATE_LIMIT=true -e MCP_ALLOW_INSECURE_NON_LOOPBACK=true -p 3000:3000 pr-smoke-test:latest \
             --transport http --port 3000 --server-host 0.0.0.0 --no-auth-enforcement --allowed-io-roots /tmp --sqlite /tmp/test.db
           sleep 5
           if ! docker ps --filter name=pr-smoke --format '{{.Status}}' | grep -q "Up"; then
@@ -162,7 +162,7 @@ jobs:
       - name: Smoke test — native SQLite backend starts
         run: |
           # Verify better-sqlite3 native bindings load correctly
-          docker run --rm -d --name pr-smoke-native -e FORCE_IN_MEMORY_RATE_LIMIT=true -p 3001:3000 pr-smoke-test:latest \
+          docker run --rm -d --name pr-smoke-native -e FORCE_IN_MEMORY_RATE_LIMIT=true -e MCP_ALLOW_INSECURE_NON_LOOPBACK=true -p 3001:3000 pr-smoke-test:latest \
             --transport http --port 3000 --server-host 0.0.0.0 --no-auth-enforcement --allowed-io-roots /tmp --sqlite-native /tmp/test.db
           sleep 5
           if ! docker ps --filter name=pr-smoke-native --format '{{.Status}}' | grep -q "Up"; then

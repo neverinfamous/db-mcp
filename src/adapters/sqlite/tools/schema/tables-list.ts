@@ -26,8 +26,8 @@ import {
   ListTablesCodeModeValidationSchema,
   ListTablesOutputSchema,
 } from "../../schemas/schema.js";
+import { collectShadowTablesFromMasterRows } from "../../schema-manager-tables.js";
 import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
-import { extractVirtualTableModule } from "../virtual/helpers.js";
 import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
@@ -164,31 +164,17 @@ async function loadScopedSchemaTables(
     `SELECT name, type, sql FROM ${masterTable} WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`,
   );
   const rawRows = rawRes.rows ?? [];
-  const ftsTables = new Set<string>();
-  for (const r of rawRows) {
-    const rName = rowString(r, "name");
-    const rSql = rowString(r, "sql");
-    const strippedSql = rSql.replace(
-      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
-      "",
-    );
-    if (
-      /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql) &&
-      extractVirtualTableModule(rSql).toLowerCase() === "fts5"
-    ) {
-      ftsTables.add(rName);
-    }
-  }
+  const { fts5Tables, shadowTablesLower } =
+    collectShadowTablesFromMasterRows(rawRows);
 
   const nonShadowRows: { rName: string; rType: "table" | "view" }[] = [];
   for (const r of rawRows) {
     const rName = rowString(r, "name");
     const rType = r["type"] === "view" ? "view" : "table";
-    const isShadow = ["_data", "_idx", "_content", "_docsize", "_config"].some(
-      (suffix) =>
-        rName.endsWith(suffix) && ftsTables.has(rName.slice(0, -suffix.length)),
-    );
-    if (!ftsTables.has(rName) && !isShadow) {
+    if (
+      !fts5Tables.has(rName) &&
+      !shadowTablesLower.has(rName.toLowerCase())
+    ) {
       nonShadowRows.push({ rName, rType });
     }
   }

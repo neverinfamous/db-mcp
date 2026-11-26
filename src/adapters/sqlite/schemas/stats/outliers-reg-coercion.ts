@@ -246,14 +246,14 @@ function mapOutlierPositionalTuple(
   const restKeys = ["method", "threshold", "maxOutliers", "conditions"] as const;
   for (let i = 2; i < tupleArr.length; i++) {
     const arg = tupleArr[i];
-    if (isMethodToken(arg) && !("method" in out)) {
+    if (isMethodToken(arg) && out["method"] === undefined) {
       out["method"] = arg;
     } else if (isNumericToken(arg)) {
-      if (!("threshold" in out)) out["threshold"] = arg;
-      else if (!("maxOutliers" in out)) out["maxOutliers"] = arg;
-      else if (!("limit" in out)) out["limit"] = arg;
+      if (out["threshold"] === undefined) out["threshold"] = arg;
+      else if (out["maxOutliers"] === undefined) out["maxOutliers"] = arg;
+      else if (out["limit"] === undefined) out["limit"] = arg;
       else {
-        const fallback = restKeys.find((k) => !(k in out));
+        const fallback = restKeys.find((k) => out[k] === undefined);
         if (fallback !== undefined) out[fallback] = arg;
       }
     } else if (
@@ -261,12 +261,12 @@ function mapOutlierPositionalTuple(
         isRecord(arg) ||
         isSetValue(arg) ||
         isWhereString(arg)) &&
-      !("conditions" in out)
+      out["conditions"] === undefined
     ) {
       out["conditions"] = arg;
-    } else if (typeof arg === "string" && !("method" in out)) {
+    } else if (typeof arg === "string" && out["method"] === undefined) {
       out["method"] = arg;
-    } else if (!("conditions" in out)) {
+    } else if (out["conditions"] === undefined) {
       out["conditions"] = arg;
     }
   }
@@ -297,7 +297,10 @@ function mapRegressionPositionalTuple(
 
   for (let i = startIdx; i < tupleArr.length; i++) {
     const arg = tupleArr[i];
-    if ((isNumericToken(arg) || isDegreeStringToken(arg)) && !("degree" in out)) {
+    if (
+      (isNumericToken(arg) || isDegreeStringToken(arg)) &&
+      out["degree"] === undefined
+    ) {
       out["degree"] = arg;
     } else if (
       isColsAt0 &&
@@ -305,17 +308,17 @@ function mapRegressionPositionalTuple(
       !isWhereString(arg) &&
       !isNumericToken(arg) &&
       !isDegreeStringToken(arg) &&
-      !("table" in out)
+      out["table"] === undefined
     ) {
       out["table"] = arg;
     } else if (
       (Array.isArray(arg) || isRecord(arg) || isWhereString(arg)) &&
-      !("conditions" in out)
+      out["conditions"] === undefined
     ) {
       out["conditions"] = arg;
-    } else if (!("degree" in out)) {
+    } else if (out["degree"] === undefined) {
       out["degree"] = arg;
-    } else if (!("conditions" in out)) {
+    } else if (out["conditions"] === undefined) {
       out["conditions"] = arg;
     }
   }

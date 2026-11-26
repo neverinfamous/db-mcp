@@ -245,7 +245,7 @@ docker run --rm -p 3000:3000 \
   -v ./data:/app/data \
   writenotenow/db-mcp:latest \
   --transport http --port 3000 --server-host 0.0.0.0 \
-  --oauth-enabled --oauth-issuer http://keycloak:8080/realms/db-mcp --oauth-audience db-mcp-server \
+  --oauth-enabled --oauth-issuer https://auth.example.com/realms/db-mcp --oauth-audience db-mcp-server \
   --sqlite-native /app/data/database.db \
   --allowed-io-roots /app/data
 ```

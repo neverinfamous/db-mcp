@@ -306,5 +306,30 @@ describe("SqliteAdapter", () => {
       }
       expect(availableNames.has("sqlite_geo_distance")).toBe(true);
     });
+
+    it("excludes R-Tree shadow tables from listTables() and getSchema()", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE places (id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE places_rtree USING rtree(id, minX, maxX, minY, maxY)",
+      );
+
+      const tables = await adapter.listTables();
+      const schema = await adapter.getSchema();
+      const listedNames = tables.map((t) => t.name);
+      const schemaNames = (schema.tables ?? []).map((t) => t.name);
+
+      expect(listedNames).toContain("places");
+      expect(schemaNames).toContain("places");
+      for (const shadow of [
+        "places_rtree_node",
+        "places_rtree_parent",
+        "places_rtree_rowid",
+      ]) {
+        expect(listedNames).not.toContain(shadow);
+        expect(schemaNames).not.toContain(shadow);
+      }
+    });
   });
 });

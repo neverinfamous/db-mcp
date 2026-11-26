@@ -826,6 +826,43 @@ describe("Statistics Hypothesis & Window RowNumber Edge Cases", () => {
       adapter.getDatabase().exec("DETACH DATABASE att_s8");
     }
   });
+
+  it("promotes positional orderBy and partitionBy when trailing options carry explicit undefined keys", async () => {
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "test-req-undef-opts",
+    });
+    const bindings = api.createSandboxBindings();
+    const statsApi = bindings["stats"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+
+    await adapter.executeWriteQuery(
+      "CREATE TABLE undef_opts_items (id INTEGER PRIMARY KEY, grp TEXT, score INTEGER)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO undef_opts_items VALUES (1, 'A', 10), (2, 'A', 30), (3, 'B', 20)",
+    );
+
+    const rnRes = (await statsApi["windowRowNumber"]?.(
+      "undef_opts_items",
+      "score DESC",
+      "grp",
+      { partitionBy: undefined, limit: 2 },
+    )) as { success: boolean; rows: { id: number; row_number: number }[] };
+    expect(rnRes.success).toBe(true);
+    expect(rnRes.rows).toHaveLength(2);
+
+    const rankRes = (await statsApi["windowRank"]?.(
+      "undef_opts_items",
+      "score DESC",
+      "grp",
+      { partitionBy: undefined, limit: 2 },
+    )) as { success: boolean; rows: { id: number; rank: number }[] };
+    expect(rankRes.success).toBe(true);
+    expect(rankRes.rows).toHaveLength(2);
+  });
 });
 
 

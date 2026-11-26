@@ -296,35 +296,39 @@ function mapCumulativePositionalTuple(
         keys.some((k) => CUMULATIVE_OPTIONS_KEY_SET.has(k))
       ) {
         Object.assign(out, copySafeOwnStatsProps(arg));
-      } else if (!("conditions" in out)) {
+      } else if (out["conditions"] === undefined) {
         out["conditions"] = arg;
       }
       continue;
     }
     if (isCumulativeNumericToken(arg)) {
-      if (hasWindowSize && !("windowSize" in out)) out["windowSize"] = arg;
-      else if (!("limit" in out)) out["limit"] = arg;
-      else if (!("offset" in out)) out["offset"] = arg;
+      if (hasWindowSize && out["windowSize"] === undefined) {
+        out["windowSize"] = arg;
+      } else if (out["limit"] === undefined) out["limit"] = arg;
+      else if (out["offset"] === undefined) out["offset"] = arg;
     } else if (
       typeof arg === "string" &&
       WINDOW_DIRECTION_REGEX.test(
         arg.trim().replace(/^["'`]|["'`]$/g, "").trim(),
       ) &&
-      !("direction" in out)
+      out["direction"] === undefined
     ) {
       out["direction"] = arg;
-    } else if (isCumulativeStringArray(arg) && !("selectColumns" in out)) {
+    } else if (
+      isCumulativeStringArray(arg) &&
+      out["selectColumns"] === undefined
+    ) {
       out["selectColumns"] = arg;
     } else if (
       (Array.isArray(arg) || isCumulativeWhereString(arg)) &&
-      !("conditions" in out)
+      out["conditions"] === undefined
     ) {
       out["conditions"] = arg;
     } else if (typeof arg === "string") {
-      if (!("partitionBy" in out)) out["partitionBy"] = arg;
-      else if (!("selectColumns" in out)) out["selectColumns"] = arg;
-      else if (!("conditions" in out)) out["conditions"] = arg;
-    } else if (!("conditions" in out)) {
+      if (out["partitionBy"] === undefined) out["partitionBy"] = arg;
+      else if (out["selectColumns"] === undefined) out["selectColumns"] = arg;
+      else if (out["conditions"] === undefined) out["conditions"] = arg;
+    } else if (out["conditions"] === undefined) {
       out["conditions"] = arg;
     }
   }
