@@ -20,8 +20,8 @@ describe("init command core logic", () => {
     });
 
     it("should generate config with specific native database", () => {
-      const config = generateInitConfig({ transport: "sse", port: 4000, databases: [{ type: "native", path: "./mydb.sqlite" }] });
-      expect(config.transport).toBe("sse");
+      const config = generateInitConfig({ transport: "http", port: 4000, databases: [{ type: "native", path: "./mydb.sqlite" }] });
+      expect(config.transport).toBe("http");
       expect(config.port).toBe(4000);
       expect(config.databases).toHaveLength(1);
       expect(config.databases?.[0].connectionString).toBe("./mydb.sqlite");

@@ -177,11 +177,15 @@ export class HttpTransport {
     );
 
     if (this.state.config.oauth.enabled) {
-      if (
-        resourceUri.startsWith("http://") &&
-        !resourceUri.includes("localhost") &&
-        !resourceUri.includes("127.0.0.1")
-      ) {
+      let isNonLoopbackHttp: boolean;
+      try {
+        const parsedUri = new URL(resourceUri);
+        isNonLoopbackHttp =
+          parsedUri.protocol === "http:" && !isLoopbackHost(parsedUri.hostname);
+      } catch {
+        isNonLoopbackHttp = resourceUri.startsWith("http://");
+      }
+      if (isNonLoopbackHttp) {
         logger.warning(
           "Security Warning (F09): OAuth is enabled but resource URI is not using HTTPS. A TLS-terminating reverse proxy is required in production.",
         );

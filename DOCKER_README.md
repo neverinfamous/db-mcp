@@ -183,6 +183,7 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `OAUTH_CLOCK_TOLERANCE`     | `30`        | Clock tolerance in seconds (`--oauth-clock-tolerance`)                         |
 | `MCP_ENABLE_HSTS`           | `false`     | Enable HSTS header (`--enable-hsts`)                                           |
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (`--no-auth-enforcement`)          |
+| `MCP_ALLOW_INSECURE_NON_LOOPBACK` | `false` | Dev-only opt-in for unauthenticated non-loopback HTTP binds (e.g., `0.0.0.0`) |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL)                               |

@@ -72,7 +72,7 @@ export function registerStartCommand(program: Command): void {
     .command("start", { isDefault: true })
     .description("Start the db-mcp server (default command)")
     // Transport Options
-    .option("-t, --transport <type>", "Transport type: stdio (default), http, sse")
+    .option("-t, --transport <type>", "Transport type: stdio (default), http (Streamable HTTP & legacy SSE)")
     .option("-p, --port <port>", "HTTP port (default: 3000; stdio /metrics default: 3105)")
     .option("--server-host <host>", "Host/IP to bind to (default: 127.0.0.1)")
     .option("--stateless", "Use stateless HTTP mode")

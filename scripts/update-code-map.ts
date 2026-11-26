@@ -9,7 +9,9 @@ const ROOT = path.join(__dirname, '..')
 // Helper to find all .ts files in a directory
 function getFiles(dir: string): string[] {
     if (!fs.existsSync(dir)) return []
-    const dirents = fs.readdirSync(dir, { withFileTypes: true })
+    const dirents = fs
+        .readdirSync(dir, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))
     const files = dirents.map(dirent => {
         const res = path.join(dir, dirent.name)
         return dirent.isDirectory() ? getFiles(res) : res
@@ -99,6 +101,7 @@ function extractPrompts(): { name: string, description: string }[] {
             prompts.push({ name, description: match[2] })
         }
     }
+    prompts.sort((a, b) => a.name.localeCompare(b.name))
     return prompts
 }
 
@@ -141,8 +144,10 @@ function updateCodeMap() {
         ['<!-- BEGIN: PROMPTS -->', '<!-- END: PROMPTS -->'],
     ] as const
     for (const [startMarker, endMarker] of requiredMarkers) {
-        if (!content.includes(startMarker) || !content.includes(endMarker)) {
-            console.error(`Missing code-map marker pair ${startMarker} ... ${endMarker} in ${codeMapPath}`)
+        const startIdx = content.indexOf(startMarker)
+        const endIdx = content.indexOf(endMarker)
+        if (startIdx === -1 || endIdx === -1 || startIdx >= endIdx) {
+            console.error(`Missing or inverted code-map marker pair ${startMarker} ... ${endMarker} in ${codeMapPath}`)
             process.exit(1)
         }
     }

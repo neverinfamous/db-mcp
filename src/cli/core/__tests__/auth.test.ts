@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { generateSecureToken } from "../auth.js";
+import { AuthStatusOptionsSchema, generateSecureToken } from "../auth.js";
+
+describe("AuthStatusOptionsSchema", () => {
+  it("rejects blank --config values", () => {
+    expect(() => AuthStatusOptionsSchema.parse({ config: "" })).toThrow();
+    expect(() => AuthStatusOptionsSchema.parse({ config: "   " })).toThrow();
+  });
+
+  it("accepts non-empty config paths", () => {
+    expect(AuthStatusOptionsSchema.parse({ config: "./db-mcp.config.json" }).config).toBe("./db-mcp.config.json");
+  });
+});
 
 describe("generateSecureToken", () => {
   it("should generate a 64-character hex string", () => {

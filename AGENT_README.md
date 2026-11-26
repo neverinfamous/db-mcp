@@ -127,7 +127,7 @@ db-mcp/
 │   ├── e2e/ (58 files)                    # Playwright MCP protocol and HTTP transport E2E specs
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
-│   ├── scripts/ (1 file)                  # Repository helper script unit tests
+│   ├── scripts/ (3 files)                 # Repository helper script unit tests
 │   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
 │   ├── transports/ (7 files)              # HTTP/SSE/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests

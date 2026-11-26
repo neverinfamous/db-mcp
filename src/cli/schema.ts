@@ -38,7 +38,7 @@ export const AuditConfigSchema = z.object({
 export const McpServerConfigSchema = z.object({
   name: z.string(),
   version: z.string(),
-  transport: z.enum(["stdio", "http", "sse"] as const),
+  transport: z.enum(["stdio", "http"] as const),
   port: z.number().optional(),
   host: z.string().optional(),
   databases: z.array(DatabaseConfigSchema),

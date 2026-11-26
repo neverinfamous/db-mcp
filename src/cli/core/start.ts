@@ -58,7 +58,7 @@ const parseCanonicalPositiveInt = (
   });
 
 export const StartOptionsSchema = z.object({
-  transport: z.enum(["stdio", "http", "sse"]).optional(),
+  transport: z.enum(["stdio", "http"]).optional(),
   port: parseCanonicalPositiveInt("port", 65535).optional(),
   serverHost: nonBlankString("serverHost").optional(),
   stateless: z.boolean().optional(),

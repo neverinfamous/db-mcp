@@ -296,6 +296,18 @@ export function validateManifestEntries(
   const seenToolsByDir = new Map<string, Set<string>>();
 
   for (const entry of entries) {
+    if (path.basename(entry.filename) !== entry.filename || !entry.filename.endsWith('.md')) {
+      issues.push(
+        `Invalid manifest filename '${entry.filename}' in directory '${String(entry.directory)}' (must be a single .md filename).`,
+      );
+    }
+
+    if (entry.tools.length === 0) {
+      issues.push(
+        `Manifest entry '${String(entry.directory)}/${entry.filename}' must list at least one tool.`,
+      );
+    }
+
     if (!validDirs.has(entry.directory)) {
       issues.push(
         `Unknown directory '${String(entry.directory)}' in file '${entry.filename}'.`,

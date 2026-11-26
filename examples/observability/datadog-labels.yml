@@ -24,6 +24,7 @@ services:
     environment:
       - NODE_ENV=development # In production, set REDIS_URL (or FORCE_IN_MEMORY_RATE_LIMIT=true)
       - ALLOWED_HOSTS=localhost,127.0.0.1,db-mcp
+      - MCP_ALLOW_INSECURE_NON_LOOPBACK=true # Dev-only; use MCP_AUTH_TOKEN or OAuth in production
     labels:
       tags.datadoghq.com/env: development
       tags.datadoghq.com/service: db-mcp

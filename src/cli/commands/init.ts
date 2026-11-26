@@ -123,8 +123,7 @@ async function runInteractiveWizard(): Promise<InitWizardState> {
     message: "Which transport protocol will this server use?",
     options: [
       { value: "stdio", label: "stdio (Local integrations, Claude Desktop)" },
-      { value: "http", label: "http (Networked, remote agents)" },
-      { value: "sse", label: "sse (Server-sent events)" },
+      { value: "http", label: "http (Networked, Streamable HTTP & legacy SSE)" },
     ],
   });
   if (p.isCancel(transport)) {
@@ -133,7 +132,7 @@ async function runInteractiveWizard(): Promise<InitWizardState> {
   }
   state.transport = transport;
 
-  if (state.transport === "http" || state.transport === "sse") {
+  if (state.transport === "http") {
     const port = await p.text({
       message: "What port should the server listen on?",
       defaultValue: "3000",

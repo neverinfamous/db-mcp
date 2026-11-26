@@ -12,7 +12,10 @@ import { checkDatabaseAccessibility } from "../../utils/index.js";
 import { z } from "zod";
 
 export const DoctorOptionsSchema = z.object({
-  config: z.string().optional(),
+  config: z
+    .string()
+    .refine((s) => s.trim().length > 0, { message: "config must not be empty" })
+    .optional(),
 });
 
 export interface DoctorReport {

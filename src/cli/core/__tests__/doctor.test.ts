@@ -1,8 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
-import { analyzeSetup } from "../doctor.js";
+import { DoctorOptionsSchema, analyzeSetup } from "../doctor.js";
 import { ExitCode } from "../../constants.js";
 
 describe("CLI Doctor Command Logic", () => {
+  describe("DoctorOptionsSchema", () => {
+    it("rejects blank --config values", () => {
+      expect(() => DoctorOptionsSchema.parse({ config: "" })).toThrow();
+      expect(() => DoctorOptionsSchema.parse({ config: "   " })).toThrow();
+    });
+  });
+
   describe("analyzeSetup", () => {
     it("should return a valid report when everything is configured properly", async () => {
       const mockFileResolver = vi.fn().mockReturnValue({

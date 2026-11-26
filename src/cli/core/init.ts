@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 
 export interface InitWizardState {
-  transport?: "stdio" | "http" | "sse";
+  transport?: "stdio" | "http";
   port?: number;
   databases?: { type: "wasm" | "native"; path: string }[];
   authToken?: string;
@@ -17,7 +17,7 @@ export function generateInitConfig(state: InitWizardState = {}): Partial<McpServ
   
   if (state.transport) {
     config.transport = state.transport;
-    if (state.transport === "http" || state.transport === "sse") {
+    if (state.transport === "http") {
       config.port = state.port ?? 3000;
     }
   } else {

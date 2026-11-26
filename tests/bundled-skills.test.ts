@@ -48,6 +48,18 @@ function parseFrontmatter(content: string): {
   };
 }
 
+function extractRegisteredFlagsFromSource(src: string): string[] {
+  const flags: string[] = [];
+  for (const optMatch of src.matchAll(/\.(?:option|requiredOption)\(\s*["']([^"']+)["']/g)) {
+    const spec = optMatch[1];
+    if (spec === undefined) continue;
+    for (const flagMatch of spec.matchAll(/--([a-z0-9-]+)/g)) {
+      flags.push(`--${flagMatch[1]}`);
+    }
+  }
+  return flags;
+}
+
 describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
   it("package.json files array explicitly packages bundled skills without exposing skills/datadog", () => {
     const pkg = JSON.parse(
@@ -92,14 +104,19 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
         );
       });
 
-      it("documents only real CLI flags registered in src/cli/commands/start.ts", () => {
+      it("documents only real CLI flags registered in src/cli/commands/start.ts and src/cli/index.ts", () => {
         const startCmdSrc = readFileSync(
           resolve(ROOT_DIR, "src/cli/commands/start.ts"),
           "utf8",
         );
-        const registeredFlags = new Set(
-          [...startCmdSrc.matchAll(/--([a-z0-9-]+)/g)].map((m) => `--${m[1]}`),
+        const cliIndexSrc = readFileSync(
+          resolve(ROOT_DIR, "src/cli/index.ts"),
+          "utf8",
         );
+        const registeredFlags = new Set([
+          ...extractRegisteredFlagsFromSource(startCmdSrc),
+          ...extractRegisteredFlagsFromSource(cliIndexSrc),
+        ]);
         const mentionedFlags = new Set<string>();
         for (const span of content.matchAll(/`([^`]+)`/g)) {
           const spanText = span[1] ?? "";
@@ -129,12 +146,16 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
 
   it("documents only registered CLI flags across README.md, DOCKER_README.md, and SECURITY.md", () => {
     const commandsDir = resolve(ROOT_DIR, "src/cli/commands");
-    const registeredFlags = new Set<string>();
+    const registeredFlags = new Set<string>(
+      extractRegisteredFlagsFromSource(
+        readFileSync(resolve(ROOT_DIR, "src/cli/index.ts"), "utf8"),
+      ),
+    );
     for (const file of readdirSync(commandsDir)) {
       if (!file.endsWith(".ts")) continue;
       const src = readFileSync(resolve(commandsDir, file), "utf8");
-      for (const match of src.matchAll(/--([a-z0-9-]+)/g)) {
-        registeredFlags.add(`--${match[1]}`);
+      for (const flag of extractRegisteredFlagsFromSource(src)) {
+        registeredFlags.add(flag);
       }
     }
 

@@ -14,7 +14,25 @@ import {
   validateSuiteCompleteness,
 } from './lib/generator-core.ts';
 
-const isCheckMode = process.argv.includes('--check');
+function parseCliFlags(argv: readonly string[]): { isCheckMode: boolean } {
+  let isCheckMode = false;
+  let endOfOptions = false;
+  for (const arg of argv) {
+    if (!endOfOptions && arg === '--') {
+      endOfOptions = true;
+      continue;
+    }
+    if (!endOfOptions && arg === '--check') {
+      isCheckMode = true;
+      continue;
+    }
+    console.error(`Unknown argument: '${arg}'. Supported flags: --check`);
+    process.exit(1);
+  }
+  return { isCheckMode };
+}
+
+const { isCheckMode } = parseCliFlags(process.argv.slice(2));
 
 function validateSSoT(): void {
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;

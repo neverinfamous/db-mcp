@@ -161,18 +161,23 @@ async function generateDocs(): Promise<void> {
     let existingRef = "";
     try {
       existingRef = readFileSync(refPath, "utf-8");
-    } catch {
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
       existingRef = "";
     }
 
     if (existingRef.includes("<!-- AUTO_GENERATED_DOCS_START -->")) {
-      if (!existingRef.includes("<!-- AUTO_GENERATED_DOCS_END -->")) {
+      const startIdx = existingRef.indexOf("<!-- AUTO_GENERATED_DOCS_START -->");
+      const endIdx = existingRef.indexOf("<!-- AUTO_GENERATED_DOCS_END -->");
+      if (endIdx === -1 || startIdx >= endIdx) {
         throw new Error(
-          `Missing <!-- AUTO_GENERATED_DOCS_END --> marker in ${refPath}`,
+          `Missing or inverted <!-- AUTO_GENERATED_DOCS_END --> marker in ${refPath}`,
         );
       }
       const regex =
-        /<!-- AUTO_GENERATED_DOCS_START -->[\s\S]*<!-- AUTO_GENERATED_DOCS_END -->/;
+        /<!-- AUTO_GENERATED_DOCS_START -->[\s\S]*?<!-- AUTO_GENERATED_DOCS_END -->/;
       const updated = existingRef.replace(
         regex,
         () =>
@@ -188,16 +193,15 @@ async function generateDocs(): Promise<void> {
 
     const codeMapPath = resolve(testServerDir, "code-map.md");
     let existingCodeMap = readFileSync(codeMapPath, "utf-8");
-    if (
-      !existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_START -->") ||
-      !existingCodeMap.includes("<!-- AUTO_GENERATED_COUNTS_END -->")
-    ) {
+    const countsStartIdx = existingCodeMap.indexOf("<!-- AUTO_GENERATED_COUNTS_START -->");
+    const countsEndIdx = existingCodeMap.indexOf("<!-- AUTO_GENERATED_COUNTS_END -->");
+    if (countsStartIdx === -1 || countsEndIdx === -1 || countsStartIdx >= countsEndIdx) {
       throw new Error(
-        `Missing <!-- AUTO_GENERATED_COUNTS_START --> / <!-- AUTO_GENERATED_COUNTS_END --> markers in ${codeMapPath}`,
+        `Missing or inverted <!-- AUTO_GENERATED_COUNTS_START --> / <!-- AUTO_GENERATED_COUNTS_END --> markers in ${codeMapPath}`,
       );
     }
     const regex =
-      /<!-- AUTO_GENERATED_COUNTS_START -->[\s\S]*<!-- AUTO_GENERATED_COUNTS_END -->/;
+      /<!-- AUTO_GENERATED_COUNTS_START -->[\s\S]*?<!-- AUTO_GENERATED_COUNTS_END -->/;
     existingCodeMap = existingCodeMap.replace(regex, () => taxonomyBlock);
     writeFileSync(codeMapPath, existingCodeMap);
 

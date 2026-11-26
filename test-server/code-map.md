@@ -351,15 +351,15 @@ Zod schemas that define the `outputSchema` for MCP tool responses. All output sc
 | Prompt | Description |
 | ------ | ----------- |
 | `sqlite_data_analysis` | Analyze data patterns and provide insights |
-| `sqlite_summarize_table` | Intelligent table analysis and summary generation with key statistics |
-| `sqlite_hybrid_search_workflow` | Hybrid keyword + semantic search implementation workflow |
-| `sqlite_demo` | Interactive walkthrough demonstrating MCP SQLite capabilities |
-| `sqlite_query_builder` | Help construct SQL queries for common operations |
-| `sqlite_migration` | Help create database migration scripts |
 | `sqlite_debug_query` | Help debug a SQL query that is not working as expected |
-| `sqlite_explain_schema` | Explain the structure and relationships in this SQLite database |
-| `sqlite_optimization` | Analyze and suggest database optimizations |
+| `sqlite_demo` | Interactive walkthrough demonstrating MCP SQLite capabilities |
 | `sqlite_documentation` | Generate documentation for the database schema |
+| `sqlite_explain_schema` | Explain the structure and relationships in this SQLite database |
+| `sqlite_hybrid_search_workflow` | Hybrid keyword + semantic search implementation workflow |
+| `sqlite_migration` | Help create database migration scripts |
+| `sqlite_optimization` | Analyze and suggest database optimizations |
+| `sqlite_query_builder` | Help construct SQL queries for common operations |
+| `sqlite_summarize_table` | Intelligent table analysis and summary generation with key statistics |
 
 <!-- END: PROMPTS -->
 

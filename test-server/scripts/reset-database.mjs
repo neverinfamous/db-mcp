@@ -1,5 +1,5 @@
 import { existsSync, rmSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -69,18 +69,27 @@ let dbPath = '';
 let skipVerify = false;
 let verbose = false;
 
+let endOfOptions = false;
 for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--db-path' || args[i] === '-d') {
+    const arg = args[i];
+    if (!endOfOptions && arg === '--') {
+        endOfOptions = true;
+        continue;
+    }
+    if (!endOfOptions && (arg === '--db-path' || arg === '-d')) {
         const nextVal = args[++i];
         if (!nextVal || nextVal.trim() === '' || nextVal.startsWith('-')) {
-            writeErr(`Missing or blank value for ${args[i - 1]}`);
+            writeErr(`Missing or blank value for ${arg}`);
             process.exit(1);
         }
         dbPath = nextVal;
-    } else if (args[i] === '--skip-verify') {
+    } else if (!endOfOptions && (arg === '--skip-verify')) {
         skipVerify = true;
-    } else if (args[i] === '--verbose' || args[i] === '-v') {
+    } else if (!endOfOptions && (arg === '--verbose' || arg === '-v')) {
         verbose = true;
+    } else {
+        writeErr(`Unknown or unexpected argument: ${arg}. Supported flags: --db-path (-d), --skip-verify, --verbose (-v)`);
+        process.exit(1);
     }
 }
 
@@ -108,17 +117,68 @@ console.log(`${c.green}SQL seed file: ${sqlFile}${c.reset}`);
 // ============================================================================
 writeStep(1, totalSteps, 'Cleaning up test artifacts and deleting database...');
 
-// Clean up backup .db files and WAL/SHM artifacts in data/
+// Clean up backup/sidecar artifacts associated with target dbPath (never unrelated .db files)
 const dbDir = dirname(dbPath);
+const dbBaseName = basename(dbPath);
+const dbStem = dbBaseName.replace(/\.db$/i, '');
+const encryptedBaseName = /\.db$/i.test(dbBaseName)
+    ? dbBaseName.replace(/\.db$/i, '-encrypted.db')
+    : `${dbBaseName}-encrypted.db`;
+const isAssociatedArtifact = (file) => {
+    if (file === dbBaseName || file === encryptedBaseName) return false;
+    if (
+        file === `${dbBaseName}-wal` ||
+        file === `${dbBaseName}-shm` ||
+        file === `${dbBaseName}-journal` ||
+        file === `${encryptedBaseName}-wal` ||
+        file === `${encryptedBaseName}-shm` ||
+        file === `${encryptedBaseName}-journal`
+    ) {
+        return true;
+    }
+    const isBackupExt =
+        file.endsWith('.db') ||
+        file.endsWith('.bak') ||
+        file.endsWith('-wal') ||
+        file.endsWith('-shm') ||
+        file.endsWith('-journal');
+    if (!isBackupExt) return false;
+    return (
+        file.startsWith(`${dbBaseName}.`) ||
+        file.startsWith(`${dbStem}_backup`) ||
+        file.startsWith(`${dbStem}-backup`) ||
+        file.startsWith('backup_')
+    );
+};
 if (existsSync(dbDir)) {
     try {
         const files = readdirSync(dbDir);
         let backupCount = 0;
+        let killedForLock = false;
         for (const file of files) {
-            if (file.includes('.db') && file !== 'test.db' && file !== 'test-encrypted.db' && (file.endsWith('.db') || file.endsWith('-wal') || file.endsWith('-shm') || file.endsWith('-journal'))) {
-                rmSync(join(dbDir, file), { force: true });
+            if (!isAssociatedArtifact(file)) continue;
+            const artifactPath = join(dbDir, file);
+            try {
+                rmSync(artifactPath, { force: true });
                 if (verbose) writeInfo(`Deleted backup: ${file}`);
                 backupCount++;
+            } catch (rmErr) {
+                const errCode = rmErr?.code;
+                if ((errCode === 'EBUSY' || errCode === 'EPERM' || errCode === 'EACCES') && !killedForLock) {
+                    writeWarn(`Could not delete ${file} (locked). Attempting to kill db-mcp processes...`);
+                    killDbMcpProcesses();
+                    killedForLock = true;
+                    try {
+                        rmSync(artifactPath, { force: true });
+                        if (verbose) writeInfo(`Deleted backup: ${file}`);
+                        backupCount++;
+                        continue;
+                    } catch (retryErr) {
+                        writeWarn(`Failed to delete backup artifact ${file}: ${retryErr.message}`);
+                        continue;
+                    }
+                }
+                writeWarn(`Failed to delete backup artifact ${file}: ${rmErr.message}`);
             }
         }
         if (backupCount > 0) writeSuccess(`Cleaned up ${backupCount} backup file(s)`);
@@ -439,6 +499,7 @@ for (const f of encryptFilesToDelete) {
 }
 
 let key = process.env.DB_ENCRYPTION_KEY || process.env.DB_ENCRYPTION_KEY_HEX;
+let isHexKey = !process.env.DB_ENCRYPTION_KEY && Boolean(process.env.DB_ENCRYPTION_KEY_HEX);
 
 // Check MCP_CONFIG_PATH (or default ~/.gemini/config/mcp_config.json) for encryption key
 if (!key) {
@@ -451,8 +512,13 @@ if (!key) {
             const config = JSON.parse(content);
             if (config.mcpServers && config.mcpServers['db-mcp'] && config.mcpServers['db-mcp'].env) {
                 const env = config.mcpServers['db-mcp'].env;
-                if (env.DB_ENCRYPTION_KEY) key = env.DB_ENCRYPTION_KEY;
-                else if (env.DB_ENCRYPTION_KEY_HEX) key = env.DB_ENCRYPTION_KEY_HEX;
+                if (env.DB_ENCRYPTION_KEY) {
+                    key = env.DB_ENCRYPTION_KEY;
+                    isHexKey = false;
+                } else if (env.DB_ENCRYPTION_KEY_HEX) {
+                    key = env.DB_ENCRYPTION_KEY_HEX;
+                    isHexKey = true;
+                }
             }
         }
     } catch (cfgErr) {
@@ -465,11 +531,17 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
         const secretsPath = process.env.ADAMIC_SECRETS_ENV;
         if (existsSync(secretsPath)) {
             const content = readFileSync(secretsPath, 'utf8');
-            const matches = content.match(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm);
-            if (matches) {
-                const keys = matches.map(m => m.replace(/^DB_ENCRYPTION_KEY(_HEX)?=/, '').replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim());
-                const validKeys = keys.filter(k => k !== "x''" && k !== "''" && k !== "");
-                if (validKeys.length > 0) key = validKeys[validKeys.length - 1];
+            const parsedMatches = [];
+            for (const lineMatch of content.matchAll(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm)) {
+                const rawVal = lineMatch[2].replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim();
+                if (rawVal !== "x''" && rawVal !== "''" && rawVal !== "") {
+                    parsedMatches.push({ val: rawVal, isHex: Boolean(lineMatch[1]) });
+                }
+            }
+            if (parsedMatches.length > 0) {
+                const chosen = parsedMatches[parsedMatches.length - 1];
+                key = chosen.val;
+                isHexKey = chosen.isHex;
             }
         }
     } catch (secErr) {
@@ -482,10 +554,19 @@ if (!key) {
 } else {
     let cipherDb;
     try {
+        const hexLiteralMatch = key.match(/^x'([0-9a-fA-F]+)'$/i);
+        const normalizedHex = hexLiteralMatch ? hexLiteralMatch[1] : (isHexKey ? key : null);
         const { default: CipherDatabase } = await import('better-sqlite3-multiple-ciphers');
         cipherDb = new CipherDatabase(encryptedDbPath);
-        const escapedKey = key.replace(/"/g, '""');
-        cipherDb.pragma(`key = "${escapedKey}"`);
+        if (normalizedHex !== null) {
+            if (!/^[0-9a-fA-F]+$/.test(normalizedHex) || normalizedHex.length % 2 !== 0) {
+                throw new Error('DB_ENCRYPTION_KEY_HEX must be an even-length hexadecimal string');
+            }
+            cipherDb.pragma(`key = "x'${normalizedHex}'"`);
+        } else {
+            const escapedKey = key.replace(/"/g, '""');
+            cipherDb.pragma(`key = "${escapedKey}"`);
+        }
         const sql = readFileSync(sqlFile, 'utf-8');
         cipherDb.exec(sql);
         writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
@@ -497,6 +578,12 @@ if (!key) {
     }
 }
 
-console.log(`\n${c.green}========================================================${c.reset}`);
-console.log(`${c.green}                    Reset Complete!                      ${c.reset}`);
-console.log(`${c.green}========================================================${c.reset}\n`);
+if (Number(process.exitCode ?? 0) !== 0) {
+    console.log(`\n${c.red}========================================================${c.reset}`);
+    console.log(`${c.red}              Reset Completed with Errors!               ${c.reset}`);
+    console.log(`${c.red}========================================================${c.reset}\n`);
+} else {
+    console.log(`\n${c.green}========================================================${c.reset}`);
+    console.log(`${c.green}                    Reset Complete!                      ${c.reset}`);
+    console.log(`${c.green}========================================================${c.reset}\n`);
+}

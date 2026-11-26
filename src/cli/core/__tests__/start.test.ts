@@ -58,6 +58,10 @@ describe("CLI Start Command Logic", () => {
       expect(() => resolveServerConfig(rawOptions, {}, {})).toThrow();
     });
 
+    it("should reject unsupported sse transport", () => {
+      expect(() => resolveServerConfig({ transport: "sse" }, {}, {})).toThrow();
+    });
+
     it("should deep merge oauth configuration", () => {
       const fileConfig = { oauth: { enabled: true, audience: "my-api", jwksUri: "http://jwks" } };
       const envConfig = { oauth: { issuer: "https://auth" } };
