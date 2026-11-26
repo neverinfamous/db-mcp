@@ -154,4 +154,27 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
       expect(result).toHaveProperty("config");
     });
   });
+
+  describe("global --log-level validation", () => {
+    it("fails closed on invalid or blank --log-level even when combined with --json or --quiet", () => {
+      for (const combo of [
+        ["auth", "generate-token", "--json", "--log-level", "invalid"],
+        ["auth", "generate-token", "--quiet", "--log-level", ""],
+      ]) {
+        let caught: { status?: number; stderr?: string; stdout?: string } | undefined;
+        try {
+          execFileSync("node", [cliPath, ...combo], {
+            encoding: "utf-8",
+            cwd: tempDir,
+          });
+        } catch (err: unknown) {
+          caught = err as { status?: number; stderr?: string; stdout?: string };
+        }
+        expect(caught).toBeDefined();
+        expect(caught?.status).not.toBe(0);
+        const combinedOutput = `${caught?.stderr ?? ""}${caught?.stdout ?? ""}`;
+        expect(combinedOutput).toContain("AUTONOMOUS HEALING: Invalid --log-level");
+      }
+    });
+  });
 });

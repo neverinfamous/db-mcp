@@ -12,16 +12,11 @@ const coerceNumber = (val: unknown): unknown => {
 export const AuditListBackupsSchema = z
   .object({
     limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(100)
+      .union([z.number(), z.string()])
       .optional()
       .describe("Maximum number of snapshots to return (default 10, max 100)"),
     offset: z
-      .number()
-      .int()
-      .min(0)
+      .union([z.number(), z.string()])
       .optional()
       .describe("Pagination offset (default 0)"),
   })
@@ -127,16 +122,11 @@ export const AuditSearchSchema = z
       .optional()
       .describe("Filter by end timestamp (ISO 8601)"),
     limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(1000)
+      .union([z.number(), z.string()])
       .optional()
       .describe("Maximum number of entries to return (default 10)"),
     offset: z
-      .number()
-      .int()
-      .min(0)
+      .union([z.number(), z.string()])
       .optional()
       .describe("Pagination offset (default 0)"),
   })

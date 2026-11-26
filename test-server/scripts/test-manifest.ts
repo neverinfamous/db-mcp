@@ -1,4 +1,4 @@
-import { TestFileEntry } from './lib/types.js';
+import { TestFileEntry } from './lib/types.ts';
 
 export const TEST_FILES: TestFileEntry[] = [
   {

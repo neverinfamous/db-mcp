@@ -63,6 +63,18 @@ export function createCli(): Command {
     .option("--json", "Output structured JSON on completion")
     .hook("preAction", () => {
       const globalOpts = program.opts();
+      let resolvedLogLevel: ReturnType<typeof VALID_LOG_LEVEL_MAP.get>;
+
+      if (typeof globalOpts["logLevel"] === "string") {
+        resolvedLogLevel = VALID_LOG_LEVEL_MAP.get(
+          globalOpts["logLevel"].trim().toLowerCase(),
+        );
+        if (resolvedLogLevel === undefined) {
+          throw new Error(
+            `🛠️ AUTONOMOUS HEALING: Invalid --log-level '${globalOpts["logLevel"]}'. Valid values: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
+          );
+        }
+      }
 
       // Handle standard stream discipline and logger levels globally
       if (globalOpts["quiet"] === true || globalOpts["json"] === true) {
@@ -73,16 +85,8 @@ export function createCli(): Command {
       } else if (globalOpts["verbose"] === true) {
         logger.setLevel("info");
         logger.setIncludeStacks(true);
-      } else if (typeof globalOpts["logLevel"] === "string") {
-        const resolvedLevel = VALID_LOG_LEVEL_MAP.get(
-          globalOpts["logLevel"].trim().toLowerCase(),
-        );
-        if (resolvedLevel === undefined) {
-          throw new Error(
-            `🛠️ AUTONOMOUS HEALING: Invalid --log-level '${globalOpts["logLevel"]}'. Valid values: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
-          );
-        }
-        logger.setLevel(resolvedLevel);
+      } else if (resolvedLogLevel !== undefined) {
+        logger.setLevel(resolvedLogLevel);
       }
     });
 

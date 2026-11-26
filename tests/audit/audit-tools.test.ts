@@ -36,6 +36,10 @@ import {
   extractToolFailure,
   redactSensitiveKeys,
 } from "../../src/audit/interceptor-helpers.js";
+import {
+  AuditListBackupsSchema,
+  AuditSearchSchema,
+} from "../../src/adapters/sqlite/schemas/admin.js";
 import { redactObject, redactString } from "../../src/utils/redaction.js";
 
 type RegisteredToolHandler = (
@@ -981,6 +985,45 @@ describe("Audit Backup Tool Hardening", () => {
         ),
       ).rejects.toThrow(InsufficientScopeError);
       expect(fakeLogger.search).not.toHaveBeenCalled();
+    });
+
+    it("accepts stringified and out-of-range limit/offset in registration schemas so validation schemas emit structured errors", async () => {
+      expect(AuditListBackupsSchema.safeParse({ limit: "5", offset: "0" }).success).toBe(true);
+      expect(AuditListBackupsSchema.safeParse({ limit: 999, offset: -1 }).success).toBe(true);
+      expect(AuditSearchSchema.safeParse({ limit: "10", offset: "2" }).success).toBe(true);
+      expect(AuditSearchSchema.safeParse({ limit: 0, offset: -5 }).success).toBe(true);
+
+      const fakeManager = {
+        listSnapshots: vi.fn().mockResolvedValue({ snapshots: [], total: 0 }),
+      } as unknown as BackupManager;
+      const listHandler = captureToolHandler((server) =>
+        registerListBackupsTool(server, fakeManager),
+      );
+
+      const coercedList = await listHandler({ limit: "5", offset: "0" });
+      expect(coercedList.isError).toBeUndefined();
+      expect(fakeManager.listSnapshots).toHaveBeenCalledWith(5, 0);
+
+      const outOfRangeList = await listHandler({ limit: 999 });
+      expect(outOfRangeList.isError).toBe(true);
+      expect(outOfRangeList.structuredContent["success"]).toBe(false);
+
+      const fakeLogger = {
+        search: vi.fn().mockResolvedValue({ entries: [], totalCount: 0 }),
+      } as unknown as AuditLogger;
+      const searchHandler = captureToolHandler((server) =>
+        registerAuditSearchTool(server, fakeLogger),
+      );
+
+      const coercedSearch = await searchHandler({ limit: "10", offset: "2" });
+      expect(coercedSearch.isError).toBeUndefined();
+      expect(fakeLogger.search).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 10, offset: 2 }),
+      );
+
+      const invalidSearch = await searchHandler({ limit: "bad-limit" });
+      expect(invalidSearch.isError).toBe(true);
+      expect(invalidSearch.structuredContent["success"]).toBe(false);
     });
   });
 });

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
+import { validateWasmWindowParity } from './verify-ssot.ts';
 import { TEST_FILES } from './test-manifest.ts';
 import { TestDirectory } from './lib/types.ts';
 import {
@@ -93,7 +94,10 @@ function checkOnDiskParity(
   }
 
   for (const onDisk of fs.readdirSync(dirPath).sort((a, b) => a.localeCompare(b))) {
-    if (!onDisk.endsWith('.md')) continue;
+    if (!onDisk.endsWith('.md')) {
+      issues.push(`Stray non-markdown artifact on disk: ${dir}/${onDisk}`);
+      continue;
+    }
     if (!expectedFiles.has(onDisk) && !ALLOWED_NON_MANIFEST_FILES.has(onDisk)) {
       issues.push(`Orphan markdown file on disk: ${dir}/${onDisk}`);
     }
@@ -116,7 +120,21 @@ function checkUnusedPartials(): string[] {
   return issues;
 }
 
-const HARDCODED_PATH_EXTS = new Set(['.md', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '.sql']);
+const HARDCODED_PATH_EXTS = new Set([
+  '.md',
+  '.ts',
+  '.mts',
+  '.cts',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.sql',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.ps1',
+  '.sh',
+]);
 const HARDCODED_USER_PATH_RE =
   /(?:[A-Za-z]:[\\/]+Users[\\/]+|\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/)/i;
 
@@ -170,7 +188,10 @@ function runAudit(): void {
       .map((t) => `sqlite_${t}`),
   );
   const groupedManifest = groupManifestByDirectory(TEST_FILES);
-  const manifestIssues = validateManifestEntries(TEST_FILES, groupsRecord);
+  const manifestIssues = [
+    ...validateManifestEntries(TEST_FILES, groupsRecord),
+    ...validateWasmWindowParity(TOOL_GROUPS.stats),
+  ];
   let hasError = false;
 
   if (manifestIssues.length > 0) {

@@ -60,7 +60,7 @@ for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     }
 }
 
-const content = `import { TestFileEntry } from './lib/types.js';\n\nexport const TEST_FILES: TestFileEntry[] = ${JSON.stringify(newFiles, null, 2)};\n`;
+const content = `import { TestFileEntry } from './lib/types.ts';\n\nexport const TEST_FILES: TestFileEntry[] = ${JSON.stringify(newFiles, null, 2)};\n`;
 
 fs.writeFileSync(path.join(__dirname, 'test-manifest.ts'), content);
 console.log('test-manifest.ts scaffolded.');

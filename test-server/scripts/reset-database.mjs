@@ -551,7 +551,7 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
             const parsedMatches = [];
             for (const lineMatch of content.matchAll(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm)) {
                 const trimmed = lineMatch[2].trim();
-                const rawVal = trimmed.replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim();
+                const rawVal = trimmed.replace(/^"([\s\S]*)"$/, '$1').replace(/^'([\s\S]*)'$/, '$1').trim();
                 if (rawVal !== "x''" && rawVal !== "''" && rawVal !== "") {
                     parsedMatches.push({ val: rawVal, isHex: Boolean(lineMatch[1]) });
                 }
