@@ -81,6 +81,25 @@ function extractRegisteredFlagsFromSource(src: string): string[] {
   return flags;
 }
 
+function collectAllRegisteredCliFlags(): Set<string> {
+  const commandsDir = resolve(ROOT_DIR, "src/cli/commands");
+  const registeredFlags = new Set<string>([
+    "--help",
+    "--version",
+    ...extractRegisteredFlagsFromSource(
+      readFileSync(resolve(ROOT_DIR, "src/cli/index.ts"), "utf8"),
+    ),
+  ]);
+  for (const file of readdirSync(commandsDir).sort((a, b) => a.localeCompare(b))) {
+    if (!file.endsWith(".ts")) continue;
+    const src = readFileSync(resolve(commandsDir, file), "utf8");
+    for (const flag of extractRegisteredFlagsFromSource(src)) {
+      registeredFlags.add(flag);
+    }
+  }
+  return registeredFlags;
+}
+
 describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
   it("package.json files array explicitly packages bundled skills without exposing skills/datadog", () => {
     const pkg = JSON.parse(
@@ -150,21 +169,8 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
         }
       });
 
-      it("documents only real CLI flags registered in src/cli/commands/start.ts and src/cli/index.ts", () => {
-        const startCmdSrc = readFileSync(
-          resolve(ROOT_DIR, "src/cli/commands/start.ts"),
-          "utf8",
-        );
-        const cliIndexSrc = readFileSync(
-          resolve(ROOT_DIR, "src/cli/index.ts"),
-          "utf8",
-        );
-        const registeredFlags = new Set([
-          "--help",
-          "--version",
-          ...extractRegisteredFlagsFromSource(startCmdSrc),
-          ...extractRegisteredFlagsFromSource(cliIndexSrc),
-        ]);
+      it("documents only real CLI flags registered in src/cli/commands/*.ts and src/cli/index.ts", () => {
+        const registeredFlags = collectAllRegisteredCliFlags();
         for (const mdPath of collectSkillMarkdownFiles()) {
           const mdContent = readFileSync(mdPath, "utf8");
           const mentionedFlags = new Set<string>();
@@ -205,21 +211,7 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
   });
 
   it("documents only registered CLI flags across README.md, DOCKER_README.md, and SECURITY.md", () => {
-    const commandsDir = resolve(ROOT_DIR, "src/cli/commands");
-    const registeredFlags = new Set<string>([
-      "--help",
-      "--version",
-      ...extractRegisteredFlagsFromSource(
-        readFileSync(resolve(ROOT_DIR, "src/cli/index.ts"), "utf8"),
-      ),
-    ]);
-    for (const file of readdirSync(commandsDir)) {
-      if (!file.endsWith(".ts")) continue;
-      const src = readFileSync(resolve(commandsDir, file), "utf8");
-      for (const flag of extractRegisteredFlagsFromSource(src)) {
-        registeredFlags.add(flag);
-      }
-    }
+    const registeredFlags = collectAllRegisteredCliFlags();
 
     for (const docFile of DOC_FILES_WITH_CLI_FLAGS) {
       const content = readFileSync(resolve(ROOT_DIR, docFile), "utf8");

@@ -9,6 +9,7 @@ import type {
 } from "../../types/index.js";
 import { ExitCode } from "../constants.js";
 import { checkDatabaseAccessibility } from "../../utils/index.js";
+import { redactString } from "../../utils/redaction.js";
 import { z } from "zod";
 
 export const DoctorOptionsSchema = z.object({
@@ -51,7 +52,7 @@ export async function analyzeSetup(
       report.warnings.push("No configuration file found, using defaults and environment variables");
     }
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = redactString(err instanceof Error ? err.message : String(err));
     report.errors.push(`Error loading configuration file: ${msg}`);
     hasErrors = true;
     exitCode = Math.max(exitCode, ExitCode.VALIDATION);
@@ -69,11 +70,11 @@ export async function analyzeSetup(
     if (error instanceof ZodError) {
       error.issues.forEach(issue => {
         const path = issue.path.join(".");
-        const errMsg = `${path ? `'${path}': ` : ""}${issue.message}`;
+        const errMsg = redactString(`${path ? `'${path}': ` : ""}${issue.message}`);
         report.errors.push(`schema: ${errMsg}`);
       });
     } else {
-      report.errors.push(`config: ${error instanceof Error ? error.message : String(error)}`);
+      report.errors.push(`config: ${redactString(error instanceof Error ? error.message : String(error))}`);
     }
   }
 

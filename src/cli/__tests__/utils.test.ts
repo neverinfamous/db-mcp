@@ -123,5 +123,31 @@ describe("CLI Utils", () => {
       });
       expect(exitSpy).toHaveBeenCalledWith(ExitCode.ERROR);
     });
+
+    it("should redact sensitive credentials in CLI errors and debug stacks", () => {
+      const origArgv = process.argv;
+      process.argv = ["node", "cli", "--debug"];
+      try {
+        const err = new Error(
+          "Failed connecting with Bearer sk-secret-token-1234 and postgres://user:topsecret@localhost/db DB_ENCRYPTION_KEY=myhexkey99",
+        );
+        err.stack = "Error: Bearer sk-secret-token-1234\n    at test (cli.ts:1:1)";
+        handleCliError(err, false);
+
+        expect(consoleErrorSpy).toHaveBeenCalled();
+        const printed = consoleErrorSpy.mock.calls[0][0] as string;
+        expect(printed).not.toContain("sk-secret-token-1234");
+        expect(printed).not.toContain("topsecret");
+        expect(printed).not.toContain("myhexkey99");
+        expect(printed).toContain("[REDACTED]");
+
+        expect(errorSpy).toHaveBeenCalled();
+        const loggedErr = (errorSpy.mock.calls[0][1] as { error: Error }).error;
+        expect(loggedErr.message).not.toContain("sk-secret-token-1234");
+        expect(loggedErr.stack ?? "").not.toContain("sk-secret-token-1234");
+      } finally {
+        process.argv = origArgv;
+      }
+    });
   });
 });

@@ -85,5 +85,25 @@ describe("CLI Doctor Command Logic", () => {
       expect(report.exitCode).toBe(ExitCode.VALIDATION);
       expect(report.errors.some(e => e.includes("schema:"))).toBe(true);
     });
+
+    it("should redact secrets in configuration load and resolution errors", async () => {
+      const mockFileResolver = vi.fn().mockImplementation(() => {
+        throw new Error("Bad config with Bearer sk-doctor-secret-999 and DB_ENCRYPTION_KEY=supersecretkey");
+      });
+      const mockEnvResolver = vi.fn().mockReturnValue({});
+      const mockDbChecker = vi.fn().mockResolvedValue([]);
+
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker
+      );
+
+      expect(report.valid).toBe(false);
+      expect(report.errors.join("\n")).not.toContain("sk-doctor-secret-999");
+      expect(report.errors.join("\n")).not.toContain("supersecretkey");
+      expect(report.errors.join("\n")).toContain("[REDACTED]");
+    });
   });
 });

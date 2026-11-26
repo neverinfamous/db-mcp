@@ -18,6 +18,8 @@ import {
   type PromptRegistrationAdapter,
 } from "../../src/adapters/registration/prompts.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { getAuthContext } from "../../src/auth/auth-context.js";
+import { InsufficientScopeError } from "../../src/auth/errors.js";
 import { z } from "zod";
 import type {
   ToolDefinition,
@@ -410,6 +412,29 @@ describe("registerResourceImpl", () => {
     const result = await handler(new URL("sqlite://schema"), {});
 
     expect(result.contents[0].text).toBe(JSON.stringify(data, null, 2));
+  });
+
+  it("should enforce admin scope case-insensitively on sqlite://audit URIs", async () => {
+    vi.mocked(getAuthContext).mockReturnValueOnce({
+      authenticated: true,
+      scopes: ["read"],
+      claims: { sub: "test" },
+      clientIp: "127.0.0.1",
+    });
+
+    const resource: ResourceDefinition = {
+      name: "audit_case",
+      uri: "SQLITE://AUDIT",
+      description: "Audit",
+      handler: vi.fn().mockResolvedValue({ entries: [] }),
+    };
+
+    registerResourceImpl(adapter, server, resource);
+
+    const handler = server.registerResource.mock.calls[0]?.[3] as Function;
+    await expect(handler(new URL("SQLITE://AUDIT"), {})).rejects.toThrow(
+      InsufficientScopeError,
+    );
   });
 });
 

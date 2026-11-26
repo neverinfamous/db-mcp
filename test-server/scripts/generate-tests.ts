@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
+import { ALL_TOOL_GROUPS, TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 import { TEST_FILES } from './test-manifest.ts';
 import { TestDirectory } from './lib/types.ts';
 import {
@@ -12,6 +12,7 @@ import {
   renderEntryMarkdown,
   validateManifestEntries,
   validateSuiteCompleteness,
+  validateToolGroupsIntegrity,
   validateWasmWindowParity,
 } from './lib/generator-core.ts';
 
@@ -35,6 +36,7 @@ function parseCliFlags(argv: readonly string[]): { isCheckMode: boolean } {
 function validateSSoT(): void {
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
   const issues = [
+    ...validateToolGroupsIntegrity(groupsRecord, ALL_TOOL_GROUPS),
     ...validateManifestEntries(TEST_FILES, groupsRecord),
     ...validateSuiteCompleteness(TEST_FILES, groupsRecord),
     ...validateWasmWindowParity(TOOL_GROUPS.stats),

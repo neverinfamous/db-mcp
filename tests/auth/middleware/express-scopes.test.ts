@@ -94,6 +94,28 @@ describe("requireScope", () => {
     expect(next).toHaveBeenCalled();
   });
 
+  it("should allow write scope to satisfy read requirement (write ⊃ read)", () => {
+    const req = createMockReq({ scopes: ["write"] });
+    const res = createMockRes();
+    const middleware = requireScope("read");
+
+    middleware(req as Request, res as unknown as Response, next);
+
+    expect(next).toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it("should reject read scope when write is required", () => {
+    const req = createMockReq({ scopes: ["read"] });
+    const res = createMockRes();
+    const middleware = requireScope("write");
+
+    middleware(req as Request, res as unknown as Response, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it("should return 403 with WWW-Authenticate when scope is insufficient", () => {
     const req = createMockReq({ scopes: ["read"] });
     const res = createMockRes();
@@ -166,6 +188,17 @@ describe("requireAnyScope", () => {
     middleware(req as Request, res as unknown as Response, next);
 
     expect(next).toHaveBeenCalled();
+  });
+
+  it("should allow write scope to satisfy read in requireAnyScope", () => {
+    const req = createMockReq({ scopes: ["write"] });
+    const res = createMockRes();
+    const middleware = requireAnyScope(["read"]);
+
+    middleware(req as Request, res as unknown as Response, next);
+
+    expect(next).toHaveBeenCalled();
+    expect(res.status).not.toHaveBeenCalled();
   });
 
   it("should return 403 when none of the required scopes match", () => {

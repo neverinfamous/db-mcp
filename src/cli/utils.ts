@@ -1,6 +1,7 @@
 import { ExitCode } from "./constants.js";
 import type { Command } from "commander";
 import { logger } from "../utils/logger/index.js";
+import { redactString } from "../utils/redaction.js";
 import { ZodError } from "zod";
 import pc from "picocolors";
 import { parseArgs } from "node:util";
@@ -87,11 +88,11 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode?: ExitCod
   if (err instanceof ZodError) {
     errors = err.issues.map(issue => {
       const path = issue.path.length > 0 ? issue.path.join(".") : "root";
-      return `Invalid configuration at '${path}': ${issue.message}`;
+      return redactString(`Invalid configuration at '${path}': ${issue.message}`);
     });
     if (exitCode === undefined) finalExitCode = ExitCode.VALIDATION;
   } else {
-    errors = [err instanceof Error ? err.message : String(err)];
+    errors = [redactString(err instanceof Error ? err.message : String(err))];
   }
   
   if (isJson) {
@@ -105,7 +106,11 @@ export function handleCliError(err: unknown, isJson: boolean, exitCode?: ExitCod
     // Only dump raw stack traces if explicitly requested
     const flags = getGlobalCliFlags();
     if (flags.isDebug || flags.isVerbose) {
-      logger.error("Detailed error context:", { module: "CLI", error: rootError });
+      const safeError = new Error(redactString(rootError.message));
+      if (rootError.stack !== undefined) {
+        safeError.stack = redactString(rootError.stack);
+      }
+      logger.error("Detailed error context:", { module: "CLI", error: safeError });
     }
   }
   

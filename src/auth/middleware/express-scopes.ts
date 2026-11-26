@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { InsufficientScopeError, isOAuthError } from "../errors.js";
-import { scopesGrantToolAccess } from "../scopes/index.js";
+import { hasAnyScope, hasScope, scopesGrantToolAccess } from "../scopes/index.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 
 const logger = createModuleLogger("AUTH");
@@ -15,10 +15,7 @@ export function requireScope(scope: string): RequestHandler {
       return;
     }
 
-    const scopeGranted =
-      req.auth.scopes.includes(scope) ||
-      req.auth.scopes.includes("admin") ||
-      req.auth.scopes.includes("full");
+    const scopeGranted = hasScope(req.auth.scopes, scope);
 
     if (!scopeGranted) {
       const error = new InsufficientScopeError(scope, req.auth.scopes);
@@ -54,16 +51,9 @@ export function requireAnyScope(scopes: string[]): RequestHandler {
       return;
     }
 
-    if (req.auth.scopes.includes("full") || req.auth.scopes.includes("admin")) {
-      next();
-      return;
-    }
+    const matchesScope = hasAnyScope(req.auth.scopes, scopes);
 
-    const hasAnyScope = scopes.some((scope) =>
-      req.auth?.scopes.includes(scope),
-    );
-
-    if (!hasAnyScope) {
+    if (!matchesScope) {
       const error = new InsufficientScopeError(scopes, req.auth.scopes);
 
       logger.warning(

@@ -212,24 +212,45 @@ function checkLiveAdapterParity(allGroupToolsWithCodemode: Set<string>): string[
     }
   }
 
+  const wasmWindowFullNames = new Set<string>(WASM_WINDOW_TOOLS.map((w) => `sqlite_${w}`));
+  const expectedWasmTools = new Set<string>();
+  for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
+    if (group === 'transactions') continue;
+    for (const t of tools) {
+      if (group === 'text' && t.startsWith('fts_')) continue;
+      if (group === 'geo' && t.startsWith('spatialite_')) continue;
+      if (group === 'stats' && t.startsWith('window_')) continue;
+      expectedWasmTools.add(`sqlite_${t}`);
+    }
+  }
+  for (const w of wasmWindowFullNames) {
+    expectedWasmTools.add(w);
+  }
+
   const seenWasm = new Set<string>();
   for (const tool of wasmTools) {
     if (seenWasm.has(tool.name)) {
       issues.push(`Duplicate live WASM tool registration: ${tool.name}`);
     }
     seenWasm.add(tool.name);
-    const bare = tool.name.startsWith('sqlite_') ? tool.name.slice(7) : tool.name;
-    const isValid = allGroupToolsWithCodemode.has(tool.name) || wasmSet.has(bare);
-    if (!isValid) {
-      issues.push(`Live WASM tool '${tool.name}' missing from TOOL_GROUPS ∪ WASM_WINDOW_TOOLS`);
-    } else if (wasmSet.has(bare)) {
+    if (!expectedWasmTools.has(tool.name)) {
+      issues.push(`Unexpected live WASM tool '${tool.name}' outside expected WASM set`);
+    } else if (wasmWindowFullNames.has(tool.name)) {
       if (tool.group !== 'stats') {
         issues.push(`Live WASM window tool '${tool.name}' must belong to group 'stats' (got '${tool.group}')`);
       }
-    } else if (!TOOL_GROUPS[tool.group]?.includes(bare)) {
-      issues.push(
-        `Live WASM tool '${tool.name}' group '${tool.group}' mismatches TOOL_GROUPS`,
-      );
+    } else {
+      const bare = tool.name.slice(7);
+      if (!TOOL_GROUPS[tool.group]?.includes(bare)) {
+        issues.push(
+          `Live WASM tool '${tool.name}' group '${tool.group}' mismatches TOOL_GROUPS`,
+        );
+      }
+    }
+  }
+  for (const expected of expectedWasmTools) {
+    if (!seenWasm.has(expected)) {
+      issues.push(`Expected WASM tool '${expected}' missing from live SqliteAdapter`);
     }
   }
 
