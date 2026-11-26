@@ -1,5 +1,6 @@
 import { z } from "zod";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import path from "node:path";
 import { cosmiconfigSync } from "cosmiconfig";
 import yaml from "yaml";
@@ -60,12 +61,36 @@ function assertWritableConfigFilepath(filepath: string): void {
   }
 }
 
+function resolveWritableConfigTarget(filepath: string): string {
+  assertWritableConfigFilepath(filepath);
+  const resolved = path.resolve(filepath);
+  const directStat = fsSync.lstatSync(resolved, { throwIfNoEntry: false });
+  if (directStat?.isSymbolicLink()) {
+    throw new Error(
+      `Refusing to write configuration through symbolic link '${filepath}'`,
+    );
+  }
+  if (directStat !== undefined) {
+    const real = fsSync.realpathSync(resolved);
+    assertWritableConfigFilepath(real);
+    return real;
+  }
+  try {
+    const realParent = fsSync.realpathSync(path.dirname(resolved));
+    const target = path.join(realParent, path.basename(resolved));
+    assertWritableConfigFilepath(target);
+    return target;
+  } catch {
+    return resolved;
+  }
+}
+
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
   if (options.config?.trim() === "") {
     throw new Error("Config path cannot be blank");
   }
   if (options.config !== undefined) {
-    assertWritableConfigFilepath(options.config);
+    resolveWritableConfigTarget(options.config);
   }
   const parts = key.split(".");
   if (parts.length === 0 || parts.some((p) => p.trim() === "" || FORBIDDEN_CONFIG_KEYS.has(p))) {
@@ -79,14 +104,16 @@ export async function setConfigValue(key: string, value: string, options: Config
 
   let filepath = result?.filepath;
   if (filepath !== undefined) {
-    assertWritableConfigFilepath(filepath);
+    filepath = resolveWritableConfigTarget(filepath);
   }
   let configObj: Record<string, unknown> = {};
 
   if (result && !result.isEmpty && isRecord(result.config)) {
     configObj = result.config;
   } else {
-    filepath = options.config || path.join(process.cwd(), "db-mcp.config.json");
+    filepath = resolveWritableConfigTarget(
+      options.config || path.join(process.cwd(), "db-mcp.config.json"),
+    );
   }
 
   let parsedValue: unknown = value;

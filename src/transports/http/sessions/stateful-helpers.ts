@@ -7,6 +7,7 @@ import { createModuleLogger } from "../../../utils/logger/index.js";
 import type { HttpTransportState } from "../types.js";
 import {
   JSONRPC_SERVER_ERROR,
+  SESSION_ABSOLUTE_TTL_MS,
   SESSION_TIMEOUT_MS,
   SESSION_SWEEP_INTERVAL_MS,
 } from "../types.js";
@@ -247,7 +248,24 @@ export async function connectSessionTransport(
   }
 }
 
-/** Start background timer that expires idle stateful HTTP sessions. */
+/** Close transport and remove a session from all tracking maps. */
+export function evictExpiredSession(
+  state: HttpTransportState,
+  sid: string,
+  transport: StreamableHTTPServerTransport | undefined,
+): void {
+  if (transport && typeof transport.close === "function") {
+    void Promise.resolve(transport.close()).catch(() => undefined);
+  }
+  state.transports.delete(sid);
+  state.sessionOwners.delete(sid);
+  state.sessionLastActivity.delete(sid);
+  state.sessionCreatedAt.delete(sid);
+  state.sessionLocks.delete(sid);
+  state.sessionServers?.delete(sid);
+}
+
+/** Start background timer that expires idle or absolute-TTL-exceeded HTTP sessions. */
 export function startSessionSweepTimer(
   state: HttpTransportState,
 ): ReturnType<typeof setInterval> {
@@ -255,19 +273,25 @@ export function startSessionSweepTimer(
     const now = Date.now();
     for (const [sid, lastActivity] of state.sessionLastActivity) {
       const idleMs = now - lastActivity;
-      if (idleMs <= SESSION_TIMEOUT_MS) continue;
+      const createdAt = state.sessionCreatedAt.get(sid) ?? lastActivity;
+      const ageMs = now - createdAt;
+      const isAbsExpired = ageMs > SESSION_ABSOLUTE_TTL_MS;
+      const isIdleExpired = idleMs > SESSION_TIMEOUT_MS;
+      if (!isAbsExpired && !isIdleExpired) continue;
       if ((state.sessionLocks.get(sid) ?? 0) > 0) continue;
 
       if (state.transports.has(sid)) {
-        logger.info("Expiring idle HTTP session", {
-          code: "HTTP_SESSION_EXPIRE",
-          sessionId: sid,
-          idleMinutes: Math.round(idleMs / 60_000),
-        });
-        const t = state.transports.get(sid);
-        if (t) {
-          void Promise.resolve(t.close()).catch(() => undefined);
-        }
+        logger.info(
+          isAbsExpired
+            ? "Expiring HTTP session exceeding absolute TTL"
+            : "Expiring idle HTTP session",
+          {
+            code: "HTTP_SESSION_EXPIRE",
+            sessionId: sid,
+            idleMinutes: Math.round(idleMs / 60_000),
+          },
+        );
+        evictExpiredSession(state, sid, state.transports.get(sid));
       }
     }
   }, SESSION_SWEEP_INTERVAL_MS);

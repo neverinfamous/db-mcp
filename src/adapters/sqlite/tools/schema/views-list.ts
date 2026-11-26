@@ -24,7 +24,10 @@ import {
   ListViewsValidationSchema,
   ListViewsCodeModeValidationSchema,
 } from "../../schemas/schema.js";
-import { isSpatialiteSystemView } from "./system-filters.js";
+import {
+  isSpatialiteSystemView,
+  matchSqlWildcard,
+} from "./system-filters.js";
 import {
   getMasterTableForSchema,
   resolveListViewsScope,
@@ -120,20 +123,12 @@ function filterViewsByPattern(
 
   const matchers = Array.from(candidatePatterns).map((pat) => {
     if (pat.includes("%") || pat.includes("_") || pat.includes("*")) {
-      const regexStr =
-        "^" +
-        pat
-          .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-          .replace(/[%*]/g, "[\\s\\S]*")
-          .replace(/_/g, "[\\s\\S]") +
-        "$";
-      const regex = new RegExp(regexStr, "i");
       return (v: ListedViewEntry) =>
-        regex.test(v.name) ||
-        regex.test(v._raw) ||
-        regex.test(v._bareName) ||
-        regex.test(v._schemaRaw) ||
-        regex.test(v._schemaFormatted);
+        matchSqlWildcard(v.name, pat) ||
+        matchSqlWildcard(v._raw, pat) ||
+        matchSqlWildcard(v._bareName, pat) ||
+        matchSqlWildcard(v._schemaRaw, pat) ||
+        matchSqlWildcard(v._schemaFormatted, pat);
     }
     const term = pat.toLowerCase();
     return (v: ListedViewEntry) =>

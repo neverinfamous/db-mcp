@@ -34,7 +34,7 @@ concurrency: "docs-drift-detector"
 
 # Documentation Drift Detector
 
-You are auditing documentation for the **db-mcp** project — a robust SQLite MCP server with dual Native/WASM adapters, 170+ specialized tools, Code Mode, HTTP/SSE transport, Tool Filtering, multiple database connections, and a comprehensive Audit & Pre-mutation Backup system. Your job is to check if documentation is accurate and consistent with each other and with recent changes.
+You are auditing documentation for the **db-mcp** project — a robust SQLite MCP server with dual Native/WASM adapters, 170+ specialized tools, Code Mode, Streamable HTTP and stdio transports, Tool Filtering, multiple database connections, and a comprehensive Audit & Pre-mutation Backup system. Your job is to check if documentation is accurate and consistent with each other and with recent changes.
 
 ## Important Rules
 
@@ -46,7 +46,7 @@ You are auditing documentation for the **db-mcp** project — a robust SQLite MC
 ## Step 1: Understand Recent Changes
 
 1. Read the PR diff to understand what code changed.
-2. Read the `UNRELEASED.md` file. **Never read the full `CHANGELOG.md`** — it is very long and only the unreleased section is relevant.
+2. Read the recent entries in `CHANGELOG.md` (only the latest/unreleased top section, since the file is long).
 3. Read the latest release notes file from `releases/` (the one with the highest version number).
 
 ## Step 2: Audit README.md

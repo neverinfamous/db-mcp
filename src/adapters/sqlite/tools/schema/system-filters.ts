@@ -420,4 +420,40 @@ export async function collectShadowTablesInSchema(
   return shadowTablesLower;
 }
 
+/**
+ * Match a SQL LIKE / glob wildcard pattern (`%` or `*` = 0+ chars, `_` = 1 char)
+ * case-insensitively in bounded polynomial time without regex backtracking.
+ */
+export function matchSqlWildcard(text: string, pattern: string): boolean {
+  const s = text.toLowerCase();
+  const p = pattern.toLowerCase();
+  let si = 0;
+  let pi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+
+  while (si < s.length) {
+    const pc = p[pi];
+    if (pc === "%" || pc === "*") {
+      starIdx = pi;
+      matchIdx = si;
+      pi++;
+    } else if (pc === "_" || pc === s[si]) {
+      si++;
+      pi++;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx++;
+      si = matchIdx;
+    } else {
+      return false;
+    }
+  }
+
+  while (pi < p.length && (p[pi] === "%" || p[pi] === "*")) {
+    pi++;
+  }
+  return pi === p.length;
+}
+
 export * from "./schema-resolution.js";

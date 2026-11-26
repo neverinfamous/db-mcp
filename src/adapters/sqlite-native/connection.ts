@@ -97,6 +97,7 @@ export async function connectNativeDb(
     const filePath =
       sqliteConfig.filePath ?? sqliteConfig.connectionString ?? ":memory:";
     const db = await openNativeDatabase(sqliteConfig, filePath, log);
+    db.pragma("trusted_schema = OFF");
 
     applyOptions(db, sqliteConfig.options, log);
 

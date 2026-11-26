@@ -251,6 +251,99 @@ export function parseAllowedIoRoots(
 
 const MAX_SANITIZE_DEPTH = 64;
 
+/** Linear-time redaction for markdown `[text](url)` / `![alt](url)` sequences. */
+function redactMarkdownLinks(input: string): string {
+  if (!input.includes("](")) return input;
+  let out = "";
+  let cursor = 0;
+  while (cursor < input.length) {
+    const closeMid = input.indexOf("](", cursor);
+    if (closeMid === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    let openBracket = -1;
+    for (let k = closeMid - 1; k >= cursor; k--) {
+      if (input[k] === "[") {
+        openBracket = k;
+        break;
+      }
+      if (input[k] === "]") {
+        break;
+      }
+    }
+    if (openBracket === -1) {
+      out += input.slice(cursor, closeMid + 2);
+      cursor = closeMid + 2;
+      continue;
+    }
+    const closeParen = input.indexOf(")", closeMid + 2);
+    if (closeParen === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    const start = openBracket > cursor && input[openBracket - 1] === "!" ? openBracket - 1 : openBracket;
+    const label = input.slice(openBracket + 1, closeMid);
+    out += input.slice(cursor, start) + `(LINK REDACTED: ${label})`;
+    cursor = closeParen + 1;
+  }
+  return out;
+}
+
+/** Linear-time redaction for markdown reference links `[text][ref]` / `![alt][ref]`. */
+function redactMarkdownRefs(input: string): string {
+  if (!input.includes("]")) return input;
+  let out = "";
+  let cursor = 0;
+  while (cursor < input.length) {
+    const closeMid = input.indexOf("]", cursor);
+    if (closeMid === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    let nextBracket = closeMid + 1;
+    while (nextBracket < input.length && /\s/.test(input[nextBracket] ?? "")) {
+      nextBracket++;
+    }
+    if (input[nextBracket] !== "[") {
+      out += input.slice(cursor, closeMid + 1);
+      cursor = closeMid + 1;
+      continue;
+    }
+    let open1 = -1;
+    for (let k = closeMid - 1; k >= cursor; k--) {
+      if (input[k] === "[") {
+        open1 = k;
+        break;
+      }
+      if (input[k] === "]") {
+        break;
+      }
+    }
+    if (open1 === -1) {
+      out += input.slice(cursor, nextBracket);
+      cursor = nextBracket;
+      continue;
+    }
+    const close2 = input.indexOf("]", nextBracket + 1);
+    if (close2 === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    const p1 = input.slice(open1 + 1, closeMid);
+    const p2 = input.slice(nextBracket + 1, close2);
+    if (/^\d+$/.test(p1) && /^\d+$/.test(p2)) {
+      out += input.slice(cursor, close2 + 1);
+      cursor = close2 + 1;
+      continue;
+    }
+    const start = open1 > cursor && input[open1 - 1] === "!" ? open1 - 1 : open1;
+    out += input.slice(cursor, start) + `(REF REDACTED: ${p1})`;
+    cursor = close2 + 1;
+  }
+  return out;
+}
+
 function sanitizePromptInjectionInner(
   value: unknown,
   seen: WeakSet<object>,
@@ -270,12 +363,8 @@ function sanitizePromptInjectionInner(
     );
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
     sanitized = sanitized.replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
-    // Using [\s\S]*? to correctly redact multi-line content inside brackets/parentheses
-    sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\(([\s\S]*?)\)/g, "(LINK REDACTED: $1)");
-    sanitized = sanitized.replace(/(?:!?)\[([\s\S]*?)\]\s*\[([\s\S]*?)\]/g, (match: string, p1: string, p2: string) => {
-      if (/^\d+$/.test(p1) && /^\d+$/.test(p2)) return match;
-      return `(REF REDACTED: ${p1})`;
-    });
+    sanitized = redactMarkdownLinks(sanitized);
+    sanitized = redactMarkdownRefs(sanitized);
     sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
     return sanitized;
   }

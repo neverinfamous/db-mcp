@@ -325,6 +325,23 @@ describe("Stateful Sessions", () => {
           }),
         );
       });
+
+      it("evicts session expired past SESSION_ABSOLUTE_TTL_MS on GET /mcp", () => {
+        const sid = "00000000-0000-4000-8000-000000000099";
+        const closeMock = vi.fn();
+        mockState.transports.set(sid, { handleRequest: vi.fn(), close: closeMock } as any);
+        mockState.sessionOwners.set(sid, "user1");
+        mockState.sessionCreatedAt.set(sid, Date.now() - 25 * 60 * 60 * 1000);
+        mockState.sessionLastActivity.set(sid, Date.now());
+        const req = { headers: { "mcp-session-id": sid }, auth: { sub: "user1" } };
+        const res = createMockRes();
+        getHandler(req, res);
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(closeMock).toHaveBeenCalled();
+        expect(mockState.transports.has(sid)).toBe(false);
+        expect(mockState.sessionOwners.has(sid)).toBe(false);
+        expect(mockState.sessionCreatedAt.has(sid)).toBe(false);
+      });
     });
 
     describe("DELETE /mcp", () => {

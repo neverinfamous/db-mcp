@@ -8,10 +8,18 @@ import {
 } from "../auth/scopes/enforcement.js";
 import { hasAdminScope, hasReadScope } from "../auth/scopes/validation.js";
 import { InsufficientScopeError } from "../auth/errors.js";
+import { redactString } from "../utils/redaction.js";
+import { sanitizePromptInjection } from "../utils/index.js";
 
 const patchedScopeHandlers = new WeakSet();
 
 type McpRequestHandler = (req: unknown, extra: unknown) => Promise<unknown>;
+
+function sanitizeToolErrorText(msg: string): string {
+  const redacted = redactString(msg);
+  const sanitized = sanitizePromptInjection(redacted);
+  return typeof sanitized === "string" ? sanitized : redacted;
+}
 
 function buildStructuredToolError(rawError: string): {
   success: false;
@@ -22,9 +30,11 @@ function buildStructuredToolError(rawError: string): {
   recoverable: false;
 } | null {
   if (rawError.includes("Input validation error")) {
-    const cleanError = rawError.replace(
-      /^MCP error -32602: Input validation error: /,
-      "Validation error: ",
+    const cleanError = sanitizeToolErrorText(
+      rawError.replace(
+        /^MCP error -32602: Input validation error: /,
+        "Validation error: ",
+      ),
     );
     return {
       success: false,
@@ -38,7 +48,7 @@ function buildStructuredToolError(rawError: string): {
   if (rawError.includes("arguments contain more than the maximum")) {
     return {
       success: false,
-      error: rawError.replace(/^MCP error -32602: /, ""),
+      error: sanitizeToolErrorText(rawError.replace(/^MCP error -32602: /, "")),
       code: "VALIDATION_ERROR",
       category: ErrorCategory.VALIDATION,
       suggestion:
@@ -49,7 +59,7 @@ function buildStructuredToolError(rawError: string): {
   if (rawError.includes("Output validation error")) {
     return {
       success: false,
-      error: rawError.replace(/^MCP error -32602: /, ""),
+      error: sanitizeToolErrorText(rawError.replace(/^MCP error -32602: /, "")),
       code: "OUTPUT_VALIDATION_ERROR",
       category: ErrorCategory.VALIDATION,
       suggestion:
@@ -60,7 +70,7 @@ function buildStructuredToolError(rawError: string): {
   if (/^(?:MCP error -32602: )?Tool .+ (?:not found|disabled)$/.test(rawError)) {
     return {
       success: false,
-      error: rawError.replace(/^MCP error -32602: /, ""),
+      error: sanitizeToolErrorText(rawError.replace(/^MCP error -32602: /, "")),
       code: "TOOL_NOT_AVAILABLE",
       category: ErrorCategory.VALIDATION,
       suggestion:
@@ -224,6 +234,7 @@ function wrapResourcesReadHandler(
       typeof request.params.uri === "string"
     ) {
       const isAdminRes = request.params.uri
+        .trim()
         .toLowerCase()
         .startsWith("sqlite://audit");
       if (isAdminRes && !hasAdminScope(authCtx.scopes)) {

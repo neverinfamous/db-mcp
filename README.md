@@ -437,6 +437,7 @@ MCP prompts provide AI-assisted database workflows:
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
+| `MCP_CODEMODE_RATE_LIMIT`   | `10`        | Max `sqlite_execute_code` executions per minute per client                     |
 | `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
 | `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
 | `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
@@ -444,6 +445,8 @@ MCP prompts provide AI-assisted database workflows:
 | `SPATIALITE_PATH`           | —           | Custom path to SpatiaLite extension binary (native only)                       |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
 | `MCP_AUTH_TOKEN`            | —           | Static bearer token for HTTP `/mcp` & `/metrics` auth (keeps `/health` public) |
+| `ALLOW_HTTP_JWKS`           | `false`     | Allow plain HTTP for non-loopback OAuth JWKS URIs (testing only)               |
+| `ALLOW_HTTP_DISCOVERY`      | `false`     | Allow plain HTTP for non-loopback OAuth issuer discovery (testing only)        |
 | `AUDIT_LOG`                 | —           | SQLite `SystemDb` file path, or `stderr` for JSONL (CLI: `--audit-log`)        |
 | `AUDIT_REDACT`              | `true`      | Redact tool arguments from audit entries (CLI: `--audit-no-redact` to disable) |
 | `AUDIT_READS`               | `false`     | Also log read-scoped tool invocations (CLI: `--audit-reads`)                   |
@@ -514,7 +517,7 @@ Add to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 | **Linux/macOS**        | Use forward-slash Unix paths (e.g., `/path/to/db-mcp/dist/cli.js`)                                                                   |
 | **Docker**             | Replace `"command": "node"` with `"command": "docker"` and wrap args in `run -i --rm -v ./data:/app/data writenotenow/db-mcp:latest` |
 
-> See [Tool Filtering](#️-tool-filtering) to customize which tools are exposed.
+> See [Tool Filtering](#-tool-filtering) to customize which tools are exposed.
 
 ## 🌐 Streamable HTTP Transport (Remote Access)
 

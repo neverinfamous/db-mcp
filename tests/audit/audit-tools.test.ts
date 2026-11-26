@@ -837,6 +837,12 @@ describe("Audit Backup Tool Hardening", () => {
       expect(() =>
         validateDdl("CREATE TABLE t (id INT) /* unterminated"),
       ).toThrow(/unterminated quote/i);
+      expect(() =>
+        validateDdl("CREATE VIRTUAL TABLE evil_csv USING csv(filename='/etc/passwd')"),
+      ).toThrow(/not permitted during restore/i);
+      expect(() =>
+        validateDdl("CREATE VIRTUAL TABLE safe_fts USING fts5(content)"),
+      ).not.toThrow();
       expect(redactSqlLiterals("INSERT INTO t VALUES ('unterminated-secret")).toBe(
         "INSERT INTO t VALUES ('***'",
       );

@@ -32,8 +32,8 @@ flowchart LR
     end
 
     subgraph Agentic["Agentic Workflows (Copilot)"]
-        CHM["ci-health-monitor"]
         DDD["docs-drift-detector"]
+        WDD["wiki-drift-detector"]
     end
 
     subgraph Maintenance["Maintenance"]
@@ -46,7 +46,7 @@ flowchart LR
     GK -->|workflow_call| CQL
     GK -->|workflow_call| SS
     GK -->|workflow_call| SU
-    GK -->|all gates pass| DP
+    GK -->|tag v* all gates pass| DP
     DP -->|after Docker push| NPM
 
     PR --> LT
@@ -54,16 +54,14 @@ flowchart LR
     PR --> CQL
     PR --> SS
     PR --> DDD
-
-    Tag --> NPM
+    PR --> WDD
 
     Sched --> CQL
     Sched --> SU
-    Sched --> CHM
     Sched --> DPD
 
     Manual --> SU
-    Manual --> CHM
+    Manual --> DPD
 ```
 
 ---
@@ -75,7 +73,7 @@ flowchart LR
 | File                                   | Trigger                        | Purpose                                                                                 |
 | -------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
 | [gatekeeper.yml](gatekeeper.yml)       | push to `main` / tag `v*`      | Orchestrates CI/CD: fans out lint + security scans, gates docker-publish on all passing |
-| [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call` | Lint, typecheck, build, unit tests (Node 24.x + 25.x matrix), npm audit                 |
+| [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call` | Lint, typecheck, build, unit tests (Node 24.x), pnpm audit                              |
 | [e2e.yml](e2e.yml)                     | PR to `main` / `workflow_call` | End-to-end tests via Playwright                                                         |
 
 ### Security
@@ -88,10 +86,10 @@ flowchart LR
 
 ### Release & Publishing
 
-| File                                     | Trigger                                                          | Purpose                                                                                                   |
-| ---------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [publish-npm.yml](publish-npm.yml)       | release published / manual / `workflow_call` from docker-publish | Publishes to npm with version verification                                                                |
-| [docker-publish.yml](docker-publish.yml) | `workflow_call` from gatekeeper (after all security gates pass)  | Multi-arch Docker build (amd64 + arm64), Docker Scout scan, manifest merge, Docker Hub description update |
+| File                                     | Trigger                                        | Purpose                                                                                                   |
+| ---------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [publish-npm.yml](publish-npm.yml)       | `workflow_call` from docker-publish            | Publishes to npm with version verification                                                                |
+| [docker-publish.yml](docker-publish.yml) | `workflow_call` from gatekeeper (v* tag push)  | Multi-arch Docker build (amd64 + arm64), Docker Scout scan, manifest merge, Docker Hub description update |
 
 ### Maintenance
 
@@ -105,7 +103,6 @@ These are AI-powered workflows using [GitHub Copilot Coding Agent](https://docs.
 
 | Prompt                                           | Lock File                                                    | Schedule             | Purpose                                                                                  |
 | ------------------------------------------------ | ------------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------- |
-| [ci-health-monitor.md](ci-health-monitor.md)     | [ci-health-monitor.lock.yml](ci-health-monitor.lock.yml)     | Wed 14:00 UTC        | Audits workflows for deprecated actions, Node.js runtime issues, stale Dependabot config |
 | [docs-drift-detector.md](docs-drift-detector.md) | [docs-drift-detector.lock.yml](docs-drift-detector.lock.yml) | PR (on code changes) | Audits README, DOCKER_README, CONTRIBUTING for drift against code changes                |
 | [wiki-drift-detector.md](wiki-drift-detector.md) | [wiki-drift-detector.lock.yml](wiki-drift-detector.lock.yml) | PR (on code changes) | Audits Wiki documentation for drift against code changes                                 |
 
@@ -133,9 +130,9 @@ For manual feature releases, the maintainer runs `/bump-deploy` locally which pu
 
 ## Secrets Required
 
-| Secret            | Used By                                             | Purpose                        |
-| ----------------- | --------------------------------------------------- | ------------------------------ |
-| `GITHUB_TOKEN`    | auto-release, security-update, agentics-maintenance | Git operations, issue creation |
+| Secret            | Used By                   | Purpose                        |
+| ----------------- | ------------------------- | ------------------------------ |
+| `GITHUB_TOKEN`    | security-update, workflows| Git operations, issue creation |
 | `NPM_TOKEN`       | publish-npm                                         | npm registry authentication    |
 | `DOCKER_USERNAME` | docker-publish                                      | Docker Hub login               |
 | `DOCKER_PASSWORD` | docker-publish                                      | Docker Hub login               |

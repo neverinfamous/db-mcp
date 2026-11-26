@@ -157,4 +157,24 @@ describe("security-utils", () => {
       expect(parseAllowedIoRoots(undefined)).toBeUndefined();
     });
   });
+
+  describe("sanitizePromptInjection performance", () => {
+    it("handles pathological repeated unclosed brackets linearly", async () => {
+      const { sanitizePromptInjection } = await import("../security-utils.js");
+      const payloads = [
+        "[".repeat(8000) + "unclosed](payload",
+        "[x](".repeat(4000),
+        "[".repeat(8000) + "][ref",
+      ];
+      const start = performance.now();
+      for (const p of payloads) {
+        const out = sanitizePromptInjection(p);
+        expect(typeof out).toBe("string");
+      }
+      expect(performance.now() - start).toBeLessThan(200);
+      expect(
+        sanitizePromptInjection("keep [a] redact ![alt](https://x) and [r][k] keep [1][2]"),
+      ).toBe("keep [a] redact (LINK REDACTED: alt) and (REF REDACTED: r) keep [1][2]");
+    });
+  });
 });

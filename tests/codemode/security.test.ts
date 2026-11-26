@@ -115,6 +115,20 @@ describe("CodeModeSecurityManager", () => {
       expect(result.valid).toBe(false);
     });
 
+    it("evaluates bracket/constructor/template blocked patterns in bounded linear time (no ReDoS)", () => {
+      const payloads = [
+        "const x = " + "[constructor".repeat(600) + ";",
+        "const y = obj" + "[a+".repeat(600) + ";",
+        "const z = " + "[`prefix${x}".repeat(600) + ";",
+      ];
+      const start = performance.now();
+      for (const p of payloads) {
+        const res = security.validateCode(p);
+        expect(typeof res.valid).toBe("boolean");
+      }
+      expect(performance.now() - start).toBeLessThan(200);
+    });
+
     it("should short-circuit and return the first violation", () => {
       const result = security.validateCode(
         'require("fs"); process.exit(); eval("x");',

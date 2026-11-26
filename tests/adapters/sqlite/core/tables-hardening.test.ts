@@ -693,6 +693,18 @@ describe("Schema Tables Hardening", () => {
       expect(dropQualifiedTypo.code).toBe("TABLE_NOT_FOUND");
       expect(dropQualifiedTypo.suggestion).toContain("users_main");
     });
+
+    it("handles pathological SQL wildcard search patterns in bounded linear time (no ReDoS)", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE re_dos_tbl_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac (id INTEGER)");
+      const evilSearch = "%a".repeat(30) + "b";
+      const start = performance.now();
+      const res = (await tools.get("sqlite_list_tables")?.({
+        search: evilSearch,
+      })) as { success: boolean; tables: unknown[] };
+      expect(res.success).toBe(true);
+      expect(res.tables).toEqual([]);
+      expect(performance.now() - start).toBeLessThan(200);
+    });
   });
 });
 

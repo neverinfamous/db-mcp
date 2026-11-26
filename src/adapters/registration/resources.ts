@@ -1,3 +1,4 @@
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ResourceDefinition, RequestContext } from "../../types/index.js";
@@ -6,6 +7,8 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { hasAdminScope, hasReadScope } from "../../auth/scopes/index.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
+import { sanitizeErrorMessage } from "../../utils/errors/format.js";
+import { redactString } from "../../utils/redaction.js";
 
 // Interface for adapter methods needed by resource registration
 export interface ResourceRegistrationAdapter {
@@ -21,7 +24,7 @@ function enforceResourceScope(uri: string): void {
   if (!authCtx) return;
 
   const scopes = authCtx.scopes;
-  const isAdminRes = uri.toLowerCase().startsWith("sqlite://audit");
+  const isAdminRes = uri.trim().toLowerCase().startsWith("sqlite://audit");
   if (isAdminRes && !hasAdminScope(scopes)) {
     throw new InsufficientScopeError("admin", scopes);
   }
@@ -41,20 +44,33 @@ async function readAndSanitizeResource(
   enforceResourceScope(uriStr);
   metrics.recordResourceRead(resource.uri);
   const context = adapter.createContext();
-  const content = await resource.handler(uriStr, context);
-  const sanitizedContent = sanitizePromptInjection(content);
-  return {
-    contents: [
-      {
-        uri: uriStr,
-        mimeType: resource.mimeType ?? "application/json",
-        text:
-          typeof sanitizedContent === "string"
-            ? sanitizedContent
-            : JSON.stringify(sanitizedContent, null, 2),
-      },
-    ],
-  };
+  try {
+    const content = await resource.handler(uriStr, context);
+    const sanitizedContent = sanitizePromptInjection(content);
+    return {
+      contents: [
+        {
+          uri: uriStr,
+          mimeType: resource.mimeType ?? "application/json",
+          text:
+            typeof sanitizedContent === "string"
+              ? sanitizedContent
+              : JSON.stringify(sanitizedContent, null, 2),
+        },
+      ],
+    };
+  } catch (error: unknown) {
+    if (error instanceof McpError || error instanceof InsufficientScopeError) {
+      throw error;
+    }
+    const rawMsg = error instanceof Error ? error.message : String(error);
+    const cleaned = sanitizeErrorMessage(redactString(rawMsg));
+    const injected = sanitizePromptInjection(cleaned);
+    throw new McpError(
+      -32603,
+      typeof injected === "string" ? injected : cleaned,
+    );
+  }
 }
 
 export function registerResourceImpl(

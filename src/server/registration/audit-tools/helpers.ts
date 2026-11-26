@@ -12,7 +12,7 @@ import {
   scanSqlStringLiterals,
   SENSITIVE_KEY_REGEX,
 } from "../../../utils/redaction.js";
-import { sanitizePromptInjection } from "../../../utils/index.js";
+import { sanitizePromptInjection, unquoteIdentifier } from "../../../utils/index.js";
 import { injectSecurityWarning } from "../../../adapters/registration/tools.js";
 
 export { redactSqlLiterals };
@@ -316,6 +316,36 @@ function scanSingleStatementStructure(stmt: string): StatementScanState {
   return state;
 }
 
+const ALLOWED_AUDIT_VTABLE_MODULES = new Set([
+  "fts3",
+  "fts4",
+  "fts5",
+  "rtree",
+  "rtree_i32",
+  "geopoly",
+]);
+
+const AUDIT_VTABLE_MODULE_RE =
+  /^CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]*(?:""[^"]*)*"|\[[^\]]*\]|`[^`]*(?:``[^`]*)*`|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?(?:"[^"]*(?:""[^"]*)*"|\[[^\]]*\]|`[^`]*(?:``[^`]*)*`|[A-Za-z_][A-Za-z0-9_$]*)\s+USING\s+("[^"]*(?:""[^"]*)*"|\[[^\]]*\]|`[^`]*(?:``[^`]*)*`|[A-Za-z_][A-Za-z0-9_$]*)/i;
+
+function validateVirtualTableDdlModule(
+  maskedSql: string,
+  cleanSql: string,
+): void {
+  if (!/^CREATE\s+VIRTUAL\s+TABLE\b/i.test(maskedSql)) {
+    return;
+  }
+  const vtMatch = AUDIT_VTABLE_MODULE_RE.exec(cleanSql);
+  const modName = vtMatch?.[1]
+    ? unquoteIdentifier(vtMatch[1]).toLowerCase()
+    : null;
+  if (modName === null || !ALLOWED_AUDIT_VTABLE_MODULES.has(modName)) {
+    throw new ValidationError(
+      `DDL validation failed: virtual table module '${modName ?? "unknown"}' is not permitted during restore`,
+    );
+  }
+}
+
 /**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations from tampered backups.
@@ -356,6 +386,8 @@ export function validateDdl(sql: string): void {
       `DDL validation failed: unauthorized command or function call`,
     );
   }
+
+  validateVirtualTableDdlModule(maskedSql, cleanSql);
 
   const structure = scanSingleStatementStructure(cleanSql);
   if (structure.hasOuterSemicolon) {

@@ -1,6 +1,6 @@
 {
   "name": "db-mcp",
-  "version": "1.0.0",
+  "version": "5.0.1",
   "transport": "http",
   "port": 3000,
   "oauth": {
@@ -18,6 +18,6 @@
       "connectionString": "./data/demo.db"
     }
   ],
-  "allowedIoRoots": ["./data"],
+  "allowedIoRoots": ["/app/data"],
   "toolFilter": "core,monitoring"
 }

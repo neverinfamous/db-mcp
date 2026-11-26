@@ -12,6 +12,7 @@ import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import type { AuditInterceptor } from "../../audit/interceptor.js";
 import { redactString } from "../../utils/redaction.js";
+import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
@@ -121,17 +122,19 @@ function registerServerHealthTool(
             try {
               return [id, await adapter.getHealth()] as const;
             } catch (error: unknown) {
-              const rawMsg =
-                error instanceof Error ? error.message : "Unknown error";
-              return [
-                id,
-                {
-                  connected: false,
-                  error: sanitizePromptInjection(
-                    redactString(rawMsg.replace(/(:[^:@/]+@)/g, ":***@")),
-                  ),
-                },
-              ] as const;
+                const rawMsg =
+                  error instanceof Error ? error.message : "Unknown error";
+                const cleaned = sanitizeErrorMessage(
+                  redactString(rawMsg.replace(/(:[^:@/]+@)/g, ":***@")),
+                );
+                const safeErr = sanitizePromptInjection(cleaned);
+                return [
+                  id,
+                  {
+                    connected: false,
+                    error: typeof safeErr === "string" ? safeErr : cleaned,
+                  },
+                ] as const;
             }
           }),
         );

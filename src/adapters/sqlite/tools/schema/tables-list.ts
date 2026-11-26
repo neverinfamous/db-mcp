@@ -31,6 +31,7 @@ import { extractVirtualTableModule } from "../virtual/helpers.js";
 import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
+  matchSqlWildcard,
   resolveExplicitSchema,
   getDatabaseSchemas,
   isEntirelyQuotedIdentifier,
@@ -221,34 +222,15 @@ function filterTablesBySearch(
   const term = effectiveSearch.toLowerCase();
   const rawUnquoted = unquoteIdentifier(effectiveSearch);
   const unquotedTerm = rawUnquoted.toLowerCase();
-  if (effectiveSearch.includes("%") || effectiveSearch.includes("*")) {
-    const regexStr =
-      "^" +
-      effectiveSearch
-        .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-        .replace(/[%*]/g, "[\\s\\S]*")
-        .replace(/_/g, "[\\s\\S]") +
-      "$";
-    const regex = new RegExp(regexStr, "i");
-    const unquotedRegex =
-      rawUnquoted !== effectiveSearch
-        ? new RegExp(
-            "^" +
-              rawUnquoted
-                .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-                .replace(/[%*]/g, "[\\s\\S]*")
-                .replace(/_/g, "[\\s\\S]") +
-              "$",
-            "i",
-          )
-        : null;
+  if (effectiveSearch.includes("%") || effectiveSearch.includes("*") || effectiveSearch.includes("_")) {
     return tables.filter((t) => {
       const quotedName = needsQuoting(t.name) ? quoteSingleIdentifier(t.name) : t.name;
       return (
-        regex.test(t.name) ||
-        regex.test(quotedName) ||
-        (unquotedRegex !== null &&
-          (unquotedRegex.test(t.name) || unquotedRegex.test(quotedName))) ||
+        matchSqlWildcard(t.name, effectiveSearch) ||
+        matchSqlWildcard(quotedName, effectiveSearch) ||
+        (rawUnquoted !== effectiveSearch &&
+          (matchSqlWildcard(t.name, rawUnquoted) ||
+            matchSqlWildcard(quotedName, rawUnquoted))) ||
         t.name.toLowerCase().includes(term) ||
         quotedName.toLowerCase().includes(term)
       );

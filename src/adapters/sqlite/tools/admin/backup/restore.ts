@@ -140,6 +140,9 @@ async function runRestoreWorkflow(
     }
 
     await sendProgress(progress, 3, 5, "Cleaning up existing database...");
+    await adapter.rawQuery("PRAGMA trusted_schema = OFF", undefined).catch(() => {
+      /* ignore */
+    });
     await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
     setNativeUnsafeMode(adapter, true);
     await adapter.rawQuery("PRAGMA defensive = OFF", undefined).catch(() => {

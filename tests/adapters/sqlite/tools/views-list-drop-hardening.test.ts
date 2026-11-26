@@ -558,5 +558,15 @@ describe("sqlite_list_views and sqlite_drop_view hardening", () => {
     };
     expect(listSingleElementFields.success).toBe(true);
     expect(listSingleElementFields.count).toBe(1);
+
+    await schemaApi["createView"]?.("redos_v_" + "a".repeat(28) + "c", "SELECT 1 AS a");
+    const evilPattern = "%a".repeat(30) + "b";
+    const start = performance.now();
+    const redosRes = (await tools.get("sqlite_list_views")?.({
+      pattern: evilPattern,
+    })) as { success: boolean; count: number; views: unknown[] };
+    expect(redosRes.success).toBe(true);
+    expect(redosRes.count).toBe(0);
+    expect(performance.now() - start).toBeLessThan(200);
   });
 });

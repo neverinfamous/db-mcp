@@ -297,6 +297,25 @@ describe("TokenValidator", () => {
       expect(result.claims?.iat).toBe(0);
       expect(result.claims?.scopes).toEqual([]);
     });
+
+    it("isolates principal sub for M2M client_credentials tokens without sub via client_id / azp", async () => {
+      const futureExp = Math.floor(Date.now() / 1000) + 3600;
+      mockJwtVerify.mockResolvedValueOnce({
+        payload: { exp: futureExp, client_id: "svc-alpha" },
+        protectedHeader: { alg: "RS256" },
+      });
+      const resClient = await validator.validate("m2m-client-token");
+      expect(resClient.valid).toBe(true);
+      expect(resClient.claims?.sub).toBe("client:svc-alpha");
+
+      mockJwtVerify.mockResolvedValueOnce({
+        payload: { exp: futureExp, azp: "svc-beta" },
+        protectedHeader: { alg: "RS256" },
+      });
+      const resAzp = await validator.validate("m2m-azp-token");
+      expect(resAzp.valid).toBe(true);
+      expect(resAzp.claims?.sub).toBe("azp:svc-beta");
+    });
   });
 
   // ===========================================================================

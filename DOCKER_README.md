@@ -53,7 +53,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Cross-platform**   | ✅ Pure JavaScript                                               | Compiled natively in image      |
 | **Performance**      | ⚠️ Synchronous execution (Blocks Node Event Loop on heavy loads) | 🚀 High-performance, concurrent |
 
-> ⚠️ **WASM Note:** The WASM backend blocks the Node.js event loop during intensive workloads. \`sqlite_read_query\` defaults to a 50-row limit (max 2,000) on both backends; use \`LIMIT\`/\`OFFSET\` or cursor pagination for large datasets, and use Native (\`--sqlite-native\`) for production concurrency.
+> ⚠️ **WASM Note:** The WASM backend blocks the Node.js event loop during intensive workloads. `sqlite_read_query` defaults to a 50-row limit (max 2,000) on both backends; use `LIMIT`/`OFFSET` or cursor pagination for large datasets, and use Native (`--sqlite-native`) for production concurrency.
 
 ## 🚀 Quick Start
 
@@ -89,7 +89,7 @@ Add to your `~/.cursor/mcp.json` or Claude Desktop config:
 }
 ```
 
-> **⭐ Code Mode** (`--tool-filter codemode`) is the recommended configuration — it exposes `sqlite_execute_code`, a V8 isolate sandbox with process-level isolation providing access to all 170+ tools' worth of capability with 70–90% token savings. See [Tool Filtering](#️-tool-filtering) for alternatives.
+> **⭐ Code Mode** (`--tool-filter codemode`) is the recommended configuration — it exposes `sqlite_execute_code`, a V8 isolate sandbox with process-level isolation providing access to all 170+ tools' worth of capability with 70–90% token savings. See [Tool Filtering](#-tool-filtering) for alternatives.
 
 > **Tip — Switching backends:** The config above uses the **Native** backend (better-sqlite3, 188 MCP tools / 177 group tools). To use the **WASM** backend (sql.js, 168 MCP tools / 157 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options](#backend-options) table for feature differences.
 
@@ -187,12 +187,15 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL)                               |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
+| `MCP_CODEMODE_RATE_LIMIT`   | `10`        | Max `sqlite_execute_code` executions per minute per client                     |
 | `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
 | `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
 | `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
 | `CSV_EXTENSION_PATH`        | —           | Path to CSV extension binary (native only)                                     |
 | `SPATIALITE_PATH`           | —           | Path to SpatiaLite extension binary (native only)                              |
 | `MCP_AUTH_TOKEN`            | —           | Static bearer token for HTTP `/mcp` & `/metrics` auth (keeps `/health` public) |
+| `ALLOW_HTTP_JWKS`           | `false`     | Allow plain HTTP for non-loopback OAuth JWKS URIs (testing only)               |
+| `ALLOW_HTTP_DISCOVERY`      | `false`     | Allow plain HTTP for non-loopback OAuth issuer discovery (testing only)        |
 | `AUDIT_LOG`                 | —           | SQLite SystemDb path, or `stderr` for JSONL (`--audit-log`)                    |
 | `AUDIT_REDACT`              | `true`      | Redact tool arguments from audit entries (`--audit-no-redact` to disable)      |
 | `AUDIT_READS`               | `false`     | Also log read-scoped tool invocations (`--audit-reads`)                        |

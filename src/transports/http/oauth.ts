@@ -22,7 +22,6 @@ import {
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { ConfigurationError } from "../../utils/errors/classes.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
-import { isRecord } from "../../utils/type-guards.js";
 import type { HttpTransportState } from "./types.js";
 import type { RequestHandler, Response } from "express";
 import { z } from "zod";
@@ -32,17 +31,18 @@ const logger = createModuleLogger("HTTP");
 const JSON_RPC_BODY_SCHEMA = z
   .object({
     method: z.string().optional(),
-    params: z
-      .object({
-        name: z.string().optional(),
-        uri: z.string().optional(),
-      })
-      .catchall(z.unknown())
-      .optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
   })
   .catchall(z.unknown());
 
 type JsonRpcBody = z.infer<typeof JSON_RPC_BODY_SCHEMA>;
+
+function sendInvalidScopeParam(res: Response, paramName: string): void {
+  res.status(400).json({
+    error: "invalid_request",
+    error_description: `Invalid JSON-RPC params.${paramName}: expected string`,
+  });
+}
 
 export function createStaticBearerMiddleware(
   authToken: string,
@@ -146,57 +146,6 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
   }
 }
 
-function wrapListResponseScopeFilter(
-  res: Response,
-  rpcMethod:
-    | "tools/list"
-    | "resources/list"
-    | "resources/templates/list"
-    | "prompts/list",
-  scopes: string[],
-): void {
-  const originalJson = res.json;
-
-  res.json = function (this: Response, data: unknown): Response {
-    if (isRecord(data) && isRecord(data["result"])) {
-      const result = data["result"];
-      if (rpcMethod === "tools/list" && Array.isArray(result["tools"])) {
-        result["tools"] = result["tools"].filter(
-          (tool: unknown) =>
-            isRecord(tool) &&
-            typeof tool["name"] === "string" &&
-            scopesGrantToolAccess(scopes, tool["name"]),
-        );
-      } else if (
-        rpcMethod === "resources/list" &&
-        Array.isArray(result["resources"])
-      ) {
-        result["resources"] = result["resources"].filter((resItem: unknown) => {
-          if (!isRecord(resItem) || typeof resItem["uri"] !== "string") {
-            return false;
-          }
-          return resItem["uri"].toLowerCase().startsWith("sqlite://audit")
-            ? hasAdminScope(scopes)
-            : hasReadScope(scopes);
-        });
-      } else if (
-        rpcMethod === "resources/templates/list" &&
-        Array.isArray(result["resourceTemplates"]) &&
-        !hasReadScope(scopes)
-      ) {
-        result["resourceTemplates"] = [];
-      } else if (
-        rpcMethod === "prompts/list" &&
-        Array.isArray(result["prompts"]) &&
-        !hasReadScope(scopes)
-      ) {
-        result["prompts"] = [];
-      }
-    }
-    return originalJson.call(this, data);
-  };
-}
-
 function sendScopeDenied(
   res: Response,
   error: InsufficientScopeError,
@@ -216,44 +165,58 @@ function enforceSubscriptionOrPromptScope(
   scopes: string[],
 ): boolean {
   if (
-    (rpcMethod === "resources/subscribe" ||
-      rpcMethod === "resources/unsubscribe") &&
-    !hasReadScope(scopes)
+    rpcMethod === "resources/subscribe" ||
+    rpcMethod === "resources/unsubscribe"
   ) {
-    const resourceUri = body?.params?.uri ?? "";
-    const error = new InsufficientScopeError(
-      `Resource subscription: ${resourceUri}`,
-      scopes,
-    );
-    logger.warning(`Insufficient scope for ${rpcMethod}: ${resourceUri}`, {
-      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-      resourceUri,
-      rpcMethod,
-      providedScopes: scopes,
-    });
-    sendScopeDenied(res, error, {
-      error: "insufficient_scope",
-      error_description: `${rpcMethod} requires 'read' scope`,
-    });
-    return false;
+    const rawUri = body?.params?.["uri"];
+    if (rawUri !== undefined && typeof rawUri !== "string") {
+      sendInvalidScopeParam(res, "uri");
+      return false;
+    }
+    if (!hasReadScope(scopes)) {
+      const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
+      const error = new InsufficientScopeError(
+        `Resource subscription: ${resourceUri}`,
+        scopes,
+      );
+      logger.warning(`Insufficient scope for ${rpcMethod}: ${resourceUri}`, {
+        code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+        resourceUri,
+        rpcMethod,
+        providedScopes: scopes,
+      });
+      sendScopeDenied(res, error, {
+        error: "insufficient_scope",
+        error_description: `${rpcMethod} requires 'read' scope`,
+      });
+      return false;
+    }
+    return true;
   }
 
-  if (rpcMethod === "prompts/get" && !hasReadScope(scopes)) {
-    const promptName = body?.params?.name ?? "unknown";
-    const error = new InsufficientScopeError(
-      `Prompt access: ${promptName}`,
-      scopes,
-    );
-    logger.warning(`Insufficient scope for prompt: ${promptName}`, {
-      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-      promptName,
-      providedScopes: scopes,
-    });
-    sendScopeDenied(res, error, {
-      error: "insufficient_scope",
-      error_description: `Access to prompt '${promptName}' requires 'read' scope`,
-    });
-    return false;
+  if (rpcMethod === "prompts/get") {
+    const rawName = body?.params?.["name"];
+    if (rawName !== undefined && typeof rawName !== "string") {
+      sendInvalidScopeParam(res, "name");
+      return false;
+    }
+    if (!hasReadScope(scopes)) {
+      const promptName = typeof rawName === "string" ? rawName : "unknown";
+      const error = new InsufficientScopeError(
+        `Prompt access: ${promptName}`,
+        scopes,
+      );
+      logger.warning(`Insufficient scope for prompt: ${promptName}`, {
+        code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+        promptName,
+        providedScopes: scopes,
+      });
+      sendScopeDenied(res, error, {
+        error: "insufficient_scope",
+        error_description: `Access to prompt '${promptName}' requires 'read' scope`,
+      });
+      return false;
+    }
   }
 
   return true;
@@ -266,7 +229,12 @@ function enforceRpcCallScope(
   scopes: string[],
 ): boolean {
   if (rpcMethod === "tools/call") {
-    const toolName = body?.params?.name;
+    const rawName = body?.params?.["name"];
+    if (rawName !== undefined && typeof rawName !== "string") {
+      sendInvalidScopeParam(res, "name");
+      return false;
+    }
+    const toolName = typeof rawName === "string" ? rawName : undefined;
     if (!toolName || scopesGrantToolAccess(scopes, toolName)) {
       return true;
     }
@@ -285,7 +253,12 @@ function enforceRpcCallScope(
   }
 
   if (rpcMethod === "resources/read") {
-    const resourceUri = body?.params?.uri ?? "";
+    const rawUri = body?.params?.["uri"];
+    if (rawUri !== undefined && typeof rawUri !== "string") {
+      sendInvalidScopeParam(res, "uri");
+      return false;
+    }
+    const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
     const requiredScope = resourceUri.toLowerCase().startsWith("sqlite://audit")
       ? "admin"
       : "read";
@@ -357,16 +330,24 @@ export function applyScopeEnforcementMiddleware(
     }
 
     const parsedBody = JSON_RPC_BODY_SCHEMA.safeParse(req.body);
-    const body = parsedBody.success ? parsedBody.data : null;
-    const rpcMethod = body?.method;
+    if (!parsedBody.success) {
+      res.status(400).json({
+        error: "invalid_request",
+        error_description: "Malformed JSON-RPC request payload",
+      });
+      return;
+    }
+    const body = parsedBody.data;
+    const rpcMethod = body.method;
 
+    // List endpoints are filtered fail-closed at the MCP protocol handler layer (applyScopePatches)
+    // because @hono/node-server streams directly to ServerResponse without calling res.json.
     if (
       rpcMethod === "tools/list" ||
       rpcMethod === "resources/list" ||
       rpcMethod === "resources/templates/list" ||
       rpcMethod === "prompts/list"
     ) {
-      wrapListResponseScopeFilter(res, rpcMethod, req.auth.scopes);
       next();
       return;
     }

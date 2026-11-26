@@ -790,6 +790,21 @@ describe("restore - successful flow", () => {
       ),
     ).toBe(false);
   });
+
+  it("should reject quoted-identifier writefile/readfile/sqlite_exec bypasses in validateDdl", async () => {
+    const { validateDdl } = await import(
+      "../../../../../../src/adapters/sqlite/tools/admin/backup/restore-helpers.js"
+    );
+    expect(() =>
+      validateDdl('CREATE VIEW v AS SELECT "writefile"("/tmp/pwn", "x")', "view", "v"),
+    ).toThrow(/unauthorized command/i);
+    expect(() =>
+      validateDdl("CREATE VIEW v2 AS SELECT [readfile]('/etc/passwd')", "view", "v2"),
+    ).toThrow(/unauthorized command/i);
+    expect(() =>
+      validateDdl("CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT `sqlite_exec`('SELECT 1'); END", "trigger", "tr", true),
+    ).toThrow(/unauthorized command/i);
+  });
 });
 
 

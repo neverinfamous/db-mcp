@@ -213,7 +213,7 @@ db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`,
 2. **Implement the handler** in the corresponding adapter directory under `src/adapters/sqlite/tools/`
 3. **Add structured error handling** by letting the handler return `formatHandlerError()` when exceptions are caught
 4. **Write meaningful Vitest tests** and update E2E spec files if making systemic changes
-5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/`)
+5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/markdown/*.md`, then run `pnpm run generate:instructions`)
 6. **Update the tool reference documentation** in `test-server/tool-reference.md` and the filtering constants in `src/filtering/tool-constants.ts`
 7. **Verify OAuth Scope** — ensure the new tool aligns with its group's defined OAuth 2.1 scope (`read`, `write`, or `admin`)
 8. **Update `CHANGELOG.md`** with your change (see [Changelog](#-changelog) below)

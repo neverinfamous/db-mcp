@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
 
 export interface InitWizardState {
@@ -61,5 +62,9 @@ export async function checkConfigExists(fullPath: string, fsModule = fs): Promis
 }
 
 export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath: string, fsModule = fs): Promise<void> {
+  const existingLstat = fsSync.lstatSync(fullPath, { throwIfNoEntry: false });
+  if (existingLstat?.isSymbolicLink()) {
+    throw new Error(`Refusing to write configuration through symbolic link '${fullPath}'`);
+  }
   await fsModule.writeFile(fullPath, JSON.stringify(config, null, 2), { encoding: "utf-8", mode: 0o600 });
 }

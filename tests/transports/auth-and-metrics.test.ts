@@ -675,6 +675,42 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       });
       expect(denied.status).toBe(403);
       expect(denied.headers.get("www-authenticate")).toContain("insufficient_scope");
+
+      const leadingSpaceAudit = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "resources/read",
+          params: { uri: " sqlite://audit" },
+        }),
+      });
+      expect(leadingSpaceAudit.status).toBe(403);
+
+      const extraNonStringUri = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "sqlite_drop_table", uri: 123 },
+        }),
+      });
+      expect(extraNonStringUri.status).toBe(403);
+
+      const nonStringToolName = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: 123 },
+        }),
+      });
+      expect(nonStringToolName.status).toBe(400);
     });
   });
 

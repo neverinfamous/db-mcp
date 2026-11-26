@@ -51,7 +51,7 @@ Run this command in your terminal:
 ## Step 2: Understand Recent Changes
 
 1. Read the PR diff to understand what code changed in the main repository.
-2. Read the `UNRELEASED.md` file. **Never read the full `CHANGELOG.md`** — it is very long and only the unreleased section is relevant.
+2. Read the recent entries in `CHANGELOG.md` (only the latest/unreleased top section, since the file is long).
 3. Read the latest release notes file from `releases/` (the one with the highest version number).
 
 ## Step 3: Audit Core Wiki Pages
@@ -64,7 +64,6 @@ Examine the files in `/tmp/wiki` against the PR diff and unreleased changes:
 - **Tool-Reference.md** — Tool parameters, counts, and type lists must match source schemas and code map.
 - **Resources-and-Prompts.md** — Must match resources and prompts defined in source code.
 - **Audit-Trail.md** — Must document current audit capabilities and log formats.
-- **Changelog.md** — Wiki-specific changelog, separate from repo `CHANGELOG.md`.
 - **\_Sidebar.md** — All pages must be linked and correctly titled.
 
 ## Step 4: Cross-Document Consistency

@@ -224,11 +224,25 @@ export class TokenValidator {
       );
     }
 
+    const clientId =
+      typeof safePayload["client_id"] === "string"
+        ? safePayload["client_id"]
+        : undefined;
+    const azp =
+      typeof safePayload["azp"] === "string" ? safePayload["azp"] : undefined;
+    const principalSub =
+      safePayload.sub ??
+      (clientId !== undefined
+        ? `client:${clientId}`
+        : azp !== undefined
+          ? `azp:${azp}`
+          : "unknown");
+
     return {
       // Include all other claims (prototype-polluting keys filtered above)
       ...safePayload,
       // Explicitly set authoritative fields last to prevent override via safePayload
-      sub: safePayload.sub ?? "unknown",
+      sub: principalSub,
       scopes,
       exp: safePayload.exp,
       iat: safePayload.iat ?? 0,
@@ -236,10 +250,7 @@ export class TokenValidator {
       aud: safePayload.aud,
       nbf: safePayload.nbf ?? undefined,
       jti: safePayload.jti,
-      client_id:
-        typeof safePayload["client_id"] === "string"
-          ? safePayload["client_id"]
-          : undefined,
+      client_id: clientId,
     };
   }
 

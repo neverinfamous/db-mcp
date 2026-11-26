@@ -134,9 +134,14 @@ export function validateDdl(
   }
 
   // Reject potentially destructive or unauthorized function/transaction calls
+  // Check quoted identifiers too so "writefile"(...), [readfile](...), `sqlite_exec`(...) cannot bypass.
+  const sqlWithQuotedIds = stripSqlCommentsAndLiterals(sql, true);
   if (
     /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
     /\bsqlite_exec\s*\(/i.test(cleanSql) ||
+    /(?:\b|["`[])(?:writefile|readfile|sqlite_exec)["`\]]?\s*\(/i.test(
+      sqlWithQuotedIds,
+    ) ||
     (type !== "trigger" &&
       /(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK)\b/i.test(cleanSql)) ||
     (type === "trigger" &&

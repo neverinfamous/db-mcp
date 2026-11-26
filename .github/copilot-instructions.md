@@ -74,7 +74,7 @@ src/
 ├── filtering/                  # Tool filtering (groups, meta-groups)
 ├── observability/              # Logging, metrics, and health checks
 ├── server/                     # MCP server setup and registration
-├── transports/                 # HTTP/SSE transport layer
+├── transports/                 # Streamable HTTP and stdio transport layers
 ├── types/                      # Type definitions + barrel exports
 └── utils/                      # Logger, error helpers, utilities
 ```

@@ -22,6 +22,7 @@ import {
   checkNewSessionCapacity,
   createSessionTransport,
   connectSessionTransport,
+  evictExpiredSession,
   startSessionSweepTimer,
 } from "./stateful-helpers.js";
 
@@ -120,6 +121,7 @@ async function handlePostMcpRequest(
     }
     const createdAt = state.sessionCreatedAt.get(sessionId) ?? Date.now();
     if (Date.now() - createdAt > SESSION_ABSOLUTE_TTL_MS) {
+      evictExpiredSession(state, sessionId, existingTransport);
       sendJsonRpcError(
         res,
         401,
@@ -221,6 +223,7 @@ function handleGetRoute(
 
   const createdAt = state.sessionCreatedAt.get(session.sessionId) ?? Date.now();
   if (Date.now() - createdAt > SESSION_ABSOLUTE_TTL_MS) {
+    evictExpiredSession(state, session.sessionId, session.httpTransport);
     res.status(401).send("Unauthorized: Session absolute TTL expired");
     return;
   }
