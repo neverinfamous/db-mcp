@@ -22,8 +22,8 @@ The db-mcp SQLite MCP server implements comprehensive security measures to prote
 
 Key functions:
 
-- `sanitizeIdentifier(name)` — Validates and double-quotes an identifier
-- `sanitizeTableName(table, schema?)` — Handles schema-qualified table references
+- `sanitizeIdentifier(name)` — Validates and double-quotes an identifier (including `schema.table` qualification)
+- `sanitizeTableName(table)` — Validates and double-quotes a table name
 - `sanitizeColumnRef(column, table?)` — Handles column references with optional table qualifier
 - `sanitizeIdentifiers(names[])` — Batch sanitization for column lists
 
@@ -197,6 +197,7 @@ The Dockerfile strips `npm`, `pnpm`, and `node_modules/protobufjs/cli` from the 
 - ✅ `tar@7.5.22` — CVE-2026-23950, CVE-2026-24842, CVE-2026-26960
 - ✅ `minimatch@11.0.3` — CVE-2026-26996
 - ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
+- ✅ Additional `package.json` `pnpm.overrides` / `overrides` pins for `esbuild`, `qs`, `js-yaml`, `hono`, `fast-uri`, `proxy-addr`, `ip-address`, `@vitest/mocker`, and `vite`
 
 The `dockerfile-patch-drift.yml` CI workflow runs daily to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
 
@@ -240,7 +241,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - ✅ **pnpm audit** — dependency vulnerability checking (audit-level: moderate)
 - ✅ **Secrets scanning** — dedicated workflow on push and PR (defense-in-depth for direct pushes to main)
 - ✅ **Lockfile integrity** — SHA-256 hash and `git diff --exit-code` verification before `pnpm install --frozen-lockfile` to detect post-checkout tampering
-- ✅ **Patch drift detection** — weekly CI workflow validates Dockerfile patches and package.json overrides against upstream versions
+- ✅ **Patch drift detection** — daily CI workflow validates `package.json` dependency overrides against upstream versions and confirms Dockerfile npm/pnpm removal
 - ✅ **Dependabot Action Updates** — proactive weekly `.github/dependabot.yml` policy monitors and updates GitHub Action versions.
 - ✅ **Credential Isolation** — CI workflows strictly pass credentials (`DEST_CREDS`, `NPM_TOKEN`) via environment variables rather than command-line arguments to prevent leakage into intermediate shell evaluations or process listings.
 - ✅ **E2E transport parity** — Playwright suite validates Streamable HTTP security behavior
@@ -313,7 +314,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Non-root Docker user
 - [x] Multi-stage Docker build with production pruning
 - [x] Transitive dependency CVE patching (Dockerfile + package.json overrides)
-- [x] Patch drift detection (weekly CI workflow)
+- [x] Patch drift detection (daily CI workflow)
 - [x] Lockfile integrity verification (SHA-256 + git diff in CI)
 - [x] CI/CD security pipeline (CodeQL, pnpm audit, secrets scanning on push+PR)
 - [x] Artifact retention limited to 1 day for sensitive workflow outputs
@@ -348,7 +349,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Comprehensive security documentation
 - [x] DDL Validation blocklist for `ATTACH` / `DETACH` / `LOAD_EXTENSION` (CWE-89, CWE-22)
 - [x] Code Mode recursive credential redaction for deeply nested array objects (CWE-200)
-- [x] Tool annotations with exact allowlist enforcement for `openWorldHint=true` (filesystem-touching tools only)
+- [x] Tool annotations with exact allowlist enforcement for `openWorldHint=true` (filesystem-touching tools and `sqlite_execute_code`)
 
 ## 🔍 **Data Privacy**
 

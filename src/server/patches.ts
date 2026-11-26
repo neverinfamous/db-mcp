@@ -9,6 +9,7 @@ import {
 import { hasAdminScope, hasReadScope, isAuditResourceUri } from "../auth/scopes/validation.js";
 import { InsufficientScopeError } from "../auth/errors.js";
 import { redactString } from "../utils/redaction.js";
+import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { sanitizePromptInjection } from "../utils/index.js";
 
 const patchedScopeHandlers = new WeakSet();
@@ -16,9 +17,9 @@ const patchedScopeHandlers = new WeakSet();
 type McpRequestHandler = (req: unknown, extra: unknown) => Promise<unknown>;
 
 function sanitizeToolErrorText(msg: string): string {
-  const redacted = redactString(msg);
-  const sanitized = sanitizePromptInjection(redacted);
-  return typeof sanitized === "string" ? sanitized : redacted;
+  const scrubbed = sanitizeErrorMessage(redactString(msg));
+  const sanitized = sanitizePromptInjection(scrubbed);
+  return typeof sanitized === "string" ? sanitized : scrubbed;
 }
 
 function buildStructuredToolError(rawError: string): {
@@ -67,7 +68,7 @@ function buildStructuredToolError(rawError: string): {
       recoverable: false,
     };
   }
-  if (/^(?:MCP error -32602: )?Tool .+ (?:not found|disabled)$/.test(rawError)) {
+  if (/^(?:MCP error -32602: )?Tool [\s\S]+ (?:not found|disabled)$/.test(rawError)) {
     return {
       success: false,
       error: sanitizeToolErrorText(rawError.replace(/^MCP error -32602: /, "")),
@@ -94,7 +95,10 @@ function patchToolErrorResult(result: unknown): void {
   if (typeVal !== "text" || typeof textVal !== "string") return;
 
   const structured = buildStructuredToolError(textVal);
-  if (structured === null) return;
+  if (structured === null) {
+    Reflect.set(firstContent, "text", sanitizeToolErrorText(textVal));
+    return;
+  }
 
   Reflect.set(firstContent, "text", JSON.stringify(structured, null, 2));
   Reflect.set(result, "structuredContent", structured);

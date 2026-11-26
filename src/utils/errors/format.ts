@@ -11,6 +11,7 @@ export type { ErrorResponse };
 import { DbMcpError } from "./base.js";
 import { findSuggestion } from "./suggestions.js";
 import { isRecord } from "../type-guards.js";
+import { SENSITIVE_KEY_REGEX } from "../redaction.js";
 
 /**
  * Sanitize error messages to prevent leaking physical paths or credentials
@@ -19,6 +20,7 @@ export function sanitizeErrorMessage(msg: string): string {
   if (!msg || typeof msg !== "string") return msg;
 
   return msg
+    .replace(/\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g, "<redacted_path>")
     .replace(/[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g, "<redacted_path>")
     .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/[^/\s:]+\/[^:\s]*)/g, "<redacted_path>")
     .replace(
@@ -30,13 +32,44 @@ export function sanitizeErrorMessage(msg: string): string {
       "$1<redacted_credential>",
     )
     .replace(
-      /(?<!unrecognized\s)(password|secret|key|token)[=:]\s*["']?[^"'\s,;]+["']?/gi,
+      /(?<!unrecognized\s)(password|secret|key|token)\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;]+)/gi,
       "$1=<redacted_credential>",
     )
     .replace(
       /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|sk_live_[A-Za-z0-9_]{6,}|AKIA[0-9A-Z]{8,})/gi,
       "<redacted_credential>",
     );
+}
+
+function sanitizeDetailsValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth = 0,
+): unknown {
+  if (typeof value === "string") {
+    return sanitizeErrorMessage(value);
+  }
+  if (depth >= 8 || value === null || typeof value !== "object") {
+    return value;
+  }
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeDetailsValue(item, seen, depth + 1));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      out[k] =
+        SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null
+          ? "<redacted_credential>"
+          : sanitizeDetailsValue(v, seen, depth + 1);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 // =============================================================================
@@ -165,11 +198,8 @@ export function formatHandlerError(
       res.suggestion = sanitizeErrorMessage(res.suggestion);
     }
     if (res.details !== undefined) {
-      const sanitizedDetails: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(res.details)) {
-        sanitizedDetails[k] = typeof v === "string" ? sanitizeErrorMessage(v) : v;
-      }
-      res.details = sanitizedDetails;
+      const sanitized = sanitizeDetailsValue(res.details, new WeakSet());
+      res.details = isRecord(sanitized) ? sanitized : undefined;
     }
     return res;
   }

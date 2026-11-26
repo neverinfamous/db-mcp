@@ -95,6 +95,26 @@ const SEARCH_CONFIG_PLACES = [
   "db-mcp.config.yml",
 ];
 
+async function writeSafeConfigFile(
+  filepath: string,
+  configObj: Record<string, unknown>,
+): Promise<void> {
+  const resolvedTarget = resolveWritableConfigTarget(filepath);
+  const lowerPath = resolvedTarget.toLowerCase();
+  const serialized =
+    lowerPath.endsWith(".yaml") || lowerPath.endsWith(".yml")
+      ? yaml.stringify(configObj)
+      : JSON.stringify(configObj, null, 2);
+  const tmpPath = `${resolvedTarget}.tmp.${String(process.pid)}.${String(Date.now())}`;
+  await fs.writeFile(tmpPath, serialized, {
+    encoding: "utf-8",
+    flag: "wx",
+    mode: 0o600,
+  });
+  await fs.chmod(tmpPath, 0o600);
+  await fs.rename(tmpPath, resolvedTarget);
+}
+
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
   if (options.config?.trim() === "") {
     throw new Error("Config path cannot be blank");
@@ -171,15 +191,8 @@ export async function setConfigValue(key: string, value: string, options: Config
   const envConfig = loadEnvConfig();
   resolveServerConfig({}, configObj, envConfig);
 
-  // Write changes with owner-only permissions
   if (filepath) {
-    const lowerPath = filepath.toLowerCase();
-    const serialized =
-      lowerPath.endsWith(".yaml") || lowerPath.endsWith(".yml")
-        ? yaml.stringify(configObj)
-        : JSON.stringify(configObj, null, 2);
-    await fs.writeFile(filepath, serialized, { encoding: "utf-8", mode: 0o600 });
-    await fs.chmod(filepath, 0o600);
+    await writeSafeConfigFile(filepath, configObj);
   }
 
   return { key, value: parsedValue, filepath: filepath ?? "" };

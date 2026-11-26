@@ -317,6 +317,25 @@ export function resolveServerConfig(
   return toExactMcpServerConfig(McpServerConfigSchema.parse(merged));
 }
 
+function redactSensitiveOptionsValue(
+  value: unknown,
+  seen: WeakSet<object>,
+): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value;
+    seen.add(value);
+    try {
+      return value.map((item) => redactSensitiveOptionsValue(item, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (isRecord(value)) {
+    redactSensitiveOptionsRecord(value, seen);
+  }
+  return value;
+}
+
 function redactSensitiveOptionsRecord(
   record: Record<string, unknown>,
   seen: WeakSet<object>,
@@ -325,14 +344,12 @@ function redactSensitiveOptionsRecord(
   seen.add(record);
   try {
     for (const [key, value] of Object.entries(record)) {
-      if (isRecord(value)) {
-        redactSensitiveOptionsRecord(value, seen);
-      } else if (
-        isSensitiveConfigKey(key) &&
-        value !== undefined &&
-        value !== null
-      ) {
+      if (isSensitiveConfigKey(key) && value !== undefined && value !== null) {
         record[key] = "***REDACTED***";
+      } else if (Array.isArray(value)) {
+        record[key] = redactSensitiveOptionsValue(value, seen);
+      } else if (isRecord(value)) {
+        redactSensitiveOptionsRecord(value, seen);
       }
     }
   } finally {

@@ -72,16 +72,16 @@ flowchart LR
 | File                                   | Trigger                        | Purpose                                                                                 |
 | -------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
 | [gatekeeper.yml](gatekeeper.yml)       | push to `main` / tag `v*`      | Orchestrates CI/CD: fans out lint + security scans, gates docker-publish on all passing |
-| [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call` | Lint, typecheck, build, unit tests (Node 24.x), pnpm audit                              |
+| [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call` | Lint, typecheck, build, unit tests (Node 24.x), pnpm audit, multi-arch `docker-smoke-test` (HTTP + Native SQLite) |
 | [e2e.yml](e2e.yml)                     | PR to `main` / `workflow_call` | End-to-end tests via Playwright                                                         |
 
 ### Security
 
-| File                                         | Trigger                           | Purpose                                                                                            |
-| -------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| [codeql.yml](codeql.yml)                     | PR / weekly / `workflow_call`     | CodeQL static analysis for `javascript-typescript` and `actions`                                   |
-| [secrets-scanning.yml](secrets-scanning.yml) | PR / `workflow_call`              | TruffleHog (verified secrets) + Gitleaks scanning                                                  |
-| [security-update.yml](security-update.yml)   | weekly / manual / `workflow_call` | Docker image Trivy scan (CRITICAL/HIGH/MEDIUM), SARIF upload, auto-creates GitHub issue on failure |
+| File                                         | Trigger                                    | Purpose                                                                                            |
+| -------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| [codeql.yml](codeql.yml)                     | PR / weekly / `workflow_call`              | CodeQL static analysis for `javascript-typescript` and `actions`                                   |
+| [secrets-scanning.yml](secrets-scanning.yml) | push to `main` / PR / `workflow_call`      | TruffleHog (verified secrets) + Gitleaks scanning                                                  |
+| [security-update.yml](security-update.yml)   | weekly / PR / manual / `workflow_call`     | Docker image Trivy scan (CRITICAL/HIGH/MEDIUM), SARIF upload, auto-creates GitHub issue on failure |
 
 ### Release & Publishing
 
@@ -109,7 +109,7 @@ These are AI-powered workflows using [GitHub Copilot Coding Agent](https://docs.
 
 ## Release Pipeline
 
-The full release flow for pushes to `main` (including dependency updates):
+The full CI validation pipeline runs on pushes to `main` and `v*` tags, while publishing triggers on `v*` tag pushes only:
 
 ```
 push to main / tag v*
@@ -134,7 +134,7 @@ For manual feature releases, the maintainer runs `/bump-deploy` locally which pu
 | `GITHUB_TOKEN`        | security-update, workflows      | Git operations, issue creation |
 | `NPM_TOKEN`           | publish-npm                     | npm registry authentication    |
 | `DOCKER_USERNAME`     | docker-publish                  | Docker Hub login               |
-| `DOCKER_TOKEN`        | docker-publish                  | Docker Hub access token        |
+| `DOCKER_PASSWORD`     | gatekeeper → docker-publish     | Docker Hub login (mapped to `DOCKER_TOKEN` input) |
 | `DOCKERHUB_DESC_TOKEN`| docker-publish                  | Docker Hub README sync         |
 | `GITLEAKS_LICENSE`    | secrets-scanning                | Gitleaks Enterprise license    |
 | `COPILOT_GITHUB_TOKEN`| docs/wiki drift detectors       | Copilot CLI agentic analysis   |

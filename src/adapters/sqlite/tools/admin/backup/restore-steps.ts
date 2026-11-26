@@ -1,5 +1,6 @@
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { logger } from "../../../../../utils/logger/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import {
   copyContentlessFts5ShadowTables,
@@ -378,7 +379,12 @@ export async function cleanupRestoreConnection(
     Promise<void>
   >(async (chain, stmt) => {
     await chain;
-    await adapter.rawQuery(stmt, undefined).catch(() => undefined);
+    await adapter.rawQuery(stmt, undefined).catch((err: unknown) => {
+      logger.warning(`Restore cleanup PRAGMA failed (${stmt})`, {
+        module: "SQLITE",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    });
   }, Promise.resolve());
 
   setNativeUnsafeMode(adapter, false);
@@ -387,6 +393,11 @@ export async function cleanupRestoreConnection(
     Promise<void>
   >(async (chain, stmt) => {
     await chain;
-    await adapter.rawQuery(stmt, undefined).catch(() => undefined);
+    await adapter.rawQuery(stmt, undefined).catch((err: unknown) => {
+      logger.warning(`Restore cleanup statement failed (${stmt})`, {
+        module: "SQLITE",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    });
   }, Promise.resolve());
 }

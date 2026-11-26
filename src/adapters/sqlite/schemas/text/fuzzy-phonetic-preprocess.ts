@@ -170,14 +170,38 @@ function omitKeys(
   );
 }
 
+const FORBIDDEN_CAMEL_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function defineSafeProp(
+  target: Record<string, unknown>,
+  key: string,
+  val: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value: val,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function normalizeCamelCaseKeys(
   val: Record<string, unknown>,
 ): Record<string, unknown> {
   const res: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     const camel = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
-    if (k === camel || !(camel in res)) {
-      res[camel] = v;
+    if (FORBIDDEN_CAMEL_KEYS.has(k) || FORBIDDEN_CAMEL_KEYS.has(camel)) {
+      continue;
+    }
+    if (k === camel) {
+      if (v !== undefined || res[camel] === undefined) {
+        defineSafeProp(res, camel, v);
+      }
+    } else if (res[camel] === undefined && v !== undefined) {
+      defineSafeProp(res, camel, v);
+    } else if (!Object.hasOwn(res, camel)) {
+      defineSafeProp(res, camel, v);
     }
   }
   return res;
@@ -195,8 +219,19 @@ function assignOptionalSearchField(
   }
 }
 
+function hasOwnUnsafeProto(obj: object): boolean {
+  return (
+    Object.hasOwn(obj, "__proto__") ||
+    Object.hasOwn(obj, "constructor") ||
+    Object.hasOwn(obj, "prototype")
+  );
+}
+
 function preprocessCommonSearchAliases(val: unknown): unknown {
-  if (hasNonPlainObjectValue(val)) {
+  if (
+    hasNonPlainObjectValue(val) ||
+    (typeof val === "object" && val !== null && hasOwnUnsafeProto(val))
+  ) {
     return INVALID_FUZZY_PHONETIC_INPUT;
   }
   if (!isRecord(val)) {

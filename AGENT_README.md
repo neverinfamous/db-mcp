@@ -86,7 +86,7 @@ db-mcp/
 │   ├── update-badges.ts                   # Updates README test and coverage badges
 │   ├── update-code-map.ts                 # Regenerates test-server/code-map.md from live registries
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
-├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
+├── skills/ (84 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
 │   ├── adapters/ (923 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (11 files)                  # Structured audit logging and snapshot tracking
@@ -105,7 +105,7 @@ db-mcp/
 │   ├── README.md                          # Source code architecture overview
 │   └── version.ts                         # Runtime package.json version loader
 ├── test-server/                           # Manual QA suites, seed datasets, and code maps
-│   ├── scripts/ (16 files)                # Test manifest SSoT, generator engine, and DB reset scripts
+│   ├── scripts/ (17 files)                # Test manifest SSoT, generator engine, and DB reset scripts
 │   ├── test-advanced/ (93 files)          # Second-pass edge-case and boundary test prompts
 │   ├── test-codemode/ (3 files)           # Code Mode deterministic validation prompts
 │   ├── test-tool-groups/ (93 files)       # Direct tool-group deterministic checklists
@@ -129,7 +129,7 @@ db-mcp/
 │   ├── e2e/ (58 files)                    # Playwright MCP protocol and HTTP transport E2E specs
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
-│   ├── scripts/ (3 files)                 # Repository helper script unit tests
+│   ├── scripts/ (4 files)                 # Repository helper script unit tests
 │   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests

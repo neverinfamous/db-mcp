@@ -37,7 +37,8 @@ export function assertAuditToolScope(toolName: string): void {
 export function formatAuditToolError(
   errRes: Record<string, unknown>,
 ): AuditToolJsonResponse {
-  const sanitized = sanitizePromptInjection(errRes);
+  const redacted = redactPayloadStrings(errRes);
+  const sanitized = sanitizePromptInjection(redacted);
   const structured =
     typeof sanitized === "object" && sanitized !== null
       ? { ...sanitized }
@@ -137,9 +138,9 @@ const FORBIDDEN_DDL_FUNCTION_RE =
   /(?:\b|["`[])(?:LOAD_EXTENSION|WRITEFILE|READFILE|SQLITE_EXEC|FTS3_TOKENIZER)["`\]]?\s*\(/i;
 const TRIGGER_STATEMENT_RE = /^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i;
 const SCHEMA_QUALIFIED_OBJECT_RE =
-  /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_]*)\s*\./i;
+  /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
 const TRIGGER_QUALIFIED_TARGET_RE =
-  /\bON\s+(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_]*)\s*\./i;
+  /\bON\s+(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
 
 function isWordChar(ch: string | undefined): boolean {
   if (ch === undefined) return false;

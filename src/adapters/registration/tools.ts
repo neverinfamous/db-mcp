@@ -13,6 +13,7 @@ import {
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { estimateTokens, sanitizePromptInjection } from "../../utils/index.js";
+import { redactString } from "../../utils/redaction.js";
 
 // Interface for the adapter methods needed by tool registration
 export interface ToolRegistrationAdapter {
@@ -157,11 +158,18 @@ function formatErrorToolResponse(
   hasOutputSchema: boolean,
 ): ToolResponse {
   const rawStructured = formatHandlerError(error);
-  const sanitized = sanitizePromptInjection(rawStructured);
+  const redacted = {
+    ...rawStructured,
+    error: redactString(rawStructured.error),
+    ...(rawStructured.suggestion !== undefined
+      ? { suggestion: redactString(rawStructured.suggestion) }
+      : {}),
+  };
+  const sanitized = sanitizePromptInjection(redacted);
   const structured =
     typeof sanitized === "object" && sanitized !== null
       ? { ...sanitized }
-      : { ...rawStructured };
+      : { ...redacted };
   if (hasOutputSchema) {
     const enriched = JSON.stringify({
       ...structured,

@@ -163,10 +163,12 @@ const AGGREGATE_FUNCTION_PATTERN = new RegExp(
  * validateAggregateFunction("(SELECT password FROM users LIMIT 1)"); // Throws
  * ```
  */
+const MAX_AGGREGATE_FN_LENGTH = 500;
+
 export function validateAggregateFunction(fn: string): void {
-  if (fn.includes("\x00")) {
+  if (fn.length > MAX_AGGREGATE_FN_LENGTH || fn.includes("\x00")) {
     throw new ValidationError(
-      `Invalid aggregate function syntax: ${fn}`,
+      `Invalid aggregate function syntax`,
       "INVALID_AGGREGATE_FUNCTION",
     );
   }
@@ -238,80 +240,112 @@ function unescapeDoubledQuote(text: string, quote: string): string {
   return quote === "[" ? text : text.replaceAll(quote + quote, quote);
 }
 
+interface ExprScanState {
+  inQuote: string | null;
+  quoteStart: number;
+  parenDepth: number;
+  strippedExpr: string;
+  topLevelExpr: string;
+  identUnquotedExpr: string;
+}
+
+function stepQuotedExprChar(
+  expr: string,
+  i: number,
+  state: ExprScanState,
+): number {
+  const ch = expr[i];
+  const quote = state.inQuote;
+  if (quote === "[") {
+    if (ch === "]") {
+      state.inQuote = null;
+      state.strippedExpr += " ";
+      if (state.parenDepth === 0) state.topLevelExpr += " ";
+      state.identUnquotedExpr += ` ${expr.slice(state.quoteStart + 1, i)} `;
+    }
+    return i;
+  }
+  if (quote !== null && ch === quote && i + 1 < expr.length && expr[i + 1] === quote) {
+    return i + 1; // escaped quote
+  }
+  if (quote !== null && ch === quote) {
+    state.inQuote = null;
+    state.strippedExpr += " ";
+    if (state.parenDepth === 0) state.topLevelExpr += " ";
+    state.identUnquotedExpr +=
+      quote === "'"
+        ? " "
+        : ` ${unescapeDoubledQuote(expr.slice(state.quoteStart + 1, i), quote)} `;
+  }
+  return i;
+}
+
 function stripAndValidateExpressionSyntax(
   expr: string,
   param: string,
 ): { strippedExpr: string; topLevelExpr: string; identUnquotedExpr: string } {
-  let inQuote: string | null = null;
-  let quoteStart = -1;
-  let parenDepth = 0;
-  let strippedExpr = "";
-  let topLevelExpr = "";
-  let identUnquotedExpr = "";
+  const state: ExprScanState = {
+    inQuote: null,
+    quoteStart: -1,
+    parenDepth: 0,
+    strippedExpr: "",
+    topLevelExpr: "",
+    identUnquotedExpr: "",
+  };
 
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
-    if (inQuote !== null) {
-      if (ch === inQuote && i + 1 < expr.length && expr[i + 1] === inQuote) {
-        i++; // escaped quote
-        continue;
-      }
-      if (ch === inQuote || (inQuote === "[" && ch === "]")) {
-        const closedQuote = inQuote;
-        inQuote = null;
-        strippedExpr += " ";
-        if (parenDepth === 0) topLevelExpr += " ";
-        if (closedQuote === "'") {
-          identUnquotedExpr += " ";
-        } else {
-          identUnquotedExpr += ` ${unescapeDoubledQuote(expr.slice(quoteStart + 1, i), closedQuote)} `;
-        }
-      }
+    if (state.inQuote !== null) {
+      i = stepQuotedExprChar(expr, i, state);
       continue;
     }
 
     if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
-      inQuote = ch;
-      quoteStart = i;
+      state.inQuote = ch;
+      state.quoteStart = i;
       continue;
     }
     if (ch === "(") {
-      parenDepth++;
+      state.parenDepth++;
     } else if (ch === ")") {
-      parenDepth--;
-      if (parenDepth < 0) {
+      state.parenDepth--;
+      if (state.parenDepth < 0) {
         throw new ValidationError(
           `Invalid ${param}: unbalanced parentheses in expression`,
           "INVALID_EXPRESSION",
         );
       }
-    } else if (ch === "," && parenDepth === 0) {
+    } else if (ch === "," && state.parenDepth === 0) {
       throw new ValidationError(
         `Invalid ${param}: multiple expressions or top-level commas are not allowed`,
         "INVALID_EXPRESSION",
       );
     }
-    strippedExpr += ch ?? "";
-    identUnquotedExpr += ch ?? "";
-    if (parenDepth === 0 && ch !== "(" && ch !== ")") {
-      topLevelExpr += ch ?? "";
+    state.strippedExpr += ch ?? "";
+    state.identUnquotedExpr += ch ?? "";
+    if (state.parenDepth === 0 && ch !== "(" && ch !== ")") {
+      state.topLevelExpr += ch ?? "";
     }
   }
 
-  if (inQuote !== null) {
+  if (state.inQuote !== null) {
     throw new ValidationError(
       `Invalid ${param}: unclosed quote in expression`,
       "INVALID_EXPRESSION",
     );
   }
-  if (parenDepth !== 0) {
+  if (state.parenDepth !== 0) {
     throw new ValidationError(
       `Invalid ${param}: unbalanced parentheses in expression`,
       "INVALID_EXPRESSION",
     );
   }
 
-  return { strippedExpr, topLevelExpr, identUnquotedExpr };
+  return {
+    strippedExpr: state.strippedExpr,
+    topLevelExpr: state.topLevelExpr,
+    identUnquotedExpr: state.identUnquotedExpr,
+  };
 }
 
 /**

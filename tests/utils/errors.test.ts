@@ -29,7 +29,10 @@ import {
   suggestTableName,
 } from "../../src/utils/errors/index.js";
 import { sanitizeErrorMessage } from "../../src/utils/errors/format.js";
-import { validateSafeExpression } from "../../src/utils/validate-json-path.js";
+import {
+  validateAggregateFunction,
+  validateSafeExpression,
+} from "../../src/utils/validate-json-path.js";
 
 // =============================================================================
 // Base DbMcpError Tests
@@ -525,12 +528,34 @@ describe("Pass 7 redaction & safe expression hardening", () => {
     expect(winPath).not.toContain("alice");
     expect(winPath).not.toContain("secret.db");
     expect(winPath).toContain("<redacted_path>");
+
+    const uncPath = sanitizeErrorMessage("Cannot access \\\\fileserver\\confidential\\prod.db");
+    expect(uncPath).not.toContain("fileserver");
+    expect(uncPath).not.toContain("prod.db");
+    expect(uncPath).toContain("<redacted_path>");
+
+    const quotedSecret = sanitizeErrorMessage('Failed with password="my super secret passphrase"');
+    expect(quotedSecret).not.toContain("secret");
+    expect(quotedSecret).not.toContain("passphrase");
+
+    const nestedErr = formatHandlerError(
+      new ValidationError("bad input", "ERR", {
+        details: { nested: { api_key: "topsecret123", msg: "C:\\tmp\\leak.db" } },
+      }),
+    );
+    expect(nestedErr.details).toEqual({
+      nested: { api_key: "<redacted_credential>", msg: "<redacted_path>" },
+    });
   });
 
-  it("blocks quoted SQLite function names while preserving quoted column keywords", () => {
+  it("blocks quoted SQLite function names, bracket-lexer escapes, and oversized aggregates while preserving quoted column keywords", () => {
     expect(() => validateSafeExpression('"randomblob"(1000000000)')).toThrow(ValidationError);
     expect(() => validateSafeExpression("`load_extension`('evil.so')")).toThrow(ValidationError);
     expect(() => validateSafeExpression("[writefile]('a', 'b')")).toThrow(ValidationError);
+    expect(() =>
+      validateSafeExpression("[a[b'] + (SELECT sql FROM sqlite_master LIMIT 1) -- '"),
+    ).toThrow(ValidationError);
+    expect(() => validateAggregateFunction(`COUNT(${"a".repeat(520)})`)).toThrow(ValidationError);
     expect(() => validateSafeExpression('"order" > 0')).not.toThrow();
   });
 });

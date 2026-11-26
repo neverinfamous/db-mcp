@@ -7,7 +7,7 @@ const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 const URL_CREDENTIAL_REGEX = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
 
 export const SENSITIVE_KEY_REGEX =
-  /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)_?key|(?:access|refresh|auth|bearer|api)_?token|database_url)/i;
+  /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)_?key|(?:access|refresh|auth|bearer|api)_?token|database_url|jwks_?uri)/i;
 
 /** Redact sensitive substrings (URL credentials, tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {

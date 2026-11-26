@@ -14,6 +14,7 @@ import {
   OAuthConfigSchema,
 } from "./schema.js";
 import path from "node:path";
+import fsSync from "node:fs";
 
 const PartialOAuthConfigSchema = OAuthConfigSchema.partial();
 const PartialAuditConfigSchema = AuditConfigSchema.partial();
@@ -97,6 +98,28 @@ const SAFE_CONFIG_SEARCH_PLACES = [
 
 const SAFE_CONFIG_EXTENSIONS = new Set([".json", ".yaml", ".yml"]);
 
+function assertSafeReadableConfigPath(targetPath: string): void {
+  if (!SAFE_CONFIG_EXTENSIONS.has(path.extname(targetPath).toLowerCase())) {
+    throw new Error(
+      `Unsupported configuration file format '${targetPath}'. Only .json, .yaml, and .yml configuration files are allowed.`,
+    );
+  }
+  const lstat = fsSync.lstatSync(targetPath, { throwIfNoEntry: false });
+  if (lstat?.isSymbolicLink()) {
+    throw new Error(
+      `Refusing to load configuration through symbolic link '${targetPath}'`,
+    );
+  }
+  if (lstat !== undefined) {
+    const realTarget = fsSync.realpathSync(targetPath);
+    if (!SAFE_CONFIG_EXTENSIONS.has(path.extname(realTarget).toLowerCase())) {
+      throw new Error(
+        `Unsupported resolved configuration file format '${realTarget}'. Only .json, .yaml, and .yml configuration files are allowed.`,
+      );
+    }
+  }
+}
+
 /**
  * Load configuration from file (auto-discovered or explicit)
  */
@@ -106,13 +129,8 @@ export function loadConfigFile(
   if (configPath?.trim() === "") {
     throw new Error("Configuration file path cannot be blank.");
   }
-  if (
-    configPath !== undefined &&
-    !SAFE_CONFIG_EXTENSIONS.has(path.extname(configPath).toLowerCase())
-  ) {
-    throw new Error(
-      `Unsupported configuration file format '${configPath}'. Only .json, .yaml, and .yml configuration files are allowed.`,
-    );
+  if (configPath !== undefined) {
+    assertSafeReadableConfigPath(configPath);
   }
   try {
     const explorer = cosmiconfigSync("db-mcp", {
@@ -121,6 +139,9 @@ export function loadConfigFile(
     const result = configPath
       ? explorer.load(configPath)
       : explorer.search();
+    if (result?.filepath) {
+      assertSafeReadableConfigPath(result.filepath);
+    }
 
     if (result && !result.isEmpty && isRecord(result.config)) {
       const parsed = FileConfigLayerSchema.parse(result.config);

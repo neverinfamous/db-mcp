@@ -148,7 +148,6 @@ async function runRestoreWorkflow(
     await adapter.rawQuery("PRAGMA defensive = OFF", undefined).catch(() => {
       /* ignore */
     });
-    await adapter.rawQuery("PRAGMA writable_schema = ON", undefined);
 
     const skippedTables: string[] = [];
     await executeRestoreTransaction(

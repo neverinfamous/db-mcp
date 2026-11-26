@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
+import path from "node:path";
 import type { McpServerConfig, DatabaseConfig } from "../../types/index.js";
+import { McpServerConfigSchema } from "../schema.js";
 
 export interface InitWizardState {
   transport?: "stdio" | "http";
@@ -62,11 +64,26 @@ export async function checkConfigExists(fullPath: string, fsModule = fs): Promis
 }
 
 export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath: string, fsModule = fs): Promise<void> {
+  McpServerConfigSchema.partial().strict().parse(config);
   const existingLstat = fsSync.lstatSync(fullPath, { throwIfNoEntry: false });
   if (existingLstat?.isSymbolicLink()) {
     throw new Error(`Refusing to write configuration through symbolic link '${fullPath}'`);
   }
-  await fsModule.writeFile(fullPath, JSON.stringify(config, null, 2), { encoding: "utf-8", mode: 0o600 });
+  const serialized = JSON.stringify(config, null, 2);
+  if (fsModule === fs) {
+    const resolved = path.resolve(fullPath);
+    const parentReal = fsSync.realpathSync(path.dirname(resolved));
+    const safeTarget = path.join(parentReal, path.basename(resolved));
+    const tmpPath = `${safeTarget}.tmp.${String(process.pid)}.${String(Date.now())}`;
+    await fs.writeFile(tmpPath, serialized, { encoding: "utf-8", flag: "wx", mode: 0o600 });
+    await fs.chmod(tmpPath, 0o600);
+    await fs.rename(tmpPath, safeTarget);
+    return;
+  }
+  if (existingLstat !== undefined && "chmod" in fsModule && typeof fsModule.chmod === "function") {
+    await fsModule.chmod(fullPath, 0o600);
+  }
+  await fsModule.writeFile(fullPath, serialized, { encoding: "utf-8", mode: 0o600 });
   if ("chmod" in fsModule && typeof fsModule.chmod === "function") {
     await fsModule.chmod(fullPath, 0o600);
   }

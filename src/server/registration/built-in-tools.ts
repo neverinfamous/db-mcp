@@ -120,7 +120,21 @@ function registerServerHealthTool(
         const entries = await Promise.all(
           getPublicAdapterEntries(adaptersMap).map(async ([id, adapter]) => {
             try {
-              return [id, await adapter.getHealth()] as const;
+              const health = await adapter.getHealth();
+              if (typeof health.error === "string") {
+                const cleaned = sanitizeErrorMessage(
+                  redactString(health.error.replace(/(:[^:@/]+@)/g, ":***@")),
+                );
+                const safeErr = sanitizePromptInjection(cleaned);
+                return [
+                  id,
+                  {
+                    ...health,
+                    error: typeof safeErr === "string" ? safeErr : cleaned,
+                  },
+                ] as const;
+              }
+              return [id, health] as const;
             } catch (error: unknown) {
                 const rawMsg =
                   error instanceof Error ? error.message : "Unknown error";

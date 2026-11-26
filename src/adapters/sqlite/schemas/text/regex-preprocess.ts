@@ -210,13 +210,41 @@ const EMPTY_FALLBACK_KEYS = new Set([
   "offset",
 ]);
 
+const FORBIDDEN_REGEX_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function normalizeCodeModeKeysAndAliases(
   rec: Record<string, unknown>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rec)) {
     const camelKey = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
-    out[camelKey] ??= v;
+    if (FORBIDDEN_REGEX_KEYS.has(k) || FORBIDDEN_REGEX_KEYS.has(camelKey)) {
+      continue;
+    }
+    if (k === camelKey) {
+      if (v !== undefined || out[camelKey] === undefined) {
+        Object.defineProperty(out, camelKey, {
+          value: v,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    } else if ((out[camelKey] === undefined || out[camelKey] === null) && v !== undefined) {
+      Object.defineProperty(out, camelKey, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else if (!Object.hasOwn(out, camelKey)) {
+      Object.defineProperty(out, camelKey, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   for (const [alias, canonical] of Object.entries(CODE_MODE_ALIAS_MAP)) {
     const cur = out[canonical];

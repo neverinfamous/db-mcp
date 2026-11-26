@@ -45,20 +45,20 @@ const normalizeConditionRecord = (
   resolvedItem: Record<string, unknown>,
 ): Record<string, unknown> => {
   const record: Record<string, unknown> = { ...resolvedItem };
-  if (!("column" in record)) {
-    if ("field" in record && typeof record["field"] === "string") {
+  if (record["column"] === undefined) {
+    if (record["field"] !== undefined && typeof record["field"] === "string") {
       record["column"] = record["field"];
       delete record["field"];
-    } else if ("col" in record && typeof record["col"] === "string") {
+    } else if (record["col"] !== undefined && typeof record["col"] === "string") {
       record["column"] = record["col"];
       delete record["col"];
     }
   }
-  if (!("operator" in record) && "op" in record) {
+  if (record["operator"] === undefined && record["op"] !== undefined) {
     record["operator"] = record["op"];
     delete record["op"];
   }
-  if (!("value" in record) && "val" in record) {
+  if (record["value"] === undefined && record["val"] !== undefined) {
     record["value"] = record["val"];
     delete record["val"];
   }

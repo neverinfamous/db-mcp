@@ -92,14 +92,38 @@ export const HYBRID_CONSUMED_ALIASES = [
   "where",
 ] as const;
 
+const FORBIDDEN_CAMEL_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function defineSafeCamelProp(
+  target: Record<string, unknown>,
+  key: string,
+  val: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value: val,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 export function normalizeCamelCaseKeys(
   val: Record<string, unknown>,
 ): Record<string, unknown> {
   const res: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     const camel = k.replace(/_([a-z])/g, (_, l: string) => l.toUpperCase());
-    if (k === camel || !(camel in res)) {
-      res[camel] = v;
+    if (FORBIDDEN_CAMEL_KEYS.has(k) || FORBIDDEN_CAMEL_KEYS.has(camel)) {
+      continue;
+    }
+    if (k === camel) {
+      if (v !== undefined || res[camel] === undefined) {
+        defineSafeCamelProp(res, camel, v);
+      }
+    } else if (res[camel] === undefined && v !== undefined) {
+      defineSafeCamelProp(res, camel, v);
+    } else if (!Object.hasOwn(res, camel)) {
+      defineSafeCamelProp(res, camel, v);
     }
   }
   return res;

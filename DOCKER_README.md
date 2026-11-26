@@ -160,8 +160,8 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 
 | Extension      | Purpose            | Tools | CLI Flag       | Notes                                 |
 | -------------- | ------------------ | ----- | -------------- | ------------------------------------- |
-| **CSV**        | CSV virtual tables | 2     | `--csv`        | Requires `CSV_EXTENSION_PATH` env var |
-| **SpatiaLite** | Advanced GIS       | 7     | `--spatialite` | Pre-installed (AMD64 only)            |
+| **CSV**        | CSV virtual tables | 2     | `--csv`        | Requires `CSV_EXTENSION_PATH` env var        |
+| **SpatiaLite** | Advanced GIS       | 7     | `--spatialite` | Requires mounted binary + `SPATIALITE_PATH`  |
 
 ## 🔧 Configuration
 
@@ -259,8 +259,8 @@ For advanced configuration (raw hex keys vs passphrases, dual-backend audit log 
 
 | Platform                  | Features                                       |
 | ------------------------- | ---------------------------------------------- |
-| **AMD64** (x86_64)        | Full: 177 group / 188 MCP tools, native, SpatiaLite |
-| **ARM64** (Apple Silicon) | Full: 177 group / 188 MCP tools, native        |
+| **AMD64** (x86_64)        | Full: 177 group / 188 MCP tools, native          |
+| **ARM64** (Apple Silicon) | Full: 177 group / 188 MCP tools, native          |
 
 Node.js 24 on Alpine Linux • Multi-stage build • Non-root user • better-sqlite3 native
 

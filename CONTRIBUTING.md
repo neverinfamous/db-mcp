@@ -189,7 +189,7 @@ Error logic should leverage the `DbMcpError` hierarchy (e.g., `ValidationError`,
 ### Input Validation
 
 - All parameters are validated via **Zod schemas** with explicit coercion controls (e.g., `z.preprocess(coerceNumber, z.number().optional())` instead of aggressive `z.coerce.number()`)
-- Output schemas are strictly defined to guarantee AI agents receive deterministic P154-compliant structures (using `openWorldHint: false`)
+- Output schemas are strictly defined to guarantee AI agents receive deterministic P154-compliant structures (with `openWorldHint: false` on database tools and `openWorldHint: true` on filesystem-touching tools and `sqlite_execute_code`)
 - Invalid inputs must return structured errors, automatically handled by `formatHandlerError()` without raw Zod validation messages
 - SQL injection is prevented via **parameter binding** — never interpolate user input into SQL strings
 

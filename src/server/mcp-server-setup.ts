@@ -74,11 +74,13 @@ export function buildMcpServerInstance(
   const subscriptionManager = new SubscriptionManager(server);
   Object.assign(server, { subscriptionManager });
 
-  server.server.registerCapabilities({
-    resources: {
-      subscribe: true,
-    },
-  });
+  if (config.statelessHttp !== true) {
+    server.server.registerCapabilities({
+      resources: {
+        subscribe: true,
+      },
+    });
+  }
   subscriptionManager.registerHandlers(config);
 
   registerBuiltInTools(

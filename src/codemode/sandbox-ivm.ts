@@ -282,9 +282,11 @@ function waitForPendingRpcs(
         resolve();
         return;
       }
-      setTimeout(check, 10);
+      const next = setTimeout(check, 10);
+      next.unref();
     };
-    setTimeout(check, 10);
+    const initial = setTimeout(check, 10);
+    initial.unref();
   });
 }
 
@@ -335,8 +337,8 @@ async function runScriptWithWallTimeout(
   script: ivm.Script,
   context: ivm.Context,
   effectiveTimeout: number,
-): Promise<unknown> {
-  const runPromise = script.run(context, {
+): Promise<{ result: unknown; wallTimedOut: boolean }> {
+  const runPromise: Promise<unknown> = script.run(context, {
     timeout: effectiveTimeout,
     promise: true,
     copy: true,
@@ -345,6 +347,7 @@ async function runScriptWithWallTimeout(
     /* isolate disposal / timeout suppresses post-abort rejection */
   });
   let wallTimer: ReturnType<typeof setTimeout> | undefined;
+  const wallTimedOut = false;
   const wallTimeoutPromise = new Promise<never>((_, reject) => {
     wallTimer = setTimeout(() => {
       reject(
@@ -356,9 +359,44 @@ async function runScriptWithWallTimeout(
     wallTimer.unref();
   });
   try {
-    return await Promise.race([runPromise, wallTimeoutPromise]);
+    const result = await Promise.race([runPromise, wallTimeoutPromise]);
+    return { result, wallTimedOut };
   } finally {
     clearTimeout(wallTimer);
+  }
+}
+
+function scheduleIsolateDisposal(
+  rpcState: RpcState,
+  refCleanup: ivm.Reference<unknown>[],
+  logRef: ivm.Reference<unknown> | undefined,
+  script: ivm.Script | undefined,
+  context: ivm.Context | undefined,
+  isolate: ivm.Isolate,
+): void {
+  let cleaned = false;
+  const cleanupIsolate = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const ref of refCleanup) releaseSafely(ref);
+    releaseSafely(logRef);
+    releaseSafely(script);
+    releaseSafely(context);
+    try {
+      isolate.dispose();
+    } catch {
+      /* ignore */
+    }
+  };
+  if (rpcState.activeRpcCount > 0) {
+    const forceTimer = setTimeout(cleanupIsolate, 30_000);
+    forceTimer.unref();
+    rpcState.onDrain = () => {
+      clearTimeout(forceTimer);
+      cleanupIsolate();
+    };
+  } else {
+    cleanupIsolate();
   }
 }
 
@@ -381,6 +419,7 @@ export async function executeIsolatedVm(
   let result: unknown;
   let success = true;
   let errorMsg: string | undefined;
+  let wallTimedOut = false;
 
   try {
     context = isolate.createContextSync();
@@ -404,31 +443,20 @@ export async function executeIsolatedVm(
     script = isolate.compileScriptSync(buildWrappedSandboxCode(code), {
       filename: `code-mode-${crypto.randomUUID()}.js`,
     });
-    result = await runScriptWithWallTimeout(script, context, effectiveTimeout);
+    const runOut = await runScriptWithWallTimeout(
+      script,
+      context,
+      effectiveTimeout,
+    );
+    result = runOut.result;
   } catch (error: unknown) {
     success = false;
     errorMsg = error instanceof Error ? error.message : String(error);
+    wallTimedOut = errorMsg.includes("wall-clock limit");
   } finally {
     rpcState.ended = true;
-    // Wait for active host RPCs to settle (up to 5s regardless of short sandbox timeoutMs)
-    // before disposing the isolate; defer disposal if an RPC is still in flight.
-    await waitForPendingRpcs(rpcState, 5_000);
-    const cleanupIsolate = (): void => {
-      for (const ref of refCleanup) releaseSafely(ref);
-      releaseSafely(logRef);
-      releaseSafely(script);
-      releaseSafely(context);
-      try {
-        isolate.dispose();
-      } catch {
-        /* ignore */
-      }
-    };
-    if (rpcState.activeRpcCount > 0) {
-      rpcState.onDrain = cleanupIsolate;
-    } else {
-      cleanupIsolate();
-    }
+    await waitForPendingRpcs(rpcState, wallTimedOut ? 50 : 5_000);
+    scheduleIsolateDisposal(rpcState, refCleanup, logRef, script, context, isolate);
   }
 
   const endTime = performance.now();

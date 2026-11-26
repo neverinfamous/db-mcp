@@ -25,7 +25,7 @@ function captureSubscribeHandler(config: McpServerConfig) {
 }
 
 describe("SubscriptionManager hardening", () => {
-  it("ignores client-supplied mcp-session-id header in statelessHttp mode", async () => {
+  it("rejects subscribe/unsubscribe in statelessHttp mode", async () => {
     const { manager, callSubscribe } = captureSubscribeHandler({
       name: "test",
       version: "1.0.0",
@@ -34,9 +34,11 @@ describe("SubscriptionManager hardening", () => {
       databases: [],
     });
 
-    await callSubscribe("sqlite://health", {
-      requestInfo: { headers: { "mcp-session-id": "spoofed-session" } },
-    });
+    await expect(
+      callSubscribe("sqlite://health", {
+        requestInfo: { headers: { "mcp-session-id": "spoofed-session" } },
+      }),
+    ).rejects.toThrow("Resource subscriptions are not supported in stateless HTTP mode");
     expect(manager.hasSubscribers("sqlite://health")).toBe(false);
   });
 

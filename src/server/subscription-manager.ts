@@ -70,6 +70,9 @@ export class SubscriptionManager {
         if (authCtx && !hasReadScope(authCtx.scopes)) {
           throw new InsufficientScopeError(["read"], authCtx.scopes);
         }
+        if (config.statelessHttp === true) {
+          throw new ValidationError("Resource subscriptions are not supported in stateless HTTP mode");
+        }
         const uri = request.params.uri;
         if (Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
@@ -102,9 +105,15 @@ export class SubscriptionManager {
         if (authCtx && !hasReadScope(authCtx.scopes)) {
           throw new InsufficientScopeError(["read"], authCtx.scopes);
         }
+        if (config.statelessHttp === true) {
+          throw new ValidationError("Resource subscriptions are not supported in stateless HTTP mode");
+        }
         const uri = request.params.uri;
         if (Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
+        }
+        if (hasControlCharacters(uri)) {
+          throw new ValidationError("Resource URI is not subscribable");
         }
         const sessionId = resolveSubscriptionSessionId(extra, config);
 

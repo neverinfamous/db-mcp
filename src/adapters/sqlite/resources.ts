@@ -254,10 +254,19 @@ function createHealthResource(adapter: SqliteAdapter): ResourceDefinition {
     mimeType: "text/yaml",
     annotations: HIGH_PRIORITY,
     handler: async () => {
-      const health = await adapter.getHealth();
-      const yamlText = yaml.stringify(health);
+      const rawHealth = await adapter.getHealth();
+      let safeHealth = rawHealth;
+      if (typeof rawHealth.error === "string") {
+        const cleaned = sanitizeErrorMessage(redactString(rawHealth.error));
+        const sanitized = sanitizePromptInjection(cleaned);
+        safeHealth = {
+          ...rawHealth,
+          error: typeof sanitized === "string" ? sanitized : cleaned,
+        };
+      }
+      const yamlText = yaml.stringify(safeHealth);
       return yaml.stringify({
-        ...health,
+        ...safeHealth,
         _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
       });
     },
