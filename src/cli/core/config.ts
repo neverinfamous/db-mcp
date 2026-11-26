@@ -6,6 +6,16 @@ import yaml from "yaml";
 import { resolveServerConfig } from "./start.js";
 import { loadEnvConfig } from "../env.js";
 import { isRecord } from "../../utils/type-guards.js";
+import {
+  AuditConfigSchema,
+  BackupConfigSchema,
+  DatabaseConfigSchema,
+  McpServerConfigSchema,
+  OAuthConfigSchema,
+} from "../schema.js";
+import { isSensitiveConfigKey } from "./redaction.js";
+
+export { isSensitiveConfigKey };
 
 export const ConfigOptionsSchema = z.object({
   config: z
@@ -17,12 +27,26 @@ export const ConfigOptionsSchema = z.object({
 export type ConfigOptions = z.infer<typeof ConfigOptionsSchema>;
 
 const FORBIDDEN_CONFIG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const SENSITIVE_CONFIG_KEY_RE =
-  /(?:token|secret|password|passwd|encryptionkey|privatekey|apikey|api_key|jwksuri)/i;
 
-export function isSensitiveConfigKey(key: string): boolean {
-  return SENSITIVE_CONFIG_KEY_RE.test(key);
-}
+const StrictConfigFileSchema = McpServerConfigSchema.omit({
+  audit: true,
+  oauth: true,
+  databases: true,
+})
+  .extend({
+    $schema: z.string().optional(),
+    databases: z.array(DatabaseConfigSchema.strict()).optional(),
+    oauth: OAuthConfigSchema.partial().strict().optional(),
+    audit: AuditConfigSchema.omit({ backup: true })
+      .extend({
+        backup: BackupConfigSchema.partial().strict().optional(),
+      })
+      .partial()
+      .strict()
+      .optional(),
+  })
+  .partial()
+  .strict();
 
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
   if (options.config?.trim() === "") {
@@ -83,8 +107,9 @@ export async function setConfigValue(key: string, value: string, options: Config
     });
   }
 
-  // Validate the mutated configuration before saving to disk
-  // resolveServerConfig will throw a ZodError if the change results in an invalid server state
+  // Validate the mutated configuration before saving to disk:
+  // StrictConfigFileSchema rejects unknown/typo keys, and resolveServerConfig validates cross-field invariants
+  StrictConfigFileSchema.parse(configObj);
   const envConfig = loadEnvConfig();
   resolveServerConfig({}, configObj, envConfig);
 

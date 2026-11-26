@@ -25,6 +25,11 @@ import {
   WRITE_TOOLS,
 } from "../../../src/auth/scopes/mapping.js";
 import { createNativeSqliteAdapter } from "../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import {
+  ALL_TOOL_GROUPS,
+  TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from "../../../src/filtering/tool-constants.js";
 
 beforeEach(() => {
   clearToolScopes();
@@ -255,6 +260,36 @@ describe("getAccessibleTools", () => {
 
   it("should return empty array for no scopes", () => {
     expect(getAccessibleTools([])).toEqual([]);
+  });
+
+  it("should include read-only tools in schema, migration, transactions, and dynamically scoped admin for read scope (Code Mode parity)", () => {
+    const tools = getAccessibleTools(["read"]);
+    expect(tools).toContain("list_tables");
+    expect(tools).toContain("describe_table");
+    expect(tools).toContain("get_indexes");
+    expect(tools).toContain("list_views");
+    expect(tools).toContain("migration_status");
+    expect(tools).toContain("transaction_status");
+
+    // Once runtime scopes are registered (as DbMcpServer does), read-scoped admin tools appear too
+    registerToolScopes(new Map([["dbstat", ["read"]], ["pragma_table_info", ["read"]]]));
+    const dynamicTools = getAccessibleTools(["read"]);
+    expect(dynamicTools).toContain("dbstat");
+    expect(dynamicTools).toContain("pragma_table_info");
+  });
+
+  it("should match scopesGrantToolAccess across all groups for read, write, admin, and full scopes", () => {
+    for (const scopeSet of [["read"], ["write"], ["admin"], ["full"]]) {
+      const expected = [
+        ...new Set(
+          ALL_TOOL_GROUPS.flatMap((group) => [
+            ...(TOOL_GROUPS[group] ?? []),
+            ...(group === "stats" ? WASM_WINDOW_TOOLS : []),
+          ]).filter((tool) => scopesGrantToolAccess(scopeSet, tool)),
+        ),
+      ];
+      expect(getAccessibleTools(scopeSet)).toEqual(expected);
+    }
   });
 });
 

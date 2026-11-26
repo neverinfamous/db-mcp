@@ -430,6 +430,37 @@ function toWasmWindowName(nativeWindowTool: string): string {
   return `stats_window${pascalSuffix}`;
 }
 
+export function validateToolGroupsIntegrity(
+  groupsRecord: Record<string, readonly string[]>,
+  allToolGroups: readonly string[],
+): string[] {
+  const issues: string[] = [];
+  const groupKeys = new Set(Object.keys(groupsRecord));
+  const allGroupSet = new Set(allToolGroups);
+
+  for (const g of allToolGroups) {
+    if (!groupKeys.has(g)) issues.push(`ALL_TOOL_GROUPS entry '${g}' missing from TOOL_GROUPS`);
+  }
+  for (const g of groupKeys) {
+    if (!allGroupSet.has(g)) issues.push(`TOOL_GROUPS key '${g}' missing from ALL_TOOL_GROUPS`);
+  }
+
+  const seenToolToGroup = new Map<string, string>();
+  for (const [group, tools] of Object.entries(groupsRecord)) {
+    for (const tool of tools) {
+      const prevGroup = seenToolToGroup.get(tool);
+      if (prevGroup !== undefined) {
+        issues.push(
+          `Duplicate tool '${tool}' in TOOL_GROUPS ('${prevGroup}' and '${group}')`,
+        );
+      } else {
+        seenToolToGroup.set(tool, group);
+      }
+    }
+  }
+  return issues;
+}
+
 export function validateWasmWindowParity(statsTools: readonly string[]): string[] {
   const issues: string[] = [];
   const wasmSet = new Set<string>(WASM_WINDOW_TOOLS);

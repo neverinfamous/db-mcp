@@ -144,7 +144,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "stats_outliers",
     "stats_regression",
     "stats_hypothesis",
-    // Window Tools (6 Native-only)
+    // Window Tools (6 Native window_*; 6 WASM JS-emulated stats_window* in WASM_WINDOW_TOOLS)
     "window_row_number",
     "window_rank",
     "window_lag_lead",

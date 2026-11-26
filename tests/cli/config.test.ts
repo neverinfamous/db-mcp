@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { McpServerConfigSchema } from "../../src/cli/schema.js";
-import { StartOptionsSchema } from "../../src/cli/core/start.js";
+import { StartOptionsSchema, getSafeConfig } from "../../src/cli/core/start.js";
 import { setConfigValue } from "../../src/cli/core/config.js";
 
 describe("CLI Configuration & Dumping", () => {
@@ -161,5 +161,48 @@ databases:
     await expect(
       setConfigValue("port", "3001", { config: "   " }),
     ).rejects.toThrow("Config path cannot be blank");
+  });
+
+  it("rejects unknown or typo configuration keys in setConfigValue (L7)", async () => {
+    const strictConfigPath = path.join(tempDir, "strict-config.json");
+    fs.writeFileSync(strictConfigPath, JSON.stringify({ port: 3000 }), "utf-8");
+
+    await expect(
+      setConfigValue("porrt", "3001", { config: strictConfigPath }),
+    ).rejects.toThrow();
+    await expect(
+      setConfigValue("oauth.typoKey", "true", { config: strictConfigPath }),
+    ).rejects.toThrow();
+
+    const persisted = JSON.parse(fs.readFileSync(strictConfigPath, "utf-8")) as Record<string, unknown>;
+    expect(persisted).toEqual({ port: 3000 });
+  });
+
+  it("redacts sensitive keys inside databases[*].options in getSafeConfig (L6)", () => {
+    const safe = getSafeConfig({
+      name: "test",
+      version: "1.0.0",
+      transport: "stdio",
+      databases: [
+        {
+          type: "sqlite",
+          connectionString: ":memory:",
+          options: {
+            encryptionKey: "enc-secret",
+            password: "db-password",
+            apiKey: "api-secret",
+            nested: { clientSecret: "nested-secret", label: "ok" },
+            readOnly: true,
+          },
+        },
+      ],
+    });
+    const opts = safe.databases?.[0]?.options as Record<string, unknown>;
+    expect(opts["encryptionKey"]).toBe("***REDACTED***");
+    expect(opts["password"]).toBe("***REDACTED***");
+    expect(opts["apiKey"]).toBe("***REDACTED***");
+    expect((opts["nested"] as Record<string, unknown>)["clientSecret"]).toBe("***REDACTED***");
+    expect((opts["nested"] as Record<string, unknown>)["label"]).toBe("ok");
+    expect(opts["readOnly"]).toBe(true);
   });
 });

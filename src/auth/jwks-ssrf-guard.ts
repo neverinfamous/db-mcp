@@ -188,10 +188,16 @@ export interface SafeRemoteUrlOptions {
   allowLoopback?: boolean | undefined;
 }
 
+interface ResolvedAddress {
+  address: string;
+  family: 4 | 6;
+}
+
 interface ResolvedRemoteTarget {
   url: URL;
   pinnedIp: string;
   family: 4 | 6;
+  addresses: readonly ResolvedAddress[];
 }
 
 async function resolveAndValidateRemoteUrl(
@@ -239,7 +245,12 @@ async function resolveAndValidateRemoteUrl(
         `Security: Remote IP "${cleanHost}" is in a private or reserved range (SSRF protection).`,
       );
     }
-    return { url, pinnedIp: cleanHost, family: isIPv4(cleanHost) ? 4 : 6 };
+    return {
+      url,
+      pinnedIp: cleanHost,
+      family: isIPv4(cleanHost) ? 4 : 6,
+      addresses: [{ address: cleanHost, family: isIPv4(cleanHost) ? 4 : 6 }],
+    };
   }
 
   const resolved = await lookup(cleanHost, { all: true, verbatim: true });
@@ -247,6 +258,7 @@ async function resolveAndValidateRemoteUrl(
     throw new Error(`Security: Failed to resolve hostname "${url.hostname}".`);
   }
 
+  const validatedAddresses: ResolvedAddress[] = [];
   for (const record of resolved) {
     if (
       isPrivateOrReservedIp(record.address) &&
@@ -256,16 +268,21 @@ async function resolveAndValidateRemoteUrl(
         `Security: Hostname "${url.hostname}" resolved to restricted address ${record.address} (SSRF protection).`,
       );
     }
+    validatedAddresses.push({
+      address: record.address,
+      family: record.family === 6 ? 6 : 4,
+    });
   }
 
-  const primary = resolved[0];
+  const primary = validatedAddresses[0];
   if (!primary) {
     throw new Error(`Security: Failed to resolve hostname "${url.hostname}".`);
   }
   return {
     url,
     pinnedIp: primary.address,
-    family: primary.family === 6 ? 6 : 4,
+    family: primary.family,
+    addresses: validatedAddresses,
   };
 }
 
@@ -377,7 +394,7 @@ function executePinnedHttpGet(
   signal: AbortSignal,
   maxBytes: number,
 ): Promise<Response> {
-  const { url, pinnedIp, family } = target;
+  const { url, pinnedIp, family, addresses } = target;
   const isHttps = url.protocol === "https:";
   const cleanHost = stripIpv6Decorations(url.hostname);
   const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
@@ -407,7 +424,7 @@ function executePinnedHttpGet(
         const wantsAll =
           typeof opts === "object" && opts !== null && opts.all === true;
         if (wantsAll) {
-          cb(null, [{ address: pinnedIp, family }]);
+          cb(null, addresses.map((a) => ({ address: a.address, family: a.family })));
         } else {
           cb(null, pinnedIp, family);
         }

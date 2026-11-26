@@ -152,6 +152,7 @@ function verifyExpectedTables(db, existingObjects, c) {
 
 function dropObjectsPass(db, objects, unexpectedNames, shadowPass, log) {
     const { writeErr, c } = log;
+    let allSucceeded = true;
     for (const obj of objects) {
         if (SHADOW_TABLE_RE.test(obj.name) !== shadowPass) continue;
         const isUnexpected = unexpectedNames.has(obj.name);
@@ -167,12 +168,14 @@ function dropObjectsPass(db, objects, unexpectedNames, shadowPass, log) {
         } catch (dropErr) {
             writeErr(`Failed to drop ${shadowPass ? 'shadow ' : ''}${obj.type} ${obj.name}: ${dropErr.message}`);
             process.exitCode = 1;
+            allSucceeded = false;
         }
     }
+    return allSucceeded;
 }
 
 function dropStaleObjects(db, allTables, log) {
-    const { writeSuccess, writeInfo, writeWarn, c } = log;
+    const { writeSuccess, writeInfo, writeWarn, writeErr, c } = log;
     console.log(`\n${c.yellow}  Artifact check:${c.reset}`);
     const temporaryTables = [];
     const unexpectedTables = [];
@@ -195,14 +198,20 @@ function dropStaleObjects(db, allTables, log) {
     if (unexpectedTables.length > 0) writeWarn(`Found ${unexpectedTables.length} unexpected table(s) - stale test artifacts:`);
     if (temporaryTables.length > 0) writeInfo(`Found ${temporaryTables.length} temporary test table(s) (stress_*, temp_*) - cleaning up:`);
     const unexpectedNames = new Set(unexpectedTables.map((t) => t.name));
+    let pass1Ok = false;
+    let pass2Ok = false;
     db.pragma('foreign_keys = OFF');
     try {
-        dropObjectsPass(db, allObjectsToDrop, unexpectedNames, false, log);
-        dropObjectsPass(db, allObjectsToDrop, unexpectedNames, true, log);
+        pass1Ok = dropObjectsPass(db, allObjectsToDrop, unexpectedNames, false, log);
+        pass2Ok = dropObjectsPass(db, allObjectsToDrop, unexpectedNames, true, log);
     } finally {
         db.pragma('foreign_keys = ON');
     }
-    writeSuccess(unexpectedTables.length > 0 ? 'Cleaned up stale test artifacts' : 'Cleaned up temporary test tables');
+    if (pass1Ok && pass2Ok) {
+        writeSuccess(unexpectedTables.length > 0 ? 'Cleaned up stale test artifacts' : 'Cleaned up temporary test tables');
+    } else {
+        writeErr('One or more stale test artifacts failed to drop');
+    }
 }
 
 export function verifyDatabase(dbPath, totalSteps, log) {
@@ -261,20 +270,26 @@ export function unquoteSingleLayer(trimmed) {
 }
 
 export function parseSecretsEnvKey(secretsPath, writeWarn) {
-    let key = null;
-    let isHexKey = false;
+    let rawKey = null;
+    let hexKey = null;
     try {
         assertNotSymlink(secretsPath, 'secrets file');
-        if (!existsSync(secretsPath)) return { key, isHexKey };
+        if (!existsSync(secretsPath)) return { key: null, isHexKey: false };
         const content = readFileSync(secretsPath, 'utf8').replace(/^\uFEFF/, '');
         for (const lineMatch of content.matchAll(/^DB_ENCRYPTION_KEY(_HEX)?=(.*)$/gm)) {
-            key = normalizeKeyValue(unquoteSingleLayer(lineMatch[2].trim()));
-            isHexKey = Boolean(lineMatch[1]);
+            const candidate = normalizeKeyValue(unquoteSingleLayer(lineMatch[2].trim()));
+            if (lineMatch[1]) {
+                hexKey = candidate;
+            } else {
+                rawKey = candidate;
+            }
         }
     } catch (secErr) {
         writeWarn(`Unable to read secrets file for encryption key: ${secErr.message}`);
     }
-    return { key, isHexKey };
+    if (rawKey !== null) return { key: rawKey, isHexKey: false };
+    if (hexKey !== null) return { key: hexKey, isHexKey: true };
+    return { key: null, isHexKey: false };
 }
 
 function resolveMcpConfigKey(writeWarn) {

@@ -145,6 +145,28 @@ describe("AuthorizationServerDiscovery", () => {
       expect(disc).toBeDefined();
     });
 
+    it("should enforce HTTPS for non-loopback URLs even in development/test unless ALLOW_HTTP_DISCOVERY=true", () => {
+      vi.stubEnv("NODE_ENV", "test");
+      try {
+        expect(
+          () =>
+            new AuthorizationServerDiscovery({
+              authServerUrl: "http://auth.example.com",
+            }),
+        ).toThrow(ConfigurationError);
+
+        vi.stubEnv("ALLOW_HTTP_DISCOVERY", "true");
+        expect(
+          () =>
+            new AuthorizationServerDiscovery({
+              authServerUrl: "http://auth.example.com",
+            }),
+        ).not.toThrow();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("should accept uppercase HTTPS scheme and wrap malformed URLs in ConfigurationError in production", () => {
       vi.stubEnv("NODE_ENV", "production");
       try {

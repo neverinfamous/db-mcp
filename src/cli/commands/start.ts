@@ -42,14 +42,24 @@ async function executeStartAction(
     const server = await bootstrapServer(parsedConfig);
 
     process.on("SIGINT", () => {
-      void server.shutdown().then(() => {
-        process.exit(ExitCode.SUCCESS);
-      });
+      void server
+        .shutdown()
+        .then(() => {
+          process.exit(ExitCode.SUCCESS);
+        })
+        .catch((err: unknown) => {
+          handleCliError(err, isJson);
+        });
     });
     process.on("SIGTERM", () => {
-      void server.shutdown().then(() => {
-        process.exit(ExitCode.SUCCESS);
-      });
+      void server
+        .shutdown()
+        .then(() => {
+          process.exit(ExitCode.SUCCESS);
+        })
+        .catch((err: unknown) => {
+          handleCliError(err, isJson);
+        });
     });
 
     await server.start();

@@ -320,11 +320,15 @@ async function main() {
     writeStep(2, totalSteps, 'Creating database from seed file...');
     const step2Succeeded = seedFreshDatabase(dbPath, sqlFile, parsed.skipVerify);
     if (isDefaultDbPath && step2Succeeded) seedAuditSnapshot(snapshotDir);
+    const snapshotSucceeded = Number(process.exitCode ?? 0) === 0;
     if (!parsed.skipVerify && step2Succeeded) verifyDatabase(dbPath, totalSteps, logHelpers);
-    if (step2Succeeded && Number(process.exitCode ?? 0) === 0) {
+    const verifySucceeded = Number(process.exitCode ?? 0) === 0;
+    if (step2Succeeded && verifySucceeded) {
         await createEncryptedCopy(dbPath, sqlFile, isDefaultDbPath, logHelpers);
     } else if (!step2Succeeded) {
         writeWarn('Skipping encrypted database copy because Step 2 failed.');
+    } else if (!snapshotSucceeded) {
+        writeWarn('Skipping encrypted database copy because audit snapshot seeding failed.');
     } else {
         writeWarn('Skipping encrypted database copy because verification failed.');
     }

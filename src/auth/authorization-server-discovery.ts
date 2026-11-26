@@ -43,11 +43,10 @@ export class AuthorizationServerDiscovery {
     this.cacheTtl = config.cacheTtl ?? 3600;
     this.timeout = config.timeout ?? 5000;
 
-    // F-5: Reject non-HTTPS discovery URLs in production to prevent MITM
-    if (
-      process.env["NODE_ENV"] !== "development" &&
-      process.env["NODE_ENV"] !== "test"
-    ) {
+    // F-5: Reject non-HTTPS discovery URLs in production to prevent MITM.
+    // Allow non-loopback http:// only with explicit ALLOW_HTTP_DISCOVERY=true flag
+    // to prevent accidental bypasses if NODE_ENV=development leaks into production.
+    if (process.env["ALLOW_HTTP_DISCOVERY"] !== "true") {
       let url: URL;
       try {
         url = new URL(this.authServerUrl);
@@ -63,7 +62,7 @@ export class AuthorizationServerDiscovery {
         throw new ConfigurationError(
           `Security: Authorization server URL must use HTTPS in production. ` +
             `Got: ${this.authServerUrl}. ` +
-            `Set NODE_ENV=development to allow HTTP for local testing.`,
+            `Set ALLOW_HTTP_DISCOVERY=true to allow HTTP for local testing.`,
         );
       }
     }

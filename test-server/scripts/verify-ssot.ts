@@ -6,9 +6,14 @@ import { TEST_FILES } from './test-manifest.ts';
 import {
   validateManifestEntries,
   validateSuiteCompleteness,
+  validateToolGroupsIntegrity,
   validateWasmWindowParity,
 } from './lib/generator-core.ts';
-import { TOOL_GROUPS, WASM_WINDOW_TOOLS } from '../../src/filtering/tool-constants.ts';
+import {
+  ALL_TOOL_GROUPS,
+  TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from '../../src/filtering/tool-constants.ts';
 
 function parseOutPathArg(argv: string[]): string {
   const positional: string[] = [];
@@ -60,6 +65,7 @@ function main(): void {
   }
 
   const manifestIssues = [
+    ...validateToolGroupsIntegrity(groupsRecord, ALL_TOOL_GROUPS),
     ...validateManifestEntries(TEST_FILES, groupsRecord),
     ...validateSuiteCompleteness(TEST_FILES, groupsRecord),
     ...validateWasmWindowParity(TOOL_GROUPS.stats),

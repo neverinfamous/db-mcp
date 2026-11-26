@@ -63,7 +63,7 @@ newFiles.push({
     filename: `test-codemode-codemode-part1.md`,
     directory: "test-codemode",
     group: "codemode",
-    tools: ["sqlite_execute_code"],
+    tools: TOOL_GROUPS.codemode.map((t) => `sqlite_${t}`),
     contentPartial: EXPECTED_PARTIAL_BY_DIR['test-codemode']
 });
 

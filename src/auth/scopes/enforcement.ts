@@ -1,5 +1,6 @@
 import type { ToolGroup } from "../../types/index.js";
 import {
+  ALL_TOOL_GROUPS,
   TOOL_GROUPS,
   WASM_WINDOW_TOOLS,
 } from "../../filtering/tool-filter.js";
@@ -159,10 +160,9 @@ export function getAccessibleToolGroups(scopes: string[]): ToolGroup[] {
  * Get all tools accessible with given scopes
  */
 export function getAccessibleTools(scopes: string[]): string[] {
-  const groups = getAccessibleToolGroups(scopes);
   const allTools: string[] = [];
 
-  for (const group of groups) {
+  for (const group of ALL_TOOL_GROUPS) {
     const groupTools = TOOL_GROUPS[group] ?? [];
     for (const tool of groupTools) {
       if (scopesGrantToolAccess(scopes, tool)) {

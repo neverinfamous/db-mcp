@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
+import { ALL_TOOL_GROUPS, TOOL_GROUPS, WASM_WINDOW_TOOLS } from '../../src/filtering/tool-constants.ts';
+import { createSqliteAdapter } from '../../src/adapters/sqlite/sqlite-adapter.ts';
+import { createNativeSqliteAdapter } from '../../src/adapters/sqlite-native/native-sqlite-adapter.ts';
 import { TEST_FILES } from './test-manifest.ts';
 import { TestDirectory } from './lib/types.ts';
 import {
@@ -13,6 +15,7 @@ import {
   renderCoordinatorContent,
   renderEntryMarkdown,
   validateManifestEntries,
+  validateToolGroupsIntegrity,
   validateWasmWindowParity,
 } from './lib/generator-core.ts';
 
@@ -179,8 +182,67 @@ function checkPathNeutrality(rootDir: string): string[] {
   return issues;
 }
 
+function checkLiveAdapterParity(allGroupToolsWithCodemode: Set<string>): string[] {
+  const issues: string[] = [];
+  const wasmSet = new Set<string>(WASM_WINDOW_TOOLS);
+  const wasmTools = createSqliteAdapter().getToolDefinitions();
+  const nativeTools = createNativeSqliteAdapter().getToolDefinitions();
+
+  const seenNative = new Set<string>();
+  for (const tool of nativeTools) {
+    if (seenNative.has(tool.name)) {
+      issues.push(`Duplicate live Native tool registration: ${tool.name}`);
+    }
+    seenNative.add(tool.name);
+    if (!allGroupToolsWithCodemode.has(tool.name)) {
+      issues.push(`Live Native tool '${tool.name}' missing from TOOL_GROUPS`);
+    } else {
+      const bare = tool.name.startsWith('sqlite_') ? tool.name.slice(7) : tool.name;
+      const expectedList = TOOL_GROUPS[tool.group];
+      if (!expectedList?.includes(bare)) {
+        issues.push(
+          `Live Native tool '${tool.name}' group '${tool.group}' mismatches TOOL_GROUPS`,
+        );
+      }
+    }
+  }
+  for (const expected of allGroupToolsWithCodemode) {
+    if (!seenNative.has(expected)) {
+      issues.push(`TOOL_GROUPS tool '${expected}' missing from live NativeSqliteAdapter`);
+    }
+  }
+
+  const seenWasm = new Set<string>();
+  for (const tool of wasmTools) {
+    if (seenWasm.has(tool.name)) {
+      issues.push(`Duplicate live WASM tool registration: ${tool.name}`);
+    }
+    seenWasm.add(tool.name);
+    const bare = tool.name.startsWith('sqlite_') ? tool.name.slice(7) : tool.name;
+    const isValid = allGroupToolsWithCodemode.has(tool.name) || wasmSet.has(bare);
+    if (!isValid) {
+      issues.push(`Live WASM tool '${tool.name}' missing from TOOL_GROUPS ∪ WASM_WINDOW_TOOLS`);
+    } else if (wasmSet.has(bare)) {
+      if (tool.group !== 'stats') {
+        issues.push(`Live WASM window tool '${tool.name}' must belong to group 'stats' (got '${tool.group}')`);
+      }
+    } else if (!TOOL_GROUPS[tool.group]?.includes(bare)) {
+      issues.push(
+        `Live WASM tool '${tool.name}' group '${tool.group}' mismatches TOOL_GROUPS`,
+      );
+    }
+  }
+
+  return issues;
+}
+
 function runAudit(): void {
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
+  const allGroupToolsWithCodemode = new Set(
+    Object.values(TOOL_GROUPS)
+      .flat()
+      .map((t) => `sqlite_${t}`),
+  );
   const allGroupTools = new Set(
     Object.values(TOOL_GROUPS)
       .flat()
@@ -189,8 +251,10 @@ function runAudit(): void {
   );
   const groupedManifest = groupManifestByDirectory(TEST_FILES);
   const manifestIssues = [
+    ...validateToolGroupsIntegrity(groupsRecord, ALL_TOOL_GROUPS),
     ...validateManifestEntries(TEST_FILES, groupsRecord),
     ...validateWasmWindowParity(TOOL_GROUPS.stats),
+    ...checkLiveAdapterParity(allGroupToolsWithCodemode),
   ];
   let hasError = false;
 

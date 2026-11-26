@@ -10,6 +10,7 @@ import {
   parseSecretsEnvKey,
   unquoteSingleLayer,
 } from "../../test-server/scripts/lib/reset-database-helpers.mjs";
+import { validateToolGroupsIntegrity } from "../../test-server/scripts/lib/generator-core.ts";
 import {
   isAssociatedArtifact,
   parseCliArgs,
@@ -181,4 +182,25 @@ describe("test-server scripts hardening", () => {
     expect(existsSync(dbPath)).toBe(true);
     expect(existsSync(`${dbPath}-wal`)).toBe(false);
   }, 30000);
+
+  it("preserves DB_ENCRYPTION_KEY when a trailing blank DB_ENCRYPTION_KEY_HEX= follows (M2) and validates TOOL_GROUPS integrity (M3)", () => {
+    const dir = makeTempDir();
+    const secretsFile = join(dir, "secrets-mixed.env");
+    writeFileSync(
+      secretsFile,
+      'DB_ENCRYPTION_KEY="my-raw-secret"\nDB_ENCRYPTION_KEY_HEX=\n',
+      "utf8",
+    );
+    const warnings: string[] = [];
+    const parsed = parseSecretsEnvKey(secretsFile, (w: string) => warnings.push(w));
+    expect(parsed).toEqual({ key: "my-raw-secret", isHexKey: false });
+    expect(warnings).toEqual([]);
+
+    expect(
+      validateToolGroupsIntegrity({ core: ["read_query"], json: ["read_query"] }, ["core", "json"]),
+    ).toEqual(["Duplicate tool 'read_query' in TOOL_GROUPS ('core' and 'json')"]);
+    expect(
+      validateToolGroupsIntegrity({ core: ["read_query"] }, ["core", "json"]),
+    ).toEqual(["ALL_TOOL_GROUPS entry 'json' missing from TOOL_GROUPS"]);
+  });
 });

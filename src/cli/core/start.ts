@@ -15,6 +15,8 @@ const DEFAULT_SERVER_CONFIG: Partial<McpServerConfig> = {
 };
 import { McpServerConfigSchema, type McpServerConfigType } from "../schema.js";
 import { parseAllowedIoRoots } from "../../utils/security-utils.js";
+import { isRecord } from "../../utils/type-guards.js";
+import { isSensitiveConfigKey } from "./redaction.js";
 import {
   DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
   DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
@@ -314,6 +316,29 @@ export function resolveServerConfig(
   return toExactMcpServerConfig(McpServerConfigSchema.parse(merged));
 }
 
+function redactSensitiveOptionsRecord(
+  record: Record<string, unknown>,
+  seen: WeakSet<object>,
+): void {
+  if (seen.has(record)) return;
+  seen.add(record);
+  try {
+    for (const [key, value] of Object.entries(record)) {
+      if (isRecord(value)) {
+        redactSensitiveOptionsRecord(value, seen);
+      } else if (
+        isSensitiveConfigKey(key) &&
+        value !== undefined &&
+        value !== null
+      ) {
+        record[key] = "***REDACTED***";
+      }
+    }
+  } finally {
+    seen.delete(record);
+  }
+}
+
 /**
  * Returns a deep clone of the configuration with sensitive fields redacted.
  * Useful for --dry-run and config dumping.
@@ -327,9 +352,10 @@ export function getSafeConfig<T extends Partial<McpServerConfig>>(config: T): T 
     safeConfig.oauth.jwksUri = "***REDACTED***";
   }
   if (Array.isArray(safeConfig.databases)) {
+    const seen = new WeakSet();
     for (const db of safeConfig.databases) {
-      if (db.options && typeof db.options["encryptionKey"] === "string") {
-        db.options["encryptionKey"] = "***REDACTED***";
+      if (isRecord(db.options)) {
+        redactSensitiveOptionsRecord(db.options, seen);
       }
     }
   }

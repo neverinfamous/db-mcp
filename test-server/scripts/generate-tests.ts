@@ -86,9 +86,17 @@ function syncFiles(isCheckMode: boolean): { drifted: string[]; pruned: string[] 
 
   for (const [directory, expectedFiles] of expectedByDir.entries()) {
     const dirPath = path.join(TEST_DIR, directory);
+    if (isCheckMode && !fs.existsSync(path.join(dirPath, 'AGENT_README.md'))) {
+      drifted.push(`${directory}/AGENT_README.md (missing)`);
+    }
     if (!fs.existsSync(dirPath)) continue;
     for (const onDisk of fs.readdirSync(dirPath).sort((a, b) => a.localeCompare(b))) {
-      if (!onDisk.endsWith('.md')) continue;
+      if (!onDisk.endsWith('.md')) {
+        if (isCheckMode) {
+          pruned.push(`${directory}/${onDisk}`);
+        }
+        continue;
+      }
       if (!expectedFiles.has(onDisk) && !ALLOWED_NON_MANIFEST_FILES.has(onDisk)) {
         if (isCheckMode) {
           pruned.push(`${directory}/${onDisk}`);

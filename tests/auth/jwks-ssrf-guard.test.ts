@@ -37,4 +37,25 @@ describe("jwks-ssrf-guard hostname lookup (Node autoSelectFamily compatibility)"
     const body = (await response.json()) as { keys: { kid: string }[] };
     expect(body.keys[0]?.kid).toBe("test-1");
   });
+
+  it("supports dual-stack autoSelectFamily fallback via { all: true } when ::1 fails and 127.0.0.1 succeeds", async () => {
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ keys: [{ kty: "RSA", kid: "v4-fallback" }] }));
+    });
+
+    await new Promise<void>((resolve) => {
+      server?.listen(0, "127.0.0.1", () => resolve());
+    });
+
+    const address = server.address() as AddressInfo;
+    const safeFetch = createSsrfSafeFetch({ allowLoopback: true });
+    const response = await safeFetch(
+      `http://localhost:${String(address.port)}/.well-known/jwks.json`,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { keys: { kid: string }[] };
+    expect(body.keys[0]?.kid).toBe("v4-fallback");
+  });
 });
