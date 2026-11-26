@@ -1,10 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createEncryptedCopy } from "../../test-server/scripts/lib/reset-database-helpers.mjs";
+import {
+  assertNotSymlink,
+  createEncryptedCopy,
+  parseSecretsEnvKey,
+  unquoteSingleLayer,
+} from "../../test-server/scripts/lib/reset-database-helpers.mjs";
+import {
+  isAssociatedArtifact,
+  parseCliArgs,
+} from "../../test-server/scripts/reset-database.mjs";
 
 const repoRoot = process.cwd();
 const resetScriptPath = join(repoRoot, "test-server", "scripts", "reset-database.mjs");
@@ -110,5 +119,66 @@ describe("test-server scripts hardening", () => {
     );
     expect(res.status).toBe(1);
     expect(res.stderr).toContain("Unknown or unexpected argument: --bad-flag");
+  }, 30000);
+
+  it("rejects symlinks via assertNotSymlink (M1) and :memory: CLI db paths (L2)", () => {
+    const dir = makeTempDir();
+    const targetDir = join(dir, "real-dir");
+    const linkDir = join(dir, "link-dir");
+    mkdirSync(targetDir, { recursive: true });
+    symlinkSync(targetDir, linkDir, process.platform === "win32" ? "junction" : "dir");
+    expect(() => assertNotSymlink(linkDir, "test directory")).toThrow("Refusing to follow symlink");
+    expect(() => assertNotSymlink(targetDir, "test directory")).not.toThrow();
+
+    expect(() => parseCliArgs(["--db-path", ":memory:"])).toThrow("Unsupported :memory:");
+    expect(() => parseCliArgs(["--db-path=:MEMORY:"])).toThrow("Unsupported :memory:");
+    expect(parseCliArgs(["--db-path=custom.db", "--skip-verify", "-v"])).toEqual({
+      dbPath: "custom.db",
+      skipVerify: true,
+      verbose: true,
+    });
+  });
+
+  it("unquotes secrets once and honors trailing empty overrides (M3)", () => {
+    expect(unquoteSingleLayer(`"'secret'"`)).toBe("'secret'");
+    expect(unquoteSingleLayer(`"x'abcd'"`)).toBe("x'abcd'");
+    expect(unquoteSingleLayer(`x'abcd'`)).toBe("x'abcd'");
+
+    const dir = makeTempDir();
+    const secretsFile = join(dir, "secrets.env");
+    writeFileSync(
+      secretsFile,
+      '\uFEFFDB_ENCRYPTION_KEY="first-secret"\nDB_ENCRYPTION_KEY=\n',
+      "utf8",
+    );
+    const warnings: string[] = [];
+    const parsed = parseSecretsEnvKey(secretsFile, (w: string) => warnings.push(w));
+    expect(parsed.key).toBeNull();
+    expect(warnings).toEqual([]);
+  });
+
+  it("preserves active sidecars case-insensitively on win32 (L1) and checkpoints WAL with --skip-verify (L4)", () => {
+    if (process.platform === "win32") {
+      expect(isAssociatedArtifact("TEST.DB-WAL", "test.db", "test", "test-encrypted.db", true)).toBe(false);
+      expect(isAssociatedArtifact("TEST.DB.BAK", "test.db", "test", "test-encrypted.db", true)).toBe(true);
+    }
+
+    const dir = makeTempDir();
+    const dbPath = join(dir, "skip-verify.db");
+    const run = spawnSync("node", [resetScriptPath, `--db-path=${dbPath}`, "--skip-verify"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        DB_ENCRYPTION_KEY: "",
+        DB_ENCRYPTION_KEY_HEX: "",
+        ADAMIC_SECRETS_ENV: "",
+        MCP_CONFIG_PATH: join(dir, "missing-mcp-config.json"),
+      },
+    });
+    expect(run.status).toBe(0);
+    expect(existsSync(dbPath)).toBe(true);
+    expect(existsSync(`${dbPath}-wal`)).toBe(false);
   }, 30000);
 });
