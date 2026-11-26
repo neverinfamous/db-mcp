@@ -54,6 +54,9 @@ async function normalizeTableParamSwap(
   initialNormalized: unknown,
   isCodeMode: boolean,
 ): Promise<unknown> {
+  if (!isCodeMode) {
+    return initialNormalized;
+  }
   if (typeof rec["table"] === "string" && typeof rec["schema"] === "string") {
     const rawSchema = unquoteIdentifier(rec["schema"].trim()).trim();
     const rawTable = unquoteIdentifier(rec["table"].trim()).trim();

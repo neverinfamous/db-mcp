@@ -181,6 +181,16 @@ describe("SQLite Resources", () => {
       expect(typeof indexes).toBe("object");
       expect(indexes.users).toBeDefined();
     });
+
+    it("should handle tables named after Object.prototype properties without throwing", async () => {
+      await adapter.executeWriteQuery('CREATE TABLE "constructor" (id INTEGER PRIMARY KEY, val TEXT)');
+      await adapter.executeWriteQuery('CREATE INDEX idx_ctor_val ON "constructor"(val)');
+      const resources = adapter.getResourceDefinitions();
+      const indexesResource = resources.find((r) => r.name === "sqlite_indexes");
+      const result = (await indexesResource!.handler("sqlite://indexes", ctx)) as string;
+      const indexes = yaml.parse(result) as Record<string, unknown[]>;
+      expect(Array.isArray(indexes["constructor"])).toBe(true);
+    });
   });
 
   describe("sqlite_views resource", () => {

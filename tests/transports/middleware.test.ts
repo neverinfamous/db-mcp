@@ -50,4 +50,10 @@ describe("matchesCorsOrigin", () => {
       false,
     );
   });
+
+  it("should reject origins containing ASCII control characters or newlines", () => {
+    expect(matchesCorsOrigin("https://app.example.com\r\nX-Inject: 1", "*.example.com")).toBe(false);
+    expect(matchesCorsOrigin("https://app.example.com\t", "*")).toBe(false);
+    expect(matchesCorsOrigin("https://example.com\n", "https://example.com")).toBe(false);
+  });
 });

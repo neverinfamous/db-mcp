@@ -97,7 +97,7 @@ db-mcp/
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
 │   ├── server/ (22 files)                 # MCP server factory, capabilities, and protocol handlers
-│   ├── transports/ (14 files)             # stdio, Streamable HTTP, and Legacy SSE transports
+│   ├── transports/ (14 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
 │   ├── utils/ (37 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
@@ -131,7 +131,7 @@ db-mcp/
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (3 files)                 # Repository helper script unit tests
 │   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
-│   ├── transports/ (8 files)              # HTTP/SSE/stdio transport tests
+│   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
 │   ├── build-externals.test.ts            # Built bundle externals smoke test
 │   ├── bundled-skills.test.ts             # Bundled SQLite and OpenTelemetry skill hygiene tests

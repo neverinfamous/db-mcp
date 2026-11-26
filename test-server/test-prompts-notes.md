@@ -325,7 +325,7 @@ These prompts format a structured request but require database tools to execute 
 
 ## Test Database Reference
 
-The test database contains 12 tables and 1 view (see `test_view_jsonb_docs` in `data/test.db`):
+The seeded test database (`reset-database.mjs`) contains 21 tables, 3 FTS5 virtual tables, and 2 views (`test_view_jsonb_docs`, `test_json_docs`); pre-seeded `data/test.db` exposes 13 objects in `sqlite://tables`:
 
 | Table               | Rows | Best for Testing             |
 | ------------------- | ---- | ---------------------------- |
@@ -339,7 +339,6 @@ The test database contains 12 tables and 1 view (see `test_view_jsonb_docs` in `
 | `test_locations`    | 15   | Geo-related analysis         |
 | `test_categories`   | 17   | Hierarchical data            |
 | `test_events`       | 100  | Time-series analysis         |
-| `temp_text_test`    | 5    | Quick tests                  |
 
 ---
 

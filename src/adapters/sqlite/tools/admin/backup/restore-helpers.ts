@@ -11,6 +11,7 @@ import {
   quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { validateDdl as validateBaseDdl } from "../../../../../server/registration/audit-tools/helpers.js";
 
 export {
   quoteColumnIdentifier,
@@ -58,6 +59,13 @@ export function isVirtualTableDdl(sql: string): boolean {
   return /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(cleanSql);
 }
 
+const DDL_TYPE_HEADER_RE: Record<string, RegExp> = {
+  table: /^CREATE\s+(?:VIRTUAL\s+)?TABLE\b/i,
+  index: /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i,
+  view: /^CREATE\s+VIEW\b/i,
+  trigger: /^CREATE\s+TRIGGER\b/i,
+};
+
 /**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations.
@@ -68,33 +76,30 @@ export function validateDdl(
   name: string,
   allowTriggers = false,
 ): void {
-  const cleanSql = stripSqlCommentsAndLiterals(sql, false);
-  const cleanSqlWithIds = stripSqlCommentsAndLiterals(sql, true);
-
-  if (type === "trigger") {
-    if (!allowTriggers) {
-      throw new ValidationError(
-        `DDL validation failed: trigger restoration is disabled for security reasons. Pass allowTriggers=true if you trust the backup file.`,
-      );
-    }
-    // Ensure triggers do not attempt to target other databases explicitly
-    if (
-      /\bON\s+(?:(?:MAIN|TEMP)|"(?:MAIN|TEMP)"|'(?:MAIN|TEMP)'|\[(?:MAIN|TEMP)\]|`(?:MAIN|TEMP)`)\s*\./i.test(
-        cleanSqlWithIds,
-      )
-    ) {
-      throw new ValidationError(
-        `DDL validation failed: trigger '${name}' attempts to target a specific database`,
-      );
-    }
+  if (type === "trigger" && !allowTriggers) {
+    throw new ValidationError(
+      `DDL validation failed: trigger restoration is disabled for security reasons. Pass allowTriggers=true if you trust the backup file.`,
+    );
   }
 
-  // Reject potentially destructive or unauthorized statements
+  validateBaseDdl(sql);
+
+  const cleanSql = stripSqlCommentsAndLiterals(sql, false);
+  const cleanSqlTrimmed = cleanSql.trim();
+  if (/^CREATE\s+TEMP(?:ORARY)?\b/i.test(cleanSqlTrimmed)) {
+    throw new ValidationError(
+      `DDL validation failed: temporary ${type} '${name}' is not permitted`,
+    );
+  }
+  const expectedHeaderRe = DDL_TYPE_HEADER_RE[type];
+  if (expectedHeaderRe && !expectedHeaderRe.test(cleanSqlTrimmed)) {
+    throw new ValidationError(
+      `DDL validation failed: ${type} '${name}' DDL header does not match expected type`,
+    );
+  }
+
+  // Reject potentially destructive or unauthorized function/transaction calls
   if (
-    /\bLOAD_EXTENSION\s*\(/i.test(cleanSql) ||
-    /(?:^|;|\bBEGIN\s+)\s*ATTACH\b/i.test(cleanSql) ||
-    /(?:^|;|\bBEGIN\s+)\s*DETACH\b/i.test(cleanSql) ||
-    /(?:^|;)\s*PRAGMA\b/i.test(cleanSql) ||
     /\b(?:writefile|readfile)\s*\(/i.test(cleanSql) ||
     /\bsqlite_exec\s*\(/i.test(cleanSql) ||
     (type !== "trigger" &&

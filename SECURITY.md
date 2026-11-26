@@ -1,6 +1,6 @@
 # 🔒 Security Policy
 
-The db-mcp SQLite MCP server implements comprehensive security measures to protect your databases across stdio, HTTP, and SSE transports.
+The db-mcp SQLite MCP server implements comprehensive security measures to protect your databases across stdio and Streamable HTTP transports.
 
 ## 🛡️ **Database Security**
 
@@ -74,7 +74,7 @@ Code Mode executes user-provided JavaScript inside a **process-level `isolated-v
 ### **Sandbox Restrictions**
 
 - ✅ **Strict Memory Separation** — `isolated-vm` enforces true, native V8 isolates. The executing code has absolutely no memory access to the host Node.js environment, `worker_threads`, or shared `vm` namespaces.
-- ✅ **Blocked globals** — `require`, `process`, `global`, `globalThis`, `module`, `exports`, `setTimeout`, `setInterval`, `setImmediate`, `Proxy` are strictly undefined.
+- ✅ **Blocked globals** — `require`, `process`, `module`, `exports`, `setTimeout`, `setInterval`, `setImmediate`, `Proxy` are strictly undefined (`global` and `globalThis` are blocked by AST & static pattern validation prior to execution).
 - ✅ **Blocked patterns** — 31 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
 - ✅ **RPC boundary enforcement** — Host-side API capabilities (e.g. `sqlite.*` tools) are explicitly bridged into the isolate via private lexical-closure C++ `Reference` instances (`evalClosureSync`), leaving zero host `Reference` handles exposed on `globalThis`. The isolate cannot bridge out to host functions arbitrarily.
 - ✅ **Multi-layer Readonly & Scope Guards** — In `readonly: true` mode (and `readOnly` / `read_only` fail-safe aliases, or when forced for `read`-scoped OAuth clients), every write tool, shorthand `METHOD_ALIASES` entry, and top-level binding is wrapped with post-normalization + Dual-Schema Zod readonly guards and backed by a fail-closed reference sweep plus an `AsyncLocalStorage` adapter-level readonly barrier across both Native and WASM backends. Scope-restricted groups/methods return structured `INSUFFICIENT_SCOPE` authorization errors instead of undefined property exceptions.
@@ -185,7 +185,7 @@ Full OAuth 2.1 for production multi-tenant deployments:
 - ✅ **Minimal base image**: `node:24-alpine`
 - ✅ **Multi-stage build**: Build dependencies not in production image
 - ✅ **Production pruning**: `pnpm prune --prod` after build
-- ✅ **Health check**: Built-in `HEALTHCHECK` instruction (transport-aware for HTTP/SSE/stdio)
+- ✅ **Health check**: Built-in `HEALTHCHECK` instruction (transport-aware for HTTP/stdio)
 - ✅ **Process isolation** from host system
 
 ### **Dependency Patching**
@@ -226,7 +226,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 
 - ✅ **Sensitive fields automatically redacted** in logs: `password`, `secret`, `token`, `apikey`, `issuer`, `audience`, `jwksUri`, `credentials`, etc.
 - ✅ **Recursive sanitization** for nested objects
-- ✅ **SSE payload redaction** — legacy SSE transport logs only session ID at debug level, never serialized message content (prevents bypassing logger redaction via raw JSON payloads)
+- ✅ **Streamable HTTP log redaction** — HTTP transport logs only request metadata/session ID at debug level, never serialized message content (prevents bypassing logger redaction via raw JSON payloads)
 - ✅ **Code preview redaction** — Code Mode audit log applies credential pattern matching (`sk-`, `Bearer`, `token=`, `password=`, `secret=`, `apikey=`, `api_key=`) to code previews before logging, preventing embedded secrets from leaking to server logs
 
 ### **Log Injection Prevention**
@@ -243,7 +243,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - ✅ **Patch drift detection** — weekly CI workflow validates Dockerfile patches and package.json overrides against upstream versions
 - ✅ **Dependabot Action Updates** — proactive weekly `.github/dependabot.yml` policy monitors and updates GitHub Action versions.
 - ✅ **Credential Isolation** — CI workflows strictly pass credentials (`DEST_CREDS`, `NPM_TOKEN`) via environment variables rather than command-line arguments to prevent leakage into intermediate shell evaluations or process listings.
-- ✅ **E2E transport parity** — Playwright suite validates HTTP/SSE security behavior
+- ✅ **E2E transport parity** — Playwright suite validates Streamable HTTP security behavior
 - ✅ **Artifact Exposure Limits** — sensitive workflow artifacts are explicitly purged after 24 hours
 
 ## 🚨 **Security Best Practices**
@@ -282,7 +282,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Strict escaping for DDL identifiers (foreign keys, check constraints)
 - [x] JWT claims sanitization (prototype pollution and missing `exp` prevention)
 - [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with `"use strict";`, `Object.create(null)` namespaces, and C++ memory boundary)
-- [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `.constructor`, `.__proto__`, and `with`)
+- [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `global`, `globalThis`, `.constructor`, `.__proto__`, and `with`)
 - [x] Code Mode private closure `Reference` bridging (zero host references exposed on `globalThis`)
 - [x] Code Mode blocked patterns (31 static regex rules + Unicode escape blocking)
 - [x] Code Mode `Proxy` constructor nullified in sandbox context after `sqlite.*` initialization
@@ -293,8 +293,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Code Mode Regex input truncation (10,000 chars) for ReDoS mitigation
 - [x] Code Mode rate limiting (60 executions/min, enforced prior to code AST validation)
 - [x] LRU eviction algorithm for rate-limit map to prevent starvation DoS
-- [x] Code Mode streaming egress boundary (abort serialization mid-flight on oversized results)
-- [x] Code Mode `maxYoungGenerationSizeMb` resource limit (caps V8 nursery allocation bursts)
+- [x] Code Mode result size limit (10 MB `maxResultSize` cap)
 - [x] Code Mode audit logging
 - [x] HTTP body size limit (configurable, default 1 MB)
 - [x] CORS deny-all by default (explicit origin configuration required; strict `URL.hostname` wildcard parsing)
@@ -305,7 +304,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] HSTS (opt-in)
 - [x] OAuth 2.1 with JWT/JWKS validation (RFC 9728, RFC 8414) + SSRF DNS/IP/redirect/size guards
 - [x] Stateful HTTP session cap (`MAX_SESSIONS_PER_PRINCIPAL = 50`) + `GET`/`HEAD` scoping on public bypass paths
-- [x] SQLite-specific scope enforcement (`read`, `write`, `admin`, `full`, `db:*`, `table:*`)
+- [x] SQLite-specific scope enforcement (`read`, `write`, `admin`, `full`)
 - [x] Fail-closed scope default (`admin`) for unknown tools
 - [x] Per-tool scope enforcement via `AsyncLocalStorage` and protocol-layer `tools/list` filtering
 
@@ -321,7 +320,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Structured error responses (no internal details leaked)
 
 - [x] Session ownership binding (session ID → auth subject verification)
-- [x] SSE payload redaction (no raw message content in logs)
+- [x] Streamable HTTP log redaction (no raw request/tool payload content in debug transport logs)
 - [x] Code preview credential redaction in audit logs
 - [x] Recursive structural JSON credential redaction (deep-clone) in audit logs to prevent serialization corruption
 - [x] WWW-Authenticate header sanitization (quote stripping, truncation)

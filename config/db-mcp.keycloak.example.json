@@ -18,5 +18,6 @@
       "connectionString": "./data/demo.db"
     }
   ],
+  "allowedIoRoots": ["./data"],
   "toolFilter": "core,monitoring"
 }

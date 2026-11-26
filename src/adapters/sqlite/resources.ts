@@ -181,13 +181,17 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
           !idx.tableName.startsWith("_mcp_"),
       );
 
-      // Group by table name for output format
-      const allIndexes: Record<string, unknown[]> = {};
+      // Group by table name for output format (Map prevents Object.prototype collisions)
+      const grouped = new Map<string, unknown[]>();
       for (const idx of indexes) {
-        const tableName = idx.tableName;
-        const arr = (allIndexes[tableName] ??= []);
-        arr.push(idx);
+        const list = grouped.get(idx.tableName);
+        if (list !== undefined) {
+          list.push(idx);
+        } else {
+          grouped.set(idx.tableName, [idx]);
+        }
       }
+      const allIndexes = Object.fromEntries(grouped);
 
       const yamlText = yaml.stringify(allIndexes);
       return yaml.stringify({

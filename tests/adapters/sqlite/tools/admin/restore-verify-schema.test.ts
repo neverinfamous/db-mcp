@@ -36,6 +36,7 @@ import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/cod
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import { parseToolFilter } from "../../../../../src/filtering/tool-filter.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
+import { validateDdl as validateRestoreDdl } from "../../../../../src/adapters/sqlite/tools/admin/backup/restore-helpers.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 
 function extractJsonRecord(
@@ -1890,5 +1891,51 @@ describe("Restore & Verify Backup Conflicting Aliases, Code Mode Normalization, 
         });
       }
     }
+  });
+
+  it("blocks stacked statements, cross-type spoofing, and temp/schema qualifiers in restore validateDdl", () => {
+    expect(() =>
+      validateRestoreDdl("CREATE TABLE t (id INT); DROP TABLE users;", "table", "t"),
+    ).toThrow("DDL validation failed");
+    expect(() =>
+      validateRestoreDdl(
+        "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END; DROP TABLE users;",
+        "trigger",
+        "tr",
+        true,
+      ),
+    ).toThrow("DDL validation failed");
+    expect(() =>
+      validateRestoreDdl(
+        "CREATE TRIGGER evil AFTER INSERT ON t BEGIN SELECT 1; END",
+        "table",
+        "evil",
+        false,
+      ),
+    ).toThrow("DDL validation failed");
+    expect(() =>
+      validateRestoreDdl("CREATE TABLE temp.evil (id INT)", "table", "evil"),
+    ).toThrow("DDL validation failed");
+    expect(() =>
+      validateRestoreDdl("CREATE TEMP VIEW v_evil AS SELECT 1", "view", "v_evil"),
+    ).toThrow("DDL validation failed");
+    expect(() =>
+      validateRestoreDdl("CREATE INDEX temp.idx_e ON t(id)", "index", "idx_e"),
+    ).toThrow("DDL validation failed");
+    expect(() =>
+      validateRestoreDdl(
+        "CREATE VIRTUAL TABLE docs_fts USING fts5(title, body)",
+        "table",
+        "docs_fts",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRestoreDdl(
+        "CREATE TRIGGER trg_ok AFTER INSERT ON t BEGIN INSERT INTO log VALUES (NEW.id); END",
+        "trigger",
+        "trg_ok",
+        true,
+      ),
+    ).not.toThrow();
   });
 });

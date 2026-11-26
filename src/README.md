@@ -4,7 +4,7 @@ This directory contains the primary TypeScript source code for the `db-mcp` serv
 
 ## Architecture Overview
 
-- **`adapters/`**: Database-specific adapters (e.g., SQLite, PostgreSQL) that handle connection logic and query execution.
+- **`adapters/`**: Database-specific adapters (SQLite WASM via `sql.js` and Native via `better-sqlite3`) that handle connection logic and query execution.
 - **`auth/`**: Authentication and authorization logic, including token validation and access control.
 - **`server/`**: The core MCP Server implementation, protocol definitions, and request handling.
 - **`cli/` / `cli.ts`**: Command-line interface entrypoints for running or managing the server.

@@ -225,7 +225,16 @@ export function setupHostValidation(state: HttpTransportState): void {
  * Check if an origin matches a CORS pattern.
  * Supports exact matches and wildcard subdomain patterns (e.g., "*.example.com").
  */
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function matchesCorsOrigin(origin: string, pattern: string): boolean {
+  if (hasControlChar(origin)) return false;
   if (pattern === "*") return true;
   if (pattern.startsWith("*.")) {
     let parsed: URL;
