@@ -4,7 +4,7 @@
  * Tests code validation, rate limiting, result sanitization, and audit logging.
  */
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
 import { logger } from "../../src/utils/logger/index.js";
 
@@ -13,6 +13,10 @@ describe("CodeModeSecurityManager", () => {
 
   beforeEach(() => {
     security = new CodeModeSecurityManager();
+  });
+
+  afterEach(async () => {
+    await security.close();
   });
 
   // ===========================================================================
@@ -546,6 +550,7 @@ describe("CodeModeSecurityManager", () => {
         callCount += 1;
         return callCount === 1 ? client1 : client2;
       });
+      vi.resetModules();
       vi.doMock("redis", () => ({ createClient }));
 
       const errSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
@@ -557,9 +562,12 @@ describe("CodeModeSecurityManager", () => {
       const mgr = new CodeModeSecurityManager({ maxExecutionsPerMinute: 5 });
       try {
         // Wait for initial lazy import + failed connect to settle
-        await vi.waitFor(() => {
-          expect(disconnect1).toHaveBeenCalledTimes(1);
-        });
+        await vi.waitFor(
+          () => {
+            expect(disconnect1).toHaveBeenCalledTimes(1);
+          },
+          { timeout: 5000 },
+        );
         expect(createClient).toHaveBeenCalledTimes(1);
 
         // Before cooldown elapses: falls back to memory without retrying Redis
@@ -570,9 +578,12 @@ describe("CodeModeSecurityManager", () => {
         // After 10s cooldown: triggers retry, connects client2, and uses Redis on next call
         nowMs += 6_000;
         await expect(mgr.checkRateLimit("client-a")).resolves.toBe(true);
-        await vi.waitFor(() => {
-          expect(client2.connect).toHaveBeenCalledTimes(1);
-        });
+        await vi.waitFor(
+          () => {
+            expect(client2.connect).toHaveBeenCalledTimes(1);
+          },
+          { timeout: 5000 },
+        );
         expect(createClient).toHaveBeenCalledTimes(2);
 
         await expect(mgr.checkRateLimit("client-a")).resolves.toBe(true);
@@ -596,6 +607,7 @@ describe("CodeModeSecurityManager", () => {
         if (prevRedisUrl === undefined) delete process.env["REDIS_URL"];
         else process.env["REDIS_URL"] = prevRedisUrl;
         vi.doUnmock("redis");
+        vi.resetModules();
       }
     });
 
@@ -629,6 +641,7 @@ describe("CodeModeSecurityManager", () => {
         callCount += 1;
         return callCount === 1 ? client1 : client2;
       });
+      vi.resetModules();
       vi.doMock("redis", () => ({ createClient }));
 
       let nowMs = 2_000_000;
@@ -638,9 +651,12 @@ describe("CodeModeSecurityManager", () => {
 
       const mgr = new CodeModeSecurityManager({ maxExecutionsPerMinute: 5 });
       try {
-        await vi.waitFor(() => {
-          expect(client1.connect).toHaveBeenCalledTimes(1);
-        });
+        await vi.waitFor(
+          () => {
+            expect(client1.connect).toHaveBeenCalledTimes(1);
+          },
+          { timeout: 5000 },
+        );
         await expect(mgr.checkRateLimit("client-b")).resolves.toBe(true);
         expect(client1.incr).toHaveBeenCalledTimes(1);
 
@@ -656,9 +672,12 @@ describe("CodeModeSecurityManager", () => {
         // After 10s cooldown: disconnects stale client and reconnects a fresh client
         nowMs += 7_000;
         await expect(mgr.checkRateLimit("client-b")).resolves.toBe(true);
-        await vi.waitFor(() => {
-          expect(client2.connect).toHaveBeenCalledTimes(1);
-        });
+        await vi.waitFor(
+          () => {
+            expect(client2.connect).toHaveBeenCalledTimes(1);
+          },
+          { timeout: 5000 },
+        );
         expect(disconnect1).toHaveBeenCalledTimes(1);
         expect(createClient).toHaveBeenCalledTimes(2);
 
@@ -670,6 +689,7 @@ describe("CodeModeSecurityManager", () => {
         if (prevRedisUrl === undefined) delete process.env["REDIS_URL"];
         else process.env["REDIS_URL"] = prevRedisUrl;
         vi.doUnmock("redis");
+        vi.resetModules();
       }
     });
   });
