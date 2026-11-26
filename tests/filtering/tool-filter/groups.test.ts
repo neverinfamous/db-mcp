@@ -95,6 +95,8 @@ describe("getToolGroup", () => {
     const group = getToolGroup("list_tables");
 
     expect(group).toBe("schema");
+    expect(getToolGroup("stats_windowRank")).toBe("stats");
+    expect(getAllToolNames()).toHaveLength(178);
   });
 
   it("should return undefined for unknown tool", () => {

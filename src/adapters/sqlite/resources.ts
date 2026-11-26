@@ -21,6 +21,7 @@ import {
   isSpatialiteSystemIndex,
 } from "./tools/schema/tables.js";
 import { rowString } from "../../utils/row-accessors.js";
+import { sanitizePromptInjection } from "../../utils/index.js";
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -147,11 +148,13 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
           _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
         });
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (msg.toLowerCase().includes("not found")) {
-            throw new McpError(-32002, msg);
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const sanitized = sanitizePromptInjection(rawMsg);
+        const safeMsg = typeof sanitized === "string" ? sanitized : rawMsg;
+        if (safeMsg.toLowerCase().includes("not found")) {
+          throw new McpError(-32002, safeMsg);
         }
-        throw new McpError(-32603, msg);
+        throw new McpError(-32603, safeMsg);
       }
     },
   };

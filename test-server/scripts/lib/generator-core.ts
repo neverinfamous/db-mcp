@@ -296,7 +296,11 @@ export function validateManifestEntries(
   const seenToolsByDir = new Map<string, Set<string>>();
 
   for (const entry of entries) {
-    if (path.basename(entry.filename) !== entry.filename || !entry.filename.endsWith('.md')) {
+    if (
+      path.basename(entry.filename) !== entry.filename ||
+      /[\\/]/.test(entry.filename) ||
+      !entry.filename.endsWith('.md')
+    ) {
       issues.push(
         `Invalid manifest filename '${entry.filename}' in directory '${String(entry.directory)}' (must be a single .md filename).`,
       );

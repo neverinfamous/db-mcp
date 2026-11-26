@@ -34,7 +34,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **10 AI-Powered Prompts** | Guided workflows for schema exploration, queries, analysis, optimization, migration, and hybrid search |
 | **Code Mode** | V8 isolate sandbox exposing 177+ group capabilities locally, cutting multi-step token overhead by 70–90% |
 | **Token-Optimized Payloads** | `compact`, `nodesOnly`, `maxOutliers`, `minSeverity`, and `maxInvalid` controls plus `_meta.tokenEstimate` |
-| **Dual SQLite Backends** | WASM (`sql.js`) for zero-compilation portability; Native (`better-sqlite3`) for transactions, windows, and SpatiaLite |
+| **Dual SQLite Backends** | WASM (`sql.js`) for zero-compilation portability; Native (`better-sqlite3`) for transactions, FTS5, and SpatiaLite |
 | **OAuth 2.1 + Access Control** | RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak support |
 | **Smart Tool Filtering** | 14 tool groups (13 domain + Code Mode) + 7 shortcuts keep exposed tools within IDE limits |
 | **HTTP Streaming Transport** | Streamable HTTP (`/mcp`) + legacy SSE (`/sse`) with auth, headers, rate limiting, and stateless mode |
@@ -46,9 +46,9 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 
 | Feature              | WASM (sql.js)                                                    | Native (better-sqlite3)         |
 | -------------------- | ---------------------------------------------------------------- | ------------------------------- |
-| **Group Tools**      | 151                                                              | **177**                         |
+| **Group Tools**      | 157                                                              | **177**                         |
 | **Transactions**     | ❌                                                               | ✅ 8 tools                      |
-| **Window Functions** | ❌                                                               | ✅ 6 tools                      |
+| **Window Functions** | ✅ 6 tools (JS-emulated)                                         | ✅ 6 tools (native SQL)         |
 | **SpatiaLite GIS**   | ❌                                                               | ✅ 7 tools                      |
 | **Cross-platform**   | ✅ Pure JavaScript                                               | Compiled natively in image      |
 | **Performance**      | ⚠️ Synchronous execution (Blocks Node Event Loop on heavy loads) | 🚀 High-performance, concurrent |
@@ -92,7 +92,7 @@ Add to your `~/.cursor/mcp.json` or Claude Desktop config:
 > **⭐ Code Mode** (`--tool-filter codemode`) is the recommended configuration — it exposes `sqlite_execute_code`, a V8 isolate sandbox with process-level isolation providing access to all 170+ tools' worth of capability with 70–90% token savings. See [Tool Filtering](#️-tool-filtering) for alternatives.
 
 > [!TIP]
-> **Switching backends:** The config above uses the **Native** backend (better-sqlite3, 188 MCP tools / 177 group tools). To use the **WASM** backend (sql.js, 162 MCP tools / 151 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options](#backend-options) table for feature differences.
+> **Switching backends:** The config above uses the **Native** backend (better-sqlite3, 188 MCP tools / 177 group tools). To use the **WASM** backend (sql.js, 168 MCP tools / 157 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options](#backend-options) table for feature differences.
 
 ### 3. Restart & Query!
 

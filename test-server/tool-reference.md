@@ -1,18 +1,18 @@
 <!-- AUTO_GENERATED_DOCS_START -->
 # Tool Reference
 
-Complete reference of all db-mcp tools organized by 13 domain groups + Code Mode (188 Native / 162 WASM total). Each group automatically includes Code Mode (`sqlite_execute_code`) unless explicitly excluded.
+Complete reference of all db-mcp tools organized by 13 domain groups + Code Mode (188 Native / 168 WASM total). Each group automatically includes Code Mode (`sqlite_execute_code`) unless explicitly excluded.
 
 <!-- AUTO_GENERATED_COUNTS_START -->
 ## Tool Count Taxonomy
 
 | Scope | What it includes | Native | WASM |
 | --- | --- | --- | --- |
-| **Group tools** | 13 domain groups (excluding Code Mode) | 177 | 151 |
+| **Group tools** | 13 domain groups (excluding Code Mode) | 177 | 157 |
 | **Audit tools** | Server-level audit & admin tools | 7 | 7 |
-| **Inventory** | Group + Audit | 184 | 158 |
+| **Inventory** | Group + Audit | 184 | 164 |
 | **Built-in** | server_info, server_health, list_adapters, sqlite_execute_code | 4 | 4 |
-| **MCP total** | Inventory + Built-in | 188 | 162 |
+| **MCP total** | Inventory + Built-in | 188 | 168 |
 
 <!-- AUTO_GENERATED_COUNTS_END -->
 

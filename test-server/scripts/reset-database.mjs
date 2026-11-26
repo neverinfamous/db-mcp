@@ -25,7 +25,7 @@ function killDbMcpProcesses() {
                                     execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
                                     killed++;
                                 } catch (killErr) {
-                                    if (verbose) writeWarn(`Failed to kill PID ${pid}: ${killErr.message}`);
+                                    writeWarn(`Failed to kill PID ${pid}: ${killErr.message}`);
                                 }
                             }
                         }
@@ -35,7 +35,7 @@ function killDbMcpProcesses() {
             }
         }
     } catch (procErr) {
-        if (verbose) writeWarn(`Unable to enumerate db-mcp processes: ${procErr.message}`);
+        writeWarn(`Unable to enumerate db-mcp processes: ${procErr.message}`);
     }
 }
 
@@ -260,9 +260,11 @@ else writeInfo("No existing database files found");
 writeStep(2, totalSteps, 'Creating database from seed file...');
 
 let step2Db;
+let step2Failed = false;
 try {
     mkdirSync(dirname(dbPath), { recursive: true });
     step2Db = new Database(dbPath);
+    step2Db.pragma('trusted_schema = OFF');
     const sql = readFileSync(sqlFile, 'utf-8');
     step2Db.exec(sql);
     writeSuccess("Database created using Node.js (better-sqlite3)");
@@ -273,40 +275,43 @@ try {
     } else {
         writeErr(`Failed to create database: ${err.message}`);
     }
-    process.exit(1);
+    process.exitCode = 1;
+    step2Failed = true;
 } finally {
     step2Db?.close();
 }
 
 // Seed audit snapshot
-if (!existsSync(snapshotDir)) {
-    mkdirSync(snapshotDir, { recursive: true });
+if (!step2Failed) {
+    if (!existsSync(snapshotDir)) {
+        mkdirSync(snapshotDir, { recursive: true });
+    }
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const snapshotFilename = `${timestamp}_sqlite_drop_view_seed_audit_test_view.snapshot.json.gz`;
+    const snapshot = {
+        metadata: {
+            timestamp: new Date().toISOString(),
+            tool: 'sqlite_drop_view',
+            target: 'seed_audit_test_view',
+            type: 'ddl',
+            requestId: 'seed-request-id-0000',
+            sizeBytes: 300
+        },
+        ddl: 'CREATE VIEW "seed_audit_test_view" AS SELECT 1 AS test'
+    };
+    const json = JSON.stringify(snapshot, null, 2);
+    const finalJson = json.replace('"sizeBytes": 300', `"sizeBytes": ${Buffer.byteLength(json, 'utf8')}`);
+    const compressed = gzipSync(Buffer.from(finalJson, 'utf8'));
+    writeFileSync(join(snapshotDir, snapshotFilename), compressed);
+    writeSuccess("Seeded 1 audit snapshot file");
 }
-const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-const snapshotFilename = `${timestamp}_sqlite_drop_view_seed_audit_test_view.snapshot.json.gz`;
-const snapshot = {
-    metadata: {
-        timestamp: new Date().toISOString(),
-        tool: 'sqlite_drop_view',
-        target: 'seed_audit_test_view',
-        type: 'ddl',
-        requestId: 'seed-request-id-0000',
-        sizeBytes: 300
-    },
-    ddl: 'CREATE VIEW "seed_audit_test_view" AS SELECT 1 AS test'
-};
-const json = JSON.stringify(snapshot, null, 2);
-const finalJson = json.replace('"sizeBytes": 300', `"sizeBytes": ${Buffer.byteLength(json, 'utf8')}`);
-const compressed = gzipSync(Buffer.from(finalJson, 'utf8'));
-writeFileSync(join(snapshotDir, snapshotFilename), compressed);
-writeSuccess("Seeded 1 audit snapshot file");
 
 // ============================================================================
 // Step 3: Verification
 // ============================================================================
 const quoteIdent = (name) => `"${String(name).replace(/"/g, '""')}"`;
 
-if (!skipVerify) {
+if (!skipVerify && !step2Failed) {
     writeStep(3, totalSteps, 'Verifying database...');
 
     const expectedTables = {
@@ -529,7 +534,7 @@ if (!key) {
             }
         }
     } catch (cfgErr) {
-        if (verbose) writeWarn(`Unable to read MCP config for encryption key: ${cfgErr.message}`);
+        writeWarn(`Unable to read MCP config for encryption key: ${cfgErr.message}`);
     }
 }
 
@@ -553,11 +558,11 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
             }
         }
     } catch (secErr) {
-        if (verbose) writeWarn(`Unable to read secrets file for encryption key: ${secErr.message}`);
+        writeWarn(`Unable to read secrets file for encryption key: ${secErr.message}`);
     }
 }
 
-if (encryptedCleanupFailed) {
+if (step2Failed || encryptedCleanupFailed) {
     // Error already logged and process.exitCode = 1 set
 } else if (!key) {
     writeInfo("Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)");

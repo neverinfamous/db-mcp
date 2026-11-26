@@ -380,6 +380,7 @@ describe("dynamic registerToolScopes isolation & partial fallback", () => {
         ["custom_read_tool", ["read"]],
         ["sqlite_custom_write_tool", ["write"]],
         ["custom_admin_tool", ["admin"]],
+        ["custom_multi_scope_tool", ["read", "write"]],
       ]),
     );
     expect(getRequiredScopeForTool("custom_read_tool")).toBe("read");
@@ -387,6 +388,9 @@ describe("dynamic registerToolScopes isolation & partial fallback", () => {
     expect(getRequiredScopeForTool("custom_write_tool")).toBe("write");
     expect(getRequiredScopeForTool("sqlite_custom_write_tool")).toBe("write");
     expect(getRequiredScopeForTool("custom_admin_tool")).toBe("admin");
+    expect(getRequiredScopeForTool("custom_multi_scope_tool")).toBe("read");
+
+    expect(getAccessibleTools(["read"])).toContain("stats_windowRank");
   });
 
   it("maintains fail-closed parity between live adapter tool requiredScopes and static scope sets", async () => {

@@ -1,5 +1,8 @@
 import type { ToolGroup } from "../../types/index.js";
-import { TOOL_GROUPS } from "../../filtering/tool-filter.js";
+import {
+  TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from "../../filtering/tool-filter.js";
 import { SCOPES } from "./constants.js";
 import {
   ADMIN_TOOLS,
@@ -109,14 +112,14 @@ export function getRequiredScopeForTool(toolName: string): string {
     }
 
     if (required !== undefined) {
-      if (required.includes("admin") || required.includes("full")) {
-        return "admin";
+      if (required.includes("read")) {
+        return "read";
       }
       if (required.includes("write")) {
         return "write";
       }
-      if (required.includes("read")) {
-        return "read";
+      if (required.includes("admin") || required.includes("full")) {
+        return "admin";
       }
       // Fail-closed: unrecognized scope list requires admin scope
       return "admin";
@@ -164,6 +167,13 @@ export function getAccessibleTools(scopes: string[]): string[] {
     for (const tool of groupTools) {
       if (scopesGrantToolAccess(scopes, tool)) {
         allTools.push(tool);
+      }
+    }
+    if (group === "stats") {
+      for (const wasmWindowTool of WASM_WINDOW_TOOLS) {
+        if (scopesGrantToolAccess(scopes, wasmWindowTool)) {
+          allTools.push(wasmWindowTool);
+        }
       }
     }
   }

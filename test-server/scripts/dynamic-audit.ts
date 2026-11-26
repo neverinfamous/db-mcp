@@ -122,7 +122,7 @@ function checkOnDiskParity(
     }
   }
 
-  for (const onDisk of fs.readdirSync(dirPath)) {
+  for (const onDisk of fs.readdirSync(dirPath).sort((a, b) => a.localeCompare(b))) {
     if (!onDisk.endsWith('.md')) continue;
     if (!expectedFiles.has(onDisk) && !ALLOWED_NON_MANIFEST_FILES.has(onDisk)) {
       issues.push(`Orphan markdown file on disk: ${dir}/${onDisk}`);
@@ -138,7 +138,7 @@ function checkUnusedPartials(): string[] {
     TEST_FILES.map((e) => e.contentPartial).filter((p): p is string => Boolean(p)),
   );
   const issues: string[] = [];
-  for (const file of fs.readdirSync(CONTENT_DIR)) {
+  for (const file of fs.readdirSync(CONTENT_DIR).sort((a, b) => a.localeCompare(b))) {
     if (file.endsWith('.md') && !referenced.has(file)) {
       issues.push(`Unused content partial in test-server/scripts/content/: ${file}`);
     }
@@ -152,7 +152,10 @@ const HARDCODED_USER_PATH_RE =
 
 /** Recursively collects auditable files under a root directory. */
 function collectFilesForPathAudit(dir: string, out: string[]): void {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name === '.git') continue;
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {

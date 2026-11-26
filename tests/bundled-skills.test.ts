@@ -9,6 +9,9 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createSqliteAdapter } from "../src/adapters/sqlite/sqlite-adapter.js";
+import { createNativeSqliteAdapter } from "../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { getToolGroup } from "../src/filtering/tool-filter.js";
 
 const BUNDLED_SKILLS = ["sqlite", "opentelemetry"] as const;
 const DOC_FILES_WITH_CLI_FLAGS = [
@@ -198,18 +201,68 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
     }
   });
 
-  it("avoids hardcoded host paths and RFC1918 IPs in examples/observability/*", () => {
+  it("avoids hardcoded host paths and RFC1918 IPs in examples/observability/**", () => {
     const obsDir = resolve(ROOT_DIR, "examples", "observability");
-    for (const entry of readdirSync(obsDir, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
-      const content = readFileSync(resolve(obsDir, entry.name), "utf8");
-      expect(content, `${entry.name} leaked Windows user path`).not.toMatch(/C:\\Users\\/i);
-      expect(content, `${entry.name} leaked Linux home path`).not.toMatch(/\/home\/[^/\s]+/i);
-      expect(content, `${entry.name} leaked macOS user path`).not.toMatch(/\/Users\/[^/\s]+/i);
-      expect(content, `${entry.name} leaked WSL mount path`).not.toMatch(/\/mnt\/[a-z]\//i);
-      expect(content, `${entry.name} leaked RFC1918 IP`).not.toMatch(
+    const collectFiles = (dir: string): string[] => {
+      const files: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      )) {
+        const fullPath = resolve(dir, entry.name);
+        if (entry.isDirectory()) {
+          files.push(...collectFiles(fullPath));
+        } else if (entry.isFile()) {
+          files.push(fullPath);
+        }
+      }
+      return files;
+    };
+
+    for (const filePath of collectFiles(obsDir)) {
+      const content = readFileSync(filePath, "utf8");
+      expect(content, `${filePath} leaked Windows user path`).not.toMatch(/C:\\Users\\/i);
+      expect(content, `${filePath} leaked Linux home path`).not.toMatch(/\/home\/[^/\s]+/i);
+      expect(content, `${filePath} leaked macOS user path`).not.toMatch(/\/Users\/[^/\s]+/i);
+      expect(content, `${filePath} leaked WSL mount path`).not.toMatch(/\/mnt\/[a-z]\//i);
+      expect(content, `${filePath} leaked RFC1918 IP`).not.toMatch(
         /\b(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)\b/,
       );
+    }
+  });
+
+  it("maintains live Native (178 adapter / 188 MCP) and WASM (158 adapter / 168 MCP) tool parity with getToolGroup()", async () => {
+    const wasmAdapter = createSqliteAdapter();
+    const nativeAdapter = createNativeSqliteAdapter();
+    let wasmConnected = false;
+    let nativeConnected = false;
+    try {
+      await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      wasmConnected = true;
+      await nativeAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      nativeConnected = true;
+
+      const wasmTools = wasmAdapter.getToolDefinitions();
+      const nativeTools = nativeAdapter.getToolDefinitions();
+
+      expect(wasmTools).toHaveLength(158);
+      expect(nativeTools).toHaveLength(178);
+      expect(new Set(wasmTools.map((t) => t.name)).size).toBe(158);
+      expect(new Set(nativeTools.map((t) => t.name)).size).toBe(178);
+
+      for (const tool of [...wasmTools, ...nativeTools]) {
+        const baseName = tool.name.startsWith("sqlite_")
+          ? tool.name.slice(7)
+          : tool.name;
+        expect(
+          getToolGroup(baseName),
+          `Live tool '${tool.name}' missing from getToolGroup()`,
+        ).toBeDefined();
+      }
+    } finally {
+      await Promise.allSettled([
+        wasmConnected ? wasmAdapter.disconnect() : Promise.resolve(),
+        nativeConnected ? nativeAdapter.disconnect() : Promise.resolve(),
+      ]);
     }
   });
 });

@@ -30,10 +30,20 @@ import type {
   ToolDefinition,
 } from "../types/index.js";
 
-import { META_GROUPS, ALL_TOOL_GROUPS, TOOL_GROUPS } from "./tool-constants.js";
+import {
+  META_GROUPS,
+  ALL_TOOL_GROUPS,
+  TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from "./tool-constants.js";
 
 // Re-export for backwards compatibility
-export { META_GROUPS, TOOL_GROUPS, ALL_TOOL_GROUPS } from "./tool-constants.js";
+export {
+  META_GROUPS,
+  TOOL_GROUPS,
+  ALL_TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from "./tool-constants.js";
 
 /**
  * Cached list of all tool names
@@ -70,6 +80,9 @@ function getToolToGroupMap(): Map<string, ToolGroup> {
     for (const tool of TOOL_GROUPS[group]) {
       toolToGroupMap.set(tool, group);
     }
+  }
+  for (const wasmWindowTool of WASM_WINDOW_TOOLS) {
+    toolToGroupMap.set(wasmWindowTool, "stats");
   }
   return toolToGroupMap;
 }

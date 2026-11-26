@@ -6,7 +6,11 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createNativeSqliteAdapter } from "../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteAdapter } from "../src/adapters/sqlite/sqlite-adapter.js";
 import { toolNameToMethodName } from "../src/codemode/api.js";
-import { ALL_TOOL_GROUPS, TOOL_GROUPS } from "../src/filtering/tool-constants.js";
+import {
+  ALL_TOOL_GROUPS,
+  TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from "../src/filtering/tool-constants.js";
 import { parseToolFilter } from "../src/filtering/tool-filter.js";
 import { registerBuiltInTools } from "../src/server/registration/built-in-tools.js";
 import { registerAdminTools } from "../src/server/registration/admin-tools.js";
@@ -89,11 +93,15 @@ async function generateDocs(): Promise<void> {
         .filter(([group]) => group !== "codemode")
         .flatMap(([, names]) => names.map((name) => `sqlite_${name}`)),
     );
+    const wasmWindowToolNames = new Set(
+      WASM_WINDOW_TOOLS.map((name) => `sqlite_${name}`),
+    );
     const nativeGroupTools = nativeTools.filter((t) =>
       canonicalGroupToolNames.has(t.name),
     );
-    const wasmGroupTools = wasmTools.filter((t) =>
-      canonicalGroupToolNames.has(t.name),
+    const wasmGroupTools = wasmTools.filter(
+      (t) =>
+        canonicalGroupToolNames.has(t.name) || wasmWindowToolNames.has(t.name),
     );
     const domainGroupCount = ALL_TOOL_GROUPS.filter(
       (g) => g !== "codemode",

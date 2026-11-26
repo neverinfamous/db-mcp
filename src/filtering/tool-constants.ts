@@ -10,7 +10,7 @@
  *   monitoring: 5 tools (monitoring/locks.ts, monitoring/stats.ts)
  *   json: 25 tools (json-operations/crud+query+transform+security+diff.ts, json-helpers/read+write.ts)
  *   text: 15 WASM / 20 Native (text/regex+formatting+search+validate+sentiment.ts, fts.ts)
- *   stats: 14 WASM / 20 Native (stats/basic+advanced.ts, native: window.ts)
+ *   stats: 20 tools (14 core stats + 6 Native window_* / 6 WASM JS-emulated stats_window*)
  *   vector: 11 tools (vector/storage+search+metadata.ts)
  *   admin: 26 tools (admin/backup+verify+pragma+reindex+wal.ts, virtual/vtable+extensions+analysis.ts)
  *   transactions: 8 Native (native: transactions.ts)
@@ -18,17 +18,17 @@
  *   introspection: 10 tools (introspection/graph/tools.ts, analysis/constraints+risks+snapshot+diff.ts, diagnostics/storage+indexes+query-plan.ts)
  *   migration: 6 tools (migration/tracking.ts) — opt-in
  *   codemode: 1 tool (codemode.ts)
- *   Subtotal: 151 WASM / 177 Native (excluding Code Mode)
+ *   Subtotal: 157 WASM / 177 Native (excluding Code Mode)
  *
  * AUDIT & ADMIN TOOLS (server-level, MCP-only — NOT exposed in Code Mode):
  *   7 tools (server/registration/audit-tools/*, admin-tools.ts)
  *
  * TOOL COUNT TAXONOMY:
- *   Group tools:  177 Native / 151 WASM  (13 domain groups excluding Code Mode)
+ *   Group tools:  177 Native / 157 WASM  (13 domain groups excluding Code Mode)
  *   Audit tools:    7 Native /   7 WASM  (MCP-only)
- *   Inventory:    184 Native / 158 WASM  (Group + Audit)
+ *   Inventory:    184 Native / 164 WASM  (Group + Audit)
  *   Built-in:       4 /   4              (server_info, health, adapters, execute_code)
- *   MCP total:    188 Native / 162 WASM  (tools/list response)
+ *   MCP total:    188 Native / 168 WASM  (tools/list response)
  */
 
 import type { ToolGroup, MetaGroup } from "../types/index.js";
@@ -283,6 +283,19 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
 };
 
 /**
+ * JS-emulated window tools exposed on WASM (`SqliteAdapter`) under the `stats` group.
+ * Kept separate from `TOOL_GROUPS.stats` so `TOOL_GROUPS` remains the 178-tool Native superset.
+ */
+export const WASM_WINDOW_TOOLS = [
+  "stats_windowRowNumber",
+  "stats_windowRank",
+  "stats_windowLagLead",
+  "stats_windowRunningTotal",
+  "stats_windowMovingAvg",
+  "stats_windowNtile",
+] as const;
+
+/**
  * Meta-groups that expand to multiple tool groups.
  * These provide shortcuts for common use cases.
  */
@@ -290,7 +303,7 @@ export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
   // General development - Core + Schema + JSON (+ Code Mode = 55)
   starter: ["core", "schema", "json", "codemode"],
 
-  // Data analysis - Core + Stats (+ Code Mode = 28 WASM / 34 Native)
+  // Data analysis - Core + Stats (+ Code Mode = 34)
   analytics: ["core", "stats", "codemode"],
 
   // Search workloads - Core + Text + Vector (+ Code Mode = 40 WASM / 45 Native)
@@ -305,7 +318,7 @@ export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
   // Bare minimum - Core (+ Code Mode = 14)
   minimal: ["core", "codemode"],
 
-  // All group tools enabled (177 Native / 151 WASM — see TOOL COUNT TAXONOMY above)
+  // All group tools enabled (177 Native / 157 WASM — see TOOL COUNT TAXONOMY above)
   full: [
     "core",
     "json",

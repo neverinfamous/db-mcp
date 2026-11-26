@@ -470,20 +470,20 @@ catch (error) {
 
 | Scope | What it includes | Native | WASM |
 | --- | --- | --- | --- |
-| **Group tools** | 13 domain groups (excluding Code Mode) | 177 | 151 |
+| **Group tools** | 13 domain groups (excluding Code Mode) | 177 | 157 |
 | **Audit tools** | Server-level audit & admin tools | 7 | 7 |
-| **Inventory** | Group + Audit | 184 | 158 |
+| **Inventory** | Group + Audit | 184 | 164 |
 | **Built-in** | server_info, server_health, list_adapters, sqlite_execute_code | 4 | 4 |
-| **MCP total** | Inventory + Built-in | 188 | 162 |
+| **MCP total** | Inventory + Built-in | 188 | 168 |
 
 <!-- AUTO_GENERATED_COUNTS_END -->
 
 | File / Directory                             | Purpose                                                                                                                                                    |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/AGENT_README.md`                | Agent testing orchestration guide                                                                                                                          |
-| `test-server/test-database.sql`              | Seed DDL+DML (10 tables, ~400 rows)                                                                                                                        |
+| `test-server/test-database.sql`              | Seed DDL+DML (26 user objects: 21 tables, 3 FTS5 virtual tables, 2 views)                                                                                 |
 | `test-server/scripts/reset-database.mjs`     | Reset script — drops + re-seeds `test.db`                                                                                                                  |
-| `test-server/tool-reference.md`              | Tool inventory (184N/158W group+audit; 188N/162W MCP total) with [Tool Count Taxonomy](tool-reference.md#tool-count-taxonomy) and descriptions |
+| `test-server/tool-reference.md`              | Tool inventory (184N/164W group+audit; 188N/168W MCP total) with [Tool Count Taxonomy](tool-reference.md#tool-count-taxonomy) and descriptions |
 | `test-server/test-preflight.md`              | Pre-test verification checklist                                                                                                                            |
 | `test-server/test-codemode/`                 | 1 deterministic Code Mode integration checklist + coordinator + AGENT_README                                                                               |
 | `test-server/test-advanced/`                 | 91 deterministic Code Mode second-pass stress checklists + coordinator + AGENT_README                                                                      |

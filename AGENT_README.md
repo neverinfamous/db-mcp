@@ -13,14 +13,14 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 ## 📁 Agent Navigation Guide
 
 - **Directory Structure & Code Map**: Check [`test-server/code-map.md`](test-server/code-map.md) for a comprehensive directory layout, handler mapping, error hierarchy, and key constants. **This is your SSoT for navigating the repository.**
-- **Tool Reference**: Check [`test-server/tool-reference.md`](test-server/tool-reference.md) for the inventory of all 177+ group tools (188 Native / 162 WASM total MCP tools) across 13 domain groups + Code Mode.
+- **Tool Reference**: Check [`test-server/tool-reference.md`](test-server/tool-reference.md) for the inventory of all 177+ group tools (188 Native / 168 WASM total MCP tools) across 13 domain groups + Code Mode.
 
 ## 🔧 Architecture & Development Rules
 
 1. **Structured Errors Only**: Use `formatHandlerError()` for tool handlers. Throw typed errors like `ValidationError`, `ResourceNotFoundError` from `src/utils/errors/index.js`.
 2. **Output Schemas**: All output schemas are centralized in `src/adapters/sqlite/schemas/`. Do NOT use inline `z.object()` in handlers. All schemas must extend `ErrorFieldsMixin.shape`.
 3. **Parameter Validation**: All numeric params use `z.preprocess(coerceNumber, ...)`. Array params coerce non-arrays to empty arrays for SDK `.partial()` compatibility.
-4. **WASM vs Native**: Features like transactions, window functions, and SpatiaLite are Native (`better-sqlite3`) only. The WASM adapter gracefully degrades (e.g., returning structured errors for unsupported admin tools). Ensure you handle these skips appropriately during testing.
+4. **WASM vs Native**: Features like transactions, FTS5, and SpatiaLite are Native (`better-sqlite3`) only; window functions work on both Native (`sqlite_window_*`) and WASM (JS-emulated `sqlite_stats_window*`). The WASM adapter gracefully degrades (e.g., returning structured errors for unsupported admin tools). Ensure you handle these skips appropriately during testing.
 5. **No hardcoded versions**: `src/version.ts` reads from `package.json` at runtime. Both adapters `import { VERSION }`.
 6. **Code Mode Guard**: Code mode `isWriteTool()` uses fail-closed logic (`readOnlyHint === true`). Tools without annotations are blocked in readonly mode.
 7. **Instruction Generation**: When updating help resources in `src/constants/server-instructions/markdown/*.md`, run `pnpm run generate:instructions` to regenerate `src/constants/server-instructions/*.ts`.
@@ -36,7 +36,7 @@ The project has a robust testing framework located in `test-server/` (generated 
 
 - **Determinative Testing (Zero Fuzzing — Strict Schema Adherence)**:
   - **Code Mode Logic**: [`test-server/test-codemode/AGENT_README.md`](test-server/test-codemode/AGENT_README.md) - Sandbox isolation, fail-closed `readonly`, multi-step workflows, and JS-to-SQLite type fidelity via `sqlite_execute_code` ONLY.
-  - **Advanced Stress**: [`test-server/test-advanced/AGENT_README.md`](test-server/test-advanced/AGENT_README.md) - Second-pass edge cases, boundary testing, Native (`188`) vs. WASM (`162`) parity, and payload optimization via `sqlite_execute_code` ONLY.
+  - **Advanced Stress**: [`test-server/test-advanced/AGENT_README.md`](test-server/test-advanced/AGENT_README.md) - Second-pass edge cases, boundary testing, Native (`188`) vs. WASM (`168`) parity, and payload optimization via `sqlite_execute_code` ONLY.
   - **Direct Tool Group Audits**: [`test-server/test-tool-groups/AGENT_README.md`](test-server/test-tool-groups/AGENT_README.md) - Exhaustive happy path, boundary, Direct-vs-Code-Mode isolation, and structured domain errors via direct `sqlite_*` MCP calls ONLY.
 - **Fuzzy Testing (Thorough Fuzzing & Anti-Hallucination)**:
   - **Code Mode Fuzzing**: [`test-server/test-usability/AGENT_README.md`](test-server/test-usability/AGENT_README.md) - Positional/alias/type/wrapper/identifier/readonly fuzzing via `sqlite_execute_code` ONLY.

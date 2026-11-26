@@ -11,6 +11,7 @@ import {
 import { registerBuiltInTools } from "../../src/server/registration/built-in-tools.js";
 import { registerDiffBackupTool } from "../../src/server/registration/audit-tools/backup/diff-backup.js";
 import { registerGetBackupTool } from "../../src/server/registration/audit-tools/backup/get-backup.js";
+import { registerListBackupsTool } from "../../src/server/registration/audit-tools/backup/list-backups.js";
 import { registerRestoreBackupTool } from "../../src/server/registration/audit-tools/backup/restore-backup.js";
 import { registerAuditSearchTool } from "../../src/server/registration/audit-tools/search.js";
 import { registerAuditResource } from "../../src/server/registration/audit-tools/resource.js";
@@ -876,6 +877,40 @@ describe("Audit Backup Tool Hardening", () => {
       const suggestion = String(res.structuredContent["suggestion"] ?? "");
       expect(suggestion).toContain('"warning"');
       expect(suggestion).not.toMatch(/"warn"(?!ing)/);
+    });
+
+    it("wraps sqlite_audit_list_backups success and validation error outputs in <database_output> fencing", async () => {
+      const fakeManager = {
+        listSnapshots: vi.fn().mockResolvedValue({
+          snapshots: [
+            {
+              filename: "snap.snapshot.json.gz",
+              timestamp: "2026-01-01T00:00:00Z",
+              tool: "sqlite_drop_table",
+              target: "users",
+              type: "ddl",
+              sizeBytes: 42,
+            },
+          ],
+          total: 1,
+        }),
+      } as unknown as BackupManager;
+
+      const listHandler = captureToolHandler((server) =>
+        registerListBackupsTool(server, fakeManager),
+      );
+
+      const okRes = await listHandler({ limit: 5, offset: 0 });
+      expect(okRes.isError).toBeUndefined();
+      expect(okRes.content[0]?.text).toContain("<database_output>");
+      expect(okRes.content[0]?.text).toContain("</database_output>");
+      expect(okRes.structuredContent["count"]).toBe(1);
+
+      const errRes = await listHandler({ limit: "not-a-number" });
+      expect(errRes.isError).toBe(true);
+      expect(errRes.content[0]?.text).toContain("<database_output>");
+      expect(errRes.content[0]?.text).toContain("</database_output>");
+      expect(errRes.structuredContent["success"]).toBe(false);
     });
   });
 });

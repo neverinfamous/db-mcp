@@ -36,7 +36,7 @@
 | **10 AI-Powered Prompts**        | Guided workflows for schema exploration, query building, data analysis, optimization, migration, debugging, and hybrid FTS5 + vector search                                                                                                                                                                                                                                                                                                                                        |
 | **Code Mode**                    | **Massive Token Savings:** Execute complex, multi-step operations inside a **V8 isolate sandbox** with process-level isolation and hard timeouts. Instead of spending thousands of tokens on back-and-forth tool calls, Code Mode exposes all 180+ capabilities locally, reducing token overhead by 70–90% and supercharging AI agent reasoning                                                                                                                                    |
 | **Token-Optimized Payloads**     | Every tool response is designed for minimal token footprint with `_meta.tokenEstimate` on every response so agents know their token cost. Tools include `compact`, `nodesOnly`, `maxOutliers`, `minSeverity`, and `maxInvalid` parameters where applicable — letting agents control response size without losing data access                                                                                                                                                       |
-| **Dual SQLite Backends**         | WASM (sql.js) for zero-compilation portability, Native (better-sqlite3) for high-performance concurrent execution with full features including transactions, window functions, and SpatiaLite GIS                                                                                                                                                                                                                                                                                  |
+| **Dual SQLite Backends**         | WASM (sql.js) for zero-compilation portability, Native (better-sqlite3) for high-performance concurrent execution with full features including transactions, FTS5, and SpatiaLite GIS (window functions work on both backends)                                                                                                                                                                                                                                                                      |
 | **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak integration                                                                                                                                                                                                                                                                                                                         |
 | **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                              |
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) for modern clients + legacy SSE (`/sse`) for backward compatibility — both protocols supported simultaneously with security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                       |
@@ -103,7 +103,7 @@ Or with **WASM backend** (sql.js — cross-platform, no compilation required):
 node dist/cli.js --transport stdio --sqlite ./database.db
 ```
 
-> **Backend Choice:** Use `--sqlite-native` for full native features (transactions, window functions, SpatiaLite). Use `--sqlite` for WASM mode (no native dependencies).
+> **Backend Choice:** Use `--sqlite-native` for full native features (transactions, FTS5, SpatiaLite, native SQL window functions). Use `--sqlite` for WASM mode (no native dependencies; includes JS-emulated window functions).
 
 ### Verify It Works
 
@@ -204,17 +204,17 @@ Specify exactly the groups you need:
 
 ### Shortcuts (Predefined Bundles)
 
-> **Note:** Native includes FTS5 (5), window functions (6), transactions (8), and SpatiaLite (7) not available in WASM.
+> **Note:** Native includes FTS5 (5), transactions (8), and SpatiaLite (7) not available in WASM. Window functions (6) work on both backends (`sqlite_window_*` on Native; JS-emulated `sqlite_stats_window*` on WASM).
 
 | Shortcut     | WASM    | Native  | + Built-in | What's Included                          |
 | ------------ | ------- | ------- | ---------- | ---------------------------------------- |
 | `starter`    | **54**  | **54**  | +4         | Core, Schema, JSON                       |
-| `analytics`  | 27      | 33      | +4         | Core, Stats                              |
+| `analytics`  | 33      | 33      | +4         | Core, Stats                              |
 | `search`     | 39      | 44      | +4         | Core, Text, Vector                       |
 | `spatial`    | 28      | 35      | +4         | Core, Geo, Vector                        |
 | `dev-schema` | 45      | 45      | +4         | Core, Schema, Introspection, Migration   |
 | `minimal`    | 13      | 13      | +4         | Core only                                |
-| `full`       | 151     | 177     | +4 (+7*)   | Everything enabled (*7 audit/admin tools) |
+| `full`       | 157     | 177     | +4 (+7*)   | Everything enabled (*7 audit/admin tools) |
 
 ### Tool Groups (14 Available: 13 Domain + Code Mode)
 
@@ -226,7 +226,7 @@ Specify exactly the groups you need:
 | `schema`        | 16   | 16     | +4         | Tables, indexes, triggers, views, DDL      |
 | `json`          | 25   | 25     | +4         | JSON/JSONB operations, analysis            |
 | `text`          | 15   | 20     | +4         | Text processing + FTS5 + advanced search   |
-| `stats`         | 14   | 20     | +4         | Descriptive, inference, window functions   |
+| `stats`         | 20   | 20     | +4         | Descriptive, inference, window functions   |
 | `performance`   | 6    | 6      | +4         | Query plans, bloat, anomaly & schema risks |
 | `monitoring`    | 5    | 5      | +4         | Locks, WAL size, memory, compile options   |
 | `vector`        | 11   | 11     | +4         | Vector storage, similarity search          |
@@ -501,7 +501,7 @@ Add to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 ```
 
 > [!TIP]
-> **Switching backends:** The config above uses the **Native** backend (better-sqlite3, 188 MCP tools / 177 group tools). To use the **WASM** backend (sql.js, 162 MCP tools / 151 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options table in DOCKER_README](DOCKER_README.md#backend-options) for feature differences.
+> **Switching backends:** The config above uses the **Native** backend (better-sqlite3, 188 MCP tools / 177 group tools). To use the **WASM** backend (sql.js, 168 MCP tools / 157 group tools, zero native dependencies), change `--sqlite-native` to `--sqlite` in the args array. See the [Backend Options table in DOCKER_README](DOCKER_README.md#backend-options) for feature differences.
 
 **Variants** (modify the `args` array above):
 

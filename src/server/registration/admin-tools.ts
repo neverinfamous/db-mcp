@@ -114,10 +114,17 @@ function handleServerConfigArgs(args: unknown): AdminTextResponse {
     return handleSetServerConfig(parsed.setting, parsed.value);
   } catch (error) {
     const structured = formatHandlerError(error);
+    const sanitized = sanitizePromptInjection(structured);
+    const safeStructured =
+      typeof sanitized === "object" && sanitized !== null
+        ? { ...sanitized }
+        : { ...structured };
     return {
-      content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
+      content: [
+        { type: "text", text: JSON.stringify(safeStructured, null, 2) },
+      ],
       isError: true,
-      structuredContent: { ...structured },
+      structuredContent: safeStructured,
     };
   }
 }

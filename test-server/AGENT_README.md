@@ -15,7 +15,7 @@
 | **Tool Taxonomy** | `src/filtering/tool-constants.ts` | The ultimate source of truth (SSoT) for tool mapping. |
 | **SSoT Manifest** | `scripts/test-manifest.ts` | Manifest defining all 365 checklist splits across the 5 testing suites. |
 | **Dynamic & SSoT Auditors** | `scripts/verify-ssot.ts`, `scripts/dynamic-audit.ts` | Verify 100% tool parity (`178` total: `177` group tools + `sqlite_execute_code`) and strict deterministic-vs-fuzzing taxonomy. |
-| **Reference** | [`tool-reference.md`](tool-reference.md) | Generated catalog of all `178` tools (`188` Native / `162` WASM total MCP tools). |
+| **Reference** | [`tool-reference.md`](tool-reference.md) | Generated catalog of all `178` tools (`188` Native / `168` WASM total MCP tools). |
 
 ## Test Scopes & Locations (Strict Determinative vs. Fuzzy Separation)
 

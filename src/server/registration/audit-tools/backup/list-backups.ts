@@ -2,9 +2,6 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { scopesGrantToolAccess } from "../../../../auth/scopes/enforcement.js";
-import { getAuthContext } from "../../../../auth/auth-context.js";
-import { InsufficientScopeError } from "../../../../auth/errors.js";
 import {
   AuditListBackupsSchema,
   AuditListBackupsValidationSchema,
@@ -16,34 +13,24 @@ import {
   sanitizePromptInjection,
 } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
-import { redactPayloadStrings, type AuditToolJsonResponse } from "../helpers.js";
+import {
+  assertAuditToolScope,
+  formatAuditToolError,
+  formatAuditToolSuccess,
+  redactPayloadStrings,
+  type AuditToolJsonResponse,
+} from "../helpers.js";
 
 async function executeListBackups(
   args: unknown,
   backupManager: BackupManager,
 ): Promise<AuditToolJsonResponse> {
-  const authCtx = getAuthContext();
-  if (
-    authCtx &&
-    !scopesGrantToolAccess(authCtx.scopes, "sqlite_audit_list_backups")
-  ) {
-    throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
-  }
+  assertAuditToolScope("sqlite_audit_list_backups");
   let parsed;
   try {
     parsed = AuditListBackupsValidationSchema.parse(args ?? {});
   } catch (error: unknown) {
-    const structured = formatHandlerError(error);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify(structured, null, 2),
-        },
-      ],
-      isError: true,
-      structuredContent: { ...structured },
-    };
+    return formatAuditToolError({ ...formatHandlerError(error) });
   }
 
   const limit = parsed.limit ?? 10;
@@ -59,28 +46,15 @@ async function executeListBackups(
     totalCount: total,
   };
   const sanitizedResult = sanitizePromptInjection(redactPayloadStrings(result));
-  const tokenEstimate = estimateTokens(
-    JSON.stringify(sanitizedResult),
-    "json",
+  const payload =
+    typeof sanitizedResult === "object" && sanitizedResult !== null
+      ? { ...sanitizedResult }
+      : {};
+  const tokenEstimate = estimateTokens(JSON.stringify(payload), "json");
+  return formatAuditToolSuccess(
+    payload,
+    JSON.stringify({ ...payload, _meta: { tokenEstimate } }, null, 2),
   );
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify(
-          typeof sanitizedResult === "object" && sanitizedResult !== null
-            ? { ...sanitizedResult, _meta: { tokenEstimate } }
-            : { _meta: { tokenEstimate } },
-          null,
-          2,
-        ),
-      },
-    ],
-    structuredContent:
-      typeof sanitizedResult === "object" && sanitizedResult !== null
-        ? { ...sanitizedResult }
-        : {},
-  };
 }
 
 export function registerListBackupsTool(
