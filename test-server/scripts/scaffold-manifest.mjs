@@ -14,14 +14,22 @@ function parseCliArgs(argv) {
             endOfOptions = true;
             continue;
         }
-        console.error(
+        throw new Error(
             `Unknown or unexpected argument: ${arg}. Usage: pnpm exec tsx test-server/scripts/scaffold-manifest.mjs`,
         );
-        process.exit(1);
     }
 }
 
-parseCliArgs(process.argv.slice(2));
+let parseOk = true;
+try {
+    parseCliArgs(process.argv.slice(2));
+} catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+    parseOk = false;
+}
+
+if (parseOk) {
 
 const PER_GROUP_DIRS = ['test-usability', 'test-advanced', 'test-tool-groups'];
 const SUITE_SPECS = PER_GROUP_DIRS.map((directory) => ({
@@ -80,3 +88,4 @@ const content = `import { TestFileEntry } from './lib/types.ts';\n\nexport const
 
 fs.writeFileSync(path.join(__dirname, 'test-manifest.ts'), content);
 console.log('test-manifest.ts scaffolded.');
+}

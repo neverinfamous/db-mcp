@@ -8,6 +8,7 @@ import { logger } from "../../../utils/logger/index.js";
 import {
   registerToolScopes,
 } from "../../../auth/scopes/enforcement.js";
+import { registerToolScope } from "../../../auth/scope-map.js";
 import { registerListBackupsTool } from "./backup/list-backups.js";
 import { registerGetBackupTool } from "./backup/get-backup.js";
 import { registerCleanupTool } from "./backup/cleanup.js";
@@ -61,6 +62,9 @@ export function registerAuditBackupTools(
   registerToolScopes(
     new Map(registered.map((toolName) => [toolName, ["admin", "full"]])),
   );
+  for (const toolName of registered) {
+    registerToolScope(toolName, "admin");
+  }
 
   logger.info(`Registered audit backup tools: ${registered.join(", ")}`, {
     module: "AUDIT",

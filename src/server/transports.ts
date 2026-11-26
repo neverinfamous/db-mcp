@@ -64,7 +64,7 @@ export async function startServerTransport(
       return await startHttp(config, server, serverFactory);
     case "sse":
       throw new DbMcpError(
-        "Unsupported transport: sse (use 'http' for Streamable HTTP and legacy SSE)",
+        "Unsupported transport: sse (use 'http' for Streamable HTTP)",
         "SERVER_START_FAILED",
         ErrorCategory.CONFIGURATION,
       );

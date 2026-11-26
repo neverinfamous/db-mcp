@@ -318,7 +318,7 @@ export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
   // Bare minimum - Core (+ Code Mode = 14)
   minimal: ["core", "codemode"],
 
-  // All group tools enabled (177 Native / 157 WASM — see TOOL COUNT TAXONOMY above)
+  // All group tools enabled (178 Native / 158 WASM — see TOOL COUNT TAXONOMY above)
   full: [
     "core",
     "json",

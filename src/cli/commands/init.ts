@@ -123,7 +123,7 @@ async function runInteractiveWizard(): Promise<InitWizardState> {
     message: "Which transport protocol will this server use?",
     options: [
       { value: "stdio", label: "stdio (Local integrations, Claude Desktop)" },
-      { value: "http", label: "http (Networked, Streamable HTTP & legacy SSE)" },
+      { value: "http", label: "http (Networked, Streamable HTTP)" },
     ],
   });
   if (p.isCancel(transport)) {
@@ -137,8 +137,8 @@ async function runInteractiveWizard(): Promise<InitWizardState> {
       message: "What port should the server listen on?",
       defaultValue: "3000",
       validate: (val: string | undefined) => {
-        if (!val) return;
-        if (!/^\d+$/.test(val)) return "Please enter a valid numeric port";
+        if (!val || val.trim() === "") return "Please enter a valid numeric port";
+        if (!/^[1-9]\d*$/.test(val)) return "Please enter a valid numeric port (no leading zeros)";
         const num = parseInt(val, 10);
         if (num < 1 || num > 65535) return "Port must be between 1 and 65535";
         return;

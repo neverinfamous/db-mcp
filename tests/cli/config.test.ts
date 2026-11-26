@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { McpServerConfigSchema } from "../../src/cli/schema.js";
 import { StartOptionsSchema } from "../../src/cli/core/start.js";
+import { setConfigValue } from "../../src/cli/core/config.js";
 
 describe("CLI Configuration & Dumping", () => {
   const tempDir = path.join(process.cwd(), "temp-cli-tests");
@@ -154,5 +155,11 @@ databases:
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: "0" }).success).toBe(true);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: -1 }).success).toBe(false);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: 86401 }).success).toBe(false);
+  });
+
+  it("rejects blank config paths on direct setConfigValue calls", async () => {
+    await expect(
+      setConfigValue("port", "3001", { config: "   " }),
+    ).rejects.toThrow("Config path cannot be blank");
   });
 });

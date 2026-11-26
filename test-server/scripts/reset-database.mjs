@@ -31,7 +31,7 @@ const writeStep = (step, total, msg) => console.log(`\n${c.cyan}[${step}/${total
 const writeSuccess = (msg) => console.log(`  ${c.green}[OK]${c.reset} ${msg}`);
 const writeInfo = (msg) => console.log(`  ${c.gray}--> ${msg}${c.reset}`);
 const writeWarn = (msg) => console.log(`  ${c.yellow}[!]${c.reset} ${msg}`);
-const writeErr = (msg) => console.log(`  ${c.red}[X]${c.reset} ${msg}`);
+const writeErr = (msg) => console.error(`  ${c.red}[X]${c.reset} ${msg}`);
 
 // Parse arguments
 const args = process.argv.slice(2);
@@ -110,7 +110,7 @@ const isAssociatedArtifact = (file) => {
         file === `${encryptedBaseName}-shm` ||
         file === `${encryptedBaseName}-journal`
     ) {
-        return true;
+        return false;
     }
     const isBackupExt =
         file.endsWith('.db') ||
@@ -263,27 +263,32 @@ try {
 
 // Seed audit snapshot only when resetting the default test.db
 if (isDefaultDbPath && !step2Failed) {
-    if (!existsSync(snapshotDir)) {
-        mkdirSync(snapshotDir, { recursive: true });
+    try {
+        if (!existsSync(snapshotDir)) {
+            mkdirSync(snapshotDir, { recursive: true });
+        }
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const snapshotFilename = `${timestamp}_sqlite_drop_view_seed_audit_test_view.snapshot.json.gz`;
+        const snapshot = {
+            metadata: {
+                timestamp: new Date().toISOString(),
+                tool: 'sqlite_drop_view',
+                target: 'seed_audit_test_view',
+                type: 'ddl',
+                requestId: 'seed-request-id-0000',
+                sizeBytes: 300
+            },
+            ddl: 'CREATE VIEW "seed_audit_test_view" AS SELECT 1 AS test'
+        };
+        const json = JSON.stringify(snapshot, null, 2);
+        const finalJson = json.replace('"sizeBytes": 300', `"sizeBytes": ${Buffer.byteLength(json, 'utf8')}`);
+        const compressed = gzipSync(Buffer.from(finalJson, 'utf8'));
+        writeFileSync(join(snapshotDir, snapshotFilename), compressed);
+        writeSuccess("Seeded 1 audit snapshot file");
+    } catch (snapErr) {
+        writeErr(`Failed to seed audit snapshot: ${snapErr.message}`);
+        process.exitCode = 1;
     }
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const snapshotFilename = `${timestamp}_sqlite_drop_view_seed_audit_test_view.snapshot.json.gz`;
-    const snapshot = {
-        metadata: {
-            timestamp: new Date().toISOString(),
-            tool: 'sqlite_drop_view',
-            target: 'seed_audit_test_view',
-            type: 'ddl',
-            requestId: 'seed-request-id-0000',
-            sizeBytes: 300
-        },
-        ddl: 'CREATE VIEW "seed_audit_test_view" AS SELECT 1 AS test'
-    };
-    const json = JSON.stringify(snapshot, null, 2);
-    const finalJson = json.replace('"sizeBytes": 300', `"sizeBytes": ${Buffer.byteLength(json, 'utf8')}`);
-    const compressed = gzipSync(Buffer.from(finalJson, 'utf8'));
-    writeFileSync(join(snapshotDir, snapshotFilename), compressed);
-    writeSuccess("Seeded 1 audit snapshot file");
 }
 
 const logHelpers = { writeStep, writeSuccess, writeInfo, writeWarn, writeErr, c };

@@ -154,7 +154,7 @@ async function generateDocs(): Promise<void> {
       for (const t of actualGroupTools) {
         const methodName = toolNameToMethodName(t.name, group);
         const cmName = `${BT}sqlite.${group}.${methodName}${BT}`;
-        const desc = (t.description ?? "").replace(/\n/g, " ");
+        const desc = (t.description ?? "").replace(/\n/g, " ").replace(/\|/g, "\\|");
         toolReferenceContent += `| ${BT}${t.name}${BT} | ${cmName} | ${desc} |\n`;
       }
       toolReferenceContent += `\n---\n\n`;
@@ -164,7 +164,7 @@ async function generateDocs(): Promise<void> {
       toolReferenceContent += `## Server Management & Audit Tools (${auditTools.length} tools)\n\n> These tools manage runtime configuration and pre-mutation DDL snapshots. They are not exposed in Code Mode.\n\n`;
       toolReferenceContent += `| MCP Tool Name | Code Mode Name | Description |\n| :--- | :--- | :--- |\n`;
       for (const t of auditTools) {
-        const desc = t.description.replace(/\n/g, " ");
+        const desc = t.description.replace(/\n/g, " ").replace(/\|/g, "\\|");
         toolReferenceContent += `| ${BT}${t.name}${BT} | — | ${desc} |\n`;
       }
     }

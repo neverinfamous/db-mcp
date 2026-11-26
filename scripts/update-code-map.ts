@@ -135,7 +135,8 @@ function updateCodeMap(): number {
     const prompts = extractPrompts()
     let promptsMd = '| Prompt | Description |\n| ------ | ----------- |\n'
     for (const p of prompts) {
-        promptsMd += `| \`${p.name}\` | ${p.description.replace(/\n/g, ' ').substring(0, 80)}${p.description.length > 80 ? '...' : ''} |\n`
+        const safeDesc = p.description.replace(/\n/g, ' ').replace(/\|/g, '\\|');
+        promptsMd += `| \`${p.name}\` | ${safeDesc.substring(0, 80)}${safeDesc.length > 80 ? '...' : ''} |\n`
     }
 
     const requiredMarkers = [

@@ -9,7 +9,7 @@ export function killDbMcpProcesses(writeWarn) {
         if (process.platform === 'win32') {
             const output = execSync(
                 'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \'Name=\'\'node.exe\'\'\' | Select-Object CommandLine, ProcessId | ConvertTo-Csv -NoTypeInformation"',
-                { encoding: 'utf-8' },
+                { encoding: 'utf-8', windowsHide: true },
             );
             if (output && output.trim()) {
                 const lines = output.trim().split('\n');
@@ -27,7 +27,7 @@ export function killDbMcpProcesses(writeWarn) {
                             const pid = match[1];
                             if (pid && !isNaN(parseInt(pid, 10))) {
                                 try {
-                                    execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore' });
+                                    execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore', windowsHide: true });
                                     killed++;
                                 } catch (killErr) {
                                     writeWarn(`Failed to kill PID ${pid}: ${killErr.message}`);
@@ -38,6 +38,8 @@ export function killDbMcpProcesses(writeWarn) {
                 }
                 if (killed > 0) writeWarn(`Killed ${killed} orphaned db-mcp node process(es) holding file locks`);
             }
+        } else {
+            writeWarn('Automatic db-mcp process termination is only supported on Windows; stop any running db-mcp server manually.');
         }
     } catch (procErr) {
         writeWarn(`Unable to enumerate db-mcp processes: ${procErr.message}`);
@@ -202,6 +204,23 @@ export function verifyDatabase(dbPath, totalSteps, log) {
             writeSuccess('No stale test artifacts found');
         }
 
+        console.log(`\n${c.yellow}  Integrity & foreign key checks...${c.reset}`);
+        const ic = db.pragma('integrity_check');
+        const icOk = Array.isArray(ic) && ic.length === 1 && ic[0]?.integrity_check === 'ok';
+        if (!icOk) {
+            writeErr(`PRAGMA integrity_check failed: ${JSON.stringify(ic)}`);
+            process.exitCode = 1;
+        } else {
+            writeSuccess('PRAGMA integrity_check passed (ok)');
+        }
+        const fkc = db.pragma('foreign_key_check');
+        if (Array.isArray(fkc) && fkc.length > 0) {
+            writeErr(`PRAGMA foreign_key_check found ${fkc.length} violation(s): ${JSON.stringify(fkc)}`);
+            process.exitCode = 1;
+        } else {
+            writeSuccess('PRAGMA foreign_key_check passed (0 violations)');
+        }
+
         console.log(`\n${c.yellow}  Checkpointing WAL file...${c.reset}`);
         const cpResult = db.pragma('wal_checkpoint(TRUNCATE)');
         const cpBusy = Array.isArray(cpResult) && cpResult[0] && typeof cpResult[0].busy === 'number' ? cpResult[0].busy : 1;
@@ -317,6 +336,7 @@ export async function createEncryptedCopy(dbPath, sqlFile, isDefaultDbPath, log)
         writeInfo('Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)');
     } else {
         let cipherDb;
+        let encryptedSucceeded = false;
         try {
             const hexLiteralMatch = key.match(/^x'([0-9a-fA-F]+)'$/i);
             const normalizedHex = hexLiteralMatch ? hexLiteralMatch[1] : (isHexKey ? key : null);
@@ -334,12 +354,32 @@ export async function createEncryptedCopy(dbPath, sqlFile, isDefaultDbPath, log)
             cipherDb.pragma('trusted_schema = OFF');
             const sql = readFileSync(sqlFile, 'utf-8');
             cipherDb.exec(sql);
+            const encCp = cipherDb.pragma('wal_checkpoint(TRUNCATE)');
+            const encBusy = Array.isArray(encCp) && encCp[0] && typeof encCp[0].busy === 'number' ? encCp[0].busy : 1;
+            if (encBusy !== 0) {
+                throw new Error(`Encrypted DB WAL checkpoint remained busy (busy=${encBusy})`);
+            }
+            encryptedSucceeded = true;
             writeSuccess(`Created encrypted database copy at: ${encryptedDbPath}`);
         } catch (e) {
             writeErr(`Failed to encrypt copy: ${e.message}`);
             process.exitCode = 1;
         } finally {
             cipherDb?.close();
+            if (!encryptedSucceeded) {
+                for (const artifact of [
+                    encryptedDbPath,
+                    `${encryptedDbPath}-wal`,
+                    `${encryptedDbPath}-shm`,
+                    `${encryptedDbPath}-journal`,
+                ]) {
+                    try {
+                        rmSync(artifact, { force: true });
+                    } catch (cleanupErr) {
+                        writeWarn(`Failed to clean up partial encrypted artifact ${artifact}: ${cleanupErr.message}`);
+                    }
+                }
+            }
         }
     }
 }

@@ -1,10 +1,9 @@
 /**
  * HTTP Transport
  *
- * Dual-protocol HTTP transport with OAuth 2.1 integration.
- * Supports both Streamable HTTP (MCP 2025-03-26) and Legacy SSE
- * (MCP 2024-11-05) simultaneously, with security headers, CORS,
- * rate limiting, and body size enforcement.
+ * HTTP transport with OAuth 2.1 integration.
+ * Supports Streamable HTTP (MCP 2025-03-26), with security headers,
+ * CORS, rate limiting, and body size enforcement.
  *
  * Modes:
  * - Stateful (default): Multi-session management with SSE streaming
@@ -97,8 +96,7 @@ export function registerPrometheusMetricsEndpoint(
 /**
  * HTTP Transport for MCP with OAuth 2.1 integration.
  *
- * Supports both Streamable HTTP (MCP 2025-03-26) and Legacy SSE
- * (MCP 2024-11-05) protocols simultaneously.
+ * Supports Streamable HTTP (MCP 2025-03-26).
  *
  * Modes:
  * - Stateful (default): Multi-session management with SSE streaming for notifications

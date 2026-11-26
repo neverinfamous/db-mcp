@@ -25,6 +25,9 @@ export function isSensitiveConfigKey(key: string): boolean {
 }
 
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
+  if (options.config?.trim() === "") {
+    throw new Error("Config path cannot be blank");
+  }
   const parts = key.split(".");
   if (parts.length === 0 || parts.some((p) => p.trim() === "" || FORBIDDEN_CONFIG_KEYS.has(p))) {
     throw new Error(`Invalid or unsafe configuration key: '${key}'`);

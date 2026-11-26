@@ -677,4 +677,18 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       expect(denied.headers.get("www-authenticate")).toContain("insufficient_scope");
     });
   });
+
+  it("rejects deprecated sse transport with Streamable HTTP guidance", async () => {
+    await expect(
+      startServerTransport(
+        {
+          name: "test",
+          version: "1.0.0",
+          transport: "sse",
+          databases: [{ type: "sqlite", connectionString: ":memory:" }],
+        },
+        {} as McpServer,
+      ),
+    ).rejects.toThrow("Unsupported transport: sse (use 'http' for Streamable HTTP)");
+  });
 });

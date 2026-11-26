@@ -10,6 +10,7 @@ import {
   registerToolScopes,
   scopesGrantToolAccess,
 } from "../../auth/scopes/enforcement.js";
+import { registerToolScope } from "../../auth/scope-map.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { formatHandlerError } from "../../utils/errors/index.js";
@@ -161,4 +162,5 @@ export function registerAdminTools(
   );
 
   registerToolScopes(new Map([["sqlite_server_config", ["admin"]]]));
+  registerToolScope("sqlite_server_config", "admin");
 }

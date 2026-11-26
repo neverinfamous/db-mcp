@@ -4,6 +4,7 @@ import type { AuditLogger } from "../../../audit/logger.js";
 import { logger } from "../../../utils/logger/index.js";
 import { formatHandlerError } from "../../../utils/errors/index.js";
 import { registerToolScopes } from "../../../auth/scopes/enforcement.js";
+import { registerToolScope } from "../../../auth/scope-map.js";
 import {
   AuditSearchSchema,
   AuditSearchValidationSchema,
@@ -98,6 +99,7 @@ export function registerAuditSearchTool(
   );
 
   registerToolScopes(new Map([["sqlite_audit_search", ["admin", "full"]]]));
+  registerToolScope("sqlite_audit_search", "admin");
 
   logger.info("Registered audit search tool: sqlite_audit_search", {
     module: "AUDIT",
