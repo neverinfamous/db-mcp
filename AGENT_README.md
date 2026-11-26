@@ -81,9 +81,9 @@ db-mcp/
 │   ├── generate-server-instructions.ts    # Compiles markdown help into server-instructions modules
 │   ├── README.md                          # Repository scripts usage documentation
 │   ├── run-checks.ts                      # Static lint, typecheck, and 500-line ceiling verifier
-│   ├── update-badges.ts                   # Updates README test and coverage badges
 │   ├── update-badges-commit.ts            # Commits updated badge files via commit workflow
 │   ├── update-badges-metrics.ts           # Extracts Vitest/Playwright coverage & test metrics
+│   ├── update-badges.ts                   # Updates README test and coverage badges
 │   ├── update-code-map.ts                 # Regenerates test-server/code-map.md from live registries
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
@@ -105,7 +105,7 @@ db-mcp/
 │   ├── README.md                          # Source code architecture overview
 │   └── version.ts                         # Runtime package.json version loader
 ├── test-server/                           # Manual QA suites, seed datasets, and code maps
-│   ├── scripts/ (17 files)                # Test manifest SSoT, generator engine, and DB reset scripts
+│   ├── scripts/ (16 files)                # Test manifest SSoT, generator engine, and DB reset scripts
 │   ├── test-advanced/ (93 files)          # Second-pass edge-case and boundary test prompts
 │   ├── test-codemode/ (3 files)           # Code Mode deterministic validation prompts
 │   ├── test-tool-groups/ (93 files)       # Direct tool-group deterministic checklists
@@ -120,9 +120,9 @@ db-mcp/
 │   ├── test-resources.md                  # SQLite MCP resource URI validation checklist
 │   └── tool-reference.md                  # Complete MCP tool catalog and parameter reference
 ├── tests/                                 # Automated Vitest and Playwright test suites
-│   ├── adapters/ (244 files)              # Native & WASM SQLite adapter unit/integration tests
+│   ├── adapters/ (245 files)              # Native & WASM SQLite adapter unit/integration tests
 │   ├── audit/ (3 files)                   # Audit trail tests
-│   ├── auth/ (5 files)                    # OAuth 2.1 and RBAC scope tests
+│   ├── auth/ (6 files)                    # OAuth 2.1 and RBAC scope tests
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
 │   ├── cli/ (2 files)                     # CLI option parsing tests
 │   ├── codemode/ (7 files)                # Code Mode sandbox isolation and bridge tests
@@ -131,7 +131,7 @@ db-mcp/
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (3 files)                 # Repository helper script unit tests
 │   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
-│   ├── transports/ (7 files)              # HTTP/SSE/stdio transport tests
+│   ├── transports/ (8 files)              # HTTP/SSE/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
 │   ├── build-externals.test.ts            # Built bundle externals smoke test
 │   ├── bundled-skills.test.ts             # Bundled SQLite and OpenTelemetry skill hygiene tests
