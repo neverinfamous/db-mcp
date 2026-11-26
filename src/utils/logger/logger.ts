@@ -86,15 +86,46 @@ const SENSITIVE_KEYS = new Set([
  * Avoids re-spreading the Set on every sanitizeContext call.
  */
 const SENSITIVE_KEYS_ARRAY = [...SENSITIVE_KEYS];
+const MAX_CONTEXT_DEPTH = 10;
 
-/**
- * Sanitize context by redacting sensitive values
- */
-function sanitizeContext(context: object): LogContext {
+function sanitizeContextValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth: number,
+): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return redactString(value);
+  if (typeof value === "bigint") return `${value.toString()}n`;
+  if (typeof value !== "object") return value;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+  }
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: redactString(sanitizeMessage(value.message)),
+    };
+  }
+  if (depth >= MAX_CONTEXT_DEPTH) return "[MaxDepth]";
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeContextValue(item, seen, depth + 1));
+    }
+    return sanitizeContextRecord(value, seen, depth + 1);
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function sanitizeContextRecord(
+  context: object,
+  seen: WeakSet<object>,
+  depth: number,
+): LogContext {
   const result: LogContext = {};
-  const entries: [string, unknown][] = Object.entries(context);
-
-  for (const [key, value] of entries) {
+  for (const [key, value] of Object.entries(context)) {
     // Skip internal fields
     if (key === "error") continue;
 
@@ -105,18 +136,24 @@ function sanitizeContext(context: object): LogContext {
 
     if (isSensitive && value !== undefined && value !== null) {
       result[key] = "[REDACTED]";
-    } else if (
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value)
-    ) {
-      result[key] = sanitizeContext(value);
     } else {
-      result[key] = value;
+      result[key] = sanitizeContextValue(value, seen, depth);
     }
   }
-
   return result;
+}
+
+/**
+ * Sanitize context by redacting sensitive keys, string secrets, arrays, BigInts, and cycles
+ */
+function sanitizeContext(context: object): LogContext {
+  const seen = new WeakSet();
+  seen.add(context);
+  try {
+    return sanitizeContextRecord(context, seen, 0);
+  } finally {
+    seen.delete(context);
+  }
 }
 
 /**
@@ -240,7 +277,7 @@ export class Logger {
     }
 
     // Add sanitized message
-    parts.push(sanitizeMessage(message));
+    parts.push(redactString(sanitizeMessage(message)));
 
     // Add context if present (excluding module, code, error which are handled separately)
     if (context) {
@@ -252,7 +289,11 @@ export class Logger {
       }
       if (Object.keys(restContext).length > 0) {
         const sanitizedContext = sanitizeContext(restContext);
-        parts.push(JSON.stringify(sanitizedContext));
+        try {
+          parts.push(JSON.stringify(sanitizedContext));
+        } catch {
+          parts.push('"[UnserializableContext]"');
+        }
       }
     }
 

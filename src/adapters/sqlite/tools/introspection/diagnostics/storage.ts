@@ -170,10 +170,14 @@ async function fetchDbstatStorageTables(
   let validRows = dbstatResult.rows ?? [];
   if (excludeSystem) {
     const { shadowTables } = await collectVirtualAndShadowTables(adapter, "main.");
+    const shadowTablesLower = new Set(
+      [...shadowTables].map((s) => s.toLowerCase()),
+    );
     validRows = validRows.filter((r) => {
       const name = rowString(r, "name");
       return (
-        !isSpatialiteSystemTable(name) && !shadowTables.has(name.toLowerCase())
+        !isSpatialiteSystemTable(name) &&
+        !shadowTablesLower.has(name.toLowerCase())
       );
     });
   }
@@ -215,8 +219,12 @@ async function fetchFallbackStorageTables(
      ORDER BY name`,
   );
 
-  const shadowTables = excludeSystem
-    ? (await collectVirtualAndShadowTables(adapter, "main.")).shadowTables
+  const shadowTablesLower = excludeSystem
+    ? new Set(
+        [...(await collectVirtualAndShadowTables(adapter, "main.")).shadowTables].map(
+          (s) => s.toLowerCase(),
+        ),
+      )
     : new Set<string>();
   const safeTables: string[] = [];
   const virtualTables: string[] = [];
@@ -224,7 +232,7 @@ async function fetchFallbackStorageTables(
     const name = rowString(r, "name");
     if (
       excludeSystem &&
-      (isSpatialiteSystemTable(name) || shadowTables.has(name.toLowerCase()))
+      (isSpatialiteSystemTable(name) || shadowTablesLower.has(name.toLowerCase()))
     ) {
       continue;
     }

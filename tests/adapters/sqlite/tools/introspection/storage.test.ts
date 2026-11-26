@@ -342,5 +342,32 @@ describe("Storage Analysis Tool", () => {
         expect(name).not.toMatch(/^geo_rtree_(node|parent|rowid)$/);
       }
     });
+
+    it("excludes mixed/uppercase virtual-table shadow tables from sqlite_storage_analysis", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE MixedCase_Users (id INTEGER PRIMARY KEY, body TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE Docs_FTS USING fts5(body)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE Places_RTree USING rtree(id, minX, maxX, minY, maxY)",
+      );
+
+      const res = (await tools.get("sqlite_storage_analysis")?.({
+        includeTableDetails: true,
+      })) as {
+        success: boolean;
+        tables: { name: string }[];
+      };
+
+      expect(res.success).toBe(true);
+      const tableNames = res.tables.map((t) => t.name);
+      expect(tableNames).toContain("MixedCase_Users");
+      for (const name of tableNames) {
+        expect(name).not.toMatch(/^Docs_FTS_/);
+        expect(name).not.toMatch(/^Places_RTree_/);
+      }
+    });
   });
 });

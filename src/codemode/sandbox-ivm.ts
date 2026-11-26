@@ -51,6 +51,22 @@ const ISOLATE_CONSOLE_SCRIPT_BODY = `
     debug: (...args) => __emitLog('DEBUG', args)
   };
   globalThis.sqlite = Object.create(null);
+  for (const __proto of [
+    Function.prototype,
+    Object.getPrototypeOf(async function () {}),
+    Object.getPrototypeOf(function* () {}),
+    Object.getPrototypeOf(async function* () {}),
+  ]) {
+    try {
+      Object.defineProperty(__proto, 'constructor', {
+        value: undefined,
+        writable: false,
+        configurable: false,
+      });
+    } catch {
+      // Ignore non-configurable prototypes
+    }
+  }
 `;
 
 function setupIsolateConsole(

@@ -39,6 +39,94 @@ const FORBIDDEN_MEMBER_PROPS = new Set([
   "__lookupSetter__",
 ]);
 
+function evalTemplateLiteralString(
+  expr: object,
+  depth: number,
+): string | undefined {
+  const quasis: unknown = Reflect.get(expr, "quasis");
+  const expressions: unknown = Reflect.get(expr, "expressions");
+  if (!Array.isArray(quasis) || !Array.isArray(expressions)) {
+    return undefined;
+  }
+  let combined = "";
+  for (let i = 0; i < quasis.length; i++) {
+    const quasi: unknown = quasis[i];
+    if (typeof quasi !== "object" || quasi === null) return undefined;
+    const valObj: unknown = Reflect.get(quasi, "value");
+    if (typeof valObj !== "object" || valObj === null) return undefined;
+    const cooked: unknown = Reflect.get(valObj, "cooked");
+    const raw: unknown = Reflect.get(valObj, "raw");
+    const part =
+      typeof cooked === "string"
+        ? cooked
+        : typeof raw === "string"
+          ? raw
+          : undefined;
+    if (part === undefined) return undefined;
+    combined += part;
+    if (i < expressions.length) {
+      const sub = tryEvalStaticString(expressions[i], depth + 1);
+      if (sub === undefined) return undefined;
+      combined += sub;
+    }
+  }
+  return combined;
+}
+
+function tryEvalConcatCall(expr: object, depth: number): string | undefined {
+  const callee: unknown = Reflect.get(expr, "callee");
+  if (
+    typeof callee !== "object" ||
+    callee === null ||
+    Reflect.get(callee, "type") !== "MemberExpression" ||
+    Reflect.get(callee, "computed") !== false
+  ) {
+    return undefined;
+  }
+  const calleeProp: unknown = Reflect.get(callee, "property");
+  if (
+    typeof calleeProp !== "object" ||
+    calleeProp === null ||
+    Reflect.get(calleeProp, "type") !== "Identifier" ||
+    Reflect.get(calleeProp, "name") !== "concat"
+  ) {
+    return undefined;
+  }
+  const base = tryEvalStaticString(Reflect.get(callee, "object"), depth + 1);
+  const callArgs: unknown = Reflect.get(expr, "arguments");
+  if (base === undefined || !Array.isArray(callArgs)) return undefined;
+  let out = base;
+  for (const arg of callArgs) {
+    const piece = tryEvalStaticString(arg, depth + 1);
+    if (piece === undefined) return undefined;
+    out += piece;
+  }
+  return out;
+}
+
+function tryEvalStaticString(expr: unknown, depth = 0): string | undefined {
+  if (depth > 16 || typeof expr !== "object" || expr === null) {
+    return undefined;
+  }
+  const nodeType: unknown = Reflect.get(expr, "type");
+  if (nodeType === "Literal") {
+    const val: unknown = Reflect.get(expr, "value");
+    return typeof val === "string" ? val : undefined;
+  }
+  if (nodeType === "TemplateLiteral") {
+    return evalTemplateLiteralString(expr, depth);
+  }
+  if (nodeType === "BinaryExpression" && Reflect.get(expr, "operator") === "+") {
+    const left = tryEvalStaticString(Reflect.get(expr, "left"), depth + 1);
+    const right = tryEvalStaticString(Reflect.get(expr, "right"), depth + 1);
+    return left !== undefined && right !== undefined ? left + right : undefined;
+  }
+  if (nodeType === "CallExpression") {
+    return tryEvalConcatCall(expr, depth);
+  }
+  return undefined;
+}
+
 function validateMemberExpression(node: object): void {
   if (!("property" in node) || typeof node.property !== "object" || node.property === null) {
     return;
@@ -55,45 +143,10 @@ function validateMemberExpression(node: object): void {
   ) {
     throw new ValidationError(`Property access to '${prop.name}' is forbidden.`);
   }
-  if (
-    computed &&
-    "type" in prop &&
-    prop.type === "Literal" &&
-    "value" in prop &&
-    typeof prop.value === "string" &&
-    FORBIDDEN_MEMBER_PROPS.has(prop.value)
-  ) {
-    throw new ValidationError(`Property access to '${prop.value}' is forbidden.`);
-  }
-  if (
-    computed &&
-    "type" in prop &&
-    prop.type === "TemplateLiteral" &&
-    "expressions" in prop &&
-    Array.isArray(prop.expressions) &&
-    prop.expressions.length === 0 &&
-    "quasis" in prop &&
-    Array.isArray(prop.quasis) &&
-    prop.quasis.length === 1
-  ) {
-    const quasi: unknown = prop.quasis[0];
-    if (
-      typeof quasi === "object" &&
-      quasi !== null &&
-      "value" in quasi &&
-      typeof quasi.value === "object" &&
-      quasi.value !== null
-    ) {
-      const valueObj = quasi.value as { cooked?: unknown; raw?: unknown };
-      const templateKey =
-        typeof valueObj.cooked === "string"
-          ? valueObj.cooked
-          : typeof valueObj.raw === "string"
-            ? valueObj.raw
-            : undefined;
-      if (templateKey !== undefined && FORBIDDEN_MEMBER_PROPS.has(templateKey)) {
-        throw new ValidationError(`Property access to '${templateKey}' is forbidden.`);
-      }
+  if (computed) {
+    const staticKey = tryEvalStaticString(prop);
+    if (staticKey !== undefined && FORBIDDEN_MEMBER_PROPS.has(staticKey)) {
+      throw new ValidationError(`Property access to '${staticKey}' is forbidden.`);
     }
   }
 }
@@ -114,14 +167,25 @@ function validateObjectPatternProperty(node: object): void {
   ) {
     throw new ValidationError(`Destructuring property '${key.name}' is forbidden.`);
   }
-  if (
-    "type" in key &&
-    key.type === "Literal" &&
-    "value" in key &&
-    typeof key.value === "string" &&
-    FORBIDDEN_MEMBER_PROPS.has(key.value)
-  ) {
-    throw new ValidationError(`Destructuring property '${key.value}' is forbidden.`);
+  if (!computed) {
+    if (
+      "type" in key &&
+      key.type === "Literal" &&
+      "value" in key &&
+      typeof key.value === "string" &&
+      FORBIDDEN_MEMBER_PROPS.has(key.value)
+    ) {
+      throw new ValidationError(`Destructuring property '${key.value}' is forbidden.`);
+    }
+    return;
+  }
+  const staticKey = tryEvalStaticString(key);
+  if (staticKey === undefined || FORBIDDEN_MEMBER_PROPS.has(staticKey)) {
+    throw new ValidationError(
+      staticKey !== undefined
+        ? `Destructuring property '${staticKey}' is forbidden.`
+        : "Computed destructuring property keys are not allowed.",
+    );
   }
 }
 

@@ -555,6 +555,27 @@ describe("SandboxPool", () => {
         );
         expect(literalKeyRes.success).toBe(false);
         expect(literalKeyRes.error).toContain("constructor");
+
+        const concatDestructRes = await testSandbox.execute(
+          'const { ["con" + "structor"]: H } = () => {}; return H;',
+          {},
+        );
+        expect(concatDestructRes.success).toBe(false);
+        expect(concatDestructRes.error).toContain("constructor");
+
+        const methodDestructRes = await testSandbox.execute(
+          'const { ["con".concat("structor")]: I } = () => {}; return I;',
+          {},
+        );
+        expect(methodDestructRes.success).toBe(false);
+        expect(methodDestructRes.error).toContain("constructor");
+
+        const dynamicPropRes = await testSandbox.execute(
+          'const k = "con".concat("structor"); return typeof (() => {})[k];',
+          {},
+        );
+        expect(dynamicPropRes.success).toBe(true);
+        expect(dynamicPropRes.result).toBe("undefined");
       } finally {
         testSandbox.dispose();
       }

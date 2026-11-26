@@ -510,5 +510,28 @@ describe("Logger Security", () => {
       expect(stderrOutput).toHaveLength(1);
       expect(stderrOutput[0]).toContain(largeMsg);
     });
+
+    it("redacts secrets in messages/arrays and safely serializes circular or BigInt contexts", () => {
+      const circular: Record<string, unknown> = {
+        count: 42n,
+        items: [{ password: "secret", uri: "https://alice:topPass99@db.example/prod" }],
+      };
+      circular["self"] = circular;
+
+      expect(() =>
+        logger.warning(
+          "Connecting to postgres://bob:msgSecret88@localhost:5432/app",
+          circular,
+        ),
+      ).not.toThrow();
+
+      const combined = stderrOutput.join("\n");
+      expect(combined).not.toContain("msgSecret88");
+      expect(combined).not.toContain("topPass99");
+      expect(combined).not.toContain("secret");
+      expect(combined).toContain("[REDACTED]");
+      expect(combined).toContain("[Circular]");
+      expect(combined).toContain("42n");
+    });
   });
 });
