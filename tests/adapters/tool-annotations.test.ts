@@ -322,10 +322,28 @@ describe("Tool Annotation Invariants (Audit Tools)", () => {
       destructiveHint: true,
       sensitiveHint: true,
     },
+    {
+      name: "sqlite_audit_search",
+      readOnlyHint: true,
+      destructiveHint: false,
+      sensitiveHint: true,
+    },
   ];
 
-  it("should define exactly 5 audit tools", () => {
-    expect(expectedAuditTools).toHaveLength(5);
+  const expectedServerAdminTools = [
+    {
+      name: "sqlite_server_config",
+      readOnlyHint: false,
+      destructiveHint: false,
+      sensitiveHint: true,
+    },
+  ];
+
+  it("should define all 6 audit tools and server config tool", () => {
+    expect(expectedAuditTools).toHaveLength(6);
+    expect(expectedServerAdminTools).toHaveLength(1);
+    expect(expectedServerAdminTools[0]?.destructiveHint).toBe(false);
+    expect(expectedServerAdminTools[0]?.sensitiveHint).toBe(true);
   });
 
   it("audit tool names follow the sqlite_audit_ prefix convention", () => {

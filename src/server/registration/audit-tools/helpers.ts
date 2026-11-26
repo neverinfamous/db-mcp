@@ -133,7 +133,8 @@ export function redactPayloadStrings(
 const ALLOWED_DDL_START_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\b/i;
 const FORBIDDEN_DDL_COMMAND_RE = /\b(?:ATTACH|DETACH|PRAGMA)\b/i;
-const FORBIDDEN_LOAD_EXT_RE = /(?:\b|["`[])LOAD_EXTENSION["`\]]?\s*\(/i;
+const FORBIDDEN_DDL_FUNCTION_RE =
+  /(?:\b|["`[])(?:LOAD_EXTENSION|WRITEFILE|READFILE|SQLITE_EXEC|FTS3_TOKENIZER)["`\]]?\s*\(/i;
 const TRIGGER_STATEMENT_RE = /^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i;
 const SCHEMA_QUALIFIED_OBJECT_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_]*)\s*\./i;
@@ -197,6 +198,7 @@ interface StatementScanState {
   blockDepth: number;
   headerWords: string[];
   sawTriggerBegin: boolean;
+  triggerBeginIndex: number;
   sawTriggerEnd: boolean;
   hasTrailingTokensAfterEnd: boolean;
   hasOuterSemicolon: boolean;
@@ -208,13 +210,18 @@ function createScanState(): StatementScanState {
     blockDepth: 0,
     headerWords: [],
     sawTriggerBegin: false,
+    triggerBeginIndex: -1,
     sawTriggerEnd: false,
     hasTrailingTokensAfterEnd: false,
     hasOuterSemicolon: false,
   };
 }
 
-function handleScannedWord(state: StatementScanState, word: string): void {
+function handleScannedWord(
+  state: StatementScanState,
+  word: string,
+  wordIndex: number,
+): void {
   if (state.sawTriggerEnd) {
     state.hasTrailingTokensAfterEnd = true;
     return;
@@ -226,6 +233,9 @@ function handleScannedWord(state: StatementScanState, word: string): void {
     return;
   }
   if (word === "BEGIN") {
+    if (!state.sawTriggerBegin) {
+      state.triggerBeginIndex = wordIndex;
+    }
     state.sawTriggerBegin = true;
     state.blockDepth++;
   } else if (word === "CASE" && state.blockDepth > 0) {
@@ -261,7 +271,7 @@ export function splitSqlStatements(sql: string): string[] {
     if (isWordChar(ch)) {
       let j = i + 1;
       while (j < sql.length && isWordChar(sql[j])) j++;
-      handleScannedWord(state, sql.slice(i, j).toUpperCase());
+      handleScannedWord(state, sql.slice(i, j).toUpperCase(), i);
       i = j;
       continue;
     }
@@ -297,7 +307,7 @@ function scanSingleStatementStructure(stmt: string): StatementScanState {
     if (isWordChar(ch)) {
       let j = i + 1;
       while (j < stmt.length && isWordChar(stmt[j])) j++;
-      handleScannedWord(state, stmt.slice(i, j).toUpperCase());
+      handleScannedWord(state, stmt.slice(i, j).toUpperCase(), i);
       i = j;
       continue;
     }
@@ -377,10 +387,15 @@ export function validateDdl(sql: string): void {
   }
 
   // Strict allowlist: only CREATE TABLE/INDEX/VIEW/TRIGGER statements may run
+  const unquotedFnSql = maskedSql
+    .replace(/"((?:""|[^"])*)"/g, (_m, inner: string) => ` ${inner.replace(/""/g, '"')} `)
+    .replace(/`((?:``|[^`])*)`/g, (_m, inner: string) => ` ${inner.replace(/``/g, "`")} `)
+    .replace(/\[([^\]]*)\]/g, (_m, inner: string) => ` ${inner} `);
   if (
     !ALLOWED_DDL_START_RE.test(maskedSql) ||
     FORBIDDEN_DDL_COMMAND_RE.test(maskedSql) ||
-    FORBIDDEN_LOAD_EXT_RE.test(maskedSql)
+    FORBIDDEN_DDL_FUNCTION_RE.test(maskedSql) ||
+    FORBIDDEN_DDL_FUNCTION_RE.test(unquotedFnSql)
   ) {
     throw new ValidationError(
       `DDL validation failed: unauthorized command or function call`,
@@ -389,7 +404,7 @@ export function validateDdl(sql: string): void {
 
   validateVirtualTableDdlModule(maskedSql, cleanSql);
 
-  const structure = scanSingleStatementStructure(cleanSql);
+  const structure = scanSingleStatementStructure(maskedSql);
   if (structure.hasOuterSemicolon) {
     throw new ValidationError(
       "DDL validation failed: multiple statements are not allowed",
@@ -415,9 +430,10 @@ export function validateDdl(sql: string): void {
         "DDL validation failed: malformed trigger BEGIN...END block",
       );
     }
-    const beginIdx = maskedSql.search(/\bBEGIN\b/i);
     const triggerHeader =
-      beginIdx === -1 ? maskedSql : maskedSql.slice(0, beginIdx);
+      structure.triggerBeginIndex === -1
+        ? maskedSql
+        : maskedSql.slice(0, structure.triggerBeginIndex);
     if (TRIGGER_QUALIFIED_TARGET_RE.test(triggerHeader)) {
       throw new ValidationError(
         `DDL validation failed: trigger attempts to target a specific database`,

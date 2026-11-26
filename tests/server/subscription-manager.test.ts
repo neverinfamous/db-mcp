@@ -1,0 +1,55 @@
+import { describe, it, expect, vi } from "vitest";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { SubscriptionManager } from "../../src/server/subscription-manager.js";
+import type { McpServerConfig } from "../../src/types/index.js";
+
+function captureSubscribeHandler(config: McpServerConfig) {
+  const handlers = new Map<unknown, (req: unknown, extra: unknown) => unknown>();
+  const fakeMcpServer = {
+    server: {
+      setRequestHandler: vi.fn((schema: unknown, fn: (req: unknown, extra: unknown) => unknown) => {
+        handlers.set(schema, fn);
+      }),
+    },
+  } as unknown as McpServer;
+  const manager = new SubscriptionManager(fakeMcpServer);
+  manager.registerHandlers(config);
+  return {
+    manager,
+    callSubscribe: async (uri: string, extra: Record<string, unknown> = {}) => {
+      const handler = Array.from(handlers.values())[0];
+      if (!handler) throw new Error("Subscribe handler not registered");
+      return await handler({ params: { uri } }, extra);
+    },
+  };
+}
+
+describe("SubscriptionManager hardening", () => {
+  it("ignores client-supplied mcp-session-id header in statelessHttp mode", async () => {
+    const { manager, callSubscribe } = captureSubscribeHandler({
+      name: "test",
+      version: "1.0.0",
+      transport: "http",
+      statelessHttp: true,
+      databases: [],
+    });
+
+    await callSubscribe("sqlite://health", {
+      requestInfo: { headers: { "mcp-session-id": "spoofed-session" } },
+    });
+    expect(manager.hasSubscribers("sqlite://health")).toBe(false);
+  });
+
+  it("rejects control characters in table schema URIs", async () => {
+    const { callSubscribe } = captureSubscribeHandler({
+      name: "test",
+      version: "1.0.0",
+      transport: "stdio",
+      databases: [],
+    });
+
+    await expect(
+      callSubscribe("sqlite://table/users\r\n/schema"),
+    ).rejects.toThrow("Resource URI is not subscribable");
+  });
+});

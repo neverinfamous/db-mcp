@@ -28,6 +28,8 @@ import {
   isDbMcpError,
   suggestTableName,
 } from "../../src/utils/errors/index.js";
+import { sanitizeErrorMessage } from "../../src/utils/errors/format.js";
+import { validateSafeExpression } from "../../src/utils/validate-json-path.js";
 
 // =============================================================================
 // Base DbMcpError Tests
@@ -507,5 +509,28 @@ describe("Error stack traces", () => {
 
     expect(error.stack).toBeDefined();
     expect(error.stack).toContain("ValidationError");
+  });
+});
+
+describe("Pass 7 redaction & safe expression hardening", () => {
+  it("redacts Bearer/API tokens without path delimiters and redacts Windows filenames", () => {
+    const bearer = sanitizeErrorMessage("Authorization failed Bearer secretTokenValue");
+    expect(bearer).not.toContain("secretTokenValue");
+    expect(bearer).toContain("<redacted_credential>");
+
+    const ghp = sanitizeErrorMessage("bad token ghp_abcdefghij123456");
+    expect(ghp).not.toContain("ghp_abcdefghij123456");
+
+    const winPath = sanitizeErrorMessage("Failed to open C:\\Users\\alice\\secret.db");
+    expect(winPath).not.toContain("alice");
+    expect(winPath).not.toContain("secret.db");
+    expect(winPath).toContain("<redacted_path>");
+  });
+
+  it("blocks quoted SQLite function names while preserving quoted column keywords", () => {
+    expect(() => validateSafeExpression('"randomblob"(1000000000)')).toThrow(ValidationError);
+    expect(() => validateSafeExpression("`load_extension`('evil.so')")).toThrow(ValidationError);
+    expect(() => validateSafeExpression("[writefile]('a', 'b')")).toThrow(ValidationError);
+    expect(() => validateSafeExpression('"order" > 0')).not.toThrow();
   });
 });

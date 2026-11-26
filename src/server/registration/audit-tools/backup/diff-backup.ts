@@ -143,7 +143,7 @@ async function executeDiffBackup(
       success: false,
       error: `Snapshot not found: ${filename}`,
       code: "NOT_FOUND",
-      category: "not_found",
+      category: "resource",
     });
   }
 

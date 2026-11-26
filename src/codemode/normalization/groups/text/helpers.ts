@@ -142,6 +142,12 @@ export function extractSetOrArrayItems(v: unknown): unknown[] | undefined {
   return undefined;
 }
 
+const FORBIDDEN_PROTOTYPE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 export function toTextCamelRecord(
   obj: Record<string, unknown>,
   extra?: Record<string, unknown>,
@@ -151,8 +157,16 @@ export function toTextCamelRecord(
     const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
-    if (result[camelKey] === undefined) {
-      result[camelKey] = v;
+    if (
+      !FORBIDDEN_PROTOTYPE_KEYS.has(camelKey) &&
+      !Object.hasOwn(result, camelKey)
+    ) {
+      Object.defineProperty(result, camelKey, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
   return result;

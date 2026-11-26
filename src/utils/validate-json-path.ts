@@ -234,14 +234,20 @@ export function validateAggregateFunction(fn: string): void {
 // Safe Expression Validation (C-3)
 // =============================================================================
 
+function unescapeDoubledQuote(text: string, quote: string): string {
+  return quote === "[" ? text : text.replaceAll(quote + quote, quote);
+}
+
 function stripAndValidateExpressionSyntax(
   expr: string,
   param: string,
-): { strippedExpr: string; topLevelExpr: string } {
+): { strippedExpr: string; topLevelExpr: string; identUnquotedExpr: string } {
   let inQuote: string | null = null;
+  let quoteStart = -1;
   let parenDepth = 0;
   let strippedExpr = "";
   let topLevelExpr = "";
+  let identUnquotedExpr = "";
 
   for (let i = 0; i < expr.length; i++) {
     const ch = expr[i];
@@ -251,15 +257,22 @@ function stripAndValidateExpressionSyntax(
         continue;
       }
       if (ch === inQuote || (inQuote === "[" && ch === "]")) {
+        const closedQuote = inQuote;
         inQuote = null;
         strippedExpr += " ";
         if (parenDepth === 0) topLevelExpr += " ";
+        if (closedQuote === "'") {
+          identUnquotedExpr += " ";
+        } else {
+          identUnquotedExpr += ` ${unescapeDoubledQuote(expr.slice(quoteStart + 1, i), closedQuote)} `;
+        }
       }
       continue;
     }
 
     if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
       inQuote = ch;
+      quoteStart = i;
       continue;
     }
     if (ch === "(") {
@@ -279,6 +292,7 @@ function stripAndValidateExpressionSyntax(
       );
     }
     strippedExpr += ch ?? "";
+    identUnquotedExpr += ch ?? "";
     if (parenDepth === 0 && ch !== "(" && ch !== ")") {
       topLevelExpr += ch ?? "";
     }
@@ -297,7 +311,7 @@ function stripAndValidateExpressionSyntax(
     );
   }
 
-  return { strippedExpr, topLevelExpr };
+  return { strippedExpr, topLevelExpr, identUnquotedExpr };
 }
 
 /**
@@ -322,10 +336,8 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  const { strippedExpr, topLevelExpr } = stripAndValidateExpressionSyntax(
-    expr,
-    param,
-  );
+  const { strippedExpr, topLevelExpr, identUnquotedExpr } =
+    stripAndValidateExpressionSyntax(expr, param);
   if (/\bas\b/i.test(topLevelExpr)) {
     throw new ValidationError(
       `Invalid ${param}: column aliases (AS) are not allowed in ${param}`,
@@ -348,22 +360,18 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
-  if (
-    /\b(load_extension|randomblob|zeroblob|fts3_tokenizer|writefile|readfile)\s*\(/i.test(
-      strippedExpr,
-    )
-  ) {
+  const forbiddenFnRe =
+    /\b(load_extension|randomblob|zeroblob|fts3_tokenizer|writefile|readfile|sqlite_exec)\s*\(/i;
+  if (forbiddenFnRe.test(strippedExpr) || forbiddenFnRe.test(identUnquotedExpr)) {
     throw new ValidationError(
       `Invalid ${param}: contains forbidden SQLite function`,
       "INVALID_EXPRESSION",
     );
   }
 
-  if (
-    /\b(count|sum|avg|min|max|group_concat|total|json_group_array|json_group_object)\s*\(/i.test(
-      strippedExpr,
-    )
-  ) {
+  const aggregateFnRe =
+    /\b(count|sum|avg|min|max|group_concat|total|json_group_array|json_group_object)\s*\(/i;
+  if (aggregateFnRe.test(strippedExpr) || aggregateFnRe.test(identUnquotedExpr)) {
     throw new ValidationError(
       `Invalid ${param}: aggregate functions are not allowed in ${param}`,
       "INVALID_EXPRESSION",

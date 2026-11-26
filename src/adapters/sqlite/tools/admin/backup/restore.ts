@@ -126,6 +126,9 @@ async function runRestoreWorkflow(
   start: number,
 ): Promise<unknown> {
   try {
+    await adapter.rawQuery("PRAGMA trusted_schema = OFF", undefined).catch(() => {
+      /* ignore */
+    });
     const { isOk, messages } = await runAttachedIntegrityCheck(adapter, alias, 1);
     if (!isOk) {
       return {
@@ -140,9 +143,6 @@ async function runRestoreWorkflow(
     }
 
     await sendProgress(progress, 3, 5, "Cleaning up existing database...");
-    await adapter.rawQuery("PRAGMA trusted_schema = OFF", undefined).catch(() => {
-      /* ignore */
-    });
     await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
     setNativeUnsafeMode(adapter, true);
     await adapter.rawQuery("PRAGMA defensive = OFF", undefined).catch(() => {

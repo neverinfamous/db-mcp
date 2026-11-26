@@ -15,7 +15,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
 ![E2E](https://img.shields.io/badge/E2E-1206%20passing%20%C2%B7%200%20skipped-blue.svg)
-[![Benchmarks](https://img.shields.io/badge/Benchmarks-44_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
+[![Benchmarks](https://img.shields.io/badge/Benchmarks-126_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
 [![Coverage](https://img.shields.io/badge/Coverage-84.19%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](CHANGELOG.md)**
@@ -40,7 +40,7 @@
 | **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak integration                                                                                                                                                                                                                                                                                                                         |
 | **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                              |
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) with security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                                  |
-| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (isolated V8 heaps, V8 `codeGeneration` restrictions, 31 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, `maxBodyBytes` body limits (`HttpTransportConfig`), rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps` (`HttpTransportConfig`), opt-in HSTS, non-root Docker, and build provenance |
+| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (isolated V8 heaps, Acorn AST & 31 blocked-pattern validation, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, `maxBodyBytes` body limits (`HttpTransportConfig`), rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps` (`HttpTransportConfig`), opt-in HSTS, non-root Docker, and build provenance |
 | **Encryption at Rest**           | Native SQLCipher support via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as an env var to also encrypt the sidecar `SystemDb` audit log). Dynamically loads `better-sqlite3-multiple-ciphers` to protect sensitive queries from leaking                                                                                                                                                                                                                                   |
 | **Strict TypeScript**            | 100% type-safe codebase with strict mode, no `any` types, automated Vitest unit/integration suites, and 1206+ Playwright E2E tests                                                                                                                                                                                                                                                                                                                               |
 | **Deterministic Error Handling** | Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses — no raw exceptions, no silent failures. Agents get enriched error context with actionable suggestions instead of cryptic SQLite codes                                                                                                                                                                                                                                         |
@@ -137,9 +137,9 @@ Code Mode (`sqlite_execute_code`) dramatically reduces token usage (70–90%) an
 Code executes in a **native V8 isolate sandbox (`isolated-vm`)** with its own isolated heap. All `sqlite.*` API calls cross the isolate boundary via C++ `ivm.Reference` closure wrappers into the host adapter. This provides:
 
 - **Process-level V8 isolation** — user code runs in a dedicated native V8 isolate with enforced heap limits
-- **Readonly enforcement** — when `readonly: true`, stripped methods throw clear error messages listing available methods via Proxy traps
-- **Hard synchronous timeouts** — C++ isolate termination if execution exceeds the configured limit
-- **Zero host global leakage** — native Node.js globals (`process`, `require`, filesystem/network APIs) do not exist inside the isolate
+- **Readonly enforcement** — when `readonly: true`, mutating methods and aliases return structured `CODEMODE_READONLY_VIOLATION` responses (`{ success: false, code: "CODEMODE_READONLY_VIOLATION" }`) without executing mutations
+- **Hard timeouts** — C++ isolate synchronous CPU timeout plus host wall-clock promise guard (`timeoutMs`)
+- **Zero host global leakage** — native Node.js globals (`process`, `require`, filesystem/network APIs) do not exist inside the isolate, and dynamic code evaluation (`eval`/`Function`) is blocked by Acorn AST + static pattern checks
 - **RPC allowlist** — host-side validation prevents sandboxed scripts from invoking unauthorized API methods
 - **Full API access** — all enabled tool groups are available via `sqlite.*` (e.g., `sqlite.core.readQuery()`, `sqlite.json.extract()`)
 
@@ -230,7 +230,7 @@ Specify exactly the groups you need:
 | `performance`   | 6    | 6      | +4         | Query plans, bloat, anomaly & schema risks |
 | `monitoring`    | 5    | 5      | +4         | Locks, WAL size, memory, compile options   |
 | `vector`        | 11   | 11     | +4         | Vector storage, similarity search          |
-| `admin`         | 26   | 26     | +4         | DB maintenance, backup, virtual tables     |
+| `admin`         | 26   | 26     | +4 (+7*)   | DB maintenance, backup, virtual tables (*7 audit/admin) |
 | `transactions`  | 0    | 8      | +4         | Commit, rollback, savepoints (Native only) |
 | `geo`           | 4    | 11     | +4         | Geospatial + SpatiaLite (Native only)      |
 | `introspection` | 10   | 10     | +4         | Schema mapping, FK graph, analysis         |
@@ -299,7 +299,7 @@ SQLite supports both **built-in** extensions (compiled into better-sqlite3) and 
 | ---------- | ----------------------------------- | ---------------- |
 | **FTS5**   | Full-text search with BM25 ranking  | ✅ Always loaded |
 | **JSON1**  | JSON functions (json_extract, etc.) | ✅ Always loaded |
-| **R-Tree** | Spatial indexing for bounding boxes | ✅ Always loaded |
+| **R-Tree** | Spatial indexing for bounding boxes | ✅ Loaded (Native only) |
 
 #### Loadable Extensions (require installation)
 
@@ -468,13 +468,14 @@ Commands:
   config               Configuration management utilities
 
 start command options:
-  Transport:    --transport <stdio|http>  --port <N>  --server-host <host>  --stateless
-  Auth:         --oauth-enabled --oauth-issuer <url> --oauth-audience <aud> --no-auth-enforcement
-  Database:     --sqlite <path>  |  --sqlite-native <path>  [--encryption-key <key>]
+  Transport:    -t, --transport <stdio|http>  -p, --port <N>  --server-host <host>  --stateless
+  Auth:         -o, --oauth-enabled --oauth-issuer <url> --oauth-audience <aud> --oauth-jwks-uri <url> --oauth-clock-tolerance <sec> --enable-hsts --no-auth-enforcement
+  Database:     --sqlite <path>  |  --sqlite-native <path>  [--encryption-key <key>]  -c, --config <path>
   Extensions:   --csv  --spatialite                         (native only)
   Security:     --allowed-io-roots <paths>
   Audit:        --audit-log <path>  --audit-redact  --audit-no-redact  --audit-reads  --audit-backup  --audit-backup-data
   Server:       --server-name <name>  --server-version <ver>  --metrics-export <prometheus>  --tool-filter <filter>  --dry-run
+  Global/Util:  --debug  --verbose  -q, --quiet  --log-level <level>  --json  (subcommands: init, doctor|check, auth generate|status, config dump|validate|set|init)
 ```
 
 > CLI flags override environment variables. Run `node dist/cli.js --help` for full details.
@@ -572,7 +573,7 @@ In stateless mode: `GET /mcp` returns 405, `DELETE /mcp` returns 204. Each `POST
 | Method | Endpoint   | Purpose                                                                |
 | ------ | ---------- | ---------------------------------------------------------------------- |
 | `GET`  | `/health`  | Health check (bypasses rate limiting, always available for monitoring) |
-| `GET`  | `/metrics` | Prometheus exposition endpoint (requires `--metrics-export prometheus`)|
+| `GET`  | `/metrics` | Prometheus exposition endpoint (bypasses rate limiting; requires `--metrics-export prometheus` and `read` scope when auth is active) |
 | `GET`  | `/`        | Server metadata and available endpoint index                           |
 
 ## 🔐 Authentication
@@ -620,7 +621,7 @@ The server exposes metadata at `/.well-known/oauth-protected-resource`.
 > **Note for Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens.
 
 > [!NOTE]
-> **Per-tool scope enforcement:** Scopes are enforced at the tool level — each tool group maps to a required scope (`read`, `write`, or `admin`). Unknown or unmapped tools default to `admin` (fail-closed). When OAuth is enabled, every tool invocation checks the calling token's scopes before execution. When OAuth is not configured, scope checks are skipped entirely.
+> **Per-tool scope enforcement:** Scopes are enforced at the tool level — each tool group maps to a required scope (`read`, `write`, or `admin`). Unknown or unmapped tools default to `admin` (fail-closed). When OAuth is enabled, every tool invocation checks the calling token's scopes before execution; when `MCP_AUTH_TOKEN` is used without OAuth, authenticated requests receive `["admin"]` scope. When neither OAuth nor `MCP_AUTH_TOKEN` is configured (`--no-auth-enforcement`), scope checks are skipped.
 
 > [!TIP]
 > **Audit identity integration:** When OAuth is enabled alongside audit logging (`--audit-log`), audit entries for write/admin tools automatically capture the authenticated user (`claims.sub`) and granted scopes. This provides a complete forensic trail linking every mutation to a specific identity. Without OAuth, these fields are `null`/`[]`.

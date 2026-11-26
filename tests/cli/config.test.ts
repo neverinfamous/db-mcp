@@ -5,6 +5,7 @@ import path from "node:path";
 import { McpServerConfigSchema } from "../../src/cli/schema.js";
 import { StartOptionsSchema, getSafeConfig } from "../../src/cli/core/start.js";
 import { setConfigValue } from "../../src/cli/core/config.js";
+import { loadConfigFile } from "../../src/cli/config-loader.js";
 
 describe("CLI Configuration & Dumping", () => {
   const tempDir = path.join(process.cwd(), "temp-cli-tests");
@@ -294,5 +295,22 @@ databases:
     const brandNewPath = path.join(pkgDir, "brand-new.config.json");
     const created = await setConfigValue("port", "3123", { config: brandNewPath });
     expect(JSON.parse(fs.readFileSync(created.filepath, "utf-8"))).toEqual({ port: 3123 });
+  });
+
+  it("refuses loadConfigFile on .js/.ts files (explicit and auto-discovered)", () => {
+    const jsDir = path.join(tempDir, "unsafe-js-loader");
+    fs.mkdirSync(jsDir, { recursive: true });
+    const jsPath = path.join(jsDir, "db-mcp.config.js");
+    fs.writeFileSync(jsPath, "throw new Error('RCE_EXECUTED');", "utf-8");
+
+    expect(() => loadConfigFile(jsPath)).toThrow("Only .json, .yaml, and .yml");
+
+    const origCwd = process.cwd();
+    try {
+      process.chdir(jsDir);
+      expect(loadConfigFile()).toBeNull();
+    } finally {
+      process.chdir(origCwd);
+    }
   });
 });

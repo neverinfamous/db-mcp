@@ -1611,7 +1611,7 @@ describe("Migration Tools", () => {
         expect(applyFail.structuredContent).toMatchObject({
           success: false,
           code: "MIGRATION_EXECUTION_FAILED",
-          category: "domain",
+          category: "query",
         });
         const failTableCheck = await adapter.executeReadQuery(
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mcp_fail_t'",
@@ -1776,7 +1776,7 @@ describe("Migration Tools", () => {
         expect(rbFail.structuredContent).toMatchObject({
           success: false,
           code: "ROLLBACK_EXECUTION_FAILED",
-          category: "domain",
+          category: "query",
         });
 
         const rb1StillExists = await adapter.executeReadQuery(

@@ -110,6 +110,12 @@ function isSentimentWhereStr(v: unknown): boolean {
   );
 }
 
+const FORBIDDEN_PROTOTYPE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 function copyCamelEntries(
   target: Record<string, unknown>,
   source: Record<string, unknown>,
@@ -119,8 +125,16 @@ function copyCamelEntries(
     const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
-    if (excludedKeys?.includes(camelKey) !== true) {
-      target[camelKey] = v;
+    if (
+      !FORBIDDEN_PROTOTYPE_KEYS.has(camelKey) &&
+      excludedKeys?.includes(camelKey) !== true
+    ) {
+      Object.defineProperty(target, camelKey, {
+        value: v,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
 }

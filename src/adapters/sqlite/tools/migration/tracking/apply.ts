@@ -4,7 +4,10 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { write } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorCategory,
+} from "../../../../../utils/errors/index.js";
 import {
   MigrationApplySchema,
   MigrationApplyValidationSchema,
@@ -31,7 +34,7 @@ interface DomainErrorPayload {
   success: false;
   error: string;
   code: string;
-  category: "domain";
+  category: ErrorCategory;
   recoverable: false;
 }
 
@@ -44,12 +47,18 @@ interface ApplyPreparedState {
   normalizedSourceSystem: string | undefined;
 }
 
+function getApplyErrorCategory(code: string): ErrorCategory {
+  if (code === "MIGRATION_NOT_INITIALIZED") return "resource";
+  if (code === "MIGRATION_EXECUTION_FAILED") return "query";
+  return "conflict";
+}
+
 function domainError(code: string, error: string): DomainErrorPayload {
   return {
     success: false,
     error,
     code,
-    category: "domain",
+    category: getApplyErrorCategory(code),
     recoverable: false,
   };
 }

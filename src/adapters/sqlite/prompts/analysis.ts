@@ -289,7 +289,7 @@ You are guiding an interactive demo of the SQLite MCP Server capabilities.
 ## MCP Overview
 
 **Prompts**: Pre-written templates that structure AI conversations (like this one)
-**Tools**: SQL operations (read_query, write_query, create_table, etc.)
+**Tools**: SQL operations (sqlite_read_query, sqlite_write_query, sqlite_create_table, etc.)
 
 ## Demo Workflow
 

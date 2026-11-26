@@ -85,6 +85,18 @@ function toExactPartialAudit(
   };
 }
 
+const SAFE_CONFIG_SEARCH_PLACES = [
+  "package.json",
+  ".db-mcprc.json",
+  ".db-mcprc.yaml",
+  ".db-mcprc.yml",
+  "db-mcp.config.json",
+  "db-mcp.config.yaml",
+  "db-mcp.config.yml",
+];
+
+const SAFE_CONFIG_EXTENSIONS = new Set([".json", ".yaml", ".yml"]);
+
 /**
  * Load configuration from file (auto-discovered or explicit)
  */
@@ -94,8 +106,18 @@ export function loadConfigFile(
   if (configPath?.trim() === "") {
     throw new Error("Configuration file path cannot be blank.");
   }
+  if (
+    configPath !== undefined &&
+    !SAFE_CONFIG_EXTENSIONS.has(path.extname(configPath).toLowerCase())
+  ) {
+    throw new Error(
+      `Unsupported configuration file format '${configPath}'. Only .json, .yaml, and .yml configuration files are allowed.`,
+    );
+  }
   try {
-    const explorer = cosmiconfigSync("db-mcp");
+    const explorer = cosmiconfigSync("db-mcp", {
+      searchPlaces: SAFE_CONFIG_SEARCH_PLACES,
+    });
     const result = configPath
       ? explorer.load(configPath)
       : explorer.search();

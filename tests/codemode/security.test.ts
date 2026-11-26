@@ -714,4 +714,20 @@ describe("CodeModeSecurityManager", () => {
       }
     });
   });
+
+  describe("Pass 7 lexer & pattern hardening", () => {
+    it("strips JS comments cleanly across U+2028/U+2029, template interpolations, and post-paren RegExp literals", () => {
+      const u2028Bypass = "// line\u2028Object.getPrototypeOf({})";
+      expect(security.validateCode(u2028Bypass).valid).toBe(false);
+
+      const templateBypass = "`${ /* ` */ 1 }`; '`/*'; Object.getPrototypeOf({}); // */";
+      expect(security.validateCode(templateBypass).valid).toBe(false);
+
+      const parenRegexBypass = "if (true) /a\\/*/; Object.getPrototypeOf({}); // */";
+      expect(security.validateCode(parenRegexBypass).valid).toBe(false);
+
+      const doubleCharBracket = "const k = obj[cconstructor];";
+      expect(security.validateCode(doubleCharBracket).valid).toBe(false);
+    });
+  });
 });

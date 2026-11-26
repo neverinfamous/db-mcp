@@ -63,15 +63,13 @@
         "/app/data/audit.db"
       ],
       "env": {
-        "MCP_HOST": "0.0.0.0",
+        "MCP_HOST": "127.0.0.1",
         "LOG_LEVEL": "info",
         "METADATA_CACHE_TTL_MS": "30000",
         "MCP_RATE_LIMIT_MAX": "100",
         "DB_ENCRYPTION_KEY": "your-strong-passphrase-here",
         "DB_MCP_TOOL_FILTER": "codemode",
-        "CSV_EXTENSION_PATH": "/path/to/csv.so",
-        "SPATIALITE_PATH": "/path/to/mod_spatialite.so",
-        "MCP_AUTH_TOKEN": "your-secret-token",
+        "MCP_AUTH_TOKEN": "replace-with-random-32-char-secret-token",
         "OAUTH_ENABLED": "false",
         "OAUTH_ISSUER": "http://localhost:8080/realms/db-mcp",
         "OAUTH_AUDIENCE": "db-mcp-server",

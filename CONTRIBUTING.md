@@ -98,7 +98,7 @@ pnpm test
 pnpm run test:coverage
 
 # Run a specific test file
-pnpm dlx vitest run tests/your-test-file.test.ts
+pnpm exec vitest run tests/your-test-file.test.ts
 
 # Run benchmarks
 pnpm run bench
@@ -213,7 +213,7 @@ db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`,
 3. **Add structured error handling** by letting the handler return `formatHandlerError()` when exceptions are caught
 4. **Write meaningful Vitest tests** and update E2E spec files if making systemic changes
 5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/markdown/*.md`, then run `pnpm run generate:instructions`)
-6. **Update the tool reference documentation** in `test-server/tool-reference.md` and the filtering constants in `src/filtering/tool-constants.ts`
+6. **Regenerate the tool reference documentation** by running `pnpm run generate:docs` (updates `test-server/tool-reference.md`) and update the filtering constants in `src/filtering/tool-constants.ts`
 7. **Verify OAuth Scope** — ensure the new tool aligns with its group's defined OAuth 2.1 scope (`read`, `write`, or `admin`)
 8. **Document releases** — significant user-facing changes belong in git commit history (`feat`/`fix` scopes) and release notes under `releases/`
 
@@ -269,11 +269,13 @@ Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
 
 ### What CI Will Check
 
-| Workflow        | What It Does                                 |
-| --------------- | -------------------------------------------- |
-| **Lint & Test** | ESLint, TypeScript strict-mode, Vitest suite |
-| **CodeQL**      | Static analysis for security vulnerabilities |
-| **E2E**         | Playwright end-to-end transport parity tests |
+| Workflow             | What It Does                                                |
+| -------------------- | ----------------------------------------------------------- |
+| **Lint & Test**      | ESLint, TypeScript strict-mode, Vitest suite                |
+| **CodeQL**           | Static analysis for security vulnerabilities                |
+| **Secrets Scanning** | TruffleHog and Gitleaks secret detection                    |
+| **Security Update**  | Trivy Docker container image vulnerability scan             |
+| **E2E**              | Playwright end-to-end transport parity tests                |
 
 All checks must pass before merge. Security steps **hard-fail on fixable issues** — this is intentional.
 

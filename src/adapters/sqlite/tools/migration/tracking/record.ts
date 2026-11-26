@@ -4,7 +4,10 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { write } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorCategory,
+} from "../../../../../utils/errors/index.js";
 import {
   MigrationRecordSchema,
   MigrationRecordValidationSchema,
@@ -27,7 +30,7 @@ interface RecordDomainError {
   success: false;
   error: string;
   code: string;
-  category: "domain";
+  category: ErrorCategory;
   recoverable: false;
 }
 
@@ -36,7 +39,7 @@ function recordDomainError(code: string, error: string): RecordDomainError {
     success: false,
     error,
     code,
-    category: "domain",
+    category: code === "MIGRATION_NOT_INITIALIZED" ? "resource" : "conflict",
     recoverable: false,
   };
 }

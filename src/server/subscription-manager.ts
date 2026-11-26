@@ -10,6 +10,40 @@ import { getAuthContext } from "../auth/auth-context.js";
 import { hasReadScope } from "../auth/scopes/index.js";
 import { InsufficientScopeError } from "../auth/errors.js";
 
+const MAX_SUBSCRIPTIONS_PER_SESSION = 100;
+const MAX_TOTAL_SUBSCRIPTIONS = 2000;
+
+function hasControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveSubscriptionSessionId(
+  extra: { sessionId?: string | undefined; requestInfo?: { headers?: Record<string, string | string[] | undefined> } | undefined },
+  config: McpServerConfig,
+): string | undefined {
+  let sessionId =
+    extra.sessionId ??
+    (config.statelessHttp === true
+      ? undefined
+      : extra.requestInfo?.headers?.["mcp-session-id"]);
+  if (Array.isArray(sessionId)) {
+    sessionId = sessionId[0];
+  }
+  if (typeof sessionId !== "string" || sessionId.trim() === "") {
+    sessionId = undefined;
+  }
+  if (sessionId === undefined && config.transport === "stdio") {
+    return "stdio";
+  }
+  return sessionId;
+}
+
 /**
  * Manages MCP resource subscriptions for the server.
  * Tracks which transport sessions are subscribed to which resource URIs.
@@ -40,21 +74,10 @@ export class SubscriptionManager {
         if (Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
         }
-        let sessionId =
-          extra.sessionId ??
-          extra.requestInfo?.headers["mcp-session-id"] ??
-          undefined;
-
-        if (Array.isArray(sessionId)) {
-          sessionId = sessionId[0];
+        if (hasControlCharacters(uri)) {
+          throw new ValidationError("Resource URI is not subscribable");
         }
-        if (typeof sessionId !== "string") {
-          sessionId = undefined;
-        }
-
-        if (sessionId === undefined && config.transport === "stdio") {
-          sessionId = "stdio";
-        }
+        const sessionId = resolveSubscriptionSessionId(extra, config);
 
         // Allow subscriptions to schema, tables, health, and dynamic table schema URIs
         if (
@@ -83,21 +106,7 @@ export class SubscriptionManager {
         if (Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
         }
-        let sessionId =
-          extra.sessionId ??
-          extra.requestInfo?.headers["mcp-session-id"] ??
-          undefined;
-
-        if (Array.isArray(sessionId)) {
-          sessionId = sessionId[0];
-        }
-        if (typeof sessionId !== "string") {
-          sessionId = undefined;
-        }
-
-        if (sessionId === undefined && config.transport === "stdio") {
-          sessionId = "stdio";
-        }
+        const sessionId = resolveSubscriptionSessionId(extra, config);
 
         this.unsubscribe(uri, sessionId);
         return {};
@@ -119,10 +128,15 @@ export class SubscriptionManager {
     let sessions = this.subscriptions.get(uri);
     if (!sessions?.has(sessionId)) {
       let sessionTotal = 0;
+      let globalTotal = 0;
       for (const sids of this.subscriptions.values()) {
+        globalTotal += sids.size;
         if (sids.has(sessionId)) sessionTotal++;
       }
-      if (sessionTotal >= 100) {
+      if (globalTotal >= MAX_TOTAL_SUBSCRIPTIONS) {
+        throw new ValidationError("Maximum global resource subscriptions reached");
+      }
+      if (sessionTotal >= MAX_SUBSCRIPTIONS_PER_SESSION) {
         throw new ValidationError("Maximum concurrent resource subscriptions per session reached");
       }
     }

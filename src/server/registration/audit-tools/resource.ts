@@ -8,6 +8,7 @@ import { getAuthContext } from "../../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
 import { hasAdminScope } from "../../../auth/scopes/validation.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
+import { sanitizeErrorMessage } from "../../../utils/errors/format.js";
 import { redactString } from "../../../utils/redaction.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
@@ -79,9 +80,13 @@ export function registerAuditResource(
         ) {
           throw error;
         }
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const cleaned = sanitizeErrorMessage(redactString(rawMsg));
+        const sanitized = sanitizePromptInjection(cleaned);
+        const safeMsg = typeof sanitized === "string" ? sanitized : cleaned;
         throw new McpError(
           ErrorCode.InternalError,
-          `Failed to read audit resource: ${redactString(error instanceof Error ? error.message : String(error))}`,
+          `Failed to read audit resource: ${safeMsg}`,
         );
       }
     },

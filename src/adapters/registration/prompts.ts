@@ -143,7 +143,12 @@ export function registerPromptImpl(
       result = await prompt.handler(safeArgs, context);
     } catch (error: unknown) {
       if (error instanceof ValidationError) {
-        throw new McpError(ErrorCode.InvalidParams, error.message);
+        const cleaned = sanitizeErrorMessage(redactString(error.message));
+        const injected = sanitizePromptInjection(cleaned);
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          typeof injected === "string" ? injected : cleaned,
+        );
       }
       if (error instanceof McpError || error instanceof InsufficientScopeError) {
         throw error;

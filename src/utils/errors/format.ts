@@ -17,19 +17,9 @@ import { isRecord } from "../type-guards.js";
  */
 export function sanitizeErrorMessage(msg: string): string {
   if (!msg || typeof msg !== "string") return msg;
-  
-  // Fast path: if there are no characters commonly used in paths or URLs, skip regexes
-  if (
-    !msg.includes(":") &&
-    !msg.includes("/") &&
-    !msg.includes("\\") &&
-    !msg.includes("=")
-  ) {
-    return msg;
-  }
 
   return msg
-    .replace(/[a-zA-Z]:\\[^:\n]*\\/g, "<redacted_path>\\")
+    .replace(/[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g, "<redacted_path>")
     .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/[^/\s:]+\/[^:\s]*)/g, "<redacted_path>")
     .replace(
       /([a-zA-Z0-9+.-]+:\/\/[^:]+:)[^@\s]+(@)/g,
@@ -42,6 +32,10 @@ export function sanitizeErrorMessage(msg: string): string {
     .replace(
       /(?<!unrecognized\s)(password|secret|key|token)[=:]\s*["']?[^"'\s,;]+["']?/gi,
       "$1=<redacted_credential>",
+    )
+    .replace(
+      /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|sk_live_[A-Za-z0-9_]{6,}|AKIA[0-9A-Z]{8,})/gi,
+      "<redacted_credential>",
     );
 }
 

@@ -24,11 +24,11 @@
  *   7 tools (server/registration/audit-tools/*, admin-tools.ts)
  *
  * TOOL COUNT TAXONOMY:
- *   Group tools:  177 Native / 157 WASM  (13 domain groups excluding Code Mode)
- *   Audit tools:    7 Native /   7 WASM  (MCP-only)
- *   Inventory:    184 Native / 164 WASM  (Group + Audit)
- *   Built-in:       4 /   4              (server_info, health, adapters, execute_code)
- *   MCP total:    188 Native / 168 WASM  (tools/list response)
+ *   Group tools:     177 Native / 157 WASM  (13 domain groups excluding Code Mode)
+ *   Code Mode:         1 Native /   1 WASM  (sqlite_execute_code)
+ *   Audit & Admin:     7 Native /   7 WASM  (MCP-only)
+ *   Server Built-in:   3 Native /   3 WASM  (server_info, server_health, list_adapters)
+ *   MCP total:       188 Native / 168 WASM  (tools/list response)
  */
 
 import type { ToolGroup, MetaGroup } from "../types/index.js";

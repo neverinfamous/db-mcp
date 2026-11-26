@@ -341,6 +341,7 @@ export class SqliteAdapter extends DatabaseAdapter {
       "introspection",
       "migration",
       "monitoring",
+      "codemode",
     ];
   }
 

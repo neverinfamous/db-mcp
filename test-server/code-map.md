@@ -406,7 +406,7 @@ DbMcpError (base.ts)
 ├── ExtensionNotAvailableError   code: EXTENSION_MISSING      category: config           accepts: extensionName
 ├── TimeoutError                 code: TIMEOUT_ERROR          category: timeout          recoverable: true   accepts: timeoutMs
 ├── RateLimitError               code: RATE_LIMIT_ERROR       category: rate_limit       recoverable: true   accepts: retryAfterMs, limit
-└── ConflictError                code: CONFLICT_ERROR         category: query            recoverable: true   accepts: conflictType
+└── ConflictError                code: CONFLICT_ERROR         category: conflict         recoverable: true   accepts: conflictType
 ```
 
 **Usage pattern** — all tool handlers:

@@ -224,14 +224,22 @@ export class TokenValidator {
       );
     }
 
+    const rawSub =
+      typeof safePayload.sub === "string" && safePayload.sub.trim().length > 0
+        ? safePayload.sub
+        : undefined;
     const clientId =
-      typeof safePayload["client_id"] === "string"
+      typeof safePayload["client_id"] === "string" &&
+      safePayload["client_id"].trim().length > 0
         ? safePayload["client_id"]
         : undefined;
     const azp =
-      typeof safePayload["azp"] === "string" ? safePayload["azp"] : undefined;
+      typeof safePayload["azp"] === "string" &&
+      safePayload["azp"].trim().length > 0
+        ? safePayload["azp"]
+        : undefined;
     const principalSub =
-      safePayload.sub ??
+      rawSub ??
       (clientId !== undefined
         ? `client:${clientId}`
         : azp !== undefined

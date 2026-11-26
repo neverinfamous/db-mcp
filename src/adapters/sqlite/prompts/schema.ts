@@ -5,7 +5,46 @@
  */
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
-import type { PromptDefinition } from "../../../types/index.js";
+import type {
+  IndexInfo,
+  PromptDefinition,
+  SchemaInfo,
+  TableInfo,
+} from "../../../types/index.js";
+import {
+  isSpatialiteSystemIndex,
+  isSpatialiteSystemTable,
+  isSpatialiteSystemView,
+} from "../tools/schema/system-filters.js";
+
+function isVisibleUserObject(name: string): boolean {
+  return (
+    !isSpatialiteSystemTable(name) &&
+    !isSpatialiteSystemView(name) &&
+    !name.startsWith("_mcp_")
+  );
+}
+
+function filterUserIndexes(indexes: IndexInfo[]): IndexInfo[] {
+  return indexes.filter(
+    (idx) =>
+      !isSpatialiteSystemIndex(idx.name) && isVisibleUserObject(idx.tableName),
+  );
+}
+
+function filterUserSchema(
+  rawSchema: SchemaInfo,
+  tables: TableInfo[],
+): SchemaInfo {
+  const filteredTables = (rawSchema.tables ?? tables).filter((t) =>
+    isVisibleUserObject(t.name),
+  );
+  return {
+    ...rawSchema,
+    tables: filteredTables,
+    indexes: filterUserIndexes(rawSchema.indexes ?? []),
+  };
+}
 
 /**
  * Explain the database schema
@@ -19,8 +58,9 @@ export function createExplainSchemaPrompt(
       "Explain the structure and relationships in this SQLite database",
     arguments: [],
     handler: async () => {
-      const schema = await adapter.getSchema();
-      const tables = await adapter.listTables();
+      const rawTables = await adapter.listTables();
+      const tables = rawTables.filter((t) => isVisibleUserObject(t.name));
+      const schema = filterUserSchema(await adapter.getSchema(), rawTables);
 
       return {
         messages: [
@@ -59,11 +99,12 @@ export function createOptimizationPrompt(
     description: "Analyze and suggest database optimizations",
     arguments: [],
     handler: async () => {
-      const schema = await adapter.getSchema();
-      const tables = await adapter.listTables();
+      const rawTables = await adapter.listTables();
+      const tables = rawTables.filter((t) => isVisibleUserObject(t.name));
+      const schema = filterUserSchema(await adapter.getSchema(), rawTables);
 
       // Get indexes for context
-      const allIndexes = await adapter.getAllIndexes();
+      const allIndexes = filterUserIndexes(await adapter.getAllIndexes());
       const indexMap = new Map<string, unknown[]>();
       for (const table of tables) {
         indexMap.set(table.name, []);
@@ -120,7 +161,8 @@ export function createDocumentationPrompt(
     ],
     handler: async (args: Record<string, string | undefined>) => {
       const format = args["format"] ?? "markdown";
-      const schema = await adapter.getSchema();
+      const rawSchema = await adapter.getSchema();
+      const schema = filterUserSchema(rawSchema, rawSchema.tables ?? []);
 
       return {
         messages: [

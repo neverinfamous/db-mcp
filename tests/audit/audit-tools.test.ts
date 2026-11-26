@@ -41,6 +41,7 @@ import {
   AuditGetBackupSchema,
   AuditListBackupsSchema,
   AuditRestoreBackupSchema,
+  AuditRestoreBackupValidationSchema,
   AuditSearchSchema,
   ServerConfigSchema,
 } from "../../src/adapters/sqlite/schemas/admin.js";
@@ -1154,6 +1155,25 @@ describe("Audit Backup Tool Hardening", () => {
       expect(badSearch.structuredContent["success"]).toBe(false);
       expect(badSearch.structuredContent["code"]).toBe("VALIDATION_ERROR");
       expect(fakeLogger.search).not.toHaveBeenCalled();
+
+      const parsedPrecedence = AuditRestoreBackupValidationSchema.parse({
+        filename: "snap.gz",
+        dryRun: false,
+        dry_run: true,
+      });
+      expect(parsedPrecedence.dryRun).toBe(false);
+
+      expect(() =>
+        validateDdl('CREATE TABLE t AS SELECT "writefile"(\'x\',\'y\');'),
+      ).toThrow();
+      expect(() =>
+        validateDdl('CREATE VIEW v AS SELECT "writefile"(\'a\',\'b\');'),
+      ).toThrow();
+      expect(() =>
+        validateDdl(
+          'CREATE TRIGGER tr AFTER UPDATE OF "BEGIN" ON other_db.tbl BEGIN SELECT 1; END',
+        ),
+      ).toThrow();
     });
   });
 });

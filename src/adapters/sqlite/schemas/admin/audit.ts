@@ -115,7 +115,7 @@ export const AuditRestoreBackupValidationSchema = z
   .strict()
   .transform((data) => ({
     filename: data.filename,
-    dryRun: data.dryRun === true || data.dry_run === true,
+    dryRun: data.dryRun ?? data.dry_run ?? false,
   }));
 
 export const AuditDiffBackupSchema = z

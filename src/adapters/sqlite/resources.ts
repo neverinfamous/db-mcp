@@ -23,6 +23,8 @@ import {
 } from "./tools/schema/tables.js";
 import { rowString } from "../../utils/row-accessors.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
+import { sanitizeErrorMessage } from "../../utils/errors/format.js";
+import { redactString } from "../../utils/redaction.js";
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -150,8 +152,9 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         });
       } catch (error) {
         const rawMsg = error instanceof Error ? error.message : String(error);
-        const sanitized = sanitizePromptInjection(rawMsg);
-        const safeMsg = typeof sanitized === "string" ? sanitized : rawMsg;
+        const cleaned = sanitizeErrorMessage(redactString(rawMsg));
+        const sanitized = sanitizePromptInjection(cleaned);
+        const safeMsg = typeof sanitized === "string" ? sanitized : cleaned;
         const isResourceNotFound =
           (error instanceof DbMcpError &&
             (error.category === ErrorCategory.RESOURCE ||

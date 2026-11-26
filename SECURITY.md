@@ -198,7 +198,7 @@ The Dockerfile strips `npm`, `pnpm`, and `node_modules/protobufjs/cli` from the 
 - ✅ `minimatch@11.0.3` — CVE-2026-26996
 - ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
 
-The `dockerfile-patch-drift.yml` CI workflow runs weekly to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
+The `dockerfile-patch-drift.yml` CI workflow runs daily to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
 
 ### **Volume Mounting Security**
 

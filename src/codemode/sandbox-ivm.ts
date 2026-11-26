@@ -12,6 +12,7 @@ interface RpcState {
   rpcCount: number;
   activeRpcCount: number;
   ended: boolean;
+  onDrain?: () => void;
 }
 
 function formatConsoleArg(arg: unknown): string {
@@ -113,6 +114,11 @@ function createRpcReference(
       };
     } finally {
       rpcState.activeRpcCount--;
+      if (rpcState.ended && rpcState.activeRpcCount <= 0 && rpcState.onDrain) {
+        const drain = rpcState.onDrain;
+        delete rpcState.onDrain;
+        drain();
+      }
     }
   });
 }
@@ -325,6 +331,37 @@ function buildWrappedSandboxCode(code: string): string {
   })()`;
 }
 
+async function runScriptWithWallTimeout(
+  script: ivm.Script,
+  context: ivm.Context,
+  effectiveTimeout: number,
+): Promise<unknown> {
+  const runPromise = script.run(context, {
+    timeout: effectiveTimeout,
+    promise: true,
+    copy: true,
+  });
+  runPromise.catch(() => {
+    /* isolate disposal / timeout suppresses post-abort rejection */
+  });
+  let wallTimer: ReturnType<typeof setTimeout> | undefined;
+  const wallTimeoutPromise = new Promise<never>((_, reject) => {
+    wallTimer = setTimeout(() => {
+      reject(
+        new Error(
+          `Script execution timed out after ${String(effectiveTimeout)}ms (wall-clock limit)`,
+        ),
+      );
+    }, effectiveTimeout + 50);
+    wallTimer.unref();
+  });
+  try {
+    return await Promise.race([runPromise, wallTimeoutPromise]);
+  } finally {
+    clearTimeout(wallTimer);
+  }
+}
+
 export async function executeIsolatedVm(
   ivmLib: typeof ivm,
   code: string,
@@ -367,27 +404,30 @@ export async function executeIsolatedVm(
     script = isolate.compileScriptSync(buildWrappedSandboxCode(code), {
       filename: `code-mode-${crypto.randomUUID()}.js`,
     });
-    result = await script.run(context, {
-      timeout: effectiveTimeout,
-      promise: true,
-      copy: true,
-    });
+    result = await runScriptWithWallTimeout(script, context, effectiveTimeout);
   } catch (error: unknown) {
     success = false;
     errorMsg = error instanceof Error ? error.message : String(error);
   } finally {
     rpcState.ended = true;
     // Wait for active host RPCs to settle (up to 5s regardless of short sandbox timeoutMs)
-    // to prevent isolated-vm from crashing when disposing an isolate with pending host promises.
+    // before disposing the isolate; defer disposal if an RPC is still in flight.
     await waitForPendingRpcs(rpcState, 5_000);
-    for (const ref of refCleanup) releaseSafely(ref);
-    releaseSafely(logRef);
-    releaseSafely(script);
-    releaseSafely(context);
-    try {
-      isolate.dispose();
-    } catch {
-      /* ignore */
+    const cleanupIsolate = (): void => {
+      for (const ref of refCleanup) releaseSafely(ref);
+      releaseSafely(logRef);
+      releaseSafely(script);
+      releaseSafely(context);
+      try {
+        isolate.dispose();
+      } catch {
+        /* ignore */
+      }
+    };
+    if (rpcState.activeRpcCount > 0) {
+      rpcState.onDrain = cleanupIsolate;
+    } else {
+      cleanupIsolate();
     }
   }
 

@@ -4,7 +4,10 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { write } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorCategory,
+} from "../../../../../utils/errors/index.js";
 import { createReadonlyViolationResponse } from "../../../../../codemode/readonly-context.js";
 import {
   MigrationRollbackSchema,
@@ -32,9 +35,20 @@ interface RollbackDomainError {
   success: false;
   error: string;
   code: string;
-  category: "domain";
+  category: ErrorCategory;
   recoverable: false;
   rollbackSql?: string | null;
+}
+
+function getRollbackErrorCategory(code: string): ErrorCategory {
+  if (code === "MIGRATION_NOT_FOUND" || code === "MIGRATION_NOT_INITIALIZED") {
+    return "resource";
+  }
+  if (code === "ROLLBACK_EXECUTION_FAILED") return "query";
+  if (code === "ROLLBACK_SQL_MISSING" || code === "ROLLBACK_SQL_INVALID") {
+    return "validation";
+  }
+  return "conflict";
 }
 
 function rollbackDomainError(
@@ -46,7 +60,7 @@ function rollbackDomainError(
     success: false,
     error,
     code,
-    category: "domain",
+    category: getRollbackErrorCategory(code),
     recoverable: false,
   };
   if (rollbackSql !== undefined) {

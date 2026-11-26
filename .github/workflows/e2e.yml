@@ -45,10 +45,10 @@ jobs:
         run: pnpm run build
 
       - name: Seed test database
-        run: sqlite3 data/test.db < test-server/test-database.sql
+        run: mkdir -p data && sqlite3 data/test.db < test-server/test-database.sql
 
       - name: Run E2E tests
-        run: pnpm run test:e2e
+        run: pnpm run pretest:e2e && pnpm exec playwright test
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}

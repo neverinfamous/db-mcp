@@ -131,4 +131,5 @@ export const NATIVE_SUPPORTED_TOOL_GROUPS: ToolGroup[] = [
   "migration",
   "monitoring",
   "transactions",
+  "codemode",
 ];

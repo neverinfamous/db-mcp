@@ -527,5 +527,16 @@ describe("SandboxPool", () => {
         sandbox.dispose();
       }
     });
+
+    it("times out unsettled async promises via host wall-clock guard", async () => {
+      const shortSandbox = CodeModeSandbox.create({ timeoutMs: 500 });
+      try {
+        const res = await shortSandbox.execute("await new Promise(() => {});", {});
+        expect(res.success).toBe(false);
+        expect(res.error).toContain("timed out");
+      } finally {
+        shortSandbox.dispose();
+      }
+    }, 5000);
   });
 });
