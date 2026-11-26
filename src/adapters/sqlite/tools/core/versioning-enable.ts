@@ -303,33 +303,29 @@ async function handleEnableVersioning(
     return enableError(error);
   }
 
-  const validationError = await validateConvenienceTableExists(
-    adapter,
-    input.table,
-    isCodeMode,
-  );
-  if (validationError) return { ...validationError, sql: "" };
-
   let target: { safeTable: string; schema: string; table: string };
   try {
+    const validationError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (validationError) return { ...validationError, sql: "" };
+
     target = await resolveConvenienceTableTarget(
       adapter,
       input.table,
       isCodeMode,
     );
-  } catch (error: unknown) {
-    return enableError(error);
-  }
 
-  const eligibility = await checkTableEligibleForEnable(
-    adapter,
-    target.table,
-    target.schema,
-    input.table,
-  );
-  if (!eligibility.ok) return eligibility.errorResponse;
+    const eligibility = await checkTableEligibleForEnable(
+      adapter,
+      target.table,
+      target.schema,
+      input.table,
+    );
+    if (!eligibility.ok) return eligibility.errorResponse;
 
-  try {
     return await applyVersioningToTable(
       adapter,
       input.table,

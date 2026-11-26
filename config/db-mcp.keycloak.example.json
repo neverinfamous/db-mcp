@@ -12,11 +12,11 @@
     "clockTolerance": 60,
     "publicPaths": ["/health", "/.well-known/*"]
   },
-  "databases": {
-    "demo": {
+  "databases": [
+    {
       "type": "sqlite",
-      "path": "./data/demo.db"
+      "connectionString": "./data/demo.db"
     }
-  },
+  ],
   "toolFilter": "core,monitoring"
 }

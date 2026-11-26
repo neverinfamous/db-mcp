@@ -253,4 +253,10 @@ databases:
       setConfigValue("databases.0.connectionString", "other.db", { config: arrConfigPath }),
     ).rejects.toThrow("is not an object");
   });
+
+  it("validates config/db-mcp.keycloak.example.json with McpServerConfigSchema", () => {
+    const examplePath = path.resolve(process.cwd(), "config", "db-mcp.keycloak.example.json");
+    const parsed = JSON.parse(fs.readFileSync(examplePath, "utf-8")) as Record<string, unknown>;
+    expect(McpServerConfigSchema.safeParse(parsed).success).toBe(true);
+  });
 });

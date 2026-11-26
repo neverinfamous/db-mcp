@@ -56,12 +56,17 @@ function expandIdsArg(v: unknown): unknown[] {
   return [v];
 }
 
+const FORBIDDEN_PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function assignMappedPositionalArg(
   result: Record<string, unknown>,
   effectiveParamMapping: string[],
   key: string,
   arg: unknown,
 ): void {
+  if (FORBIDDEN_PROTOTYPE_KEYS.has(key)) {
+    return;
+  }
   if (
     (key === "paths" || key === "selectPaths") &&
     typeof arg === "string" &&
@@ -183,6 +188,9 @@ function mergeTrailingArrayOptions(
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
+    if (FORBIDDEN_PROTOTYPE_KEYS.has(key) || FORBIDDEN_PROTOTYPE_KEYS.has(camelKey)) {
+      continue;
+    }
     const existing = result[camelKey];
     const isExistingEmpty =
       existing === undefined ||

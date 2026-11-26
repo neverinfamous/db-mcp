@@ -133,7 +133,7 @@ src/
 │
 ├── transports/
 │   └── http/
-│       ├── transport.ts            # HTTP/SSE transport (Streamable HTTP + legacy SSE)
+│       ├── transport.ts            # Streamable HTTP transport (`/mcp`, `/health`, `/metrics`)
 │       ├── session.ts              # Session management (stateful + stateless modes)
 │       ├── middleware.ts            # Security headers, rate limiting, CORS, body parsing, DNS rebinding guard
 │       ├── oauth.ts                # OAuth 2.1 integration middleware
@@ -363,7 +363,7 @@ Zod schemas that define the `outputSchema` for MCP tool responses. All output sc
 
 <!-- END: PROMPTS -->
 
-Prompts with required arguments expose typed `argsSchema` via `prompts/list`. All-optional and zero-arg prompts correctly omit `argsSchema`.
+Prompts with arguments expose typed `argsSchema` via `prompts/list` (including all-optional prompts like `sqlite_documentation`). Zero-arg prompts omit `argsSchema`.
 
 ---
 
@@ -495,7 +495,7 @@ catch (error) {
 | `tests/adapters/tool-annotations.test.ts`    | Vitest invariant — every tool has `annotations` with explicit `readOnlyHint`, per-group checks, title validation                                           |
 | `tests/adapters/tool-output-schemas.test.ts` | Vitest invariant — every tool has `outputSchema`, error response acceptance, centralized schema wiring, no orphans                                         |
 | `tests/`                                     | Vitest unit tests (per-module)                                                                                                                             |
-| `tests/e2e/`                                 | Playwright E2E tests (56 spec files) — HTTP/SSE transport parity                                                                                         |
+| `tests/e2e/`                                 | Playwright E2E tests (58 spec files) — Streamable HTTP transport parity                                                                                  |
 | `tests/benchmarks/`                          | Vitest bench performance benchmarks                                                                                                                        |
 
 ### E2E Spec Files (`tests/e2e/`)
@@ -524,7 +524,7 @@ catch (error) {
 | `health.spec.ts`                               | Health endpoint verification                                                                                                                               |
 | `security.spec.ts`                             | Security header assertions, HSTS                                                                                                                           |
 | `sessions.spec.ts`, `session-advanced.spec.ts` | Session management (cross-protocol, sequential isolation, post-DELETE)                                                                                     |
-| `streaming.spec.ts`, `streamable-http.spec.ts` | Raw SSE streaming verification                                                                                                                             |
+| `streaming.spec.ts`, `streamable-http.spec.ts` | Streamable HTTP SSE streaming verification                                                                                                                 |
 | `rate-limiting.spec.ts`                        | 429 burst, Retry-After header, health exemption                                                                                                            |
 | `protocols.spec.ts`                            | Transport protocol tests                                                                                                                                   |
 | `stateless.spec.ts`                            | Stateless mode tests                                                                                                                                       |

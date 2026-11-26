@@ -29,7 +29,7 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 
 **Expected Output:**
 
-- JSON with table definitions including columns, types, and constraints
+- YAML (`text/yaml`) with table definitions including columns, types, and constraints
 - **Note:** FTS5 virtual tables (`test_articles_fts` and shadow tables) are intentionally filtered out
 
 ---
@@ -41,7 +41,7 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 
 **Expected Output:**
 
-- JSON array of baseline objects
+- YAML (`text/yaml`) list of baseline objects
 - Lists **13 entries** (`12` tables + `1` view `test_view_jsonb_docs`; FTS5 virtual tables are filtered)
 - Each entry should have: name, type, columns (array with full column definitions)
 
@@ -75,7 +75,7 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 
 **Expected Output:**
 
-- JSON grouped by table name
+- YAML (`text/yaml`) grouped by table name
 - Should include at minimum:
   - idx_orders_status on test_orders(status)
   - idx_orders_date on test_orders(order_date)
@@ -91,8 +91,8 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 
 **Expected Output:**
 
-- JSON array of view objects
-- Pre-seeded `data/test.db` includes 1 view (`test_view_jsonb_docs`), and `reset-database.mjs` seeds 2 views (`test_view_jsonb_docs`, `test_view_order_summary`)
+- YAML (`text/yaml`) list of view objects
+- Pre-seeded `data/test.db` includes 1 view (`test_view_jsonb_docs`), and `reset-database.mjs` seeds 2 views (`test_view_jsonb_docs`, `test_json_docs`)
 - Optionally: Create a test view, verify it appears, then clean up
 
 **Optional Setup/Cleanup:**
@@ -114,7 +114,7 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- JSON with connection status information
+- YAML (`text/yaml`) with connection status information
 - Should indicate: connected/healthy status
 - May include: database path, backend type (sql.js for WASM, better-sqlite3 for native), version info
 
@@ -127,7 +127,7 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- JSON with PRAGMA values for:
+- YAML (`text/yaml`) with PRAGMA values for:
   - database_list — Attached databases
   - page_count — Total database pages
   - page_size — Page size in bytes
@@ -146,7 +146,7 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- JSON with an `options` array, `count`, and `highlights` array.
+- YAML (`text/yaml`) with an `options` array, `count`, and `highlights` array.
 - Should contain fundamental build options (e.g., `THREADSAFE`).
 
 ---
@@ -158,7 +158,7 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- JSON with a `settings` object grouping configuration into categories (storage, performance, safety, behavior).
+- YAML (`text/yaml`) with a `settings` object grouping configuration into categories (storage, performance, safety, behavior).
 - Each setting should include `value`, `category`, and `description`.
 
 ---
@@ -170,7 +170,7 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- JSON (`application/json`) with recent audit log entries and session summary
+- YAML (`text/yaml`) with recent audit log entries and session summary
 
 ---
 
@@ -192,13 +192,13 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 Read `sqlite://help` and verify it contains critical reference content:
 
-| Check                       | Expected                                       |
-| --------------------------- | ---------------------------------------------- |
-| Resource exists             | ✅ Always registered regardless of tool filter |
-| Contains "Critical Gotchas" | ✅ Section header present                      |
-| Contains "Code Mode API"    | ✅ Section header present                      |
-| Contains "WASM vs Native"   | ✅ Comparison section present                  |
-| Content is markdown         | ✅ mimeType: text/markdown                     |
+| Check                          | Expected                                       |
+| ------------------------------ | ---------------------------------------------- |
+| Resource exists                | ✅ Always registered regardless of tool filter |
+| Contains "Server-Level Rules"  | ✅ Section header present                      |
+| Contains "Code Mode API"       | ✅ Section header present                      |
+| Contains "WASM vs Native"      | ✅ Comparison section present                  |
+| Content is markdown            | ✅ mimeType: text/markdown                     |
 
 **Test B — Group-specific help resources:**
 

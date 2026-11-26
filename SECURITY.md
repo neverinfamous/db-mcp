@@ -46,7 +46,7 @@ Every tool returns structured error responses — never raw exceptions or intern
   "success": false,
   "error": "Descriptive message with context",
   "code": "MODULE_ERROR_CODE",
-  "category": "VALIDATION_ERROR",
+  "category": "validation",
   "suggestion": "Actionable remediation hint",
   "recoverable": true
 }
@@ -115,7 +115,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 
 ### **CORS Configuration**
 
-- ✅ **Deny-all by default** — `corsOrigins` defaults to `[]` (no origins allowed). Must be explicitly configured for cross-origin access.
+- ✅ **Deny-all by default** — `corsOrigins` (`HttpTransportConfig` programmatic option) defaults to `[]` (no origins allowed). Must be explicitly configured for cross-origin access.
 - ✅ **Origin whitelist** with `Vary: Origin` header for caching
 - ✅ **Wildcard subdomain matching** — `matchesCorsOrigin()` parses `new URL(origin)` strictly by hostname so patterns like `*.example.com` cannot be spoofed via paths or query strings
 - ✅ **Optional credentials support** — set automatically for explicit (non-wildcard) origins
@@ -128,14 +128,14 @@ When running in HTTP mode (`--transport http`), the following security measures 
 - ✅ **Returns 429 Too Many Requests** with proper `Retry-After` headers when limits are exceeded
 - ✅ **Slowloris DoS Protection** — fixed HTTP & stdio `/metrics` read/keep-alive timeouts (`120s` request, `65s` keep-alive, `66s` headers)
 
-> **⚠️ Reverse Proxy Note:** When `trustedProxyIps` is enabled, rate limiting uses the rightmost `X-Forwarded-For` IPs (up to the trusted proxy count). **Only configure `trustedProxyIps` when deploying behind a trusted reverse proxy** (e.g., nginx, Cloudflare Tunnel) that securely appends to the `X-Forwarded-For` header. Without a trusted proxy, clients can spoof this header to bypass rate limits. When `trustedProxyIps` is unconfigured (the default), `req.socket.remoteAddress` is used directly and behind a proxy all requests share the same source IP — apply rate limiting at the proxy layer instead.
+> **⚠️ Reverse Proxy Note:** When `trustedProxyIps` (`HttpTransportConfig` programmatic option) is enabled, rate limiting uses the rightmost `X-Forwarded-For` IPs (up to the trusted proxy count). **Only configure `trustedProxyIps` when deploying behind a trusted reverse proxy** (e.g., nginx, Cloudflare Tunnel) that securely appends to the `X-Forwarded-For` header. Without a trusted proxy, clients can spoof this header to bypass rate limits. When `trustedProxyIps` is unconfigured (the default), `req.socket.remoteAddress` is used directly and behind a proxy all requests share the same source IP — apply rate limiting at the proxy layer instead.
 
 > **⚠️ Multi-Instance Deployments:** The default `express-rate-limit` in-memory store is per-process. In multi-instance deployments behind a load balancer, each instance maintains independent counters, effectively multiplying the rate limit by the number of instances. For production clusters, configure a shared rate limit store by providing a Redis store instance (e.g., `rate-limit-redis`).
 
 ### **Session Management**
 
 - ✅ **UUID session IDs** — cryptographically random session identifiers via `crypto.randomUUID()`
-- ✅ **Session ownership binding & per-principal cap** — each session is bound to the authenticated subject (`req.auth.sub`) at creation with `MAX_SESSIONS_PER_PRINCIPAL = 50`. Every subsequent POST, GET (SSE stream, including legacy SSE connections), and DELETE request verifies that the requester's identity matches the session owner, preventing cross-client session hijack and session starvation (CWE-284, CWE-639)
+- ✅ **Session ownership binding & per-principal cap** — each session is bound to the authenticated subject (`req.auth.sub`) at creation with `MAX_SESSIONS_PER_PRINCIPAL = 50`. Every subsequent POST, GET (SSE notification stream), and DELETE request verifies that the requester's identity matches the session owner, preventing cross-client session hijack and session starvation (CWE-284, CWE-639)
 - ✅ **Graceful degradation** — when auth is disabled (stdio transport, local dev), session ownership is not enforced (owner is `undefined`)
 
 ### **Session Timeout Enforcement**
@@ -152,7 +152,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 
 ### **Request Size Limits**
 
-- ✅ **Configurable body limit** via `maxBodySize` (default: 1 MB) — prevents memory exhaustion DoS
+- ✅ **Configurable body limit** via programmatic `maxBodyBytes` (`HttpTransportConfig`, default: 1 MB) — prevents memory exhaustion DoS
 
 ## 🔑 **Authentication (OAuth 2.1)**
 

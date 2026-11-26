@@ -294,28 +294,28 @@ async function handleCreateIndex(
         `Schema mismatch: table schema '${targetSchema}' does not match index schema '${indexSchema}'`,
       );
     }
+
+    const protectionErr = await validateCreateIndexProtections(
+      adapter,
+      input,
+      targetSchema,
+      actualTableName,
+      actualIndexName,
+    );
+    if (protectionErr !== undefined) return protectionErr;
+
+    return await buildAndExecuteCreateIndex(
+      adapter,
+      input,
+      actualIndexName,
+      indexSchema,
+      targetSchema,
+      actualTableName,
+      tableRefToValidate,
+    );
   } catch (error: unknown) {
     return formatHandlerError(error);
   }
-
-  const protectionErr = await validateCreateIndexProtections(
-    adapter,
-    input,
-    targetSchema,
-    actualTableName,
-    actualIndexName,
-  );
-  if (protectionErr !== undefined) return protectionErr;
-
-  return buildAndExecuteCreateIndex(
-    adapter,
-    input,
-    actualIndexName,
-    indexSchema,
-    targetSchema,
-    actualTableName,
-    tableRefToValidate,
-  );
 }
 
 /**

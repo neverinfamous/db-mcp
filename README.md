@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.neverinfamous/db-mcp -->
 
-**SQLite MCP Server** with a comprehensive suite of specialized tools, data resources, help resources, and prompts, audit logging with DDL backup snapshots, HTTP/SSE Transport, OAuth 2.1 authentication, tool filtering, granular access control, and structured error handling with categorized, actionable responses. Available in WASM and better-sqlite3 variants.
+**SQLite MCP Server** with a comprehensive suite of specialized tools, data resources, help resources, and prompts, audit logging with DDL backup snapshots, Streamable HTTP Transport, OAuth 2.1 authentication, tool filtering, granular access control, and structured error handling with categorized, actionable responses. Available in WASM and better-sqlite3 variants.
 
 [![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/db--mcp-blue?logo=github)](https://github.com/neverinfamous/db-mcp)
 ![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)
@@ -39,8 +39,8 @@
 | **Dual SQLite Backends**         | WASM (sql.js) for zero-compilation portability, Native (better-sqlite3) for high-performance concurrent execution with full features including transactions, FTS5, and SpatiaLite GIS (window functions work on both backends)                                                                                                                                                                                                                                                                      |
 | **OAuth 2.1 + Access Control**   | Enterprise-ready security with RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak integration                                                                                                                                                                                                                                                                                                                         |
 | **Smart Tool Filtering**         | 14 tool groups (13 domain groups + Code Mode) + 7 shortcuts let you stay within IDE limits while exposing exactly what you need                                                                                                                                                                                                                                                                                                                              |
-| **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) for modern clients + legacy SSE (`/sse`) for backward compatibility — both protocols supported simultaneously with security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                       |
-| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 31 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, body size limits, rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps`, opt-in HSTS, non-root Docker, and build provenance |
+| **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) with security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                                  |
+| **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (V8 `codeGeneration` restrictions, frozen prototypes, 31 blocked patterns, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, `maxBodyBytes` body limits (`HttpTransportConfig`), rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps` (`HttpTransportConfig`), opt-in HSTS, non-root Docker, and build provenance |
 | **Encryption at Rest**           | Native SQLCipher support via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as an env var to also encrypt the sidecar `SystemDb` audit log). Dynamically loads `better-sqlite3-multiple-ciphers` to protect sensitive queries from leaking                                                                                                                                                                                                                                   |
 | **Strict TypeScript**            | 100% type-safe codebase with strict mode, no `any` types, automated Vitest unit/integration suites, and 1206+ Playwright E2E tests                                                                                                                                                                                                                                                                                                                               |
 | **Deterministic Error Handling** | Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses — no raw exceptions, no silent failures. Agents get enriched error context with actionable suggestions instead of cryptic SQLite codes                                                                                                                                                                                                                                         |
@@ -433,10 +433,9 @@ MCP prompts provide AI-assisted database workflows:
 | `MCP_ENABLE_HSTS`           | `false`     | Enable HSTS header (CLI: `--enable-hsts`)                                      |
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (CLI: `--no-auth-enforcement`)     |
 | `MCP_ALLOW_INSECURE_NON_LOOPBACK` | `false` | Dev-only opt-in to bind unauthenticated HTTP to non-loopback hosts (e.g., `0.0.0.0`) |
+| `MCP_ALLOW_UNAUTHENTICATED_METRICS` | `false` | Opt-in required to bind unauthenticated stdio `/metrics` listener to non-loopback hosts |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
-| `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
-| `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Maximum Code Mode result payload in bytes (default 10MB, cap 50MB)             |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
 | `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
@@ -517,7 +516,7 @@ Add to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 > See [Tool Filtering](#️-tool-filtering) to customize which tools are exposed.
 
-## 🌐 HTTP/SSE Transport (Remote Access)
+## 🌐 Streamable HTTP Transport (Remote Access)
 
 For remote access, web-based clients, or HTTP-compatible MCP hosts, use the HTTP transport (pass `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` for local dev):
 
@@ -542,8 +541,6 @@ docker run --rm -p 3000:3000 \
   --allowed-io-roots /app/data
 ```
 
-The server supports **two MCP transport protocols simultaneously**, enabling both modern and legacy clients to connect:
-
 ### Streamable HTTP (Recommended)
 
 Modern protocol (MCP 2025-03-26) — single endpoint, session-based:
@@ -564,16 +561,7 @@ For serverless/stateless deployments where sessions are not needed:
 node dist/cli.js --transport http --port 3000 --stateless --no-auth-enforcement --sqlite-native ./database.db --allowed-io-roots $(pwd)
 ```
 
-In stateless mode: `GET /mcp` returns 405, `DELETE /mcp` returns 204, `/sse` and `/messages` return 404. Each `POST /mcp` creates a fresh transport.
-
-### Legacy SSE (Backward Compatibility)
-
-Legacy protocol (MCP 2024-11-05) — for clients like Python `mcp.client.sse`:
-
-| Method | Endpoint                   | Purpose                                                       |
-| ------ | -------------------------- | ------------------------------------------------------------- |
-| `GET`  | `/sse`                     | Opens SSE stream, returns `/messages?sessionId=<id>` endpoint |
-| `POST` | `/messages?sessionId=<id>` | Send JSON-RPC messages to the session                         |
+In stateless mode: `GET /mcp` returns 405, `DELETE /mcp` returns 204. Each `POST /mcp` creates a fresh transport.
 
 ### Utility Endpoints
 

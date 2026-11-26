@@ -21,6 +21,7 @@ import {
 } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { getErrnoCode } from "../../../../../utils/type-guards.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import { resolveSafeOutputPath } from "./vacuum-into.js";
 
 export { resolveSafeOutputPath, createVacuumIntoTool } from "./vacuum-into.js";
@@ -272,6 +273,7 @@ async function handleBackup(
     input = isCodeMode
       ? BackupCodeModeValidationSchema.parse(params)
       : BackupValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_backup");
   } catch (error: unknown) {
     return { ...formatHandlerError(error), path: "" };
   }
@@ -286,7 +288,12 @@ async function handleBackup(
     };
   }
 
-  const targetResult = await validateBackupTarget(adapter, input.targetPath);
+  let targetResult: Awaited<ReturnType<typeof validateBackupTarget>>;
+  try {
+    targetResult = await validateBackupTarget(adapter, input.targetPath);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), path: input.targetPath };
+  }
   if (!targetResult.ok) {
     return targetResult.errorResponse;
   }

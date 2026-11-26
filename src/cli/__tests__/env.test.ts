@@ -104,4 +104,15 @@ describe("CLI Env Config Loader", () => {
     expect(config.databases).toBeUndefined();
     expect(config.allowedIoRoots).toBeUndefined();
   });
+
+  it("should ignore whitespace-only OAuth and audit log env vars", () => {
+    process.env["OAUTH_ISSUER"] = "   ";
+    process.env["OAUTH_AUDIENCE"] = "\t";
+    process.env["OAUTH_JWKS_URI"] = "  ";
+    process.env["OAUTH_CLOCK_TOLERANCE"] = "  ";
+    process.env["AUDIT_LOG"] = "   ";
+    const config = loadEnvConfig();
+    expect(config.oauth).toBeUndefined();
+    expect(config.audit).toBeUndefined();
+  });
 });

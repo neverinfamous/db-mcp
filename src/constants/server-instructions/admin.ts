@@ -42,9 +42,9 @@ sqlite_restore({ sourcePath: "/path/to/backup.db", allowTriggers: true }); // en
 \`\`\`javascript
 sqlite_server_config({ action: "set", setting: "logLevel", value: "debug" }); // get or update runtime server configuration
 sqlite_audit_list_backups({ limit: 10, offset: 0 }); // list pre-mutation DDL snapshots
-sqlite_audit_get_backup({ filename: "snapshot_123.json" }); // retrieve specific snapshot
-sqlite_audit_diff_backup({ filename: "snapshot_123.json" }); // compare snapshot against live schema
-sqlite_audit_restore_backup({ filename: "snapshot_123.json", dryRun: true }); // restore schema from snapshot
+sqlite_audit_get_backup({ filename: "2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz" }); // retrieve specific snapshot
+sqlite_audit_diff_backup({ filename: "2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz" }); // compare snapshot against live schema
+sqlite_audit_restore_backup({ filename: "2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz", dryRun: true }); // restore schema from snapshot
 sqlite_audit_cleanup(); // apply retention policy and delete old snapshots
 sqlite_audit_search({ tool: "sqlite_drop_table", limit: 10 }); // search and filter structured audit logs
 \`\`\`

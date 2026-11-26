@@ -37,7 +37,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Dual SQLite Backends** | WASM (`sql.js`) for zero-compilation portability; Native (`better-sqlite3`) for transactions, FTS5, and SpatiaLite |
 | **OAuth 2.1 + Access Control** | RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak support |
 | **Smart Tool Filtering** | 14 tool groups (13 domain + Code Mode) + 7 shortcuts keep exposed tools within IDE limits |
-| **HTTP Streaming Transport** | Streamable HTTP (`/mcp`) + legacy SSE (`/sse`) with auth, headers, rate limiting, and stateless mode |
+| **HTTP Streaming Transport** | Streamable HTTP (`/mcp`) with auth, headers, rate limiting, and stateless mode |
 | **Production-Ready Security** | Parameterized SQL + Unicode-normalized WHERE validation, V8 `codeGeneration` lock, frozen prototypes, 31 blocked patterns, Proxy nullified, RPC allowlist, CORS deny-all, fail-closed scopes, JWT claims sanitization, 7 security headers, body limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and provenance |
 | **Encryption at Rest** | Native SQLCipher via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as env var to also encrypt `SystemDb` audit log) |
 | **Deterministic Error Handling** | Structured `{success, error, code, category, suggestion, recoverable}` responses with actionable suggestions |
@@ -184,11 +184,10 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `MCP_ENABLE_HSTS`           | `false`     | Enable HSTS header (`--enable-hsts`)                                           |
 | `NO_AUTH_ENFORCEMENT`       | `false`     | Explicitly bypass auth enforcement for HTTP (`--no-auth-enforcement`)          |
 | `MCP_ALLOW_INSECURE_NON_LOOPBACK` | `false` | Dev-only opt-in for unauthenticated non-loopback HTTP binds (e.g., `0.0.0.0`) |
+| `MCP_ALLOW_UNAUTHENTICATED_METRICS` | `false` | Opt-in required to bind unauthenticated stdio `/metrics` listener to non-loopback hosts |
 | `ALLOWED_IO_ROOTS`          | —           | JSON array or comma-separated list of absolute paths allowed for IO operations |
 | `LOG_LEVEL`                 | `info`      | Log verbosity: `debug`, `info`, `warning`, `error`                             |
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL)                               |
-| `CODEMODE_ISOLATION`        | `isolate`   | Code Mode sandbox (`isolate` native V8 only)                                   |
-| `CODE_MODE_MAX_RESULT_SIZE` | `10485760`  | Max Code Mode result payload in bytes (default 10MB, cap 50MB)                 |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
 | `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
@@ -202,7 +201,7 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | `AUDIT_BACKUP`              | `false`     | Enable pre-mutation DDL snapshots (`--audit-backup`)                           |
 | `AUDIT_BACKUP_DATA`         | `false`     | Include sample data rows in snapshots (`--audit-backup-data`)                  |
 
-### HTTP/SSE Transport
+### Streamable HTTP Transport
 
 For remote access or web-based clients (pass `-e MCP_AUTH_TOKEN=...`, OAuth flags, or `--no-auth-enforcement` for local dev):
 
@@ -215,22 +214,20 @@ docker run --rm -p 3000:3000 \
 ```
 
 > [!IMPORTANT]
-> Use `--server-host 0.0.0.0` to bind to all interfaces. Without this, the server may only listen on `localhost` inside the container. Add `--stateless` for serverless deployments (disables SSE and progress notifications).
+> Use `--server-host 0.0.0.0` to bind to all interfaces. Without this, the server may only listen on `localhost` inside the container. Add `--stateless` for serverless deployments (disables `GET /mcp` notification streams and session management).
 
 **Endpoints:**
 
-| Endpoint         | Description                                      | Mode     |
-| ---------------- | ------------------------------------------------ | -------- |
-| `POST /mcp`      | JSON-RPC requests (initialize, tools/call, etc.) | Both     |
-| `GET /mcp`       | SSE stream for server-to-client notifications    | Stateful |
-| `DELETE /mcp`    | Session termination                              | Stateful |
-| `GET /sse`       | Legacy SSE connection (MCP 2024-11-05)           | Stateful |
-| `POST /messages` | Legacy SSE message endpoint                      | Stateful |
-| `GET /metrics`   | Prometheus metrics (`--metrics-export prometheus`)| Both    |
-| `GET /health`    | Health check (always public)                     | Both     |
-| `GET /`          | Server info and available endpoints              | Both     |
+| Endpoint       | Description                                       | Mode     |
+| -------------- | ------------------------------------------------- | -------- |
+| `POST /mcp`    | JSON-RPC requests (initialize, tools/call, etc.)  | Both     |
+| `GET /mcp`     | SSE stream for server-to-client notifications     | Stateful |
+| `DELETE /mcp`  | Session termination                               | Stateful |
+| `GET /metrics` | Prometheus metrics (`--metrics-export prometheus`)| Both     |
+| `GET /health`  | Health check (always public)                      | Both     |
+| `GET /`        | Server info and available endpoints               | Both     |
 
-**Security:** 7 security headers, server timeouts (slowloris protection), rate limiting (100/min, 429 + Retry-After), CORS deny-all default (explicit `corsOrigins` config required), trust proxy (`trustedProxyIps`), body size limit (`maxBodySize` config option, default 1MB), opt-in HSTS, cross-protocol session guard.
+**Security:** 7 security headers, server timeouts (slowloris protection), rate limiting (100/min, 429 + Retry-After), CORS deny-all default (programmatic `corsOrigins` in `HttpTransportConfig`), trust proxy (programmatic `trustedProxyIps`), body size limit (programmatic `maxBodyBytes`, default 1MB), opt-in HSTS, cross-protocol session guard.
 
 ### 🔐 Authentication
 

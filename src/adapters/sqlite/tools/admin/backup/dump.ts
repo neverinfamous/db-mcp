@@ -18,6 +18,7 @@ import {
 import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { stripSqlCommentsAndLiterals } from "./restore-helpers.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import {
   writeToStream,
   hasTrailingLineComment,
@@ -328,6 +329,7 @@ async function handleDump(
     input = isCodeMode
       ? SqlDumpCodeModeValidationSchema.parse(params)
       : SqlDumpValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_dump");
   } catch (error: unknown) {
     return formatHandlerError(error);
   }
@@ -340,7 +342,12 @@ async function handleDump(
     };
   }
 
-  const targetResult = await validateDumpTarget(adapter, input.outputPath, input.schema);
+  let targetResult: Awaited<ReturnType<typeof validateDumpTarget>>;
+  try {
+    targetResult = await validateDumpTarget(adapter, input.outputPath, input.schema);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), path: input.outputPath };
+  }
   if (!targetResult.ok) return targetResult.errorResponse;
 
   const progress = buildProgressContext(context);

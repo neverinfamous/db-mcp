@@ -12,7 +12,7 @@ This directory contains the primary TypeScript source code for the `db-mcp` serv
 - **`filtering/`**: Advanced query filtering and parsing logic.
 - **`audit/`**: Audit logging and security compliance trails.
 - **`observability/`**: Telemetry, logging, and metrics integrations.
-- **`transports/`**: Communication transports (e.g., stdio, SSE) bridging the MCP protocol.
+- **`transports/`**: Communication transports (e.g., stdio, Streamable HTTP) bridging the MCP protocol.
 - **`types/`**: Global TypeScript interfaces and type definitions.
 - **`utils/`**: Shared helper functions and utility libraries.
 

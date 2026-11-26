@@ -37,14 +37,17 @@ const EnvSchema = z.object({
   ALLOWED_IO_ROOTS: z.string().optional(),
 }).loose();
 
+const nonBlankEnv = (val: string | undefined): string | undefined =>
+  val !== undefined && val.trim() !== "" ? val : undefined;
+
 function parseOAuthEnv(
   env: z.infer<typeof EnvSchema>,
 ): OAuthConfig | undefined {
   const oauthEnabled = env.OAUTH_ENABLED === "true";
-  const issuer = env.OAUTH_ISSUER;
-  const audience = env.OAUTH_AUDIENCE;
-  const jwksUri = env.OAUTH_JWKS_URI;
-  const clockTolerance = env.OAUTH_CLOCK_TOLERANCE;
+  const issuer = nonBlankEnv(env.OAUTH_ISSUER);
+  const audience = nonBlankEnv(env.OAUTH_AUDIENCE);
+  const jwksUri = nonBlankEnv(env.OAUTH_JWKS_URI);
+  const clockTolerance = nonBlankEnv(env.OAUTH_CLOCK_TOLERANCE);
 
   if (!oauthEnabled && !issuer && !audience && !jwksUri && !clockTolerance) {
     return undefined;
@@ -79,7 +82,7 @@ function parseOAuthEnv(
 function parseAuditEnv(
   env: z.infer<typeof EnvSchema>,
 ): Partial<AuditConfig> | undefined {
-  const auditLog = env.AUDIT_LOG;
+  const auditLog = nonBlankEnv(env.AUDIT_LOG);
   const auditRedact = env.AUDIT_REDACT;
   const auditReads = env.AUDIT_READS;
   const auditBackup = env.AUDIT_BACKUP;
@@ -89,8 +92,8 @@ function parseAuditEnv(
     !auditLog &&
     auditRedact === undefined &&
     auditReads === undefined &&
-    !auditBackup &&
-    !auditBackupData
+    auditBackup !== "true" &&
+    auditBackupData !== "true"
   ) {
     return undefined;
   }
