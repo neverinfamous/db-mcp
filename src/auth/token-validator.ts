@@ -59,13 +59,19 @@ export class TokenValidator {
     // F-5: Reject non-HTTPS JWKS URIs in production to prevent MITM
     // Allow http:// only with explicit ALLOW_HTTP_JWKS=true flag to prevent
     // accidental bypasses if NODE_ENV=development leaks into production.
-    if (
-      config.jwksUri &&
-      !config.jwksUri.startsWith("https://") &&
-      process.env["ALLOW_HTTP_JWKS"] !== "true"
-    ) {
-      const url = new URL(config.jwksUri);
-      if (url.protocol !== "http:" || !isLoopbackHost(url.hostname)) {
+    if (config.jwksUri && process.env["ALLOW_HTTP_JWKS"] !== "true") {
+      let url: URL;
+      try {
+        url = new URL(config.jwksUri);
+      } catch {
+        throw new ConfigurationError(
+          `Security: Invalid JWKS URI: ${config.jwksUri}.`,
+        );
+      }
+      if (
+        url.protocol !== "https:" &&
+        (url.protocol !== "http:" || !isLoopbackHost(url.hostname))
+      ) {
         throw new ConfigurationError(
           `Security: JWKS URI must use HTTPS in production. ` +
             `Got: ${config.jwksUri}. ` +

@@ -13,10 +13,12 @@ export const AuditListBackupsSchema = z
   .object({
     limit: z
       .union([z.number(), z.string()])
+      .nullable()
       .optional()
       .describe("Maximum number of snapshots to return (default 10, max 100)"),
     offset: z
       .union([z.number(), z.string()])
+      .nullable()
       .optional()
       .describe("Pagination offset (default 0)"),
   })
@@ -33,28 +35,47 @@ export const AuditListBackupsValidationSchema = z
   })
   .strict();
 
-export const AuditGetBackupSchema = z.object({
-  filename: z
-    .string()
-    .min(1, "filename is required")
-    .describe("Snapshot filename from sqlite_audit_list_backups results"),
-}).strict();
+export const AuditGetBackupSchema = z
+  .object({
+    filename: z
+      .string()
+      .optional()
+      .describe("Snapshot filename from sqlite_audit_list_backups results"),
+  })
+  .strict();
 
-export const ServerConfigSchema = z.object({
-  action: z
-    .enum(["get", "set"])
-    .describe("Whether to get or set the configuration value"),
-  setting: z
-    .enum(["logLevel"])
-    .optional()
-    .describe("The setting to modify"),
-  value: z
-    .string()
-    .optional()
-    .describe(
-      "The new value for the setting (e.g., 'debug', 'info', 'warning')",
-    ),
-}).strict();
+export const AuditGetBackupValidationSchema = z
+  .object({
+    filename: z.string().min(1, "filename is required"),
+  })
+  .strict();
+
+export const ServerConfigSchema = z
+  .object({
+    action: z
+      .string()
+      .optional()
+      .describe("Whether to get or set the configuration value ('get' or 'set')"),
+    setting: z
+      .string()
+      .optional()
+      .describe("The setting to modify (e.g., 'logLevel')"),
+    value: z
+      .string()
+      .optional()
+      .describe(
+        "The new value for the setting (e.g., 'debug', 'info', 'warning')",
+      ),
+  })
+  .strict();
+
+export const ServerConfigValidationSchema = z
+  .object({
+    action: z.enum(["get", "set"]),
+    setting: z.enum(["logLevel"]).optional(),
+    value: z.string().optional(),
+  })
+  .strict();
 
 export const ServerConfigOutputSchema = z
   .object({
@@ -68,18 +89,18 @@ export const AuditRestoreBackupSchema = z
   .object({
     filename: z
       .string()
-      .min(1, "filename is required")
+      .optional()
       .describe(
         "Snapshot filename from sqlite_audit_list_backups results (e.g., '2025-01-01T00-00-00-000Z_sqlite_drop_table_users.snapshot.json.gz')",
       ),
     dryRun: z
-      .boolean()
+      .union([z.boolean(), z.string()])
       .optional()
       .describe(
         "If true, returns the DDL that would be executed without applying changes",
       ),
     dry_run: z
-      .boolean()
+      .union([z.boolean(), z.string()])
       .optional()
       .describe("Compatibility alias for dryRun"),
   })
@@ -97,21 +118,32 @@ export const AuditRestoreBackupValidationSchema = z
     dryRun: data.dryRun === true || data.dry_run === true,
   }));
 
-export const AuditDiffBackupSchema = z.object({
-  filename: z
-    .string()
-    .min(1, "filename is required")
-    .describe("Snapshot filename to compare against the live database schema"),
-}).strict();
+export const AuditDiffBackupSchema = z
+  .object({
+    filename: z
+      .string()
+      .optional()
+      .describe("Snapshot filename to compare against the live database schema"),
+  })
+  .strict();
+
+export const AuditDiffBackupValidationSchema = z
+  .object({
+    filename: z.string().min(1, "filename is required"),
+  })
+  .strict();
 
 export const AuditSearchSchema = z
   .object({
     tool: z.string().optional().describe("Filter by exact tool name"),
     category: z
-      .enum(["read", "write", "admin", "auth", "error"])
+      .string()
       .optional()
-      .describe("Filter by operation category"),
-    success: z.boolean().optional().describe("Filter by success status"),
+      .describe("Filter by operation category ('read', 'write', 'admin', 'auth', 'error')"),
+    success: z
+      .union([z.boolean(), z.string()])
+      .optional()
+      .describe("Filter by success status"),
     requestId: z.string().optional().describe("Filter by exact request ID"),
     fromTimestamp: z
       .string()
@@ -123,10 +155,12 @@ export const AuditSearchSchema = z
       .describe("Filter by end timestamp (ISO 8601)"),
     limit: z
       .union([z.number(), z.string()])
+      .nullable()
       .optional()
       .describe("Maximum number of entries to return (default 10)"),
     offset: z
       .union([z.number(), z.string()])
+      .nullable()
       .optional()
       .describe("Pagination offset (default 0)"),
   })

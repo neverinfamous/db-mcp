@@ -165,6 +165,42 @@ describe("sqlite_execute_code MCP Wire Contract — readonly Aliases & Timeout B
     expect(payload["category"]).toBe("validation");
   });
 
+  it("returns structured CODEMODE_VALIDATION_FAILED (not raw -32602) on non-boolean readonly/readOnly/read_only over MCP", async () => {
+    if (!client || !adapter) throw new Error("Test setup incomplete");
+
+    for (const badArgs of [
+      {
+        code: 'return await sqlite.core.writeQuery({ query: "CREATE TABLE alias_bad_ro1 (id INT)" });',
+        readonly: "false",
+      },
+      {
+        code: 'return await sqlite.core.writeQuery({ query: "CREATE TABLE alias_bad_ro2 (id INT)" });',
+        readOnly: "false",
+      },
+      {
+        code: 'return await sqlite.core.writeQuery({ query: "CREATE TABLE alias_bad_ro3 (id INT)" });',
+        read_only: 0,
+      },
+    ]) {
+      const res = await client.callTool({
+        name: "sqlite_execute_code",
+        arguments: badArgs,
+      });
+      const rawText =
+        (res.content?.[0] as { text?: string } | undefined)?.text ?? "";
+      expect(rawText).not.toContain("-32602");
+      const payload = parseToolPayload(res);
+      expect(payload["success"]).toBe(false);
+      expect(payload["code"]).toBe("VALIDATION_ERROR");
+      expect(payload["category"]).toBe("validation");
+    }
+
+    const tables = await adapter.executeReadQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'alias_bad_ro%'",
+    );
+    expect(tables.rows ?? []).toHaveLength(0);
+  });
+
   it("wrapReadonlyGuards is idempotent and does not double-wrap conditional guards", () => {
     if (!adapter) throw new Error("Test setup incomplete");
     const tools = adapter.getToolDefinitions();

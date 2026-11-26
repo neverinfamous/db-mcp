@@ -118,6 +118,24 @@ describe("TokenValidator", () => {
           | Record<symbol, unknown>
           | undefined;
         expect(typeof jwksOpts?.[jose.customFetch]).toBe("function");
+
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "HTTPS://auth.example.com/.well-known/jwks.json",
+              issuer: "https://auth.example.com",
+              audience: "db-mcp",
+            }),
+        ).not.toThrow();
+
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "not-a-valid-url",
+              issuer: "https://auth.example.com",
+              audience: "db-mcp",
+            }),
+        ).toThrow(ConfigurationError);
       } finally {
         vi.unstubAllEnvs();
       }

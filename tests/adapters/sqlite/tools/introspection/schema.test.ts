@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   CascadeSimulatorSchema,
+  CascadeSimulatorValidationSchema,
   ConstraintAnalysisSchema,
   DependencyGraphSchema,
   MigrationRisksSchema,
@@ -834,7 +835,9 @@ describe("Introspection Schema Tools", () => {
       expect(CascadeSimulatorSchema._zod.def.type).toBe("object");
       const jsonSchema = z.toJSONSchema(CascadeSimulatorSchema, { io: "input" });
       expect(jsonSchema.type).toBe("object");
-      expect(jsonSchema.required).toEqual(["table"]);
+      expect(jsonSchema.required).toBeUndefined();
+      expect(CascadeSimulatorSchema.safeParse({}).success).toBe(true);
+      expect(CascadeSimulatorValidationSchema.safeParse({}).success).toBe(false);
       expect(
         jsonSchema.properties !== undefined &&
           "table" in jsonSchema.properties &&
@@ -2647,7 +2650,7 @@ describe("Introspection Schema Tools", () => {
         );
         expect(sdMeta?.inputSchema.type).toBe("object");
         expect(sdMeta?.inputSchema.additionalProperties).toBe(false);
-        expect(sdMeta?.inputSchema.required).toEqual(["baseline", "target"]);
+        expect(sdMeta?.inputSchema.required).toBeUndefined();
         expect(Object.keys(sdMeta?.inputSchema.properties ?? {})).toEqual(
           expect.arrayContaining([
             "baseline",
@@ -3436,7 +3439,7 @@ describe("Introspection Schema Tools", () => {
         );
         expect(csMeta?.inputSchema.type).toBe("object");
         expect(csMeta?.inputSchema.additionalProperties).toBe(false);
-        expect(csMeta?.inputSchema.required).toEqual(["table"]);
+        expect(csMeta?.inputSchema.required).toBeUndefined();
         expect(Object.keys(csMeta?.inputSchema.properties ?? {})).toEqual(
           expect.arrayContaining([
             "table",

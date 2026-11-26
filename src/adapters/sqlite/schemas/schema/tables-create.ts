@@ -251,6 +251,7 @@ const CreateTableBaseObjectSchema = z
       .array(CreateTableColumnRegSchema)
       .min(1, "At least one column definition is required")
       .max(2000)
+      .optional()
       .describe("Column definitions"),
     foreignKeys: z
       .preprocess(
@@ -287,12 +288,10 @@ const CreateTableBaseObjectSchema = z
   .strict();
 
 // [INVARIANT] Registration schema must remain a top-level ZodObject (.strict())
-// without top-level z.preprocess, field-level .default(...), or Code Mode coercers
-// so MCP tools/list exposes all properties and additionalProperties: false cleanly.
-export const CreateTableSchema = CreateTableBaseObjectSchema.refine(
-  validatePkExclusivity,
-  PK_EXCLUSIVITY_ERROR,
-);
+// without top-level z.preprocess, .refine(), field-level .default(...), or Code Mode coercers
+// so MCP tools/list exposes all properties and additionalProperties: false cleanly
+// and missing required params reach handler validation (structured error instead of raw -32602).
+export const CreateTableSchema = CreateTableBaseObjectSchema;
 
 /** Strict Direct MCP post-preprocessing schema for `sqlite_create_table`. */
 export const CreateTableDirectPostPreprocessSchema =

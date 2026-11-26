@@ -178,7 +178,8 @@ function wrapResourcesListHandler(
       const admin = hasAdminScope(authCtx.scopes);
       const read = hasReadScope(authCtx.scopes);
       result.resources = result.resources.filter((r: { uri?: string }) =>
-        typeof r.uri === "string" && r.uri.startsWith("sqlite://audit")
+        typeof r.uri === "string" &&
+        r.uri.toLowerCase().startsWith("sqlite://audit")
           ? admin
           : read,
       );
@@ -222,7 +223,9 @@ function wrapResourcesReadHandler(
       "uri" in request.params &&
       typeof request.params.uri === "string"
     ) {
-      const isAdminRes = request.params.uri.startsWith("sqlite://audit");
+      const isAdminRes = request.params.uri
+        .toLowerCase()
+        .startsWith("sqlite://audit");
       if (isAdminRes && !hasAdminScope(authCtx.scopes)) {
         throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
       }

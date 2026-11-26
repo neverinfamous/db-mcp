@@ -277,7 +277,7 @@ export type TopologicalSortInput = z.infer<typeof TopologicalSortSchema>;
 
 export const CascadeSimulatorSchema = z
   .object({
-    table: z.string().describe("Table name to simulate deletion from"),
+    table: z.string().optional().describe("Table name to simulate deletion from"),
     operation: z
       .preprocess(
         directGraphNullToUndefined,

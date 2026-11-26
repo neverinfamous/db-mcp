@@ -126,6 +126,44 @@ describe("Audit Hardening Invariants", () => {
     expect(noopHandler).toHaveBeenCalledTimes(1);
   });
 
+  it("enforces admin scope case-insensitively on SQLITE://audit via applyScopePatches", async () => {
+    const server = new McpServer(
+      { name: "test-audit-uri", version: "1.0.0" },
+      { capabilities: { resources: {} } },
+    );
+
+    const noopHandler = vi.fn().mockResolvedValue({ contents: [] });
+    const internalServer = Reflect.get(server, "server") as {
+      _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>>;
+    };
+    internalServer._requestHandlers.set("tools/list", async () => ({ tools: [] }));
+    internalServer._requestHandlers.set("resources/list", async () => ({
+      resources: [
+        { uri: "SQLITE://audit", name: "Audit" },
+        { uri: "sqlite://schema", name: "Schema" },
+      ],
+    }));
+    internalServer._requestHandlers.set("resources/read", noopHandler);
+
+    applyScopePatches(server);
+
+    const listHandler = internalServer._requestHandlers.get("resources/list");
+    const readHandler = internalServer._requestHandlers.get("resources/read");
+
+    const listed = (await runWithAuthContext(
+      { authenticated: true, scopes: ["read"] },
+      () => listHandler!({ method: "resources/list", params: {} }, {}),
+    )) as { resources: Array<{ uri: string }> };
+    expect(listed.resources.map((r) => r.uri)).toEqual(["sqlite://schema"]);
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: ["read"] }, () =>
+        readHandler!({ method: "resources/read", params: { uri: "SQLITE://audit" } }, {}),
+      ),
+    ).rejects.toThrow(InsufficientScopeError);
+    expect(noopHandler).not.toHaveBeenCalled();
+  });
+
   it("has zero inline z.object() schema definitions under src/server/registration/**", () => {
     const regDir = join(ROOT_DIR, "src", "server", "registration");
     const files = collectTsFiles(regDir);

@@ -45,12 +45,21 @@ export class AuthorizationServerDiscovery {
 
     // F-5: Reject non-HTTPS discovery URLs in production to prevent MITM
     if (
-      !this.authServerUrl.startsWith("https://") &&
       process.env["NODE_ENV"] !== "development" &&
       process.env["NODE_ENV"] !== "test"
     ) {
-      const url = new URL(this.authServerUrl);
-      if (url.protocol !== "http:" || !isLoopbackHost(url.hostname)) {
+      let url: URL;
+      try {
+        url = new URL(this.authServerUrl);
+      } catch {
+        throw new ConfigurationError(
+          `Security: Invalid authorization server URL: ${this.authServerUrl}.`,
+        );
+      }
+      if (
+        url.protocol !== "https:" &&
+        (url.protocol !== "http:" || !isLoopbackHost(url.hostname))
+      ) {
         throw new ConfigurationError(
           `Security: Authorization server URL must use HTTPS in production. ` +
             `Got: ${this.authServerUrl}. ` +

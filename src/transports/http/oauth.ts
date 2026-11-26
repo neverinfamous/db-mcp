@@ -175,7 +175,7 @@ function wrapListResponseScopeFilter(
           if (!isRecord(resItem) || typeof resItem["uri"] !== "string") {
             return false;
           }
-          return resItem["uri"].startsWith("sqlite://audit")
+          return resItem["uri"].toLowerCase().startsWith("sqlite://audit")
             ? hasAdminScope(scopes)
             : hasReadScope(scopes);
         });
@@ -286,7 +286,7 @@ function enforceRpcCallScope(
 
   if (rpcMethod === "resources/read") {
     const resourceUri = body?.params?.uri ?? "";
-    const requiredScope = resourceUri.startsWith("sqlite://audit")
+    const requiredScope = resourceUri.toLowerCase().startsWith("sqlite://audit")
       ? "admin"
       : "read";
     const hasAccess =

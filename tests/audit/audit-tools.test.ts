@@ -37,8 +37,12 @@ import {
   redactSensitiveKeys,
 } from "../../src/audit/interceptor-helpers.js";
 import {
+  AuditDiffBackupSchema,
+  AuditGetBackupSchema,
   AuditListBackupsSchema,
+  AuditRestoreBackupSchema,
   AuditSearchSchema,
+  ServerConfigSchema,
 } from "../../src/adapters/sqlite/schemas/admin.js";
 import { redactObject, redactString } from "../../src/utils/redaction.js";
 
@@ -1024,6 +1028,85 @@ describe("Audit Backup Tool Hardening", () => {
       const invalidSearch = await searchHandler({ limit: "bad-limit" });
       expect(invalidSearch.isError).toBe(true);
       expect(invalidSearch.structuredContent["success"]).toBe(false);
+    });
+
+    it("accepts missing/invalid fields in admin & audit registration schemas so handlers return structured errors", async () => {
+      expect(ServerConfigSchema.safeParse({}).success).toBe(true);
+      expect(ServerConfigSchema.safeParse({ action: "update" }).success).toBe(true);
+      expect(ServerConfigSchema.safeParse({ action: "set", setting: "invalid" }).success).toBe(true);
+      expect(AuditGetBackupSchema.safeParse({}).success).toBe(true);
+      expect(AuditGetBackupSchema.safeParse({ filename: "" }).success).toBe(true);
+      expect(AuditDiffBackupSchema.safeParse({}).success).toBe(true);
+      expect(AuditDiffBackupSchema.safeParse({ filename: "" }).success).toBe(true);
+      expect(AuditRestoreBackupSchema.safeParse({}).success).toBe(true);
+      expect(AuditRestoreBackupSchema.safeParse({ filename: "x.gz", dryRun: "true" }).success).toBe(true);
+      expect(AuditListBackupsSchema.safeParse({ limit: null, offset: null }).success).toBe(true);
+      expect(
+        AuditSearchSchema.safeParse({
+          category: "invalid",
+          success: "true",
+          limit: null,
+          offset: null,
+        }).success,
+      ).toBe(true);
+
+      const configHandler = captureToolHandler((server) =>
+        registerAdminTools(server),
+      );
+      const badConfig = await configHandler({});
+      expect(badConfig.isError).toBe(true);
+      expect(badConfig.structuredContent["success"]).toBe(false);
+      expect(badConfig.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue(null),
+        listSnapshots: vi.fn().mockResolvedValue({ snapshots: [], total: 0 }),
+      } as unknown as BackupManager;
+      const adaptersMap = new Map<string, DatabaseAdapter>();
+
+      const getHandler = captureToolHandler((server) =>
+        registerGetBackupTool(server, fakeManager),
+      );
+      const badGet = await getHandler({});
+      expect(badGet.isError).toBe(true);
+      expect(badGet.structuredContent["success"]).toBe(false);
+      expect(badGet.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      const diffHandler = captureToolHandler((server) =>
+        registerDiffBackupTool(server, fakeManager, adaptersMap),
+      );
+      const badDiff = await diffHandler({ filename: "" });
+      expect(badDiff.isError).toBe(true);
+      expect(badDiff.structuredContent["success"]).toBe(false);
+      expect(badDiff.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      const restoreHandler = captureToolHandler((server) =>
+        registerRestoreBackupTool(server, fakeManager, adaptersMap),
+      );
+      const badRestore = await restoreHandler({ filename: "x.gz", dryRun: "true" });
+      expect(badRestore.isError).toBe(true);
+      expect(badRestore.structuredContent["success"]).toBe(false);
+      expect(badRestore.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      const listHandler = captureToolHandler((server) =>
+        registerListBackupsTool(server, fakeManager),
+      );
+      const nullList = await listHandler({ limit: null });
+      expect(nullList.isError).toBe(true);
+      expect(nullList.structuredContent["success"]).toBe(false);
+      expect(nullList.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      const fakeLogger = {
+        search: vi.fn().mockResolvedValue({ entries: [], totalCount: 0 }),
+      } as unknown as AuditLogger;
+      const searchHandler = captureToolHandler((server) =>
+        registerAuditSearchTool(server, fakeLogger),
+      );
+      const badSearch = await searchHandler({ category: "invalid" });
+      expect(badSearch.isError).toBe(true);
+      expect(badSearch.structuredContent["success"]).toBe(false);
+      expect(badSearch.structuredContent["code"]).toBe("VALIDATION_ERROR");
+      expect(fakeLogger.search).not.toHaveBeenCalled();
     });
   });
 });

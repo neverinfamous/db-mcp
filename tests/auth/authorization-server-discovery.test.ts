@@ -144,6 +144,27 @@ describe("AuthorizationServerDiscovery", () => {
       });
       expect(disc).toBeDefined();
     });
+
+    it("should accept uppercase HTTPS scheme and wrap malformed URLs in ConfigurationError in production", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      try {
+        expect(
+          () =>
+            new AuthorizationServerDiscovery({
+              authServerUrl: "HTTPS://auth.example.com",
+            }),
+        ).not.toThrow();
+
+        expect(
+          () =>
+            new AuthorizationServerDiscovery({
+              authServerUrl: "not-a-valid-url",
+            }),
+        ).toThrow(ConfigurationError);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 
   describe("discover", () => {

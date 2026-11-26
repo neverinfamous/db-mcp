@@ -171,7 +171,9 @@ describe("Schema Tools Part 1 (Create Table & List Tables MCP Contract)", () => 
     assertNoDefaultOrNullSchema(createJsonSchema);
     expect(createJsonSchema.type).toBe("object");
     expect(createJsonSchema.additionalProperties).toBe(false);
-    expect(createJsonSchema.required).toEqual(["columns"]);
+    expect(createJsonSchema.required).toBeUndefined();
+    expect(CreateTableSchema.safeParse({}).success).toBe(true);
+    expect(CreateTableValidationSchema.safeParse({}).success).toBe(false);
 
     const expectedCreateProps = [
       "alias",

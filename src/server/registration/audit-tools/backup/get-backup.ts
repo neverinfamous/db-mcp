@@ -5,6 +5,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   AuditGetBackupOutputSchema,
   AuditGetBackupSchema,
+  AuditGetBackupValidationSchema,
 } from "../../../../adapters/sqlite/schemas/admin.js";
 import {
   assertAuditToolScope,
@@ -25,7 +26,7 @@ async function executeGetBackup(
 
   let filename: string;
   try {
-    const parsed = AuditGetBackupSchema.parse(args);
+    const parsed = AuditGetBackupValidationSchema.parse(args ?? {});
     filename = parsed.filename;
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });

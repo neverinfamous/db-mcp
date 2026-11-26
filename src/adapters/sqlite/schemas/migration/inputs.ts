@@ -27,6 +27,7 @@ export const MigrationRecordSchema = z.object({
   version: z
     .string()
     .max(100, "Version must be 100 characters or less")
+    .optional()
     .describe("Version identifier (e.g., '1.0.0', '2024-01-15-add-users'). MUST contain only alphanumeric characters, dots, dashes, or underscores."),
   description: z
     .string()
@@ -172,8 +173,14 @@ export function normalizeMigrationRollbackInput(val: unknown): unknown {
   return out;
 }
 
-const MigrationRecordRefinedSchema = MigrationRecordSchema.superRefine(
-  (data, ctx) => {
+const MigrationRecordRefinedSchema = MigrationRecordSchema.extend({
+  version: z
+    .string()
+    .min(1, "Version is required")
+    .max(100, "Version must be 100 characters or less"),
+})
+  .strict()
+  .superRefine((data, ctx) => {
     if (!/^[a-zA-Z0-9_.-]+$/.test(data.version)) {
       ctx.addIssue({
         code: "custom",

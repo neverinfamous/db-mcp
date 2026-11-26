@@ -170,7 +170,7 @@ Full OAuth 2.1 for production multi-tenant deployments:
 - ✅ **Generic error responses** — token validation errors return generic `"Token validation failed"` messages to clients, preventing leakage of internal auth infrastructure URLs (e.g., JWKS endpoint addresses). Detailed errors are logged server-side only
 - ✅ **WWW-Authenticate sanitization** — `error_description` attributes in `WWW-Authenticate` headers are sanitized (quotes stripped, truncated to 200 chars) to prevent header injection (CWE-113) and information disclosure (CWE-209)
 
-> **⚠️ HTTP without OAuth:** When OAuth is not configured, all scope checks are bypassed. If you expose the HTTP transport without enabling OAuth, any client has full unrestricted access. Always enable OAuth for production HTTP deployments.
+> **⚠️ HTTP Auth & Scope Enforcement:** The HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is explicitly configured. Enabling `--no-auth-enforcement` grants unrestricted access, while `MCP_AUTH_TOKEN` enforces bearer authentication without per-tool OAuth scope filtering. Always enable OAuth for production multi-client HTTP deployments.
 
 ## 🐳 **Docker Security**
 

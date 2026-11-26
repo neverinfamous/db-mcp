@@ -100,17 +100,20 @@ export const ExecuteCodeSchema = z
         "Execution timeout in milliseconds (500-30000, default: 30000)",
       ),
     readonly: z
-      .boolean()
+      .union([z.boolean(), z.string(), z.number()])
+      .nullable()
       .optional()
       .describe(
         "Restrict to read-only operations (default: false). Also accepts readOnly / read_only aliases.",
       ),
     readOnly: z
-      .boolean()
+      .union([z.boolean(), z.string(), z.number()])
+      .nullable()
       .optional()
       .describe("Compatibility alias for readonly (fail-closed OR semantics)."),
     read_only: z
-      .boolean()
+      .union([z.boolean(), z.string(), z.number()])
+      .nullable()
       .optional()
       .describe("Compatibility alias for readonly (fail-closed OR semantics)."),
   })

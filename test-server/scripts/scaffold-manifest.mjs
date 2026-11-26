@@ -7,6 +7,22 @@ const __dirname = path.dirname(__filename);
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 import { EXPECTED_PARTIAL_BY_DIR } from './lib/generator-core.ts';
 
+function parseCliArgs(argv) {
+    let endOfOptions = false;
+    for (const arg of argv) {
+        if (!endOfOptions && arg === '--') {
+            endOfOptions = true;
+            continue;
+        }
+        console.error(
+            `Unknown or unexpected argument: ${arg}. Usage: pnpm exec tsx test-server/scripts/scaffold-manifest.mjs`,
+        );
+        process.exit(1);
+    }
+}
+
+parseCliArgs(process.argv.slice(2));
+
 const PER_GROUP_DIRS = ['test-usability', 'test-advanced', 'test-tool-groups'];
 const SUITE_SPECS = PER_GROUP_DIRS.map((directory) => ({
     directory,

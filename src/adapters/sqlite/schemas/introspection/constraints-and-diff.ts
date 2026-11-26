@@ -321,11 +321,13 @@ export const SchemaDiffSchema = z
   .object({
     baseline: z
       .union([z.literal("current"), SchemaDiffDirectSnapshotShape])
+      .optional()
       .describe(
         "Baseline schema — 'current' to snapshot live DB, or an inline snapshot object from a previous sqlite_schema_snapshot call",
       ),
     target: z
       .union([z.literal("current"), SchemaDiffDirectSnapshotShape])
+      .optional()
       .describe(
         "Target schema to compare against baseline — 'current' to snapshot live DB, or an inline snapshot object",
       ),

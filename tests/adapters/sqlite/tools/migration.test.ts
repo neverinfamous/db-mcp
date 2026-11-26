@@ -117,7 +117,9 @@ describe("Migration Tools", () => {
       });
       expect(recordJsonSchema.type).toBe("object");
       expect(recordJsonSchema.additionalProperties).toBe(false);
-      expect(recordJsonSchema.required).toEqual(["version"]);
+      expect(recordJsonSchema.required).toBeUndefined();
+      expect(MigrationRecordSchema.safeParse({}).success).toBe(true);
+      expect(MigrationRecordValidationSchema.safeParse({}).success).toBe(false);
 
       const mcpServer = new McpServer({ name: "test", version: "1.0.0" });
       applyErrorPatch(mcpServer);
@@ -149,7 +151,7 @@ describe("Migration Tools", () => {
 
         expect(recordTool).toBeDefined();
         expect(recordTool?.inputSchema.additionalProperties).toBe(false);
-        expect(recordTool?.inputSchema.required).toEqual(["version"]);
+        expect(recordTool?.inputSchema.required).toBeUndefined();
 
         const initCall = await client.callTool({
           name: "sqlite_migration_init",
@@ -1490,7 +1492,9 @@ describe("Migration Tools", () => {
       });
 
       expect(applyJsonSchema.additionalProperties).toBe(false);
-      expect(applyJsonSchema.required).toEqual(["version"]);
+      expect(applyJsonSchema.required).toBeUndefined();
+      expect(MigrationApplySchema.safeParse({}).success).toBe(true);
+      expect(MigrationApplyValidationSchema.safeParse({}).success).toBe(false);
       expect(rollbackJsonSchema.additionalProperties).toBe(false);
       expect(
         (rollbackJsonSchema.properties?.["id"] as { type?: unknown })?.type,
@@ -1543,7 +1547,7 @@ describe("Migration Tools", () => {
 
         expect(applyTool).toBeDefined();
         expect(applyTool?.inputSchema.additionalProperties).toBe(false);
-        expect(applyTool?.inputSchema.required).toEqual(["version"]);
+        expect(applyTool?.inputSchema.required).toBeUndefined();
         expect(applyTool?.inputSchema.properties).toHaveProperty("sql");
         expect(applyTool?.inputSchema.properties).toHaveProperty("migrationSql");
         expect(applyTool?.inputSchema.properties).toHaveProperty("rollbackSql");

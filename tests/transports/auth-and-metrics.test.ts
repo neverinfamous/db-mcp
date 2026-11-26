@@ -646,4 +646,35 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
       expect((await fetch(`${baseUrl}/health/extra`)).status).toBe(401);
     });
   });
+
+  it("enforces admin scope case-insensitively on SQLITE://audit in HTTP scope middleware", async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      req.auth = {
+        sub: "read-user",
+        scopes: ["read"],
+        exp: Math.floor(Date.now() / 1000) + 60,
+        iat: Math.floor(Date.now() / 1000),
+      };
+      next();
+    });
+    applyScopeEnforcementMiddleware(createHttpState(app));
+    app.post("/mcp", (_req, res) => res.json({ ok: true }));
+
+    await withServer(app, async (baseUrl) => {
+      const denied = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "resources/read",
+          params: { uri: "SQLITE://audit" },
+        }),
+      });
+      expect(denied.status).toBe(403);
+      expect(denied.headers.get("www-authenticate")).toContain("insufficient_scope");
+    });
+  });
 });

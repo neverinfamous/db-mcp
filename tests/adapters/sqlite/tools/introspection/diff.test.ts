@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { z } from "zod";
-import { SchemaDiffSchema } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
+import {
+  SchemaDiffSchema,
+  SchemaDiffValidationSchema,
+} from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import {
   createTestAdapter,
   type TestAdapter,
@@ -517,7 +520,9 @@ describe("Introspection Tools - Schema Diff", () => {
       expect(SchemaDiffSchema._zod.def.type).toBe("object");
       const jsonSchema = z.toJSONSchema(SchemaDiffSchema, { io: "input" });
       expect(jsonSchema.type).toBe("object");
-      expect(jsonSchema.required).toEqual(["baseline", "target"]);
+      expect(jsonSchema.required).toBeUndefined();
+      expect(SchemaDiffSchema.safeParse({}).success).toBe(true);
+      expect(SchemaDiffValidationSchema.safeParse({}).success).toBe(false);
       expect(
         jsonSchema.properties !== undefined &&
           "baseline" in jsonSchema.properties &&

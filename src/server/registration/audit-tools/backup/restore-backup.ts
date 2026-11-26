@@ -141,7 +141,7 @@ async function executeRestoreBackup(
   let filename: string;
   let dryRun: boolean;
   try {
-    const parsed = AuditRestoreBackupValidationSchema.parse(args);
+    const parsed = AuditRestoreBackupValidationSchema.parse(args ?? {});
     filename = parsed.filename;
     dryRun = parsed.dryRun;
   } catch (error: unknown) {

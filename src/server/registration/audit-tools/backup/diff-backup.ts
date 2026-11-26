@@ -6,6 +6,7 @@ import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
   AuditDiffBackupOutputSchema,
   AuditDiffBackupSchema,
+  AuditDiffBackupValidationSchema,
 } from "../../../../adapters/sqlite/schemas/admin.js";
 import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
@@ -125,7 +126,7 @@ async function executeDiffBackup(
 
   let filename: string;
   try {
-    const parsed = AuditDiffBackupSchema.parse(args);
+    const parsed = AuditDiffBackupValidationSchema.parse(args ?? {});
     filename = parsed.filename;
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });

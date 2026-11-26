@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   ServerConfigOutputSchema,
   ServerConfigSchema,
+  ServerConfigValidationSchema,
 } from "../../adapters/sqlite/schemas/admin.js";
 import { logger } from "../../utils/logger/index.js";
 import type { LogLevel } from "../../utils/logger/types.js";
@@ -103,7 +104,7 @@ function handleServerConfigArgs(args: unknown): AdminTextResponse {
     throw new InsufficientScopeError(["admin"], authCtx.scopes);
   }
   try {
-    const parsed = ServerConfigSchema.parse(args ?? {});
+    const parsed = ServerConfigValidationSchema.parse(args ?? {});
 
     if (parsed.action === "get") {
       return formatTextResponse({
