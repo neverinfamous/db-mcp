@@ -531,99 +531,102 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
   });
 
   it("should reject invalid sort direction modifiers in both rank and lag_lead over MCP and WASM handlers", async () => {
-    for (const toolName of ["sqlite_window_rank", "sqlite_stats_windowRank"]) {
-      for (const badArgs of [
-        { table: "ranked_sales", orderBy: "score", direction: "INVALID_DIR" },
-        {
-          table: "ranked_sales",
-          orderBy: "score",
-          orderDirection: "ASC; DROP TABLE ranked_sales",
-        },
-        { table: "ranked_sales", orderBy: "score", sortOrder: "ASC NULLS" },
-        { table: "ranked_sales", orderBy: "score", dir: '""' },
-      ]) {
-        const res = await callMcp(toolName, badArgs);
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe("VALIDATION_ERROR");
-      }
-
-      const blankRes = await callMcp(toolName, {
-        table: "ranked_sales",
-        orderBy: "score",
-        direction: "   ",
-      });
-      expect(blankRes["success"]).toBe(true);
-    }
-
-    for (const toolName of [
-      "sqlite_window_lag_lead",
-      "sqlite_stats_windowLagLead",
-    ]) {
-      for (const badArgs of [
-        {
-          table: "ranked_sales",
-          column: "score",
-          orderBy: "id",
-          orderDirection: "INVALID_DIR",
-        },
-        {
-          table: "ranked_sales",
-          column: "score",
-          orderBy: "id",
-          sortOrder: "ASC; DROP TABLE ranked_sales",
-        },
-        {
-          table: "ranked_sales",
-          column: "score",
-          orderBy: "id",
-          orderDirection: "ASC NULLS",
-        },
-        {
-          table: "ranked_sales",
-          column: "score",
-          orderBy: "id",
-          sortOrder: '""',
-        },
-      ]) {
-        const res = await callMcp(toolName, badArgs);
-        expect(res["success"]).toBe(false);
-        expect(res["code"]).toBe("VALIDATION_ERROR");
-      }
-
-      const blankRes = await callMcp(toolName, {
-        table: "ranked_sales",
-        column: "score",
-        orderBy: "id",
-        orderDirection: "   ",
-      });
-      expect(blankRes["success"]).toBe(true);
-    }
-
     const sqliteAdapter = asSqliteAdapter(adapter);
     const statsRankTool = createWindowRankTool(sqliteAdapter);
     const statsLagTool = createWindowLagLeadTool(sqliteAdapter);
     const ctx = { timestamp: new Date(), requestId: "part8-dir-parity" };
 
-    const wasmRankInvalidDir = await statsRankTool.handler(
-      { table: "ranked_sales", orderBy: "score", sortOrder: "INVALID_DIR" },
+    for (const badArgs of [
+      { table: "ranked_sales", orderBy: "score", direction: "INVALID_DIR" },
+      {
+        table: "ranked_sales",
+        orderBy: "score",
+        orderDirection: "ASC; DROP TABLE ranked_sales",
+      },
+      { table: "ranked_sales", orderBy: "score", sortOrder: "ASC NULLS" },
+      { table: "ranked_sales", orderBy: "score", dir: '""' },
+    ]) {
+      const res = await callMcp("sqlite_window_rank", badArgs);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+
+      const wasmRes = await statsRankTool.handler(badArgs, ctx);
+      expect(isRecord(wasmRes) && wasmRes["success"]).toBe(false);
+      expect(isRecord(wasmRes) ? wasmRes["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    const blankRankRes = await callMcp("sqlite_window_rank", {
+      table: "ranked_sales",
+      orderBy: "score",
+      direction: "   ",
+    });
+    expect(blankRankRes["success"]).toBe(true);
+
+    const wasmBlankRankRes = await statsRankTool.handler(
+      { table: "ranked_sales", orderBy: "score", direction: "   " },
       ctx,
     );
-    expect(isRecord(wasmRankInvalidDir) ? wasmRankInvalidDir["code"] : "").toBe(
-      "VALIDATION_ERROR",
+    expect(isRecord(wasmBlankRankRes) && wasmBlankRankRes["success"]).toBe(
+      true,
     );
 
-    const wasmLagInvalidDir = await statsLagTool.handler(
+    for (const badArgs of [
+      {
+        table: "ranked_sales",
+        column: "score",
+        orderBy: "id",
+        orderDirection: "INVALID_DIR",
+      },
+      {
+        table: "ranked_sales",
+        column: "score",
+        orderBy: "id",
+        sortOrder: "ASC; DROP TABLE ranked_sales",
+      },
       {
         table: "ranked_sales",
         column: "score",
         orderBy: "id",
         orderDirection: "ASC NULLS",
       },
+      {
+        table: "ranked_sales",
+        column: "score",
+        orderBy: "id",
+        sortOrder: '""',
+      },
+    ]) {
+      const res = await callMcp("sqlite_window_lag_lead", badArgs);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+
+      const wasmRes = await statsLagTool.handler(badArgs, ctx);
+      expect(isRecord(wasmRes) && wasmRes["success"]).toBe(false);
+      expect(isRecord(wasmRes) ? wasmRes["code"] : "").toBe(
+        "VALIDATION_ERROR",
+      );
+    }
+
+    const blankLagRes = await callMcp("sqlite_window_lag_lead", {
+      table: "ranked_sales",
+      column: "score",
+      orderBy: "id",
+      orderDirection: "   ",
+    });
+    expect(blankLagRes["success"]).toBe(true);
+
+    const wasmBlankLagRes = await statsLagTool.handler(
+      {
+        table: "ranked_sales",
+        column: "score",
+        orderBy: "id",
+        orderDirection: "   ",
+      },
       ctx,
     );
-    expect(isRecord(wasmLagInvalidDir) ? wasmLagInvalidDir["code"] : "").toBe(
-      "VALIDATION_ERROR",
-    );
+    expect(isRecord(wasmBlankLagRes) && wasmBlankLagRes["success"]).toBe(true);
   });
 
   it("should gate Code Mode coercions over Direct MCP while preserving Code Mode parity without symbol leaks", async () => {
@@ -730,15 +733,13 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
     }
 
     // 2. Code Mode retains synonym, CSV, dotted-table, snake_case, and swapped-schema parity
-    for (const toolName of ["sqlite_window_rank", "sqlite_stats_windowRank"]) {
-      const cmRes = await callMcp(toolName, {
-        table: "ranked_sales",
-        orderBy: "score",
-        selectColumns: ["id", "score"],
-        limit: 2,
-      });
-      expect(cmRes["success"]).toBe(true);
-    }
+    const cmRes = await callMcp("sqlite_window_rank", {
+      table: "ranked_sales",
+      orderBy: "score",
+      selectColumns: ["id", "score"],
+      limit: 2,
+    });
+    expect(cmRes["success"]).toBe(true);
     const wasmRankCm = await statsRankTool.handler(
       {
         table_name: "ranked_sales.score",
@@ -777,10 +778,6 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
         { table: "ranked_sales", orderBy: "score", direction: "SIDEWAYS" },
       ],
       [
-        "sqlite_stats_windowRank",
-        { table: "ranked_sales", orderBy: "score", direction: "SIDEWAYS" },
-      ],
-      [
         "sqlite_window_lag_lead",
         {
           table: "ranked_sales",
@@ -789,8 +786,20 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
           direction: "SIDEWAYS",
         },
       ],
+    ] as const) {
+      const res = await callMcp(toolName, badArgs);
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("VALIDATION_ERROR");
+      expect(String(res["error"] ?? "")).not.toContain("received symbol");
+    }
+
+    for (const [sharedHandler, badArgs] of [
       [
-        "sqlite_stats_windowLagLead",
+        statsRankTool,
+        { table: "ranked_sales", orderBy: "score", direction: "SIDEWAYS" },
+      ],
+      [
+        statsLagTool,
         {
           table: "ranked_sales",
           column: "score",
@@ -799,10 +808,12 @@ describe("Stats Tools Part 8 (Window Rank & Lag/Lead MCP Transport)", () => {
         },
       ],
     ] as const) {
-      const res = await callMcp(toolName, badArgs);
-      expect(res["success"]).toBe(false);
-      expect(res["code"]).toBe("VALIDATION_ERROR");
-      expect(String(res["error"] ?? "")).not.toContain("received symbol");
+      const res = await sharedHandler.handler(badArgs, directCtx);
+      expect(isRecord(res) && res["success"]).toBe(false);
+      expect(isRecord(res) ? res["code"] : "").toBe("VALIDATION_ERROR");
+      expect(
+        String(isRecord(res) ? (res["error"] ?? "") : ""),
+      ).not.toContain("received symbol");
     }
   });
 

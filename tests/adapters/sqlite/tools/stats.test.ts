@@ -1848,7 +1848,11 @@ describe("Statistics Tools", () => {
         .find((t) => t.name === "sqlite_stats_sample")!;
       const ntileDef = adapter
         .getToolDefinitions()
-        .find((t) => t.name === "sqlite_stats_windowNtile")!;
+        .find(
+          (t) =>
+            t.name === "sqlite_window_ntile" ||
+            t.name === "sqlite_stats_windowNtile",
+        )!;
       const codeModeCtx = {
         scopes: ["read", "write", "admin"],
         isCodeMode: true,
@@ -2090,7 +2094,11 @@ describe("Statistics Tools", () => {
       expect(directTableSplitSample.success).toBe(false);
       expect(directTableSplitSample.code).toBe("TABLE_NOT_FOUND");
 
-      const directTableSplitNtile = (await tools.get("sqlite_stats_windowNtile")?.({
+      const ntileHandler =
+        tools.get("sqlite_window_ntile") ??
+        tools.get("sqlite_stats_windowNtile");
+      expect(ntileHandler).toBeDefined();
+      const directTableSplitNtile = (await ntileHandler!({
         table: "sales.price",
         buckets: 2,
       })) as { success: boolean; code?: string };
