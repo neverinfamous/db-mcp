@@ -58,14 +58,18 @@ function parseOAuthEnv(
   if (audience) oauth.audience = audience;
   if (jwksUri) oauth.jwksUri = jwksUri;
   if (clockTolerance) {
-    if (/^[1-9]\d*$/.test(clockTolerance.trim())) {
+    if (/^(?:0|[1-9]\d*)$/.test(clockTolerance.trim())) {
       const parsedTolerance = Number(clockTolerance.trim());
-      if (Number.isSafeInteger(parsedTolerance)) {
+      if (Number.isSafeInteger(parsedTolerance) && parsedTolerance >= 0 && parsedTolerance <= 86400) {
         oauth.clockTolerance = parsedTolerance;
+      } else {
+        logger.warning(
+          `Invalid OAUTH_CLOCK_TOLERANCE value: '${clockTolerance}'. Expected an integer between 0 and 86400.`,
+        );
       }
     } else {
       logger.warning(
-        `Invalid OAUTH_CLOCK_TOLERANCE value: '${clockTolerance}'. Expected a positive integer.`,
+        `Invalid OAUTH_CLOCK_TOLERANCE value: '${clockTolerance}'. Expected an integer between 0 and 86400.`,
       );
     }
   }

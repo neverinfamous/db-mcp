@@ -64,7 +64,7 @@ export function getNativeToolDefinitions(
     ...getJsonHelperTools(sharedAdapter),
     ...getTextTools(sharedAdapter),
     ...getFtsTools(sharedAdapter),
-    ...getStatsTools(sharedAdapter),
+    ...getStatsTools(sharedAdapter, { includeWindowTools: false }),
     ...getPerformanceTools(sharedAdapter),
     ...getVirtualTools(sharedAdapter),
     ...getSchemaTools(sharedAdapter),

@@ -26,13 +26,10 @@ function parseCliFlags(argv: readonly string[]): { isCheckMode: boolean } {
       isCheckMode = true;
       continue;
     }
-    console.error(`Unknown argument: '${arg}'. Supported flags: --check`);
-    process.exit(1);
+    throw new Error(`Unknown argument: '${arg}'. Supported flags: --check`);
   }
   return { isCheckMode };
 }
-
-const { isCheckMode } = parseCliFlags(process.argv.slice(2));
 
 function validateSSoT(): void {
   const groupsRecord = TOOL_GROUPS as Record<string, string[]>;
@@ -45,7 +42,7 @@ function validateSSoT(): void {
   }
 }
 
-function syncFiles(): { drifted: string[]; pruned: string[] } {
+function syncFiles(isCheckMode: boolean): { drifted: string[]; pruned: string[] } {
   const drifted: string[] = [];
   const pruned: string[] = [];
   const expectedByDir = new Map<TestDirectory, Set<string>>();
@@ -105,8 +102,9 @@ function syncFiles(): { drifted: string[]; pruned: string[] } {
 }
 
 async function main(): Promise<void> {
+  const { isCheckMode } = parseCliFlags(process.argv.slice(2));
   validateSSoT();
-  const { drifted, pruned } = syncFiles();
+  const { drifted, pruned } = syncFiles(isCheckMode);
   if (isCheckMode) {
     if (drifted.length > 0 || pruned.length > 0) {
       console.error(

@@ -144,5 +144,9 @@ databases:
     expect(StartOptionsSchema.safeParse({ encryptionKey: "" }).success).toBe(false);
     expect(StartOptionsSchema.safeParse({ encryptionKey: "   " }).success).toBe(false);
     expect(StartOptionsSchema.safeParse({ encryptionKey: "valid-key" }).success).toBe(true);
+    expect(StartOptionsSchema.safeParse({ oauthClockTolerance: 0 }).success).toBe(true);
+    expect(StartOptionsSchema.safeParse({ oauthClockTolerance: "0" }).success).toBe(true);
+    expect(StartOptionsSchema.safeParse({ oauthClockTolerance: -1 }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ oauthClockTolerance: 86401 }).success).toBe(false);
   });
 });

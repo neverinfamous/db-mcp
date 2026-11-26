@@ -26,31 +26,36 @@ import type { AuditConfig } from "../../audit/types.js";
 const nonBlankString = (label: string): z.ZodString =>
   z.string().refine((s) => s.trim().length > 0, `${label} cannot be blank`);
 
-const parseCanonicalPositiveInt = (
+const parseCanonicalInt = (
   label: string,
+  min = 1,
   max?: number,
 ): z.ZodType<number | undefined> =>
   z.unknown().transform((val, ctx): number | undefined => {
     if (val === undefined) return undefined;
+    const intRe = min === 0 ? /^(?:0|[1-9]\d*)$/ : /^[1-9]\d*$/;
     let parsed: number;
     if (typeof val === "number") {
       parsed = val;
-    } else if (typeof val === "string" && /^[1-9]\d*$/.test(val.trim())) {
+    } else if (typeof val === "string" && intRe.test(val.trim())) {
       parsed = Number(val.trim());
     } else {
       ctx.addIssue({
         code: "custom",
-        message: `${label} must be a canonical positive integer`,
+        message:
+          min === 0
+            ? `${label} must be a canonical non-negative integer`
+            : `${label} must be a canonical positive integer`,
       });
       return z.NEVER;
     }
-    if (!Number.isSafeInteger(parsed) || parsed < 1 || (max !== undefined && parsed > max)) {
+    if (!Number.isSafeInteger(parsed) || parsed < min || (max !== undefined && parsed > max)) {
       ctx.addIssue({
         code: "custom",
         message:
           max !== undefined
-            ? `${label} must be an integer between 1 and ${String(max)}`
-            : `${label} must be a positive integer`,
+            ? `${label} must be an integer between ${String(min)} and ${String(max)}`
+            : `${label} must be an integer >= ${String(min)}`,
       });
       return z.NEVER;
     }
@@ -59,7 +64,7 @@ const parseCanonicalPositiveInt = (
 
 export const StartOptionsSchema = z.object({
   transport: z.enum(["stdio", "http"]).optional(),
-  port: parseCanonicalPositiveInt("port", 65535).optional(),
+  port: parseCanonicalInt("port", 1, 65535).optional(),
   serverHost: nonBlankString("serverHost").optional(),
   stateless: z.boolean().optional(),
   enableHsts: z.boolean().optional(),
@@ -68,7 +73,7 @@ export const StartOptionsSchema = z.object({
   oauthIssuer: nonBlankString("oauthIssuer").optional(),
   oauthAudience: nonBlankString("oauthAudience").optional(),
   oauthJwksUri: nonBlankString("oauthJwksUri").optional(),
-  oauthClockTolerance: parseCanonicalPositiveInt("oauthClockTolerance").optional(),
+  oauthClockTolerance: parseCanonicalInt("oauthClockTolerance", 0, 86400).optional(),
   auditLog: nonBlankString("auditLog").optional(),
   auditRedact: z.boolean().optional(),
   auditNoRedact: z.boolean().optional(),

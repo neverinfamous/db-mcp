@@ -1,4 +1,4 @@
-# db-mcp Help — Statistical Analysis (20N/14W: 14 core + 6 window [NATIVE ONLY])
+# db-mcp Help — Statistical Analysis (20 tools: 14 core + 6 window)
 
 ## Core Statistics (always available)
 
@@ -51,7 +51,7 @@ sqlite.stats.statsTopN({
 });
 ```
 
-## Window Functions (6 tools, Native only)
+## Window Functions (6 tools: `sqlite_window_*` on Native, `sqlite_stats_window*` on WASM; `sqlite.stats.window*` in Code Mode)
 
 ```javascript
 sqlite.stats.windowRowNumber({

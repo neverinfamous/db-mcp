@@ -18,23 +18,21 @@ function parseOutPathArg(argv: string[]): string {
       continue;
     }
     if (!endOfOptions && arg.startsWith('-')) {
-      console.error(`verify-ssot.ts: unknown flag '${arg}'.`);
-      process.exit(1);
+      throw new Error(`verify-ssot.ts: unknown flag '${arg}'.`);
     }
     positional.push(arg);
   }
   if (positional.length > 1) {
-    console.error(`verify-ssot.ts: unexpected extra arguments: ${positional.slice(1).join(' ')}`);
-    process.exit(1);
+    throw new Error(`verify-ssot.ts: unexpected extra arguments: ${positional.slice(1).join(' ')}`);
   }
   const rawOutArg = positional[0];
   if (rawOutArg !== undefined && rawOutArg.trim() === '') {
-    console.error('verify-ssot.ts: output path argument cannot be blank.');
-    process.exit(1);
+    throw new Error('verify-ssot.ts: output path argument cannot be blank.');
   }
   return rawOutArg ?? path.join(os.tmpdir(), 'db-mcp-ssot-mapping.md');
 }
 
+function main(): void {
 const outPath = parseOutPathArg(process.argv.slice(2));
 
 const allToolsInGroups = new Set<string>();
@@ -157,4 +155,12 @@ if (
   fs.writeFileSync(outPath, ssotContent, 'utf8');
 
   console.log(`\nSSoT mapping written to ${outPath}`);
+}
+}
+
+try {
+  main();
+} catch (err: unknown) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exitCode = 1;
 }

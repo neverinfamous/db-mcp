@@ -22,7 +22,7 @@ export const GOTCHAS_HELP = `# db-mcp Help — Gotchas & Code Mode
 | ------------------------------------------------- | --------------------- | ----------- | ---------------- |
 | FTS5 full-text search                             | ✅                    | ❌          | None             |
 | Transactions (8 tools)                            | ✅                    | ❌          | None             |
-| Window functions (6 tools in stats group)         | ✅                    | ❌          | None             |
+| Window functions (6 tools in stats group)         | ✅ (\`sqlite_window_*\`) | ✅ (\`sqlite_stats_window*\`) | Both map to \`sqlite.stats.window*\` |
 | SpatiaLite GIS (7 tools; 4 basic geo always work) | ✅                    | ❌          | None             |
 | Backup/Restore/Dump/VacuumInto/Verify (5 tools)   | ✅                    | ❌          | Graceful error   |
 | R-Tree spatial indexing                           | ✅                    | ❌          | Graceful error   |

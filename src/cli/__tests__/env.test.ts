@@ -54,6 +54,16 @@ describe("CLI Env Config Loader", () => {
     expect(config.oauth?.clockTolerance).toBe(60);
   });
 
+  it("should accept OAUTH_CLOCK_TOLERANCE=0 and reject out-of-range or non-canonical values", () => {
+    process.env["OAUTH_CLOCK_TOLERANCE"] = "0";
+    expect(loadEnvConfig().oauth?.clockTolerance).toBe(0);
+
+    for (const invalid of ["-1", "86401", "00", "abc"]) {
+      process.env["OAUTH_CLOCK_TOLERANCE"] = invalid;
+      expect(loadEnvConfig().oauth?.clockTolerance).toBeUndefined();
+    }
+  });
+
   it("should load single database from env", () => {
     process.env["SQLITE_DATABASE"] = "/tmp/test.db";
     const config = loadEnvConfig();

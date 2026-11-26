@@ -81,6 +81,10 @@ function withSqlitePrefix(names: Iterable<string>): ReadonlySet<string> {
  * Admin tools: derived from all tools in groups that require admin scope.
  * Automatically includes new tools added to admin/codemode groups.
  *
+ * [INVARIANT]: Static ADMIN_TOOLS intentionally fails closed for all `TOOL_GROUPS.admin`
+ * and DDL tools until `DbMcpServer.registerAdapter()` populates per-tool
+ * `ToolDefinition.requiredScopes` via `registerToolScopes()`.
+ *
  * Includes both bare (`execute_code`) and prefixed (`sqlite_execute_code`)
  * names so that the live HTTP scope enforcement middleware matches regardless
  * of how the JSON-RPC `tools/call` body names the tool.

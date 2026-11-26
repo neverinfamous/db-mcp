@@ -116,6 +116,7 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
         expect(lines.length).toBeLessThan(500);
         expect(content).not.toMatch(/C:\\Users\\/i);
         expect(content).not.toMatch(/\/home\/[^/\s]+/i);
+        expect(content).not.toMatch(/\/Users\/[^/\s]+/i);
         expect(content).not.toMatch(/\/mnt\/[a-z]\//i);
         expect(content).not.toMatch(
           /\b(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)\b/,
@@ -194,6 +195,21 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
           ).toBe(true);
         }
       }
+    }
+  });
+
+  it("avoids hardcoded host paths and RFC1918 IPs in examples/observability/*", () => {
+    const obsDir = resolve(ROOT_DIR, "examples", "observability");
+    for (const entry of readdirSync(obsDir, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const content = readFileSync(resolve(obsDir, entry.name), "utf8");
+      expect(content, `${entry.name} leaked Windows user path`).not.toMatch(/C:\\Users\\/i);
+      expect(content, `${entry.name} leaked Linux home path`).not.toMatch(/\/home\/[^/\s]+/i);
+      expect(content, `${entry.name} leaked macOS user path`).not.toMatch(/\/Users\/[^/\s]+/i);
+      expect(content, `${entry.name} leaked WSL mount path`).not.toMatch(/\/mnt\/[a-z]\//i);
+      expect(content, `${entry.name} leaked RFC1918 IP`).not.toMatch(
+        /\b(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)\b/,
+      );
     }
   });
 });

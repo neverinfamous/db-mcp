@@ -87,8 +87,21 @@ function checkOnDiskParity(
       issues.push(`Missing generated file on disk: ${dir}/${entry.filename}`);
       continue;
     }
+    if (
+      entry.contentPartial &&
+      !fs.existsSync(path.join(CONTENT_DIR, entry.contentPartial))
+    ) {
+      continue;
+    }
+    let expectedContent: string;
+    try {
+      expectedContent = renderEntryMarkdown(entry);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      issues.push(`Failed to render ${dir}/${entry.filename}: ${msg}`);
+      continue;
+    }
     const onDisk = fs.readFileSync(filePath, 'utf-8');
-    const expectedContent = renderEntryMarkdown(entry);
     if (onDisk !== expectedContent) {
       issues.push(`Stale generated checklist on disk: ${dir}/${entry.filename}`);
     }

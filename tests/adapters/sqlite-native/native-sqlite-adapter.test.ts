@@ -460,6 +460,10 @@ describe("NativeSqliteAdapter", () => {
       const tools = adapter.getToolDefinitions();
       expect(tools.length).toBeGreaterThan(0);
       expect(tools.some((t) => t.name === "sqlite_read_query")).toBe(true);
+      const names = tools.map((t) => t.name);
+      expect(new Set(names).size).toBe(names.length);
+      expect(names.some((n) => n.startsWith("sqlite_stats_window"))).toBe(false);
+      expect(names).toContain("sqlite_window_rank");
     });
 
     it("should return resource definitions", () => {
