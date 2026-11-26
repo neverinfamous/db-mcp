@@ -10,6 +10,7 @@ import { destructive } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
+  collectShadowTablesInSchema,
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
   parseAndValidateTableRef,
@@ -97,6 +98,19 @@ async function handleDropTable(
   const baseTableName = parsed.table;
   const protectedErr = validateDropTargetProtection(input.table, baseTableName, objectType);
   if (protectedErr !== undefined) return protectedErr;
+
+  if (objectType === "table") {
+    const targetSchema = parsed.schema ?? "main";
+    const shadowTablesLower = await collectShadowTablesInSchema(adapter, targetSchema);
+    if (shadowTablesLower.has(baseTableName.toLowerCase())) {
+      return formatHandlerError(
+        new ValidationError(
+          `Cannot drop virtual-table shadow table '${input.table}'`,
+          "SHADOW_TABLE_PROTECTED",
+        ),
+      );
+    }
+  }
 
   if (objectType === null) {
     if (input.ifExists) {

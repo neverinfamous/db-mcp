@@ -705,6 +705,30 @@ describe("Schema Tables Hardening", () => {
       expect(res.tables).toEqual([]);
       expect(performance.now() - start).toBeLessThan(200);
     });
+
+    it("protects virtual-table shadow tables in sqlite_drop_table while permitting dropping the parent virtual table", async () => {
+      await adapter.executeWriteQuery("CREATE VIRTUAL TABLE docs_fts USING fts5(body)");
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE geo_rtree USING rtree(id, minX, maxX, minY, maxY)",
+      );
+
+      const dropFtsShadow = (await tools.get("sqlite_drop_table")?.({
+        table: "docs_fts_data",
+      })) as { success: boolean; code?: string };
+      expect(dropFtsShadow.success).toBe(false);
+      expect(dropFtsShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const dropRtreeShadow = (await tools.get("sqlite_drop_table")?.({
+        table: "geo_rtree_node",
+      })) as { success: boolean; code?: string };
+      expect(dropRtreeShadow.success).toBe(false);
+      expect(dropRtreeShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const dropParentVtable = (await tools.get("sqlite_drop_table")?.({
+        table: "docs_fts",
+      })) as { success: boolean };
+      expect(dropParentVtable.success).toBe(true);
+    });
   });
 });
 

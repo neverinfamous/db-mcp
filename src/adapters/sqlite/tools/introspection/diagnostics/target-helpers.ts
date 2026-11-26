@@ -93,7 +93,9 @@ function addVirtualTableShadows(
   name: string,
   cleanedSql: string,
 ): void {
+  const lowerName = name.toLowerCase();
   virtualTables.add(name);
+  virtualTables.add(lowerName);
   const moduleName = extractVirtualTableModule(cleanedSql).toLowerCase();
   if (moduleName.startsWith("fts")) {
     for (const s of [
@@ -107,6 +109,7 @@ function addVirtualTableShadows(
       "_stat",
     ]) {
       shadowTables.add(`${name}${s}`);
+      shadowTables.add(`${lowerName}${s}`);
     }
     return;
   }
@@ -117,6 +120,7 @@ function addVirtualTableShadows(
   ) {
     for (const s of ["_node", "_parent", "_rowid"]) {
       shadowTables.add(`${name}${s}`);
+      shadowTables.add(`${lowerName}${s}`);
     }
   }
 }
@@ -477,6 +481,6 @@ export function isExcludedSystemOrShadowTable(
 ): boolean {
   const lower = tableName.toLowerCase();
   if (lower.startsWith("sqlite_") || lower.startsWith("_mcp_")) return true;
-  if (virtualTables.has(tableName) || shadowTables.has(tableName)) return true;
+  if (virtualTables.has(lower) || shadowTables.has(lower)) return true;
   return excludeSystem && isSpatialiteSystemTable(tableName);
 }

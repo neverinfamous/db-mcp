@@ -250,7 +250,7 @@ async function excludeSystemTablesFromList(
       !isSpatialiteSystemTable(t.name) &&
       !isSpatialiteSystemView(t.name) &&
       !t.name.startsWith("_mcp_") &&
-      !shadowTables.has(t.name),
+      !shadowTables.has(t.name.toLowerCase()),
   );
 }
 

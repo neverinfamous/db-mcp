@@ -773,6 +773,41 @@ describe("Introspection Diagnostics MCP Contract (Native)", () => {
     expect(
       (apiPlan["analysis"] as Record<string, unknown>)["indexScans"],
     ).toEqual(["orders"]);
+
+    await runStatements(adapter, [
+      "CREATE VIRTUAL TABLE audit_docs_fts USING fts5(title, body)",
+    ]);
+
+    const shadowTargetAudit = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_audit",
+        arguments: { table: "audit_docs_fts_data" },
+      }),
+    );
+    expect(shadowTargetAudit["success"]).toBe(false);
+    expect(shadowTargetAudit["code"]).toBe("VALIDATION_ERROR");
+
+    const upperShadowQueryAudit = extractToolPayload(
+      await client.callTool({
+        name: "sqlite_index_audit",
+        arguments: {
+          recommendComposite: true,
+          queriesToAnalyze: [
+            "SELECT * FROM AUDIT_DOCS_FTS_DATA d WHERE d.block = X'00'",
+          ],
+        },
+      }),
+    );
+    expect(upperShadowQueryAudit["success"]).toBe(true);
+    const findings = upperShadowQueryAudit["findings"];
+    expect(Array.isArray(findings)).toBe(true);
+    if (Array.isArray(findings)) {
+      expect(
+        findings.some(
+          (f) => isRecord(f) && String(f["table"] ?? "").toUpperCase() === "AUDIT_DOCS_FTS_DATA",
+        ),
+      ).toBe(false);
+    }
   });
 });
 

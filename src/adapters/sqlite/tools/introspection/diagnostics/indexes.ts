@@ -162,6 +162,36 @@ function buildAuditResponse(
   };
 }
 
+function buildShadowTableAuditError(targetTable: string): Record<string, unknown> {
+  return {
+    success: false,
+    error: `Cannot audit indexes on '${targetTable}': '${targetTable}' is a virtual-table shadow table, not a standard table.`,
+    code: "VALIDATION_ERROR",
+    category: "validation",
+    suggestion:
+      "Virtual-table shadow tables manage internal virtual table storage. Provide a standard B-tree table name instead.",
+    recoverable: false,
+  };
+}
+
+function groupIndexesByTable(indexes: IndexEntry[]): {
+  byTable: Map<string, IndexEntry[]>;
+  byTableLower: Map<string, IndexEntry[]>;
+} {
+  const byTable = new Map<string, IndexEntry[]>();
+  const byTableLower = new Map<string, IndexEntry[]>();
+  for (const idx of indexes) {
+    const existing = byTable.get(idx.table) ?? [];
+    existing.push(idx);
+    byTable.set(idx.table, existing);
+    const lowerKey = idx.table.toLowerCase();
+    const existingLower = byTableLower.get(lowerKey) ?? [];
+    existingLower.push(idx);
+    byTableLower.set(lowerKey, existingLower);
+  }
+  return { byTable, byTableLower };
+}
+
 async function handleIndexAudit(
   adapter: SqliteAdapter,
   params: unknown,
@@ -181,6 +211,12 @@ async function handleIndexAudit(
       adapter,
       schemaPrefix,
     );
+    if (
+      targetTable !== undefined &&
+      shadowTables.has(targetTable.toLowerCase())
+    ) {
+      return buildShadowTableAuditError(targetTable);
+    }
     const shouldIncludeTable = (tblName: string): boolean =>
       targetTable !== undefined
         ? tblName.toLowerCase() === targetTable.toLowerCase()
@@ -200,17 +236,7 @@ async function handleIndexAudit(
       shouldIncludeTable,
     );
 
-    const byTable = new Map<string, IndexEntry[]>();
-    const byTableLower = new Map<string, IndexEntry[]>();
-    for (const idx of indexes) {
-      const existing = byTable.get(idx.table) ?? [];
-      existing.push(idx);
-      byTable.set(idx.table, existing);
-      const lowerKey = idx.table.toLowerCase();
-      const existingLower = byTableLower.get(lowerKey) ?? [];
-      existingLower.push(idx);
-      byTableLower.set(lowerKey, existingLower);
-    }
+    const { byTable, byTableLower } = groupIndexesByTable(indexes);
 
     const findings: AuditFinding[] = [];
     findRedundantIndexes(byTable, findings);

@@ -395,7 +395,7 @@ function inspectPlanRowsForCompositeFindings(
       tableName === "unknown" ||
       isSyntheticPlanTarget(tableName, safeQuery, localSyntheticTables, dynamicSyntheticTables) ||
       tableName.toUpperCase().includes("VIRTUAL TABLE") ||
-      virtualTables.has(tableName) ||
+      virtualTables.has(tableName.toLowerCase()) ||
       isExcludedSystemOrShadowTable(tableName, excludeSystem, virtualTables, shadowTables) ||
       (targetTable !== undefined && tableName.toLowerCase() !== targetTable.toLowerCase())
     ) {
