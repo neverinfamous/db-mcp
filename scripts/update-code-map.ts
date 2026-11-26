@@ -11,7 +11,7 @@ function getFiles(dir: string): string[] {
     if (!fs.existsSync(dir)) return []
     const dirents = fs
         .readdirSync(dir, { withFileTypes: true })
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     const files = dirents.map(dirent => {
         const res = path.join(dir, dirent.name)
         return dirent.isDirectory() ? getFiles(res) : res
@@ -101,15 +101,15 @@ function extractPrompts(): { name: string, description: string }[] {
             prompts.push({ name, description: match[2] })
         }
     }
-    prompts.sort((a, b) => a.name.localeCompare(b.name))
+    prompts.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     return prompts
 }
 
-function updateCodeMap() {
+function updateCodeMap(): number {
     const codeMapPath = path.join(ROOT, 'test-server/code-map.md')
     if (!fs.existsSync(codeMapPath)) {
         console.error('code-map.md not found at', codeMapPath)
-        process.exit(1)
+        return 1
     }
 
     let content = fs.readFileSync(codeMapPath, 'utf-8')
@@ -148,7 +148,7 @@ function updateCodeMap() {
         const endIdx = content.indexOf(endMarker)
         if (startIdx === -1 || endIdx === -1 || startIdx >= endIdx) {
             console.error(`Missing or inverted code-map marker pair ${startMarker} ... ${endMarker} in ${codeMapPath}`)
-            process.exit(1)
+            return 1
         }
     }
 
@@ -159,6 +159,7 @@ function updateCodeMap() {
 
     fs.writeFileSync(codeMapPath, content)
     console.log('code-map.md updated successfully.')
+    return 0
 }
 
-updateCodeMap()
+process.exitCode = updateCodeMap()

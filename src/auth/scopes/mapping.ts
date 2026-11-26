@@ -113,6 +113,10 @@ adminToolNames.push(
   "drop_trigger", // admin scope needed for DDL
   "create_view", // admin scope needed for DDL
   "drop_view", // admin scope needed for DDL
+  "spatialite_load",
+  "migration_apply",
+  "migration_rollback",
+  "fts_rebuild",
 );
 export const ADMIN_TOOLS: ReadonlySet<string> =
   withSqlitePrefix(adminToolNames);
@@ -124,6 +128,10 @@ export const ADMIN_TOOLS: ReadonlySet<string> =
  * Sourced from actual tool names in TOOL_GROUPS (tool-constants.ts).
  */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
+  // Built-in server tools
+  "server_info",
+  "server_health",
+  "list_adapters",
   // Core read operations
   "read_query",
   "list_tables",
@@ -160,7 +168,6 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "regex_match",
   "text_split",
   "text_concat",
-  "text_replace",
   "text_trim",
   "text_case",
   "text_substring",
@@ -195,6 +202,12 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "window_running_total",
   "window_moving_avg",
   "window_ntile",
+  "stats_windowRowNumber",
+  "stats_windowRank",
+  "stats_windowLagLead",
+  "stats_windowRunningTotal",
+  "stats_windowMovingAvg",
+  "stats_windowNtile",
   // Vector read operations
   "vector_search",
   "vector_get",
@@ -209,6 +222,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "geo_bounding_box",
   "geo_cluster",
   "spatialite_query",
+  "spatialite_analyze",
+  "spatialite_transform",
   // Introspection (all read-only)
   "dependency_graph",
   "topological_sort",
@@ -220,6 +235,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "storage_analysis",
   "index_audit",
   "query_plan",
+  // Migration (read-only status/history)
+  "migration_history",
+  "migration_status",
   // Performance (all read-only)
   "explain_query",
   "query_cost",
@@ -263,27 +281,20 @@ export const WRITE_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "jsonb_convert",
   "json_normalize_column",
   // Text write operations
+  "text_replace",
   "fts_create",
-  "fts_rebuild",
   // Vector write operations
   "vector_create_table",
   "vector_store",
   "vector_batch_store",
   "vector_delete",
   // Geo write operations
-  "spatialite_load",
   "spatialite_create_table",
-  "spatialite_analyze",
   "spatialite_index",
-  "spatialite_transform",
   "spatialite_import",
   // Migration (write scope group)
   "migration_init",
   "migration_record",
-  "migration_apply",
-  "migration_rollback",
-  "migration_history",
-  "migration_status",
   // Transactions (write scope group)
   "transaction_begin",
   "transaction_commit",

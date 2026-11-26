@@ -25,6 +25,7 @@ import {
   TokenValidator,
   createTokenValidator,
 } from "../../src/auth/token-validator.js";
+import { ConfigurationError } from "../../src/auth/errors.js";
 import { ERROR_CODES } from "../../src/utils/logger/index.js";
 
 const mockJwtVerify = jose.jwtVerify as unknown as ReturnType<typeof vi.fn>;
@@ -85,6 +86,15 @@ describe("TokenValidator", () => {
               audience: "db-mcp",
             }),
         ).not.toThrow();
+
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "ftp://localhost:8080/.well-known/jwks.json",
+              issuer: "ftp://localhost:8080",
+              audience: "db-mcp",
+            }),
+        ).toThrow(ConfigurationError);
 
         const httpsLocalValidator = new TokenValidator({
           jwksUri: "https://localhost:8443/.well-known/jwks.json",

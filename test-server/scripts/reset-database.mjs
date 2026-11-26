@@ -225,6 +225,7 @@ try {
 // Delete main db files
 const filesToDelete = [dbPath, `${dbPath}-shm`, `${dbPath}-wal`, `${dbPath}-journal`];
 let deletedCount = 0;
+let killedForLock = false;
 for (const file of filesToDelete) {
     if (existsSync(file)) {
         try {
@@ -232,21 +233,20 @@ for (const file of filesToDelete) {
             deletedCount++;
             if (verbose) writeInfo(`Deleted: ${file}`);
         } catch (e) {
-            writeWarn(`Could not delete ${file} (may be locked). Attempting to kill db-mcp processes...`);
-            killDbMcpProcesses();
+            if (!killedForLock) {
+                writeWarn(`Could not delete ${file} (may be locked). Attempting to kill db-mcp processes...`);
+                killDbMcpProcesses();
+                killedForLock = true;
+            }
             try {
                 rmSync(file, { force: true });
                 deletedCount++;
                 if (verbose) writeInfo(`Deleted: ${file}`);
             } catch (e2) {
-                if (file === dbPath) {
-                    writeWarn("Database file is STILL locked by another process (likely your IDE or an MCP server).");
-                    writeWarn("The database cannot be safely reset while in use.");
-                    writeWarn("Please close any active connections and try again.");
-                    process.exit(1);
-                } else {
-                    writeInfo(`Could not delete ${file} (may be in use): ${e2.message}`);
-                }
+                writeWarn(`${file} is STILL locked by another process (${e2.message}).`);
+                writeWarn("The database cannot be safely reset while main DB or WAL/SHM sidecar files remain locked.");
+                writeWarn("Please close any active connections and try again.");
+                process.exit(1);
             }
         }
     }
@@ -481,18 +481,25 @@ const encryptedDbPath = /\.db$/i.test(dbPath)
 
 // Clean up old encrypted db
 const encryptFilesToDelete = [encryptedDbPath, `${encryptedDbPath}-shm`, `${encryptedDbPath}-wal`, `${encryptedDbPath}-journal`];
+let killedForEncryptedLock = false;
+let encryptedCleanupFailed = false;
 for (const f of encryptFilesToDelete) {
     if (existsSync(f)) {
         try {
             rmSync(f, { force: true });
         } catch (e) {
-            writeWarn(`Could not delete ${f} (may be locked). Attempting to kill db-mcp processes...`);
-            killDbMcpProcesses();
+            if (!killedForEncryptedLock) {
+                writeWarn(`Could not delete ${f} (may be locked). Attempting to kill db-mcp processes...`);
+                killDbMcpProcesses();
+                killedForEncryptedLock = true;
+            }
             try {
                 rmSync(f, { force: true });
             } catch (e2) {
-                writeErr(`Failed to delete existing encrypted database (it is STILL locked by your IDE/MCP server). Please stop the server and try again.`);
-                process.exit(1);
+                writeErr(`Failed to delete existing encrypted database file ${f} (it is STILL locked by your IDE/MCP server: ${e2.message}). Please stop the server and try again.`);
+                process.exitCode = 1;
+                encryptedCleanupFailed = true;
+                break;
             }
         }
     }
@@ -530,10 +537,11 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
     try {
         const secretsPath = process.env.ADAMIC_SECRETS_ENV;
         if (existsSync(secretsPath)) {
-            const content = readFileSync(secretsPath, 'utf8');
+            const content = readFileSync(secretsPath, 'utf8').replace(/^\uFEFF/, '');
             const parsedMatches = [];
             for (const lineMatch of content.matchAll(/^DB_ENCRYPTION_KEY(_HEX)?=(.+)$/gm)) {
-                const rawVal = lineMatch[2].replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim();
+                const trimmed = lineMatch[2].trim();
+                const rawVal = trimmed.replace(/^"|"$/g, '').replace(/^'|'$/g, '').trim();
                 if (rawVal !== "x''" && rawVal !== "''" && rawVal !== "") {
                     parsedMatches.push({ val: rawVal, isHex: Boolean(lineMatch[1]) });
                 }
@@ -549,7 +557,9 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
     }
 }
 
-if (!key) {
+if (encryptedCleanupFailed) {
+    // Error already logged and process.exitCode = 1 set
+} else if (!key) {
     writeInfo("Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)");
 } else {
     let cipherDb;

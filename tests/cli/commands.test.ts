@@ -60,6 +60,31 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
     });
   });
 
+  describe("auth status", () => {
+    it("should report mode 'none' when oauth.enabled is false", () => {
+      const cfgPath = path.join(tempDir, "oauth-disabled.json");
+      fs.writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          name: "test-server",
+          version: "1.0.0",
+          transport: "http",
+          databases: [{ type: "sqlite", connectionString: ":memory:" }],
+          oauth: {
+            enabled: false,
+            issuer: "https://auth.example.com",
+          },
+        }),
+      );
+      try {
+        const result = runCli(["auth", "status", "--config", cfgPath, "--json"]);
+        expect(result).toEqual({ mode: "none" });
+      } finally {
+        if (fs.existsSync(cfgPath)) fs.rmSync(cfgPath);
+      }
+    });
+  });
+
   describe("doctor", () => {
     it("should output valid JSON report even when missing configs", () => {
       // Running doctor in an empty directory without a config file

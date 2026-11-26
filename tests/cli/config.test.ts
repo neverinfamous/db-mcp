@@ -2,6 +2,8 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { McpServerConfigSchema } from "../../src/cli/schema.js";
+import { StartOptionsSchema } from "../../src/cli/core/start.js";
 
 describe("CLI Configuration & Dumping", () => {
   const tempDir = path.join(process.cwd(), "temp-cli-tests");
@@ -105,4 +107,42 @@ databases:
     expect(config.oauth.jwksUri).toBe("***REDACTED***");
     expect(config.oauth.jwksUri).not.toBe("secret-jwks-uri");
   }, 30000);
+
+  it("enforces numeric bounds in McpServerConfigSchema and non-blank encryptionKey in StartOptionsSchema", () => {
+    const baseConfig = {
+      name: "test",
+      version: "1.0.0",
+      transport: "http" as const,
+      databases: [{ type: "sqlite" as const, connectionString: ":memory:" }],
+    };
+
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, port: 0 }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, port: -1 }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, port: 99999 }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, port: 3.14 }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, port: 3000 }).success).toBe(true);
+
+    expect(
+      McpServerConfigSchema.safeParse({
+        ...baseConfig,
+        oauth: { enabled: true, clockTolerance: -1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      McpServerConfigSchema.safeParse({
+        ...baseConfig,
+        audit: {
+          enabled: true,
+          logPath: "audit.log",
+          redact: true,
+          auditReads: false,
+          maxSizeBytes: 100,
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(StartOptionsSchema.safeParse({ encryptionKey: "" }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ encryptionKey: "   " }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ encryptionKey: "valid-key" }).success).toBe(true);
+  });
 });

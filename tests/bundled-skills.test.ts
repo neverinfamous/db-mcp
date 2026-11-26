@@ -20,6 +20,10 @@ const EXTERNAL_TOOL_FLAGS = new Set([
   "--rm",
   "--cpus",
   "--memory",
+  "--cap-drop",
+  "--security-opt",
+  "--read-only",
+  "--exit-code",
   "--prod",
   "--frozen-lockfile",
 ]);
@@ -46,6 +50,20 @@ function parseFrontmatter(content: string): {
     },
     body,
   };
+}
+
+function extractCliFlagSpans(markdown: string): string[] {
+  const spans: string[] = [];
+  const withoutFences = markdown.replace(/```[^\n]*\r?\n([\s\S]*?)```/g, (_m, body: string) => {
+    spans.push(body);
+    return "\n";
+  });
+  for (const span of withoutFences.matchAll(/`([^`]+)`/g)) {
+    if (span[1] !== undefined) {
+      spans.push(span[1]);
+    }
+  }
+  return spans;
 }
 
 function extractRegisteredFlagsFromSource(src: string): string[] {
@@ -114,12 +132,13 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
           "utf8",
         );
         const registeredFlags = new Set([
+          "--help",
+          "--version",
           ...extractRegisteredFlagsFromSource(startCmdSrc),
           ...extractRegisteredFlagsFromSource(cliIndexSrc),
         ]);
         const mentionedFlags = new Set<string>();
-        for (const span of content.matchAll(/`([^`]+)`/g)) {
-          const spanText = span[1] ?? "";
+        for (const spanText of extractCliFlagSpans(content)) {
           for (const flagMatch of spanText.matchAll(/(?:^|[\s,])(--[a-z][a-z0-9-]*)/g)) {
             if (flagMatch[1] !== undefined) {
               mentionedFlags.add(flagMatch[1]);
@@ -146,11 +165,13 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
 
   it("documents only registered CLI flags across README.md, DOCKER_README.md, and SECURITY.md", () => {
     const commandsDir = resolve(ROOT_DIR, "src/cli/commands");
-    const registeredFlags = new Set<string>(
-      extractRegisteredFlagsFromSource(
+    const registeredFlags = new Set<string>([
+      "--help",
+      "--version",
+      ...extractRegisteredFlagsFromSource(
         readFileSync(resolve(ROOT_DIR, "src/cli/index.ts"), "utf8"),
       ),
-    );
+    ]);
     for (const file of readdirSync(commandsDir)) {
       if (!file.endsWith(".ts")) continue;
       const src = readFileSync(resolve(commandsDir, file), "utf8");
@@ -161,8 +182,7 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
 
     for (const docFile of DOC_FILES_WITH_CLI_FLAGS) {
       const content = readFileSync(resolve(ROOT_DIR, docFile), "utf8");
-      for (const span of content.matchAll(/`([^`]+)`/g)) {
-        const spanText = span[1] ?? "";
+      for (const spanText of extractCliFlagSpans(content)) {
         for (const flagMatch of spanText.matchAll(
           /(?:^|[\s,])(--[a-z][a-z0-9-]*)/g,
         )) {

@@ -64,7 +64,7 @@ export function registerAuthCommand(program: Command): void {
         let authMode = "none";
         if (parsedConfig.authToken) {
           authMode = "token";
-        } else if (parsedConfig.oauth) {
+        } else if (parsedConfig.oauth?.enabled === true) {
           authMode = "oauth";
         }
 

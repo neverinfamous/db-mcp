@@ -82,6 +82,8 @@ db-mcp/
 │   ├── README.md                          # Repository scripts usage documentation
 │   ├── run-checks.ts                      # Static lint, typecheck, and 500-line ceiling verifier
 │   ├── update-badges.ts                   # Updates README test and coverage badges
+│   ├── update-badges-commit.ts            # Commits updated badge files via commit workflow
+│   ├── update-badges-metrics.ts           # Extracts Vitest/Playwright coverage & test metrics
 │   ├── update-code-map.ts                 # Regenerates test-server/code-map.md from live registries
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references

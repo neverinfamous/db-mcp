@@ -85,7 +85,7 @@ export const StartOptionsSchema = z.object({
   sqliteNative: z.array(nonBlankString("sqliteNative path")).optional(),
   csv: z.boolean().optional(),
   spatialite: z.boolean().optional(),
-  encryptionKey: z.string().optional(),
+  encryptionKey: nonBlankString("encryptionKey").optional(),
   dryRun: z.boolean().optional(),
 });
 

@@ -50,7 +50,7 @@ export class AuthorizationServerDiscovery {
       process.env["NODE_ENV"] !== "test"
     ) {
       const url = new URL(this.authServerUrl);
-      if (!isLoopbackHost(url.hostname)) {
+      if (url.protocol !== "http:" || !isLoopbackHost(url.hostname)) {
         throw new ConfigurationError(
           `Security: Authorization server URL must use HTTPS in production. ` +
             `Got: ${this.authServerUrl}. ` +

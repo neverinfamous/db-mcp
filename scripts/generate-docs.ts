@@ -28,11 +28,15 @@ const BT = "`";
 async function generateDocs(): Promise<void> {
   const nativeAdapter = createNativeSqliteAdapter();
   const wasmAdapter = createSqliteAdapter();
-
-  await nativeAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
-  await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+  let nativeConnected = false;
+  let wasmConnected = false;
 
   try {
+    await nativeAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    nativeConnected = true;
+    await wasmAdapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    wasmConnected = true;
+
     const nativeTools = nativeAdapter.getToolDefinitions();
     const wasmTools = wasmAdapter.getToolDefinitions();
 
@@ -209,8 +213,10 @@ async function generateDocs(): Promise<void> {
       `✅ Generated docs for ${nativeTotal} Native / ${wasmTotal} WASM tools.`,
     );
   } finally {
-    await nativeAdapter.disconnect();
-    await wasmAdapter.disconnect();
+    await Promise.allSettled([
+      nativeConnected ? nativeAdapter.disconnect() : Promise.resolve(),
+      wasmConnected ? wasmAdapter.disconnect() : Promise.resolve(),
+    ]);
   }
 }
 

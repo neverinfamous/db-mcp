@@ -29,6 +29,13 @@ const PRAGMA_OPTIMIZE_READONLY_SUGGESTION =
 
 type AsyncMethodFn = (...args: unknown[]) => Promise<unknown>;
 
+const wrappedReadonlyGuards = new WeakSet<AsyncMethodFn>();
+
+function registerReadonlyGuard(guard: AsyncMethodFn): AsyncMethodFn {
+  wrappedReadonlyGuards.add(guard);
+  return guard;
+}
+
 function isAsyncMethodFn(val: unknown): val is AsyncMethodFn {
   return typeof val === "function";
 }
@@ -146,44 +153,57 @@ function buildReadonlyGuardForTool(
   originalMethod: AsyncMethodFn | undefined,
   adapter: SqliteAdapter | undefined,
 ): AsyncMethodFn {
+  if (originalMethod !== undefined && wrappedReadonlyGuards.has(originalMethod)) {
+    return originalMethod;
+  }
   const fallback = createReadonlyGuard(invokedName);
   switch (tool.name) {
     case "sqlite_pragma_settings":
-      return createPragmaSettingsReadonlyGuard(
-        invokedName,
-        originalMethod,
-        adapter,
-        tool.group,
+      return registerReadonlyGuard(
+        createPragmaSettingsReadonlyGuard(
+          invokedName,
+          originalMethod,
+          adapter,
+          tool.group,
+        ),
       );
     case "sqlite_pragma_optimize":
-      return createPragmaOptimizeReadonlyGuard(
-        invokedName,
-        originalMethod,
-        tool.group,
+      return registerReadonlyGuard(
+        createPragmaOptimizeReadonlyGuard(
+          invokedName,
+          originalMethod,
+          tool.group,
+        ),
       );
     case "sqlite_wal":
-      return createWalReadonlyGuard(
-        invokedName,
-        originalMethod,
-        fallback,
-        tool.group,
+      return registerReadonlyGuard(
+        createWalReadonlyGuard(
+          invokedName,
+          originalMethod,
+          fallback,
+          tool.group,
+        ),
       );
     case "sqlite_spatialite_index":
-      return createSpatialiteIndexReadonlyGuard(
-        invokedName,
-        originalMethod,
-        fallback,
-        tool.group,
+      return registerReadonlyGuard(
+        createSpatialiteIndexReadonlyGuard(
+          invokedName,
+          originalMethod,
+          fallback,
+          tool.group,
+        ),
       );
     case "sqlite_migration_rollback":
-      return createMigrationRollbackReadonlyGuard(
-        invokedName,
-        originalMethod,
-        fallback,
-        tool.group,
+      return registerReadonlyGuard(
+        createMigrationRollbackReadonlyGuard(
+          invokedName,
+          originalMethod,
+          fallback,
+          tool.group,
+        ),
       );
     default:
-      return fallback;
+      return registerReadonlyGuard(fallback);
   }
 }
 
@@ -207,7 +227,7 @@ function wrapGroupAliases(
     const originalAlias = isAsyncMethodFn(aliasVal)
       ? aliasVal
       : originalCanonical;
-    if (originalAlias !== undefined) {
+    if (originalAlias !== undefined && !wrappedReadonlyGuards.has(originalAlias)) {
       unguardedFnRegistry.set(originalAlias, tool);
     }
     groupApi[aliasName] = buildReadonlyGuardForTool(
@@ -244,7 +264,10 @@ function wrapSingleToolReadonly(
   const originalCanonical = isAsyncMethodFn(canonicalVal)
     ? canonicalVal
     : undefined;
-  if (originalCanonical !== undefined) {
+  if (
+    originalCanonical !== undefined &&
+    !wrappedReadonlyGuards.has(originalCanonical)
+  ) {
     unguardedFnRegistry.set(originalCanonical, tool);
   }
 

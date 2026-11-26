@@ -5,15 +5,37 @@ import { TEST_FILES } from './test-manifest.ts';
 import {
   ALL_TEST_DIRECTORIES,
   validateManifestEntries,
+  validateSuiteCompleteness,
 } from './lib/generator-core.ts';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 
-const rawOutArg = process.argv[2];
-if (rawOutArg !== undefined && rawOutArg.trim() === '') {
-  console.error('verify-ssot.ts: output path argument cannot be blank.');
-  process.exit(1);
+function parseOutPathArg(argv: string[]): string {
+  const positional: string[] = [];
+  let endOfOptions = false;
+  for (const arg of argv) {
+    if (!endOfOptions && arg === '--') {
+      endOfOptions = true;
+      continue;
+    }
+    if (!endOfOptions && arg.startsWith('-')) {
+      console.error(`verify-ssot.ts: unknown flag '${arg}'.`);
+      process.exit(1);
+    }
+    positional.push(arg);
+  }
+  if (positional.length > 1) {
+    console.error(`verify-ssot.ts: unexpected extra arguments: ${positional.slice(1).join(' ')}`);
+    process.exit(1);
+  }
+  const rawOutArg = positional[0];
+  if (rawOutArg !== undefined && rawOutArg.trim() === '') {
+    console.error('verify-ssot.ts: output path argument cannot be blank.');
+    process.exit(1);
+  }
+  return rawOutArg ?? path.join(os.tmpdir(), 'db-mcp-ssot-mapping.md');
 }
-const outPath = rawOutArg ?? path.join(os.tmpdir(), 'db-mcp-ssot-mapping.md');
+
+const outPath = parseOutPathArg(process.argv.slice(2));
 
 const allToolsInGroups = new Set<string>();
 const nonCodemodeToolsInGroups = new Set<string>();
@@ -61,7 +83,10 @@ for (const entry of TEST_FILES) {
   }
 }
 
-const manifestIssues = validateManifestEntries(TEST_FILES, groupsRecord);
+const manifestIssues = [
+  ...validateManifestEntries(TEST_FILES, groupsRecord),
+  ...validateSuiteCompleteness(TEST_FILES, groupsRecord),
+];
 
 const missingTools = [...allToolsInGroups].filter((t) => !toolsInManifest.has(t));
 const extraTools = [...toolsInManifest].filter((t) => !allToolsInGroups.has(t));

@@ -21,7 +21,7 @@ function enforceResourceScope(uri: string): void {
   if (!authCtx) return;
 
   const scopes = authCtx.scopes;
-  const isAdminRes = uri === "sqlite://audit";
+  const isAdminRes = uri.startsWith("sqlite://audit");
   if (isAdminRes && !hasAdminScope(scopes)) {
     throw new InsufficientScopeError("admin", scopes);
   }

@@ -62,6 +62,37 @@ function validateMemberExpression(node: object): void {
   ) {
     throw new ValidationError(`Property access to '${prop.value}' is forbidden.`);
   }
+  if (
+    computed &&
+    "type" in prop &&
+    prop.type === "TemplateLiteral" &&
+    "expressions" in prop &&
+    Array.isArray(prop.expressions) &&
+    prop.expressions.length === 0 &&
+    "quasis" in prop &&
+    Array.isArray(prop.quasis) &&
+    prop.quasis.length === 1
+  ) {
+    const quasi: unknown = prop.quasis[0];
+    if (
+      typeof quasi === "object" &&
+      quasi !== null &&
+      "value" in quasi &&
+      typeof quasi.value === "object" &&
+      quasi.value !== null
+    ) {
+      const valueObj = quasi.value as { cooked?: unknown; raw?: unknown };
+      const templateKey =
+        typeof valueObj.cooked === "string"
+          ? valueObj.cooked
+          : typeof valueObj.raw === "string"
+            ? valueObj.raw
+            : undefined;
+      if (templateKey !== undefined && FORBIDDEN_MEMBER_PROPS.has(templateKey)) {
+        throw new ValidationError(`Property access to '${templateKey}' is forbidden.`);
+      }
+    }
+  }
 }
 
 function validateAst(

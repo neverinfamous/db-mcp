@@ -12,7 +12,10 @@ import {
   AuthorizationServerDiscovery,
   createAuthServerDiscovery,
 } from "../../src/auth/authorization-server-discovery.js";
-import { AuthServerDiscoveryError } from "../../src/auth/errors.js";
+import {
+  AuthServerDiscoveryError,
+  ConfigurationError,
+} from "../../src/auth/errors.js";
 
 const mockHttpsRequest = vi.fn();
 
@@ -363,6 +366,13 @@ describe("AuthorizationServerDiscovery", () => {
               authServerUrl: "http://[::1]:8080",
             }),
         ).not.toThrow();
+
+        expect(
+          () =>
+            new AuthorizationServerDiscovery({
+              authServerUrl: "ftp://localhost:8080",
+            }),
+        ).toThrow(ConfigurationError);
       } finally {
         vi.unstubAllEnvs();
       }

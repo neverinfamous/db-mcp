@@ -13,17 +13,17 @@ export const OAuthConfigSchema = z.object({
   jwksUri: z.string().optional(),
   audience: z.string().optional(),
   issuer: z.string().optional(),
-  clockTolerance: z.number().optional(),
-  jwksCacheTtl: z.number().optional(),
+  clockTolerance: z.number().int().min(0).max(86400).optional(),
+  jwksCacheTtl: z.number().int().min(1).max(86400 * 7).optional(),
   publicPaths: z.array(z.string()).optional(),
 });
 
 export const BackupConfigSchema = z.object({
   enabled: z.boolean(),
   includeData: z.boolean(),
-  maxAgeDays: z.number(),
-  maxCount: z.number(),
-  maxDataSizeBytes: z.number(),
+  maxAgeDays: z.number().int().min(1),
+  maxCount: z.number().int().min(1),
+  maxDataSizeBytes: z.number().int().min(1),
 });
 
 export const AuditConfigSchema = z.object({
@@ -31,7 +31,7 @@ export const AuditConfigSchema = z.object({
   logPath: z.string(),
   redact: z.boolean(),
   auditReads: z.boolean(),
-  maxSizeBytes: z.number(),
+  maxSizeBytes: z.number().int().min(1024),
   backup: BackupConfigSchema.optional(),
 });
 
@@ -39,7 +39,7 @@ export const McpServerConfigSchema = z.object({
   name: z.string(),
   version: z.string(),
   transport: z.enum(["stdio", "http"] as const),
-  port: z.number().optional(),
+  port: z.number().int().min(1).max(65535).optional(),
   host: z.string().optional(),
   databases: z.array(DatabaseConfigSchema),
   oauth: OAuthConfigSchema.optional(),

@@ -268,8 +268,14 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   return success ? 0 : 1
 }
 
-const isEntrypoint =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const isEntrypoint = (() => {
+  if (process.argv[1] === undefined) return false
+  const argPath = resolve(process.argv[1])
+  const modulePath = fileURLToPath(import.meta.url)
+  return process.platform === 'win32'
+    ? argPath.toLowerCase() === modulePath.toLowerCase()
+    : argPath === modulePath
+})()
 
 if (isEntrypoint) {
   process.exitCode = main()

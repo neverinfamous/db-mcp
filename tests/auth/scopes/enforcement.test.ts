@@ -19,6 +19,12 @@ import {
   registerToolScopes,
   clearToolScopes,
 } from "../../../src/auth/scopes/enforcement.js";
+import {
+  ADMIN_TOOLS,
+  READ_ONLY_TOOLS,
+  WRITE_TOOLS,
+} from "../../../src/auth/scopes/mapping.js";
+import { createNativeSqliteAdapter } from "../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 
 beforeEach(() => {
   clearToolScopes();
@@ -360,5 +366,69 @@ describe("dynamic registerToolScopes isolation & partial fallback", () => {
     clearToolScopes();
     expect(scopeGrantsToolAccess("write", "create_table")).toBe(false);
     expect(scopeGrantsToolAccess("write", "sqlite_create_table")).toBe(false);
+  });
+
+  it("getRequiredScopeForTool consults dynamic toolScopeMap first", () => {
+    expect(getRequiredScopeForTool("sqlite_migration_apply")).toBe("admin");
+    expect(getRequiredScopeForTool("sqlite_migration_status")).toBe("read");
+    expect(getRequiredScopeForTool("server_info")).toBe("read");
+    expect(getRequiredScopeForTool("server_health")).toBe("read");
+    expect(getRequiredScopeForTool("list_adapters")).toBe("read");
+
+    registerToolScopes(
+      new Map([
+        ["custom_read_tool", ["read"]],
+        ["sqlite_custom_write_tool", ["write"]],
+        ["custom_admin_tool", ["admin"]],
+      ]),
+    );
+    expect(getRequiredScopeForTool("custom_read_tool")).toBe("read");
+    expect(getRequiredScopeForTool("sqlite_custom_read_tool")).toBe("read");
+    expect(getRequiredScopeForTool("custom_write_tool")).toBe("write");
+    expect(getRequiredScopeForTool("sqlite_custom_write_tool")).toBe("write");
+    expect(getRequiredScopeForTool("custom_admin_tool")).toBe("admin");
+  });
+
+  it("maintains fail-closed parity between live adapter tool requiredScopes and static scope sets", async () => {
+    const scopeRank: Record<string, number> = { read: 0, write: 1, admin: 2, full: 3 };
+    const adapter = createNativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    try {
+      for (const tool of adapter.getToolDefinitions()) {
+        const liveScope = tool.requiredScopes?.[0] ?? "admin";
+        const staticScope = ADMIN_TOOLS.has(tool.name)
+          ? "admin"
+          : WRITE_TOOLS.has(tool.name)
+            ? "write"
+            : READ_ONLY_TOOLS.has(tool.name)
+              ? "read"
+              : undefined;
+        expect(
+          staticScope,
+          `Tool ${tool.name} is unclassified in static scope sets`,
+        ).toBeDefined();
+        const liveRank = scopeRank[liveScope] ?? 2;
+        const staticRank = scopeRank[staticScope ?? ""] ?? -1;
+        expect(
+          staticRank,
+          `Static scope '${staticScope}' for ${tool.name} is less restrictive than live '${liveScope}'`,
+        ).toBeGreaterThanOrEqual(liveRank);
+        const isStaticAdminElevated =
+          tool.group === "admin" ||
+          tool.name === "sqlite_create_table" ||
+          tool.name === "sqlite_create_index";
+        if (!isStaticAdminElevated) {
+          expect(
+            staticRank,
+            `Expected exact static/live scope parity for ${tool.name} (live=${liveScope}, static=${staticScope})`,
+          ).toBe(liveRank);
+        }
+      }
+      for (const builtIn of ["server_info", "server_health", "list_adapters"]) {
+        expect(READ_ONLY_TOOLS.has(builtIn)).toBe(true);
+      }
+    } finally {
+      await adapter.disconnect();
+    }
   });
 });

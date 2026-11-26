@@ -65,7 +65,7 @@ export class TokenValidator {
       process.env["ALLOW_HTTP_JWKS"] !== "true"
     ) {
       const url = new URL(config.jwksUri);
-      if (!isLoopbackHost(url.hostname)) {
+      if (url.protocol !== "http:" || !isLoopbackHost(url.hostname)) {
         throw new ConfigurationError(
           `Security: JWKS URI must use HTTPS in production. ` +
             `Got: ${config.jwksUri}. ` +

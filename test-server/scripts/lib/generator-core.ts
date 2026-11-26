@@ -300,6 +300,10 @@ export function validateManifestEntries(
       issues.push(
         `Invalid manifest filename '${entry.filename}' in directory '${String(entry.directory)}' (must be a single .md filename).`,
       );
+    } else if (ALLOWED_NON_MANIFEST_FILES.has(entry.filename)) {
+      issues.push(
+        `Reserved non-manifest filename '${entry.filename}' cannot be used in manifest (${String(entry.directory)}).`,
+      );
     }
 
     if (entry.tools.length === 0) {

@@ -225,6 +225,19 @@ describe("CodeModeSandbox", () => {
       expect(allowed.result).toBe(3);
     });
 
+    it("should block forbidden member properties accessed via zero-expression template literals", async () => {
+      for (const expr of [
+        "const obj = {}; return obj[`__defineSetter__`];",
+        "const obj = {}; return obj[`__lookupGetter__`];",
+        "const obj = {}; return obj[`constructor`];",
+        "const obj = {}; return obj[`__proto__`];",
+      ]) {
+        const blocked = await sandbox.execute(expr, {});
+        expect(blocked.success).toBe(false);
+        expect(blocked.error).toMatch(/Property access to '[^']+' is forbidden/);
+      }
+    });
+
     it("should provide access to safe builtins", async () => {
       const result = await sandbox.execute(
         "return JSON.stringify({ a: 1 });",

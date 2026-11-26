@@ -14,6 +14,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { SqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
 import { cleanupCodeMode } from "../../src/adapters/sqlite/tools/codemode.js";
+import { wrapReadonlyGuards } from "../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
+import { createSqliteApi } from "../../src/codemode/api.js";
 import { applyErrorPatch } from "../../src/server/patches.js";
 import type { ToolFilterConfig } from "../../src/types/index.js";
 
@@ -161,5 +163,22 @@ describe("sqlite_execute_code MCP Wire Contract — readonly Aliases & Timeout B
     expect(payload["success"]).toBe(false);
     expect(payload["code"]).toBe("CODEMODE_VALIDATION_FAILED");
     expect(payload["category"]).toBe("validation");
+  });
+
+  it("wrapReadonlyGuards is idempotent and does not double-wrap conditional guards", () => {
+    if (!adapter) throw new Error("Test setup incomplete");
+    const tools = adapter.getToolDefinitions();
+    const api = createSqliteApi(tools);
+    wrapReadonlyGuards(api, tools, {}, adapter);
+    const firstOptimize = api.admin.pragmaOptimize;
+    const firstSettings = api.admin.pragmaSettings;
+
+    const bindings = api.createSandboxBindings();
+    wrapReadonlyGuards(api, tools, bindings, adapter);
+    const adminBindings = bindings["admin"] as Record<string, unknown>;
+    expect(api.admin.pragmaOptimize).toBe(firstOptimize);
+    expect(api.admin.pragmaSettings).toBe(firstSettings);
+    expect(adminBindings["pragmaOptimize"]).toBe(firstOptimize);
+    expect(adminBindings["pragmaSettings"]).toBe(firstSettings);
   });
 });

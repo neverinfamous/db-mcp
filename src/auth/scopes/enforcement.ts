@@ -99,6 +99,30 @@ export function getRequiredScopeForGroup(group: ToolGroup): string {
  * Get the required minimum scope for a tool
  */
 export function getRequiredScopeForTool(toolName: string): string {
+  if (toolScopeMap.size > 0) {
+    let required = toolScopeMap.get(toolName);
+    if (required === undefined) {
+      const alternateName = toolName.startsWith("sqlite_")
+        ? toolName.slice(7)
+        : `sqlite_${toolName}`;
+      required = toolScopeMap.get(alternateName);
+    }
+
+    if (required !== undefined) {
+      if (required.includes("admin") || required.includes("full")) {
+        return "admin";
+      }
+      if (required.includes("write")) {
+        return "write";
+      }
+      if (required.includes("read")) {
+        return "read";
+      }
+      // Fail-closed: unrecognized scope list requires admin scope
+      return "admin";
+    }
+  }
+
   if (ADMIN_TOOLS.has(toolName)) {
     return "admin";
   }
