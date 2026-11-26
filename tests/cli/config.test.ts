@@ -144,6 +144,12 @@ databases:
     expect(StartOptionsSchema.safeParse({ encryptionKey: "" }).success).toBe(false);
     expect(StartOptionsSchema.safeParse({ encryptionKey: "   " }).success).toBe(false);
     expect(StartOptionsSchema.safeParse({ encryptionKey: "valid-key" }).success).toBe(true);
+    expect(StartOptionsSchema.safeParse({ toolFilter: "" }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ toolFilter: "   " }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ toolFilter: "starter" }).success).toBe(true);
+    expect(StartOptionsSchema.safeParse({ allowedIoRoots: "" }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ allowedIoRoots: "   " }).success).toBe(false);
+    expect(StartOptionsSchema.safeParse({ allowedIoRoots: "./data" }).success).toBe(true);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: 0 }).success).toBe(true);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: "0" }).success).toBe(true);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: -1 }).success).toBe(false);

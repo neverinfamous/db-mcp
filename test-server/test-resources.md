@@ -92,7 +92,7 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 **Expected Output:**
 
 - JSON array of view objects
-- Test database has no views by default, so expect empty array `[]`
+- Pre-seeded `data/test.db` includes 1 view (`test_view_jsonb_docs`), and `reset-database.mjs` seeds 2 views (`test_view_jsonb_docs`, `test_view_order_summary`)
 - Optionally: Create a test view, verify it appears, then clean up
 
 **Optional Setup/Cleanup:**
@@ -163,6 +163,17 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 ---
 
+### 10. sqlite_audit — Audit Trail Resource
+
+**URI:** `sqlite://audit`  
+**Test:** Read the audit resource (registered when `--audit-log` is configured; requires `admin` scope).
+
+**Expected Output:**
+
+- JSON (`application/json`) with recent audit log entries and session summary
+
+---
+
 ### 11. sqlite_metrics — Observability Metrics
 
 **URI:** `sqlite://metrics`  
@@ -170,7 +181,7 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- JSON with streaming metrics summary
+- YAML (`text/yaml`) with streaming metrics summary
 - Should include latency percentiles (e.g., p50, p95, p99) and token usage details
 
 ---
@@ -282,17 +293,16 @@ For manual data validation, use the `read_resource` tool:
 
 ```
 # Resources being tested use the read_resource tool with:
-# ServerName: "sqlite"
+# ServerName: "db-mcp"
 # Uri: "<resource-uri>"
 ```
 
-For testing subscription mechanics and tool annotations, execute the automated Node scripts:
+For testing subscription mechanics and tool annotations, execute the automated Playwright/Vitest specs:
 
 ```bash
 # From project root:
-node test-server/scripts/test-subscriptions-raw.mjs
-node test-server/scripts/test-subscriptions-sdk.mjs
-node test-server/scripts/test-tool-annotations.mjs
+pnpm exec playwright test tests/e2e/resources.spec.ts --workers=1
+pnpm exec vitest run tests/adapters/tool-annotations.test.ts
 ```
 
 ### Pass/Fail Criteria

@@ -44,7 +44,7 @@ tracer.startActiveSpan("database.query", (span) => {
 - **RED Metrics**: Track Request rate, Error rate, and Duration histograms for percentile (`p50`/`p95`/`p99`) aggregation.
 - **OTLP Cumulative Monotonic Sum Invariant**: Emit `CUMULATIVE` + `isMonotonic: true` only for values that strictly increase over the process lifetime; emit active connection/session counts as gauges.
 - **db-mcp Streaming & Prometheus `/metrics`**:
-  - In-memory summary is always available via the `sqlite://metrics` MCP resource (`application/yaml`).
+  - In-memory summary is always available via the `sqlite://metrics` MCP resource (`text/yaml`).
   - Enable HTTP exposition via `--metrics-export prometheus` (or `METRICS_EXPORT=prometheus`), exposing `/metrics` on HTTP transport (`:3000/metrics` by default) or on the stdio metrics listener (`-p, --port <port>`, default `127.0.0.1:3105/metrics`).
   - Serve `Content-Type: text/plain; version=0.0.4; charset=utf-8`, escape `\`, `"`, and `\n` in label values, never emit empty metric headers, and restrict non-loopback listeners with `ALLOWED_HOSTS` / loopback Host validation.
 

@@ -966,5 +966,21 @@ describe("Audit Backup Tool Hardening", () => {
       expect(listRes.structuredContent["success"]).toBe(false);
       expect(listRes.structuredContent["error"]).toContain("list failed");
     });
+
+    it("rejects sqlite_audit_search with InsufficientScopeError prior to try/catch under non-admin scopes", async () => {
+      const fakeLogger = {
+        search: vi.fn().mockResolvedValue({ entries: [], totalCount: 0 }),
+      } as unknown as AuditLogger;
+      const searchHandler = captureToolHandler((server) =>
+        registerAuditSearchTool(server, fakeLogger),
+      );
+
+      await expect(
+        runWithAuthContext({ authenticated: true, scopes: ["read"] }, () =>
+          searchHandler({ limit: 5 }),
+        ),
+      ).rejects.toThrow(InsufficientScopeError);
+      expect(fakeLogger.search).not.toHaveBeenCalled();
+    });
   });
 });

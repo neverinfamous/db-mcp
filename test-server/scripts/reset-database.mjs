@@ -93,6 +93,7 @@ for (let i = 0; i < args.length; i++) {
     }
 }
 
+const isDefaultDbPath = !dbPath;
 if (!dbPath) {
     dbPath = join(projectRoot, 'data', 'test.db');
 }
@@ -147,7 +148,9 @@ const isAssociatedArtifact = (file) => {
         file.startsWith(`${dbBaseName}.`) ||
         file.startsWith(`${dbStem}_backup`) ||
         file.startsWith(`${dbStem}-backup`) ||
-        file.startsWith('backup_')
+        (isDefaultDbPath
+            ? file.startsWith('backup_')
+            : file.startsWith(`backup_${dbStem}`))
     );
 };
 if (existsSync(dbDir)) {
@@ -479,7 +482,8 @@ if (!skipVerify && !step2Failed) {
     }
 }
 
-// Encrypted copy (generated consistently regardless of --skip-verify)
+// Encrypted copy (generated only when Step 2 succeeded, regardless of --skip-verify)
+if (!step2Failed) {
 console.log(`\n${c.yellow}  Generating encrypted database copy...${c.reset}`);
 const encryptedDbPath = /\.db$/i.test(dbPath)
     ? dbPath.replace(/\.db$/i, '-encrypted.db')
@@ -563,7 +567,7 @@ if (!key && process.env.ADAMIC_SECRETS_ENV) {
     }
 }
 
-if (step2Failed || encryptedCleanupFailed) {
+if (encryptedCleanupFailed) {
     // Error already logged and process.exitCode = 1 set
 } else if (!key) {
     writeInfo("Skipping encrypted database copy (no DB_ENCRYPTION_KEY found)");
@@ -593,6 +597,9 @@ if (step2Failed || encryptedCleanupFailed) {
     } finally {
         cipherDb?.close();
     }
+}
+} else {
+    writeWarn("Skipping encrypted database copy because Step 2 failed.");
 }
 
 if (Number(process.exitCode ?? 0) !== 0) {

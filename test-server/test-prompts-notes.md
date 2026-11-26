@@ -70,7 +70,7 @@ These prompts format a structured request but require database tools to execute 
 **Expected Behavior:**
 
 - LLM receives schema and table list from test database
-- Should explain purpose of all 11 test tables
+- Should explain purpose of all 12 test tables and 1 view (or 2 views after `reset-database.mjs`)
 - Should identify relationships (e.g., `test_orders.product_id` → `test_products.id`)
 
 ---
@@ -318,7 +318,7 @@ These prompts format a structured request but require database tools to execute 
 
 | File                      | Description                              |
 | ------------------------- | ---------------------------------------- |
-| `test-prompts-plan.md`    | This testing plan                        |
+| `test-prompts-notes.md`   | This testing plan                        |
 | `test-prompts-results.md` | Summary report after testing (to create) |
 
 ---
@@ -349,5 +349,5 @@ The test database contains 12 tables and 1 view (see `test_view_jsonb_docs` in `
 | ------------------------------------ | -------------------------------------------------- |
 | Total prompts to test                | 10                                                 |
 | Prompts with no arguments            | 2 (`sqlite_explain_schema`, `sqlite_optimization`) |
-| Prompts with required arguments      | 8                                                  |
+| Prompts with required arguments      | 7                                                  |
 | Prompts with optional-only arguments | 1 (`sqlite_documentation`)                         |

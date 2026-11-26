@@ -230,8 +230,11 @@ export class DbMcpServer {
     const scopesMap = new Map<string, string[]>();
     for (const tool of toolDefs) {
       if (tool.requiredScopes) {
+        const bareName = tool.name.replace(/^sqlite_/, "");
         scopesMap.set(tool.name, tool.requiredScopes);
-        scopesMap.set(`sqlite_${tool.name}`, tool.requiredScopes);
+        if (bareName !== tool.name) {
+          scopesMap.set(bareName, tool.requiredScopes);
+        }
       }
       registerToolScope(tool.name, tool.requiredScopes?.[0] ?? "admin");
     }

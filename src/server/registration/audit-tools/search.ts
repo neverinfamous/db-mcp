@@ -3,12 +3,7 @@ import type { AuditInterceptor } from "../../../audit/interceptor.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { logger } from "../../../utils/logger/index.js";
 import { formatHandlerError } from "../../../utils/errors/index.js";
-import {
-  registerToolScopes,
-  scopesGrantToolAccess,
-} from "../../../auth/scopes/enforcement.js";
-import { getAuthContext } from "../../../auth/auth-context.js";
-import { InsufficientScopeError } from "../../../auth/errors.js";
+import { registerToolScopes } from "../../../auth/scopes/enforcement.js";
 import {
   AuditSearchSchema,
   AuditSearchValidationSchema,
@@ -21,6 +16,7 @@ import {
 } from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
 import {
+  assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
   redactPayloadStrings,
@@ -31,15 +27,8 @@ async function executeAuditSearch(
   args: unknown,
   auditLogger: AuditLogger,
 ): Promise<AuditToolJsonResponse> {
+  assertAuditToolScope("sqlite_audit_search");
   try {
-    const authCtx = getAuthContext();
-    if (
-      authCtx &&
-      !scopesGrantToolAccess(authCtx.scopes, "sqlite_audit_search")
-    ) {
-      throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
-    }
-
     const parsed = AuditSearchValidationSchema.parse(args ?? {});
     const { entries, totalCount } = await auditLogger.search(parsed);
 

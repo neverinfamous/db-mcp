@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createSqliteAdapter } from "../src/adapters/sqlite/sqlite-adapter.js";
 import { createNativeSqliteAdapter } from "../src/adapters/sqlite-native/native-sqlite-adapter.js";
@@ -98,9 +98,30 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
 
   for (const skillName of BUNDLED_SKILLS) {
     describe(`skills/${skillName}/SKILL.md`, () => {
-      const skillPath = resolve(ROOT_DIR, "skills", skillName, "SKILL.md");
+      const skillDir = resolve(ROOT_DIR, "skills", skillName);
+      const skillPath = resolve(skillDir, "SKILL.md");
       const content = readFileSync(skillPath, "utf8");
       const lines = content.split(/\r?\n/);
+
+      const collectSkillMarkdownFiles = (): string[] => {
+        const files = [skillPath];
+        const refsDir = resolve(skillDir, "references");
+        if (!existsSync(refsDir)) return files;
+        const walk = (dir: string): void => {
+          for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+            a.name.localeCompare(b.name),
+          )) {
+            const fullPath = resolve(dir, entry.name);
+            if (entry.isDirectory()) {
+              walk(fullPath);
+            } else if (entry.isFile() && entry.name.endsWith(".md")) {
+              files.push(fullPath);
+            }
+          }
+        };
+        walk(refsDir);
+        return files;
+      };
 
       it("has valid agentskills.io frontmatter with negative triggers and metadata", () => {
         const { frontmatter } = parseFrontmatter(content);
@@ -117,13 +138,16 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
 
       it("stays well below 500 lines and avoids hardcoded host paths", () => {
         expect(lines.length).toBeLessThan(500);
-        expect(content).not.toMatch(/C:[\\/]+Users[\\/]/i);
-        expect(content).not.toMatch(/\/home\/[^/\s]+/i);
-        expect(content).not.toMatch(/\/Users\/[^/\s]+/i);
-        expect(content).not.toMatch(/\/mnt\/[a-z]\//i);
-        expect(content).not.toMatch(
-          /\b(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)\b/,
-        );
+        for (const mdPath of collectSkillMarkdownFiles()) {
+          const mdContent = readFileSync(mdPath, "utf8");
+          expect(mdContent, `${mdPath} leaked Windows user path`).not.toMatch(/C:[\\/]+Users[\\/]/i);
+          expect(mdContent, `${mdPath} leaked Linux home path`).not.toMatch(/\/home\/[^/\s]+/i);
+          expect(mdContent, `${mdPath} leaked macOS user path`).not.toMatch(/\/Users\/[^/\s]+/i);
+          expect(mdContent, `${mdPath} leaked WSL mount path`).not.toMatch(/\/mnt\/[a-z]\//i);
+          expect(mdContent, `${mdPath} leaked RFC1918 IP`).not.toMatch(
+            /\b(?:192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)\b/,
+          );
+        }
       });
 
       it("documents only real CLI flags registered in src/cli/commands/start.ts and src/cli/index.ts", () => {
@@ -141,23 +165,36 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
           ...extractRegisteredFlagsFromSource(startCmdSrc),
           ...extractRegisteredFlagsFromSource(cliIndexSrc),
         ]);
-        const mentionedFlags = new Set<string>();
-        for (const spanText of extractCliFlagSpans(content)) {
-          for (const flagMatch of spanText.matchAll(/(?:^|[\s,"'\[])(--[a-z][a-z0-9-]*)/g)) {
-            if (flagMatch[1] !== undefined) {
-              mentionedFlags.add(flagMatch[1]);
+        for (const mdPath of collectSkillMarkdownFiles()) {
+          const mdContent = readFileSync(mdPath, "utf8");
+          const mentionedFlags = new Set<string>();
+          for (const spanText of extractCliFlagSpans(mdContent)) {
+            for (const flagMatch of spanText.matchAll(/(?:^|[\s,"'\[])(--[a-z][a-z0-9-]*)/g)) {
+              if (flagMatch[1] !== undefined) {
+                mentionedFlags.add(flagMatch[1]);
+              }
             }
           }
-        }
-        for (const flag of mentionedFlags) {
-          expect(
-            registeredFlags.has(flag),
-            `Unrecognized CLI flag '${flag}' referenced in skills/${skillName}/SKILL.md`,
-          ).toBe(true);
+          for (const flag of mentionedFlags) {
+            expect(
+              registeredFlags.has(flag),
+              `Unrecognized CLI flag '${flag}' referenced in ${mdPath}`,
+            ).toBe(true);
+          }
         }
       });
     });
   }
+
+  it("documents sqlite://metrics mimeType as text/yaml in skills/opentelemetry/SKILL.md", () => {
+    const otelSkill = readFileSync(
+      resolve(ROOT_DIR, "skills/opentelemetry/SKILL.md"),
+      "utf8",
+    );
+    expect(otelSkill).toContain("sqlite://metrics");
+    expect(otelSkill).toContain("text/yaml");
+    expect(otelSkill).not.toContain("application/yaml");
+  });
 
   it("keeps DOCKER_README.md under Docker Hub's 25,000-character limit", () => {
     const dockerReadme = readFileSync(
