@@ -9,6 +9,7 @@ import {
   validateSameDirPath,
   assertSafeIoPath,
   quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { validateDdl as validateBaseDdl } from "../../../../../server/registration/audit-tools/helpers.js";
@@ -66,6 +67,31 @@ const DDL_TYPE_HEADER_RE: Record<string, RegExp> = {
   trigger: /^CREATE\s+TRIGGER\b/i,
 };
 
+const ALLOWED_RESTORE_VTABLE_MODULES = new Set([
+  "fts3",
+  "fts4",
+  "fts5",
+  "rtree",
+  "rtree_i32",
+  "geopoly",
+]);
+
+const VTABLE_MODULE_RE =
+  /^CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"[^"]*(?:""[^"]*)*"|\[[^\]]*\]|`[^`]*(?:``[^`]*)*`|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?(?:"[^"]*(?:""[^"]*)*"|\[[^\]]*\]|`[^`]*(?:``[^`]*)*`|[A-Za-z_][A-Za-z0-9_$]*)\s+USING\s+("[^"]*(?:""[^"]*)*"|\[[^\]]*\]|`[^`]*(?:``[^`]*)*`|[A-Za-z_][A-Za-z0-9_$]*)/i;
+
+/**
+ * Extract and lowercase the USING module name from a CREATE VIRTUAL TABLE statement.
+ * Returns null if the DDL does not match expected virtual table syntax.
+ */
+export function extractVirtualTableModule(sql: string): string | null {
+  const cleanVtSql = stripSqlCommentsAndLiterals(sql, true).trim();
+  const match = VTABLE_MODULE_RE.exec(cleanVtSql);
+  if (!match?.[1]) {
+    return null;
+  }
+  return unquoteIdentifier(match[1]).toLowerCase();
+}
+
 /**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations.
@@ -96,6 +122,15 @@ export function validateDdl(
     throw new ValidationError(
       `DDL validation failed: ${type} '${name}' DDL header does not match expected type`,
     );
+  }
+
+  if (type === "table" && isVirtualTableDdl(sql)) {
+    const vtableModule = extractVirtualTableModule(sql);
+    if (vtableModule === null || !ALLOWED_RESTORE_VTABLE_MODULES.has(vtableModule)) {
+      throw new ValidationError(
+        `DDL validation failed: virtual table module '${vtableModule ?? "unknown"}' is not permitted during restore`,
+      );
+    }
   }
 
   // Reject potentially destructive or unauthorized function/transaction calls

@@ -15,6 +15,21 @@ import { redactString } from "../../utils/redaction.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 import { withToolMetrics } from "./metrics-wrapper.js";
 
+function getPublicAdapterEntries(
+  adaptersMap: Map<string, DatabaseAdapter>,
+): readonly [string, DatabaseAdapter][] {
+  const counts = new Map<string, number>();
+  return [...adaptersMap.values()].map((adapter) => {
+    const next = (counts.get(adapter.type) ?? 0) + 1;
+    counts.set(adapter.type, next);
+    const publicId =
+      next === 1
+        ? `${adapter.type}:default`
+        : `${adapter.type}:${String(next)}`;
+    return [publicId, adapter] as const;
+  });
+}
+
 function registerServerInfoTool(
   server: McpServer,
   adaptersMap: Map<string, DatabaseAdapter>,
@@ -41,10 +56,12 @@ function registerServerInfoTool(
           throw new InsufficientScopeError(["read"], authCtx.scopes);
         }
 
-        const adapterInfo = [...adaptersMap.entries()].map(([id, adapter]) => ({
-          id,
-          ...adapter.getInfo(),
-        }));
+        const adapterInfo = getPublicAdapterEntries(adaptersMap).map(
+          ([id, adapter]) => ({
+            id,
+            ...adapter.getInfo(),
+          }),
+        );
 
         return {
           content: [
@@ -100,7 +117,7 @@ function registerServerHealthTool(
         }
 
         const entries = await Promise.all(
-          [...adaptersMap.entries()].map(async ([id, adapter]) => {
+          getPublicAdapterEntries(adaptersMap).map(async ([id, adapter]) => {
             try {
               return [id, await adapter.getHealth()] as const;
             } catch (error: unknown) {
@@ -165,13 +182,15 @@ function registerListAdaptersTool(
           throw new InsufficientScopeError(["read"], authCtx.scopes);
         }
 
-        const adapters = [...adaptersMap.values()].map((adapter) => ({
-          id: `${adapter.type}:default`,
-          type: adapter.type,
-          name: adapter.name,
-          version: adapter.version,
-          connected: adapter.isConnected(),
-        }));
+        const adapters = getPublicAdapterEntries(adaptersMap).map(
+          ([id, adapter]) => ({
+            id,
+            type: adapter.type,
+            name: adapter.name,
+            version: adapter.version,
+            connected: adapter.isConnected(),
+          }),
+        );
 
         return {
           content: [

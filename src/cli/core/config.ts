@@ -48,9 +48,24 @@ const StrictConfigFileSchema = McpServerConfigSchema.omit({
   .partial()
   .strict();
 
+const WRITABLE_CONFIG_EXTENSIONS = new Set([".json", ".yaml", ".yml"]);
+
+function assertWritableConfigFilepath(filepath: string): void {
+  const base = path.basename(filepath).toLowerCase();
+  const ext = path.extname(filepath).toLowerCase();
+  if (base === "package.json" || !WRITABLE_CONFIG_EXTENSIONS.has(ext)) {
+    throw new Error(
+      `Cannot modify configuration file '${filepath}': 'config set' only supports standalone .json, .yaml, and .yml configuration files. Pass --config <path> pointing to a JSON/YAML config file.`,
+    );
+  }
+}
+
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
   if (options.config?.trim() === "") {
     throw new Error("Config path cannot be blank");
+  }
+  if (options.config !== undefined) {
+    assertWritableConfigFilepath(options.config);
   }
   const parts = key.split(".");
   if (parts.length === 0 || parts.some((p) => p.trim() === "" || FORBIDDEN_CONFIG_KEYS.has(p))) {
@@ -63,6 +78,9 @@ export async function setConfigValue(key: string, value: string, options: Config
     : explorer.search();
 
   let filepath = result?.filepath;
+  if (filepath !== undefined) {
+    assertWritableConfigFilepath(filepath);
+  }
   let configObj: Record<string, unknown> = {};
 
   if (result && !result.isEmpty && isRecord(result.config)) {
@@ -117,8 +135,9 @@ export async function setConfigValue(key: string, value: string, options: Config
 
   // Write changes with owner-only permissions
   if (filepath) {
+    const lowerPath = filepath.toLowerCase();
     const serialized =
-      filepath.endsWith(".yaml") || filepath.endsWith(".yml")
+      lowerPath.endsWith(".yaml") || lowerPath.endsWith(".yml")
         ? yaml.stringify(configObj)
         : JSON.stringify(configObj, null, 2);
     await fs.writeFile(filepath, serialized, { encoding: "utf-8", mode: 0o600 });

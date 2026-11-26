@@ -28,7 +28,7 @@
 
 > **Baseline DB Note**:
 > - Pre-seeded `data/test.db` exposes `13` non-system/non-FTS objects in `sqlite://tables` (`12` tables + `test_view_jsonb_docs`); running `node test-server/scripts/reset-database.mjs` seeds `26` user objects from `test-database.sql` (`21` tables, `3` FTS5 virtual tables, `2` views).
-> - Target `schema: "temp"` (`temp_audit_*`) for live mutations, or wrap temporary `main` objects and baseline-row edits in `try/finally` drops before finishing.
+> - Target `schema: "temp"` (`temp_audit_*`) for live mutations where the tool accepts a `schema` parameter, revert row mutations on `main`, and restore any `main` objects created by `geo`/`migration`/external-content `text` suites via `try/finally` drops or `node test-server/scripts/reset-database.mjs` before finishing.
 
 > [!IMPORTANT]
 > **Core Features & Config**:

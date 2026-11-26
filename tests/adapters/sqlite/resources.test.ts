@@ -158,7 +158,15 @@ describe("SQLite Resources", () => {
         new Error("Table not found"),
       );
 
-      await expect(tableSchemaResource!.handler("sqlite://table/missing/schema", ctx)).rejects.toThrow("Table not found");
+      await expect(tableSchemaResource!.handler("sqlite://table/missing/schema", ctx)).rejects.toMatchObject({
+        code: -32002,
+        message: expect.stringContaining("Table not found"),
+      });
+
+      await expect(tableSchemaResource!.handler("sqlite://table/nonexistent_missing/schema", ctx)).rejects.toMatchObject({
+        code: -32002,
+        message: expect.stringContaining("does not exist"),
+      });
     });
   });
 

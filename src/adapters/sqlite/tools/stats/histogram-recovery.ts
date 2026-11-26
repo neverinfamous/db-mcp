@@ -153,7 +153,7 @@ async function recoverHistogramDotted(
   const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
   const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
   const swappedTbl = partA.includes(".")
-    ? `"${unquoteIdentifier(partB)}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
+    ? `"${unquoteIdentifier(partB).replace(/"/g, '""')}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
     : `${partB}.${partA}`;
 
   const swapped = await tryValidateHistogramTable(

@@ -3,6 +3,7 @@ import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import {
   copyContentlessFts5ShadowTables,
+  extractVirtualTableModule,
   hasTrailingLineComment,
   isVirtualTableDdl,
   qualifyMainDdl,
@@ -255,8 +256,7 @@ async function restoreSingleVirtualTable(
   const createSql = rowString(row, "sql");
   const quotedName = quoteSingleIdentifier(tableName);
   const cleanVtSql = stripSqlCommentsAndLiterals(createSql, false);
-  const rawModuleName = /\bUSING\s+(\w+)/i.exec(cleanVtSql)?.[1] ?? "unknown";
-  const moduleName = rawModuleName.toLowerCase();
+  const moduleName = extractVirtualTableModule(createSql) ?? "unknown";
 
   try {
     validateDdl(createSql, "table", tableName);
@@ -267,9 +267,6 @@ async function restoreSingleVirtualTable(
       });
 
     await adapter.rawQuery(createSql, undefined);
-
-    // Read-only virtual tables (like csv) do not support or need data insertion
-    if (moduleName === "csv") return;
 
     const isContentFts =
       (moduleName === "fts5" || moduleName === "fts4") &&
@@ -288,7 +285,7 @@ async function restoreSingleVirtualTable(
   } catch (error: unknown) {
     const errMsg = error instanceof Error ? error.message : String(error);
     skippedTables.push(
-      `${tableName} (${rawModuleName}: ${errMsg.substring(0, 50)})`,
+      `${tableName} (${moduleName}: ${errMsg.substring(0, 50)})`,
     );
   }
 }

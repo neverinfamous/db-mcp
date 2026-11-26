@@ -53,7 +53,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Cross-platform**   | ✅ Pure JavaScript                                               | Compiled natively in image      |
 | **Performance**      | ⚠️ Synchronous execution (Blocks Node Event Loop on heavy loads) | 🚀 High-performance, concurrent |
 
-> ⚠️ **WASM Note:** The WASM backend blocks the Node.js event loop during intensive workloads. `sqlite_read_query` limits unbounded queries to 1,000 rows. For production, use Native (`--sqlite-native`).
+> ⚠️ **WASM Note:** The WASM backend blocks the Node.js event loop during intensive workloads. \`sqlite_read_query\` defaults to a 50-row limit (max 2,000) on both backends; use \`LIMIT\`/\`OFFSET\` or cursor pagination for large datasets, and use Native (\`--sqlite-native\`) for production concurrency.
 
 ## 🚀 Quick Start
 

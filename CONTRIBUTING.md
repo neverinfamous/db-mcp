@@ -15,7 +15,7 @@ Thank you for your interest in contributing to db-mcp! This project is built by 
 ### Prerequisites
 
 - **Node.js 24+** (see `engines` in `package.json`)
-- **npm** (comes with Node.js)
+- **pnpm** (`corepack enable` or `npm install -g pnpm`)
 - **Git** (for version control)
 - **Docker** (optional, for container testing)
 
@@ -29,7 +29,7 @@ cd db-mcp
 # Install dependencies
 pnpm install
 
-# Build TypeScript
+# Build TypeScript (native addon + tsup bundle + declaration types)
 pnpm run build
 
 # Run the test suite
@@ -45,8 +45,8 @@ pnpm run check   # Runs ESLint + TypeScript strict-mode type checking
 # Connect to a local SQLite instance via stdio
 node dist/cli.js --transport stdio --sqlite-native ./data/test.db
 
-### HTTP Server
-node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db
+### HTTP Server (requires an auth flag — use --no-auth-enforcement only for local dev)
+node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db --allowed-io-roots ./data --no-auth-enforcement
 ```
 
 > **Database path required.** The server requires a valid SQLite database path. For local testing, you can use a `.env` file or pass the string directly.
@@ -74,7 +74,7 @@ We especially welcome contributions in these areas:
 
 ### 🔍 Medium Priority
 
-- **Enhanced Code Mode** worker-thread operations and sandbox capabilities
+- **Enhanced Code Mode** `isolated-vm` V8 isolate operations and sandbox capabilities
 - **Additional SpatiaLite** advanced spatial/math tool coverage
 - **New SQLite extensions integrations** (e.g., pgvector equivalent, full-text search improvements)
 - **Documentation improvements** and Playwright end-to-end examples
@@ -98,7 +98,7 @@ pnpm test
 pnpm run test:coverage
 
 # Run a specific test file
-pnpm dlx vitest run src/__tests__/your-test-file.test.ts
+pnpm dlx vitest run tests/your-test-file.test.ts
 
 # Run benchmarks
 pnpm run bench
@@ -117,7 +117,7 @@ pnpm run typecheck   # TypeScript strict-mode type checking
 
 ### End-to-End Tests
 
-The Playwright E2E suite validates HTTP and SSE transport parity:
+The Playwright E2E suite validates Streamable HTTP transport and MCP API parity:
 
 ```bash
 pnpm run test:e2e
@@ -167,7 +167,7 @@ docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.d
 
 All files and directories use **kebab-case** (lowercase with dashes):
 
-- ✅ `database-adapter.ts`, `tool-filter.ts`, `pool-manager/`
+- ✅ `database-adapter.ts`, `tool-filter.ts`, `server-instructions/`
 - ❌ `DatabaseAdapter.ts`, `toolFilter.ts`
 
 ### Structured Error Handling
@@ -185,7 +185,7 @@ Every tool must return structured error responses — never raw exceptions:
 }
 ```
 
-Error logic should leverage the `SqliteMcpError` hierarchy (e.g., `ValidationError`, `QueryError`). Our Auto-refinement system automatically maps generic codes to specific ones (e.g., `QUERY_ERROR` → `TABLE_NOT_FOUND`) and populates suggestions. Catch at the handler boundary and return `formatHandlerError(error)` to ensure a highly-compliant JSON payload. Always propagate stack traces — don't swallow errors.
+Error logic should leverage the `DbMcpError` hierarchy (e.g., `ValidationError`, `QueryError`). Our Auto-refinement system automatically maps generic codes to specific ones (e.g., `QUERY_ERROR` → `TABLE_NOT_FOUND`) and populates suggestions. Catch at the handler boundary and return `formatHandlerError(error)` to ensure a highly-compliant JSON payload. Always propagate stack traces — don't swallow errors.
 
 ### Input Validation
 
@@ -207,7 +207,7 @@ Use the centralized logger with structured payloads. Include: `module`, `operati
 
 ## 🔧 Adding or Modifying Tools
 
-db-mcp organizes tools into groups covering: `core`, `json`, `text`, `stats`, `vector`, `admin`, `transactions`, `geo`, `introspection`, `migration`, and `codemode`. When adding a new tool:
+db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`, `vector`, `admin`, `schema`, `transactions`, `geo`, `introspection`, `performance`, `monitoring`, `migration`, and `codemode`. When adding a new tool:
 
 1. **Define the tool input and output schemas** using Zod in the appropriate group under `src/adapters/sqlite/schemas/`
 2. **Implement the handler** in the corresponding adapter directory under `src/adapters/sqlite/tools/`
@@ -216,7 +216,7 @@ db-mcp organizes tools into groups covering: `core`, `json`, `text`, `stats`, `v
 5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/`)
 6. **Update the tool reference documentation** in `test-server/tool-reference.md` and the filtering constants in `src/filtering/tool-constants.ts`
 7. **Verify OAuth Scope** — ensure the new tool aligns with its group's defined OAuth 2.1 scope (`read`, `write`, or `admin`)
-8. **Update `UNRELEASED.md`** with your change (see [Changelog](#-changelog) below)
+8. **Update `CHANGELOG.md`** with your change (see [Changelog](#-changelog) below)
 
 ## 🐛 Bug Reports
 
@@ -251,7 +251,7 @@ Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
 - [ ] **Test** your changes (`pnpm run check && pnpm test`)
 - [ ] **Update documentation** if you changed APIs or behavior
 - [ ] **Add examples** for new features
-- [ ] **Update `UNRELEASED.md`** with your change
+- [ ] **Update `CHANGELOG.md`** with your change
 - [ ] **Check** that existing functionality still works
 
 ### PR Description Should Include
@@ -280,15 +280,13 @@ All checks must pass before merge. Security steps **hard-fail on fixable issues*
 
 ## 📄 Changelog
 
-Log all changes in **[`UNRELEASED.md`](UNRELEASED.md)** at the project root using [Keep a Changelog](https://keepachangelog.com/) format. Use the appropriate header:
+Log all changes in **[`CHANGELOG.md`](CHANGELOG.md)** at the project root using [Keep a Changelog](https://keepachangelog.com/) format. Use the appropriate header:
 
 - `### Added` — new features or tools
 - `### Changed` — changes to existing functionality
 - `### Fixed` — bug fixes
 - `### Removed` — removed features
 - `### Security` — vulnerability fixes
-
-> **Do not edit `CHANGELOG.md` directly** — it is assembled automatically during the release process.
 
 ## 🎯 Development Tips
 
@@ -307,12 +305,12 @@ src/
 ├── audit/          # JSONL audit trail with session token estimates, pre-mutation snapshots, interceptor
 ├── auth/           # Transport-agnostic OAuth 2.1, scopes, RFC 6750 enforcement
 ├── cli.ts          # CLI argument parsing, server bootstrap, and entry point
-├── codemode/       # Sandboxed JavaScript execution (Code Mode — VM & Worker Isolate)
+├── codemode/       # Sandboxed JavaScript execution (Code Mode — isolated-vm V8 Isolate)
 ├── constants/      # Help content generation and dynamic server instructions
 ├── filtering/      # Tool filter parsing, group resolution
-├── pool/           # Connection pool management
+├── observability/  # Prometheus metrics & SystemDb historical telemetry
 ├── server/         # MCP server setup, handler registration
-├── transports/     # HTTP/SSE/stdio transport layer
+├── transports/     # Streamable HTTP and stdio transport layers
 ├── types/          # Core TypeScript types (errors, schema, mcp, oauth)
 ├── utils/          # Logging, sanitization, validation, errors helpers
 └── index.ts        # Public API exports
@@ -320,18 +318,18 @@ src/
 
 ### Available Scripts
 
-| Script                   | Purpose                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `pnpm run build`         | Production build via tsc                             |
-| `pnpm run dev`           | Watch mode (incremental builds)                      |
-| `pnpm run check`         | **Quality gate** — lint + typecheck (run before PRs) |
-| `pnpm run lint`          | ESLint only                                          |
-| `pnpm run typecheck`     | TypeScript strict-mode type checking                 |
-| `pnpm test`              | Run all unit tests (Vitest)                          |
-| `pnpm run test:coverage` | Tests with V8 coverage report                        |
-| `pnpm run test:e2e`      | Playwright end-to-end tests (HTTP/SSE transport)     |
-| `pnpm run bench`         | Performance benchmarks (tinybench via Vitest)        |
-| `pnpm run bench:verbose` | Benchmarks with detailed timings                     |
+| Script                   | Purpose                                                          |
+| ------------------------ | ---------------------------------------------------------------- |
+| `pnpm run build`         | Production build (`build:native`, `tsup` bundle, `tsgo` types)   |
+| `pnpm run dev`           | Watch mode (incremental builds)                                  |
+| `pnpm run check`         | **Quality gate** — lint + typecheck (run before PRs)             |
+| `pnpm run lint`          | ESLint only                                                      |
+| `pnpm run typecheck`     | TypeScript strict-mode type checking                             |
+| `pnpm test`              | Run all unit tests (Vitest)                                      |
+| `pnpm run test:coverage` | Tests with V8 coverage report                                    |
+| `pnpm run test:e2e`      | Playwright end-to-end tests (Streamable HTTP transport)          |
+| `pnpm run bench`         | Performance benchmarks (tinybench via Vitest)                    |
+| `pnpm run bench:verbose` | Benchmarks with detailed timings                                 |
 
 ### Benchmarks
 

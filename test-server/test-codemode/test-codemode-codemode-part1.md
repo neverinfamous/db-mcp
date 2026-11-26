@@ -28,7 +28,7 @@
 
 > **Baseline DB Note**:
 > - Pre-seeded `data/test.db` exposes `13` non-system/non-FTS objects in `sqlite://tables` (`12` tables + `test_view_jsonb_docs`); running `node test-server/scripts/reset-database.mjs` seeds `26` user objects from `test-database.sql` (`21` tables, `3` FTS5 virtual tables, `2` views).
-> - Target `schema: "temp"` (`temp_audit_*`) for live mutations, or wrap temporary `main` objects and baseline-row edits in `try/finally` drops before finishing.
+> - Target `schema: "temp"` (`temp_audit_*`) for live mutations where the tool accepts a `schema` parameter, revert row mutations on `main`, and restore any `main` objects created by `geo`/`migration`/external-content `text` suites via `try/finally` drops or `node test-server/scripts/reset-database.mjs` before finishing.
 
 > [!IMPORTANT]
 > **Core Features & Config**:
@@ -84,7 +84,7 @@
 >
 > **CRITICAL EXECUTION & DETERMINISTIC BOUNDARY REQUIREMENTS**:
 > 1. **Strict Schema Adherence (No Usability Fuzzing)**: Call `sqlite_execute_code` strictly with documented parameters (`code`, `timeout`, `readonly`) and documented `sqlite.<group>.*` signatures from `tool-reference.md` and `src/adapters/sqlite/schemas/`. Do **NOT** fuzz undocumented parameter aliases, arbitrary positional argument swaps, or malformed wrapper types (`test-usability` covers Code Mode fuzzing).
-> 2. **V8 Isolate (`isolated-vm`) Sandbox Isolation & Resource Caps**: Verify prototype immutability/freezing, blocked host/Node escapes (`require`, `process`, `import()`, `Function`, `eval`, global mutations), memory-limit enforcement, `timeout` termination, and `maxResultSize` egress truncation/capping.
+> 2. **V8 Isolate (`isolated-vm`) Sandbox Isolation & Resource Caps**: Verify ephemeral V8 isolate separation, blocked host/Node escapes & prototype/global manipulation patterns (`require`, `process`, `import()`, `Function`, `eval`, `__proto__`, `constructor`, `Reflect`, `Object.getPrototypeOf`, `Object.setPrototypeOf`, `Object.defineProperty`, `global`, `globalThis`), memory-limit enforcement, `timeout` termination, and `maxResultSize` egress truncation/capping.
 > 3. **Fail-Closed `readonly` Barrier**: Verify `readonly: true` permits read-only tools (`readOnlyHint === true`) and deterministically blocks all write, DDL, admin, and unannotated tools with structured `{ success: false, error, code, category, suggestion, recoverable }` errors.
 > 4. **Complex Multi-Step Workflows & JS-to-SQLite Type Fidelity**: Verify chained multi-step queries/aggregations across `sqlite.*` namespaces, transaction commit/rollback (Native) vs. graceful degradation (WASM), and exact round-trip fidelity for `NULL`, safe integers, floats, UTF-8/Unicode strings, BLOB/`Uint8Array`, JSON/JSONB, ISO-8601 dates/timestamps, and empty result sets.
 > 5. **Namespace Discovery & Structured Error Contracts**: Verify `sqlite.help()` and exposed namespaces match Native (`177` canonical Code Mode tools + aliases in `sqlite.help().totalMethods` / `188` MCP total) vs. WASM (`157` canonical Code Mode tools + aliases / `168` MCP total) capabilities, and verify expected negative scenarios (invalid SQL, missing table/column, constraint violation, thrown JS error) return structured errors without leaking raw stack traces or poisoning subsequent executions.

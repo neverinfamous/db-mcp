@@ -792,6 +792,47 @@ describe("Audit Backup Tool Hardening", () => {
       expect(getRequiredScope("list_adapters")).toBe("read");
     });
 
+    it("sanitizes raw connectionString from server_info, server_health, and list_adapters responses", async () => {
+      const registeredTools = new Map<string, (...args: unknown[]) => unknown>();
+      const mockServer = {
+        registerTool: vi.fn((name: string, _opts: unknown, handler: (...args: unknown[]) => unknown) => {
+          registeredTools.set(name, handler);
+        }),
+      } as unknown as McpServer;
+      const mockAdapter = {
+        type: "sqlite",
+        name: "Mock SQLite",
+        version: "1.0.0",
+        isConnected: () => true,
+        getInfo: () => ({ type: "sqlite", name: "Mock SQLite", version: "1.0.0" }),
+        getHealth: async () => ({ connected: true }),
+      };
+      const secretPath = "/Users/alice/private/prod-secrets.db";
+      const adaptersMap = new Map([[`sqlite:${secretPath}`, mockAdapter as never]]);
+
+      registerBuiltInTools(
+        mockServer,
+        adaptersMap,
+        {
+          name: "db-mcp-test",
+          version: "0.0.0",
+          transport: "stdio",
+          databases: [{ type: "sqlite", connectionString: secretPath }],
+        },
+        parseToolFilter("codemode"),
+      );
+
+      const infoRes = (await registeredTools.get("server_info")?.()) as { content: { text: string }[] };
+      const healthRes = (await registeredTools.get("server_health")?.()) as { content: { text: string }[] };
+      const listRes = (await registeredTools.get("list_adapters")?.()) as { content: { text: string }[] };
+
+      for (const res of [infoRes, healthRes, listRes]) {
+        const text = res.content[0]?.text ?? "";
+        expect(text).not.toContain(secretPath);
+        expect(text).toContain("sqlite:default");
+      }
+    });
+
     it("rejects unterminated /* block comments in validateDdl() and masks unterminated single quotes in redactSqlLiterals()", () => {
       expect(() =>
         validateDdl("CREATE TABLE t (id INT) /* unterminated"),

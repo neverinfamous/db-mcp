@@ -217,7 +217,7 @@ async function recoverGroupByDottedTable(
   const partA = splitTbl?.table ?? effectiveTable.slice(0, dotIdx);
   const partB = splitTbl?.column ?? effectiveTable.slice(dotIdx + 1);
   const swapped = partA.includes(".")
-    ? `"${unquoteIdentifier(partB)}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
+    ? `"${unquoteIdentifier(partB).replace(/"/g, '""')}"."${unquoteIdentifier(partA).replace(/"/g, '""')}"`
     : `${partB}.${partA}`;
 
   const swappedCheck = await tryValidateGroupByTable(adapter, swapped);

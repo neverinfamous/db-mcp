@@ -13,7 +13,7 @@ port: 3000
 
 # Security and Filtering
 # Define which tool groups are available to the client.
-# Valid options include: core, admin, introspection, json, text, stats, vector, geo, migration, codemode
+# Valid options include: core, json, text, stats, vector, admin, schema, transactions, geo, introspection, performance, monitoring, migration, codemode
 # Meta-groups include: starter, analytics, search, spatial, dev-schema, minimal, full
 toolFilter: "admin,core,introspection"
 

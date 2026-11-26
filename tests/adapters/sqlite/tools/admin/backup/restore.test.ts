@@ -138,7 +138,8 @@ describe("restore - successful flow", () => {
         return Promise.resolve({ rows: [] }); // no virtual tables in backup
       }
       if (
-        sql.includes("backup_source.sqlite_master") &&
+        sql.includes("backup_source") &&
+        sql.includes("sqlite_master") &&
         sql.includes("type='table'")
       ) {
         return Promise.resolve({
@@ -248,7 +249,8 @@ describe("restore - successful flow", () => {
       if (sql.includes("backup_source") && sql.includes("VIRTUAL TABLE"))
         return Promise.resolve({ rows: [] });
       if (
-        sql.includes("backup_source.sqlite_master") &&
+        sql.includes("backup_source") &&
+        sql.includes("sqlite_master") &&
         sql.includes("type='table'")
       ) {
         return Promise.resolve({
@@ -721,6 +723,72 @@ describe("restore - successful flow", () => {
       expect.stringContaining('INSERT INTO main."fts4_cl_segdir"'),
       undefined,
     );
+  });
+
+  it("should skip disallowed virtual table modules (csv, quoted csv, arbitrary extensions) before DROP/CREATE", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    const rawQueries: string[] = [];
+
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check")) {
+        return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      }
+      if (
+        sql.includes("backup_source") &&
+        sql.includes("sqlite_master") &&
+        sql.includes("type='table'")
+      ) {
+        return Promise.resolve({
+          rows: [
+            {
+              name: "evil_csv",
+              sql: "CREATE VIRTUAL TABLE evil_csv USING csv(filename='/etc/passwd')",
+            },
+            {
+              name: "evil_quoted_csv",
+              sql: 'CREATE VIRTUAL TABLE evil_quoted_csv USING "csv"(filename=\'/etc/shadow\')',
+            },
+            {
+              name: "table USING fts5",
+              sql: 'CREATE VIRTUAL TABLE "table USING fts5" USING csv(filename=\'/etc/hosts\')',
+            },
+            {
+              name: "evil_ext",
+              sql: "CREATE VIRTUAL TABLE evil_ext USING zipfile('/tmp/a.zip')",
+            },
+          ],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+
+    adapter.rawQuery.mockImplementation((sql: string) => {
+      rawQueries.push(sql);
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db" },
+      ctx,
+    )) as any;
+
+    expect(result.success).toBe(true);
+    expect(result.skippedTables).toHaveLength(4);
+    expect(result.skippedTables[0]).toContain("evil_csv (csv:");
+    expect(result.skippedTables[1]).toContain("evil_quoted_csv (csv:");
+    expect(result.skippedTables[2]).toContain("table USING fts5 (csv:");
+    expect(result.skippedTables[3]).toContain("evil_ext (zipfile:");
+    expect(
+      rawQueries.some(
+        (q) =>
+          q.includes("evil_csv") ||
+          q.includes("evil_quoted_csv") ||
+          q.includes("table USING fts5") ||
+          q.includes("evil_ext"),
+      ),
+    ).toBe(false);
   });
 });
 

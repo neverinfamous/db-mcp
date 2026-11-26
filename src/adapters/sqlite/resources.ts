@@ -15,6 +15,7 @@ import {
 } from "../../utils/resource-annotations.js";
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import yaml from "yaml";
+import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
@@ -151,7 +152,13 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         const rawMsg = error instanceof Error ? error.message : String(error);
         const sanitized = sanitizePromptInjection(rawMsg);
         const safeMsg = typeof sanitized === "string" ? sanitized : rawMsg;
-        if (safeMsg.toLowerCase().includes("not found")) {
+        const isResourceNotFound =
+          (error instanceof DbMcpError &&
+            (error.category === ErrorCategory.RESOURCE ||
+              error.code === "TABLE_NOT_FOUND" ||
+              error.code === "SQLITE_TABLE_NOT_FOUND")) ||
+          /\b(?:not found|does not exist)\b/i.test(safeMsg);
+        if (isResourceNotFound) {
           throw new McpError(-32002, safeMsg);
         }
         throw new McpError(-32603, safeMsg);

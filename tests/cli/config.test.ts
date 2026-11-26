@@ -259,4 +259,36 @@ databases:
     const parsed = JSON.parse(fs.readFileSync(examplePath, "utf-8")) as Record<string, unknown>;
     expect(McpServerConfigSchema.safeParse(parsed).success).toBe(true);
   });
+
+  it("refuses setConfigValue against package.json (explicit and auto-discovered) and non-JSON/YAML files", async () => {
+    const pkgDir = path.join(tempDir, "pkg-proj");
+    fs.mkdirSync(pkgDir, { recursive: true });
+    const pkgJsonPath = path.join(pkgDir, "package.json");
+    const originalPkg = JSON.stringify({ name: "sample-pkg", version: "1.0.0", "db-mcp": { port: 3000 } }, null, 2);
+    fs.writeFileSync(pkgJsonPath, originalPkg, "utf-8");
+
+    await expect(
+      setConfigValue("port", "3001", { config: pkgJsonPath }),
+    ).rejects.toThrow("Cannot modify configuration file");
+    expect(fs.readFileSync(pkgJsonPath, "utf-8")).toBe(originalPkg);
+
+    const jsConfigPath = path.join(pkgDir, "db-mcp.config.js");
+    const originalJs = "export default { port: 3000 };";
+    fs.writeFileSync(jsConfigPath, originalJs, "utf-8");
+    await expect(
+      setConfigValue("port", "3001", { config: jsConfigPath }),
+    ).rejects.toThrow("Cannot modify configuration file");
+    expect(fs.readFileSync(jsConfigPath, "utf-8")).toBe(originalJs);
+
+    const origCwd = process.cwd();
+    try {
+      process.chdir(pkgDir);
+      await expect(setConfigValue("port", "3001", {})).rejects.toThrow(
+        "Cannot modify configuration file",
+      );
+      expect(fs.readFileSync(pkgJsonPath, "utf-8")).toBe(originalPkg);
+    } finally {
+      process.chdir(origCwd);
+    }
+  });
 });
