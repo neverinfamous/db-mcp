@@ -12,6 +12,7 @@ import {
   renderEntryMarkdown,
   validateManifestEntries,
   validateSuiteCompleteness,
+  validateWasmWindowParity,
 } from './lib/generator-core.ts';
 
 function parseCliFlags(argv: readonly string[]): { isCheckMode: boolean } {
@@ -36,6 +37,7 @@ function validateSSoT(): void {
   const issues = [
     ...validateManifestEntries(TEST_FILES, groupsRecord),
     ...validateSuiteCompleteness(TEST_FILES, groupsRecord),
+    ...validateWasmWindowParity(TOOL_GROUPS.stats),
   ];
   if (issues.length > 0) {
     throw new Error(`SSoT Validation Failed:\n- ${issues.join('\n- ')}`);

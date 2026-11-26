@@ -16,7 +16,8 @@ function killDbMcpProcesses() {
                 let killed = 0;
                 for (let i = 1; i < lines.length; i++) { // Skip header
                     const line = lines[i];
-                    if (line.includes('db-mcp/dist/cli.js') || line.includes('db-mcp\\\\dist\\\\cli.js') || line.includes('db-mcp\\dist\\cli.js')) {
+                    const lowerLine = line.toLowerCase();
+                    if (lowerLine.includes('db-mcp/dist/cli.js') || lowerLine.includes('db-mcp\\\\dist\\\\cli.js') || lowerLine.includes('db-mcp\\dist\\cli.js')) {
                         const match = line.match(/"(\d+)"\r?$/);
                         if (match) {
                             const pid = match[1];
@@ -190,9 +191,9 @@ if (existsSync(dbDir)) {
     }
 }
 
-// Clean up snapshots
+// Clean up repo-global snapshots and SQL dumps only when resetting the default test.db
 const snapshotDir = join(projectRoot, 'logs', 'snapshots');
-if (existsSync(snapshotDir)) {
+if (isDefaultDbPath && existsSync(snapshotDir)) {
     try {
         const files = readdirSync(snapshotDir);
         let snapshotCount = 0;
@@ -209,20 +210,22 @@ if (existsSync(snapshotDir)) {
     }
 }
 
-// Clean up dumps in test-server/
-try {
-    const files = readdirSync(testServerRoot);
-    let dumpCount = 0;
-    for (const file of files) {
-        if (file.endsWith('.sql') && file !== 'test-database.sql') {
-            rmSync(join(testServerRoot, file), { force: true });
-            if (verbose) writeInfo(`Deleted dump: ${file}`);
-            dumpCount++;
+if (isDefaultDbPath) {
+    // Clean up dumps in test-server/
+    try {
+        const files = readdirSync(testServerRoot);
+        let dumpCount = 0;
+        for (const file of files) {
+            if (file.endsWith('.sql') && file !== 'test-database.sql') {
+                rmSync(join(testServerRoot, file), { force: true });
+                if (verbose) writeInfo(`Deleted dump: ${file}`);
+                dumpCount++;
+            }
         }
+        if (dumpCount > 0) writeSuccess(`Cleaned up ${dumpCount} dump file(s)`);
+    } catch (e) {
+        writeWarn(`Failed to clean dump files: ${e.message}`);
     }
-    if (dumpCount > 0) writeSuccess(`Cleaned up ${dumpCount} dump file(s)`);
-} catch (e) {
-    writeWarn(`Failed to clean dump files: ${e.message}`);
 }
 
 // Delete main db files
@@ -284,8 +287,8 @@ try {
     step2Db?.close();
 }
 
-// Seed audit snapshot
-if (!step2Failed) {
+// Seed audit snapshot only when resetting the default test.db
+if (isDefaultDbPath && !step2Failed) {
     if (!existsSync(snapshotDir)) {
         mkdirSync(snapshotDir, { recursive: true });
     }

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
-import { validateWasmWindowParity } from './verify-ssot.ts';
 import { TEST_FILES } from './test-manifest.ts';
 import { TestDirectory } from './lib/types.ts';
 import {
@@ -14,6 +13,7 @@ import {
   renderCoordinatorContent,
   renderEntryMarkdown,
   validateManifestEntries,
+  validateWasmWindowParity,
 } from './lib/generator-core.ts';
 
 function checkEntryDocsAndPartials(entries: typeof TEST_FILES): string[] {
@@ -267,4 +267,22 @@ function runAudit(): void {
   }
 }
 
-runAudit();
+function parseCliArgs(argv: readonly string[]): void {
+  let endOfOptions = false;
+  for (const arg of argv) {
+    if (!endOfOptions && arg === '--') {
+      endOfOptions = true;
+      continue;
+    }
+    throw new Error(`Unknown argument: '${arg}'. dynamic-audit.ts accepts no flags or positional arguments.`);
+  }
+}
+
+try {
+  parseCliArgs(process.argv.slice(2));
+  runAudit();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message);
+  process.exitCode = 1;
+}

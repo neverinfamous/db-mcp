@@ -6,40 +6,9 @@ import { TEST_FILES } from './test-manifest.ts';
 import {
   validateManifestEntries,
   validateSuiteCompleteness,
+  validateWasmWindowParity,
 } from './lib/generator-core.ts';
 import { TOOL_GROUPS, WASM_WINDOW_TOOLS } from '../../src/filtering/tool-constants.ts';
-
-function toWasmWindowName(nativeWindowTool: string): string {
-  const suffix = nativeWindowTool.replace(/^window_/, '');
-  const pascalSuffix = suffix
-    .split('_')
-    .filter((part) => part.length > 0)
-    .map((part) => `${part[0]?.toUpperCase() ?? ''}${part.slice(1)}`)
-    .join('');
-  return `stats_window${pascalSuffix}`;
-}
-
-export function validateWasmWindowParity(statsTools: readonly string[]): string[] {
-  const issues: string[] = [];
-  const wasmSet = new Set<string>(WASM_WINDOW_TOOLS);
-  if (wasmSet.size !== WASM_WINDOW_TOOLS.length) {
-    issues.push('WASM_WINDOW_TOOLS contains duplicate entries');
-  }
-  const expectedWasm = new Set(
-    statsTools.filter((t) => t.startsWith('window_')).map(toWasmWindowName),
-  );
-  for (const expected of expectedWasm) {
-    if (!wasmSet.has(expected)) {
-      issues.push(`WASM_WINDOW_TOOLS missing JS-emulated parity entry for '${expected}'`);
-    }
-  }
-  for (const actual of wasmSet) {
-    if (!expectedWasm.has(actual)) {
-      issues.push(`WASM_WINDOW_TOOLS has extra entry '${actual}' without matching TOOL_GROUPS.stats window_* tool`);
-    }
-  }
-  return issues;
-}
 
 function parseOutPathArg(argv: string[]): string {
   const positional: string[] = [];
