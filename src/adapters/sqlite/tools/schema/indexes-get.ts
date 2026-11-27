@@ -202,39 +202,40 @@ async function handleGetIndexes(
 
   let sql: string;
   const queryParams: unknown[] = [];
-  if (schemaPrefix !== null) {
-    sql =
-      schemaPrefix.toLowerCase() === "temp"
-        ? `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`
-        : `SELECT '${schemaPrefix.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
-    if (actualTableName !== undefined) {
-      sql += ` AND tbl_name = ? COLLATE NOCASE`;
-      queryParams.push(actualTableName);
-    }
-  } else {
-    const schemas = await getDatabaseSchemas(adapter);
-    const queries = schemas.map((schema) =>
-      schema.toLowerCase() === "temp"
-        ? `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`
-        : `SELECT '${schema.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type = 'index'`,
-    );
-    sql = `SELECT schema_name, name, tbl_name, sql FROM (${queries.join(" UNION ALL ")}) WHERE 1=1`;
-  }
-
   let result;
+  let filteredEntries: ReturnType<typeof parseRawIndexEntries>;
   try {
+    if (schemaPrefix !== null) {
+      sql =
+        schemaPrefix.toLowerCase() === "temp"
+          ? `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`
+          : `SELECT '${schemaPrefix.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schemaPrefix)}.sqlite_master WHERE type = 'index'`;
+      if (actualTableName !== undefined) {
+        sql += ` AND tbl_name = ? COLLATE NOCASE`;
+        queryParams.push(actualTableName);
+      }
+    } else {
+      const schemas = await getDatabaseSchemas(adapter);
+      const queries = schemas.map((schema) =>
+        schema.toLowerCase() === "temp"
+          ? `SELECT 'temp' AS schema_name, name, tbl_name, sql FROM sqlite_temp_master WHERE type = 'index'`
+          : `SELECT '${schema.replace(/'/g, "''")}' AS schema_name, name, tbl_name, sql FROM ${quoteSingleIdentifier(schema)}.sqlite_master WHERE type = 'index'`,
+      );
+      sql = `SELECT schema_name, name, tbl_name, sql FROM (${queries.join(" UNION ALL ")}) WHERE 1=1`;
+    }
+
     result = await adapter.executeReadQuery(
       sql,
       queryParams.length > 0 ? queryParams : undefined,
     );
+
+    const rawEntries = parseRawIndexEntries(result.rows ?? []);
+    filteredEntries = input.excludeSystemIndexes
+      ? await excludeSystemIndexEntries(adapter, rawEntries, actualTableName)
+      : rawEntries;
   } catch (error: unknown) {
     return formatHandlerError(error);
   }
-
-  const rawEntries = parseRawIndexEntries(result.rows ?? []);
-  const filteredEntries = input.excludeSystemIndexes
-    ? await excludeSystemIndexEntries(adapter, rawEntries, actualTableName)
-    : rawEntries;
 
   const indexes = filteredEntries.map((item) => item.entry);
   return { success: true, count: indexes.length, indexes };

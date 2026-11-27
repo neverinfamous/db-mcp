@@ -99,38 +99,37 @@ async function handleDropTable(
   const protectedErr = validateDropTargetProtection(input.table, baseTableName, objectType);
   if (protectedErr !== undefined) return protectedErr;
 
-  if (objectType === "table") {
-    const targetSchema = parsed.schema ?? "main";
-    const shadowTablesLower = await collectShadowTablesInSchema(adapter, targetSchema);
-    if (shadowTablesLower.has(baseTableName.toLowerCase())) {
+  try {
+    if (objectType === "table") {
+      const targetSchema = parsed.schema ?? "main";
+      const shadowTablesLower = await collectShadowTablesInSchema(adapter, targetSchema);
+      if (shadowTablesLower.has(baseTableName.toLowerCase())) {
+        return formatHandlerError(
+          new ValidationError(
+            `Cannot drop virtual-table shadow table '${input.table}'`,
+            "SHADOW_TABLE_PROTECTED",
+          ),
+        );
+      }
+    }
+
+    if (objectType === null) {
+      if (input.ifExists) {
+        return { success: true, message: `Table '${input.table}' does not exist (no changes made)` };
+      }
+      const suggestion = await buildDropTableMissingSuggestion(adapter, parsed, baseTableName);
       return formatHandlerError(
-        new ValidationError(
-          `Cannot drop virtual-table shadow table '${input.table}'`,
-          "SHADOW_TABLE_PROTECTED",
-        ),
+        new ResourceNotFoundError(`Table '${input.table}' does not exist`, "TABLE_NOT_FOUND", {
+          suggestion,
+          resourceType: "table",
+          resourceName: input.table,
+        }),
       );
     }
-  }
 
-  if (objectType === null) {
-    if (input.ifExists) {
-      return { success: true, message: `Table '${input.table}' does not exist (no changes made)` };
-    }
-    const suggestion = await buildDropTableMissingSuggestion(adapter, parsed, baseTableName);
-    return formatHandlerError(
-      new ResourceNotFoundError(`Table '${input.table}' does not exist`, "TABLE_NOT_FOUND", {
-        suggestion,
-        resourceType: "table",
-        resourceName: input.table,
-      }),
-    );
-  }
-
-  const safeTable = parsed.schema
-    ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
-    : quoteSingleIdentifier(parsed.table);
-
-  try {
+    const safeTable = parsed.schema
+      ? `${quoteSingleIdentifier(parsed.schema)}.${quoteSingleIdentifier(parsed.table)}`
+      : quoteSingleIdentifier(parsed.table);
     await adapter.executeQuery(`DROP TABLE ${safeTable}`);
     await cleanupOrphanedFtsTriggers(adapter, parsed, baseTableName, input.table);
     return { success: true, message: `Table '${input.table}' dropped successfully` };

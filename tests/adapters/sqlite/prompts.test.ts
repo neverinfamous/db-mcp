@@ -236,6 +236,9 @@ describe("SQLite Prompts", () => {
       expect(result.messages[0].content.text).toContain(
         "Reversible: No rollback needed",
       );
+      expect(result.messages[0].content.text).toContain(
+        "1. UP migration (the change)\n2. Data migration steps if needed\n3. Testing steps to verify the migration",
+      );
     });
   });
 

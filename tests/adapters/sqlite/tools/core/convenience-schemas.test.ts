@@ -3,7 +3,10 @@ import {
   validateConvenienceTableExists,
   preprocessTableParams
 } from "../../../../../src/adapters/sqlite/tools/core/convenience-schemas.js";
-import { createCountTool, createExistsTool } from "../../../../../src/adapters/sqlite/tools/core/convenience.js";
+import { createCountTool, createExistsTool, createTruncateTool } from "../../../../../src/adapters/sqlite/tools/core/convenience.js";
+import { createListTablesTool } from "../../../../../src/adapters/sqlite/tools/schema/tables-list.js";
+import { createGetIndexesTool } from "../../../../../src/adapters/sqlite/tools/schema/indexes-get.js";
+import { createDropTableTool } from "../../../../../src/adapters/sqlite/tools/schema/tables-drop.js";
 import {
   CountCodeModeValidationSchema,
   CountSchema,
@@ -362,6 +365,27 @@ describe("convenience-schemas", () => {
         { isCodeMode: true } as RequestContext,
       );
       expect(recoveredDistinctRes).toMatchObject({ success: true, count: 3 });
+    });
+
+    it("returns structured formatHandlerError instead of throwing on disconnected DB queries", async () => {
+      const disconnectedAdapter = {
+        executeReadQuery: vi.fn().mockRejectedValue(new Error("Not connected to database")),
+        listTables: vi.fn().mockRejectedValue(new Error("Not connected to database")),
+      } as unknown as SqliteAdapter;
+
+      const ctx = {} as RequestContext;
+      const results = await Promise.all([
+        createCountTool(disconnectedAdapter).handler({ table: "users" }, ctx),
+        createExistsTool(disconnectedAdapter).handler({ table: "users" }, ctx),
+        createTruncateTool(disconnectedAdapter).handler({ table: "users" }, ctx),
+        createListTablesTool(disconnectedAdapter).handler({}, ctx),
+        createGetIndexesTool(disconnectedAdapter).handler({}, ctx),
+        createDropTableTool(disconnectedAdapter).handler({ table: "users" }, ctx),
+      ]);
+
+      for (const res of results) {
+        expect(res).toMatchObject({ success: false });
+      }
     });
   });
 });

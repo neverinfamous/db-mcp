@@ -83,6 +83,14 @@ export function createMigrationPrompt(): PromptDefinition {
     handler: (args: Record<string, string | undefined>) => {
       const change = args["change"] ?? "";
       const reversible = args["reversible"] !== "false";
+      const steps = [
+        "UP migration (the change)",
+        ...(reversible ? ["DOWN migration (rollback)"] : []),
+        "Data migration steps if needed",
+        "Testing steps to verify the migration",
+      ]
+        .map((step, idx) => `${String(idx + 1)}. ${step}`)
+        .join("\n");
 
       return Promise.resolve({
         messages: [
@@ -100,10 +108,7 @@ Requirements:
 - Handle existing data appropriately
 
 Please provide:
-1. UP migration (the change)
-${reversible ? "2. DOWN migration (rollback)" : ""}
-3. Data migration steps if needed
-4. Testing steps to verify the migration`,
+${steps}`,
             },
           },
         ],

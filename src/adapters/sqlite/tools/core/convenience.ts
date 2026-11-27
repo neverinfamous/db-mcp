@@ -11,7 +11,10 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, destructive } from "../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
 import { ConflictError, ValidationError } from "../../../../utils/errors/classes.js";
 
 import {
@@ -83,30 +86,31 @@ async function handleCount(
     return { ...formatHandlerError(error) };
   }
 
-  let validationError = await validateConvenienceTableExists(
-    adapter,
-    input.table,
-    isCodeMode,
-  );
-  if (isCodeMode) {
-    const swapRes = await resolveCodeModeCountSchemaSwap(
+  let validationError: ErrorResponse | null;
+  try {
+    validationError = await validateConvenienceTableExists(
       adapter,
-      input,
-      validationError,
+      input.table,
+      isCodeMode,
     );
-    input = swapRes.input;
-    validationError = swapRes.validationError;
-  }
-  if (isCodeMode && validationError?.code === "TABLE_NOT_FOUND") {
-    try {
+    if (isCodeMode) {
+      const swapRes = await resolveCodeModeCountSchemaSwap(
+        adapter,
+        input,
+        validationError,
+      );
+      input = swapRes.input;
+      validationError = swapRes.validationError;
+    }
+    if (isCodeMode && validationError?.code === "TABLE_NOT_FOUND") {
       const recoveredInput = await recoverDottedCountTarget(adapter, input);
       if (recoveredInput !== null) {
         input = recoveredInput;
         validationError = null;
       }
-    } catch (error: unknown) {
-      return { ...formatHandlerError(error) };
     }
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error) };
   }
   if (validationError) return validationError;
 
@@ -187,19 +191,24 @@ async function handleExists(
     return { ...formatHandlerError(error) };
   }
 
-  let validationError = await validateConvenienceTableExists(
-    adapter,
-    input.table,
-    isCodeMode,
-  );
-  if (isCodeMode) {
-    const swapRes = await resolveCodeModeExistsSchemaSwap(
+  let validationError: ErrorResponse | null;
+  try {
+    validationError = await validateConvenienceTableExists(
       adapter,
-      input,
-      validationError,
+      input.table,
+      isCodeMode,
     );
-    input = swapRes.input;
-    validationError = swapRes.validationError;
+    if (isCodeMode) {
+      const swapRes = await resolveCodeModeExistsSchemaSwap(
+        adapter,
+        input,
+        validationError,
+      );
+      input = swapRes.input;
+      validationError = swapRes.validationError;
+    }
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error) };
   }
   if (validationError) return validationError;
 
@@ -342,11 +351,16 @@ async function handleTruncate(
     return { ...formatHandlerError(error), rowsAffected: 0 };
   }
 
-  const validationError = await validateConvenienceTableExists(
-    adapter,
-    input.table,
-    isCodeMode,
-  );
+  let validationError: ErrorResponse | null;
+  try {
+    validationError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), rowsAffected: 0 };
+  }
   if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
     return { ...validationError, rowsAffected: 0 };
   }

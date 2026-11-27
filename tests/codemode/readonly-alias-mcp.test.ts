@@ -201,6 +201,37 @@ describe("sqlite_execute_code MCP Wire Contract — readonly Aliases & Timeout B
     expect(tables.rows ?? []).toHaveLength(0);
   });
 
+  it("returns structured VALIDATION_ERROR (not raw -32602) on null code/timeout or non-string code", async () => {
+    if (!client) throw new Error("Test setup incomplete");
+
+    const nullCodeRes = await client.callTool({
+      name: "sqlite_execute_code",
+      arguments: { code: null },
+    });
+    const nullCodePayload = parseToolPayload(nullCodeRes);
+    expect(nullCodePayload["success"]).toBe(false);
+    expect(nullCodePayload["code"]).toBe("VALIDATION_ERROR");
+
+    const numCodeRes = await client.callTool({
+      name: "sqlite_execute_code",
+      arguments: { code: 123 as unknown as string },
+    });
+    const numCodePayload = parseToolPayload(numCodeRes);
+    expect(numCodePayload["success"]).toBe(false);
+    expect(numCodePayload["code"]).toBe("VALIDATION_ERROR");
+    expect(String(numCodePayload["error"])).not.toContain("Code cannot be empty");
+
+    const nullTimeoutRes = await client.callTool({
+      name: "sqlite_execute_code",
+      arguments: {
+        code: 'return await sqlite.core.readQuery({ query: "SELECT 7 AS val" });',
+        timeout: null,
+      },
+    });
+    const nullTimeoutPayload = parseToolPayload(nullTimeoutRes);
+    expect(nullTimeoutPayload["success"]).toBe(true);
+  });
+
   it("wrapReadonlyGuards is idempotent and does not double-wrap conditional guards", () => {
     if (!adapter) throw new Error("Test setup incomplete");
     const tools = adapter.getToolDefinitions();

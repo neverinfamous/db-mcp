@@ -79,13 +79,13 @@ function withSqlitePrefix(names: Iterable<string>): ReadonlySet<string> {
 
 /**
  * Admin tools: derived from all tools in groups that require admin scope.
- * Automatically includes new tools added to admin/codemode groups.
+ * Automatically includes new tools added to the admin group.
  *
  * [INVARIANT]: Static ADMIN_TOOLS intentionally fails closed for all `TOOL_GROUPS.admin`
  * and DDL tools until `DbMcpServer.registerAdapter()` populates per-tool
  * `ToolDefinition.requiredScopes` via `registerToolScopes()`.
  *
- * Includes both bare (`execute_code`) and prefixed (`sqlite_execute_code`)
+ * Includes both bare (`server_config`) and prefixed (`sqlite_server_config`)
  * names so that the live HTTP scope enforcement middleware matches regardless
  * of how the JSON-RPC `tools/call` body names the tool.
  */
@@ -106,7 +106,7 @@ adminToolNames.push(
   "audit_restore_backup",
   "audit_search",
   "server_config",
-  "drop_table", // explicitly admin since it is destructive, despite being in core
+  "drop_table", // explicitly admin since it is destructive (schema group)
   "enable_versioning", // admin scope needed for DDL
   "disable_versioning", // admin scope needed for DDL
   "create_table", // admin scope needed for DDL

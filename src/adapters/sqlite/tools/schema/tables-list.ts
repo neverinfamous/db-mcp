@@ -319,13 +319,18 @@ async function handleListTables(
     return { ...formatHandlerError(error), count: 0, tables: [] };
   }
 
-  let tables: ListedTableEntry[] =
-    explicitSchema !== undefined && explicitSchema.toLowerCase() !== "main"
-      ? await loadScopedSchemaTables(adapter, explicitSchema)
-      : await adapter.listTables();
+  let tables: ListedTableEntry[];
+  try {
+    tables =
+      explicitSchema !== undefined && explicitSchema.toLowerCase() !== "main"
+        ? await loadScopedSchemaTables(adapter, explicitSchema)
+        : await adapter.listTables();
 
-  if (input.excludeSystemTables) {
-    tables = await excludeSystemTablesFromList(adapter, tables, explicitSchema);
+    if (input.excludeSystemTables) {
+      tables = await excludeSystemTablesFromList(adapter, tables, explicitSchema);
+    }
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), count: 0, tables: [] };
   }
 
   if (isCodeMode && explicitSchema !== undefined && effectiveSearch !== undefined) {

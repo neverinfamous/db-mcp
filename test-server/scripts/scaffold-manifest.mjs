@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
 import { EXPECTED_PARTIAL_BY_DIR } from './lib/generator-core.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 function parseCliArgs(argv) {
     let endOfOptions = false;

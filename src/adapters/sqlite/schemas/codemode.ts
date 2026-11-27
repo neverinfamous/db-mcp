@@ -9,7 +9,7 @@ const CANONICAL_INT_RE = /^-?(?:0|[1-9]\d*)$/;
  * Coerce canonical integer string values to numbers for MCP parameter safety.
  */
 const coerceNumber = (val: unknown): unknown => {
-  if (val === undefined) return undefined;
+  if (val === undefined || val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (!CANONICAL_INT_RE.test(trimmed)) return val;
@@ -90,6 +90,7 @@ export const ExecuteCodeSchema = z
   .object({
     code: z
       .string()
+      .nullable()
       .optional()
       .describe(
         "JavaScript code to execute. Access all SQLite tools via sqlite.* API. " +
@@ -98,6 +99,7 @@ export const ExecuteCodeSchema = z
       ),
     timeout: z
       .union([z.number(), z.string()])
+      .nullable()
       .optional()
       .describe(
         "Execution timeout in milliseconds (500-30000, default: 30000)",
@@ -124,7 +126,7 @@ export const ExecuteCodeSchema = z
 
 const ExecuteCodeInnerValidationSchema = z
   .object({
-    code: z.string().catch(""),
+    code: z.string(),
     timeout: z.preprocess(
       coerceNumber,
       z.number().int().optional().default(30000),
