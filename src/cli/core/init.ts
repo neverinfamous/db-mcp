@@ -10,6 +10,7 @@ export interface InitWizardState {
   databases?: { type: "wasm" | "native"; path: string }[];
   authToken?: string;
   oauthIssuer?: string;
+  oauthAudience?: string;
   toolFilter?: string;
   auditLogPath?: string;
   enableMetrics?: boolean;
@@ -46,7 +47,14 @@ export function generateInitConfig(state: InitWizardState = {}): Partial<McpServ
   }
 
   if (state.authToken) config.authToken = state.authToken;
-  if (state.oauthIssuer) config.oauth = { enabled: true, issuer: state.oauthIssuer, authorizationServerUrl: state.oauthIssuer };
+  if (state.oauthIssuer) {
+    config.oauth = {
+      enabled: true,
+      issuer: state.oauthIssuer,
+      authorizationServerUrl: state.oauthIssuer,
+      ...(state.oauthAudience ? { audience: state.oauthAudience } : {}),
+    };
+  }
   if (state.toolFilter) config.toolFilter = state.toolFilter;
   if (state.auditLogPath) config.audit = { enabled: true, logPath: state.auditLogPath, redact: true, auditReads: false, maxSizeBytes: 10485760 };
   if (state.enableMetrics) config.metricsExport = "prometheus";

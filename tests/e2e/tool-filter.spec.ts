@@ -53,7 +53,7 @@ test.describe("Tool Filter Runtime Behavior", () => {
 
       // Should NOT contain tools from other groups like vector, text
       expect(names).not.toContain("sqlite_vector_search");
-      expect(names).not.toContain("sqlite_text_search");
+      expect(names).not.toContain("sqlite_fuzzy_match");
     } finally {
       await client.close();
     }

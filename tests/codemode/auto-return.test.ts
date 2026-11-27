@@ -10,14 +10,14 @@ describe("transformAutoReturn", () => {
 
   it("should append return to the last expression in a multi-statement block", () => {
     expect(transformAutoReturn("const x = 1;\nx + 1")).toBe(
-      "const x = 1;\n\nreturn x + 1",
+      "const x = 1;\nreturn x + 1",
     );
-    expect(transformAutoReturn("foo();\nbar()")).toBe("foo();\n\nreturn bar()");
+    expect(transformAutoReturn("foo();\nbar()")).toBe("foo();\nreturn bar()");
   });
 
   it("should ignore trailing whitespace", () => {
     expect(transformAutoReturn("42   ")).toBe("return 42");
-    expect(transformAutoReturn("x = 1;\nx   \n")).toBe("x = 1;\n\nreturn x");
+    expect(transformAutoReturn("x = 1;\nx   \n")).toBe("x = 1;\nreturn x");
   });
 
   it("should not modify code ending in an explicit return", () => {
@@ -40,11 +40,26 @@ describe("transformAutoReturn", () => {
 
   it("should correctly identify statement boundaries with nested braces", () => {
     expect(transformAutoReturn("const fn = () => { return 1; }; fn()")).toBe(
-      "const fn = () => { return 1; };\nreturn fn()",
+      "const fn = () => { return 1; }; return fn()",
     );
     expect(
       transformAutoReturn("const arr = [1, 2, 3]; arr.map(x => x * 2)"),
-    ).toBe("const arr = [1, 2, 3];\nreturn arr.map(x => x * 2)");
+    ).toBe("const arr = [1, 2, 3]; return arr.map(x => x * 2)");
+  });
+
+  it("should handle multiline template literals, strings with semicolons/parens, and EOF comments", () => {
+    const multilineTmpl = "const q = `SELECT *\nFROM users`;";
+    expect(transformAutoReturn(multilineTmpl)).toBe(multilineTmpl);
+
+    expect(transformAutoReturn('"a;b"')).toBe('return "a;b"');
+
+    expect(
+      transformAutoReturn("const a = 1;\nawait sqlite.core.readQuery(\"SELECT ')'\")"),
+    ).toBe("const a = 1;\nreturn await sqlite.core.readQuery(\"SELECT ')'\")");
+
+    expect(transformAutoReturn("42 // trailing comment")).toBe(
+      "return 42 // trailing comment",
+    );
   });
 
   it("should return unchanged for empty strings or only semicolons", () => {

@@ -33,7 +33,7 @@ export function findSuggestion(message: string): {
   match?: RegExpExecArray | null;
 } | null {
   const cached = suggestionCache.get(message);
-  if (cached) {
+  if (cached !== undefined) {
     // Refresh LRU
     suggestionCache.delete(message);
     suggestionCache.set(message, cached);

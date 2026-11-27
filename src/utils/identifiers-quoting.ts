@@ -80,7 +80,13 @@ export function quoteIdentifier(name: string): string {
 
   // Handle schema.table notation by quoting parts independently
   const parsed = parseTableReference(name);
-  if (parsed.schema) {
+  if (parsed.schema !== undefined) {
+    if (parsed.schema === "" || parsed.table === "") {
+      throw new InvalidIdentifierError(
+        name,
+        "Schema and table names cannot be empty",
+      );
+    }
     return `"${parsed.schema.replace(/"/g, '""')}"."${parsed.table.replace(/"/g, '""')}"`;
   }
 

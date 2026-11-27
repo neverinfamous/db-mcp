@@ -479,6 +479,68 @@ describe("setupCors", () => {
       "true",
     );
   });
+
+  it("does not fall back to wildcard origin when config.cors omits origin and preserves custom CORS headers", () => {
+    // 1. Omitted cors.origin must default to false (never '*')
+    const noOriginState = createMockState({
+      corsOrigins: [],
+      cors: { credentials: true },
+    });
+    setupCors(noOriginState);
+
+    const noOriginPkg = (noOriginState.app as any)._middlewares[0];
+    const noOriginCustom = (noOriginState.app as any)._middlewares[1];
+    const req1 = createMockReq({
+      method: "OPTIONS",
+      headers: { origin: "https://evil.example" },
+    });
+    const res1 = Object.assign(createMockRes(), {
+      getHeader: vi.fn(() => undefined),
+    });
+    noOriginPkg(req1, res1, vi.fn());
+    noOriginCustom(req1, res1, vi.fn());
+    expect(res1.setHeader).not.toHaveBeenCalledWith("Access-Control-Allow-Origin", "*");
+
+    // 2. Explicit custom methods/allowedHeaders/exposedHeaders are not overwritten by hardcoded defaults
+    const customState = createMockState({
+      corsOrigins: [],
+      cors: {
+        origin: "https://app.example.com",
+        methods: ["GET", "POST"],
+        allowedHeaders: ["Authorization", "X-Custom"],
+        exposedHeaders: ["X-Request-Id"],
+      },
+    });
+    setupCors(customState);
+
+    const customPkg = (customState.app as any)._middlewares[0];
+    const customNext = (customState.app as any)._middlewares[1];
+    const req2 = createMockReq({
+      method: "OPTIONS",
+      headers: {
+        origin: "https://app.example.com",
+        "access-control-request-method": "POST",
+      },
+    });
+    const res2 = Object.assign(createMockRes(), {
+      getHeader: vi.fn(() => undefined),
+    });
+
+    customPkg(req2, res2, vi.fn());
+    customNext(req2, res2, vi.fn());
+
+    expect(res2.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Methods", "GET,POST");
+    expect(res2.setHeader).toHaveBeenCalledWith("Access-Control-Allow-Headers", "Authorization,X-Custom");
+    expect(res2.setHeader).toHaveBeenCalledWith("Access-Control-Expose-Headers", "X-Request-Id");
+    expect(res2.setHeader).not.toHaveBeenCalledWith(
+      "Access-Control-Allow-Methods",
+      "GET, POST, DELETE, OPTIONS",
+    );
+    expect(res2.setHeader).not.toHaveBeenCalledWith(
+      "Access-Control-Expose-Headers",
+      "mcp-session-id",
+    );
+  });
 });
 
 // =============================================================================

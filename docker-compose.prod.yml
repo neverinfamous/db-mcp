@@ -15,7 +15,8 @@
 
 services:
   db-mcp:
-    image: writenotenow/db-mcp:latest
+    # Pin an explicit release tag or immutable @sha256 digest in production deployments
+    image: writenotenow/db-mcp:v5.0.1
     container_name: db-mcp-prod
     restart: unless-stopped
 

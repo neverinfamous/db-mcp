@@ -114,10 +114,6 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
 
       expect(response.messages).toBeDefined();
       expect(response.messages.length).toBeGreaterThan(0);
-    } catch (error: unknown) {
-      // Native adapter does not implement getIndexes() — known server limitation
-      const message = error instanceof Error ? error.message : String(error);
-      expect(message).toContain("getIndexes is not a function");
     } finally {
       await client.close();
     }

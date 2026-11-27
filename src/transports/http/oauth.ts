@@ -426,6 +426,9 @@ export async function setupOAuth(
       issuer: state.config.oauth.issuer ?? metadata.issuer,
       audience: state.config.oauth.audience,
       clockTolerance: state.config.oauth.clockTolerance,
+      ...(state.config.oauth.jwksCacheTtl !== undefined && {
+        jwksCacheTtl: state.config.oauth.jwksCacheTtl,
+      }),
     });
 
     logger.info("OAuth 2.1 setup complete", { code: "HTTP_OAUTH_READY" });
@@ -453,6 +456,9 @@ export async function setupOAuth(
       issuer: state.config.oauth.issuer,
       audience: state.config.oauth.audience,
       clockTolerance: state.config.oauth.clockTolerance,
+      ...(state.config.oauth.jwksCacheTtl !== undefined && {
+        jwksCacheTtl: state.config.oauth.jwksCacheTtl,
+      }),
     });
   }
 }

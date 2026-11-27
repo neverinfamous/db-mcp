@@ -134,6 +134,19 @@ function sanitizeContextValue(
   }
 }
 
+function setSafeOwnProperty(
+  target: LogContext,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function sanitizeContextRecord(
   context: object,
   seen: WeakSet<object>,
@@ -150,9 +163,9 @@ function sanitizeContextRecord(
       SENSITIVE_KEYS_ARRAY.some((k) => lowerKey.includes(k));
 
     if (isSensitive && value !== undefined && value !== null) {
-      result[key] = "[REDACTED]";
+      setSafeOwnProperty(result, key, "[REDACTED]");
     } else {
-      result[key] = sanitizeContextValue(value, seen, depth);
+      setSafeOwnProperty(result, key, sanitizeContextValue(value, seen, depth));
     }
   }
   return result;
@@ -299,7 +312,7 @@ export class Logger {
       const restContext: LogContext = {};
       for (const [key, value] of Object.entries(context)) {
         if (!FORMAT_EXCLUDED_CONTEXT_KEYS.has(key)) {
-          restContext[key] = value;
+          setSafeOwnProperty(restContext, key, value);
         }
       }
       if (Object.keys(restContext).length > 0) {

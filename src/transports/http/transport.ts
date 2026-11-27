@@ -292,6 +292,12 @@ export class HttpTransport {
             this.state.config.host ?? "127.0.0.1",
             () => {
               httpServer?.off("error", onStartError);
+              httpServer?.on("error", (error: Error) => {
+                logger.error("HTTP server runtime error", {
+                  code: "HTTP_SERVER_ERROR",
+                  error,
+                });
+              });
               // Set HTTP server timeouts to prevent slowloris-style DoS attacks
               if (this.state.httpServer) {
                 this.state.httpServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);

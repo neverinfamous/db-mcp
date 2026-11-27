@@ -1,12 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { ExitCode } from "../../src/cli/constants.js";
 
 describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
-  const tempDir = path.join(process.cwd(), "temp-cli-commands-tests");
+  const tempDir = path.join(os.tmpdir(), `db-mcp-cli-commands-tests-${crypto.randomUUID()}`);
   const cliPath = path.join(process.cwd(), "dist", "cli.js");
   
   beforeAll(() => {

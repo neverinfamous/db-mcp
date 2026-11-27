@@ -42,13 +42,7 @@ async function promptDatabases(
   if (p.isCancel(dbPath)) process.exit(ExitCode.SUCCESS);
 
   const updated = [...collected, { type: dbType, path: dbPath.trim() }];
-  const confirmAddAnother = await p.confirm({
-    message: "Add another database?",
-    initialValue: false,
-  });
-  if (p.isCancel(confirmAddAnother)) process.exit(ExitCode.SUCCESS);
-
-  return confirmAddAnother ? promptDatabases(updated) : updated;
+  return updated;
 }
 
 async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
@@ -86,6 +80,14 @@ async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
     });
     if (p.isCancel(issuer)) process.exit(ExitCode.SUCCESS);
     state.oauthIssuer = issuer.trim();
+
+    const audience = await p.text({
+      message: "OAuth Audience (e.g., https://api.example.com):",
+      validate: (val) =>
+        val !== undefined && val.trim().length > 0 ? undefined : "OAuth Audience cannot be empty",
+    });
+    if (p.isCancel(audience)) process.exit(ExitCode.SUCCESS);
+    state.oauthAudience = audience.trim();
   }
 
   const toolFilter = await p.text({

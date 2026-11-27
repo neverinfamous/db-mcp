@@ -5,63 +5,77 @@
  * returned from the async IIFE wrapper.  Mimics Node REPL / Chrome
  * DevTools semantics where bare expressions surface their value.
  *
- * The transform is intentionally heuristic (string-based, not AST)
- * because the code runs in a sandboxed vm.Script that already
- * handles syntax errors.  Edge-case misfires are safe — they either
- * produce a benign return of the last expression or leave the code
- * unchanged (returning undefined, the previous behavior).
+ * Uses Acorn to locate exact top-level statement boundaries inside the
+ * wrapper block so multiline template literals, strings containing `;`,
+ * unbalanced parens in strings/comments, and trailing comments work
+ * without lexical corruption.
  */
 
-// Statements that must NOT be prefixed with `return`
-const NON_RETURNABLE =
-  /^\s*(return|throw|const |let |var |if\b|else\b|for\b|while\b|do\b|switch\b|try\b|catch\b|finally\b|class |function |\/\/|\/\*|\{|\})/;
+import * as acorn from "acorn";
+
+const WRAPPER_PREFIX = "async function __wrapper() {\n";
+
+function extractLastExpressionStart(trimmedCode: string): number | null {
+  try {
+    const ast: unknown = acorn.parse(`${WRAPPER_PREFIX}${trimmedCode}\n}`, {
+      ecmaVersion: "latest",
+      sourceType: "script",
+    });
+    if (
+      typeof ast !== "object" ||
+      ast === null ||
+      !("body" in ast) ||
+      !Array.isArray(ast.body)
+    ) {
+      return null;
+    }
+    const fnNode: unknown = ast.body[0];
+    if (
+      typeof fnNode !== "object" ||
+      fnNode === null ||
+      !("body" in fnNode) ||
+      typeof fnNode.body !== "object" ||
+      fnNode.body === null ||
+      !("body" in fnNode.body) ||
+      !Array.isArray(fnNode.body.body)
+    ) {
+      return null;
+    }
+    const stmts: unknown[] = fnNode.body.body;
+    const lastStmt: unknown = stmts[stmts.length - 1];
+    if (
+      typeof lastStmt === "object" &&
+      lastStmt !== null &&
+      "type" in lastStmt &&
+      lastStmt.type === "ExpressionStatement" &&
+      "start" in lastStmt &&
+      typeof lastStmt.start === "number"
+    ) {
+      return lastStmt.start - WRAPPER_PREFIX.length;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Transform user code so the last expression statement gets an
  * implicit `return`, enabling the IIFE wrapper to propagate the value.
- *
- * Examples:
- *   `sqlite.help()`                   → `return sqlite.help()`
- *   `const r = await foo(); r`        → `const r = await foo(); return r`
- *   `return 42`                       → `return 42`          (no change)
- *   `for (const x of xs) { ... }`    → unchanged             (control flow)
  */
 export function transformAutoReturn(code: string): string {
   const trimmed = code.trimEnd();
   if (!trimmed) return code;
 
-  // Find the boundary of the last statement.
-  // Walk backwards from the end to find the last semicolon or newline
-  // that is NOT inside braces/brackets/parens.
-  let depth = 0;
-  let splitIndex = -1;
-
-  for (let i = trimmed.length - 1; i >= 0; i--) {
-    const ch = trimmed.charAt(i);
-    // Track nesting (walking backwards, so closers increase depth)
-    if (ch === "}" || ch === "]" || ch === ")") depth++;
-    else if (ch === "{" || ch === "[" || ch === "(") depth--;
-
-    if (depth === 0 && (ch === ";" || ch === "\n")) {
-      splitIndex = i;
-      break;
-    }
+  const exprStart = extractLastExpressionStart(trimmed);
+  if (exprStart === null || exprStart < 0 || exprStart >= trimmed.length) {
+    return code;
   }
 
-  // Extract the last statement
-  const lastStmt = (
-    splitIndex >= 0 ? trimmed.slice(splitIndex + 1) : trimmed
-  ).trim();
-
-  if (!lastStmt) return code;
-  if (NON_RETURNABLE.test(lastStmt)) return code;
-
-  // Insert `return` before the last statement
-  if (splitIndex >= 0) {
-    const before = trimmed.slice(0, splitIndex + 1);
-    return `${before}\nreturn ${lastStmt}`;
+  const before = trimmed.slice(0, exprStart);
+  const lastStmt = trimmed.slice(exprStart);
+  if (!before) {
+    return `return ${lastStmt}`;
   }
-
-  // Single statement — just prepend return
-  return `return ${trimmed}`;
+  return `${before}return ${lastStmt}`;
 }

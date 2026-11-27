@@ -160,7 +160,10 @@ export function loadConfigFile(
       assertSafeReadableConfigPath(result.filepath);
     }
 
-    if (result && !result.isEmpty && isRecord(result.config)) {
+    if (result && !result.isEmpty) {
+      if (!isRecord(result.config)) {
+        throw new Error("Configuration file must contain a JSON/YAML object");
+      }
       const parsed = FileConfigLayerSchema.parse(result.config);
       const configDir = path.dirname(result.filepath);
 

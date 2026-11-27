@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   CallToolResultSchema,
+  ProgressNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { createClient, getBaseURL } from "./helpers.js";
 
@@ -21,7 +22,16 @@ test.describe("Progress Notifications (Transport Layer)", () => {
   test("sqlite_read_query emits progress events when stream=true", async () => {
     const notifications: Array<{ progress: number; total?: number }> = [];
 
-    // We use callTool with the onprogress option
+    client.setNotificationHandler(ProgressNotificationSchema, (notif) => {
+      const p = notif.params;
+      notifications.push(
+        p.total !== undefined
+          ? { progress: p.progress, total: p.total }
+          : { progress: p.progress },
+      );
+    });
+
+    // Keep onprogress defined so Protocol.request attaches _meta.progressToken on the wire.
     const response = await client.callTool(
       {
         name: "sqlite_read_query",
@@ -33,25 +43,28 @@ test.describe("Progress Notifications (Transport Layer)", () => {
       },
       CallToolResultSchema,
       {
-        onprogress: (progress) => {
-          notifications.push({
-            progress: progress.progress,
-            total: progress.total,
-          });
-        },
+        onprogress: () => {},
       }
     );
 
-    // Wait a brief moment to allow SSE stream to flush any trailing notifications
-    await new Promise(resolve => setTimeout(resolve, 500));
+    // Wait for SSE stream to deliver at least one progress notification
+    await expect
+      .poll(() => notifications.length, { timeout: 5000 })
+      .toBeGreaterThan(0);
 
-    // Verify the tool actually completed
+    // Verify the tool actually completed and reported streaming metadata
     const content = response.content as Array<{ type: string; text?: string }>;
     expect(content.length).toBeGreaterThan(0);
     expect(response.isError).toBeFalsy();
-
-    // Verify progress notifications were emitted and received over the transport
-    // Progress notifications over Streamable HTTP can be racey if the POST finishes before SSE flushes
-    expect(notifications.length).toBeGreaterThanOrEqual(0);
+    const jsonText = (content[0]?.text ?? "{}").replace(
+      /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+      "$1",
+    );
+    const parsed = (response.structuredContent ?? JSON.parse(jsonText)) as {
+      streamed?: boolean;
+      chunksEmitted?: number;
+    };
+    expect(parsed.streamed).toBe(true);
+    expect(parsed.chunksEmitted).toBeGreaterThan(0);
   });
 });

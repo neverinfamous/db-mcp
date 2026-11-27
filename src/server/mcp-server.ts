@@ -164,6 +164,25 @@ export class DbMcpServer {
     return server;
   }
 
+  private registerAdapterToolScopes(
+    adapter: DatabaseAdapter,
+  ): ReturnType<DatabaseAdapter["getToolDefinitions"]> {
+    const toolDefs = adapter.getToolDefinitions();
+    const scopesMap = new Map<string, string[]>();
+    for (const tool of toolDefs) {
+      if (tool.requiredScopes) {
+        const bareName = tool.name.replace(/^sqlite_/, "");
+        scopesMap.set(tool.name, tool.requiredScopes);
+        if (bareName !== tool.name) {
+          scopesMap.set(bareName, tool.requiredScopes);
+        }
+      }
+      registerToolScope(tool.name, tool.requiredScopes?.[0] ?? "admin");
+    }
+    registerToolScopes(scopesMap);
+    return toolDefs;
+  }
+
   /**
    * Register a database adapter
    */
@@ -172,6 +191,11 @@ export class DbMcpServer {
     config: DatabaseConfig,
   ): Promise<void> {
     const adapterId = `${adapter.type}:${config.connectionString ?? "default"}`;
+    if (this.adapters.size > 0) {
+      throw new ConfigurationError(
+        `Cannot register adapter '${adapterId}': db-mcp supports at most one database adapter per server instance (already registered: ${Array.from(this.adapters.keys()).join(", ")}).`,
+      );
+    }
 
     // Wait for audit subsystem to initialize before registering adapters
     if (this.auditInitPromise) {
@@ -227,19 +251,7 @@ export class DbMcpServer {
     });
 
     // Register tool scopes dynamically for auth enforcement and audit categorization
-    const toolDefs = adapter.getToolDefinitions();
-    const scopesMap = new Map<string, string[]>();
-    for (const tool of toolDefs) {
-      if (tool.requiredScopes) {
-        const bareName = tool.name.replace(/^sqlite_/, "");
-        scopesMap.set(tool.name, tool.requiredScopes);
-        if (bareName !== tool.name) {
-          scopesMap.set(bareName, tool.requiredScopes);
-        }
-      }
-      registerToolScope(tool.name, tool.requiredScopes?.[0] ?? "admin");
-    }
-    registerToolScopes(scopesMap);
+    const toolDefs = this.registerAdapterToolScopes(adapter);
 
     const enabledToolCount = toolDefs.filter((t) =>
       isToolEnabled(t, this.toolFilter),

@@ -558,4 +558,25 @@ describe("Pass 7 redaction & safe expression hardening", () => {
     expect(() => validateAggregateFunction(`COUNT(${"a".repeat(520)})`)).toThrow(ValidationError);
     expect(() => validateSafeExpression('"order" > 0')).not.toThrow();
   });
+
+  it("redacts JSON-quoted credentials and safely formats bigint/Uint8Array details", () => {
+    const jsonErr = sanitizeErrorMessage(
+      'Config failure {"password": "hunter2", "cipher_key": "0xdeadbeef"}',
+    );
+    expect(jsonErr).not.toContain("hunter2");
+    expect(jsonErr).not.toContain("0xdeadbeef");
+
+    const formatted = formatHandlerError(
+      new ValidationError("bad payload", "ERR", {
+        details: {
+          count: 42n,
+          blob: new Uint8Array([1, 2, 3, 4]),
+        },
+      }),
+    );
+    expect(formatted.details).toEqual({
+      count: "42",
+      blob: "[Uint8Array(4 bytes)]",
+    });
+  });
 });

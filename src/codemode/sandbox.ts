@@ -248,7 +248,7 @@ function validateGroupNames(apiBindings: ApiBindings): string | undefined {
 
 function validateSandboxCode(code: string): string | undefined {
   try {
-    const wrappedCode = `async function __wrapper() { ${code} }`;
+    const wrappedCode = `async function __wrapper() {\n${code}\n}`;
     if (astCache.has(wrappedCode)) return undefined;
     const ast = acorn.parse(wrappedCode, {
       ecmaVersion: "latest",

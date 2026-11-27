@@ -271,8 +271,13 @@ export function setupCors(state: HttpTransportState): void {
 
   // Additional CORS config runs first (with preflightContinue) so OPTIONS
   // preflight requests receive configured Access-Control-Allow-* headers too.
+  // Default origin to false so an omitted cors.origin never falls back to cors()'s '*'.
   if (state.config.cors) {
-    const corsMiddleware = cors({ ...state.config.cors, preflightContinue: true });
+    const corsMiddleware = cors({
+      ...state.config.cors,
+      origin: state.config.cors.origin ?? false,
+      preflightContinue: true,
+    });
     state.app.use((req, res, next) => corsMiddleware(req, res, next));
   }
 
@@ -296,12 +301,18 @@ export function setupCors(state: HttpTransportState): void {
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
 
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    res.setHeader(
-      "Access-Control-Allow-Headers",
-      "Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, mcp-protocol-version",
-    );
-    res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+    if (!state.config.cors?.methods) {
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    }
+    if (!state.config.cors?.allowedHeaders) {
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, mcp-protocol-version",
+      );
+    }
+    if (!state.config.cors?.exposedHeaders) {
+      res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+    }
 
     // Handle OPTIONS preflight requests
     if (req.method === "OPTIONS") {

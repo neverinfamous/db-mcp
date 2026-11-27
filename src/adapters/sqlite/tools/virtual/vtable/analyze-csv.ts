@@ -257,7 +257,7 @@ async function handleAnalyzeCsvSchema(
       });
     }
 
-    if (!fs.existsSync(input.filePath) || !fs.statSync(input.filePath).isFile()) {
+    if (!fs.statSync(input.filePath, { throwIfNoEntry: false })?.isFile()) {
       throw new ResourceNotFoundError(
         `File not found or is a directory: ${input.filePath}`,
         "FILE_NOT_FOUND",

@@ -19,7 +19,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import { write } from "../../../../utils/annotations.js";
-import { unquoteIdentifier } from "../../../../utils/index.js";
+import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import {
   SpatialIndexCodeModeValidationSchema,
   SpatialIndexSchema,
@@ -144,10 +144,11 @@ async function handleDropSpatialIndex(
   virtualTableName: string,
   indexed: boolean,
 ): Promise<Record<string, unknown>> {
+  const quotedVirtualTable = quoteSingleIdentifier(virtualTableName);
   if (!indexed) {
     try {
       await adapter.executeWriteQuery(
-        `DROP TABLE IF EXISTS "main"."${virtualTableName}"`,
+        `DROP TABLE IF EXISTS "main".${quotedVirtualTable}`,
       );
     } catch {
       // Silently ignore
@@ -172,7 +173,7 @@ async function handleDropSpatialIndex(
   }
   try {
     await adapter.executeWriteQuery(
-      `DROP TABLE IF EXISTS "main"."${virtualTableName}"`,
+      `DROP TABLE IF EXISTS "main".${quotedVirtualTable}`,
     );
   } catch {
     // Silently ignore
@@ -205,10 +206,10 @@ async function resolveTempShadowCheckResult(
     return rawResult;
   }
   const mainCountRes = await adapter.executeReadQuery(
-    `SELECT COUNT(*) as cnt FROM "main"."${tableName}" WHERE "${geometryColumn}" IS NOT NULL AND NOT ST_IsEmpty("${geometryColumn}")`,
+    `SELECT COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(tableName)} WHERE ${quoteSingleIdentifier(geometryColumn)} IS NOT NULL AND NOT ST_IsEmpty(${quoteSingleIdentifier(geometryColumn)})`,
   );
   const rtreeCountRes = await adapter.executeReadQuery(
-    `SELECT COUNT(*) as cnt FROM "main"."${virtualTableName}"`,
+    `SELECT COUNT(*) as cnt FROM "main".${quoteSingleIdentifier(virtualTableName)}`,
   );
   const mainCnt = mainCountRes.rows?.[0]?.["cnt"];
   const rtreeCnt = rtreeCountRes.rows?.[0]?.["cnt"];

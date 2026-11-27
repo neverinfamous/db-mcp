@@ -241,7 +241,7 @@ function executePinnedHttpGet(
 ): Promise<Response> {
   const { url, pinnedIp, family, addresses } = target;
   const isHttps = url.protocol === "https:";
-  const cleanHost = stripIpv6Decorations(url.hostname);
+  const cleanHost = stripIpv6Decorations(url.hostname).replace(/\.+$/, "");
   const port = url.port ? Number(url.port) : isHttps ? 443 : 80;
   const requestHeaders = toHeaderRecord(headers);
   requestHeaders["host"] ??= url.host;

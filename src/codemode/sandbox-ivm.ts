@@ -325,7 +325,7 @@ function buildWrappedSandboxCode(code: string): string {
     const __ivmJsonParse = JSON.parse;
     let __ivm_res;
     try {
-      __ivm_res = await (async () => { ${transformAutoReturn(code)} })();
+      __ivm_res = await (async () => {\n${transformAutoReturn(code)}\n})();
     } finally {
       if (typeof __ivmSealRpc === "function") {
         __ivmSealRpc();

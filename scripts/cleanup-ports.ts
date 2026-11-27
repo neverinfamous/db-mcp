@@ -14,8 +14,8 @@ if (os.platform() === "win32") {
     const lines = output.split("\n");
     for (const port of ports) {
       for (const line of lines) {
-        if (line.includes(`:${port}`) && line.includes("LISTENING")) {
-          const parts = line.trim().split(/\s+/);
+        const parts = line.trim().split(/\s+/);
+        if (parts[1]?.endsWith(`:${String(port)}`) && parts[3] === "LISTENING") {
           const pid = parts[parts.length - 1];
           if (pid && /^[1-9]\d*$/.test(pid)) {
             console.log(`[cleanup] Killing orphaned process ${pid} on port ${port}...`);

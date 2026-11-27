@@ -27,7 +27,7 @@ describe("Session Timeout Enforcement", () => {
   let timer: ReturnType<typeof setInterval>;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
 
     state = {
       config: {

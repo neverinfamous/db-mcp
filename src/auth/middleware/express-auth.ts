@@ -1,3 +1,4 @@
+import { posix as posixPath } from "node:path";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import type { TokenValidator } from "../token-validator.js";
 import type { OAuthResourceServer } from "../oauth-resource-server.js";
@@ -18,19 +19,20 @@ export interface AuthMiddlewareConfig {
   publicPaths?: string[];
 }
 
-export function isPublicPath(path: string, publicPaths: string[]): boolean {
-  if (path.startsWith("/.well-known/")) {
+export function isPublicPath(reqPath: string, publicPaths: string[]): boolean {
+  const normalizedPath = posixPath.normalize(reqPath.replace(/\\/g, "/"));
+  if (normalizedPath.startsWith("/.well-known/")) {
     return true;
   }
 
   for (const pattern of publicPaths) {
-    if (pattern === path) {
+    if (pattern === normalizedPath) {
       return true;
     }
 
     if (pattern.endsWith("/*")) {
       const prefix = pattern.slice(0, -2);
-      if (path === prefix || path.startsWith(prefix + "/")) {
+      if (normalizedPath === prefix || normalizedPath.startsWith(prefix + "/")) {
         return true;
       }
     }

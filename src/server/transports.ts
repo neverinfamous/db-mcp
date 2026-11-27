@@ -278,6 +278,9 @@ async function startHttp(
   if (config.oauth?.clockTolerance !== undefined) {
     oauthConfig.clockTolerance = config.oauth.clockTolerance;
   }
+  if (config.oauth?.jwksCacheTtl !== undefined) {
+    oauthConfig.jwksCacheTtl = config.oauth.jwksCacheTtl;
+  }
   if (config.oauth?.publicPaths !== undefined) {
     oauthConfig.publicPaths = config.oauth.publicPaths;
   }

@@ -46,7 +46,12 @@ export const McpServerConfigSchema = z.object({
   transport: z.enum(["stdio", "http"] as const),
   port: z.number().int().min(1).max(65535).optional(),
   host: nonBlankString.optional(),
-  databases: z.array(DatabaseConfigSchema),
+  databases: z
+    .array(DatabaseConfigSchema)
+    .max(
+      1,
+      "At most one database is supported per db-mcp server instance; use SQLite ATTACH DATABASE for additional database files.",
+    ),
   oauth: OAuthConfigSchema.optional(),
   authToken: nonBlankString.optional(),
   toolFilter: nonBlankString.optional(),

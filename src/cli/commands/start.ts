@@ -75,7 +75,7 @@ async function executeStartAction(
         success: true,
         status: "started",
         transport: parsedConfig.transport,
-        port: parsedConfig.port,
+        port: parsedConfig.port ?? 3000,
       });
     }
   } catch (error) {

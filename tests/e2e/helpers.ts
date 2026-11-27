@@ -21,7 +21,7 @@ import { buildServerConfig } from "./server-config.js";
  * Check if isolated-vm is available on this system.
  */
 export function hasIsolatedVm(): boolean {
-  return true; // Bypass to test node:vm fallback
+  return true;
 }
 
 interface PooledClientEntry {

@@ -6,6 +6,7 @@
  * extraction (memory-journal-mcp), and ErrorContext (postgres-mcp).
  */
 
+import { isUint8Array } from "node:util/types";
 import { ErrorCategory, type ErrorResponse } from "./categories.js";
 export type { ErrorResponse };
 import { DbMcpError } from "./base.js";
@@ -32,7 +33,7 @@ export function sanitizeErrorMessage(msg: string): string {
       "$1<redacted_credential>",
     )
     .replace(
-      /(?<!unrecognized\s)(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|key|token)\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;]+)/gi,
+      /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;}\]]+)/gi,
       "$1=<redacted_credential>",
     )
     .replace(
@@ -49,8 +50,14 @@ function sanitizeDetailsValue(
   if (typeof value === "string") {
     return sanitizeErrorMessage(value);
   }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
   if (value === null || typeof value !== "object") {
     return value;
+  }
+  if (isUint8Array(value)) {
+    return `[Uint8Array(${String(value.byteLength)} bytes)]`;
   }
   if (depth >= 8) {
     return "[REDACTED_DEPTH]";

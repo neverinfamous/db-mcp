@@ -89,6 +89,9 @@ export interface HttpTransportConfig {
     /** Clock tolerance in seconds (default: 30) */
     clockTolerance?: number;
 
+    /** JWKS cache TTL in seconds */
+    jwksCacheTtl?: number;
+
     /** Paths that bypass authentication */
     publicPaths?: string[];
   };

@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import crypto from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import { McpServerConfigSchema } from "../../src/cli/schema.js";
 import { StartOptionsSchema, getSafeConfig, resolveServerConfig } from "../../src/cli/core/start.js";
@@ -9,7 +11,7 @@ import { setConfigValue } from "../../src/cli/core/config.js";
 import { loadConfigFile } from "../../src/cli/config-loader.js";
 
 describe("CLI Configuration & Dumping", () => {
-  const tempDir = path.join(process.cwd(), "temp-cli-tests");
+  const tempDir = path.join(os.tmpdir(), `db-mcp-cli-tests-${crypto.randomUUID()}`);
   const yamlConfigPath = path.join(tempDir, "test-config.yaml");
   const jsonConfigPath = path.join(tempDir, "test-config.json");
   const cliPath = path.join(process.cwd(), "dist", "cli.js");
@@ -369,5 +371,33 @@ databases:
       if (prevKey === undefined) delete process.env["DB_ENCRYPTION_KEY"];
       else process.env["DB_ENCRYPTION_KEY"] = prevKey;
     }
+  });
+
+  it("fails closed on multiple databases and non-object config files", async () => {
+    const twoDbs = [
+      { type: "sqlite" as const, connectionString: ":memory:" },
+      { type: "sqlite" as const, connectionString: ":memory:" },
+    ];
+    expect(() =>
+      McpServerConfigSchema.parse({
+        name: "test",
+        version: "1.0.0",
+        transport: "stdio",
+        databases: twoDbs,
+      }),
+    ).toThrow(/At most one database/i);
+
+    await expect(
+      bootstrapServer({
+        name: "test",
+        version: "1.0.0",
+        transport: "stdio",
+        databases: twoDbs,
+      }),
+    ).rejects.toThrow(/Multiple databases/i);
+
+    const arrayPath = path.join(tempDir, "array-config.json");
+    fs.writeFileSync(arrayPath, JSON.stringify([{ type: "sqlite" }]));
+    expect(() => loadConfigFile(arrayPath)).toThrow(/JSON\/YAML object/i);
   });
 });

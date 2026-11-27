@@ -5,7 +5,7 @@
  * Validates that code mode provides equivalent access to all tool groups.
  *
  * Replaces test-tools-codemode.md Phases 3-8.
- * Native-only (code mode uses better-sqlite3).
+ * Runs across both wasm and native Playwright projects.
  */
 
 import { test, expect } from "@playwright/test";

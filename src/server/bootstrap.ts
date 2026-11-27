@@ -1,4 +1,5 @@
 import { createServer, type DbMcpServer } from "./mcp-server.js";
+import { ConfigurationError } from "../utils/errors/classes.js";
 import { logger } from "../utils/logger/index.js";
 import type { DatabaseConfig, McpServerConfig } from "../types/index.js";
 
@@ -60,6 +61,12 @@ export async function bootstrapServer(
   ) {
     throw new Error(
       "FATAL SECURITY ERROR: HTTP transport in production requires authentication (--oauth-enabled or MCP_AUTH_TOKEN). If you intend to run without authentication, you must explicitly pass --no-auth-enforcement.",
+    );
+  }
+
+  if (config.databases.length > 1) {
+    throw new ConfigurationError(
+      `Multiple databases (${String(config.databases.length)}) are not supported on a single db-mcp server instance; configure one database per server or use SQLite ATTACH DATABASE.`,
     );
   }
 

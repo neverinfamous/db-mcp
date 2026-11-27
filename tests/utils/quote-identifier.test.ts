@@ -80,6 +80,12 @@ describe("Security: quoteIdentifier", () => {
       );
     });
 
+    it("should reject empty schema or table parts in dotted references", () => {
+      for (const bad of [".users", "main.", '""."users"', '"main".""']) {
+        expect(() => quoteIdentifier(bad)).toThrow(InvalidIdentifierError);
+      }
+    });
+
     it("should allow and quote identifiers with special characters", () => {
       expect(quoteIdentifier("user;name")).toBe('"user;name"');
       expect(quoteIdentifier("table-name")).toBe('"table-name"');

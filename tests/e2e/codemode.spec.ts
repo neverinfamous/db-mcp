@@ -6,7 +6,7 @@
  * readonly enforcement, and multi-step workflows.
  *
  * Replaces test-tools-codemode.md Phases 1-2, 9-12.
- * Native-only (code mode uses better-sqlite3 under the hood).
+ * Runs across both wasm and native Playwright projects.
  */
 
 import { test, expect } from "@playwright/test";
