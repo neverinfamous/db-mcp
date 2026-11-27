@@ -462,5 +462,20 @@ describe("Stateful Sessions", () => {
       expect(mockState.sessionServers.size).toBe(0);
       expect(mockState.transports.size).toBe(0);
     });
+
+    it("unsubscribes shared-server subscriptions even if transport.close does not fire onclose synchronously", () => {
+      const sid = "00000000-0000-4000-8000-000000000103";
+      const unsubscribeSession = vi.fn();
+      (mockState.mcpServer as unknown as { subscriptionManager: { unsubscribeSession: typeof unsubscribeSession } }).subscriptionManager = {
+        unsubscribeSession,
+      };
+      const silentTransport = { close: vi.fn() } as any;
+      mockState.transports.set(sid, silentTransport);
+
+      evictExpiredSession(mockState, sid, silentTransport);
+
+      expect(unsubscribeSession).toHaveBeenCalledWith(sid);
+      expect(mockState.transports.size).toBe(0);
+    });
   });
 });

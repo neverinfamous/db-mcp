@@ -739,6 +739,22 @@ describe("Part 8 Dual-Schema Validation & Direct vs Code Mode Separation", () =>
       if (!regFtsBad.success) {
         expect(regFtsBad.error.message).not.toMatch(/received symbol/i);
       }
+
+      const regFtsColumnSize = FtsCreateSchema.safeParse({
+        tableName: "t_fts_cs",
+        columns: ["title"],
+        columnSize: 0,
+      });
+      expect(regFtsColumnSize.success).toBe(true);
+      const valFtsColumnSize = FtsCreateValidationSchema.safeParse({
+        tableName: "t_fts_cs",
+        columns: ["title"],
+        columnSize: 0,
+      });
+      expect(valFtsColumnSize.success).toBe(true);
+      if (valFtsColumnSize.success) {
+        expect(valFtsColumnSize.data.columnsize).toBe(0);
+      }
     });
   });
 });

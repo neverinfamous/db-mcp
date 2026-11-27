@@ -46,7 +46,7 @@
 
 ### Reference the Test Schema & Tool Definitions
 
-> See `test-database.sql` in the `test-server/` directory for the complete test database schema, `code-map.md` for the source architecture map, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/`.
+> See `test-database.sql` in the `test-server/` directory for the complete test database schema, `code-map.md` for the source architecture map, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/` (plus `src/adapters/sqlite-native/tools/` for Native-only `transactions` and `spatialite_*` input schemas).
 
 ## Standardize the Reporting Format
 
@@ -83,7 +83,7 @@
 > **Instructions**: Execute ALL tests using ONLY `sqlite_execute_code`.
 >
 > **CRITICAL EXECUTION & DETERMINISTIC BOUNDARY REQUIREMENTS**:
-> 1. **Strict Schema Adherence (No Usability Fuzzing)**: Call `sqlite_execute_code` strictly with documented parameters (`code`, `timeout`, `readonly`) and documented `sqlite.<group>.*` signatures from `tool-reference.md` and `src/adapters/sqlite/schemas/`. Do **NOT** fuzz undocumented parameter aliases, arbitrary positional argument swaps, or malformed wrapper types (`test-usability` covers Code Mode fuzzing).
+> 1. **Strict Schema Adherence (No Usability Fuzzing)**: Call `sqlite_execute_code` strictly with documented parameters (`code`, `timeout`, `readonly`) and documented `sqlite.<group>.*` signatures from `tool-reference.md`, `src/adapters/sqlite/schemas/`, and `src/adapters/sqlite-native/tools/`. Do **NOT** fuzz undocumented parameter aliases, arbitrary positional argument swaps, or malformed wrapper types (`test-usability` covers Code Mode fuzzing).
 > 2. **V8 Isolate (`isolated-vm`) Sandbox Isolation & Resource Caps**: Verify ephemeral V8 isolate separation, blocked host/Node escapes & prototype/global manipulation patterns (`require`, `process`, `import()`, `Function`, `eval`, `__proto__`, `constructor`, `Reflect`, `Object.getPrototypeOf`, `Object.setPrototypeOf`, `Object.defineProperty`, `global`, `globalThis`), memory-limit enforcement, `timeout` termination, and `maxResultSize` egress truncation/capping.
 > 3. **Fail-Closed `readonly` Barrier**: Verify `readonly: true` permits read-only tools (`readOnlyHint === true`) and deterministically blocks all write, DDL, admin, and unannotated tools with structured `{ success: false, error, code, category, suggestion, recoverable }` errors.
 > 4. **Complex Multi-Step Workflows & JS-to-SQLite Type Fidelity**: Verify chained multi-step queries/aggregations across `sqlite.*` namespaces, transaction commit/rollback (Native) vs. graceful degradation (WASM), and exact round-trip fidelity for `NULL`, safe integers, floats, UTF-8/Unicode strings, BLOB/`Uint8Array`, JSON/JSONB, ISO-8601 dates/timestamps, and empty result sets.

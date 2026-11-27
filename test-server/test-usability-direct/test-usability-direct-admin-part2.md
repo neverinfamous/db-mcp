@@ -46,7 +46,7 @@
 
 ### Reference the Test Schema & Tool Definitions
 
-> See `test-database.sql` in the `test-server/` directory for the complete test database schema, `code-map.md` for the source architecture map, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/`.
+> See `test-database.sql` in the `test-server/` directory for the complete test database schema, `code-map.md` for the source architecture map, and `tool-reference.md` for the tool inventory. For strict tool input schemas, rely on the native MCP tool definitions or read `src/adapters/sqlite/schemas/` (plus `src/adapters/sqlite-native/tools/` for Native-only `transactions` and `spatialite_*` input schemas).
 
 ## Standardize the Reporting Format
 

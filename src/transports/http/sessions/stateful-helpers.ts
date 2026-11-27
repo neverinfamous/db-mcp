@@ -323,6 +323,8 @@ export function evictExpiredSession(
   }
   if (sessionServer && typeof sessionServer.close === "function") {
     void Promise.resolve(sessionServer.close()).catch(() => undefined);
+  } else if (hasSubMgr(state.mcpServer)) {
+    state.mcpServer.subscriptionManager.unsubscribeSession(sid);
   }
   state.transports.delete(sid);
   state.sessionOwners.delete(sid);

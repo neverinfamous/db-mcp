@@ -108,6 +108,7 @@ export const FtsCreateSchema = z
     columnsize: FtsColumnSizeRegOptional.describe(
       "Whether to record column sizes: 0 or 1 (default: 1)",
     ),
+    columnSize: FtsColumnSizeRegOptional.describe("Alias for columnsize"),
     column_size: FtsColumnSizeRegOptional.describe("Alias for columnsize"),
     createTriggers: FtsBooleanOptional.describe(
       "Create auto-sync triggers when sourceTable is set (default: true)",
