@@ -75,6 +75,17 @@ export const promoteAliasGroups = (
   }
 };
 
+/**
+ * Wrap a coercer for field-level `z.preprocess()` so sentinel symbols fall back
+ * to the raw input value (avoiding `"received symbol"` Zod type errors).
+ */
+export const withoutSymbolSentinel =
+  (coercer: (val: unknown) => unknown): ((val: unknown) => unknown) =>
+  (val: unknown): unknown => {
+    const coerced = coercer(val);
+    return typeof coerced === "symbol" ? val : coerced;
+  };
+
 /** Strictly coerce `sampleSize` integer inputs (leaving blank strings, hex, NaN, floats rejected). */
 export const coerceAnalyzeSampleSize = (val: unknown): unknown => {
   if (val === undefined || val === null) {

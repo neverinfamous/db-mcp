@@ -5,6 +5,7 @@ import { WhereConditionSchema } from "../where.js";
 import {
   coerceAnalyzeSampleSize,
   coerceCreateCollectionBoolean,
+  withoutSymbolSentinel,
 } from "./admin-collection-coercers.js";
 import {
   JSON_EACH_ALIAS_GROUPS,
@@ -279,15 +280,15 @@ export const JsonGroupArrayPostPreprocessSchema = z
     ...sharedGroupArrayPostBaseFields,
     conditions: extractConditionsFieldSchema,
     allowExpressions: z.preprocess(
-      coerceCreateCollectionBoolean,
+      withoutSymbolSentinel(coerceCreateCollectionBoolean),
       z.boolean().optional().default(false),
     ),
     limit: z.preprocess(
-      coerceAnalyzeSampleSize,
+      withoutSymbolSentinel(coerceAnalyzeSampleSize),
       z.number().int().min(1).max(10000).optional().default(100),
     ),
     offset: z.preprocess(
-      coerceAnalyzeSampleSize,
+      withoutSymbolSentinel(coerceAnalyzeSampleSize),
       z
         .number()
         .int()

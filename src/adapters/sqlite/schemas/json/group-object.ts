@@ -15,6 +15,7 @@ import { WhereConditionSchema, normalizeConditions } from "../where.js";
 import {
   coerceAnalyzeSampleSize,
   coerceCreateCollectionBoolean,
+  withoutSymbolSentinel,
 } from "./admin-collection-coercers.js";
 import {
   coerceDirectJsonConditionsReg,
@@ -378,7 +379,7 @@ export const JsonGroupObjectPostPreprocessSchema = z
       .describe("Optional WHERE conditions"),
     allowExpressions: z
       .preprocess(
-        coerceCreateCollectionBoolean,
+        withoutSymbolSentinel(coerceCreateCollectionBoolean),
         z.boolean().optional().default(false),
       )
       .describe(
@@ -386,7 +387,7 @@ export const JsonGroupObjectPostPreprocessSchema = z
       ),
     limit: z
       .preprocess(
-        coerceAnalyzeSampleSize,
+        withoutSymbolSentinel(coerceAnalyzeSampleSize),
         z
           .number()
           .int("limit must be an integer")
@@ -398,7 +399,7 @@ export const JsonGroupObjectPostPreprocessSchema = z
       .describe("Maximum number of rows/groups to return (1-10000)"),
     offset: z
       .preprocess(
-        coerceAnalyzeSampleSize,
+        withoutSymbolSentinel(coerceAnalyzeSampleSize),
         z
           .number()
           .int("offset must be an integer")

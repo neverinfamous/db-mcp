@@ -6,7 +6,10 @@
 import { z } from "zod";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { WhereConditionSchema, normalizeConditions } from "../where.js";
-import { coerceAnalyzeSampleSize } from "./admin-collection-coercers.js";
+import {
+  coerceAnalyzeSampleSize,
+  withoutSymbolSentinel,
+} from "./admin-collection-coercers.js";
 import {
   coerceDirectJsonConditionsReg,
   directJsonNumberReg,
@@ -29,22 +32,22 @@ import {
 } from "./jsonb-storage-preprocess.js";
 
 export const OptionalJsonbConditionsReg = z.preprocess(
-  coerceJsonbConditionsReg,
+  withoutSymbolSentinel(coerceJsonbConditionsReg),
   z.union([z.array(WhereConditionSchema), z.string()]).optional(),
 );
 
 export const OptionalJsonbWhereReg = z.preprocess(
-  coerceJsonbWhereReg,
+  withoutSymbolSentinel(coerceJsonbWhereReg),
   z.union([z.string(), z.array(WhereConditionSchema)]).optional(),
 );
 
 export const OptionalJsonbExpectedVersionReg = z.preprocess(
-  coerceJsonbExpectedVersion,
+  withoutSymbolSentinel(coerceJsonbExpectedVersion),
   z.number().optional(),
 );
 
 export const OptionalStorageSampleSizeReg = z.preprocess(
-  coerceAnalyzeSampleSize,
+  withoutSymbolSentinel(coerceAnalyzeSampleSize),
   z.number().optional(),
 );
 
