@@ -159,6 +159,7 @@ export async function buildConvenienceWhereFilter(
   whereClause: string | undefined,
   conditions: WhereCondition[] | undefined,
   queryParams: unknown[],
+  isCodeMode = false,
 ): Promise<string> {
   const resolvedColMap = new Map<string, string>();
   if (conditions !== undefined && conditions.length > 0) {
@@ -170,6 +171,7 @@ export async function buildConvenienceWhereFilter(
         rawTable,
         target,
         cond.column,
+        isCodeMode,
       );
       if (!resolved.isImplicitRowid && resolved.resolvedCol !== undefined) {
         resolvedColMap.set(cond.column, resolved.resolvedCol);

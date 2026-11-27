@@ -158,6 +158,7 @@ async function appendTargetAnomalyColumn(
   targetList: string[],
   seenLower: Set<string>,
   hasLiteralStarCol: boolean,
+  isCodeMode = false,
 ): Promise<void> {
   quoteTableColumn(colRef, resolvedTableName, resolvedSchema);
   if (isWildcardColRef(colRef, hasLiteralStarCol, resolvedTableName, resolvedSchema)) {
@@ -171,8 +172,14 @@ async function appendTargetAnomalyColumn(
     return;
   }
 
-  const resolvedCol = await validateColumnExists(adapter, rawTableInput, colRef);
-  await validateNumericColumn(adapter, rawTableInput, colRef);
+  const columnTarget = isCodeMode ? safeTargetTable : rawTableInput;
+  const resolvedCol = await validateColumnExists(
+    adapter,
+    columnTarget,
+    colRef,
+    isCodeMode,
+  );
+  await validateNumericColumn(adapter, columnTarget, colRef, isCodeMode);
   const matched = (tableInfo.columns ?? []).find(
     (c) => c.name.toLowerCase() === resolvedCol.toLowerCase(),
   );
@@ -258,6 +265,7 @@ async function resolveExplicitAnomalyColumns(
           columnsToAnalyze,
           seenLower,
           hasLiteralStarCol,
+          isCodeMode,
         ),
       ),
     Promise.resolve(),
@@ -270,7 +278,9 @@ async function resolveAnomalyConditionColumns(
   rawTableInput: string,
   resolvedTableName: string,
   resolvedSchema: string | null | undefined,
+  safeTargetTable: string,
   conditionsInput: WhereCondition[] | undefined,
+  isCodeMode = false,
 ): Promise<WhereCondition[] | undefined> {
   if (!conditionsInput || conditionsInput.length === 0) {
     return conditionsInput;
@@ -282,8 +292,9 @@ async function resolveAnomalyConditionColumns(
     quoteTableColumn(cond.column, resolvedTableName, resolvedSchema);
     const resolvedCondCol = await validateColumnExists(
       adapter,
-      rawTableInput,
+      isCodeMode ? safeTargetTable : rawTableInput,
       cond.column,
+      isCodeMode,
     );
     resolvedCondMap.set(cond.column, resolvedCondCol);
   }, Promise.resolve());
@@ -336,7 +347,9 @@ export async function resolveAnomalyTargets(
     rawTableInput,
     resolvedTableName,
     resolvedSchema,
+    safeTargetTable,
     conditionsInput,
+    isCodeMode,
   );
 
   return { columnsToAnalyze, normalizedConditions };

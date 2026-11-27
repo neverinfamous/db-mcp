@@ -156,6 +156,7 @@ async function handleEmptyBatchRows(
   input: BatchInsertInput,
   target: { safeTable: string; schema: string; table: string },
   existingCols: Map<string, string>,
+  isCodeMode: boolean,
 ): Promise<Record<string, unknown>> {
   if (Array.isArray(input.returning) && input.returning.length > 0) {
     try {
@@ -168,7 +169,13 @@ async function handleEmptyBatchRows(
           existingCols,
         );
         if (formatted !== "*") {
-          await resolveConvenienceColumn(adapter, input.table, target, c);
+          await resolveConvenienceColumn(
+            adapter,
+            input.table,
+            target,
+            c,
+            isCodeMode,
+          );
         }
       }, Promise.resolve());
     } catch (error: unknown) {
@@ -414,7 +421,7 @@ async function handleBatchInsert(
   }
 
   if (input.rows.length === 0) {
-    return handleEmptyBatchRows(adapter, input, target, existingCols);
+    return handleEmptyBatchRows(adapter, input, target, existingCols, isCodeMode);
   }
 
   let groups: BatchRowGroup[];

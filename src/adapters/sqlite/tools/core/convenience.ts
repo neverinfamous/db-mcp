@@ -116,7 +116,7 @@ async function handleCount(
       input.table,
       isCodeMode,
     );
-    const column = await resolveCountColumnExpr(adapter, input, target);
+    const column = await resolveCountColumnExpr(adapter, input, target, isCodeMode);
     if (input.distinct && (column === "*" || column === "1")) {
       throw new ValidationError(
         "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported.",
@@ -132,6 +132,7 @@ async function handleCount(
       input.whereClause,
       input.conditions,
       queryParams,
+      isCodeMode,
     );
 
     const result = await adapter.executeReadQuery(sql, queryParams);
@@ -216,6 +217,7 @@ async function handleExists(
       input.whereClause,
       input.conditions,
       queryParams,
+      isCodeMode,
     );
     sql += " LIMIT 1";
 

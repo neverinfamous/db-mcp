@@ -83,6 +83,7 @@ export async function resolveCodeModeCountSchemaSwap(
         initialInput.table,
         tempTarget,
         initialInput.column,
+        true,
       );
     } catch {
       shouldSwap = true;
@@ -105,6 +106,7 @@ export async function resolveCountColumnExpr(
   adapter: SqliteAdapter,
   input: CountInput,
   target: { safeTable: string; schema: string; table: string },
+  isCodeMode = false,
 ): Promise<string> {
   const trimmedColumn = input.column?.trim();
   if (trimmedColumn === undefined || trimmedColumn === "" || trimmedColumn === "*") {
@@ -122,6 +124,7 @@ export async function resolveCountColumnExpr(
       input.table,
       target,
       input.column,
+      isCodeMode,
     );
     return resolved.sqlExpr;
   } catch (colErr: unknown) {

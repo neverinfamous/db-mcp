@@ -76,6 +76,7 @@ async function resolveUniqueQuotedUpdateColumns(
   inputTable: string,
   target: { safeTable: string; schema: string; table: string },
   safeVersionCol: string,
+  isCodeMode: boolean,
 ): Promise<
   | { ok: true; quotedColumns: string[] }
   | { ok: false; errorResponse: ReturnType<typeof formatHandlerError> }
@@ -106,6 +107,7 @@ async function resolveUniqueQuotedUpdateColumns(
         inputTable,
         target,
         c,
+        isCodeMode,
       );
       acc.push(resolvedCol.sqlExpr);
       return acc;
@@ -133,6 +135,7 @@ async function prepareConditionalUpdateSpec(
   adapter: SqliteAdapter,
   input: ConditionalUpdateParsedInput,
   target: { safeTable: string; schema: string; table: string },
+  isCodeMode: boolean,
 ): Promise<
   | {
       ok: true;
@@ -195,6 +198,7 @@ async function prepareConditionalUpdateSpec(
     input.table,
     target,
     metaRes.safeVersionCol,
+    isCodeMode,
   );
   if (!colRes.ok) return colRes;
 
@@ -213,7 +217,7 @@ async function executeValidatedConditionalUpdate(
   target: { safeTable: string; schema: string; table: string },
   isCodeMode: boolean,
 ): Promise<unknown> {
-  const spec = await prepareConditionalUpdateSpec(adapter, input, target);
+  const spec = await prepareConditionalUpdateSpec(adapter, input, target, isCodeMode);
   if (!spec.ok) return spec.errorResponse;
 
   const { pragmaRows, safeVersionCol, definedEntries, quotedColumns } = spec;

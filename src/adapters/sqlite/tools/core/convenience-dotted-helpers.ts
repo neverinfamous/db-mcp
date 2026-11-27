@@ -111,6 +111,7 @@ export async function resolveConvenienceColumn(
   rawTable: string,
   target: { safeTable: string; schema: string; table: string },
   colRef: string,
+  isCodeMode = false,
 ): Promise<{
   sqlExpr: string;
   resolvedCol?: string;
@@ -122,7 +123,12 @@ export async function resolveConvenienceColumn(
     target.schema,
   );
   try {
-    const resolvedCol = await validateColumnExists(adapter, rawTable, colRef);
+    const resolvedCol = await validateColumnExists(
+      adapter,
+      isCodeMode ? target.safeTable : rawTable,
+      colRef,
+      isCodeMode,
+    );
     return {
       sqlExpr: quoteSingleIdentifier(resolvedCol),
       resolvedCol,
@@ -225,9 +231,9 @@ async function isValidRecoveredCol(
   if (trimmed === "*" || (trimmed === "1" && !/^["'`[]/.test(trimmed))) {
     return true;
   }
-  const target = await resolveConvenienceTableTarget(adapter, tbl);
+  const target = await resolveConvenienceTableTarget(adapter, tbl, true);
   try {
-    await resolveConvenienceColumn(adapter, tbl, target, col);
+    await resolveConvenienceColumn(adapter, tbl, target, col, true);
     return true;
   } catch {
     return (
@@ -276,7 +282,7 @@ async function recoverWithExplicitColumn<
           unquoteIdentifier(split.table),
         );
         if (
-          (await validateConvenienceTableExists(adapter, combinedTable)) ===
+          (await validateConvenienceTableExists(adapter, combinedTable, true)) ===
             null &&
           (await isValidRecoveredCol(adapter, combinedTable, split.column))
         ) {
@@ -292,7 +298,7 @@ async function recoverWithExplicitColumn<
     getDottedSplits(`${input.table}.${inputColumn}`),
     async (split) => {
       if (
-        (await validateConvenienceTableExists(adapter, split.table)) === null &&
+        (await validateConvenienceTableExists(adapter, split.table, true)) === null &&
         (await isValidRecoveredCol(adapter, split.table, split.column))
       ) {
         return { ...input, table: split.table, column: split.column };
@@ -304,7 +310,7 @@ async function recoverWithExplicitColumn<
 
   await findFirstSequential(splits, async (split) => {
     if (
-      (await validateConvenienceTableExists(adapter, split.table)) === null &&
+      (await validateConvenienceTableExists(adapter, split.table, true)) === null &&
       (await isValidRecoveredCol(adapter, split.table, split.column))
     ) {
       CountCodeModeValidationSchema.parse({
@@ -336,7 +342,7 @@ export async function recoverDottedCountTarget<
 
   return findFirstSequential(splits, async (split) => {
     if (
-      (await validateConvenienceTableExists(adapter, split.table)) === null &&
+      (await validateConvenienceTableExists(adapter, split.table, true)) === null &&
       (await isValidRecoveredCol(adapter, split.table, split.column))
     ) {
       return { ...input, table: split.table, column: split.column };
@@ -349,7 +355,7 @@ export async function recoverDottedCountTarget<
           unquoteIdentifier(innerSplit.table),
         );
         if (
-          (await validateConvenienceTableExists(adapter, combinedTable)) ===
+          (await validateConvenienceTableExists(adapter, combinedTable, true)) ===
             null &&
           (await isValidRecoveredCol(adapter, combinedTable, innerSplit.column))
         ) {

@@ -265,6 +265,7 @@ async function buildConditionWhereSql(
   input: VersioningTargetInputBase,
   target: { safeTable: string; schema: string; table: string },
   whereParams: unknown[],
+  isCodeMode = false,
 ): Promise<string> {
   const { schema, table } = target;
   const clauses: string[] = [];
@@ -281,6 +282,7 @@ async function buildConditionWhereSql(
         input.table,
         target,
         cond.column,
+        isCodeMode,
       );
       if (!resolved.isImplicitRowid && resolved.resolvedCol !== undefined) {
         resolvedColMap.set(cond.column, resolved.resolvedCol);
@@ -311,6 +313,7 @@ async function resolveExplicitIdColumnSql(
       input.table,
       target,
       explicitIdCol,
+      isCodeMode,
     );
     return resolved.sqlExpr;
   } catch (err: unknown) {
@@ -327,6 +330,7 @@ async function resolveExplicitIdColumnSql(
         input.table,
         target,
         input.rowId,
+        isCodeMode,
       );
       input.rowId = input.idColumn;
       return swapped.sqlExpr;
@@ -359,6 +363,7 @@ export async function resolveVersioningRowTargetAndWhere(
       input,
       target,
       whereParams,
+      isCodeMode,
     );
     return { ok: true, whereSql, whereParams };
   }

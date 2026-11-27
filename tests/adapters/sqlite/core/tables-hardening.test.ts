@@ -909,6 +909,65 @@ describe("Schema Tables Hardening", () => {
       expect(missingVerJsonb.code).toBe("CONFLICT_ERROR");
       expect(missingVerJsonb.details?.conflictType).toBe("missing_expected_version");
     });
+
+    it("resolves columns and conditions on swapped Code Mode tables across count, exists, batchInsert, versioning, and anomaly detection", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE swapped_metrics (id INTEGER PRIMARY KEY, score REAL NOT NULL, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO swapped_metrics (id, score, _version) VALUES (1, 10.5, 1), (2, 12.0, 1), (3, 99.0, 1)",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+
+      const countRes = (await api.core.count({
+        table: "swapped_metrics.main",
+        column: "score",
+        conditions: [{ column: "id", operator: ">=", value: 2 }],
+      })) as { success: boolean; count: number };
+      expect(countRes.success).toBe(true);
+      expect(countRes.count).toBe(2);
+
+      const existsRes = (await api.core.exists({
+        table: "swapped_metrics.main",
+        conditions: [{ column: "score", operator: "=", value: 99 }],
+      })) as { success: boolean; exists: boolean };
+      expect(existsRes.success).toBe(true);
+      expect(existsRes.exists).toBe(true);
+
+      const emptyBatchRes = (await api.core.batchInsert({
+        table: "swapped_metrics.main",
+        rows: [],
+        returning: ["score"],
+      })) as { success: boolean; rowsAffected: number };
+      expect(emptyBatchRes.success).toBe(true);
+      expect(emptyBatchRes.rowsAffected).toBe(0);
+
+      const checkVerRes = (await api.core.checkVersion({
+        table: "swapped_metrics.main",
+        rowId: 1,
+        idColumn: "id",
+      })) as { success: boolean; version: number };
+      expect(checkVerRes.success).toBe(true);
+      expect(checkVerRes.version).toBe(1);
+
+      const condUpdRes = (await api.core.conditionalUpdate({
+        table: "swapped_metrics.main",
+        data: { score: 11.0 },
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+        expectedVersion: 1,
+      })) as { success: boolean; rowsAffected: number; newVersion: number };
+      expect(condUpdRes.success).toBe(true);
+      expect(condUpdRes.rowsAffected).toBe(1);
+      expect(condUpdRes.newVersion).toBe(2);
+
+      const anomalyRes = (await api.performance.detectQueryAnomalies({
+        table: "swapped_metrics.main",
+        column: "score",
+        conditions: [{ column: "id", operator: ">=", value: 1 }],
+      })) as { success: boolean };
+      expect(anomalyRes.success).toBe(true);
+    });
   });
 });
 
