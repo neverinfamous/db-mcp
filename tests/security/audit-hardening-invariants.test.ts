@@ -9,11 +9,13 @@
  *    HTTP transport lacks allowedIoRoots
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerToolImpl } from "../../src/adapters/registration/tools.js";
+import { clearToolScopeMap } from "../../src/auth/scope-map.js";
+import { clearToolScopes } from "../../src/auth/scopes/enforcement.js";
 import { applyScopePatches } from "../../src/server/patches.js";
 import { runWithAuthContext } from "../../src/auth/auth-context.js";
 import { InsufficientScopeError } from "../../src/auth/errors.js";
@@ -37,6 +39,11 @@ function collectTsFiles(dir: string): string[] {
 }
 
 describe("Audit Hardening Invariants", () => {
+  afterEach(() => {
+    clearToolScopes();
+    clearToolScopeMap();
+  });
+
   it("escapes </database_output> breakouts on tool error responses", async () => {
     let registeredCb:
       | ((args: unknown, extra?: unknown) => Promise<{

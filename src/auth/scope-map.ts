@@ -43,3 +43,10 @@ export function getRequiredScope(toolName: string): string {
 export function getToolScopeMap(): ReadonlyMap<string, string> {
   return toolScopeMap;
 }
+
+/**
+ * Clear dynamically registered tool scopes in the scope map (for test isolation).
+ */
+export function clearToolScopeMap(): void {
+  toolScopeMap.clear();
+}

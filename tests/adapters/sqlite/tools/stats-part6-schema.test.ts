@@ -745,4 +745,17 @@ describe("Stats Tools Part 6 (Dual Schema & Preprocess Contract)", () => {
       undefined,
     );
   });
+
+  it("derives omitted table from dotted yColumn even when xColumn is non-dotted in Direct MCP", () => {
+    const parsed = RegressionValidationSchema.safeParse({
+      xColumn: "x",
+      yColumn: "sales.y",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.table).toBe("sales");
+      expect(parsed.data.xColumn).toBe("x");
+      expect(parsed.data.yColumn).toBe("y");
+    }
+  });
 });

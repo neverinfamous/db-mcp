@@ -54,18 +54,47 @@ async function assertZodHandlerError(baseURL: string, toolName: string) {
 }
 
 // =============================================================================
-// Core Group (7 tools with required params)
+// Core Group (13 tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep: Core", () => {
   const tools = [
     "sqlite_read_query",
     "sqlite_write_query",
+    "sqlite_upsert",
+    "sqlite_batch_insert",
+    "sqlite_count",
+    "sqlite_exists",
+    "sqlite_truncate",
+    "sqlite_date_add",
+    "sqlite_date_diff",
+    "sqlite_enable_versioning",
+    "sqlite_disable_versioning",
+    "sqlite_check_version",
+    "sqlite_conditional_update",
+  ];
+
+  for (const tool of tools) {
+    test(`${tool}({}) → handler error`, async ({}, testInfo) => {
+      await assertZodHandlerError(getBaseURL(testInfo), tool);
+    });
+  }
+});
+
+// =============================================================================
+// Schema Group (tools with required params)
+// =============================================================================
+
+test.describe("Zod Sweep: Schema", () => {
+  const tools = [
     "sqlite_create_table",
     "sqlite_describe_table",
     "sqlite_drop_table",
     "sqlite_create_index",
     "sqlite_drop_index",
+    "sqlite_generate_series",
+    "sqlite_create_view",
+    "sqlite_drop_view",
   ];
 
   for (const tool of tools) {
@@ -142,7 +171,7 @@ test.describe("Zod Sweep: Text", () => {
 });
 
 // =============================================================================
-// Stats Group (14 WASM tools with required params)
+// Stats Group (14 shared WASM/Native tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep: Stats", () => {
@@ -160,7 +189,24 @@ test.describe("Zod Sweep: Stats", () => {
     "sqlite_stats_outliers",
     "sqlite_stats_regression",
     "sqlite_stats_hypothesis",
-    // Anomaly Detection (detect_bloat and detect_schema_risks accept {} via .default())
+    "sqlite_stats_sample",
+  ];
+
+  for (const tool of tools) {
+    test(`${tool}({}) → handler error`, async ({}, testInfo) => {
+      await assertZodHandlerError(getBaseURL(testInfo), tool);
+    });
+  }
+});
+
+// =============================================================================
+// Performance Group (3 tools with required params — others accept {})
+// =============================================================================
+
+test.describe("Zod Sweep: Performance", () => {
+  const tools = [
+    "sqlite_explain_query",
+    "sqlite_query_cost",
     "sqlite_detect_query_anomalies",
   ];
 
@@ -172,7 +218,7 @@ test.describe("Zod Sweep: Stats", () => {
 });
 
 // =============================================================================
-// Vector Group (9 tools with required params)
+// Vector Group (11 tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep: Vector", () => {
@@ -208,9 +254,6 @@ test.describe("Zod Sweep: Admin", () => {
     "sqlite_verify_backup",
     "sqlite_pragma_settings",
     "sqlite_pragma_table_info",
-    "sqlite_generate_series",
-    "sqlite_create_view",
-    "sqlite_drop_view",
     "sqlite_virtual_table_info",
     "sqlite_drop_virtual_table",
     "sqlite_create_csv_table",

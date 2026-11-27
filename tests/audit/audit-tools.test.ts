@@ -17,9 +17,11 @@ import { registerAuditSearchTool } from "../../src/server/registration/audit-too
 import { registerAuditResource } from "../../src/server/registration/audit-tools/resource.js";
 import { InsufficientScopeError } from "../../src/auth/errors.js";
 import {
+  clearToolScopeMap,
   getRequiredScope,
   registerToolScope,
 } from "../../src/auth/scope-map.js";
+import { clearToolScopes } from "../../src/auth/scopes/enforcement.js";
 import type { AuditLogger } from "../../src/audit/logger.js";
 import { registerToolImpl } from "../../src/adapters/registration/tools.js";
 import { runWithAuthContext } from "../../src/auth/auth-context.js";
@@ -78,6 +80,8 @@ function captureToolHandler(
 
 describe("Audit Backup Tool Hardening", () => {
   afterEach(() => {
+    clearToolScopes();
+    clearToolScopeMap();
     vi.restoreAllMocks();
   });
 

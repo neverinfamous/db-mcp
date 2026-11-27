@@ -4,8 +4,9 @@
  * Tests for the tool-to-scope reverse lookup.
  */
 
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
+  clearToolScopeMap,
   getRequiredScope,
   getToolScopeMap,
   registerToolScope,
@@ -16,6 +17,10 @@ describe("scope-map", () => {
     registerToolScope("test_read_tool", "read");
     registerToolScope("sqlite_test_read_tool", "read");
     registerToolScope("test_admin_tool", "admin");
+  });
+
+  afterEach(() => {
+    clearToolScopeMap();
   });
 
   describe("getRequiredScope", () => {

@@ -14,7 +14,7 @@ import { rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { AuditConfig } from "./types.js";
-import { registerToolScope } from "../auth/scope-map.js";
+import { clearToolScopeMap, registerToolScope } from "../auth/scope-map.js";
 
 /** Create a temporary directory for each test */
 function tempDir(): string {
@@ -53,6 +53,7 @@ describe("AuditInterceptor", () => {
   });
 
   afterEach(async () => {
+    clearToolScopeMap();
     if (systemDb) {
       systemDb.close();
     }

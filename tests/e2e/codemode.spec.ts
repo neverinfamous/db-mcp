@@ -156,7 +156,7 @@ test.describe("Code Mode: API Discoverability", () => {
       // Dynamic filtering removes 'transactions' in WASM
       const code = isWasm
         ? `
-          const groups = ["core","json","text","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
+          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -165,7 +165,7 @@ test.describe("Code Mode: API Discoverability", () => {
           return results;
         `
         : `
-          const groups = ["core","json","text","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
+          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -182,24 +182,30 @@ test.describe("Code Mode: API Discoverability", () => {
             "core",
             "json",
             "text",
-            
+            "stats",
             "vector",
             "admin",
             "geo",
             "introspection",
             "migration",
+            "schema",
+            "performance",
+            "monitoring",
           ]
         : [
             "core",
             "json",
             "text",
-            
+            "stats",
             "vector",
             "admin",
             "transactions",
             "geo",
             "introspection",
             "migration",
+            "schema",
+            "performance",
+            "monitoring",
           ];
 
       for (const group of expectedGroups) {
@@ -687,7 +693,7 @@ test.describe("Code Mode: API Discoverability", () => {
     try {
       const code = isWasm
         ? `
-          const groups = ["core","json","text","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
+          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -696,7 +702,7 @@ test.describe("Code Mode: API Discoverability", () => {
           return results;
         `
         : `
-          const groups = ["core","json","text","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
+          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -707,7 +713,7 @@ test.describe("Code Mode: API Discoverability", () => {
       const p = await callToolAndParse(client, "sqlite_execute_code", { code });
       expectSuccess(p);
       const result = p.result as Record<string, number>;
-      expect(Object.keys(result).length).toBe(isWasm ? 11 : 12);
+      expect(Object.keys(result).length).toBe(isWasm ? 12 : 13);
       for (const [group, count] of Object.entries(result)) {
         expect(count, `${group} should have >0 methods`).toBeGreaterThan(0);
       }

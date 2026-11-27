@@ -411,7 +411,8 @@ export function preprocessCorrelationDirectParams(raw: unknown): unknown {
         obj["table"] = split.table;
         obj["column1"] = split.column;
       }
-    } else if (typeof obj["column2"] === "string") {
+    }
+    if (obj["table"] === undefined && typeof obj["column2"] === "string") {
       const split =
         splitDottedRef(obj["column2"]) ??
         splitDottedRef(unquoteIdentifier(obj["column2"]));

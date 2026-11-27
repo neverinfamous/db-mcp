@@ -319,7 +319,8 @@ export function preprocessRegressionDirectParams(raw: unknown): unknown {
         obj["table"] = split.table;
         obj["xColumn"] = split.column;
       }
-    } else if (typeof obj["yColumn"] === "string") {
+    }
+    if (obj["table"] === undefined && typeof obj["yColumn"] === "string") {
       const split =
         splitDottedRef(obj["yColumn"]) ??
         splitDottedRef(unquoteIdentifier(obj["yColumn"]));

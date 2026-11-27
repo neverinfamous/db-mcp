@@ -537,4 +537,17 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       undefined,
     );
   });
+
+  it("derives omitted table from dotted column2 even when column1 is non-dotted in Direct MCP", () => {
+    const parsed = CorrelationValidationSchema.safeParse({
+      column1: "price",
+      column2: "sales.quantity",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.table).toBe("sales");
+      expect(parsed.data.column1).toBe("price");
+      expect(parsed.data.column2).toBe("quantity");
+    }
+  });
 });

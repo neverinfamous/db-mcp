@@ -36,7 +36,9 @@ test.describe("Payload Contracts: SpatiaLite", () => {
         spatialiteAvailable = true;
         expect(typeof payload.message).toBe("string");
       } else {
-        // SpatiaLite not available — all subsequent tests will skip
+        // SpatiaLite not available — verify structured load failure before skipping
+        expect(payload.code).toBe("SPATIALITE_LOAD_FAILED");
+        expect(typeof payload.error).toBe("string");
         spatialiteAvailable = false;
       }
     } finally {
