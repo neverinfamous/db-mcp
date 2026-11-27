@@ -282,7 +282,7 @@ export const coerceNumber = (val: unknown): unknown => {
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
+    if (val.trim() === "") return val;
     if (!isDecimalNumberString(val)) return val;
     const n = Number(stripOuterQuotes(val));
     return Object.is(n, -0) ? 0 : n;

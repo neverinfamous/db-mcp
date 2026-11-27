@@ -81,12 +81,12 @@ describe("Vector Schemas Coercion", () => {
     });
     expect(result.dimensions).toBe(100);
 
-    // Empty string
-    const result2 = VectorCountValidationSchema.parse({
+    // Blank string rejected rather than silently dropped
+    const blankParse = VectorCountValidationSchema.safeParse({
       table: "t",
       dimensions: " ",
     });
-    expect(result2.dimensions).toBeUndefined();
+    expect(blankParse.success).toBe(false);
 
     // Invalid number string
     const badParse = VectorCountValidationSchema.safeParse({

@@ -227,7 +227,7 @@ export const coerceReturnColumns = (val: unknown): unknown => {
     return Array.from(val);
   }
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
+    if (val.trim() === "") return val;
     try {
       const parsed: unknown = JSON.parse(val);
       if (Array.isArray(parsed)) return parsed;
@@ -258,7 +258,7 @@ export const coerceVectorMetadata = (val: unknown): unknown => {
   }
   if (typeof val === "string") {
     const trimmed = val.trim();
-    if (trimmed === "") return undefined;
+    if (trimmed === "") return val;
     if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
       try {
         const parsed: unknown = JSON.parse(trimmed);

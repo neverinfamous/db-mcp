@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   INVALID_JSON_CORE_INPUT,
+  JsonArrayAppendPostPreprocessSchema,
   JsonRemoveCodeModeValidationSchema,
   JsonRemoveDirectPostPreprocessSchema,
   JsonRemovePostPreprocessSchema,
@@ -1762,6 +1763,44 @@ describe.each(["native", "wasm"] as const)(
       } finally {
         await pair.close();
         await cleanup();
+      }
+    });
+
+    it("does not leak received symbol from PostPreprocess schemas on direct safeParse", () => {
+      const sentinelExpectations = [
+        JsonSetPostPreprocessSchema.safeParse({
+          table: "t",
+          column: "c",
+          path: "$.a",
+          value: 1,
+          expectedVersion: {},
+        }),
+        JsonSetPostPreprocessSchema.safeParse({
+          table: "t",
+          column: "c",
+          path: "$.a",
+          value: 1,
+          expectedVersion: true,
+        }),
+        JsonRemovePostPreprocessSchema.safeParse({
+          table: "t",
+          column: "c",
+          paths: new Date(),
+        }),
+        JsonArrayAppendPostPreprocessSchema.safeParse({
+          table: "t",
+          column: "c",
+          path: "$.a",
+          value: 1,
+          expectedVersion: {},
+        }),
+      ];
+      for (const res of sentinelExpectations) {
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          const msg = res.error.issues.map((i) => i.message).join("; ");
+          expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
       }
     });
   },

@@ -16,9 +16,12 @@ import {
   VectorBatchStoreSchema,
   VectorBatchStoreValidationSchema,
   VectorBatchStoreDirectValidationSchema,
+  VectorCountValidationSchema,
   VectorSearchSchema,
   VectorSearchValidationSchema,
   VectorSearchDirectValidationSchema,
+  VectorStatsValidationSchema,
+  VectorStoreValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/vector.js";
 import type {
   RequestContext,
@@ -1909,6 +1912,51 @@ describe("Vector Part 2 Native + WASM Parity (McpServer + InMemoryTransport)", (
         const nullSearchDirect = await callDirect("sqlite_vector_search", null);
         expect(nullSearchDirect["success"]).toBe(false);
         expect(nullSearchDirect["code"]).toBe("VALIDATION_ERROR");
+
+        // Blank strings in Code Mode schemas reject rather than silently dropping/defaulting
+        const blankRejects = [
+          VectorSearchValidationSchema.safeParse({
+            table: "t",
+            queryVector: [1, 0],
+            limit: "",
+          }),
+          VectorSearchValidationSchema.safeParse({
+            table: "t",
+            queryVector: [1, 0],
+            minSimilarity: "",
+          }),
+          VectorSearchValidationSchema.safeParse({
+            table: "t",
+            queryVector: [1, 0],
+            maxDistance: "   ",
+          }),
+          VectorSearchValidationSchema.safeParse({
+            table: "t",
+            queryVector: [1, 0],
+            returnColumns: "",
+          }),
+          VectorCountValidationSchema.safeParse({
+            table: "t",
+            dimensions: "",
+          }),
+          VectorStatsValidationSchema.safeParse({
+            table: "t",
+            sampleSize: "   ",
+          }),
+          VectorStoreValidationSchema.safeParse({
+            table: "t",
+            id: 1,
+            vector: [1, 0],
+            metadata: "",
+          }),
+          VectorBatchStoreValidationSchema.safeParse({
+            table: "t",
+            items: [{ id: 1, vector: [1, 0], metadata: "   " }],
+          }),
+        ];
+        for (const res of blankRejects) {
+          expect(res.success).toBe(false);
+        }
       });
     });
   }

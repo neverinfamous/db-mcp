@@ -25,6 +25,7 @@ import {
   preprocessJsonSetInput,
 } from "./set-remove-preprocess.js";
 import { preprocessJsonArrayAppendInput } from "./array-append-preprocess.js";
+import { withoutSymbolSentinel } from "./admin-collection-coercers.js";
 
 export const JsonExtractOutputSchema = z
   .object({
@@ -87,7 +88,7 @@ const directExpectedVersionSchema = z
   .optional();
 
 const optionalSetRemoveExpectedVersion = z.preprocess(
-  coerceOptionalExpectedVersion,
+  withoutSymbolSentinel(coerceOptionalExpectedVersion),
   directExpectedVersionSchema,
 );
 
@@ -382,7 +383,10 @@ export const JsonRemovePostPreprocessSchema = z
     ...sharedMutationPostPreprocessFields,
     path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
     paths: z
-      .preprocess(coerceRemovePathsValidation, removePathsPostField)
+      .preprocess(
+        withoutSymbolSentinel(coerceRemovePathsValidation),
+        removePathsPostField,
+      )
       .describe("Multiple JSON paths to remove"),
   })
   .strict()
