@@ -1,9 +1,18 @@
 import { isUint8Array } from "node:util/types";
 
-export const SENSITIVE_KEY_PATTERN =
-  /(?:["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})|(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,})/i;
+const TOKEN_PREFIX_SOURCE =
+  String.raw`(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xox[bps]-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,}`;
 
-const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
+const KEY_VALUE_SOURCE =
+  String.raw`["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})`;
+
+export const SENSITIVE_KEY_PATTERN = new RegExp(
+  `(?:${TOKEN_PREFIX_SOURCE}|${KEY_VALUE_SOURCE})`,
+  "i",
+);
+
+const TOKEN_PREFIX_REGEX = new RegExp(TOKEN_PREFIX_SOURCE, "gi");
+const SENSITIVE_VALUE_REGEX = new RegExp(KEY_VALUE_SOURCE, "gi");
 const URL_CREDENTIAL_REGEX = /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
 
 export const SENSITIVE_KEY_REGEX =
@@ -13,6 +22,7 @@ export const SENSITIVE_KEY_REGEX =
 export function redactString(value: string): string {
   return value
     .replace(URL_CREDENTIAL_REGEX, "$1[REDACTED]$2")
+    .replace(TOKEN_PREFIX_REGEX, "[REDACTED]")
     .replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
 }
 

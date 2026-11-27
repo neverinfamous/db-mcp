@@ -405,6 +405,8 @@ async function writeBatchGroup(
   return stored;
 }
 
+let vectorBatchSavepointCounter = 0;
+
 export async function writeBatchGroupsTransactional(
   adapter: SqliteAdapter,
   groups: NormalizedBatchGroup[],
@@ -413,12 +415,19 @@ export async function writeBatchGroupsTransactional(
 ): Promise<number> {
   const isTxnSupported = adapter.getCapabilities().transactions;
   let inTxn = false;
+  let savepointName = "";
   if (isTxnSupported) {
     try {
       await adapter.executeWriteQuery("BEGIN IMMEDIATE;");
       inTxn = true;
     } catch {
-      // Already in a transaction, or BEGIN not supported
+      // Already in an outer transaction — fall back to a SAVEPOINT for atomic rollback
+      savepointName = `vec_batch_${String(Date.now())}_${String(++vectorBatchSavepointCounter)}`;
+      try {
+        await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+      } catch {
+        savepointName = "";
+      }
     }
   }
 
@@ -431,12 +440,21 @@ export async function writeBatchGroupsTransactional(
 
     if (inTxn) {
       await adapter.executeWriteQuery("COMMIT;");
+    } else if (savepointName !== "") {
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
     }
     return stored;
   } catch (error: unknown) {
     if (inTxn) {
       try {
         await adapter.executeWriteQuery("ROLLBACK;");
+      } catch {
+        // Ignore rollback errors
+      }
+    } else if (savepointName !== "") {
+      try {
+        await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+        await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
       } catch {
         // Ignore rollback errors
       }

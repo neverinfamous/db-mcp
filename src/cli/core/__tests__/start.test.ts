@@ -21,14 +21,19 @@ describe("CLI Start Command Logic", () => {
       expect(config.version).toBe("2.0.0");
     });
 
-    it("should map sqlite arguments to databases array", () => {
-      const rawOptions = { sqlite: ["/data/db1.sqlite", "/data/db2.sqlite"] };
-      
-      const config = resolveServerConfig(rawOptions, {}, {});
+    it("should map a single sqlite argument and fail closed on multiple databases", () => {
+      const config = resolveServerConfig({ sqlite: ["/data/db1.sqlite"] }, {}, {});
       expect(config.databases).toBeDefined();
-      expect(config.databases?.length).toBe(2);
-      expect(config.databases?.[0].connectionString).toBe("/data/db1.sqlite");
-      expect(config.databases?.[1].connectionString).toBe("/data/db2.sqlite");
+      expect(config.databases?.length).toBe(1);
+      expect(config.databases?.[0]?.connectionString).toBe("/data/db1.sqlite");
+
+      expect(() =>
+        resolveServerConfig(
+          { sqlite: ["/data/db1.sqlite", "/data/db2.sqlite"] },
+          {},
+          {},
+        ),
+      ).toThrow(/At most one database/i);
     });
 
     it("should map sqliteNative arguments with extensions", () => {

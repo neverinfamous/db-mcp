@@ -208,6 +208,48 @@ function buildEnableTriggerWhereClause(
   return { ok: true, whereClause: `${rowidAlias} = NEW.${rowidAlias}` };
 }
 
+async function executeVersioningDdlAtomic(
+  adapter: SqliteAdapter,
+  safeTable: string,
+  hasVersionColumn: boolean,
+  dbTriggerSql: string,
+): Promise<void> {
+  const savepointName = `enable_ver_${String(Date.now())}_${String(Math.floor(Math.random() * 10000))}`;
+  let hasSavepoint = false;
+  try {
+    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+    hasSavepoint = true;
+  } catch {
+    // Best-effort if savepoints are unsupported
+  }
+
+  try {
+    if (!hasVersionColumn) {
+      await adapter.executeWriteQuery(
+        `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;`,
+      );
+    } else {
+      await adapter.executeWriteQuery(
+        `UPDATE ${safeTable} SET _version = 1 WHERE _version IS NULL;`,
+      );
+    }
+    await adapter.executeWriteQuery(dbTriggerSql.trim());
+    if (hasSavepoint) {
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+    }
+  } catch (error: unknown) {
+    if (hasSavepoint) {
+      try {
+        await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+        await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+      } catch {
+        // Ignore savepoint cleanup error
+      }
+    }
+    throw error;
+  }
+}
+
 async function applyVersioningToTable(
   adapter: SqliteAdapter,
   inputTable: string,
@@ -253,20 +295,16 @@ async function applyVersioningToTable(
   );
   if (!whereRes.ok) return whereRes.errorResponse;
 
-  if (!hasVersionColumn) {
-    await adapter.executeWriteQuery(
-      `ALTER TABLE ${safeTable} ADD COLUMN _version INTEGER NOT NULL DEFAULT 1;`,
-    );
-  } else {
-    await adapter.executeWriteQuery(
-      `UPDATE ${safeTable} SET _version = 1 WHERE _version IS NULL;`,
-    );
-  }
-
   const triggerBody = `AFTER UPDATE ON ${safeUnqualifiedTable}\nFOR EACH ROW\nWHEN NEW._version = OLD._version\nBEGIN\n  UPDATE ${safeUnqualifiedTable} SET _version = OLD._version + 1 WHERE ${whereRes.whereClause};\nEND;`;
   const dbTriggerSql = `CREATE TRIGGER IF NOT EXISTS ${dbTriggerName}\n${triggerBody}`;
   const displayTriggerSql = `CREATE TRIGGER IF NOT EXISTS ${safeTriggerName}\n${triggerBody}`;
-  await adapter.executeWriteQuery(dbTriggerSql.trim());
+
+  await executeVersioningDdlAtomic(
+    adapter,
+    safeTable,
+    hasVersionColumn,
+    dbTriggerSql,
+  );
   adapter.clearSchemaCache();
 
   const sql = !hasVersionColumn

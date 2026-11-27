@@ -29,6 +29,7 @@ import {
   suggestTableName,
 } from "../../src/utils/errors/index.js";
 import { sanitizeErrorMessage } from "../../src/utils/errors/format.js";
+import { redactString } from "../../src/utils/redaction.js";
 import {
   validateAggregateFunction,
   validateSafeExpression,
@@ -559,12 +560,20 @@ describe("Pass 7 redaction & safe expression hardening", () => {
     expect(() => validateSafeExpression('"order" > 0')).not.toThrow();
   });
 
-  it("redacts JSON-quoted credentials and safely formats bigint/Uint8Array details", () => {
+  it("redacts JSON-quoted credentials, Bearer header chains, and safely formats bigint/Uint8Array details", () => {
     const jsonErr = sanitizeErrorMessage(
       'Config failure {"password": "hunter2", "cipher_key": "0xdeadbeef"}',
     );
     expect(jsonErr).not.toContain("hunter2");
     expect(jsonErr).not.toContain("0xdeadbeef");
+
+    const authBearer = sanitizeErrorMessage(
+      "Header rejected: Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretPayload",
+    );
+    expect(authBearer).not.toContain("secretPayload");
+
+    const tokenBearer = redactString("token: Bearer topSecretJwtValue123");
+    expect(tokenBearer).not.toContain("topSecretJwtValue123");
 
     const formatted = formatHandlerError(
       new ValidationError("bad payload", "ERR", {

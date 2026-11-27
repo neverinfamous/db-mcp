@@ -576,6 +576,20 @@ describe("SandboxPool", () => {
         );
         expect(dynamicPropRes.success).toBe(true);
         expect(dynamicPropRes.result).toBe("undefined");
+
+        const importExprRes = await testSandbox.execute(
+          'return await import("node:fs");',
+          {},
+        );
+        expect(importExprRes.success).toBe(false);
+        expect(importExprRes.error).toContain("ImportExpression");
+
+        const metaPropRes = await testSandbox.execute(
+          "return import.meta;",
+          {},
+        );
+        expect(metaPropRes.success).toBe(false);
+        expect(metaPropRes.error).toMatch(/MetaProperty|outside a module/i);
       } finally {
         testSandbox.dispose();
       }

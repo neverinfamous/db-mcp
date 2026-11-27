@@ -10,6 +10,7 @@ import { loadConfigFile } from "../config-loader.js";
 import { resolveServerConfig, getSafeConfig } from "../core/start.js";
 
 import { ConfigOptionsSchema, isSensitiveConfigKey, setConfigValue } from "../core/config.js";
+import { redactString } from "../../utils/redaction.js";
 import { registerInitCommand } from "./init.js";
 
 export function registerConfigCommand(program: Command): void {
@@ -95,11 +96,11 @@ export function registerConfigCommand(program: Command): void {
 
         const displayValue = isSensitiveConfigKey(result.key)
           ? "***REDACTED***"
-          : result.value;
+          : redactString(String(result.value));
         if (isJson) {
           outputJson({ success: true, key: result.key, value: displayValue, filepath: result.filepath });
         } else if (!isQuiet) {
-          console.error(pc.green(`✔ Set ${result.key} to ${String(displayValue)} in ${result.filepath}`));
+          console.error(pc.green(`✔ Set ${result.key} to ${displayValue} in ${result.filepath}`));
         }
         process.exit(ExitCode.SUCCESS);
       } catch (error) {

@@ -6,6 +6,7 @@
  * comparing them directly against the raw tool responses.
  */
 
+import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -22,7 +23,7 @@ import {
 
 const AUDIT_PORT_BASE = 3180;
 const AUDIT_FILTER = "core,transactions,introspection,schema";
-const logPath = join(tmpdir(), "sqlite-audit-summary-shared.db");
+const logPath = join(tmpdir(), `sqlite-audit-summary-${randomUUID()}.db`);
 
 test.describe.configure({ mode: "serial" });
 
@@ -44,7 +45,11 @@ test.describe("Audit Token Summary Accuracy", () => {
 
   test.afterAll(async () => {
     await stopServer(AUDIT_PORT_BASE + 1);
-    await rm(logPath, { force: true }).catch(() => {});
+    await Promise.all([
+      rm(logPath, { force: true }).catch(() => {}),
+      rm(`${logPath}-wal`, { force: true }).catch(() => {}),
+      rm(`${logPath}-shm`, { force: true }).catch(() => {}),
+    ]);
   });
 
   test("sqlite://audit summary accurately aggregates tool token estimates", async () => {
@@ -77,18 +82,29 @@ test.describe("Audit Token Summary Accuracy", () => {
           (expectedTokensByTool[t.name] || 0) + tokens;
       }
 
-      await new Promise((r) => setTimeout(r, 150));
-
-      // Read the audit resource
-      const resource = await client.readResource({ uri: "sqlite://audit" });
-      expect(resource.contents).toBeDefined();
-
-      const body = yaml.parse((resource.contents[0] as any).text!) as {
+      let body: {
         entries: Array<{
           tool: string;
           tokenEstimate?: number;
         }>;
-      };
+      } = { entries: [] };
+      await expect
+        .poll(
+          async () => {
+            const resource = await client.readResource({ uri: "sqlite://audit" });
+            if (!resource.contents) return false;
+            body = yaml.parse((resource.contents[0] as any).text!) as {
+              entries: Array<{
+                tool: string;
+                tokenEstimate?: number;
+              }>;
+            };
+            const toolsSeen = new Set(body.entries.map((e) => e.tool));
+            return toolsToCall.every((t) => toolsSeen.has(t.name));
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
 
       // Compute topTools distribution locally since sqlite://audit doesn't return summary object
       const aggregatedTokens: Record<string, number> = {};
@@ -132,11 +148,20 @@ test.describe("Audit Token Summary Accuracy", () => {
       const highCostEstimate = (snapshotPayload._meta as any).tokenEstimate;
       expect(highCostEstimate).toBeGreaterThan(50);
 
-      // Flush delay
-      await new Promise((r) => setTimeout(r, 150));
-
-      const resource = await client.readResource({ uri: "sqlite://audit" });
-      const body = yaml.parse((resource.contents[0] as any).text!) as any;
+      let body: any = { entries: [] };
+      await expect
+        .poll(
+          async () => {
+            const resource = await client.readResource({ uri: "sqlite://audit" });
+            if (!resource.contents) return 0;
+            body = yaml.parse((resource.contents[0] as any).text!) as any;
+            return body.entries.filter(
+              (e: { tool: string }) => e.tool === "sqlite_schema_snapshot",
+            ).length;
+          },
+          { timeout: 5000 },
+        )
+        .toBeGreaterThanOrEqual(4);
 
       // Compute topTools distribution locally
       const aggregatedTokens: Record<string, number> = {};

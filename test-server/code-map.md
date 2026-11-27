@@ -149,7 +149,10 @@ src/
 ├── transports/
 │   └── http/
 │       ├── transport.ts            # Streamable HTTP transport (`/mcp`, `/health`, `/metrics`)
-│       ├── session.ts              # Session management (stateful + stateless modes)
+│       ├── transport-helpers.ts    # Trust proxy, security headers, CORS, rate limit & body parser setup
+│       ├── session.ts              # Session management barrel (stateful + stateless modes)
+│       ├── sessions/               # Session lifecycle handlers (mutex, stateful, stateful-helpers, stateless)
+│       ├── redis-store.ts          # Optional Redis rate-limit & session store integration
 │       ├── middleware.ts            # Security headers, rate limiting, CORS, body parsing, DNS rebinding guard
 │       ├── oauth.ts                # OAuth 2.1 integration middleware
 │       ├── type-adapters.ts        # Express→Node.js HTTP type bridges
@@ -172,7 +175,7 @@ src/
 │   │   ├── single-arg/             # Single-argument (args.length === 1) normalization
 │   │   ├── array-mapping/          # Phase runner, trailing options vs object-param disambiguation, options merge
 │   │   ├── condition-options/      # getConditionOptionKeys() per-group allowed trailing option key sets
-│   │   └── groups/                 # Per-group positional normalizers (schema, core, introspection, admin, text, stats, window, geo, json, vector)
+│   │   └── groups/                 # Per-group positional normalizers (schema, core, introspection, admin, text, stats, window, geo, json, vector, transactions)
 │   ├── security.ts                 # Code validation (blocked patterns, injection prevention)
 │   ├── types.ts                    # Sandbox TypeScript types
 │   └── index.ts                    # Barrel
@@ -538,14 +541,16 @@ catch (error) {
 | `transactions-nested.spec.ts`                  | Nested savepoint data correctness (~4 tests)                                                                                                               |
 | `integration-workflows.spec.ts`                | Cross-group pipelines (~8 tests)                                                                                                                           |
 | `payloads-*.spec.ts`                           | Per-group payload correctness (core, json, text, fts, stats, vector, geo, admin, introspection, migration, spatialite, transactions, window, virtual, csv) |
-| `auth.spec.ts`                                 | Static bearer token authentication (`MCP_AUTH_TOKEN`)                                                                                                      |
+| `auth.spec.ts`, `oauth-scopes.spec.ts`        | Static bearer token authentication (`MCP_AUTH_TOKEN`) and granular OAuth scopes                                                                         |
 | `oauth-discovery.spec.ts`                      | OAuth 2.1 and RFC 9728 metadata                                                                                                                            |
 | `health.spec.ts`                               | Health endpoint verification                                                                                                                               |
 | `security.spec.ts`                             | Security header assertions, HSTS                                                                                                                           |
 | `sessions.spec.ts`, `session-advanced.spec.ts` | Session management (cross-protocol, sequential isolation, post-DELETE)                                                                                     |
-| `streaming.spec.ts`, `streamable-http.spec.ts` | Streamable HTTP SSE streaming verification                                                                                                                 |
+| `streaming.spec.ts`, `streamable-http.spec.ts`, `progress-notifications.spec.ts` | Streamable HTTP SSE streaming and progress notifications                                                 |
 | `rate-limiting.spec.ts`                        | 429 burst, Retry-After header, health exemption                                                                                                            |
 | `protocols.spec.ts`                            | Transport protocol tests                                                                                                                                   |
 | `stateless.spec.ts`                            | Stateless mode tests                                                                                                                                       |
-| `tools.spec.ts`                                | Core tool listing and invocation                                                                                                                           |
+| `subscriptions.spec.ts`                        | MCP resource subscriptions and schema change notifications                                                                                                 |
+| `tools.spec.ts`, `tool-filter.spec.ts`         | Core tool listing, invocation, and `--tool-filter` runtime filtering                                                                                       |
+| `audit-log.spec.ts`, `audit-backup.spec.ts`, `audit-token-summary.spec.ts` | Audit SystemDb logging, pre-mutation DDL backup/diff/restore, and token summary accuracy                   |
 | `native.spec.ts`, `wasm.spec.ts`               | Backend-specific tests                                                                                                                                     |

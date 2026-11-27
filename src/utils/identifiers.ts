@@ -232,7 +232,7 @@ export function validateColumnType(type: string): string {
 export function sanitizeIdentifier(name: string): string {
   // Handle schema.table notation by quoting parts independently
   const parsed = parseTableReference(name);
-  if (parsed.schema) {
+  if (parsed.schema !== undefined) {
     validateIdentifier(parsed.schema);
     validateIdentifier(parsed.table);
     return `"${parsed.schema.replace(/"/g, '""')}"."${parsed.table.replace(/"/g, '""')}"`;

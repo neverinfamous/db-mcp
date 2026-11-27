@@ -347,49 +347,47 @@ describe("SchemaManager", () => {
 
   describe("cache expiration", () => {
     it("should expire and re-fetch cache after TTL", async () => {
-      const originalDateNow = Date.now;
       let currentTime = 1000000;
 
       // Mock Date.now
       vi.spyOn(Date, "now").mockImplementation(() => currentTime);
+      try {
+        mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+          if (sql.includes("WHERE type IN ('table', 'view')")) {
+            return { rows: [{ name: "users", type: "table", sql: "" }] };
+          }
+          if (sql.includes("pragma_table_info")) {
+            return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+          }
+          return { rows: [] };
+        });
 
-      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("WHERE type IN ('table', 'view')")) {
-          return { rows: [{ name: "users", type: "table", sql: "" }] };
-        }
-        if (sql.includes("pragma_table_info")) {
-          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
-        }
-        return { rows: [] };
-      });
+        // First call - populates cache
+        await schemaManager.listTables();
+        const callCount1 = mockExecuteReadQuery.mock.calls.length;
+        expect(callCount1).toBeGreaterThan(0);
 
-      // First call - populates cache
-      await schemaManager.listTables();
-      const callCount1 = mockExecuteReadQuery.mock.calls.length;
-      expect(callCount1).toBeGreaterThan(0);
+        // Second call within TTL - uses cache
+        mockExecuteReadQuery.mockClear();
+        await schemaManager.listTables();
+        expect(mockExecuteReadQuery).not.toHaveBeenCalled();
 
-      // Second call within TTL - uses cache
-      mockExecuteReadQuery.mockClear();
-      await schemaManager.listTables();
-      expect(mockExecuteReadQuery).not.toHaveBeenCalled();
+        // Advance time past TTL (default is 30000ms)
+        currentTime += 31000;
 
-      // Advance time past TTL (default is 30000ms)
-      currentTime += 31000;
-
-      const cacheBefore = metrics.getCacheSnapshot();
-      // Third call after TTL - re-fetches and records both eviction and miss
-      const callCount2 = mockExecuteReadQuery.mock.calls.length;
-      await schemaManager.listTables();
-      expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(
-        callCount2,
-      );
-      const cacheAfter = metrics.getCacheSnapshot();
-      expect(cacheAfter.evictions).toBeGreaterThanOrEqual(cacheBefore.evictions + 1);
-      expect(cacheAfter.misses).toBeGreaterThanOrEqual(cacheBefore.misses + 1);
-
-      // Restore
-      Date.now = originalDateNow;
-      vi.restoreAllMocks();
+        const cacheBefore = metrics.getCacheSnapshot();
+        // Third call after TTL - re-fetches and records both eviction and miss
+        const callCount2 = mockExecuteReadQuery.mock.calls.length;
+        await schemaManager.listTables();
+        expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(
+          callCount2,
+        );
+        const cacheAfter = metrics.getCacheSnapshot();
+        expect(cacheAfter.evictions).toBeGreaterThanOrEqual(cacheBefore.evictions + 1);
+        expect(cacheAfter.misses).toBeGreaterThanOrEqual(cacheBefore.misses + 1);
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it("guards METADATA_CACHE_TTL_MS parsing and expires immediately when TTL is 0", async () => {

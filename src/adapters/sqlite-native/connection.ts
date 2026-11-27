@@ -91,25 +91,28 @@ export async function connectNativeDb(
   }
 
   const sqliteConfig = config;
+  let db: BetterSqliteDb | undefined;
+  let connected = false;
 
   try {
     // SECURITY: operator-controlled only, never from user input
     const filePath =
       sqliteConfig.filePath ?? sqliteConfig.connectionString ?? ":memory:";
-    const db = await openNativeDatabase(sqliteConfig, filePath, log);
-    db.pragma("trusted_schema = OFF");
+    const openedDb = await openNativeDatabase(sqliteConfig, filePath, log);
+    db = openedDb;
+    openedDb.pragma("trusted_schema = OFF");
 
-    applyOptions(db, sqliteConfig.options, log);
+    applyOptions(openedDb, sqliteConfig.options, log);
 
     autoEnableWal(
-      { runPragma: (pragma) => db.pragma(pragma) },
+      { runPragma: (pragma) => openedDb.pragma(pragma) },
       filePath,
       sqliteConfig.options,
       log,
     );
 
     detectAndSetJsonbSupport(() => {
-      const versionResult = db
+      const versionResult = openedDb
         .prepare<unknown[], SqliteVersionRow>("SELECT sqlite_version()")
         .get();
       return versionResult?.["sqlite_version()"] ?? "0.0.0";
@@ -118,8 +121,16 @@ export async function connectNativeDb(
     runInitializationSql(db, sqliteConfig.initializationSql, log);
 
     const schemaManager = new SchemaManager(adapter);
+    connected = true;
     return { db, schemaManager, sqliteConfig };
   } catch (error: unknown) {
+    if (db !== undefined && !connected) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort cleanup of partially initialized handle
+      }
+    }
     let rawMsg = error instanceof Error ? error.message : String(error);
     const encKey = sqliteConfig.options?.encryptionKey;
     if (encKey !== undefined && encKey !== "") {

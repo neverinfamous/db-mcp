@@ -99,29 +99,33 @@ export async function connectSqliteDatabase(
     );
   }
 
+  let db: Database | undefined;
+  let connected = false;
+
   try {
     const sqlJsInstance = await getSqlJs();
     // SECURITY: operator-controlled only, never from user input
     const filePath = config.filePath ?? config.connectionString ?? ":memory:";
-    const db = await openSqlJsDatabase(sqlJsInstance, filePath);
-    db.run("PRAGMA trusted_schema = OFF");
+    const openedDb = await openSqlJsDatabase(sqlJsInstance, filePath);
+    db = openedDb;
+    openedDb.run("PRAGMA trusted_schema = OFF");
 
     if (config.options) {
       applyCommonPragmas(
-        { runPragma: (pragma) => db.run(`PRAGMA ${pragma}`) },
+        { runPragma: (pragma) => openedDb.run(`PRAGMA ${pragma}`) },
         config.options,
       );
     }
 
     autoEnableWal(
-      { runPragma: (pragma) => db.run(`PRAGMA ${pragma}`) },
+      { runPragma: (pragma) => openedDb.run(`PRAGMA ${pragma}`) },
       filePath,
       config.options,
       log,
     );
 
     detectAndSetJsonbSupport(() => {
-      const versionResult = db.exec("SELECT sqlite_version()");
+      const versionResult = openedDb.exec("SELECT sqlite_version()");
       const v = versionResult[0]?.values[0]?.[0];
       return typeof v === "string" ? v : "0.0.0";
     }, log);
@@ -129,9 +133,17 @@ export async function connectSqliteDatabase(
     runSqliteInitializationSql(db, config.initializationSql);
 
     const schemaManager = new SchemaManager(adapter);
+    connected = true;
 
     return { db, sqlJsInstance, schemaManager };
   } catch (error: unknown) {
+    if (db !== undefined && !connected) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort cleanup of partially initialized handle
+      }
+    }
     const message = error instanceof Error ? error.message : String(error);
     log.error(`Failed to connect to SQLite: ${message}`, {
       code: ERROR_CODES.DB.CONNECT_FAILED.full,

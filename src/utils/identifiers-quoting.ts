@@ -202,7 +202,7 @@ export function parseTableReference(ref: string): {
     } else {
       if (char === '"' || char === "'" || char === "`" || char === "[") {
         inQuote = char;
-      } else if (char === ".") {
+      } else if (char === "." && i > 0) {
         return {
           schema: unquoteIdentifier(ref.substring(0, i)),
           table: unquoteIdentifier(ref.substring(i + 1)),

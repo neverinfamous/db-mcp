@@ -9,6 +9,7 @@
  * 5. Tools return structured error when backup is not enabled
  */
 
+import { randomUUID } from "node:crypto";
 import { rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 test.describe.configure({ mode: "serial" });
 
 const BACKUP_PORT_BASE = 3160;
-const sharedDir = join(tmpdir(), "sqlite-backup-e2e-shared");
+const sharedDir = join(tmpdir(), `sqlite-backup-e2e-${randomUUID()}`);
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null;

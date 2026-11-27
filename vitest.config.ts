@@ -15,6 +15,7 @@ const BASE_EXCLUDE = [
 const ISOLATED_MOCK_TESTS = [
   "src/auth/tests/authorization-server-discovery.test.ts",
   "src/auth/tests/token-validator.test.ts",
+  "src/cli/core/__tests__/config.test.ts",
   "src/utils/__tests__/security-utils.test.ts",
   "tests/adapters/database-adapter-base.test.ts",
   "tests/adapters/registration.test.ts",

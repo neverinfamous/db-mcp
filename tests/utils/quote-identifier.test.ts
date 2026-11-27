@@ -80,10 +80,17 @@ describe("Security: quoteIdentifier", () => {
       );
     });
 
-    it("should reject empty schema or table parts in dotted references", () => {
-      for (const bad of [".users", "main.", '""."users"', '"main".""']) {
+    it("should reject empty schema or table parts in dotted references while preserving leading-dot identifiers", () => {
+      expect(quoteIdentifier(".leading_dot")).toBe('".leading_dot"');
+      for (const bad of ["main.", '""."users"', '"main".""']) {
         expect(() => quoteIdentifier(bad)).toThrow(InvalidIdentifierError);
       }
+      expect(() => sanitizeIdentifiers([".users"])).toThrow(
+        InvalidIdentifierError,
+      );
+      expect(() => sanitizeIdentifiers(['""."users"'])).toThrow(
+        InvalidIdentifierError,
+      );
     });
 
     it("should allow and quote identifiers with special characters", () => {

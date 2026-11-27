@@ -435,21 +435,24 @@ export async function setupOAuth(
   } catch (error: unknown) {
     // F-2: If discovery fails, only proceed if explicit JWKS URI is provided.
     // Never silently accept mismatched metadata — fail closed.
+    if (!state.config.oauth.jwksUri || !state.config.oauth.issuer) {
+      logger.error(
+        "OAuth discovery failed and explicit jwksUri/issuer were not provided. Hard failing to prevent spoofed token acceptance.",
+        {
+          code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
+          error: error instanceof Error ? error : undefined,
+        },
+      );
+      throw error;
+    }
+
     logger.warning(
-      "Authorization server discovery failed. OAuth validation disabled.",
+      "Authorization server discovery failed; falling back to explicit jwksUri and issuer.",
       {
         code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
         error: error instanceof Error ? error : undefined,
       },
     );
-
-    if (!state.config.oauth.jwksUri || !state.config.oauth.issuer) {
-      logger.error(
-        "OAuth discovery failed and explicit jwksUri/issuer were not provided. Hard failing to prevent spoofed token acceptance.",
-        { code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full },
-      );
-      throw error;
-    }
 
     state.tokenValidator = new TokenValidator({
       jwksUri: state.config.oauth.jwksUri,

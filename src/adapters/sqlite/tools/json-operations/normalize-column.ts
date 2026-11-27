@@ -86,6 +86,21 @@ async function executeNormalizeBatches(
     jsonbBatchRes.firstBatchError ??
     textBatchRes.firstBatchError;
 
+  if (
+    input.expectedVersion !== undefined &&
+    (jsonbBatchRes.versionConflict || textBatchRes.versionConflict)
+  ) {
+    throw new ConflictError(
+      firstError ??
+        `Version conflict or missing row during normalization (expectedVersion ${input.expectedVersion}).`,
+      "CONFLICT_ERROR",
+      {
+        conflictType: "version_mismatch_or_not_found",
+        suggestion: "Re-read row versions and retry normalization.",
+      },
+    );
+  }
+
   const result: Record<string, unknown> = {
     success: true,
     message: `Normalized ${normalizedCount} rows`,

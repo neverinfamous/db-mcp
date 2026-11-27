@@ -201,6 +201,9 @@ function validateAst(
   if (nodeType === "WithStatement") {
     throw new ValidationError("'with' statements are forbidden in sandbox code.");
   }
+  if (nodeType === "ImportExpression" || nodeType === "MetaProperty") {
+    throw new ValidationError(`'${nodeType}' is forbidden in sandbox code.`);
+  }
   if (nodeType === "MemberExpression") {
     validateMemberExpression(node);
   }

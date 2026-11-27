@@ -100,18 +100,19 @@ describe("Stateful Sessions", () => {
     });
 
     it("should clear idle sessions on sweep", () => {
-      vi.useFakeTimers();
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
       const timer = setupStatefulEndpoints(mockState);
+      try {
+        const mockTransport = { close: vi.fn() } as any;
+        mockState.transports.set("idle-sid", mockTransport);
+        mockState.sessionLastActivity.set("idle-sid", Date.now() - 3600000); // 1 hour ago
+        vi.advanceTimersByTime(300000); // 5 minutes
 
-      const mockTransport = { close: vi.fn() } as any;
-      mockState.transports.set("idle-sid", mockTransport);
-      mockState.sessionLastActivity.set("idle-sid", Date.now() - 3600000); // 1 hour ago
-      vi.advanceTimersByTime(300000); // 5 minutes
-
-      expect(mockTransport.close).toHaveBeenCalled();
-
-      clearInterval(timer);
-      vi.useRealTimers();
+        expect(mockTransport.close).toHaveBeenCalled();
+      } finally {
+        clearInterval(timer);
+        vi.useRealTimers();
+      }
     });
   });
 

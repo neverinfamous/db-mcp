@@ -65,17 +65,19 @@ async function handleNewSessionRequest(
   if (!releaseSlot) {
     return;
   }
-  const sessionServer = state.config.serverFactory?.();
-  const targetServer = sessionServer ?? server;
-  const newTransport = createSessionTransport(
-    state,
-    targetServer,
-    req.auth?.sub,
-    touchSession,
-    sessionServer !== undefined,
-    releaseSlot,
-  );
+  let sessionServer: McpServer | undefined;
+  let newTransport: StreamableHTTPServerTransport | undefined;
   try {
+    sessionServer = state.config.serverFactory?.();
+    const targetServer = sessionServer ?? server;
+    newTransport = createSessionTransport(
+      state,
+      targetServer,
+      req.auth?.sub,
+      touchSession,
+      sessionServer !== undefined,
+      releaseSlot,
+    );
     if (sessionServer !== undefined) {
       await sessionServer.connect(newTransport);
     } else {
@@ -94,7 +96,7 @@ async function handleNewSessionRequest(
     releaseSlot();
     if (
       sessionServer !== undefined &&
-      (!newTransport.sessionId || !state.transports.has(newTransport.sessionId))
+      (!newTransport?.sessionId || !state.transports.has(newTransport.sessionId))
     ) {
       await sessionServer.close().catch(() => undefined);
     }

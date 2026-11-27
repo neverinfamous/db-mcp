@@ -164,6 +164,7 @@ export interface BatchExecutionCounts {
   normalizedDelta: number;
   errorDelta: number;
   firstBatchError: string | undefined;
+  versionConflict: boolean;
 }
 
 async function tryExecutePkBatchUpdate(
@@ -259,6 +260,7 @@ async function executeFallbackUpdateBatch(
   let normalizedDelta = 0;
   let errorDelta = 0;
   let firstBatchError: string | undefined;
+  let versionConflict = false;
 
   await batch.reduce<Promise<void>>(async (chain, u) => {
     await chain;
@@ -279,6 +281,9 @@ async function executeFallbackUpdateBatch(
         normalizedDelta += affected;
       } else {
         errorDelta++;
+        if (expectedVersion !== undefined) {
+          versionConflict = true;
+        }
         firstBatchError ??=
           expectedVersion !== undefined
             ? `Version conflict or row not found for expectedVersion ${expectedVersion}`
@@ -291,7 +296,7 @@ async function executeFallbackUpdateBatch(
     }
   }, Promise.resolve());
 
-  return { normalizedDelta, errorDelta, firstBatchError };
+  return { normalizedDelta, errorDelta, firstBatchError, versionConflict };
 }
 
 export async function executeNormalizedColumnBatch(
@@ -312,6 +317,7 @@ export async function executeNormalizedColumnBatch(
   let normalizedDelta = 0;
   let errorDelta = 0;
   let firstBatchError: string | undefined;
+  let versionConflict = false;
 
   const versionUpdate =
     expectedVersion !== undefined ? ", _version = _version + 1" : "";
@@ -345,6 +351,9 @@ export async function executeNormalizedColumnBatch(
         normalizedDelta += batchRes.rowsAffected;
         if (batchRes.rowsAffected < batch.length) {
           errorDelta += batch.length - batchRes.rowsAffected;
+          if (expectedVersion !== undefined) {
+            versionConflict = true;
+          }
           firstBatchError ??=
             expectedVersion !== undefined
               ? `Version conflict or missing row during batch update (expected ${batch.length}, updated ${batchRes.rowsAffected})`
@@ -367,8 +376,9 @@ export async function executeNormalizedColumnBatch(
     );
     normalizedDelta += fallbackCounts.normalizedDelta;
     errorDelta += fallbackCounts.errorDelta;
+    versionConflict ||= fallbackCounts.versionConflict;
     firstBatchError ??= fallbackCounts.firstBatchError;
   }, Promise.resolve());
 
-  return { normalizedDelta, errorDelta, firstBatchError };
+  return { normalizedDelta, errorDelta, firstBatchError, versionConflict };
 }

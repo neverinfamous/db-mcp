@@ -152,6 +152,35 @@ export class AuthorizationServerDiscovery {
     return await response.json();
   }
 
+  private validateOptionalMetadataFields(
+    m: Partial<AuthorizationServerMetadata>,
+  ): void {
+    if (
+      "scopes_supported" in m &&
+      m.scopes_supported !== undefined &&
+      (!Array.isArray(m.scopes_supported) ||
+        !m.scopes_supported.every((s) => typeof s === "string"))
+    ) {
+      throw new DbMcpError(
+        "Invalid field: scopes_supported must be a string array",
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+
+    if (
+      "registration_endpoint" in m &&
+      m.registration_endpoint !== undefined &&
+      typeof m.registration_endpoint !== "string"
+    ) {
+      throw new DbMcpError(
+        "Invalid field: registration_endpoint must be a string",
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+  }
+
   /**
    * Validate required metadata fields per RFC 8414
    */
@@ -183,6 +212,8 @@ export class AuthorizationServerDiscovery {
         ErrorCategory.VALIDATION,
       );
     }
+
+    this.validateOptionalMetadataFields(m);
 
     try {
       new URL(m.issuer);
