@@ -197,9 +197,15 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
         });
       });
 
-      const cleanEnv = { ...process.env };
+      const cleanEnv: NodeJS.ProcessEnv = { ...process.env, LOG_LEVEL: "info" };
       delete cleanEnv["DB_ENCRYPTION_KEY"];
+      for (const key of Object.keys(cleanEnv)) {
+        if (key.startsWith("DB_MCP_") || key.startsWith("SQLITE_")) {
+          delete cleanEnv[key];
+        }
+      }
 
+      let stdinClosed = false;
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         const child = spawn(
           "node",
@@ -214,34 +220,52 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
             "--port",
             String(freePort),
           ],
-          { env: cleanEnv, cwd: tempDir, stdio: ["pipe", "pipe", "pipe"] },
+          {
+            env: cleanEnv,
+            cwd: tempDir,
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          },
         );
 
         let stderrBuf = "";
-        let stdinClosed = false;
-        const killTimer = setTimeout(() => {
+        let eofTimer: ReturnType<typeof setTimeout> | undefined;
+        const clearTimers = (): void => {
+          clearTimeout(startupTimer);
+          if (eofTimer !== undefined) {
+            clearTimeout(eofTimer);
+          }
+        };
+
+        const startupTimer = setTimeout(() => {
           child.kill("SIGKILL");
-          reject(new Error(`stdio process hung after stdin EOF:\n${stderrBuf}`));
-        }, 10_000);
+          reject(new Error(`stdio process failed to start within 20s:\n${stderrBuf}`));
+        }, 20_000);
 
         child.stderr?.on("data", (chunk: Buffer) => {
           stderrBuf += chunk.toString("utf8");
           if (!stdinClosed && stderrBuf.includes("started (stdio transport)")) {
             stdinClosed = true;
+            clearTimeout(startupTimer);
+            eofTimer = setTimeout(() => {
+              child.kill("SIGKILL");
+              reject(new Error(`stdio process hung after stdin EOF:\n${stderrBuf}`));
+            }, 10_000);
             child.stdin?.end();
           }
         });
         child.stdout?.resume();
         child.on("error", (err) => {
-          clearTimeout(killTimer);
+          clearTimers();
           reject(err);
         });
         child.on("exit", (code) => {
-          clearTimeout(killTimer);
+          clearTimers();
           resolve(code);
         });
       });
 
+      expect(stdinClosed).toBe(true);
       expect(exitCode).toBe(ExitCode.SUCCESS);
     });
   });
