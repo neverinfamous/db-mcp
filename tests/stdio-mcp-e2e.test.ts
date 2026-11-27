@@ -316,11 +316,15 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
             },
           );
           expect(res.isError, `${tc.name} returned isError`).toBeFalsy();
-          await new Promise((r) => setTimeout(r, 50));
-          expect(
-            events.length,
-            `${tc.name} expected >= ${tc.minEvents} progress events, got ${events.length}`,
-          ).toBeGreaterThanOrEqual(tc.minEvents);
+          await vi.waitFor(
+            () => {
+              expect(
+                events.length,
+                `${tc.name} expected >= ${tc.minEvents} progress events, got ${events.length}`,
+              ).toBeGreaterThanOrEqual(tc.minEvents);
+            },
+            { timeout: 2500 },
+          );
         }
       } finally {
         await client.close();
@@ -349,11 +353,12 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
       );
 
       const waitForNotifications = async (expected: string[]): Promise<void> => {
-        const deadline = Date.now() + 2500;
-        while (notifications.length < expected.length && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
-        expect([...notifications].sort()).toEqual([...expected].sort());
+        await vi.waitFor(
+          () => {
+            expect([...notifications].sort()).toEqual([...expected].sort());
+          },
+          { timeout: 2500 },
+        );
       };
 
       try {

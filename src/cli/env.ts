@@ -85,30 +85,35 @@ function parseOAuthEnv(
   return oauth;
 }
 
+function parseOptBoolEnv(
+  val: string | undefined,
+): boolean | undefined {
+  if (val === "true") return true;
+  if (val === "false") return false;
+  return undefined;
+}
+
 function parseAuditEnv(
   env: z.infer<typeof EnvSchema>,
 ): AuditConfigLayer | undefined {
   const auditLog = nonBlankEnv(env.AUDIT_LOG);
-  const auditRedact = env.AUDIT_REDACT;
-  const auditReads = env.AUDIT_READS;
-  const auditBackup = env.AUDIT_BACKUP;
-  const auditBackupData = env.AUDIT_BACKUP_DATA;
-  const hasBackupEnabled =
-    auditBackup === "true" || auditBackup === "false";
-  const hasBackupData =
-    auditBackupData === "true" || auditBackupData === "false";
+  const auditRedact = parseOptBoolEnv(env.AUDIT_REDACT);
+  const auditReads = parseOptBoolEnv(env.AUDIT_READS);
+  const auditBackup = parseOptBoolEnv(env.AUDIT_BACKUP);
+  const auditBackupData = parseOptBoolEnv(env.AUDIT_BACKUP_DATA);
 
   if (
     !auditLog &&
     auditRedact === undefined &&
     auditReads === undefined &&
-    !hasBackupEnabled &&
-    !hasBackupData
+    auditBackup === undefined &&
+    auditBackupData === undefined
   ) {
     return undefined;
   }
 
-  const hasBackupCfg = hasBackupEnabled || hasBackupData;
+  const hasBackupCfg =
+    auditBackup !== undefined || auditBackupData !== undefined;
   return {
     ...(auditLog
       ? {
@@ -116,14 +121,14 @@ function parseAuditEnv(
           logPath: auditLog,
         }
       : {}),
-    ...(auditRedact !== undefined ? { redact: auditRedact !== "false" } : {}),
-    ...(auditReads !== undefined
-      ? { auditReads: auditReads === "true" }
-      : {}),
+    ...(auditRedact !== undefined ? { redact: auditRedact } : {}),
+    ...(auditReads !== undefined ? { auditReads } : {}),
     ...(hasBackupCfg && {
       backup: {
-        ...(hasBackupEnabled ? { enabled: auditBackup === "true" } : {}),
-        ...(hasBackupData ? { includeData: auditBackupData === "true" } : {}),
+        ...(auditBackup !== undefined ? { enabled: auditBackup } : {}),
+        ...(auditBackupData !== undefined
+          ? { includeData: auditBackupData }
+          : {}),
       },
     }),
   };
@@ -145,8 +150,8 @@ export function loadEnvConfig(): McpServerConfigLayer {
   const config: McpServerConfigLayer = {};
   const databases: DatabaseConfig[] = [];
 
-  const host = env.MCP_HOST ?? env.HOST;
-  if (host !== undefined && host.trim() !== "") config.host = host;
+  const host = nonBlankEnv(env.MCP_HOST) ?? nonBlankEnv(env.HOST);
+  if (host !== undefined) config.host = host;
 
   const authToken = env.MCP_AUTH_TOKEN;
   if (authToken !== undefined && authToken.trim() !== "") {
@@ -168,14 +173,15 @@ export function loadEnvConfig(): McpServerConfigLayer {
   const oauth = parseOAuthEnv(env);
   if (oauth) config.oauth = oauth;
 
-  const toolFilter = env.DB_MCP_TOOL_FILTER ?? env.TOOL_FILTER;
-  if (toolFilter !== undefined && toolFilter.trim() !== "") config.toolFilter = toolFilter;
+  const toolFilter =
+    nonBlankEnv(env.DB_MCP_TOOL_FILTER) ?? nonBlankEnv(env.TOOL_FILTER);
+  if (toolFilter !== undefined) config.toolFilter = toolFilter;
 
   const auditConfig = parseAuditEnv(env);
   if (auditConfig) config.audit = auditConfig;
 
-  const sqliteUri = env.SQLITE_DATABASE ?? env.SQLITE_PATH;
-  if (sqliteUri !== undefined && sqliteUri.trim() !== "") {
+  const sqliteUri = nonBlankEnv(env.SQLITE_DATABASE) ?? nonBlankEnv(env.SQLITE_PATH);
+  if (sqliteUri !== undefined) {
     databases.push({ type: "sqlite", connectionString: sqliteUri });
   }
 

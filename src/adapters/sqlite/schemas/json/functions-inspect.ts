@@ -42,23 +42,28 @@ export const extractConditionsFieldSchema = buildValidatedPreprocessSchema(
   "Invalid conditions: expected clean condition objects or array",
 ).optional();
 
+const coerceJsonInspectInt = (val: unknown): unknown => {
+  const coerced = coerceAnalyzeSampleSize(val);
+  return typeof coerced === "symbol" ? val : coerced;
+};
+
 export const extractLimitRegFieldSchema = z.preprocess(
-  coerceAnalyzeSampleSize,
+  coerceJsonInspectInt,
   z.number().optional(),
 );
 
 export const extractLimitFieldSchema = z.preprocess(
-  coerceAnalyzeSampleSize,
+  coerceJsonInspectInt,
   z.number().int().min(1).max(10000).optional(),
 );
 
 export const extractOffsetRegFieldSchema = z.preprocess(
-  coerceAnalyzeSampleSize,
+  coerceJsonInspectInt,
   z.number().optional(),
 );
 
 export const extractOffsetFieldSchema = z.preprocess(
-  coerceAnalyzeSampleSize,
+  coerceJsonInspectInt,
   z.number().int().min(0).optional(),
 );
 
@@ -333,11 +338,11 @@ export const JsonExtractPostPreprocessSchema = z
       })
       .optional(),
     limit: z.preprocess(
-      coerceAnalyzeSampleSize,
+      coerceJsonInspectInt,
       z.number().int().min(1).max(10000).optional().default(100),
     ),
     offset: z.preprocess(
-      coerceAnalyzeSampleSize,
+      coerceJsonInspectInt,
       z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
     ),
   })

@@ -3,15 +3,18 @@ import { ErrorResponseFields } from "../../../utils/errors/error-response-fields
 import { isPlainZeroArgObject } from "../../../codemode/normalization/primitives.js";
 import { buildValidatedPreprocessSchema } from "../../../utils/zod-helpers.js";
 
+const CANONICAL_INT_RE = /^-?(?:0|[1-9]\d*)$/;
+
 /**
- * Coerce string values to numbers for MCP parameter safety.
- * Returns undefined for unparseable values so `.default()` kicks in.
+ * Coerce canonical integer string values to numbers for MCP parameter safety.
  */
 const coerceNumber = (val: unknown): unknown => {
+  if (val === undefined) return undefined;
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (!CANONICAL_INT_RE.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isSafeInteger(num) ? num : val;
   }
   return val;
 };
@@ -124,7 +127,7 @@ const ExecuteCodeInnerValidationSchema = z
     code: z.string().catch(""),
     timeout: z.preprocess(
       coerceNumber,
-      z.number().optional().default(30000),
+      z.number().int().optional().default(30000),
     ),
     readonly: z.boolean().optional().default(false),
   })

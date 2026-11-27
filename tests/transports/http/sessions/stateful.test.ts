@@ -196,12 +196,10 @@ describe("Stateful Sessions", () => {
         (mockState.mcpServer as any).server = { transport: undefined };
         
         await postHandler(req, res);
-        
-        // Wait for the simulated async initialization to populate transports
-        await new Promise(r => setTimeout(r, 10));
-        
-        // After creation, transports map should have the new transport
-        expect(mockState.transports.size).toBe(1);
+
+        await vi.waitFor(() => {
+          expect(mockState.transports.size).toBe(1);
+        });
         const newSid = Array.from(mockState.transports.keys())[0];
         expect(newSid).toBeDefined();
         
@@ -244,7 +242,9 @@ describe("Stateful Sessions", () => {
 
         await postHandler(initReq, createMockRes());
         await postHandler(initReq, createMockRes());
-        await new Promise((r) => setTimeout(r, 15));
+        await vi.waitFor(() => {
+          expect(mockState.transports.size).toBe(2);
+        });
 
         expect(serverFactory).toHaveBeenCalledTimes(2);
         expect(sessionServer1.connect).toHaveBeenCalledTimes(1);

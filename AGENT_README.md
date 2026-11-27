@@ -131,6 +131,7 @@ db-mcp/
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
 │   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
+│   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
 │   ├── build-externals.test.ts            # Built bundle externals smoke test

@@ -132,4 +132,21 @@ describe("CLI Env Config Loader", () => {
     expect(config.audit?.backup?.enabled).toBe(false);
     expect(config.audit?.backup?.includeData).toBe(false);
   });
+
+  it("should ignore blank/non-boolean AUDIT_REDACT/AUDIT_READS and fall back on blank primary env vars", () => {
+    process.env["AUDIT_REDACT"] = "";
+    process.env["AUDIT_READS"] = "   ";
+    process.env["MCP_HOST"] = "";
+    process.env["HOST"] = "127.0.0.1";
+    process.env["DB_MCP_TOOL_FILTER"] = "  ";
+    process.env["TOOL_FILTER"] = "starter";
+    process.env["SQLITE_DATABASE"] = "";
+    process.env["SQLITE_PATH"] = "/tmp/fallback.db";
+
+    const config = loadEnvConfig();
+    expect(config.audit).toBeUndefined();
+    expect(config.host).toBe("127.0.0.1");
+    expect(config.toolFilter).toBe("starter");
+    expect(config.databases?.[0]?.connectionString).toBe("/tmp/fallback.db");
+  });
 });

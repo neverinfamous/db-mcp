@@ -26,7 +26,7 @@ export const coerceNumber = (val: unknown): unknown => {
       .trim()
       .replace(/^([`"'])(.*)\1$/, "$2")
       .trim();
-    if (trimmed === "") return undefined;
+    if (trimmed === "") return val;
     if (/^[+-]?0[xbo]/i.test(trimmed)) return val;
     const num = Number(trimmed);
     if (Number.isNaN(num)) return val;

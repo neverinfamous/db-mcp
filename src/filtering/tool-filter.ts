@@ -347,8 +347,14 @@ export function filterTools(
  * Get the tool filter from environment variable
  */
 export function getToolFilterFromEnv(): ToolFilterConfig {
+  const primary = process.env["DB_MCP_TOOL_FILTER"];
+  const fallback = process.env["TOOL_FILTER"];
   const filterString =
-    process.env["DB_MCP_TOOL_FILTER"] ?? process.env["TOOL_FILTER"] ?? "";
+    primary !== undefined && primary.trim() !== ""
+      ? primary
+      : fallback !== undefined && fallback.trim() !== ""
+        ? fallback
+        : "";
   return parseToolFilter(filterString);
 }
 

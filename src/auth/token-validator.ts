@@ -153,7 +153,10 @@ export class TokenValidator {
       this.jwks = jose.createRemoteJWKSet(parsedJwks, {
         cooldownDuration: 30000, // 30 seconds between retries
         cacheMaxAge: this.jwksCacheTtl * 1000,
-        [jose.customFetch]: createSsrfSafeFetch({ allowLoopback }),
+        [jose.customFetch]: createSsrfSafeFetch({
+          allowLoopback,
+          allowHttp: process.env["ALLOW_HTTP_JWKS"] === "true",
+        }),
       });
 
       this.jwksExpiry = Date.now() + this.jwksCacheTtl * 1000;

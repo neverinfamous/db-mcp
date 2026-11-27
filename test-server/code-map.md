@@ -47,9 +47,11 @@ src/
 ├── types/                          # Core TypeScript types (barrel: types/index.ts)
 │   ├── adapter.ts                  # ToolDefinition, ResourceDefinition, PromptDefinition, AdapterCapabilities
 │   ├── auth.ts                     # OAuthConfig, OAuthScope, TokenClaims, RequestContext
+│   ├── better-sqlite3-multiple-ciphers.d.ts # Ambient declaration for encrypted better-sqlite3 fork
 │   ├── database.ts                 # DatabaseConfig, QueryResult, ColumnInfo, TableInfo, SchemaInfo, IndexInfo
 │   ├── filtering.ts                # ToolGroup, MetaGroup, ToolFilterRule, ToolFilterConfig
 │   ├── server.ts                   # TransportType, McpServerConfig (incl. authToken, oauth)
+│   ├── sqlite-parser.d.ts          # Ambient declaration for sqlite-parser
 │   └── index.ts                    # Barrel — also re-exports error classes from utils/errors
 │
 ├── constants/
@@ -184,6 +186,7 @@ src/
 │   ├── readonly-context.ts         # AsyncLocalStorage readonly barrier for Code Mode calls
 │   ├── auto-return.ts              # Last-expression auto-return transform (IIFE helper)
 │   ├── api.ts                      # sqlite.* API bridge (SqliteApi, createSqliteApi, toolNameToMethodName)
+│   ├── api-constants.ts            # Re-export barrel for API bridge constants
 │   ├── comment-stripper.ts         # Acorn/regex comment stripping helper
 │   ├── api-constants/              # API bridge constants and JSON-RPC codes
 │   ├── normalization/              # Positional & named parameter normalization (split from api.ts)
@@ -208,6 +211,7 @@ src/
 │   ├── sqlite/                     # ── WASM adapter (sql.js) ──
 │   │   ├── sqlite-adapter.ts       # SqliteAdapter class (extends DatabaseAdapter)
 │   │   ├── sqlite-adapter/         # Extracted adapter helpers (lifecycle, schema, transactions, registration)
+│   │   ├── native-db.ts            # Minimal native Database facade type definitions
 │   │   ├── read-write-lock.ts      # Reader-writer lock for HTTP request serialization
 │   │   ├── query-executor.ts       # WASM query execution
 │   │   ├── schema-manager.ts       # Schema cache + metadata (TTL-based)
@@ -222,8 +226,11 @@ src/
 │   │   └── tools/                  # Tool handler files
 │   │
 │   └── sqlite-native/              # ── Native adapter (better-sqlite3) ──
+│       ├── adapter-capabilities.ts      # Native capabilities & health helpers
+│       ├── connection.ts                # Native SQLite connection & SQLCipher key helpers
 │       ├── native-sqlite-adapter.ts     # NativeSqliteAdapter class (extends DatabaseAdapter)
 │       ├── native-query-executor.ts     # Native query execution
+│       ├── schema-methods.ts            # Native schema/table/index introspection helpers
 │       ├── extensions.ts               # Extension loader (CSV, SpatiaLite) — uses findProjectRoot()
 │       ├── transaction-methods.ts      # Transaction state management
 │       ├── registration/               # Extracted tool/resource registration logic

@@ -131,8 +131,8 @@ async function handleDropTable(
     : quoteSingleIdentifier(parsed.table);
 
   try {
-    await cleanupOrphanedFtsTriggers(adapter, parsed, baseTableName, input.table);
     await adapter.executeQuery(`DROP TABLE ${safeTable}`);
+    await cleanupOrphanedFtsTriggers(adapter, parsed, baseTableName, input.table);
     return { success: true, message: `Table '${input.table}' dropped successfully` };
   } catch (error: unknown) {
     return formatHandlerError(error);

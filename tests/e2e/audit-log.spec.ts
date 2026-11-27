@@ -12,7 +12,6 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
 
 import yaml from "yaml";
 import { test, expect } from "@playwright/test";
@@ -47,32 +46,43 @@ async function readAuditLogWithRetry(
   maxAttempts = 100,
   intervalMs = 50,
 ): Promise<Array<Record<string, unknown>>> {
-  for (let i = 0; i < maxAttempts; i++) {
-    try {
-      const db = new Database(path, { readonly: true, timeout: 1000 });
-      let rows: any[] = [];
-      try {
-        const stmt = db.prepare("SELECT * FROM audit_logs ORDER BY timestamp ASC");
-        rows = stmt.all() as any[];
-      } finally {
-        db.close();
-      }
-      if (rows.length > 0) {
-        const mapped: Array<Record<string, unknown>> = rows.map(r => ({
-          ...r,
-          args: r.argsJson ? JSON.parse(r.argsJson) : undefined,
-          scopes: r.scopesJson ? JSON.parse(r.scopesJson) : undefined
-        }));
-        if (!predicate || mapped.some(predicate)) {
-          return mapped;
+  let matchedEntries: Array<Record<string, unknown>> = [];
+  await expect
+    .poll(
+      () => {
+        try {
+          const db = new Database(path, { readonly: true, timeout: 1000 });
+          let rows: any[] = [];
+          try {
+            const stmt = db.prepare("SELECT * FROM audit_logs ORDER BY timestamp ASC");
+            rows = stmt.all() as any[];
+          } finally {
+            db.close();
+          }
+          if (rows.length > 0) {
+            const mapped: Array<Record<string, unknown>> = rows.map((r) => ({
+              ...r,
+              args: r.argsJson ? JSON.parse(r.argsJson) : undefined,
+              scopes: r.scopesJson ? JSON.parse(r.scopesJson) : undefined,
+            }));
+            if (!predicate || mapped.some(predicate)) {
+              matchedEntries = mapped;
+              return true;
+            }
+          }
+        } catch {
+          // DB might not be created yet, or table might not exist
         }
-      }
-    } catch {
-      // DB might not be created yet, or table might not exist
-    }
-    await delay(intervalMs);
-  }
-  throw new Error(`Audit log DB ${path} not found or matching entry missing after ${maxAttempts * intervalMs}ms`);
+        return false;
+      },
+      {
+        message: `Audit log DB ${path} not found or matching entry missing after ${maxAttempts * intervalMs}ms`,
+        timeout: maxAttempts * intervalMs,
+        intervals: [intervalMs],
+      },
+    )
+    .toBe(true);
+  return matchedEntries;
 }
 
 test.describe("Audit Log", () => {
@@ -171,24 +181,17 @@ test.describe("Audit Log", () => {
     // Runs on AUDIT_PORT_BASE + 1 before any write query is sent to it
     const client = await createClient(`http://127.0.0.1:${AUDIT_PORT_BASE + 1}`);
     try {
-      // Execute only read-scope tools
+      // Execute only read-scope tools, then issue a write flush sentinel (FIFO ordering ensures prior reads would already be flushed)
       await callToolRaw(client, "sqlite_read_query", { query: "SELECT 1 AS n" });
       await callToolRaw(client, "sqlite_list_tables", {});
+      await callToolRaw(client, "sqlite_write_query", { query: "INSERT INTO test_audit (id) VALUES (999)" });
 
-      await delay(250);
-
-      let entries = [];
-      try {
-        const db = new Database(redactLogPath, { readonly: true, timeout: 1000 });
-        try {
-          entries = db.prepare("SELECT * FROM audit_logs").all();
-        } finally {
-          db.close();
-        }
-      } catch {
-        // Table or DB might not exist, which is also fine
-      }
-      expect(entries.length).toBe(0);
+      const entries = await readAuditLogWithRetry(
+        redactLogPath,
+        (e) => e["tool"] === "sqlite_write_query",
+      );
+      expect(entries.some((e) => e["tool"] === "sqlite_read_query")).toBe(false);
+      expect(entries.some((e) => e["tool"] === "sqlite_list_tables")).toBe(false);
     } finally {
       await client.close();
     }
