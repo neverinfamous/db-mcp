@@ -83,6 +83,9 @@ test.describe("Numeric Coercion: Stats", () => {
         return;
       }
       expect(typeof parsed.success).toBe("boolean");
+      if (!parsed.success) {
+        expect(typeof parsed.error).toBe("string");
+      }
     } finally {
       await client.close();
     }

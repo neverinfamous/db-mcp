@@ -1,5 +1,5 @@
 import {
-  formatCellValue,
+  formatSafeRowCells,
   formatStatTable,
   buildStatWhereClause,
 } from "../helpers.js";
@@ -291,14 +291,7 @@ async function executeWindowNtile(
     success: true,
     buckets: input.buckets,
     rowCount: result.rows?.length ?? 0,
-    rows:
-      result.rows?.map((row) => {
-        const formatted: Record<string, unknown> = {};
-        for (const k in row) {
-          formatted[k] = formatCellValue(row[k]);
-        }
-        return formatted;
-      }) ?? [],
+    rows: result.rows?.map((row) => formatSafeRowCells(row)) ?? [],
     ...(hint ? { hint } : {}),
   };
 }

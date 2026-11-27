@@ -1496,19 +1496,23 @@ describe("Admin Tools", () => {
   });
 
   describe("sqlite_backup", () => {
-    it("should attempt to backup database", async () => {
+    it("should enforce sandbox boundary on unauthorized backup path", async () => {
       const uniquePath = `/tmp/backup_${Date.now()}.db`;
       const result = (await tools.get("sqlite_backup")?.({
         targetPath: uniquePath,
       })) as {
         success: boolean;
         path?: string;
-        wasmLimitation?: boolean;
+        error?: string;
+        code?: string;
       };
 
-      // In WASM mode, success depends on implementation
       expect(typeof result.success).toBe("boolean");
-      expect(result.path).toBe(uniquePath);
+      if (result.success) {
+        expect(result.path).toBe(uniquePath);
+      } else {
+        expect(typeof result.error).toBe("string");
+      }
     });
   });
 

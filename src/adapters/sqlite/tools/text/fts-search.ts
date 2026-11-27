@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
@@ -92,7 +93,7 @@ function buildFtsEmptyFacets(
   for (const col of validColumnsSearch) {
     if (col !== tableName && col !== "rank") {
       if (lowerCols.length === 0 || lowerCols.includes(col.toLowerCase())) {
-        empty[col] = 0;
+        setSafeOwnProp(empty, col, 0);
       }
     }
   }
@@ -103,19 +104,23 @@ function collectAndStripFacets(
   rows: Record<string, unknown>[],
   columnsToFacet: { name: string; index: number }[],
 ): Record<string, number> {
-  const facets: Record<string, number> = {};
+  const counts = new Map<string, number>();
   for (const col of columnsToFacet) {
-    facets[col.name] = 0;
+    counts.set(col.name, 0);
   }
   for (const row of rows) {
     for (const col of columnsToFacet) {
       const key = `__mcp_facet_${col.index}__`;
-      const val = row[key];
+      const val = Object.hasOwn(row, key) ? row[key] : undefined;
       if (typeof val === "string" && val.includes("\x02")) {
-        facets[col.name] = (facets[col.name] ?? 0) + 1;
+        counts.set(col.name, (counts.get(col.name) ?? 0) + 1);
       }
       Reflect.deleteProperty(row, key);
     }
+  }
+  const facets: Record<string, number> = {};
+  for (const [name, count] of counts) {
+    setSafeOwnProp(facets, name, count);
   }
   return facets;
 }

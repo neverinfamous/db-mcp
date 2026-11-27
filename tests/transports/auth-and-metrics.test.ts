@@ -851,5 +851,6 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     await expect(dbServer.shutdown()).rejects.toThrow("close failed");
     expect(fakeClose).toHaveBeenCalledOnce();
     expect(closeSpy).toHaveBeenCalledOnce();
+    vi.restoreAllMocks();
   });
 });

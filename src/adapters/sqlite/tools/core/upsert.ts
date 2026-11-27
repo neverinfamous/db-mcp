@@ -1,4 +1,5 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -280,7 +281,7 @@ function buildUpsertSuccessResponse(
     const filtered: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(row)) {
       if (k.toLowerCase() !== "_version") {
-        filtered[k] = v;
+        setSafeOwnProp(filtered, k, v);
       }
     }
     return filtered;

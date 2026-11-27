@@ -273,6 +273,7 @@ test.describe("Zod Sweep: Admin", () => {
     "sqlite_vacuum_into",
     "sqlite_dump",
     "sqlite_wal",
+    "sqlite_server_config",
   ];
 
   for (const tool of tools) {
@@ -412,6 +413,9 @@ test.describe("Zod Sweep: Dynamic Type Mismatches", () => {
             }
           }
           badArgs[propName] = generateBadValue(propSchema?.type);
+          if (propSchema?.type === undefined) {
+            badArgs["__unexpected_strict_field__"] = "should_fail";
+          }
         }
 
         const response = await callToolRaw(client, tool.name, badArgs);
@@ -435,8 +439,9 @@ test.describe("Zod Sweep: Dynamic Type Mismatches", () => {
             parsed !== null &&
               typeof parsed === "object" &&
               !Array.isArray(parsed) &&
-              typeof Reflect.get(parsed, "success") === "boolean",
-            `${tool.name}: missing boolean success field in ${text.slice(0, 200)}`,
+              Reflect.get(parsed, "success") === false &&
+              typeof Reflect.get(parsed, "error") === "string",
+            `${tool.name}: expected { success: false, error: string } in ${text.slice(0, 200)}`,
           ).toBe(true);
         }
       }

@@ -18,7 +18,10 @@ import {
 import { ErrorCategory } from "../../utils/errors/categories.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
-import { normalizeSqliteParams } from "../sqlite-helpers.js";
+import {
+  normalizeSqliteParams,
+  setSafeOwnProp,
+} from "../sqlite-helpers.js";
 import { isRecord } from "../../utils/type-guards.js";
 
 const RETURNING_REGEX = /\bRETURNING\b/i;
@@ -213,7 +216,7 @@ function buildRowFromValues(
     const col = cols[j];
     if (col === undefined) continue;
     const val = values[j];
-    rowObj[col] = val instanceof Uint8Array ? Buffer.from(val) : val;
+    setSafeOwnProp(rowObj, col, val instanceof Uint8Array ? Buffer.from(val) : val);
   }
   return rowObj;
 }

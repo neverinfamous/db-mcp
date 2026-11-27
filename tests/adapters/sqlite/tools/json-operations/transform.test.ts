@@ -4,7 +4,7 @@
  * Tests: json_pretty, jsonb_convert, json_storage_info, json_normalize_column
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
@@ -17,6 +17,10 @@ import {
 const ctx = { timestamp: new Date(), requestId: "test" };
 
 setJsonbSupported(true);
+
+afterAll(() => {
+  setJsonbSupported(false);
+});
 
 function createMockAdapter() {
   const executeReadQuery = vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
@@ -74,6 +78,8 @@ describe("createJsonbConvertTool", () => {
     expect(result).toBeDefined();
     if (result.success) {
       expect(result.rowsAffected).toBe(10);
+    } else {
+      expect(typeof result.error).toBe("string");
     }
   });
 
@@ -89,11 +95,14 @@ describe("createJsonbConvertTool", () => {
       },
       ctx,
     )) as any;
+    expect(typeof result.success).toBe("boolean");
     if (result.success) {
       expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
         expect.stringContaining('"id" < ?'),
         expect.anything(),
       );
+    } else {
+      expect(typeof result.error).toBe("string");
     }
   });
 

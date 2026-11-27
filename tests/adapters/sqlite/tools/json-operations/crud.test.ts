@@ -5,7 +5,7 @@
  *        json_type, json_array_length, json_array_append
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createValidateJsonTool,
@@ -20,6 +20,10 @@ import {
 const ctx = { timestamp: new Date(), requestId: "test" };
 
 setJsonbSupported(true);
+
+afterAll(() => {
+  setJsonbSupported(false);
+});
 
 function createMockAdapter() {
   const executeReadQuery = vi.fn().mockImplementation((sql: string, params?: unknown[]) => {

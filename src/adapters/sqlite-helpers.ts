@@ -230,6 +230,27 @@ export function isDDL(sql: string): boolean {
 }
 
 /**
+ * Define an own enumerable property on a plain record without triggering
+ * `Object.prototype.__proto__` when `key === "__proto__"`.
+ */
+export function setSafeOwnProp<T = unknown>(
+  obj: Record<string, T>,
+  key: string,
+  value: T,
+): void {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, "__proto__", {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    obj[key] = value;
+  }
+}
+
+/**
  * Normalize parameters for SQLite binding.
  * Converts booleans to integers since SQLite doesn't have native boolean type.
  * Shared between WASM and native adapters.
@@ -253,16 +274,7 @@ export function normalizeSqliteParams(
     // while sql.js expects keys with exact prefixes (e.g. "$name").
     // We populate all variants to ensure compatibility across backends.
     const baseName = key.replace(/^[$:@]/, "");
-    if (baseName === "__proto__") {
-      Object.defineProperty(result, "__proto__", {
-        value: p,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    } else {
-      result[baseName] = p;
-    }
+    setSafeOwnProp(result, baseName, p);
     result[`$${baseName}`] = p;
     result[`:${baseName}`] = p;
     result[`@${baseName}`] = p;

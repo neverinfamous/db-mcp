@@ -23,6 +23,7 @@ describe("SqliteAdapter", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await adapter.disconnect();
   });
 

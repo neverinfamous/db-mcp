@@ -9,11 +9,24 @@
  * @see https://github.com/neverinfamous/db-mcp/issues/149
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+function collectSourceFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectSourceFiles(full));
+    } else if (entry.name.endsWith(".ts")) {
+      files.push(full);
+    }
+  }
+  return files;
+}
 
 describe("Build externals consistency", () => {
   it("every tsup external must be in dependencies or optionalDependencies", () => {
@@ -71,11 +84,29 @@ describe("Build externals consistency", () => {
       .map((s) => s.trim().replace(/['"]/g, ""))
       .filter(Boolean);
 
-    // Each external should exist in either dependencies or optionalDependencies
-    // This test validates the parsing works correctly
-    for (const ext of externals) {
-      expect(typeof ext).toBe("string");
-      expect(ext.length).toBeGreaterThan(0);
+    const srcRoot = resolve(__dirname, "../src");
+    const srcFiles = collectSourceFiles(srcRoot);
+    expect(srcFiles.length).toBeGreaterThan(0);
+
+    const importedSpecifiers = new Set<string>();
+    const specRe = /(?:from\s+["']|import\s*\(\s*["']|require\s*\(\s*["'])([^"']+)["']/g;
+    for (const file of srcFiles) {
+      const content = readFileSync(file, "utf-8");
+      for (const match of content.matchAll(specRe)) {
+        const spec = match[1];
+        if (spec !== undefined && !spec.startsWith(".") && !spec.startsWith("node:")) {
+          const pkg = spec.startsWith("@")
+            ? spec.split("/").slice(0, 2).join("/")
+            : (spec.split("/")[0] ?? spec);
+          importedSpecifiers.add(pkg);
+        }
+      }
     }
+
+    const unimported = externals.filter((ext) => !importedSpecifiers.has(ext));
+    expect(
+      unimported,
+      `External packages not imported in src/: ${unimported.join(", ")}`,
+    ).toEqual([]);
   });
 });

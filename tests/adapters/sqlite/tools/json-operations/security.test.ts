@@ -4,7 +4,7 @@
  * Tests: sqlite_json_security_scan
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from "vitest";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import { createJsonSecurityScanTool } from "../../../../../src/adapters/sqlite/tools/json-operations/security.js";
@@ -12,6 +12,10 @@ import { createJsonSecurityScanTool } from "../../../../../src/adapters/sqlite/t
 const ctx = { timestamp: new Date(), requestId: "test" };
 
 setJsonbSupported(true);
+
+afterAll(() => {
+  setJsonbSupported(false);
+});
 
 function createMockAdapter() {
   const executeReadQuery = vi.fn().mockImplementation((sql: string) => {

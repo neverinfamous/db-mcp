@@ -5,6 +5,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
   parseTableReference,
@@ -284,4 +285,18 @@ export function formatCellValue(val: unknown): unknown {
     }
   }
   return val;
+}
+
+/**
+ * Format all own enumerable cell values in a query row into a plain object
+ * without triggering Object.prototype setter side effects (e.g., `"__proto__"`).
+ */
+export function formatSafeRowCells(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const formatted: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(row)) {
+    setSafeOwnProp(formatted, k, formatCellValue(v));
+  }
+  return formatted;
 }

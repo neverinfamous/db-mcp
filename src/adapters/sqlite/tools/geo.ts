@@ -7,6 +7,7 @@
  */
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../sqlite-helpers.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { readOnly } from "../../../utils/annotations.js";
 import type { ErrorResponse } from "../../../utils/errors/index.js";
@@ -192,10 +193,10 @@ function collectNearbyResults(
 
   return limited.map((row) => {
     const stripped: Record<string, unknown> = {};
-    for (const k in row) {
+    for (const [k, v] of Object.entries(row)) {
       const dropLat = k !== "distance" && target.stripLat && k === actualLatKey;
       const dropLon = k !== "distance" && target.stripLon && k === actualLonKey;
-      if (!dropLat && !dropLon) stripped[k] = row[k];
+      if (!dropLat && !dropLon) setSafeOwnProp(stripped, k, v);
     }
     return stripped;
   });

@@ -61,6 +61,7 @@ describe("JSON Operations Tools - Utility", () => {
   });
 
   afterEach(async () => {
+    setJsonbSupported(false);
     clearToolScopes();
     await adapter.disconnect();
   });

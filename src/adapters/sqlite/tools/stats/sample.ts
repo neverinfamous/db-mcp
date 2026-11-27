@@ -3,6 +3,7 @@ import {
   formatStatTable,
   buildStatWhereClause,
 } from "./helpers.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   resolveSampleInputAndTarget,
   resolveSampleProjection,
@@ -246,11 +247,11 @@ async function runSampleSqlAndFormat(
   return (
     result.rows?.map((row) => {
       const formattedRow: Record<string, unknown> = {};
-      for (const key in row) {
+      for (const [key, val] of Object.entries(row)) {
         if (key === rnAlias || key === rnBaseAlias || key === strataAlias) {
           continue;
         }
-        formattedRow[key] = formatCellValue(row[key]);
+        setSafeOwnProp(formattedRow, key, formatCellValue(val));
       }
       return formattedRow;
     }) ?? []

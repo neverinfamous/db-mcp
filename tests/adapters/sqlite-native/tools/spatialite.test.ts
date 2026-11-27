@@ -54,6 +54,9 @@ describe("SpatiaLite Tools", () => {
       // Whether load succeeds or fails depends on SpatiaLite availability,
       // but it should always return a structured response
       expect(typeof result.success).toBe("boolean");
+      if (!result.success) {
+        expect(typeof (result as { error?: string }).error).toBe("string");
+      }
     });
 
     it("should enforce strict boolean fields in Direct MCP while supporting string coercion in Code Mode", async () => {
@@ -77,8 +80,9 @@ describe("SpatiaLite Tools", () => {
 
       const r4 = (await tools.get("sqlite_spatialite_load")?.({
         forceReload: null,
-      })) as { success: boolean };
-      expect(typeof r4.success).toBe("boolean");
+      })) as { success: boolean; code?: string; error?: string };
+      expect(r4.code).not.toBe("VALIDATION_ERROR");
+      if (!r4.success) expect(typeof r4.error).toBe("string");
 
       const loadDef = adapter
         .getToolDefinitions()
@@ -120,10 +124,14 @@ describe("SpatiaLite Tools", () => {
       })) as {
         success: boolean;
         message?: string;
+        error?: string;
       };
 
       // Returns structured response whether SpatiaLite is loaded or not
       expect(typeof result.success).toBe("boolean");
+      if (!result.success) {
+        expect(typeof result.error).toBe("string");
+      }
     });
 
     it("should return structured error for invalid table name", async () => {

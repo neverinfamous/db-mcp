@@ -1,7 +1,7 @@
 import {
   validateColumnExists,
   validateColumnsExist,
-  formatCellValue,
+  formatSafeRowCells,
   formatStatTable,
   buildStatWhereClause,
   extractBareColumnName,
@@ -226,13 +226,7 @@ async function executeTopNToolQuery(
   );
 
   const result = await adapter.executeReadQuery(sql, queryParams);
-  const rows = (result.rows ?? []).map((row) => {
-    const newRow: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(row)) {
-      newRow[k] = formatCellValue(v);
-    }
-    return newRow;
-  });
+  const rows = (result.rows ?? []).map((row) => formatSafeRowCells(row));
 
   const response: Record<string, unknown> = {
     success: true,

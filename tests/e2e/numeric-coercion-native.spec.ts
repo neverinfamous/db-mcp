@@ -172,6 +172,9 @@ test.describe("Numeric Coercion Native: Transactions", () => {
         return;
       }
       expect(typeof parsed.success).toBe("boolean");
+      if (!parsed.success) {
+        expect(typeof parsed.error).toBe("string");
+      }
       // Clean up any accidentally opened transaction
       if (parsed.success) {
         await callToolRaw(client, "sqlite_transaction_rollback", {});

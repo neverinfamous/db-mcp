@@ -235,15 +235,12 @@ test.describe("Errors Native: Transactions", () => {
     }
   });
 
-  test("transaction_commit without active transaction → structured error or no-op", async ({}, testInfo) => {
+  test("transaction_commit without active transaction → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_transaction_commit", {});
-      // May return error or succeed as no-op — just verify structured response
-      expect(typeof p.success).toBe("boolean");
-      if (p.success === false) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectHandlerError(p);
+      expect(p.code).toBe("TRANSACTION_NOT_ACTIVE");
     } finally {
       await client.close();
     }

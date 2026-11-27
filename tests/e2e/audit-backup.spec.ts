@@ -254,6 +254,16 @@ test.describe("Audit Log & Backup Integration", () => {
       const cleanupResult = await callToolAndParse(client, "sqlite_audit_cleanup", {});
       expectSuccess(cleanupResult);
       expect(typeof cleanupResult.deletedCount).toBe("number");
+
+      for (const reqTool of [
+        "sqlite_audit_get_backup",
+        "sqlite_audit_restore_backup",
+        "sqlite_audit_diff_backup",
+      ]) {
+        const errRes = await callToolAndParse(client, reqTool, {});
+        expect(errRes.success).toBe(false);
+        expect(typeof errRes.error).toBe("string");
+      }
     } finally {
       await client.close();
     }

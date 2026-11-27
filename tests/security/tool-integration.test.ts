@@ -384,5 +384,91 @@ describe("Security: Tool Handler Integration", () => {
       expect(paramMap["$__proto__"]).toBeInstanceOf(Uint8Array);
       expect(paramMap["safe"]).toBe(42);
     });
+
+    it("preserves __proto__ column and facet names as own properties in query/stats/FTS results", async () => {
+      const { rowsFromSqlJsResult } = await import(
+        "../../src/adapters/sqlite/query-executor.js"
+      );
+      const parsedRows = rowsFromSqlJsResult({
+        columns: ["__proto__", "safe"],
+        values: [[42, "ok"]],
+      });
+      const readRow = parsedRows[0] as Record<string, unknown>;
+      expect(Object.getPrototypeOf(readRow)).toBe(Object.prototype);
+      expect(Object.hasOwn(readRow, "__proto__")).toBe(true);
+      expect(readRow["__proto__"]).toBe(42);
+      expect(readRow["safe"]).toBe("ok");
+
+      const { formatSafeRowCells } = await import(
+        "../../src/adapters/sqlite/tools/stats/helpers.js"
+      );
+      const rawRow: Record<string, unknown> = { safe: 7 };
+      Object.defineProperty(rawRow, "__proto__", {
+        value: Number.NaN,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      const formatted = formatSafeRowCells(rawRow);
+      expect(Object.getPrototypeOf(formatted)).toBe(Object.prototype);
+      expect(Object.hasOwn(formatted, "__proto__")).toBe(true);
+      expect(formatted["__proto__"]).toBe("NaN");
+      expect(formatted["safe"]).toBe(7);
+
+      const ftsCreate = tools.get("sqlite_fts_create");
+      const ftsSearch = tools.get("sqlite_fts_search");
+      expect(ftsCreate).toBeDefined();
+      expect(ftsSearch).toBeDefined();
+      if (!ftsCreate || !ftsSearch) {
+        throw new Error("Expected sqlite_fts_create and sqlite_fts_search");
+      }
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE proto_docs (id INTEGER PRIMARY KEY, "__proto__" TEXT, body TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO proto_docs ("__proto__", body) VALUES (\'alpha\', \'hello world\')',
+      );
+      const createRes = (await ftsCreate({
+        tableName: "proto_docs_fts",
+        sourceTable: "proto_docs",
+        columns: ["__proto__", "body"],
+      })) as { success: boolean };
+      expect(createRes.success).toBe(true);
+
+      const emptyFacetRes = (await ftsSearch({
+        table: "proto_docs_fts",
+        query: "nomatchtoken",
+        includeFacets: true,
+      })) as { success: boolean; facets?: Record<string, number> };
+      expect(emptyFacetRes.success).toBe(true);
+      expect(emptyFacetRes.facets).toBeDefined();
+      if (emptyFacetRes.facets) {
+        expect(Object.getPrototypeOf(emptyFacetRes.facets)).toBe(
+          Object.prototype,
+        );
+        expect(Object.hasOwn(emptyFacetRes.facets, "__proto__")).toBe(true);
+        expect(emptyFacetRes.facets["__proto__"]).toBe(0);
+      }
+
+      const hitFacetRes = (await ftsSearch({
+        table: "proto_docs_fts",
+        query: "alpha",
+        includeFacets: true,
+      })) as {
+        success: boolean;
+        facets?: Record<string, number>;
+        results?: Record<string, unknown>[];
+      };
+      expect(hitFacetRes.success).toBe(true);
+      expect(hitFacetRes.facets).toBeDefined();
+      if (hitFacetRes.facets) {
+        expect(Object.getPrototypeOf(hitFacetRes.facets)).toBe(
+          Object.prototype,
+        );
+        expect(Object.hasOwn(hitFacetRes.facets, "__proto__")).toBe(true);
+        expect(hitFacetRes.facets["__proto__"]).toBe(1);
+      }
+    });
   });
 });

@@ -4,7 +4,7 @@
  * Tests: json_keys, json_each, json_group_array, json_group_object
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { setJsonbSupported } from "../../../../../src/adapters/sqlite/json-utils.js";
 import {
   createJsonKeysTool,
@@ -17,6 +17,10 @@ import { createJsonArrayAppendTool } from "../../../../../src/adapters/sqlite/to
 const ctx = { timestamp: new Date(), requestId: "test" };
 
 setJsonbSupported(true);
+
+afterAll(() => {
+  setJsonbSupported(false);
+});
 
 function createMockAdapter() {
   const executeReadQuery = vi.fn().mockImplementation((sql: string) => {

@@ -167,6 +167,7 @@ describe("SQLite Resources", () => {
         code: -32002,
         message: expect.stringContaining("does not exist"),
       });
+      vi.restoreAllMocks();
     });
   });
 

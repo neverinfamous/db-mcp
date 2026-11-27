@@ -24,6 +24,7 @@ export {
   splitDottedTableColumn,
   resolveDottedTableAndColumn,
   formatCellValue,
+  formatSafeRowCells,
 } from "./numeric-helpers.js";
 
 /**

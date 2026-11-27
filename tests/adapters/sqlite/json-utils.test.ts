@@ -160,6 +160,11 @@ describe("JSON Utilities", () => {
   });
 
   describe("JSONB Support Detection", () => {
+    beforeEach(() => {
+      // Reset cache before each test for isolate: false determinism
+      setJsonbSupported(false);
+    });
+
     afterEach(() => {
       // Reset cache
       setJsonbSupported(false);

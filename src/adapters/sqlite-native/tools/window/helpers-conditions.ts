@@ -12,8 +12,10 @@ import {
   getWhereClause,
   type WhereCondition,
 } from "../../../../utils/where-clause.js";
-import { formatCellValue } from "../../../sqlite/tools/stats/helpers.js";
-import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
+import {
+  formatSafeRowCells,
+  splitDottedTableColumn,
+} from "../../../sqlite/tools/stats/helpers.js";
 import {
   validateColumnInTable,
   validateWindowTableExists,
@@ -335,13 +337,5 @@ export async function buildNormalizedWindowWhere(
 export function formatWindowResultRows(
   rows: Record<string, unknown>[] | undefined,
 ): Record<string, unknown>[] {
-  return (
-    rows?.map((row) => {
-      const formattedRow: Record<string, unknown> = {};
-      for (const key in row) {
-        formattedRow[key] = formatCellValue(row[key]);
-      }
-      return formattedRow;
-    }) ?? []
-  );
+  return rows?.map((row) => formatSafeRowCells(row)) ?? [];
 }
