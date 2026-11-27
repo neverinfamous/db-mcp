@@ -53,7 +53,7 @@ async function assertZodHandlerError(baseURL: string, toolName: string) {
 }
 
 // =============================================================================
-// FTS5 Group (4 tools with required params)
+// FTS5 Group (5 tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep Native: FTS5", () => {
@@ -62,6 +62,7 @@ test.describe("Zod Sweep Native: FTS5", () => {
     "sqlite_fts_search",
     "sqlite_fts_rebuild",
     "sqlite_fts_match_info",
+    "sqlite_fts_headline",
   ];
 
   for (const tool of tools) {

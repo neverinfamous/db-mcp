@@ -51,6 +51,19 @@ test.describe("Errors Native: FTS5", () => {
     }
   });
 
+  test("fts_headline on nonexistent FTS table → structured error", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const p = await callToolAndParse(client, "sqlite_fts_headline", {
+        table: "_e2e_nonexistent_fts_xyz",
+        query: "test",
+      });
+      expectHandlerError(p);
+    } finally {
+      await client.close();
+    }
+  });
+
   test("fts_rebuild on nonexistent FTS table → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {

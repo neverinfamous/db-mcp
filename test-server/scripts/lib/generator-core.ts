@@ -472,7 +472,7 @@ export function validateWasmWindowParity(statsTools: readonly string[]): string[
   );
   for (const expected of expectedWasm) {
     if (!wasmSet.has(expected)) {
-      issues.push(`WASM_WINDOW_TOOLS missing JS-emulated parity entry for '${expected}'`);
+      issues.push(`WASM_WINDOW_TOOLS missing WASM window parity entry for '${expected}'`);
     }
   }
   for (const actual of wasmSet) {

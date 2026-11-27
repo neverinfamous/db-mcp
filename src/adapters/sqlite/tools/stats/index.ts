@@ -36,7 +36,7 @@ import {
 } from "./window.js";
 
 export interface StatsToolOptions {
-  /** Include JS-emulated `sqlite_stats_window*` tools (default: true for WASM; Native uses `getWindowTools`). */
+  /** Include WASM `sqlite_stats_window*` tools (default: true for WASM; Native uses `getWindowTools`). */
   includeWindowTools?: boolean;
 }
 

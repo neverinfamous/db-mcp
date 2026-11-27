@@ -10,7 +10,7 @@
  *   monitoring: 5 tools (monitoring/locks.ts, monitoring/stats.ts)
  *   json: 25 tools (json-operations/crud+query+transform+security+diff.ts, json-helpers/read+write.ts)
  *   text: 15 WASM / 20 Native (text/regex+formatting+search+validate+sentiment.ts, fts.ts)
- *   stats: 20 tools (14 core stats + 6 Native window_* / 6 WASM JS-emulated stats_window*)
+ *   stats: 20 tools (14 core stats + 6 Native window_* / 6 WASM stats_window*)
  *   vector: 11 tools (vector/storage+search+metadata.ts)
  *   admin: 26 tools (admin/backup+verify+pragma+reindex+wal.ts, virtual/vtable+extensions+analysis.ts)
  *   transactions: 8 Native (native: transactions.ts)
@@ -144,7 +144,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "stats_outliers",
     "stats_regression",
     "stats_hypothesis",
-    // Window Tools (6 Native window_*; 6 WASM JS-emulated stats_window* in WASM_WINDOW_TOOLS)
+    // Window Tools (6 Native window_*; 6 WASM stats_window* in WASM_WINDOW_TOOLS)
     "window_row_number",
     "window_rank",
     "window_lag_lead",
@@ -283,7 +283,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
 };
 
 /**
- * JS-emulated window tools exposed on WASM (`SqliteAdapter`) under the `stats` group.
+ * WASM SQLite `OVER (...)` window tools exposed on WASM (`SqliteAdapter`) under the `stats` group.
  * Kept separate from `TOOL_GROUPS.stats` so `TOOL_GROUPS` remains the 178-tool Native superset.
  */
 export const WASM_WINDOW_TOOLS = [

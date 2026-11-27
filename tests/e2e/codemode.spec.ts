@@ -298,7 +298,7 @@ test.describe("Code Mode: Readonly", () => {
 
   // Window function tools in readonly — these were previously blocked
   // by the fail-closed isWriteTool() guard due to missing annotations.
-  // Both Native (sqlite_window_*) and WASM (JS-emulated sqlite_stats_window*)
+  // Both Native (sqlite_window_*) and WASM (sqlite_stats_window*)
   // expose these via sqlite.stats.window* and succeed in readonly mode.
 
   test("window row_number works in readonly (native and WASM)", async ({}, testInfo) => {

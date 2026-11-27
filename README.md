@@ -104,7 +104,7 @@ Or with **WASM backend** (sql.js — cross-platform, no compilation required):
 node dist/cli.js --transport stdio --sqlite ./database.db
 ```
 
-> **Backend Choice:** Use `--sqlite-native` for full native features (transactions, FTS5, SpatiaLite, native SQL window functions). Use `--sqlite` for WASM mode (no native dependencies; includes JS-emulated window functions).
+> **Backend Choice:** Use `--sqlite-native` for full native features (transactions, FTS5, SpatiaLite, native SQL window functions). Use `--sqlite` for WASM mode (no native dependencies; includes SQLite `OVER (...)` window functions via `sqlite_stats_window*`).
 
 ### Verify It Works
 
@@ -205,7 +205,7 @@ Specify exactly the groups you need:
 
 ### Shortcuts (Predefined Bundles)
 
-> **Note:** Native includes FTS5 (5), transactions (8), and SpatiaLite (7) not available in WASM. Window functions (6) work on both backends (`sqlite_window_*` on Native; JS-emulated `sqlite_stats_window*` on WASM).
+> **Note:** Native includes FTS5 (5), transactions (8), and SpatiaLite (7) not available in WASM. Window functions (6) work on both backends (`sqlite_window_*` on Native; `sqlite_stats_window*` on WASM).
 
 | Shortcut     | WASM    | Native  | + Built-in | What's Included                          |
 | ------------ | ------- | ------- | ---------- | ---------------------------------------- |
@@ -298,7 +298,7 @@ SQLite supports both **built-in** extensions (compiled into better-sqlite3) and 
 
 | Extension  | Purpose                             | Status           |
 | ---------- | ----------------------------------- | ---------------- |
-| **FTS5**   | Full-text search with BM25 ranking  | ✅ Always loaded |
+| **FTS5**   | Full-text search with BM25 ranking  | ✅ Loaded (Native only) |
 | **JSON1**  | JSON functions (json_extract, etc.) | ✅ Always loaded |
 | **R-Tree** | Spatial indexing for bounding boxes | ✅ Loaded (Native only) |
 

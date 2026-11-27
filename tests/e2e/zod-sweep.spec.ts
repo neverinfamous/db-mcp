@@ -5,7 +5,7 @@
  * Asserts the response is a structured handler error ({ success: false, error: "..." })
  * and NOT a raw MCP error frame (isError: true with -32602 code).
  *
- * This replaces the "Zod validation sweep" sections from test-group-tools.md.
+ * This replaces the "Zod validation sweep" sections from test-tool-groups/.
  * Tools with no required params (e.g., sqlite_list_tables) are excluded — they succeed on {}.
  */
 
@@ -105,7 +105,7 @@ test.describe("Zod Sweep: Schema", () => {
 });
 
 // =============================================================================
-// JSON Group (23 tools with required params)
+// JSON Group (25 tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep: JSON", () => {
@@ -133,6 +133,8 @@ test.describe("Zod Sweep: JSON", () => {
     "sqlite_jsonb_convert",
     "sqlite_json_storage_info",
     "sqlite_json_normalize_column",
+    "sqlite_json_security_scan",
+    "sqlite_json_diff",
   ];
 
   for (const tool of tools) {
@@ -143,7 +145,7 @@ test.describe("Zod Sweep: JSON", () => {
 });
 
 // =============================================================================
-// Text Group (13 WASM tools with required params)
+// Text Group (15 WASM tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep: Text", () => {
@@ -161,6 +163,8 @@ test.describe("Zod Sweep: Text", () => {
     "sqlite_text_normalize",
     "sqlite_text_validate",
     "sqlite_advanced_search",
+    "sqlite_hybrid_search",
+    "sqlite_text_sentiment",
   ];
 
   for (const tool of tools) {

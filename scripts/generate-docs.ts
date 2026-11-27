@@ -173,7 +173,7 @@ async function generateDocs(): Promise<void> {
         toolReferenceContent += `| ${BT}${t.name}${BT} | ${cmName} | ${desc} |\n`;
       }
       if (group === "stats") {
-        toolReferenceContent += `\n> **WASM (` + `${BT}--sqlite${BT}` + `):** In the WASM backend, the 6 SQL ${BT}sqlite_window_*${BT} tools are replaced by JS-emulated ${BT}WASM_WINDOW_TOOLS${BT}: `;
+        toolReferenceContent += `\n> **WASM (` + `${BT}--sqlite${BT}` + `):** In the WASM backend, the 6 SQL ${BT}sqlite_window_*${BT} tools are mapped to ${BT}WASM_WINDOW_TOOLS${BT}: `;
         toolReferenceContent += WASM_WINDOW_TOOLS.map((n) => `${BT}sqlite_${n}${BT}`).join(", ");
         toolReferenceContent += ` (same ${BT}sqlite.stats.window*${BT} Code Mode signatures).\n`;
       }

@@ -48,7 +48,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | -------------------- | ---------------------------------------------------------------- | ------------------------------- |
 | **Group Tools**      | 157                                                              | **177**                         |
 | **Transactions**     | ❌                                                               | ✅ 8 tools                      |
-| **Window Functions** | ✅ 6 tools (JS-emulated)                                         | ✅ 6 tools (native SQL)         |
+| **Window Functions** | ✅ 6 tools (WASM SQL)                                            | ✅ 6 tools (native SQL)         |
 | **SpatiaLite GIS**   | ❌                                                               | ✅ 7 tools                      |
 | **Cross-platform**   | ✅ Pure JavaScript                                               | Compiled natively in image      |
 | **Performance**      | ⚠️ Synchronous execution (Blocks Node Event Loop on heavy loads) | 🚀 High-performance, concurrent |
