@@ -222,10 +222,11 @@ describe("TOOL_GROUP_SCOPES", () => {
 });
 
 describe("getScopeForToolGroup", () => {
-  it("should return correct scope for each group", () => {
+  it("should return correct scope for each group and fail closed on unknown groups", () => {
     expect(getScopeForToolGroup("core")).toBe("read");
     expect(getScopeForToolGroup("migration")).toBe("write");
     expect(getScopeForToolGroup("admin")).toBe("admin");
+    expect(getScopeForToolGroup("unknown" as unknown as Parameters<typeof getScopeForToolGroup>[0])).toBe("admin");
   });
 });
 

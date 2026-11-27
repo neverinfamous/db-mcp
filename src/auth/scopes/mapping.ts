@@ -27,7 +27,7 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
  * Get the required scope for a tool group.
  */
 export function getScopeForToolGroup(group: ToolGroup): StandardScope {
-  return TOOL_GROUP_SCOPES[group] ?? SCOPES.READ;
+  return TOOL_GROUP_SCOPES[group] ?? SCOPES.ADMIN;
 }
 
 // Derived arrays for backward compatibility
