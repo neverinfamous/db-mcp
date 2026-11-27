@@ -143,15 +143,16 @@ async function runInteractiveWizard(): Promise<InitWizardState> {
       message: "What port should the server listen on?",
       defaultValue: "3000",
       validate: (val: string | undefined) => {
-        if (!val || val.trim() === "") return "Please enter a valid numeric port";
-        if (!/^[1-9]\d*$/.test(val)) return "Please enter a valid numeric port (no leading zeros)";
-        const num = parseInt(val, 10);
+        const trimmed = val?.trim() ?? "";
+        if (trimmed === "") return "Please enter a valid numeric port";
+        if (!/^[1-9]\d*$/.test(trimmed)) return "Please enter a valid numeric port (no leading zeros)";
+        const num = parseInt(trimmed, 10);
         if (num < 1 || num > 65535) return "Port must be between 1 and 65535";
         return;
       },
     });
     if (p.isCancel(port)) process.exit(ExitCode.SUCCESS);
-    state.port = parseInt(port, 10);
+    state.port = parseInt(port.trim(), 10);
   }
 
   state.databases = await promptDatabases();

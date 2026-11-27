@@ -452,6 +452,7 @@ describe("AuthorizationServerDiscovery", () => {
         "javascript:alert(1)",
         "http://169.254.169.254/latest/meta-data/",
         "http://127.0.0.1:8080/register",
+        "https://localhost.localdomain/register",
         "http://auth.example.com/insecure",
         "https://user:pass@auth.example.com/register",
       ]) {
@@ -468,6 +469,22 @@ describe("AuthorizationServerDiscovery", () => {
         });
         const discTok = createDiscovery();
         await expect(discTok.discover()).rejects.toThrow(AuthServerDiscoveryError);
+      }
+    });
+
+    it("should reject metadata/private-IP endpoints even when authServerUrl is loopback", async () => {
+      for (const badUrl of [
+        "http://169.254.169.254/latest/meta-data/",
+        "https://metadata.google.internal/token",
+        "http://10.0.0.1:8080/token",
+      ]) {
+        stubHttpsJson({
+          issuer: "http://127.0.0.1:8080",
+          authorization_endpoint: "http://127.0.0.1:8080/authorize",
+          token_endpoint: badUrl,
+        });
+        const disc = createDiscovery({ authServerUrl: "http://127.0.0.1:8080" });
+        await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
       }
     });
 

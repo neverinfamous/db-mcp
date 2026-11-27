@@ -297,6 +297,7 @@ describe("SQLite Resources", () => {
       const data = yaml.parse(result);
       expect(data.settings).toBeDefined();
       expect(data.settingsCount).toBeGreaterThan(0);
+      expect(typeof data.settings.busy_timeout.value).toBe("number");
     });
 
     it("should handle pragma query failures", async () => {

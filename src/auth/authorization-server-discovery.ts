@@ -197,23 +197,24 @@ export class AuthorizationServerDiscovery {
       /\.+$/,
       "",
     );
-    if (!authServerIsLoopback) {
-      if (
-        targetIsLoopback ||
-        cleanHost === "localhost" ||
-        cleanHost.endsWith(".localhost") ||
-        cleanHost.endsWith(".local") ||
-        cleanHost.endsWith(".internal") ||
-        cleanHost === "metadata" ||
-        cleanHost === "metadata.google.internal" ||
-        (isIP(cleanHost) !== 0 && isPrivateOrReservedIp(cleanHost))
-      ) {
-        throw new DbMcpError(
-          `Authorization server metadata cannot advertise a restricted or loopback ${fieldName} for a remote issuer`,
-          "AUTH_DISCOVERY_INVALID",
-          ErrorCategory.VALIDATION,
-        );
-      }
+    const isRestrictedRemoteHost =
+      cleanHost === "metadata" ||
+      cleanHost === "metadata.google.internal" ||
+      cleanHost.endsWith(".local") ||
+      cleanHost.endsWith(".internal") ||
+      (!targetIsLoopback && isIP(cleanHost) !== 0 && isPrivateOrReservedIp(cleanHost));
+    const isLoopbackLikeHost =
+      targetIsLoopback ||
+      cleanHost === "localhost" ||
+      cleanHost === "localhost.localdomain" ||
+      cleanHost.endsWith(".localhost");
+
+    if (isRestrictedRemoteHost || (!authServerIsLoopback && isLoopbackLikeHost)) {
+      throw new DbMcpError(
+        `Authorization server metadata cannot advertise a restricted or loopback ${fieldName}`,
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
     }
     if (
       parsed.protocol !== "https:" &&

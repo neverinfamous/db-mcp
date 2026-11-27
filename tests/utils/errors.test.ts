@@ -584,6 +584,10 @@ describe("Pass 7 redaction & safe expression hardening", () => {
     const npmExact30 = redactString(`npm_${"a".repeat(30)}`);
     expect(npmExact30).toBe("[REDACTED]");
 
+    expect(redactString("authorization=secret123 credential=cred99 token=a")).not.toContain("secret123");
+    expect(redactString("authorization=secret123 credential=cred99 token=a")).not.toContain("cred99");
+    expect(redactString("token=a")).toBe("[REDACTED]");
+
     const formatted = formatHandlerError(
       new ValidationError("bad payload", "ERR", {
         details: {

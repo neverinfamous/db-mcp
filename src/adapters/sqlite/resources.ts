@@ -23,6 +23,7 @@ import {
 } from "./tools/schema/tables.js";
 import { collectShadowTablesInSchema } from "./tools/schema/system-filters.js";
 import { rowString } from "../../utils/row-accessors.js";
+import { getPragmaValue } from "./tools/admin/pragma-validation.js";
 import { sanitizePromptInjection } from "../../utils/index.js";
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
@@ -447,7 +448,7 @@ async function readPragmaSetting(
     return [
       pragma,
       {
-        value: result.rows?.[0]?.[pragma] ?? null,
+        value: getPragmaValue(result.rows, pragma) ?? null,
         category,
         description,
       },
