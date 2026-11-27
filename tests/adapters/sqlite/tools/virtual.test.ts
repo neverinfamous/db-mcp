@@ -734,12 +734,8 @@ describe("Virtual Table Tools", () => {
         error?: string;
       };
 
-      expect(typeof result.success).toBe("boolean");
-      if (result.success) {
-        expect(typeof result.message).toBe("string");
-      } else {
-        expect(typeof result.error).toBe("string");
-      }
+      expect(result.success).toBe(true);
+      expect(typeof result.message).toBe("string");
     });
   });
 

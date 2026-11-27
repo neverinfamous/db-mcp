@@ -372,7 +372,7 @@ test.describe("Payload Contracts: JSON Write Extended", () => {
     }
   });
 
-  test("sqlite_jsonb_convert returns { success }", async ({}, testInfo) => {
+  test("sqlite_jsonb_convert returns { success, rowsAffected }", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_jsonb_convert", {
@@ -380,13 +380,8 @@ test.describe("Payload Contracts: JSON Write Extended", () => {
         column: "doc",
       });
 
-      // May succeed with rowsAffected, or fail if JSONB not supported
-      expect(typeof payload.success).toBe("boolean");
-      if (payload.success) {
-        expect(typeof payload.rowsAffected).toBe("number");
-      } else {
-        expect(typeof payload.error).toBe("string");
-      }
+      expectSuccess(payload);
+      expect(typeof payload.rowsAffected).toBe("number");
     } finally {
       await client.close();
     }

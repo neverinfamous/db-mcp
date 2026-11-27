@@ -14,17 +14,9 @@ import {
   getBaseURL,
   callToolAndParse,
   expectSuccess,
-  hasIsolatedVm,
 } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
-
-test.beforeEach(() => {
-  test.skip(
-    !hasIsolatedVm(),
-    "isolated-vm is not installed on this system, skipping Code Mode tests",
-  );
-});
 
 // =============================================================================
 // Core Group via Code Mode

@@ -12,6 +12,7 @@ import {
   tryApplyCustomGetColumns,
 } from "./get-custom-col-helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -304,9 +305,9 @@ export function projectSearchResultRow(
           expectedCol.toLowerCase() === expectedVectorCol &&
           row[vectorAlias] !== undefined
         ) {
-          filtered[colKey] = parseVector(row[vectorAlias]);
+          setSafeOwnProp(filtered, colKey, parseVector(row[vectorAlias]));
         } else {
-          filtered[colKey] = row[colKey];
+          setSafeOwnProp(filtered, colKey, row[colKey]);
         }
       }
     }
@@ -315,8 +316,12 @@ export function projectSearchResultRow(
         (k) => k.toLowerCase() === expectedVectorCol,
       );
       const targetKey = vecKey ?? rawVectorCol;
-      if (filtered[targetKey] === undefined && row[vectorAlias] !== undefined) {
-        filtered[targetKey] = parseVector(row[vectorAlias]);
+      if (
+        (!Object.hasOwn(filtered, targetKey) ||
+          filtered[targetKey] === undefined) &&
+        row[vectorAlias] !== undefined
+      ) {
+        setSafeOwnProp(filtered, targetKey, parseVector(row[vectorAlias]));
       }
     }
     filtered["_similarity"] = row._similarity;
@@ -334,7 +339,7 @@ export function projectSearchResultRow(
       (k) => k.toLowerCase() === expectedVectorCol,
     );
     if (vecKey && row[vectorAlias] !== undefined) {
-      res[vecKey] = parseVector(row[vectorAlias]);
+      setSafeOwnProp(res, vecKey, parseVector(row[vectorAlias]));
     }
     return res;
   }

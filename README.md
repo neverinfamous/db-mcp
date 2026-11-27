@@ -245,7 +245,7 @@ Specify exactly the groups you need:
 | -------- | -------- | --------------- | --------------------------------------------- |
 | _(none)_ | Shortcut | `starter`       | **Whitelist Mode:** Enable ONLY this shortcut |
 | _(none)_ | Group    | `core`          | **Whitelist Mode:** Enable ONLY this group    |
-| _(none)_ | Tool     | `read_query`    | **Whitelist Mode:** Enable ONLY this tool     |
+| _(none)_ | Tool     | `read_query`    | **Whitelist Mode:** Enable only this tool (+ `codemode` & 3 built-ins) |
 | `+`      | Group    | `+vector`       | Add tools from this group to current set      |
 | `-`      | Group    | `-admin`        | Remove tools in this group from current set   |
 | `+`      | Tool     | `+fuzzy_match`  | Add one specific tool                         |
@@ -253,9 +253,9 @@ Specify exactly the groups you need:
 
 ### Custom Tool Selection
 
-You can list individual tool names (without `+` prefix) to create a fully custom whitelist — only the tools you specify will be enabled:
+You can list individual tool names (without `+` prefix) to create a custom whitelist — note that `sqlite_execute_code` (`codemode` group) remains enabled implicitly unless excluded with `-codemode`, and the 3 built-in tools (`server_info`, `server_health`, `list_adapters`) are always registered:
 
-Enable exactly 3 tools (whitelist mode):
+Enable 3 selected tools (plus implicit `codemode` and 3 built-ins; add `,-codemode` to exclude Code Mode):
 
 ```bash
 --tool-filter "read_query,write_query,list_tables"

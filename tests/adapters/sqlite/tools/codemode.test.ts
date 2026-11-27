@@ -2,8 +2,7 @@
  * Code Mode Tool Handler Unit Tests
  *
  * Tests the sqlite_execute_code tool definition, input validation,
- * and pool management. Execution tests are skipped because the worker-script.js
- * is only available in compiled mode (tsup output), not during vitest runs.
+ * and pool management using a mocked SandboxPool.
  */
 
 import { describe, it, expect, vi, afterEach } from "vitest";
@@ -118,7 +117,7 @@ describe("getCodeModeTools", () => {
 });
 
 // =============================================================================
-// Tool Handler — Validation Only (no worker-script.js in test mode)
+// Tool Handler — Validation Only (mocked SandboxPool)
 // =============================================================================
 
 describe("sqlite_execute_code handler - validation", () => {

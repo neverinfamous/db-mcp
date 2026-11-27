@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { createClient, hasIsolatedVm } from "./helpers.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
@@ -99,10 +99,6 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
   });
 
   test("should execute code mode (sqlite_execute_code)", async ({}, testInfo) => {
-    test.skip(
-      !hasIsolatedVm(),
-      "isolated-vm is not installed on this system, skipping Code Mode tests",
-    );
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {

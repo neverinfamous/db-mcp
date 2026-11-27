@@ -12,6 +12,6 @@ This directory contains comprehensive testing suites for the `db-mcp` project, s
 
 ## Running Tests
 
-- **Unit & Integration**: `pnpm test` (Uses Vitest; unit tests are co-located in `src/`).
+- **Unit & Integration**: `pnpm test` (Uses Vitest across `tests/`, plus co-located `*.test.ts` suites in `src/`).
 - **E2E**: Executed via Playwright or designated Vitest config (`pnpm run test:e2e`).
 - **Benchmarks**: See the `benchmarks/` directory for specific execution commands.

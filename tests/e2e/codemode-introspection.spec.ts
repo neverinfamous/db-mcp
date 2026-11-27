@@ -28,17 +28,9 @@ import {
   getBaseURL,
   callToolAndParse,
   expectSuccess,
-  hasIsolatedVm,
 } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
-
-test.beforeEach(() => {
-  test.skip(
-    !hasIsolatedVm(),
-    "isolated-vm is not installed on this system, skipping Code Mode tests",
-  );
-});
 
 // =============================================================================
 // Schema Snapshot: sections + compact params
@@ -329,9 +321,9 @@ test.describe("Code Mode Introspection: topologicalSort", () => {
       // test_products should appear BEFORE test_orders (FK dependency)
       const productsIdx = tableNames.indexOf("test_products");
       const ordersIdx = tableNames.indexOf("test_orders");
-      if (productsIdx >= 0 && ordersIdx >= 0) {
-        expect(productsIdx).toBeLessThan(ordersIdx);
-      }
+      expect(productsIdx).toBeGreaterThanOrEqual(0);
+      expect(ordersIdx).toBeGreaterThanOrEqual(0);
+      expect(productsIdx).toBeLessThan(ordersIdx);
     } finally {
       await client.close();
     }
@@ -351,9 +343,9 @@ test.describe("Code Mode Introspection: topologicalSort", () => {
       // test_orders should appear BEFORE test_products (reverse of create)
       const productsIdx = tableNames.indexOf("test_products");
       const ordersIdx = tableNames.indexOf("test_orders");
-      if (productsIdx >= 0 && ordersIdx >= 0) {
-        expect(ordersIdx).toBeLessThan(productsIdx);
-      }
+      expect(productsIdx).toBeGreaterThanOrEqual(0);
+      expect(ordersIdx).toBeGreaterThanOrEqual(0);
+      expect(ordersIdx).toBeLessThan(productsIdx);
     } finally {
       await client.close();
     }

@@ -16,6 +16,7 @@ import {
   getBaseURL,
   callToolAndParse,
   expectSuccess,
+  expectHandlerError,
 } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
@@ -56,18 +57,15 @@ test.describe("Boundary: Empty Tables", () => {
     }
   });
 
-  test("stats_basic on empty table → graceful handling", async ({}, testInfo) => {
+  test("stats_basic on empty table → success with count: 0", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_stats_basic", {
         table: "_e2e_boundary_empty",
         column: "value",
       });
-      // Should handle gracefully — either success with zeros/nulls or structured error
-      expect(typeof p.success).toBe("boolean");
-      if (!p.success) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectSuccess(p);
+      expect((p.stats as { count: number }).count).toBe(0);
     } finally {
       await client.close();
     }
@@ -289,18 +287,15 @@ test.describe("Boundary: Idempotency", () => {
     }
   });
 
-  test("create existing table (no ifNotExists) → structured error or safe no-op", async ({}, testInfo) => {
+  test("create existing table (no ifNotExists) → idempotent no-op by default", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_create_table", {
         table: "_e2e_boundary_idem",
         columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
       });
-      // Some backends silently succeed — accept either structured error or success
-      expect(typeof p.success).toBe("boolean");
-      if (p.success === false) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectSuccess(p);
+      expect(p.message as string).toContain("already exists");
     } finally {
       await client.close();
     }
@@ -360,14 +355,11 @@ test.describe("Boundary: View Lifecycle", () => {
       });
       expectSuccess(p3);
 
-      // Re-drop (already gone) → accept either structured error or safe no-op
+      // Re-drop (already gone without ifExists) → structured error
       const p4 = await callToolAndParse(client, "sqlite_drop_view", {
         viewName: "_e2e_boundary_view",
       });
-      expect(typeof p4.success).toBe("boolean");
-      if (!p4.success) {
-        expect(typeof p4.error).toBe("string");
-      }
+      expectHandlerError(p4);
 
       // Recreate
       const p5 = await callToolAndParse(client, "sqlite_create_view", {
@@ -391,17 +383,14 @@ test.describe("Boundary: View Lifecycle", () => {
 // =============================================================================
 
 test.describe("Boundary: Vector", () => {
-  test("vector normalize with zero vector → structured error or edge-case result", async ({}, testInfo) => {
+  test("vector normalize with zero vector → ZERO_VECTOR error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_vector_normalize", {
         vector: [0, 0, 0],
       });
-      // Zero vector can't be meaningfully normalized — accept either error or success
-      expect(typeof p.success).toBe("boolean");
-      if (!p.success) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectHandlerError(p);
+      expect(p.code).toBe("ZERO_VECTOR");
     } finally {
       await client.close();
     }
@@ -472,35 +461,29 @@ test.describe("Boundary: Vector Empty Table", () => {
     }
   });
 
-  test("vector stats on empty table → graceful handling", async ({}, testInfo) => {
+  test("vector stats on empty table → success with sampleSize: 0", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_vector_stats", {
         table: "_e2e_boundary_vec_empty",
         vectorColumn: "vector",
       });
-      // Should handle gracefully — success with count 0 or message
-      expect(typeof p.success).toBe("boolean");
-      if (!p.success) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectSuccess(p);
+      expect(p.sampleSize).toBe(0);
     } finally {
       await client.close();
     }
   });
 
-  test("vector dimensions on empty table → graceful handling", async ({}, testInfo) => {
+  test("vector dimensions on empty table → success with schema dimensions: 4", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_vector_dimensions", {
         table: "_e2e_boundary_vec_empty",
         vectorColumn: "vector",
       });
-      // No vectors to infer dimensions from — accept null or graceful message
-      expect(typeof p.success).toBe("boolean");
-      if (!p.success) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectSuccess(p);
+      expect(p.dimensions).toBe(4);
     } finally {
       await client.close();
     }

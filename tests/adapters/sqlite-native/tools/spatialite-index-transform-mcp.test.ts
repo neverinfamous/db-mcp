@@ -633,7 +633,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
 
   describe("Live MCP InMemoryTransport & Code Mode Parity", () => {
     it("should auto-detect single registered custom geometry column when omitted and drop/check over McpServer", async () => {
-      if (!spatialiteAvailable) return;
+      expect(spatialiteAvailable).toBe(true);
       const { client, close } = await createGeoMcpHarness(adapter);
       try {
         await client.callTool({
@@ -705,7 +705,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_index & sqlite_spatialit
     });
 
     it("should handle GeoJSON objects, parse error wording, SRID mismatch, empty results, and Code Mode parity", async () => {
-      if (!spatialiteAvailable) return;
+      expect(spatialiteAvailable).toBe(true);
       const { client, close } = await createGeoMcpHarness(adapter);
       try {
         const bufGeoJson = parseMcpTextJson(

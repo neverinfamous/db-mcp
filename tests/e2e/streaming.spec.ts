@@ -54,12 +54,12 @@ test.describe("HTTP/SSE Streaming", () => {
       const sessionId = initResponse.headers.get("mcp-session-id");
       expect(sessionId).toBeDefined();
 
-      // Open SSE stream with session ID — use raw fetch with AbortController
+      // Open SSE stream with session ID — verify 200 SSE headers, then abort stream cleanly
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3000);
-
+      let sseResponse: Response | undefined;
       try {
-        const sseResponse = await fetch(`${STREAM_BASE}/mcp`, {
+        sseResponse = await fetch(`${STREAM_BASE}/mcp`, {
           headers: {
             "mcp-session-id": sessionId!,
             Accept: "text/event-stream",
@@ -67,18 +67,14 @@ test.describe("HTTP/SSE Streaming", () => {
           signal: controller.signal,
         });
 
-        // Server should accept the SSE connection
         expect(sseResponse.status).toBe(200);
         expect(sseResponse.headers.get("content-type")).toContain(
           "text/event-stream",
         );
-      } catch (error) {
-        // AbortError is expected when we timeout the long-lived SSE stream
-        if (error instanceof Error && error.name !== "AbortError") {
-          throw error;
-        }
       } finally {
         clearTimeout(timeout);
+        controller.abort();
+        await sseResponse?.body?.cancel().catch(() => {});
       }
     });
   });

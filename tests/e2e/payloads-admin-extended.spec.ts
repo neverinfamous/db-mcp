@@ -18,6 +18,7 @@ import {
   getBaseURL,
   callToolAndParse,
   expectSuccess,
+  expectHandlerError,
 } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
@@ -161,21 +162,29 @@ test.describe("Payload Contracts: Admin Extended", () => {
     }
   });
 
-  test("sqlite_backup returns success or WASM limitation", async ({}, testInfo) => {
+  test("sqlite_backup returns success on Native or WASM limitation", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
+    const isWasm = testInfo.project.name === "wasm";
+    const backupPath = path.join(
+      process.cwd(),
+      ".test-output",
+      `e2e-backup-${randomUUID()}.db`,
+    );
     try {
       const payload = await callToolAndParse(client, "sqlite_backup", {
-        targetPath: "/tmp/test-backup.db",
+        targetPath: backupPath,
       });
 
-      // In native mode: success with a path (or sandbox error); in WASM: wasmLimitation
-      expect(typeof payload.success).toBe("boolean");
-      if (payload.success) {
-        expect(typeof payload.path).toBe("string");
+      if (isWasm) {
+        expectHandlerError(payload);
+        expect(payload.wasmLimitation).toBe(true);
       } else {
-        expect(typeof payload.error).toBe("string");
+        expectSuccess(payload);
+        expect(payload.path).toBe(backupPath);
+        expect(fs.existsSync(backupPath)).toBe(true);
       }
     } finally {
+      fs.rmSync(backupPath, { force: true });
       await client.close();
     }
   });
@@ -254,19 +263,18 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
         },
       );
 
-      // R-Tree not available on WASM
-      expect(typeof payload.success).toBe("boolean");
-      if (payload.success) {
-        expect(typeof payload.message).toBe("string");
+      if (testInfo.project.name === "wasm") {
+        expectHandlerError(payload);
       } else {
-        expect(typeof payload.error).toBe("string");
+        expectSuccess(payload);
+        expect(typeof payload.message).toBe("string");
       }
     } finally {
       await client.close();
     }
   });
 
-  test("sqlite_virtual_table_info returns { success, name, module } or error", async ({}, testInfo) => {
+  test("sqlite_virtual_table_info returns { success, name, module } on Native or error on WASM", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(
@@ -279,12 +287,12 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
 
       // If R-Tree was created (native), info should succeed
       // If WASM, table doesn't exist so it errors cleanly
-      expect(typeof payload.success).toBe("boolean");
-      if (payload.success) {
+      if (testInfo.project.name === "wasm") {
+        expectHandlerError(payload);
+      } else {
+        expectSuccess(payload);
         expect(payload.name).toBe("main._e2e_rtree_test");
         expect(typeof payload.module).toBe("string");
-      } else {
-        expect(typeof payload.error).toBe("string");
       }
     } finally {
       await client.close();
@@ -494,6 +502,40 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
       }).catch(() => {});
       fs.rmSync(vacPath, { force: true });
       fs.rmSync(dumpPath, { force: true });
+      await client.close();
+    }
+  });
+
+  test("sqlite_alter_table adds a column cleanly and reflects in sqlite_describe_table", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    const tableName = `_e2e_alter_${randomUUID().slice(0, 8)}`;
+    try {
+      const created = await callToolAndParse(client, "sqlite_create_table", {
+        table: tableName,
+        columns: [{ name: "id", type: "INTEGER", primaryKey: true }],
+      });
+      expectSuccess(created);
+
+      const altered = await callToolAndParse(client, "sqlite_alter_table", {
+        table: tableName,
+        operation: "add_column",
+        column: "note",
+        type: "TEXT",
+      });
+      expectSuccess(altered);
+      expect(typeof altered.message).toBe("string");
+
+      const described = await callToolAndParse(client, "sqlite_describe_table", {
+        tableName,
+      });
+      expectSuccess(described);
+      const cols = described.columns as { name: string }[];
+      expect(cols.some((c) => c.name === "note")).toBe(true);
+    } finally {
+      await callToolAndParse(client, "sqlite_drop_table", {
+        table: tableName,
+        ifExists: true,
+      }).catch(() => {});
       await client.close();
     }
   });

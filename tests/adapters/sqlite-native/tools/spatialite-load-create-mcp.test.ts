@@ -696,7 +696,7 @@ describe("MCP E2E and Code Mode parity for sqlite_spatialite_load and sqlite_spa
         });
         expect(createUnknown.isError).toBe(true);
 
-        // 3. Load SpatiaLite via MCP (and skip spatial DDL assertions only if host lacks extension)
+        // 3. Load SpatiaLite via MCP and verify extension loads cleanly
         const loadDefaultRaw = await client.callTool({
           name: "sqlite_spatialite_load",
           arguments: {},

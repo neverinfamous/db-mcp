@@ -600,7 +600,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
 
   describe("Live MCP InMemoryTransport & Code Mode Parity", () => {
     it("should preserve custom geometryColumn auto-detection when omitted over McpServer", async () => {
-      if (!spatialiteAvailable) return;
+      expect(spatialiteAvailable).toBe(true);
       const { client, close } = await createGeoMcpHarness(adapter);
       try {
         const createCustom = parseMcpTextJson(
@@ -734,7 +734,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_query & sqlite_spatialit
     });
 
     it("should execute aliases, null optionals, WITHOUT ROWID, shadowed rowid, domain errors, and Code Mode parity", async () => {
-      if (!spatialiteAvailable) return;
+      expect(spatialiteAvailable).toBe(true);
       const { client, close } = await createGeoMcpHarness(adapter);
       try {
         await client.callTool({

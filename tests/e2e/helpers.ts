@@ -17,13 +17,6 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { buildServerConfig } from "./server-config.js";
 
-/**
- * Check if isolated-vm is available on this system.
- */
-export function hasIsolatedVm(): boolean {
-  return true;
-}
-
 interface PooledClientEntry {
   rawClient: Client;
   transport: StreamableHTTPClientTransport;

@@ -51,12 +51,8 @@ describe("SpatiaLite Tools", () => {
         loaded?: boolean;
       };
 
-      // Whether load succeeds or fails depends on SpatiaLite availability,
-      // but it should always return a structured response
-      expect(typeof result.success).toBe("boolean");
-      if (!result.success) {
-        expect(typeof (result as { error?: string }).error).toBe("string");
-      }
+      expect(result.success).toBe(true);
+      expect(typeof result.message).toBe("string");
     });
 
     it("should enforce strict boolean fields in Direct MCP while supporting string coercion in Code Mode", async () => {
@@ -127,11 +123,8 @@ describe("SpatiaLite Tools", () => {
         error?: string;
       };
 
-      // Returns structured response whether SpatiaLite is loaded or not
-      expect(typeof result.success).toBe("boolean");
-      if (!result.success) {
-        expect(typeof result.error).toBe("string");
-      }
+      expect(result.success).toBe(true);
+      expect(typeof result.message).toBe("string");
     });
 
     it("should return structured error for invalid table name", async () => {
@@ -159,7 +152,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       // 1. Reserved rowid column rejection for geometryColumn and additionalColumns
       const rowidGeom = (await tools.get("sqlite_spatialite_create_table")?.({
@@ -398,7 +391,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       const selectRes = (await tools.get("sqlite_spatialite_query")?.({
         query: " ; ; SELECT 1 AS a UNION ALL SELECT 2 AS a",
@@ -512,7 +505,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       const resUnquoted = (await tools.get("sqlite_spatialite_analyze")?.({
         analysisType: "distance_matrix",
@@ -726,7 +719,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       await tools.get("sqlite_spatialite_create_table")?.({
         tableName: "idx_qual_tbl",
@@ -813,7 +806,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       await tools.get("sqlite_spatialite_create_table")?.({
         tableName: "idx_custom_col",
@@ -880,7 +873,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       const geojsonForeign = (await tools.get("sqlite_spatialite_transform")?.({
         operation: "buffer",
@@ -932,7 +925,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       const preParsedMismatch = GeometryTransformSchema.parse({
         operation: "intersection",
@@ -1002,7 +995,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       const emptyFcMissing = (await tools.get("sqlite_spatialite_import")?.({
         tableName: "dot.no_such_tbl",
@@ -1042,7 +1035,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       await tools.get("sqlite_spatialite_create_table")?.({
         tableName: "imp_coerce_tbl",
@@ -1223,7 +1216,7 @@ describe("SpatiaLite Tools", () => {
       const loadRes = (await tools.get("sqlite_spatialite_load")?.({})) as {
         success: boolean;
       };
-      if (!loadRes.success) return;
+      expect(loadRes.success).toBe(true);
 
       // Create a table literally named `geom` in `main` to verify that calling
       // `tableName: "main"` with omitted `geometryColumn` does NOT shift into `main.geom`.

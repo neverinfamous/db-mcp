@@ -469,6 +469,31 @@ describe("Security: Tool Handler Integration", () => {
         expect(Object.hasOwn(hitFacetRes.facets, "__proto__")).toBe(true);
         expect(hitFacetRes.facets["__proto__"]).toBe(1);
       }
+
+      const { projectSearchResultRow } = await import(
+        "../../src/adapters/sqlite/tools/vector/get-helpers.js"
+      );
+      const vecRow: Record<string, unknown> & { _similarity: number } = {
+        _similarity: 0.99,
+        _mcp_vec: "[1,2]",
+      };
+      Object.defineProperty(vecRow, "__proto__", {
+        value: "[1,2]",
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      const projected = projectSearchResultRow(
+        vecRow,
+        ["__proto__"],
+        true,
+        false,
+        "_mcp_vec",
+        "__proto__",
+      );
+      expect(Object.getPrototypeOf(projected)).toBe(Object.prototype);
+      expect(Object.hasOwn(projected, "__proto__")).toBe(true);
+      expect(projected["__proto__"]).toEqual([1, 2]);
     });
   });
 });

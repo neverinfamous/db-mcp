@@ -62,6 +62,7 @@ describe("JSON Operations Tools - Mutations", () => {
   });
 
   afterEach(async () => {
+    setJsonbSupported(false);
     clearToolScopes();
     await adapter.disconnect();
   });

@@ -622,7 +622,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
         expect(String(cmErr["error"] ?? "")).not.toMatch(/received symbol/i);
       }
 
-      if (!spatialiteAvailable) return;
+      expect(spatialiteAvailable).toBe(true);
       const createFn = toolsMap.get("sqlite_spatialite_create_table");
       expect(createFn).toBeDefined();
       await createFn?.(
@@ -660,7 +660,7 @@ describe("Dual-Schema & Hardening for sqlite_spatialite_import", () => {
 
   describe("Live MCP InMemoryTransport & Custom Geometry Column Auto-Detection", () => {
     it("should auto-detect a single registered custom geometry column across WKT, GeoJSON, and empty FeatureCollection without overriding explicit missing columns", async () => {
-      if (!spatialiteAvailable) return;
+      expect(spatialiteAvailable).toBe(true);
       const { client, close } = await createGeoMcpHarness(adapter);
       try {
         await client.callTool({

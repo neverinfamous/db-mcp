@@ -78,7 +78,7 @@ test.describe("E2E MCP Subscriptions", () => {
 
     // ALTER
     receivedNotifications = [];
-    await client.callTool({
+    const alterRes = await client.callTool({
       name: "sqlite_alter_table",
       arguments: {
         table: tableName,
@@ -87,6 +87,16 @@ test.describe("E2E MCP Subscriptions", () => {
         type: "TEXT",
       },
     });
+    expect(alterRes.isError).toBeUndefined();
+    const alterText = (alterRes.content as { type: string; text: string }[])[0]
+      ?.text;
+    const alterPayload = JSON.parse(
+      alterText.replace(
+        /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+        "$1",
+      ),
+    ) as { success: boolean };
+    expect(alterPayload.success).toBe(true);
     await expect
       .poll(() => receivedNotifications, { timeout: 2500 })
       .toEqual(
