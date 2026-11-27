@@ -226,16 +226,24 @@ async function startStdio(
   config: McpServerConfig,
   server: McpServer,
 ): Promise<ServerTransportHandle | undefined> {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  logger.info(`db-mcp server started (stdio transport)`, {
-    module: "SERVER",
-  });
-
   const handle =
     config.metricsExport === "prometheus"
       ? await startStdioMetricsServer(config)
       : undefined;
+
+  const transport = new StdioServerTransport();
+  try {
+    await server.connect(transport);
+  } catch (error: unknown) {
+    if (handle) {
+      await handle.close().catch(() => undefined);
+    }
+    throw error;
+  }
+
+  logger.info(`db-mcp server started (stdio transport)`, {
+    module: "SERVER",
+  });
 
   logger.warning(
     "SECURITY WARNING: Running in STDIO mode grants blanket 'admin' access to all tools. " +

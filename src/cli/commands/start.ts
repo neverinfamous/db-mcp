@@ -63,7 +63,12 @@ async function executeStartAction(
       process.stdin.once("close", handleShutdown);
     }
 
-    await server.start();
+    try {
+      await server.start();
+    } catch (error: unknown) {
+      await server.shutdown().catch(() => undefined);
+      throw error;
+    }
 
     if (isJson && parsedConfig.transport !== "stdio") {
       outputJson({

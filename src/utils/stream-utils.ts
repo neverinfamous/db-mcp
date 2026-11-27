@@ -22,28 +22,27 @@ export async function streamResultRows(
     return 0;
   }
 
-  const effectiveChunkSize = Math.max(1, chunkSize);
+  const effectiveChunkSize =
+    Number.isFinite(chunkSize) && chunkSize >= 1 ? Math.floor(chunkSize) : 1;
   const totalChunks = Math.ceil(rows.length / effectiveChunkSize);
 
-  const emitChunk = async (chunkIndex: number): Promise<void> => {
-    if (chunkIndex >= totalChunks) {
-      return;
-    }
-    const start = chunkIndex * effectiveChunkSize;
-    const end = Math.min(start + effectiveChunkSize, rows.length);
-    const chunk = rows.slice(start, end);
+  await Array.from({ length: totalChunks }, (_, idx) => idx).reduce<Promise<void>>(
+    async (chain, chunkIndex) => {
+      await chain;
+      const start = chunkIndex * effectiveChunkSize;
+      const end = Math.min(start + effectiveChunkSize, rows.length);
+      const chunk = rows.slice(start, end);
 
-    // Send the chunk as the progress message payload
-    await sendProgress(
-      ctx,
-      chunkIndex + 1,
-      totalChunks,
-      JSON.stringify(chunk),
-    );
-    await emitChunk(chunkIndex + 1);
-  };
-
-  await emitChunk(0);
+      // Send the chunk as the progress message payload
+      await sendProgress(
+        ctx,
+        chunkIndex + 1,
+        totalChunks,
+        JSON.stringify(chunk),
+      );
+    },
+    Promise.resolve(),
+  );
 
   return totalChunks;
 }

@@ -152,7 +152,7 @@ src/
 │       ├── session.ts              # Session management (stateful + stateless modes)
 │       ├── middleware.ts            # Security headers, rate limiting, CORS, body parsing, DNS rebinding guard
 │       ├── oauth.ts                # OAuth 2.1 integration middleware
-│       ├── type-adapters.ts        # Hono→Express type bridges
+│       ├── type-adapters.ts        # Express→Node.js HTTP type bridges
 │       ├── types.ts                # HTTP transport types
 │       └── index.ts                # Barrel
 │
@@ -526,7 +526,7 @@ catch (error) {
 | `errors-extended.spec.ts`                      | Per-group domain error paths                                                                                                                               |
 | `errors-native.spec.ts`                        | Native-only error paths (20 tests)                                                                                                                         |
 | `codemode.spec.ts`                             | Sandbox lifecycle, security, readonly, workflows, window function smoke tests, API discoverability                                                         |
-| `codemode-groups.spec.ts`                      | All 9 groups via `sqlite.*` API                                                                                                                            |
+| `codemode-groups.spec.ts`                      | 9 domain groups via `sqlite.*` API                                                                                                                         |
 | `codemode-introspection.spec.ts`               | Introspection code-mode-only params (~16 tests)                                                                                                            |
 | `numeric-coercion.spec.ts`                     | String-typed numeric param coercion                                                                                                                        |
 | `numeric-coercion-native.spec.ts`              | Native-only numeric coercion (8 tests)                                                                                                                     |
@@ -538,7 +538,8 @@ catch (error) {
 | `transactions-nested.spec.ts`                  | Nested savepoint data correctness (~4 tests)                                                                                                               |
 | `integration-workflows.spec.ts`                | Cross-group pipelines (~8 tests)                                                                                                                           |
 | `payloads-*.spec.ts`                           | Per-group payload correctness (core, json, text, fts, stats, vector, geo, admin, introspection, migration, spatialite, transactions, window, virtual, csv) |
-| `auth.spec.ts`, `oauth-discovery.spec.ts`      | OAuth 2.1 and RFC 9728 metadata                                                                                                                            |
+| `auth.spec.ts`                                 | Static bearer token authentication (`MCP_AUTH_TOKEN`)                                                                                                      |
+| `oauth-discovery.spec.ts`                      | OAuth 2.1 and RFC 9728 metadata                                                                                                                            |
 | `health.spec.ts`                               | Health endpoint verification                                                                                                                               |
 | `security.spec.ts`                             | Security header assertions, HSTS                                                                                                                           |
 | `sessions.spec.ts`, `session-advanced.spec.ts` | Session management (cross-protocol, sequential isolation, post-DELETE)                                                                                     |

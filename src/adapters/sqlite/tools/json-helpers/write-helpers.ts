@@ -14,7 +14,10 @@ import {
   ValidationError,
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
-import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  quoteIdentifier,
+  quoteSingleIdentifier,
+} from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
 import { assertMutableTableTarget } from "../table-validation.js";
 
@@ -140,10 +143,17 @@ export async function resolveExpectedVersionWhere(
     }
     throw err;
   }
+  const safeTable = resolvedTarget
+    ? `${quoteSingleIdentifier(resolvedTarget.schema)}.${quoteSingleIdentifier(resolvedTarget.table)}`
+    : quoteIdentifier(tableName);
+  const baseWhereParams = [...whereParams];
+  const notExistsWhere = whereSql
+    ? `(${whereSql}) AND (_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`
+    : `(_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`;
   const nextWhereSql = whereSql
-    ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`
-    : `typeof(_version) = 'integer' AND _version = ?`;
-  whereParams.push(expectedVersion);
+    ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ? AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE ${notExistsWhere})`
+    : `typeof(_version) = 'integer' AND _version = ? AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE ${notExistsWhere})`;
+  whereParams.push(expectedVersion, ...baseWhereParams, expectedVersion);
   return { whereSql: nextWhereSql, conflictError: null };
 }
 

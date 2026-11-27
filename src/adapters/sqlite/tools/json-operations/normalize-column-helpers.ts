@@ -330,7 +330,11 @@ export async function buildNormalizeSelectQuery(
       ? `, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN CAST(${unshadowedRowid} AS TEXT) ELSE ${unshadowedRowid} END AS _mcp_rowid_, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN 1 ELSE 0 END AS _mcp_rowid_bigint_`
       : "";
 
-  let selectSql = `SELECT ${selectCols}${rowidFallbackSelect}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${resolvedTarget.safeTable}`;
+  const versionSelect =
+    input.expectedVersion !== undefined
+      ? ", typeof(_version) as _mcp_version_type_, _version as _mcp_version_"
+      : "";
+  let selectSql = `SELECT ${selectCols}${rowidFallbackSelect}${versionSelect}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${resolvedTarget.safeTable}`;
   const queryParams: unknown[] = [];
   const whereClauses: string[] = [];
   if (normalizedConditions || input.whereClause) {
@@ -342,10 +346,6 @@ export async function buildNormalizeSelectQuery(
       whereClauses.push(`(${whereSql})`);
       queryParams.push(...whereParams);
     }
-  }
-  if (input.expectedVersion !== undefined) {
-    whereClauses.push(`typeof(_version) = 'integer' AND _version = ?`);
-    queryParams.push(input.expectedVersion);
   }
   if (whereClauses.length > 0) {
     selectSql += ` WHERE ${whereClauses.join(" AND ")}`;

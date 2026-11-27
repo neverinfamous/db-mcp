@@ -1,8 +1,9 @@
 /**
  * E2E Tests: Bearer Token Authentication
  *
- * Tests the --auth-token middleware. * Note: This tests the server spun up by Playwright's webServer config for the "auth"
- * project (port 3002 with --auth-token test-secret-that-is-at-least-32-chars-long).
+ * Tests static bearer token (`MCP_AUTH_TOKEN`) middleware.
+ * Note: This tests the server spun up by Playwright's webServer config for the "auth"
+ * project (port 3015 with MCP_AUTH_TOKEN=test-secret-that-is-at-least-32-chars-long).
  */
 
 import { test, expect } from "@playwright/test";

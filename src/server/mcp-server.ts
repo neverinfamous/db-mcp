@@ -311,68 +311,105 @@ export class DbMcpServer {
   private async performShutdown(): Promise<void> {
     logger.info("Shutting down db-mcp server...", { module: "SERVER" });
 
+    let firstError: Error | undefined;
+    const recordError = (stepName: string, error: unknown): void => {
+      const normalized =
+        error instanceof Error
+          ? error
+          : new Error(typeof error === "string" ? error : "Unknown shutdown error");
+      firstError ??= normalized;
+      logger.error(`Error during server shutdown step (${stepName})`, {
+        module: "SERVER",
+        error: normalized,
+      });
+    };
+    const runCleanupStep = async (
+      stepName: string,
+      fn: () => Promise<void> | void,
+    ): Promise<void> => {
+      try {
+        await fn();
+      } catch (error: unknown) {
+        recordError(stepName, error);
+      }
+    };
+
     if (this.auditInitPromise) {
       await this.auditInitPromise.catch(() => undefined);
     }
-
     if (this.healthInterval !== undefined) {
       clearInterval(this.healthInterval);
       this.healthInterval = undefined;
     }
-
     if (this.transportHandle) {
-      await this.transportHandle.close();
+      const handle = this.transportHandle;
       this.transportHandle = undefined;
+      await runCleanupStep("transportHandle.close", () => handle.close());
     }
+    await runCleanupStep("sessionServers.close", () => this.closeSessionServers());
+    await this.disconnectAllAdapters(recordError);
+    await this.closeAuditAndStorage(runCleanupStep);
+    await runCleanupStep("cleanupCodeMode", () => cleanupCodeMode());
+    await runCleanupStep("closeCodeModeSecurity", () => closeCodeModeSecurity());
+    await runCleanupStep("server.close", () => this.server.close());
 
-    if (this.sessionServers.size > 0) {
-      await Promise.allSettled(
-        [...this.sessionServers].map((sessionServer) => sessionServer.close()),
-      );
-      this.sessionServers.clear();
+    if (firstError !== undefined) {
+      throw firstError;
     }
+    logger.info("Server shutdown complete", { module: "SERVER" });
+  }
 
-    // Disconnect all adapters
+  private async closeSessionServers(): Promise<void> {
+    if (this.sessionServers.size === 0) return;
+    await Promise.allSettled(
+      [...this.sessionServers].map((sessionServer) => sessionServer.close()),
+    );
+    this.sessionServers.clear();
+  }
+
+  private async disconnectAllAdapters(
+    recordError: (stepName: string, error: unknown) => void,
+  ): Promise<void> {
     await Promise.allSettled(
       [...this.adapters.entries()].map(async ([id, adapter]) => {
         try {
           await adapter.disconnect();
           logger.info(`Disconnected adapter: ${id}`, { module: "SERVER" });
         } catch (error: unknown) {
-          logger.error(`Error disconnecting adapter ${id}`, {
-            module: "SERVER",
-            error: error instanceof Error ? error : undefined,
-          });
+          recordError(`adapter.disconnect(${id})`, error);
         }
       }),
     );
+  }
 
-    // Close audit logger
+  private async closeAuditAndStorage(
+    runCleanupStep: (stepName: string, fn: () => Promise<void> | void) => Promise<void>,
+  ): Promise<void> {
     if (this.auditLogger) {
-      await this.auditLogger.close();
-      logger.info("Audit logger closed", { module: "AUDIT" });
+      const auditLogger = this.auditLogger;
+      this.auditLogger = null;
+      await runCleanupStep("auditLogger.close", async () => {
+        await auditLogger.close();
+        logger.info("Audit logger closed", { module: "AUDIT" });
+      });
     }
-
-    // Close metrics and SystemDb
-    metrics.close();
+    await runCleanupStep("metrics.close", () => metrics.close());
     if (this.systemDb) {
-      this.systemDb.close();
-      logger.info("System database closed", { module: "SYSTEM_DB" });
+      const systemDb = this.systemDb;
+      this.systemDb = null;
+      await runCleanupStep("systemDb.close", () => {
+        systemDb.close();
+        logger.info("System database closed", { module: "SYSTEM_DB" });
+      });
     }
-
-    // Flush backup manager
     if (this.backupManager) {
-      await this.backupManager.flush();
-      logger.info("Backup manager flushed", { module: "AUDIT" });
+      const backupManager = this.backupManager;
+      this.backupManager = null;
+      await runCleanupStep("backupManager.flush", async () => {
+        await backupManager.flush();
+        logger.info("Backup manager flushed", { module: "AUDIT" });
+      });
     }
-
-    // Dispose Code Mode sandbox pool and close security manager (timer + optional Redis client)
-    cleanupCodeMode();
-    await closeCodeModeSecurity();
-
-    // Close MCP server
-    await this.server.close();
-    logger.info("Server shutdown complete", { module: "SERVER" });
   }
 
   /**

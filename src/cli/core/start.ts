@@ -311,6 +311,7 @@ export function resolveServerConfig(
   const mergedOauth =
     fileConfig.oauth || envConfig.oauth || config.oauth
       ? {
+          enabled: false,
           ...(fileConfig.oauth ?? {}),
           ...(envConfig.oauth ?? {}),
           ...(config.oauth ?? {}),

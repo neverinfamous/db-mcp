@@ -73,13 +73,16 @@ describe("CLI Env Config Loader", () => {
     expect(config.databases?.[0].connectionString).toBe("/tmp/test.db");
   });
 
-  it("should trigger oauth config when only OAUTH_ISSUER is provided", () => {
+  it("should trigger oauth config when only OAUTH_ISSUER is provided without clobbering enabled", () => {
     process.env["OAUTH_ISSUER"] = "https://auth.example.com";
     const config = loadEnvConfig();
-    
+
     expect(config.oauth).toBeDefined();
     expect(config.oauth?.issuer).toBe("https://auth.example.com");
-    expect(config.oauth?.enabled).toBe(false); // Default to false if not explicitly set
+    expect(config.oauth?.enabled).toBeUndefined();
+
+    process.env["OAUTH_ENABLED"] = "false";
+    expect(loadEnvConfig().oauth?.enabled).toBe(false);
   });
 
   it("should trigger audit config when only AUDIT_REDACT is provided", () => {

@@ -26,6 +26,7 @@ import {
 } from "./types.js";
 import {
   configureBaseHttpMiddleware,
+  configureJsonBodyParser,
   registerPublicStatusEndpoints,
   registerAuthContextMiddleware,
 } from "./transport-helpers.js";
@@ -193,74 +194,81 @@ export class HttpTransport {
       stateless: this.state.config.stateless,
     });
 
-    this.state.mcpServer = server;
-    this.state.app = express();
+    try {
+      this.state.mcpServer = server;
+      this.state.app = express();
 
-    configureBaseHttpMiddleware(this.state);
+      configureBaseHttpMiddleware(this.state);
 
-    const resourceUri =
-      this.state.config.resourceUri ??
-      `http://localhost:${String(this.state.config.port)}`;
+      const resourceUri =
+        this.state.config.resourceUri ??
+        `http://localhost:${String(this.state.config.port)}`;
 
-    if (
-      !this.state.config.oauth.enabled &&
-      !this.state.config.authToken &&
-      !this.state.config.noAuthEnforcement
-    ) {
-      throw new DbMcpError(
-        "HTTP transport is enabled without authentication. You must configure OAuth (--oauth-enabled), set MCP_AUTH_TOKEN, or explicitly bypass this check with --no-auth-enforcement.",
-        "AUTH_REQUIRED",
-        ErrorCategory.CONFIGURATION,
-      );
-    }
-
-    assertHttpBindIsSafe(
-      this.state.config.host ?? "127.0.0.1",
-      this.state.config.oauth.enabled || Boolean(this.state.config.authToken),
-    );
-
-    if (this.state.config.oauth.enabled) {
-      let isNonLoopbackHttp: boolean;
-      try {
-        const parsedUri = new URL(resourceUri);
-        isNonLoopbackHttp =
-          parsedUri.protocol === "http:" && !isLoopbackHost(parsedUri.hostname);
-      } catch {
-        isNonLoopbackHttp = resourceUri.startsWith("http://");
-      }
-      if (isNonLoopbackHttp) {
-        logger.warning(
-          "Security Warning (F09): OAuth is enabled but resource URI is not using HTTPS. A TLS-terminating reverse proxy is required in production.",
+      if (
+        !this.state.config.oauth.enabled &&
+        !this.state.config.authToken &&
+        !this.state.config.noAuthEnforcement
+      ) {
+        throw new DbMcpError(
+          "HTTP transport is enabled without authentication. You must configure OAuth (--oauth-enabled), set MCP_AUTH_TOKEN, or explicitly bypass this check with --no-auth-enforcement.",
+          "AUTH_REQUIRED",
+          ErrorCategory.CONFIGURATION,
         );
       }
-      await setupOAuth(this.state, resourceUri);
+
+      assertHttpBindIsSafe(
+        this.state.config.host ?? "127.0.0.1",
+        this.state.config.oauth.enabled || Boolean(this.state.config.authToken),
+      );
+
+      if (this.state.config.oauth.enabled) {
+        let isNonLoopbackHttp: boolean;
+        try {
+          const parsedUri = new URL(resourceUri);
+          isNonLoopbackHttp =
+            parsedUri.protocol === "http:" &&
+            !isLoopbackHost(parsedUri.hostname);
+        } catch {
+          isNonLoopbackHttp = resourceUri.startsWith("http://");
+        }
+        if (isNonLoopbackHttp) {
+          logger.warning(
+            "Security Warning (F09): OAuth is enabled but resource URI is not using HTTPS. A TLS-terminating reverse proxy is required in production.",
+          );
+        }
+        await setupOAuth(this.state, resourceUri);
+      }
+
+      registerPublicStatusEndpoints(this.state);
+      applyAuthMiddleware(this.state);
+      configureJsonBodyParser(this.state);
+      applyScopeEnforcementMiddleware(this.state);
+      registerPrometheusMetricsEndpoint(this.state);
+      registerAuthContextMiddleware(this.state);
+
+      if (this.state.config.stateless) {
+        await setupStatelessEndpoints(this.state);
+      } else {
+        this.sweepTimer = setupStatefulEndpoints(this.state);
+      }
+
+      this.state.app.use(oauthErrorHandler);
+      this.state.app.use(handleTerminalHttpError);
+      this.state.app.use((_req: Request, res: Response) => {
+        res.status(404).json({ error: "Not found" });
+      });
+
+      logger.info("HTTP transport initialized", {
+        code: "HTTP_INIT_COMPLETE",
+        port: this.state.config.port,
+        oauth: this.state.config.oauth.enabled,
+        mode: this.state.config.stateless ? "stateless" : "stateful",
+        resourceUri,
+      });
+    } catch (error: unknown) {
+      await this.stop().catch(() => undefined);
+      throw error;
     }
-
-    registerPublicStatusEndpoints(this.state);
-    applyAuthMiddleware(this.state);
-    applyScopeEnforcementMiddleware(this.state);
-    registerPrometheusMetricsEndpoint(this.state);
-    registerAuthContextMiddleware(this.state);
-
-    if (this.state.config.stateless) {
-      await setupStatelessEndpoints(this.state);
-    } else {
-      this.sweepTimer = setupStatefulEndpoints(this.state);
-    }
-
-    this.state.app.use(oauthErrorHandler);
-    this.state.app.use(handleTerminalHttpError);
-    this.state.app.use((_req: Request, res: Response) => {
-      res.status(404).json({ error: "Not found" });
-    });
-
-    logger.info("HTTP transport initialized", {
-      code: "HTTP_INIT_COMPLETE",
-      port: this.state.config.port,
-      oauth: this.state.config.oauth.enabled,
-      mode: this.state.config.stateless ? "stateless" : "stateful",
-      resourceUri,
-    });
   }
 
   /**
@@ -276,13 +284,14 @@ export class HttpTransport {
     }
 
     this.stopPromise = null;
-    return new Promise((resolve, reject) => {
-      try {
-        this.state.httpServer =
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const httpServer =
           this.state.app?.listen(
             this.state.config.port,
             this.state.config.host ?? "127.0.0.1",
             () => {
+              httpServer?.off("error", onStartError);
               // Set HTTP server timeouts to prevent slowloris-style DoS attacks
               if (this.state.httpServer) {
                 this.state.httpServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
@@ -303,17 +312,22 @@ export class HttpTransport {
             },
           ) ?? null;
 
-        this.state.httpServer?.on("error", (error) => {
+        this.state.httpServer = httpServer;
+
+        const onStartError = (error: Error): void => {
           logger.error("Failed to start HTTP server", {
             code: ERROR_CODES.SERVER.START_FAILED.full,
             error,
           });
           reject(error);
-        });
-      } catch (error: unknown) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
+        };
+
+        httpServer?.once("error", onStartError);
+      });
+    } catch (error: unknown) {
+      await this.stop().catch(() => undefined);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
 
   /**

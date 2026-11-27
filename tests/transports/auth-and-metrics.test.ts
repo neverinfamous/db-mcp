@@ -784,4 +784,72 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     await transport.start();
     await expect(Promise.all([transport.stop(), transport.stop()])).resolves.toBeDefined();
   });
+
+  it("rejects wildcard cors.origin in applyAuthMiddleware when auth or noAuthEnforcement is set", () => {
+    const badOrigins: (string | boolean | string[])[] = [
+      "*",
+      true,
+      ["https://allowed.example", "*"],
+    ];
+    for (const origin of badOrigins) {
+      const app = express();
+      const state = createHttpState(app, {
+        authToken: "secret-bearer-token-at-least-32-chars",
+        corsOrigins: ["https://allowed.example"],
+        cors: { origin },
+      });
+      expect(() => applyAuthMiddleware(state)).toThrow(/CORS wildcard/);
+    }
+  });
+
+  it("returns 401 unauthorized before parsing malformed JSON bodies and keeps / public", async () => {
+    const transport = new HttpTransport({
+      port: 0,
+      host: "127.0.0.1",
+      stateless: true,
+      authToken: "secret-bearer-token-at-least-32-chars",
+      oauth: {
+        enabled: false,
+        authorizationServerUrl: "",
+        audience: "",
+      },
+    });
+    await transport.initialize({} as McpServer);
+    const app = transport.getApp();
+    expect(app).not.toBeNull();
+    try {
+      await withServer(app!, async (baseUrl) => {
+        expect((await fetch(`${baseUrl}/`)).status).toBe(200);
+        const malformedUnauth = await fetch(`${baseUrl}/mcp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{not-valid-json",
+        });
+        expect(malformedUnauth.status).toBe(401);
+      });
+    } finally {
+      await transport.stop();
+    }
+  });
+
+  it("completes remaining DbMcpServer.shutdown() cleanup steps if transportHandle.close() rejects", async () => {
+    const dbServer = createServer({
+      name: "test",
+      version: "1.0.0",
+      transport: "stdio",
+      databases: [],
+    });
+    const fakeClose = vi.fn().mockRejectedValue(new Error("close failed"));
+    const closeSpy = vi.spyOn(
+      (dbServer as unknown as { server: McpServer }).server,
+      "close",
+    );
+    (dbServer as unknown as { transportHandle: { close: () => Promise<void> } }).transportHandle = {
+      close: fakeClose,
+    };
+
+    await expect(dbServer.shutdown()).rejects.toThrow("close failed");
+    expect(fakeClose).toHaveBeenCalledOnce();
+    expect(closeSpy).toHaveBeenCalledOnce();
+  });
 });

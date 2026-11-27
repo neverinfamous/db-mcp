@@ -76,8 +76,13 @@ export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath
     const safeTarget = path.join(parentReal, path.basename(resolved));
     const tmpPath = `${safeTarget}.tmp.${String(process.pid)}.${String(Date.now())}`;
     await fs.writeFile(tmpPath, serialized, { encoding: "utf-8", flag: "wx", mode: 0o600 });
-    await fs.chmod(tmpPath, 0o600);
-    await fs.rename(tmpPath, safeTarget);
+    try {
+      await fs.chmod(tmpPath, 0o600);
+      await fs.rename(tmpPath, safeTarget);
+    } catch (error: unknown) {
+      await fs.unlink(tmpPath).catch(() => undefined);
+      throw error;
+    }
     return;
   }
   if (existingLstat !== undefined && "chmod" in fsModule && typeof fsModule.chmod === "function") {

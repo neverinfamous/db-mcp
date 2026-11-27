@@ -429,4 +429,63 @@ describe("JSON Tools", () => {
       expect(resAgg.rows[0]?.object_result).toEqual({ "1": 1, "2": 1 });
     });
   });
+
+  describe("multi-row OCC atomicity across JSON mutation tools", () => {
+    it("fails atomically with CONFLICT_ERROR without partial updates when matched rows have mixed _version values", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE occ_json (id INTEGER PRIMARY KEY, doc TEXT, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO occ_json (id, doc, _version) VALUES (1, '{"a":1,"arr":[1],"extra":true}', 1), (2, '{"a":2,"arr":[2],"extra":true}', 2)`,
+      );
+
+      const cases: [string, Record<string, unknown>][] = [
+        [
+          "sqlite_json_set",
+          { table: "occ_json", column: "doc", path: "$.a", value: 99, whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+        [
+          "sqlite_json_update",
+          { table: "occ_json", column: "doc", path: "$.a", value: 99, whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+        [
+          "sqlite_json_merge",
+          { table: "occ_json", column: "doc", mergeData: { b: 99 }, whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+        [
+          "sqlite_json_remove",
+          { table: "occ_json", column: "doc", path: "$.extra", whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+        [
+          "sqlite_json_array_append",
+          { table: "occ_json", column: "doc", path: "$.arr", value: 99, whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+        [
+          "sqlite_jsonb_convert",
+          { table: "occ_json", column: "doc", whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+        [
+          "sqlite_json_normalize_column",
+          { table: "occ_json", column: "doc", whereClause: "id >= 1", expectedVersion: 1 },
+        ],
+      ];
+
+      for (const [toolName, args] of cases) {
+        const res = (await tools.get(toolName)?.(args)) as {
+          success: boolean;
+          code: string;
+        };
+        expect(res.success, `${toolName} should fail atomically`).toBe(false);
+        expect(res.code, `${toolName} code`).toBe("CONFLICT_ERROR");
+      }
+
+      const check = await adapter.executeReadQuery(
+        "SELECT id, doc, _version FROM occ_json ORDER BY id",
+      );
+      expect(check.rows).toEqual([
+        { id: 1, doc: '{"a":1,"arr":[1],"extra":true}', _version: 1 },
+        { id: 2, doc: '{"a":2,"arr":[2],"extra":true}', _version: 2 },
+      ]);
+    });
+  });
 });

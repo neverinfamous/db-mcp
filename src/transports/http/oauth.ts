@@ -110,17 +110,23 @@ export function createStaticBearerMiddleware(
  */
 export function applyAuthMiddleware(state: HttpTransportState): void {
   const corsOrigins = state.config.corsOrigins ?? [];
+  const corsOptOrigin = state.config.cors?.origin;
+  const hasWildcardCorsOption =
+    corsOptOrigin === "*" ||
+    corsOptOrigin === true ||
+    (Array.isArray(corsOptOrigin) && corsOptOrigin.includes("*"));
   const isPubliclyExposed =
     state.config.oauth.enabled ||
     Boolean(state.config.authToken) ||
     state.config.noAuthEnforcement;
-  if (corsOrigins.includes("*") && isPubliclyExposed) {
+  if ((corsOrigins.includes("*") || hasWildcardCorsOption) && isPubliclyExposed) {
     throw new ConfigurationError(
       "Security: CORS wildcard origin ('*') is forbidden when authentication is enabled or enforcement is explicitly disabled. " +
         "Configure explicit origins via the corsOrigins config option for production deployments.",
     );
   }
 
+  const defaultPublicPaths = ["/health", "/"];
   if (
     state.config.oauth.enabled &&
     state.tokenValidator &&
@@ -130,11 +136,17 @@ export function applyAuthMiddleware(state: HttpTransportState): void {
     const authMiddleware = createAuthMiddleware({
       tokenValidator: state.tokenValidator,
       resourceServer: state.resourceServer,
-      publicPaths: ["/health", ...(state.config.oauth.publicPaths ?? [])],
+      publicPaths: [
+        ...defaultPublicPaths,
+        ...(state.config.oauth.publicPaths ?? []),
+      ],
     });
     state.app.use(authMiddleware);
   } else if (state.config.authToken && state.app) {
-    const publicPaths = ["/health", ...(state.config.oauth.publicPaths ?? [])];
+    const publicPaths = [
+      ...defaultPublicPaths,
+      ...(state.config.oauth.publicPaths ?? []),
+    ];
     state.app.use(
       createStaticBearerMiddleware(state.config.authToken, publicPaths),
     );
@@ -231,7 +243,10 @@ function enforceRpcCallScope(
 ): boolean {
   if (rpcMethod === "tools/call") {
     const rawName = body?.params?.["name"];
-    if (rawName !== undefined && typeof rawName !== "string") {
+    if (
+      rawName !== undefined &&
+      (typeof rawName !== "string" || rawName.trim() === "")
+    ) {
       sendInvalidScopeParam(res, "name");
       return false;
     }

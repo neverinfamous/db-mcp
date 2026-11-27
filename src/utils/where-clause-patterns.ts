@@ -46,11 +46,11 @@ export const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
   },
   // REGEXP and MATCH injection (blind extraction oracles)
   {
-    pattern: /\bREGEXP\s+/i,
+    pattern: /\bREGEXP\b/i,
     reason: "contains REGEXP (potential blind extraction oracle)",
   },
   {
-    pattern: /\bMATCH\s+/i,
+    pattern: /\bMATCH\b/i,
     reason: "contains MATCH (potential blind extraction oracle)",
   },
   // UNION injection (data exfiltration)

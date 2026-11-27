@@ -42,18 +42,30 @@ const nonBlankEnv = (val: string | undefined): string | undefined =>
 
 function parseOAuthEnv(
   env: z.infer<typeof EnvSchema>,
-): OAuthConfig | undefined {
-  const oauthEnabled = env.OAUTH_ENABLED === "true";
+): Partial<OAuthConfig> | undefined {
+  const rawEnabled = env.OAUTH_ENABLED;
+  const hasExplicitEnabled = rawEnabled === "true" || rawEnabled === "false";
   const issuer = nonBlankEnv(env.OAUTH_ISSUER);
   const audience = nonBlankEnv(env.OAUTH_AUDIENCE);
   const jwksUri = nonBlankEnv(env.OAUTH_JWKS_URI);
   const clockTolerance = nonBlankEnv(env.OAUTH_CLOCK_TOLERANCE);
 
-  if (!oauthEnabled && !issuer && !audience && !jwksUri && !clockTolerance) {
+  if (
+    !hasExplicitEnabled &&
+    !issuer &&
+    !audience &&
+    !jwksUri &&
+    !clockTolerance
+  ) {
     return undefined;
   }
 
-  const oauth: OAuthConfig = { enabled: oauthEnabled || false };
+  const oauth: Partial<OAuthConfig> = {};
+  if (rawEnabled === "true") {
+    oauth.enabled = true;
+  } else if (rawEnabled === "false") {
+    oauth.enabled = false;
+  }
   if (issuer) {
     oauth.authorizationServerUrl = issuer;
     oauth.issuer = issuer;

@@ -251,23 +251,32 @@ async function countJsonbConvertMatches(
   baseWhere: string,
   whereParamsList: unknown[],
   expectedVersion: number | undefined,
-): Promise<{ matchedTotal: number | undefined; invalidCount: number }> {
-  let countSql = `SELECT count(*) as total, sum(CASE WHEN typeof(${column}) IN ('text', 'blob') AND NOT (${isValidExpr}) THEN 1 ELSE 0 END) as invalidCount FROM ${table}`;
-  const countWhereParts: string[] = [];
-  const countParams: unknown[] = [...whereParamsList];
-  if (baseWhere !== "") {
-    countWhereParts.push(`(${baseWhere})`);
-  }
+): Promise<{
+  matchedTotal: number | undefined;
+  invalidCount: number;
+  versionMismatchCount: number;
+}> {
+  const mismatchExpr =
+    expectedVersion !== undefined
+      ? ", sum(CASE WHEN _version IS NULL OR typeof(_version) != 'integer' OR _version != ? THEN 1 ELSE 0 END) as versionMismatchCount"
+      : ", 0 as versionMismatchCount";
+  const versionMatchCond =
+    expectedVersion !== undefined
+      ? "typeof(_version) = 'integer' AND _version = ?"
+      : "1=1";
+  let countSql = `SELECT sum(CASE WHEN ${versionMatchCond} THEN 1 ELSE 0 END) as total, sum(CASE WHEN ${versionMatchCond} AND typeof(${column}) IN ('text', 'blob') AND NOT (${isValidExpr}) THEN 1 ELSE 0 END) as invalidCount${mismatchExpr} FROM ${table}`;
+  const countParams: unknown[] = [];
   if (expectedVersion !== undefined) {
-    countWhereParts.push(`typeof(_version) = 'integer' AND _version = ?`);
-    countParams.push(expectedVersion);
+    countParams.push(expectedVersion, expectedVersion, expectedVersion);
   }
-  if (countWhereParts.length > 0) {
-    countSql += ` WHERE ${countWhereParts.join(" AND ")}`;
+  if (baseWhere !== "") {
+    countSql += ` WHERE (${baseWhere})`;
+    countParams.push(...whereParamsList);
   }
 
   let invalidCount = 0;
   let matchedTotal: number | undefined;
+  let versionMismatchCount = 0;
   try {
     const countResult = await adapter.executeReadQuery(countSql, countParams);
     const firstRow = countResult.rows?.[0];
@@ -275,14 +284,43 @@ async function countJsonbConvertMatches(
       const rawTotal = firstRow["total"];
       if (rawTotal != null) {
         matchedTotal = Number(rawTotal);
+      } else if (baseWhere === "" || firstRow["versionMismatchCount"] != null) {
+        matchedTotal = 0;
       }
       const rawInvalid = firstRow["invalidCount"];
       invalidCount = rawInvalid != null ? Number(rawInvalid) : 0;
+      const rawMismatch = firstRow["versionMismatchCount"];
+      versionMismatchCount = rawMismatch != null ? Number(rawMismatch) : 0;
     }
   } catch {
     // Ignore count errors, e.g., if column doesn't exist, the update will throw
   }
-  return { matchedTotal, invalidCount };
+  return { matchedTotal, invalidCount, versionMismatchCount };
+}
+
+function buildJsonbConvertUpdateSql(
+  safeTable: string,
+  column: string,
+  textJsonCheck: string,
+  baseWhere: string,
+  whereParamsList: unknown[],
+  expectedVersion: number | undefined,
+): { sql: string; writeParams: unknown[] } {
+  const versionUpdate =
+    expectedVersion !== undefined ? ", _version = _version + 1" : "";
+  let sql = `UPDATE ${safeTable} SET ${column} = jsonb(${column})${versionUpdate} WHERE ${textJsonCheck}`;
+  const writeParams: unknown[] = [...whereParamsList];
+  if (baseWhere !== "") {
+    sql += ` AND (${baseWhere})`;
+  }
+  if (expectedVersion !== undefined) {
+    const notExistsWhere = baseWhere
+      ? `(${baseWhere}) AND (_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`
+      : `(_version IS NULL OR typeof(_version) != 'integer' OR _version != ?)`;
+    sql += ` AND typeof(_version) = 'integer' AND _version = ? AND NOT EXISTS (SELECT 1 FROM ${safeTable} WHERE ${notExistsWhere})`;
+    writeParams.push(expectedVersion, ...whereParamsList, expectedVersion);
+  }
+  return { sql, writeParams };
 }
 
 async function executeJsonbConvertUpdate(
@@ -320,33 +358,32 @@ async function executeJsonbConvertUpdate(
   );
   if (occError) return occError;
 
-  const { matchedTotal, invalidCount } = await countJsonbConvertMatches(
-    adapter,
+  const { matchedTotal, invalidCount, versionMismatchCount } =
+    await countJsonbConvertMatches(
+      adapter,
+      resolvedTarget.safeTable,
+      column,
+      isValidExpr,
+      baseWhere,
+      whereParamsList,
+      input.expectedVersion,
+    );
+
+  const { sql, writeParams } = buildJsonbConvertUpdateSql(
     resolvedTarget.safeTable,
     column,
-    isValidExpr,
+    textJsonCheck,
     baseWhere,
     whereParamsList,
     input.expectedVersion,
   );
-
-  const versionUpdate =
-    input.expectedVersion !== undefined ? ", _version = _version + 1" : "";
-  let sql = `UPDATE ${resolvedTarget.safeTable} SET ${column} = jsonb(${column})${versionUpdate} WHERE ${textJsonCheck}`;
-  const writeParams: unknown[] = [...whereParamsList];
-  if (baseWhere !== "") {
-    sql += ` AND (${baseWhere})`;
-  }
-  if (input.expectedVersion !== undefined) {
-    sql += ` AND typeof(_version) = 'integer' AND _version = ?`;
-    writeParams.push(input.expectedVersion);
-  }
-
   const result = await adapter.executeWriteQuery(sql, writeParams);
   if (
     result.rowsAffected === 0 &&
     input.expectedVersion !== undefined &&
-    (matchedTotal === 0 || matchedTotal === undefined)
+    (matchedTotal === 0 ||
+      matchedTotal === undefined ||
+      versionMismatchCount > 0)
   ) {
     return formatHandlerError(
       new ConflictError(

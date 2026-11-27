@@ -157,6 +157,26 @@ databases:
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: "0" }).success).toBe(true);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: -1 }).success).toBe(false);
     expect(StartOptionsSchema.safeParse({ oauthClockTolerance: 86401 }).success).toBe(false);
+
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: [""] }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: ["."] }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: ["relative/dir"] }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: [] }).success).toBe(true);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: ["/app/data"] }).success).toBe(true);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, host: "  " }).success).toBe(false);
+    expect(McpServerConfigSchema.safeParse({ ...baseConfig, authToken: "" }).success).toBe(false);
+    expect(
+      McpServerConfigSchema.safeParse({
+        ...baseConfig,
+        audit: {
+          enabled: true,
+          logPath: "  ",
+          redact: true,
+          auditReads: false,
+          maxSizeBytes: 2048,
+        },
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects blank config paths on direct setConfigValue calls", async () => {

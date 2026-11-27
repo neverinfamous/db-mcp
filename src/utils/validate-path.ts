@@ -11,7 +11,7 @@
  */
 
 import { resolve, dirname, normalize, basename, relative } from "node:path";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 
 const resolveRealpath: (target: string) => string =
   typeof (realpathSync as { native?: (target: string) => string }).native ===
@@ -166,6 +166,16 @@ function resolveTargetRealpath(
   dbDir: string,
 ): { ok: true; resolvedTarget: string } | { ok: false; failure: PathValidationResult } {
   const initialTarget = resolve(targetPath);
+  if (lstatSync(initialTarget, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return {
+      ok: false,
+      failure: {
+        valid: false,
+        error: "Security: Symbolic links are not allowed for database I/O paths.",
+        dbDir,
+      },
+    };
+  }
   try {
     return { ok: true, resolvedTarget: resolveRealpath(initialTarget) };
   } catch {

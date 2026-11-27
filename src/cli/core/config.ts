@@ -95,6 +95,13 @@ const SEARCH_CONFIG_PLACES = [
   "db-mcp.config.yml",
 ];
 
+function assertSafeReadableConfigTarget(filepath: string): void {
+  const stat = fsSync.lstatSync(path.resolve(filepath), { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) {
+    throw new Error(`Refusing to read configuration through symbolic link '${filepath}'`);
+  }
+}
+
 async function writeSafeConfigFile(
   filepath: string,
   configObj: Record<string, unknown>,
@@ -111,8 +118,40 @@ async function writeSafeConfigFile(
     flag: "wx",
     mode: 0o600,
   });
-  await fs.chmod(tmpPath, 0o600);
-  await fs.rename(tmpPath, resolvedTarget);
+  try {
+    await fs.chmod(tmpPath, 0o600);
+    await fs.rename(tmpPath, resolvedTarget);
+  } catch (error: unknown) {
+    await fs.unlink(tmpPath).catch(() => undefined);
+    throw error;
+  }
+}
+
+function loadExistingConfigForSet(
+  resolvedExplicitTarget: string | undefined,
+): ReturnType<ReturnType<typeof cosmiconfigSync>["search"]> {
+  const explorer = cosmiconfigSync("db-mcp", {
+    searchPlaces: SEARCH_CONFIG_PLACES,
+    loaders: {
+      ".json": (fp, content) => {
+        assertSafeReadableConfigTarget(fp);
+        return JSON.parse(content) as unknown;
+      },
+      ".yaml": (fp, content) => {
+        assertSafeReadableConfigTarget(fp);
+        return yaml.parse(content) as unknown;
+      },
+      ".yml": (fp, content) => {
+        assertSafeReadableConfigTarget(fp);
+        return yaml.parse(content) as unknown;
+      },
+    },
+  });
+  return resolvedExplicitTarget !== undefined
+    ? fsSync.existsSync(resolvedExplicitTarget)
+      ? explorer.load(resolvedExplicitTarget)
+      : null
+    : explorer.search();
 }
 
 export async function setConfigValue(key: string, value: string, options: ConfigOptions): Promise<{ key: string; value: unknown; filepath: string }> {
@@ -126,12 +165,7 @@ export async function setConfigValue(key: string, value: string, options: Config
     throw new Error(`Invalid or unsafe configuration key: '${key}'`);
   }
 
-  const explorer = cosmiconfigSync("db-mcp", { searchPlaces: SEARCH_CONFIG_PLACES });
-  const result = resolvedExplicitTarget !== undefined
-    ? fsSync.existsSync(resolvedExplicitTarget)
-      ? explorer.load(resolvedExplicitTarget)
-      : null
-    : explorer.search();
+  const result = loadExistingConfigForSet(resolvedExplicitTarget);
 
   let filepath = result?.filepath;
   if (filepath !== undefined) {

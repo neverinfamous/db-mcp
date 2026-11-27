@@ -58,6 +58,12 @@ export function configureBaseHttpMiddleware(state: HttpTransportState): void {
   setupHostValidation(state);
   setupCors(state);
   setupRateLimiting(state);
+}
+
+/** Configure bounded JSON body parsing (mount after auth middleware). */
+export function configureJsonBodyParser(state: HttpTransportState): void {
+  const app = state.app;
+  if (!app) return;
 
   const maxBodyBytes = state.config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const jsonMiddleware = express.json({ limit: maxBodyBytes });

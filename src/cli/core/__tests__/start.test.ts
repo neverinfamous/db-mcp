@@ -77,6 +77,30 @@ describe("CLI Start Command Logic", () => {
       expect(config.oauth?.clockTolerance).toBe(120);
     });
 
+    it("should preserve fileConfig oauth.enabled=true when OAUTH env sets audience without OAUTH_ENABLED", async () => {
+      const { loadEnvConfig } = await import("../../env.js");
+      const prevAudience = process.env["OAUTH_AUDIENCE"];
+      const prevEnabled = process.env["OAUTH_ENABLED"];
+      try {
+        process.env["OAUTH_AUDIENCE"] = "env-api";
+        delete process.env["OAUTH_ENABLED"];
+
+        const fileConfig = { oauth: { enabled: true, issuer: "https://auth.example.com" } };
+        const config = resolveServerConfig({}, fileConfig, loadEnvConfig());
+        expect(config.oauth?.enabled).toBe(true);
+        expect(config.oauth?.audience).toBe("env-api");
+
+        process.env["OAUTH_ENABLED"] = "false";
+        const disabledConfig = resolveServerConfig({}, fileConfig, loadEnvConfig());
+        expect(disabledConfig.oauth?.enabled).toBe(false);
+      } finally {
+        if (prevAudience === undefined) delete process.env["OAUTH_AUDIENCE"];
+        else process.env["OAUTH_AUDIENCE"] = prevAudience;
+        if (prevEnabled === undefined) delete process.env["OAUTH_ENABLED"];
+        else process.env["OAUTH_ENABLED"] = prevEnabled;
+      }
+    });
+
     it("should deep merge audit configuration", () => {
       const fileConfig = { audit: { enabled: true, logPath: "./audit.json", auditReads: true, maxSizeBytes: 1024, backup: { enabled: true, maxAgeDays: 10, maxCount: 5, maxDataSizeBytes: 100, includeData: false } } };
       const envConfig = { audit: { redact: false, backup: { includeData: true } } };

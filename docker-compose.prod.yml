@@ -44,8 +44,8 @@ services:
       - NODE_ENV=production
       - ALLOWED_IO_ROOTS=/app/data
       # Rate limiting: set REDIS_URL for distributed multi-instance deployments,
-      # or keep FORCE_IN_MEMORY_RATE_LIMIT=true for single-container operation.
-      - FORCE_IN_MEMORY_RATE_LIMIT=${FORCE_IN_MEMORY_RATE_LIMIT:-true}
+      # or explicitly set FORCE_IN_MEMORY_RATE_LIMIT=true for single-container operation.
+      - FORCE_IN_MEMORY_RATE_LIMIT=${FORCE_IN_MEMORY_RATE_LIMIT:-false}
       # - REDIS_URL=redis://redis:6379
       # Authentication (required for HTTP in production unless --no-auth-enforcement is passed):
       # Configure OAuth 2.1 below OR supply MCP_AUTH_TOKEN via environment/.env

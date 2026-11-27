@@ -101,6 +101,31 @@ async function executeNormalizeBatches(
   return result;
 }
 
+function checkNormalizeRowsVersion(
+  rows: Record<string, unknown>[],
+  expectedVersion: number | undefined,
+): ErrorResponse | null {
+  if (expectedVersion === undefined) return null;
+  const hasMismatch =
+    rows.length === 0 ||
+    rows.some(
+      (row) =>
+        row["_mcp_version_type_"] !== "integer" ||
+        Number(row["_mcp_version_"]) !== expectedVersion,
+    );
+  if (!hasMismatch) return null;
+  return formatHandlerError(
+    new ConflictError(
+      `Version conflict or row not found. expectedVersion ${expectedVersion} was provided but matching rows are missing or have a different _version.`,
+      "CONFLICT_ERROR",
+      {
+        conflictType: "version_mismatch_or_not_found",
+        suggestion: "Verify all matching rows exist and their version matches.",
+      },
+    ),
+  );
+}
+
 async function handleJsonNormalizeColumn(
   adapter: SqliteAdapter,
   params: unknown,
@@ -153,28 +178,16 @@ async function handleJsonNormalizeColumn(
       await buildNormalizeSelectQuery(adapter, input, resolvedTarget, target);
     const selectResult = await adapter.executeReadQuery(selectSql, queryParams);
 
-    if (
-      (selectResult.rows?.length ?? 0) === 0 &&
-      input.expectedVersion !== undefined
-    ) {
-      return formatHandlerError(
-        new ConflictError(
-          `Version conflict or row not found. expectedVersion ${input.expectedVersion} was provided but 0 rows were affected.`,
-          "CONFLICT_ERROR",
-          {
-            conflictType: "version_mismatch_or_not_found",
-            suggestion: "Verify the row exists and the version matches.",
-          },
-        ),
-      );
-    }
+    const rows = selectResult.rows ?? [];
+    const occConflict = checkNormalizeRowsVersion(rows, input.expectedVersion);
+    if (occConflict) return occConflict;
 
     return await executeNormalizeBatches(
       adapter,
       input,
       resolvedTarget,
       target,
-      selectResult.rows ?? [],
+      rows,
       idColumns,
       unshadowedRowid,
     );

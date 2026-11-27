@@ -2,7 +2,10 @@ import { describe, it, expect, afterEach } from "vitest";
 import * as dns from "node:dns/promises";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
-import { createSsrfSafeFetch } from "../../src/auth/jwks-ssrf-guard.js";
+import {
+  createSsrfSafeFetch,
+  isPrivateOrReservedIp,
+} from "../../src/auth/jwks-ssrf-guard.js";
 
 describe("jwks-ssrf-guard hostname lookup (Node autoSelectFamily compatibility)", () => {
   let server: http.Server | null = null;
@@ -57,5 +60,21 @@ describe("jwks-ssrf-guard hostname lookup (Node autoSelectFamily compatibility)"
     expect(response.status).toBe(200);
     const body = (await response.json()) as { keys: { kid: string }[] };
     expect(body.keys[0]?.kid).toBe("v4-fallback");
+  });
+
+  it("blocks IPv6 transition/special ranges and reserved IPv4 protocol/benchmark blocks", () => {
+    for (const reservedIp of [
+      "192.0.0.1",
+      "198.18.0.1",
+      "198.19.255.254",
+      "64:ff9b::a9fe:a9fe",
+      "2002:7f00:0001::1",
+      "2001:0::1",
+      "fec0::1",
+    ]) {
+      expect(isPrivateOrReservedIp(reservedIp), reservedIp).toBe(true);
+    }
+    expect(isPrivateOrReservedIp("2606:4700:4700::1111")).toBe(false);
+    expect(isPrivateOrReservedIp("93.184.216.34")).toBe(false);
   });
 });

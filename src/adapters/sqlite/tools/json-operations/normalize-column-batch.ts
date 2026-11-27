@@ -175,7 +175,7 @@ async function tryExecutePkBatchUpdate(
   versionUpdate: string,
   expectedVersion: number | undefined,
   batch: RowUpdateItem[],
-): Promise<boolean> {
+): Promise<{ ok: boolean; rowsAffected: number }> {
   const params: unknown[] = [];
   let sql = `UPDATE ${table} SET ${column} = CASE ${pkCol} `;
   for (const u of batch) {
@@ -195,10 +195,10 @@ async function tryExecutePkBatchUpdate(
   }
 
   try {
-    await adapter.executeWriteQuery(sql, params);
-    return true;
+    const result = await adapter.executeWriteQuery(sql, params);
+    return { ok: true, rowsAffected: result.rowsAffected ?? 0 };
   } catch {
-    return false;
+    return { ok: false, rowsAffected: 0 };
   }
 }
 
@@ -270,11 +270,20 @@ async function executeFallbackUpdateBatch(
         expectedVersion,
       );
       const updateSql = `UPDATE ${table} SET ${column} = ${valExpr}${versionUpdate} WHERE ${whereClauseStr}`;
-      await adapter.executeWriteQuery(updateSql, [
+      const res = await adapter.executeWriteQuery(updateSql, [
         u.normalized,
         ...whereBindParams,
       ]);
-      normalizedDelta++;
+      const affected = res.rowsAffected ?? 0;
+      if (affected > 0) {
+        normalizedDelta += affected;
+      } else {
+        errorDelta++;
+        firstBatchError ??=
+          expectedVersion !== undefined
+            ? `Version conflict or row not found for expectedVersion ${expectedVersion}`
+            : "Target row no longer exists";
+      }
     } catch (rowError: unknown) {
       errorDelta++;
       firstBatchError ??=
@@ -322,7 +331,7 @@ export async function executeNormalizedColumnBatch(
     await chain;
     const hasNullId = batch.some((u) => u.idValues.some((v) => v === null));
     if (pkCol !== undefined && !hasNullId) {
-      const batchOk = await tryExecutePkBatchUpdate(
+      const batchRes = await tryExecutePkBatchUpdate(
         adapter,
         table,
         column,
@@ -332,8 +341,15 @@ export async function executeNormalizedColumnBatch(
         expectedVersion,
         batch,
       );
-      if (batchOk) {
-        normalizedDelta += batch.length;
+      if (batchRes.ok) {
+        normalizedDelta += batchRes.rowsAffected;
+        if (batchRes.rowsAffected < batch.length) {
+          errorDelta += batch.length - batchRes.rowsAffected;
+          firstBatchError ??=
+            expectedVersion !== undefined
+              ? `Version conflict or missing row during batch update (expected ${batch.length}, updated ${batchRes.rowsAffected})`
+              : `Missing row during batch update (expected ${batch.length}, updated ${batchRes.rowsAffected})`;
+        }
         return;
       }
     }

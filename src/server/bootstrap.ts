@@ -66,13 +66,18 @@ export async function bootstrapServer(
   const server = createServer(config);
   const globalEncryptionKey = process.env["DB_ENCRYPTION_KEY"];
 
-  await config.databases.reduce<Promise<void>>(
-    async (prevPromise, dbConfig) => {
-      await prevPromise;
-      await registerDatabaseConfig(server, dbConfig, globalEncryptionKey);
-    },
-    Promise.resolve(),
-  );
+  try {
+    await config.databases.reduce<Promise<void>>(
+      async (prevPromise, dbConfig) => {
+        await prevPromise;
+        await registerDatabaseConfig(server, dbConfig, globalEncryptionKey);
+      },
+      Promise.resolve(),
+    );
+  } catch (error: unknown) {
+    await server.shutdown().catch(() => undefined);
+    throw error;
+  }
 
   if (config.databases.length === 0) {
     logger.warning(

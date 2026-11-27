@@ -62,6 +62,14 @@ export default defineConfig({
       },
       testIgnore: [/wasm\./, /auth\./, /rate-limiting\./],
     },
+    {
+      name: "auth",
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: "http://127.0.0.1:3015",
+      },
+      testMatch: /auth\.spec\.ts/,
+    },
   ],
   webServer: [
     {
@@ -99,8 +107,29 @@ export default defineConfig({
         NODE_ENV: "test",
         ALLOWED_IO_ROOTS: process.cwd(),
         SPATIALITE_PATH:
+          process.env["SPATIALITE_PATH"] ??
           "./extensions/mod_spatialite-5.1.0-win-amd64/mod_spatialite.dll",
-        CSV_EXTENSION_PATH: "./extensions/xsv0.dll",
+        CSV_EXTENSION_PATH:
+          process.env["CSV_EXTENSION_PATH"] ?? "./extensions/xsv0.dll",
+      },
+    },
+    {
+      command:
+        "node dist/cli.js -q --transport http --port 3015 --sqlite ./data/e2e-auth-test.db --config .test-output/empty-config.json --tool-filter +all",
+      url: "http://127.0.0.1:3015/health",
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        DB_ENCRYPTION_KEY: "",
+        MCP_AUTH_TOKEN: "test-secret-that-is-at-least-32-chars-long",
+        MCP_RATE_LIMIT_MAX: "10000",
+        MCP_CODEMODE_RATE_LIMIT: "10000",
+        FORCE_IN_MEMORY_RATE_LIMIT: "true",
+        NODE_ENV: "test",
+        ALLOWED_IO_ROOTS: process.cwd(),
       },
     },
   ],

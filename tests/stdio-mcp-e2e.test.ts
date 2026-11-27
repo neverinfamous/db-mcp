@@ -172,7 +172,7 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
       }
     });
 
-    it("should register all 11 help resources for --tool-filter full", async () => {
+    it("should register all 14 help resources for --tool-filter full", async () => {
       const { client } = await createStdioClient([
         "--sqlite-native",
         ":memory:",
@@ -189,6 +189,7 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
         const expectedFull = [
           "sqlite://help",
           "sqlite://help/core",
+          "sqlite://help/schema",
           "sqlite://help/json",
           "sqlite://help/text",
           "sqlite://help/stats",
@@ -198,6 +199,8 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
           "sqlite://help/transactions",
           "sqlite://help/introspection",
           "sqlite://help/migration",
+          "sqlite://help/performance",
+          "sqlite://help/monitoring",
         ];
         for (const uri of expectedFull) {
           expect(helpUris).toContain(uri);

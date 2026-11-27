@@ -231,7 +231,6 @@ async function tryRecoverDottedSplitOnError(
   adapter: SqliteAdapter,
   effectiveTable: string,
   effectiveColumn: string | undefined,
-  rawTableUnquoted: string,
 ): Promise<{
   effectiveTable: string;
   effectiveColumn: string | undefined;
@@ -250,17 +249,6 @@ async function tryRecoverDottedSplitOnError(
           : split.column,
       resolved: true,
     };
-  }
-  if (
-    effectiveColumn !== undefined &&
-    !effectiveTable.trim().includes(".") &&
-    rawTableUnquoted.trim() !== ""
-  ) {
-    const splitCol = splitDottedTable(effectiveColumn);
-    const candTbl = splitCol !== null ? splitCol.table : effectiveColumn;
-    if ((await validateConvenienceTableExists(adapter, candTbl, true)) === null) {
-      await resolveValidatedSchemaAndTable(adapter, effectiveTable, candTbl, true);
-    }
   }
   return { effectiveTable, effectiveColumn, resolved: false };
 }
@@ -335,7 +323,6 @@ export async function resolveAnomalyTargetInput(
       adapter,
       effectiveTable,
       effectiveColumn,
-      rawTableUnquoted,
     );
     effectiveTable = dotted.effectiveTable;
     effectiveColumn = dotted.effectiveColumn;

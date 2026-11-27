@@ -579,6 +579,33 @@ describe("Audit Backup Tool Hardening", () => {
         new Uint8Array([1, 2]),
       );
       expect(() => redactObject(nullProtoView)).not.toThrow();
+
+      const sharedLeaf = { label: "shared", apiKey: "secret-123" };
+      const dag = { first: sharedLeaf, second: sharedLeaf };
+      const dagResult = redactObject(dag) as {
+        first: Record<string, unknown>;
+        second: Record<string, unknown>;
+      };
+      expect(dagResult.first["label"]).toBe("shared");
+      expect(dagResult.first["apiKey"]).toBe("[REDACTED]");
+      expect(dagResult.second["label"]).toBe("shared");
+
+      const cyclic: Record<string, unknown> = {
+        name: "cycle",
+        hexkey: "deadbeef",
+        passphrase: "secret",
+        when: new Date("2026-01-01T00:00:00.000Z"),
+        invalidDate: new Date("invalid"),
+        pattern: /secret/,
+      };
+      cyclic["self"] = cyclic;
+      const cyclicResult = redactObject(cyclic) as Record<string, unknown>;
+      expect(cyclicResult["hexkey"]).toBe("[REDACTED]");
+      expect(cyclicResult["passphrase"]).toBe("[REDACTED]");
+      expect(cyclicResult["when"]).toBe("2026-01-01T00:00:00.000Z");
+      expect(cyclicResult["invalidDate"]).toBe("[Invalid Date]");
+      expect(cyclicResult["pattern"]).toBe("/secret/");
+      expect(cyclicResult["self"]).toBe("[Circular]");
     });
 
     it("distinguishes same-named tables and triggers in sqlite_audit_diff_backup", async () => {

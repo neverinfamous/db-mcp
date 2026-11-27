@@ -7,7 +7,7 @@ const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 const URL_CREDENTIAL_REGEX = /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
 
 export const SENSITIVE_KEY_REGEX =
-  /^(?:token|authorization)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth)[_-]?key|(?:access|refresh|auth|bearer|api)[_-]?token|database[_-]?url|jwks[_-]?uri)/i;
+  /^(?:token|authorization|(?:hex)?rekey|hexkey|passphrase)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth|hex)[_-]?key|(?:access|refresh|auth|bearer|api)[_-]?token|database[_-]?url|jwks[_-]?uri)/i;
 
 /** Redact sensitive substrings (URL credentials, tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {
@@ -135,21 +135,30 @@ export function redactRecord(
   obj: object,
   depth = 0,
   maxDepth = 15,
+  seen = new WeakSet(),
 ): Record<string, unknown> {
-  const redacted: Record<string, unknown> = {};
-  const entries: [string, unknown][] = Object.entries(obj);
-  for (const [key, value] of entries) {
-    const safeValue = SENSITIVE_KEY_REGEX.test(key)
-      ? "[REDACTED]"
-      : redactObject(value, depth + 1, maxDepth);
-    Object.defineProperty(redacted, key, {
-      value: safeValue,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  if (seen.has(obj)) {
+    return { circular: "[Circular]" };
   }
-  return redacted;
+  seen.add(obj);
+  try {
+    const redacted: Record<string, unknown> = {};
+    const entries: [string, unknown][] = Object.entries(obj);
+    for (const [key, value] of entries) {
+      const safeValue = SENSITIVE_KEY_REGEX.test(key)
+        ? "[REDACTED]"
+        : redactObject(value, depth + 1, maxDepth, seen);
+      Object.defineProperty(redacted, key, {
+        value: safeValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return redacted;
+  } finally {
+    seen.delete(obj);
+  }
 }
 
 /**
@@ -158,7 +167,12 @@ export function redactRecord(
  * Note: the result may differ in shape from the input (byte arrays become
  * descriptive strings, sensitive keys become "[REDACTED]"), hence `unknown`.
  */
-export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
+export function redactObject(
+  obj: unknown,
+  depth = 0,
+  maxDepth = 15,
+  seen = new WeakSet(),
+): unknown {
   if (obj === null || obj === undefined) {
     return obj;
   }
@@ -182,13 +196,32 @@ export function redactObject(obj: unknown, depth = 0, maxDepth = 15): unknown {
     return obj;
   }
 
+  if (obj instanceof Date) {
+    return Number.isNaN(obj.getTime()) ? "[Invalid Date]" : obj.toISOString();
+  }
+
+  if (obj instanceof RegExp) {
+    return redactString(String(obj));
+  }
+
   if (isUint8Array(obj)) {
     return redactBytes(obj);
   }
 
-  if (Array.isArray(obj)) {
-    return obj.map((item: unknown) => redactObject(item, depth + 1, maxDepth));
+  if (seen.has(obj)) {
+    return "[Circular]";
   }
 
-  return redactRecord(obj, depth, maxDepth);
+  if (Array.isArray(obj)) {
+    seen.add(obj);
+    try {
+      return obj.map((item: unknown) =>
+        redactObject(item, depth + 1, maxDepth, seen),
+      );
+    } finally {
+      seen.delete(obj);
+    }
+  }
+
+  return redactRecord(obj, depth, maxDepth, seen);
 }
