@@ -68,32 +68,32 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
   if (hasForbiddenMigrationOwnKeys(val)) {
     return INVALID_MIGRATION_CODE_MODE_INPUT;
   }
-  const aliasMap: Record<string, string> = {
-    migration_sql: "migrationSql",
-    rollback_sql: "rollbackSql",
-    downSql: "rollbackSql",
-    down_sql: "rollbackSql",
-    undoSql: "rollbackSql",
-    undo_sql: "rollbackSql",
-    source_system: "sourceSystem",
-    source: "sourceSystem",
-    origin: "sourceSystem",
-    system: "sourceSystem",
-    applied_by: "appliedBy",
-    author: "appliedBy",
-    applied_at: "appliedAt",
-    upSql: "sql",
-    up_sql: "sql",
-    query: "sql",
-    ddl: "sql",
-    statement: "sql",
-  };
+  const aliasMap = new Map<string, string>([
+    ["migration_sql", "migrationSql"],
+    ["rollback_sql", "rollbackSql"],
+    ["downSql", "rollbackSql"],
+    ["down_sql", "rollbackSql"],
+    ["undoSql", "rollbackSql"],
+    ["undo_sql", "rollbackSql"],
+    ["source_system", "sourceSystem"],
+    ["source", "sourceSystem"],
+    ["origin", "sourceSystem"],
+    ["system", "sourceSystem"],
+    ["applied_by", "appliedBy"],
+    ["author", "appliedBy"],
+    ["applied_at", "appliedAt"],
+    ["upSql", "sql"],
+    ["up_sql", "sql"],
+    ["query", "sql"],
+    ["ddl", "sql"],
+    ["statement", "sql"],
+  ]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     if (FORBIDDEN_MIGRATION_OWN_KEYS.has(k)) {
       return INVALID_MIGRATION_CODE_MODE_INPUT;
     }
-    if (!(k in aliasMap)) {
+    if (!aliasMap.has(k)) {
       if ((k === "sql" || k === "migrationSql") && v === null) {
         continue;
       }
@@ -101,7 +101,7 @@ export function normalizeMigrationRecordInput(val: unknown): unknown {
     }
   }
   for (const [k, v] of Object.entries(val)) {
-    const canonical = aliasMap[k];
+    const canonical = aliasMap.get(k);
     if (canonical !== undefined) {
       if ((canonical === "sql" || canonical === "migrationSql") && v === null) {
         continue;
@@ -143,18 +143,18 @@ export function normalizeMigrationRollbackInput(val: unknown): unknown {
   if (hasForbiddenMigrationOwnKeys(val)) {
     return INVALID_MIGRATION_CODE_MODE_INPUT;
   }
-  const aliasMap: Record<string, string> = {
-    migrationId: "id",
-    migration_id: "id",
-    dry_run: "dryRun",
-  };
+  const aliasMap = new Map<string, string>([
+    ["migrationId", "id"],
+    ["migration_id", "id"],
+    ["dry_run", "dryRun"],
+  ]);
   const optionalKnownKeys = new Set(["id", "version", "dryRun"]);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(val)) {
     if (FORBIDDEN_MIGRATION_OWN_KEYS.has(k)) {
       return INVALID_MIGRATION_CODE_MODE_INPUT;
     }
-    if (!(k in aliasMap)) {
+    if (!aliasMap.has(k)) {
       if (optionalKnownKeys.has(k) && v === null) {
         continue;
       }
@@ -162,7 +162,7 @@ export function normalizeMigrationRollbackInput(val: unknown): unknown {
     }
   }
   for (const [k, v] of Object.entries(val)) {
-    const canonical = aliasMap[k];
+    const canonical = aliasMap.get(k);
     if (canonical !== undefined && out[canonical] === undefined) {
       if (v === null) {
         continue;

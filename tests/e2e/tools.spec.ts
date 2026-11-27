@@ -62,12 +62,11 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       // 1. isError: true with error content (SDK Zod validation)
       // 2. P154 structured JSON with { success: false } (handler-level errors)
       expect(Array.isArray((response.content as any))).toBe(true);
-      if ((response.content as any).length > 0) {
-        expect((response.content as any)[0].type).toBe("text");
-        const errorText = ((response.content as any)[0] as { text: string })
-          .text as string;
-        expect(errorText.toLowerCase()).toContain("required");
-      }
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
+      const errorText = ((response.content as any)[0] as { text: string })
+        .text as string;
+      expect(errorText.toLowerCase()).toContain("required");
     } catch (error: any) {
       // If the SDK throws on tool error instead of returning it
       expect(error.message.toLowerCase()).toContain("required");

@@ -601,4 +601,18 @@ describe("Pass 7 redaction & safe expression hardening", () => {
       blob: "[Uint8Array(4 bytes)]",
     });
   });
+
+  it("redacts DATABASE_URL, AZURE_*, and composite api_key/private_key pairs in sanitizeErrorMessage", () => {
+    const dbUrlErr = sanitizeErrorMessage("DATABASE_URL=sqlite:///var/data/prod.db failed");
+    expect(dbUrlErr).not.toContain("prod.db");
+    expect(dbUrlErr).toContain("<redacted_credential>");
+
+    const azureErr = sanitizeErrorMessage("Storage error AZURE_STORAGE_SAS=sv=2022-secret123");
+    expect(azureErr).not.toContain("2022-secret123");
+    expect(azureErr).toContain("<redacted_credential>");
+
+    const apiKeyErr = sanitizeErrorMessage("auth failed api_key=topSecret999");
+    expect(apiKeyErr).not.toContain("topSecret999");
+    expect(apiKeyErr).toContain("api_key=<redacted_credential>");
+  });
 });

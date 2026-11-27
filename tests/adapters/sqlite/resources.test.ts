@@ -61,7 +61,7 @@ describe("SQLite Resources", () => {
   });
 
   describe("getResourceDefinitions", () => {
-    it("should return 10 resource definitions", () => {
+    it("should return 9 resource definitions", () => {
       const resources = adapter.getResourceDefinitions();
       expect(resources.length).toBe(9);
     });

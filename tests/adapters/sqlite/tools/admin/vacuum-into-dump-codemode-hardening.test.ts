@@ -19,6 +19,7 @@ import {
 } from "../../../../../src/adapters/sqlite/schemas/admin.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
+import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../../../../src/server/patches.js";
 import { isRecord } from "../../../../../src/utils/type-guards.js";
 import {
@@ -162,6 +163,7 @@ describe("sqlite_vacuum_into and sqlite_dump Pass 2 hardening & parity", () => {
   });
 
   afterEach(() => {
+    clearToolScopes();
     vi.restoreAllMocks();
     for (const entry of fs.readdirSync(tmpDir)) {
       if (entry !== "source.db" && !entry.startsWith("source.db-")) {

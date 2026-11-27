@@ -21,7 +21,7 @@ These prompts call adapter methods directly and provide real database informatio
 | Prompt                  | Data Source                                                           |
 | ----------------------- | --------------------------------------------------------------------- |
 | `sqlite_explain_schema` | `adapter.getSchema()`, `adapter.listTables()`                         |
-| `sqlite_optimization`   | `adapter.getSchema()`, `adapter.listTables()`, `adapter.getIndexes()` |
+| `sqlite_optimization`   | `adapter.getSchema()`, `adapter.listTables()`, `adapter.getAllIndexes()` |
 | `sqlite_documentation`  | `adapter.getSchema()`                                                 |
 
 ### Template Prompts (Need Tools for Execution)

@@ -16,6 +16,7 @@ import { SqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
 import { cleanupCodeMode } from "../../src/adapters/sqlite/tools/codemode.js";
 import { wrapReadonlyGuards } from "../../src/adapters/sqlite/tools/codemode-readonly-guards.js";
 import { createSqliteApi } from "../../src/codemode/api.js";
+import { clearToolScopes } from "../../src/auth/scopes/enforcement.js";
 import { applyErrorPatch } from "../../src/server/patches.js";
 import type { ToolFilterConfig } from "../../src/types/index.js";
 
@@ -79,6 +80,7 @@ describe("sqlite_execute_code MCP Wire Contract — readonly Aliases & Timeout B
   });
 
   afterEach(async () => {
+    clearToolScopes();
     cleanupCodeMode();
     await client?.close().catch(() => undefined);
     await mcpServer?.close().catch(() => undefined);

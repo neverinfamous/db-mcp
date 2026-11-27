@@ -37,7 +37,7 @@ export function sanitizeErrorMessage(msg: string): string {
       "<redacted_credential>",
     )
     .replace(
-      /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;}\]]+)/gi,
+      /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;}\]]+)/gi,
       "$1=<redacted_credential>",
     );
 }

@@ -660,6 +660,25 @@ describe("Migration Tools Edge Cases", () => {
         expect(err.code).toBe("VALIDATION_ERROR");
       }
     });
+
+    it("should reject inherited Object.prototype keys in Code Mode record and rollback normalization", async () => {
+      await codeModeTools.get("sqlite_migration_init")?.({});
+
+      const recordRes = (await codeModeTools.get("sqlite_migration_record")?.({
+        version: "1.0.0",
+        sql: "CREATE TABLE proto_test (id INT)",
+        toString: null,
+      })) as { success: boolean; code?: string; error?: string };
+      expect(recordRes.success).toBe(false);
+      expect(recordRes.code).toBe("VALIDATION_ERROR");
+
+      const rollbackRes = (await codeModeTools.get("sqlite_migration_rollback")?.({
+        id: 1,
+        valueOf: null,
+      })) as { success: boolean; code?: string; error?: string };
+      expect(rollbackRes.success).toBe(false);
+      expect(rollbackRes.code).toBe("VALIDATION_ERROR");
+    });
   });
 });
 

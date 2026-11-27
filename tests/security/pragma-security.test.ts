@@ -262,20 +262,12 @@ describe("Security: PRAGMA Operations", () => {
     });
 
     it("should handle PRAGMA value injection attempt", async () => {
-      // Setting a PRAGMA value - the value goes through as-is but
-      // is typed as string or number, limiting injection vectors
-      // Note: Native adapter may throw on set operations using executeReadQuery
-      // This is acceptable behavior - the security test is that injection is prevented
-      try {
-        const result = await getTool("sqlite_pragma_settings")({
-          pragma: "cache_size",
-          value: 2000,
-        });
-        expect(result).toHaveProperty("success", true);
-      } catch {
-        // Native adapter throws for PRAGMA set - acceptable
-        expect(true).toBe(true);
-      }
+      // Setting a PRAGMA value - typed as string or number, limiting injection vectors
+      const result = await getTool("sqlite_pragma_settings")({
+        pragma: "cache_size",
+        value: 2000,
+      });
+      expect(result).toHaveProperty("success", true);
     });
 
     it("should reject optimization mask exceeding 32-bit signed integer", async () => {

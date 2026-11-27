@@ -489,13 +489,10 @@ test.describe("Code Mode: Workflows", () => {
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
       const rows = result.rows as Record<string, unknown>[];
-      // Native: 5 rows with processed = UPPER(raw)
-      // WASM: writes may not persist in code mode — accept 0 rows too
+      // Expect all 5 transformed rows across both backends
       expect(Array.isArray(rows)).toBe(true);
-      if (rows.length > 0) {
-        expect(rows.length).toBe(5);
-        expect(rows[0].processed).toBe("ITEM_1");
-      }
+      expect(rows).toHaveLength(5);
+      expect(rows[0].processed).toBe("ITEM_1");
     } finally {
       // Cleanup in case DROP TABLE didn't run
       try {

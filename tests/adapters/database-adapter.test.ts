@@ -136,15 +136,8 @@ describe("DatabaseAdapter", () => {
       expect(tableInfo.columns?.[0]?.name).toBe("id");
     });
 
-    it("should handle non-existent table", async () => {
-      try {
-        const result = await adapter.describeTable("nonexistent_table");
-        // If it doesn't throw, columns should be empty
-        expect(result.columns?.length ?? 0).toBe(0);
-      } catch {
-        // Expected to throw for non-existent table
-        expect(true).toBe(true);
-      }
+    it("should reject non-existent table", async () => {
+      await expect(adapter.describeTable("nonexistent_table")).rejects.toThrow();
     });
   });
 

@@ -76,7 +76,7 @@ test.describe("Zod Sweep: Core", () => {
 });
 
 // =============================================================================
-// JSON Group (20 tools with required params)
+// JSON Group (23 tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep: JSON", () => {

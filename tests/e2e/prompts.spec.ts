@@ -327,16 +327,12 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
-      const response = await client.getPrompt({
-        name: "sqlite_query_builder",
-        arguments: {},
-      });
-      // If it returns instead of throwing, at minimum the content should
-      // still be structured (messages array with role + content)
-      expect(response.messages).toBeDefined();
-    } catch (error: unknown) {
-      // MCP SDK may throw for missing required args — acceptable
-      expect(error).toBeDefined();
+      await expect(
+        client.getPrompt({
+          name: "sqlite_query_builder",
+          arguments: {},
+        }),
+      ).rejects.toThrow();
     } finally {
       await client.close();
     }
