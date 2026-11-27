@@ -34,16 +34,23 @@ async function assertNumericCoercion(
     expect(text, `${toolName}: no response content`).toBeDefined();
     expect(text!.length, `${toolName}: empty response content`).toBeGreaterThan(0);
 
+    let parsed: Record<string, unknown> | undefined;
     try {
-      const parsed = JSON.parse(text!.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-      expect(
-        typeof parsed.success,
-        `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
-      ).toBe("boolean");
+      parsed = JSON.parse(
+        text!.replace(
+          /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+          "$1",
+        ),
+      ) as Record<string, unknown>;
     } catch {
       // Strict Direct MCP registration schemas reject unparseable strings up front via SDK -32602
       expect(text!.toLowerCase()).toContain("error");
+      return;
     }
+    expect(
+      typeof parsed.success,
+      `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
+    ).toBe("boolean");
   } finally {
     await client.close();
   }
@@ -148,16 +155,23 @@ test.describe("Numeric Coercion Native: Transactions", () => {
       expect(text).toBeDefined();
 
       // Accept either structured handler error or raw Zod error for invalid enum
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-        expect(typeof parsed.success).toBe("boolean");
-        // Clean up any accidentally opened transaction
-        if (parsed.success) {
-          await callToolRaw(client, "sqlite_transaction_rollback", {});
-        }
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
         // Raw MCP -32602 is acceptable for invalid enum values
-        expect(text.toLowerCase()).toContain("error");
+        expect(text!.toLowerCase()).toContain("error");
+        return;
+      }
+      expect(typeof parsed.success).toBe("boolean");
+      // Clean up any accidentally opened transaction
+      if (parsed.success) {
+        await callToolRaw(client, "sqlite_transaction_rollback", {});
       }
     } finally {
       await client.close();

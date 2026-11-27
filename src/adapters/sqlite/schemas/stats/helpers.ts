@@ -184,14 +184,14 @@ export const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown =>
   return `${trimmedOrder} ${upperDir}`;
 };
 
-const OUTLIER_METHOD_MAP: Record<string, string> = {
-  iqr: "iqr",
-  interquartile: "iqr",
-  interquartile_range: "iqr",
-  zscore: "zscore",
-  "z-score": "zscore",
-  z_score: "zscore",
-};
+const OUTLIER_METHOD_MAP: ReadonlyMap<string, string> = new Map([
+  ["iqr", "iqr"],
+  ["interquartile", "iqr"],
+  ["interquartile_range", "iqr"],
+  ["zscore", "zscore"],
+  ["z-score", "zscore"],
+  ["z_score", "zscore"],
+]);
 
 export const coerceOutlierMethod = (rawVal: unknown): unknown => {
   const val = unwrapSingleScalar(rawVal);
@@ -204,20 +204,20 @@ export const coerceOutlierMethod = (rawVal: unknown): unknown => {
       .toLowerCase()
       .replace(/[\s-]+/g, "_");
     if (normalized === "") return undefined;
-    return OUTLIER_METHOD_MAP[normalized] ?? val;
+    return OUTLIER_METHOD_MAP.get(normalized) ?? val;
   }
   return val;
 };
 
-const DEGREE_MAP: Record<string, number> = {
-  linear: 1,
-  quadratic: 2,
-  polynomial_2: 2,
-  poly2: 2,
-  cubic: 3,
-  polynomial_3: 3,
-  poly3: 3,
-};
+const DEGREE_MAP: ReadonlyMap<string, number> = new Map([
+  ["linear", 1],
+  ["quadratic", 2],
+  ["polynomial_2", 2],
+  ["poly2", 2],
+  ["cubic", 3],
+  ["polynomial_3", 3],
+  ["poly3", 3],
+]);
 
 export const coerceDegree = (rawVal: unknown): unknown => {
   const val = unwrapSingleScalar(rawVal);
@@ -228,8 +228,9 @@ export const coerceDegree = (rawVal: unknown): unknown => {
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, "_");
-    if (normalized in DEGREE_MAP) {
-      return DEGREE_MAP[normalized];
+    const mapped = DEGREE_MAP.get(normalized);
+    if (mapped !== undefined) {
+      return mapped;
     }
   }
   return coerceOptionalNumber(val);

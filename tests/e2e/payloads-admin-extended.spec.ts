@@ -9,6 +9,9 @@
  * and tested conditionally via WASM limitations.
  */
 
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { test, expect } from "@playwright/test";
 import {
   createClient,
@@ -165,11 +168,12 @@ test.describe("Payload Contracts: Admin Extended", () => {
         targetPath: "/tmp/test-backup.db",
       });
 
-      // In native mode: success with a path
-      // In WASM mode: success: false with wasmLimitation flag
+      // In native mode: success with a path (or sandbox error); in WASM: wasmLimitation
       expect(typeof payload.success).toBe("boolean");
       if (payload.success) {
         expect(typeof payload.path).toBe("string");
+      } else {
+        expect(typeof payload.error).toBe("string");
       }
     } finally {
       await client.close();
@@ -254,6 +258,8 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
       expect(typeof payload.success).toBe("boolean");
       if (payload.success) {
         expect(typeof payload.message).toBe("string");
+      } else {
+        expect(typeof payload.error).toBe("string");
       }
     } finally {
       await client.close();
@@ -272,11 +278,13 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
       );
 
       // If R-Tree was created (native), info should succeed
-      // If WASM, table doesn't exist so it may error
+      // If WASM, table doesn't exist so it errors cleanly
       expect(typeof payload.success).toBe("boolean");
       if (payload.success) {
         expect(payload.name).toBe("main._e2e_rtree_test");
         expect(typeof payload.module).toBe("string");
+      } else {
+        expect(typeof payload.error).toBe("string");
       }
     } finally {
       await client.close();
@@ -291,11 +299,11 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
         "sqlite_drop_virtual_table",
         {
           tableName: "_e2e_rtree_test",
+          ifExists: true,
         },
       );
 
-      // Always succeeds with ifExists: true (default)
-      expect(typeof payload.success).toBe("boolean");
+      expectSuccess(payload);
     } finally {
       await client.close();
     }
@@ -332,32 +340,160 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
   });
 
   // --- Backup/Restore lifecycle ---
-  test("sqlite_verify_backup returns success or WASM limitation", async ({}, testInfo) => {
+  test("sqlite_verify_backup returns structured error on missing file or WASM limitation", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_verify_backup", {
         backupPath: "/tmp/test-backup.db",
       });
 
-      // Native: may succeed if backup exists, fail gracefully otherwise
-      // WASM: WASM limitation
-      expect(typeof payload.success).toBe("boolean");
+      expect(payload.success).toBe(false);
+      expect(typeof payload.error).toBe("string");
     } finally {
       await client.close();
     }
   });
 
-  test("sqlite_restore returns success or WASM limitation", async ({}, testInfo) => {
+  test("sqlite_restore returns structured error on missing file or WASM limitation", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_restore", {
         sourcePath: "/tmp/test-backup.db",
       });
 
-      // Native: may succeed if backup exists, fail gracefully otherwise
-      // WASM: WASM limitation
-      expect(typeof payload.success).toBe("boolean");
+      expect(payload.success).toBe(false);
+      expect(typeof payload.error).toBe("string");
     } finally {
+      await client.close();
+    }
+  });
+
+  // --- Triggers & Constraints (Schema group) ---
+  test("sqlite_create_trigger, list_triggers, drop_trigger lifecycle", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    const triggerName = "_e2e_test_trig";
+    try {
+      await callToolAndParse(client, "sqlite_drop_trigger", { name: triggerName });
+
+      const createPayload = await callToolAndParse(client, "sqlite_create_trigger", {
+        name: triggerName,
+        table: "test_products",
+        timing: "AFTER",
+        event: "INSERT",
+        body: "SELECT 1;",
+      });
+      expectSuccess(createPayload);
+      expect(typeof createPayload.sql).toBe("string");
+
+      const listPayload = await callToolAndParse(client, "sqlite_list_triggers", {
+        table: "test_products",
+      });
+      expectSuccess(listPayload);
+      expect(Array.isArray(listPayload.triggers)).toBe(true);
+      const triggers = listPayload.triggers as Record<string, unknown>[];
+      expect(triggers.some((t) => t.name === triggerName)).toBe(true);
+
+      const dropPayload = await callToolAndParse(client, "sqlite_drop_trigger", {
+        name: triggerName,
+      });
+      expectSuccess(dropPayload);
+    } finally {
+      await callToolAndParse(client, "sqlite_drop_trigger", { name: triggerName });
+      await client.close();
+    }
+  });
+
+  test("sqlite_list_constraints returns table constraints", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_list_constraints", {
+        table: "test_orders",
+      });
+      expectSuccess(payload);
+      expect(Array.isArray(payload.primaryKey)).toBe(true);
+      expect(Array.isArray(payload.foreignKeys)).toBe(true);
+      expect(Array.isArray(payload.uniqueIndexes)).toBe(true);
+      expect(Array.isArray(payload.checkConstraints)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  // --- Remaining Admin tools (reindex, wal, vacuum_into, dump, attach/detach) ---
+  test("sqlite_reindex and sqlite_wal status succeed", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const reindexPayload = await callToolAndParse(client, "sqlite_reindex", {});
+      expectSuccess(reindexPayload);
+      expect(typeof reindexPayload.message).toBe("string");
+
+      const walPayload = await callToolAndParse(client, "sqlite_wal", {
+        action: "status",
+      });
+      expectSuccess(walPayload);
+      expect(typeof walPayload.journalMode).toBe("string");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_vacuum_into, sqlite_dump, sqlite_attach_database, sqlite_detach_database enforce Native vs WASM behavior", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    const isWasm = testInfo.project.name === "wasm";
+    const id = randomUUID();
+    const outDir = path.join(process.cwd(), ".test-output");
+    const vacPath = path.join(outDir, `e2e-vac-${id}.db`);
+    const dumpPath = path.join(outDir, `e2e-dump-${id}.sql`);
+    try {
+      const vacPayload = await callToolAndParse(client, "sqlite_vacuum_into", {
+        outputPath: vacPath,
+      });
+      const dumpPayload = await callToolAndParse(client, "sqlite_dump", {
+        outputPath: dumpPath,
+      });
+
+      if (isWasm) {
+        expect(vacPayload.success).toBe(false);
+        expect(vacPayload.wasmLimitation).toBe(true);
+        expect(dumpPayload.success).toBe(false);
+        expect(dumpPayload.wasmLimitation).toBe(true);
+
+        const attachPayload = await callToolAndParse(client, "sqlite_attach_database", {
+          filepath: vacPath,
+          alias: "aux_e2e",
+        });
+        expect(attachPayload.success).toBe(false);
+        expect(attachPayload.wasmLimitation).toBe(true);
+
+        const detachPayload = await callToolAndParse(client, "sqlite_detach_database", {
+          alias: "aux_e2e",
+        });
+        expect(detachPayload.success).toBe(false);
+        expect(typeof detachPayload.error).toBe("string");
+      } else {
+        expectSuccess(vacPayload);
+        expect(fs.existsSync(vacPath)).toBe(true);
+        expectSuccess(dumpPayload);
+        expect(fs.existsSync(dumpPath)).toBe(true);
+
+        const attachPayload = await callToolAndParse(client, "sqlite_attach_database", {
+          filepath: vacPath,
+          alias: "aux_e2e",
+        });
+        expectSuccess(attachPayload);
+        expect(attachPayload.alias).toBe("aux_e2e");
+
+        const detachPayload = await callToolAndParse(client, "sqlite_detach_database", {
+          alias: "aux_e2e",
+        });
+        expectSuccess(detachPayload);
+      }
+    } finally {
+      await callToolAndParse(client, "sqlite_detach_database", {
+        alias: "aux_e2e",
+      }).catch(() => {});
+      fs.rmSync(vacPath, { force: true });
+      fs.rmSync(dumpPath, { force: true });
       await client.close();
     }
   });

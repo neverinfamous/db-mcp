@@ -633,22 +633,21 @@ describe("Virtual Table Tools", () => {
       expect(result.message).toContain("vacuumed");
     });
 
-    it("should vacuum into a target file", async () => {
-      const uniquePath = `/tmp/vacuum_${Date.now()}.db`;
-      try {
-        const result = (await tools.get("sqlite_vacuum")?.({
-          into: uniquePath,
-        })) as {
-          success: boolean;
-          message: string;
-        };
+    it("should vacuum the database and reject unsupported into parameter", async () => {
+      const okResult = (await tools.get("sqlite_vacuum")?.({})) as {
+        success: boolean;
+        message: string;
+      };
+      expect(okResult.success).toBe(true);
 
-        // Either succeeds or returns result with limitations
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // May fail in certain environments
-        expect(error).toBeDefined();
-      }
+      const rejected = (await tools.get("sqlite_vacuum")?.({
+        into: `/tmp/vacuum_${Date.now()}.db`,
+      })) as {
+        success: boolean;
+        error?: string;
+      };
+      expect(rejected.success).toBe(false);
+      expect(typeof rejected.error).toBe("string");
     });
   });
 
@@ -679,17 +678,12 @@ describe("Virtual Table Tools", () => {
 
   describe("sqlite_virtual_table_info", () => {
     it("should handle non-existent table gracefully", async () => {
-      try {
-        const result = (await tools.get("sqlite_virtual_table_info")?.({
-          tableName: "nonexistent_virtual",
-        })) as { success: boolean };
+      const result = (await tools.get("sqlite_virtual_table_info")?.({
+        tableName: "nonexistent_virtual",
+      })) as { success: boolean; error?: string };
 
-        // May succeed with empty info or fail gracefully
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // Expected for non-existent table
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(false);
+      expect(typeof result.error).toBe("string");
     });
   });
 
@@ -707,93 +701,77 @@ describe("Virtual Table Tools", () => {
   });
 
   describe("sqlite_create_csv_table", () => {
-    it("should handle missing CSV module gracefully", async () => {
-      try {
-        const result = (await tools.get("sqlite_create_csv_table")?.({
-          tableName: "csv_test",
-          filePath: "/path/to/test.csv",
-        })) as { success: boolean; message?: string };
+    it("should handle missing CSV module or sandbox denial gracefully", async () => {
+      const result = (await tools.get("sqlite_create_csv_table")?.({
+        tableName: "csv_test",
+        filePath: "/path/to/test.csv",
+      })) as { success: boolean; error?: string };
 
-        // Either succeeds or returns a message about module availability
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // Expected if CSV module not available
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(false);
+      expect(typeof result.error).toBe("string");
     });
   });
 
   describe("sqlite_analyze_csv_schema", () => {
     it("should handle missing file gracefully", async () => {
-      try {
-        const result = (await tools.get("sqlite_analyze_csv_schema")?.({
-          filePath: "/nonexistent/file.csv",
-        })) as { success: boolean };
+      const result = (await tools.get("sqlite_analyze_csv_schema")?.({
+        filePath: "/nonexistent/file.csv",
+      })) as { success: boolean; error?: string };
 
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // Expected for missing file
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(false);
+      expect(typeof result.error).toBe("string");
     });
   });
 
   describe("sqlite_create_rtree_table", () => {
-    it("should create an R-Tree table", async () => {
-      try {
-        const result = (await tools.get("sqlite_create_rtree_table")?.({
-          tableName: "spatial_idx",
-          dimensions: 2,
-        })) as {
-          success: boolean;
-          message?: string;
-        };
+    it("should create an R-Tree table or report unavailable extension", async () => {
+      const result = (await tools.get("sqlite_create_rtree_table")?.({
+        tableName: "spatial_idx",
+        dimensions: 2,
+      })) as {
+        success: boolean;
+        message?: string;
+        error?: string;
+      };
 
-        // R-Tree may or may not be available
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // Expected if R-Tree not compiled in
-        expect(error).toBeDefined();
+      expect(typeof result.success).toBe("boolean");
+      if (result.success) {
+        expect(typeof result.message).toBe("string");
+      } else {
+        expect(typeof result.error).toBe("string");
       }
     });
   });
 
   describe("sqlite_create_series_table", () => {
     it("should create a series table", async () => {
-      try {
-        const result = (await tools.get("sqlite_create_series_table")?.({
-          tableName: "numbers",
-          start: 1,
-          stop: 100,
-        })) as {
-          success: boolean;
-          message?: string;
-        };
+      const result = (await tools.get("sqlite_create_series_table")?.({
+        tableName: "numbers",
+        start: 1,
+        stop: 100,
+      })) as {
+        success: boolean;
+        rowCount?: number;
+      };
 
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // May fail if extension not available
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(100);
     });
 
     it("should create a series table with custom step and column", async () => {
-      try {
-        const result = (await tools.get("sqlite_create_series_table")?.({
-          tableName: "evens",
-          start: 0,
-          stop: 20,
-          step: 2,
-          columnName: "even_number",
-        })) as {
-          success: boolean;
-          message?: string;
-        };
+      const result = (await tools.get("sqlite_create_series_table")?.({
+        tableName: "evens",
+        start: 0,
+        stop: 20,
+        step: 2,
+        columnName: "even_number",
+      })) as {
+        success: boolean;
+        rowCount?: number;
+      };
 
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(true);
+      expect(result.rowCount).toBe(11);
     });
 
     it("should support Map/Set/Array inputs, blank optional aliases, and Code Mode quoted-numeric & null-option positional normalization", async () => {
@@ -870,18 +848,14 @@ describe("Virtual Table Tools", () => {
 
   describe("sqlite_drop_virtual_table", () => {
     it("should handle drop of non-existent table with ifExists", async () => {
-      try {
-        const result = (await tools.get("sqlite_drop_virtual_table")?.({
-          tableName: "nonexistent_virtual_table",
-          ifExists: true,
-        })) as {
-          success: boolean;
-        };
+      const result = (await tools.get("sqlite_drop_virtual_table")?.({
+        tableName: "nonexistent_virtual_table",
+        ifExists: true,
+      })) as {
+        success: boolean;
+      };
 
-        expect(result.success).toBe(true);
-      } catch (error) {
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(true);
     });
   });
 });

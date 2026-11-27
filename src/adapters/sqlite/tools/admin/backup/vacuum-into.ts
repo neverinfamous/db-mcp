@@ -402,7 +402,7 @@ export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_vacuum_into",
     description:
-      "Create a compacted, defragmented copy of the database at the specified path using VACUUM INTO. Does not modify the original database. The output path must be within the explicitly authorized ALLOWED_IO_ROOTS, or in the same directory as the primary database if no roots are configured.",
+      "Create a compacted, defragmented copy of the database at the specified path using VACUUM INTO. Does not modify the original database. The output path must be within the explicitly authorized ALLOWED_IO_ROOTS.",
     group: "admin",
     inputSchema: VacuumIntoCopySchema,
     outputSchema: VacuumIntoCopyOutputSchema,

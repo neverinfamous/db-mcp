@@ -323,22 +323,23 @@ export const coerceOptionalGeoRegistrationColumnList = (
 };
 
 /** Supported unit aliases normalized to canonical `km | miles | meters`. */
-export const GEO_UNIT_ALIASES: Record<string, "km" | "miles" | "meters"> = {
-  km: "km",
-  kms: "km",
-  kilometer: "km",
-  kilometers: "km",
-  kilometre: "km",
-  kilometres: "km",
-  miles: "miles",
-  mile: "miles",
-  mi: "miles",
-  meters: "meters",
-  meter: "meters",
-  metre: "meters",
-  metres: "meters",
-  m: "meters",
-};
+export const GEO_UNIT_ALIASES: ReadonlyMap<string, "km" | "miles" | "meters"> =
+  new Map([
+    ["km", "km"],
+    ["kms", "km"],
+    ["kilometer", "km"],
+    ["kilometers", "km"],
+    ["kilometre", "km"],
+    ["kilometres", "km"],
+    ["miles", "miles"],
+    ["mile", "miles"],
+    ["mi", "miles"],
+    ["meters", "meters"],
+    ["meter", "meters"],
+    ["metre", "meters"],
+    ["metres", "meters"],
+    ["m", "meters"],
+  ]);
 
 /** Coerce distance unit strings and clean 1-element containers, keeping invalid strings for Zod rejection. */
 export const coerceGeoUnit = (
@@ -361,7 +362,7 @@ export const coerceGeoUnit = (
     if (trimmed === "") {
       return blankAsUndefined ? undefined : rawVal;
     }
-    return GEO_UNIT_ALIASES[trimmed] ?? trimmed;
+    return GEO_UNIT_ALIASES.get(trimmed) ?? trimmed;
   }
   return val;
 };

@@ -7,30 +7,30 @@
 import { coerceSetToArray } from "./upsert-and-batch-coercion.js";
 
 /** Canonical unit alias map for `sqlite_date_add` and `sqlite_date_diff`. */
-export const DATE_UNIT_ALIASES: Record<string, string> = {
-  day: "days",
-  days: "days",
-  d: "days",
-  month: "months",
-  months: "months",
-  year: "years",
-  years: "years",
-  y: "years",
-  hour: "hours",
-  hours: "hours",
-  h: "hours",
-  hr: "hours",
-  hrs: "hours",
-  minute: "minutes",
-  minutes: "minutes",
-  min: "minutes",
-  mins: "minutes",
-  second: "seconds",
-  seconds: "seconds",
-  sec: "seconds",
-  secs: "seconds",
-  s: "seconds",
-};
+export const DATE_UNIT_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["day", "days"],
+  ["days", "days"],
+  ["d", "days"],
+  ["month", "months"],
+  ["months", "months"],
+  ["year", "years"],
+  ["years", "years"],
+  ["y", "years"],
+  ["hour", "hours"],
+  ["hours", "hours"],
+  ["h", "hours"],
+  ["hr", "hours"],
+  ["hrs", "hours"],
+  ["minute", "minutes"],
+  ["minutes", "minutes"],
+  ["min", "minutes"],
+  ["mins", "minutes"],
+  ["second", "seconds"],
+  ["seconds", "seconds"],
+  ["sec", "seconds"],
+  ["secs", "seconds"],
+  ["s", "seconds"],
+]);
 
 /** Alias mapping passed to `resolveSwappedTableSchemaPair` for `sqlite_date_add`. */
 export const DATE_ADD_ALIAS_MAP: Record<string, string> = {
@@ -71,7 +71,7 @@ export const coerceDateUnit = (val: unknown): unknown => {
       .replace(/^([`"'])(.*)\1$/, "$2")
       .trim()
       .toLowerCase();
-    return DATE_UNIT_ALIASES[lower] ?? lower;
+    return DATE_UNIT_ALIASES.get(lower) ?? lower;
   }
   return val;
 };

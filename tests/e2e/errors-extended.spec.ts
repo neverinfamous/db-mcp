@@ -273,7 +273,7 @@ test.describe("Errors: Stats", () => {
     }
   });
 
-  test("stats_basic on non-numeric column → INVALID_INPUT", async ({}, testInfo) => {
+  test("stats_basic on non-numeric column → VALIDATION_ERROR", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_stats_basic", {
@@ -480,13 +480,21 @@ test.describe("Errors: Admin", () => {
       expect(text).toBeDefined();
       // Handler may: (1) return {success: true, message: "did not exist"},
       // (2) return {success: false, error: "..."}, or (3) raw MCP error
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-        expect(typeof parsed.success).toBe("boolean");
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
         // Raw error string is acceptable
-        expect(text.length).toBeGreaterThan(0);
+        expect(text!.length).toBeGreaterThan(0);
+        expect(text!.toLowerCase()).toContain("error");
+        return;
       }
+      expect(typeof parsed.success).toBe("boolean");
     } finally {
       await client.close();
     }

@@ -139,21 +139,21 @@ export const preprocessSchemaSnapshotDirectInput = (
   return clean;
 };
 
-export const SECTION_ALIAS_MAP: Record<string, string> = {
-  table: "tables",
-  view: "views",
-  index: "indexes",
-  indices: "indexes",
-  trigger: "triggers",
-  "missing-pk": "missing_pk",
-  "missing-not-null": "missing_not_null",
-  "unindexed-fk": "unindexed_fk",
-  "missing-fk": "missing_fk",
-};
+export const SECTION_ALIAS_MAP: ReadonlyMap<string, string> = new Map([
+  ["table", "tables"],
+  ["view", "views"],
+  ["index", "indexes"],
+  ["indices", "indexes"],
+  ["trigger", "triggers"],
+  ["missing-pk", "missing_pk"],
+  ["missing-not-null", "missing_not_null"],
+  ["unindexed-fk", "unindexed_fk"],
+  ["missing-fk", "missing_fk"],
+]);
 
 export const unquoteSectionItem = (s: string): string => {
   const raw = s.trim().replace(/^["'`]|["'`]$/g, "").trim().toLowerCase();
-  return SECTION_ALIAS_MAP[raw] ?? raw;
+  return SECTION_ALIAS_MAP.get(raw) ?? raw;
 };
 
 export const unwrapWildcardSections = (arr: unknown[]): unknown =>

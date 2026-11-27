@@ -58,7 +58,7 @@ function collectToolSchemaRefs(tools: ToolDefinition[]): Set<unknown> {
 }
 
 // =============================================================================
-// Native Adapter (better-sqlite3) — All 139+ tools
+// Native Adapter (better-sqlite3) — All 178 tools
 // =============================================================================
 
 describe("Tool Output Schema Invariants (Native)", () => {
@@ -82,7 +82,7 @@ describe("Tool Output Schema Invariants (Native)", () => {
   // ==========================================================================
 
   it("should have tool definitions", () => {
-    expect(tools.length).toBeGreaterThan(100);
+    expect(tools.length).toBe(178);
   });
 
   it("every tool must have outputSchema defined", () => {
@@ -434,7 +434,7 @@ describe("Tool Output Schema Invariants (WASM)", () => {
   });
 
   it("should have tool definitions", () => {
-    expect(tools.length).toBeGreaterThan(50);
+    expect(tools.length).toBe(158);
   });
 
   it("every WASM tool must have outputSchema defined", () => {

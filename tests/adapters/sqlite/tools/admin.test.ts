@@ -1517,21 +1517,16 @@ describe("Admin Tools", () => {
       // Create a table first
       await adapter.executeWriteQuery("CREATE TABLE restore_test (id INTEGER)");
 
-      try {
-        const result = (await tools.get("sqlite_restore")?.({
-          sourcePath: "/tmp/nonexistent.db",
-        })) as {
-          success: boolean;
-          message?: string;
-          wasmLimitation?: boolean;
-        };
+      const result = (await tools.get("sqlite_restore")?.({
+        sourcePath: "/tmp/nonexistent.db",
+      })) as {
+        success: boolean;
+        error?: string;
+        wasmLimitation?: boolean;
+      };
 
-        // Will fail but should return structured error
-        expect(typeof result.success).toBe("boolean");
-      } catch (error) {
-        // Expected if file doesn't exist
-        expect(error).toBeDefined();
-      }
+      expect(result.success).toBe(false);
+      expect(typeof result.error).toBe("string");
     });
   });
 

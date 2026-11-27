@@ -122,7 +122,7 @@ src/
 │   │   ├── suggestions.ts          # Error suggestion helpers (typo hints, table/column suggestions)
 │   │   └── index.ts                # Barrel
 │   └── logger/
-│       ├── logger.ts               # Logger class (structured JSON, severity filtering)
+│       ├── logger.ts               # Logger class (bracketed text format + JSON context, severity filtering)
 │       ├── module-logger.ts        # createModuleLogger() factory
 │       ├── error-codes.ts          # Module-prefixed error code constants
 │       ├── types.ts                # LogLevel, LogEntry types

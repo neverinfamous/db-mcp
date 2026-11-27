@@ -4,18 +4,18 @@ import {
 } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
 
-export const SAMPLING_METHOD_MAP: Readonly<Record<string, string>> = {
-  random: "random",
-  random_sampling: "random",
-  systematic: "systematic",
-  systematic_sampling: "systematic",
-  stratified: "stratified",
-  stratified_sampling: "stratified",
-  bernoulli: "bernoulli",
-  bernoulli_sampling: "bernoulli",
-  reservoir: "reservoir",
-  reservoir_sampling: "reservoir",
-};
+export const SAMPLING_METHOD_MAP: ReadonlyMap<string, string> = new Map([
+  ["random", "random"],
+  ["random_sampling", "random"],
+  ["systematic", "systematic"],
+  ["systematic_sampling", "systematic"],
+  ["stratified", "stratified"],
+  ["stratified_sampling", "stratified"],
+  ["bernoulli", "bernoulli"],
+  ["bernoulli_sampling", "bernoulli"],
+  ["reservoir", "reservoir"],
+  ["reservoir_sampling", "reservoir"],
+]);
 
 const SAMPLE_AMBIGUOUS_COL_KEYS = [
   "column",
@@ -100,11 +100,11 @@ function swapSampleTableSizeOrMethod(
   if (
     typeof obj["table"] === "string" &&
     typeof coercedTblMethod === "string" &&
-    coercedTblMethod in SAMPLING_METHOD_MAP &&
+    SAMPLING_METHOD_MAP.has(coercedTblMethod) &&
     typeof obj["method"] === "string" &&
     !(
       typeof coercedExplicitMethod === "string" &&
-      coercedExplicitMethod in SAMPLING_METHOD_MAP
+      SAMPLING_METHOD_MAP.has(coercedExplicitMethod)
     )
   ) {
     const tmp = obj["table"];

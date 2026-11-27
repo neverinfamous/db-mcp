@@ -132,16 +132,23 @@ function isMapLike(value: unknown): value is Map<unknown, unknown> {
   );
 }
 
+const FORBIDDEN_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function copyAliasRecord(params: object): Record<string, unknown> {
   const obj: Record<string, unknown> = {};
   if (isMapLike(params)) {
     for (const [key, value] of params.entries()) {
-      obj[String(key)] = value;
+      const strKey = String(key);
+      if (!FORBIDDEN_ALIAS_KEYS.has(strKey)) {
+        obj[strKey] = value;
+      }
     }
     return obj;
   }
   for (const [key, value] of Object.entries(params)) {
-    obj[key] = value;
+    if (!FORBIDDEN_ALIAS_KEYS.has(key)) {
+      obj[key] = value;
+    }
   }
   return obj;
 }
@@ -151,9 +158,12 @@ function shouldOverrideAlias(
   alias: string,
   canonical: string,
 ): boolean {
-  const aliasVal = obj[alias];
+  if (FORBIDDEN_ALIAS_KEYS.has(alias) || FORBIDDEN_ALIAS_KEYS.has(canonical)) {
+    return false;
+  }
+  const aliasVal = Object.hasOwn(obj, alias) ? obj[alias] : undefined;
   if (aliasVal === undefined) return false;
-  const canonicalVal = obj[canonical];
+  const canonicalVal = Object.hasOwn(obj, canonical) ? obj[canonical] : undefined;
   if (canonicalVal === undefined) return true;
   if (aliasVal === null) return false;
   if (canonicalVal === null) return true;
@@ -202,9 +212,11 @@ export function resolveAliases(
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
+    if (FORBIDDEN_ALIAS_KEYS.has(camelKey)) continue;
+    const existingCamel = Object.hasOwn(obj, camelKey) ? obj[camelKey] : undefined;
     if (
-      (obj[camelKey] === undefined ||
-        (obj[camelKey] === null && obj[key] !== null)) &&
+      (existingCamel === undefined ||
+        (existingCamel === null && obj[key] !== null)) &&
       obj[key] !== undefined
     ) {
       obj[camelKey] = obj[key];
@@ -239,12 +251,16 @@ export function resolveAliasesMoved(
   }
   const obj: Record<string, unknown> = { ...resolved };
   for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (FORBIDDEN_ALIAS_KEYS.has(alias) || FORBIDDEN_ALIAS_KEYS.has(canonical)) {
+      continue;
+    }
     if (
       alias !== canonical &&
-      alias in obj &&
+      Object.hasOwn(obj, alias) &&
       obj[alias] !== undefined &&
-      (Object.is(obj[alias], obj[canonical]) ||
+      (Object.is(obj[alias], Object.hasOwn(obj, canonical) ? obj[canonical] : undefined) ||
         (obj[alias] === null &&
+          Object.hasOwn(obj, canonical) &&
           obj[canonical] !== undefined &&
           obj[canonical] !== null))
     ) {

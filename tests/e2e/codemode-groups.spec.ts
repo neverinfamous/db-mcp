@@ -47,7 +47,6 @@ test.describe("Code Mode Groups: Core", () => {
   });
 
   test("positional args work", async ({}, testInfo) => {
-    if (!hasIsolatedVm()) test.skip();
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {

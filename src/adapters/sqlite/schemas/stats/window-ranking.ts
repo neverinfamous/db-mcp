@@ -14,32 +14,32 @@ import {
 } from "./helpers.js";
 import { parseSelectColumnsString } from "./sample.js";
 
-export const RANK_TYPE_MAP: Record<string, string> = {
-  rank: "rank",
-  dense_rank: "dense_rank",
-  "dense-rank": "dense_rank",
-  denserank: "dense_rank",
-  dense: "dense_rank",
-  percent_rank: "percent_rank",
-  "percent-rank": "percent_rank",
-  percentrank: "percent_rank",
-  percent: "percent_rank",
-  pct_rank: "percent_rank",
-  pctrank: "percent_rank",
-  "pct-rank": "percent_rank",
-  pct: "percent_rank",
-  cume_dist: "cume_dist",
-  "cume-dist": "cume_dist",
-  cumedist: "cume_dist",
-  cume: "cume_dist",
-  cumulative: "cume_dist",
-  cumulative_dist: "cume_dist",
-  "cumulative-dist": "cume_dist",
-  cumulativedist: "cume_dist",
-  cumulative_distribution: "cume_dist",
-  "cumulative-distribution": "cume_dist",
-  cumulativedistribution: "cume_dist",
-};
+export const RANK_TYPE_MAP: ReadonlyMap<string, string> = new Map([
+  ["rank", "rank"],
+  ["dense_rank", "dense_rank"],
+  ["dense-rank", "dense_rank"],
+  ["denserank", "dense_rank"],
+  ["dense", "dense_rank"],
+  ["percent_rank", "percent_rank"],
+  ["percent-rank", "percent_rank"],
+  ["percentrank", "percent_rank"],
+  ["percent", "percent_rank"],
+  ["pct_rank", "percent_rank"],
+  ["pctrank", "percent_rank"],
+  ["pct-rank", "percent_rank"],
+  ["pct", "percent_rank"],
+  ["cume_dist", "cume_dist"],
+  ["cume-dist", "cume_dist"],
+  ["cumedist", "cume_dist"],
+  ["cume", "cume_dist"],
+  ["cumulative", "cume_dist"],
+  ["cumulative_dist", "cume_dist"],
+  ["cumulative-dist", "cume_dist"],
+  ["cumulativedist", "cume_dist"],
+  ["cumulative_distribution", "cume_dist"],
+  ["cumulative-distribution", "cume_dist"],
+  ["cumulativedistribution", "cume_dist"],
+]);
 
 export const coerceRankType = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -48,7 +48,7 @@ export const coerceRankType = (val: unknown): unknown => {
       .replace(/^["'`]|["'`]$/g, "")
       .trim()
       .toLowerCase();
-    return RANK_TYPE_MAP[normalized] ?? val;
+    return RANK_TYPE_MAP.get(normalized) ?? val;
   }
   return val;
 };

@@ -37,14 +37,16 @@ export const scopeVectorTableName = (
   return rawTableValue;
 };
 
-const VECTOR_SCOPE_FIELD_ALIASES: Record<string, string> = {
-  tableName: "table", table_name: "table", name: "table", tbl: "table",
-  database: "schema", db: "schema", alias: "schema",
-  idCol: "idColumn", id_col: "idColumn", id_column: "idColumn", pk: "idColumn", primaryKey: "idColumn", primary_key: "idColumn",
-  vectorCol: "vectorColumn", vector_column: "vectorColumn", vecCol: "vectorColumn", vec_col: "vectorColumn",
-  embeddingColumn: "vectorColumn", embedding_column: "vectorColumn", embeddingCol: "vectorColumn", embedding_col: "vectorColumn",
-  vecColumn: "vectorColumn", vec_column: "vectorColumn", column: "vectorColumn", col: "vectorColumn",
-};
+const FORBIDDEN_VECTOR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+const VECTOR_SCOPE_FIELD_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["tableName", "table"], ["table_name", "table"], ["name", "table"], ["tbl", "table"],
+  ["database", "schema"], ["db", "schema"], ["alias", "schema"],
+  ["idCol", "idColumn"], ["id_col", "idColumn"], ["id_column", "idColumn"], ["pk", "idColumn"], ["primaryKey", "idColumn"], ["primary_key", "idColumn"],
+  ["vectorCol", "vectorColumn"], ["vector_column", "vectorColumn"], ["vecCol", "vectorColumn"], ["vec_col", "vectorColumn"],
+  ["embeddingColumn", "vectorColumn"], ["embedding_column", "vectorColumn"], ["embeddingCol", "vectorColumn"], ["embedding_col", "vectorColumn"],
+  ["vecColumn", "vectorColumn"], ["vec_column", "vectorColumn"], ["column", "vectorColumn"], ["col", "vectorColumn"],
+]);
 
 const unpackVectorSetOrArray = (v: unknown): unknown =>
   isSetLike(v) ? Array.from(v) : v;
@@ -84,10 +86,10 @@ const mergeWrappedTableRecord = (
 ): void => {
   Reflect.deleteProperty(record, wrapKey);
   for (const [k, v] of Object.entries(innerObj)) {
-    const mapped = VECTOR_SCOPE_FIELD_ALIASES[k] ?? k;
+    const mapped = VECTOR_SCOPE_FIELD_ALIASES.get(k) ?? k;
     const targetKey =
       wrapKey === "tableName" && mapped === "table" ? "tableName" : mapped;
-    if (record[targetKey] === undefined) {
+    if (!FORBIDDEN_VECTOR_KEYS.has(targetKey) && !Object.hasOwn(record, targetKey)) {
       record[targetKey] = v;
     }
   }

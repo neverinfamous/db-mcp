@@ -16,38 +16,38 @@ import {
   parseCorrelationColumnsList,
 } from "./percentile-corr-coercion.js";
 
-export const TEST_TYPE_MAP: Readonly<Record<string, string>> = {
-  ttest_one: "ttest_one",
-  one_sample_t: "ttest_one",
-  one_sample: "ttest_one",
-  one_sample_ttest: "ttest_one",
-  one_sample_t_test: "ttest_one",
-  "1_sample_ttest": "ttest_one",
-  t_test_one: "ttest_one",
-  ttest_1: "ttest_one",
-  ttest1: "ttest_one",
-  t_one: "ttest_one",
-  ttest: "ttest_one",
-  t_test: "ttest_one",
-  ttest_two: "ttest_two",
-  two_sample_t: "ttest_two",
-  two_sample: "ttest_two",
-  two_sample_ttest: "ttest_two",
-  two_sample_t_test: "ttest_two",
-  "2_sample_ttest": "ttest_two",
-  t_test_two: "ttest_two",
-  ttest_2: "ttest_two",
-  ttest2: "ttest_two",
-  t_two: "ttest_two",
-  independent_ttest: "ttest_two",
-  unpaired_ttest: "ttest_two",
-  chi_square: "chi_square",
-  chi_squared: "chi_square",
-  chisquare: "chi_square",
-  chisquared: "chi_square",
-  chisq: "chi_square",
-  chi2: "chi_square",
-};
+export const TEST_TYPE_MAP: ReadonlyMap<string, string> = new Map([
+  ["ttest_one", "ttest_one"],
+  ["one_sample_t", "ttest_one"],
+  ["one_sample", "ttest_one"],
+  ["one_sample_ttest", "ttest_one"],
+  ["one_sample_t_test", "ttest_one"],
+  ["1_sample_ttest", "ttest_one"],
+  ["t_test_one", "ttest_one"],
+  ["ttest_1", "ttest_one"],
+  ["ttest1", "ttest_one"],
+  ["t_one", "ttest_one"],
+  ["ttest", "ttest_one"],
+  ["t_test", "ttest_one"],
+  ["ttest_two", "ttest_two"],
+  ["two_sample_t", "ttest_two"],
+  ["two_sample", "ttest_two"],
+  ["two_sample_ttest", "ttest_two"],
+  ["two_sample_t_test", "ttest_two"],
+  ["2_sample_ttest", "ttest_two"],
+  ["t_test_two", "ttest_two"],
+  ["ttest_2", "ttest_two"],
+  ["ttest2", "ttest_two"],
+  ["t_two", "ttest_two"],
+  ["independent_ttest", "ttest_two"],
+  ["unpaired_ttest", "ttest_two"],
+  ["chi_square", "chi_square"],
+  ["chi_squared", "chi_square"],
+  ["chisquare", "chi_square"],
+  ["chisquared", "chi_square"],
+  ["chisq", "chi_square"],
+  ["chi2", "chi_square"],
+]);
 
 export const HYPOTHESIS_SNAKE_ALIAS_MAP: Readonly<Record<string, string>> = {
   table_name: "tableName",
@@ -150,7 +150,7 @@ export const coerceHypothesisTestType = (rawVal: unknown): unknown => {
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, "_");
-    return TEST_TYPE_MAP[normalized] ?? val;
+    return TEST_TYPE_MAP.get(normalized) ?? val;
   }
   return val;
 };

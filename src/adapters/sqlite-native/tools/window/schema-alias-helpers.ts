@@ -16,21 +16,21 @@ function isStringArray(val: unknown): val is string[] {
   return Array.isArray(val) && val.every((v) => typeof v === "string");
 }
 
-export const RANK_TYPE_MAP: Record<string, string> = {
-  rank: "rank", dense_rank: "dense_rank", denserank: "dense_rank",
-  "dense-rank": "dense_rank", dense: "dense_rank",
-  percent_rank: "percent_rank", percentrank: "percent_rank",
-  "percent-rank": "percent_rank", percent: "percent_rank",
-  pct_rank: "percent_rank", pctrank: "percent_rank",
-  "pct-rank": "percent_rank", pct: "percent_rank",
-  cume_dist: "cume_dist", cumedist: "cume_dist",
-  "cume-dist": "cume_dist", cume: "cume_dist",
-  cumulative: "cume_dist", cumulative_dist: "cume_dist",
-  "cumulative-dist": "cume_dist", cumulativedist: "cume_dist",
-  cumulative_distribution: "cume_dist",
-  "cumulative-distribution": "cume_dist",
-  cumulativedistribution: "cume_dist",
-};
+export const RANK_TYPE_MAP: ReadonlyMap<string, string> = new Map([
+  ["rank", "rank"], ["dense_rank", "dense_rank"], ["denserank", "dense_rank"],
+  ["dense-rank", "dense_rank"], ["dense", "dense_rank"],
+  ["percent_rank", "percent_rank"], ["percentrank", "percent_rank"],
+  ["percent-rank", "percent_rank"], ["percent", "percent_rank"],
+  ["pct_rank", "percent_rank"], ["pctrank", "percent_rank"],
+  ["pct-rank", "percent_rank"], ["pct", "percent_rank"],
+  ["cume_dist", "cume_dist"], ["cumedist", "cume_dist"],
+  ["cume-dist", "cume_dist"], ["cume", "cume_dist"],
+  ["cumulative", "cume_dist"], ["cumulative_dist", "cume_dist"],
+  ["cumulative-dist", "cume_dist"], ["cumulativedist", "cume_dist"],
+  ["cumulative_distribution", "cume_dist"],
+  ["cumulative-distribution", "cume_dist"],
+  ["cumulativedistribution", "cume_dist"],
+]);
 
 export const coerceRankType = (val: unknown): unknown => {
   if (typeof val === "string") {
@@ -39,7 +39,7 @@ export const coerceRankType = (val: unknown): unknown => {
       .replace(/^["'`]|["'`]$/g, "")
       .trim()
       .toLowerCase();
-    return RANK_TYPE_MAP[normalized] ?? val;
+    return RANK_TYPE_MAP.get(normalized) ?? val;
   }
   return val;
 };
@@ -190,6 +190,8 @@ export const normalizeSelectColumnsInput = (val: unknown): unknown => {
   return target;
 };
 
+const FORBIDDEN_WINDOW_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export const toWindowAliasRecord = (
   raw: unknown,
 ): Record<string, unknown> | null => {
@@ -198,9 +200,19 @@ export const toWindowAliasRecord = (
   if (isMapValue(raw)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of raw.entries()) {
-      out[String(k)] = v;
+      const strKey = String(k);
+      if (!FORBIDDEN_WINDOW_ALIAS_KEYS.has(strKey)) {
+        out[strKey] = v;
+      }
     }
     return out;
   }
-  return isRecord(raw) ? { ...raw } : null;
+  if (!isRecord(raw)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!FORBIDDEN_WINDOW_ALIAS_KEYS.has(k)) {
+      out[k] = v;
+    }
+  }
+  return out;
 };

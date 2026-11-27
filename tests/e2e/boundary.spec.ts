@@ -65,6 +65,9 @@ test.describe("Boundary: Empty Tables", () => {
       });
       // Should handle gracefully — either success with zeros/nulls or structured error
       expect(typeof p.success).toBe("boolean");
+      if (!p.success) {
+        expect(typeof p.error).toBe("string");
+      }
     } finally {
       await client.close();
     }
@@ -362,6 +365,9 @@ test.describe("Boundary: View Lifecycle", () => {
         viewName: "_e2e_boundary_view",
       });
       expect(typeof p4.success).toBe("boolean");
+      if (!p4.success) {
+        expect(typeof p4.error).toBe("string");
+      }
 
       // Recreate
       const p5 = await callToolAndParse(client, "sqlite_create_view", {
@@ -393,6 +399,9 @@ test.describe("Boundary: Vector", () => {
       });
       // Zero vector can't be meaningfully normalized — accept either error or success
       expect(typeof p.success).toBe("boolean");
+      if (!p.success) {
+        expect(typeof p.error).toBe("string");
+      }
     } finally {
       await client.close();
     }
@@ -472,6 +481,9 @@ test.describe("Boundary: Vector Empty Table", () => {
       });
       // Should handle gracefully — success with count 0 or message
       expect(typeof p.success).toBe("boolean");
+      if (!p.success) {
+        expect(typeof p.error).toBe("string");
+      }
     } finally {
       await client.close();
     }
@@ -486,6 +498,9 @@ test.describe("Boundary: Vector Empty Table", () => {
       });
       // No vectors to infer dimensions from — accept null or graceful message
       expect(typeof p.success).toBe("boolean");
+      if (!p.success) {
+        expect(typeof p.error).toBe("string");
+      }
     } finally {
       await client.close();
     }

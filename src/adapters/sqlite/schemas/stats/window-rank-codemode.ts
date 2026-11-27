@@ -60,7 +60,7 @@ function isRankTypeToken(v: unknown): boolean {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
-  return normalized in WINDOW_RANK_TYPE_MAP;
+  return WINDOW_RANK_TYPE_MAP.has(normalized);
 }
 
 function isRankWhereString(v: unknown): boolean {

@@ -48,7 +48,7 @@ export const coerceSamplingMethod = (rawVal: unknown): unknown => {
       .trim()
       .toLowerCase()
       .replace(/[\s-]+/g, "_");
-    return SAMPLING_METHOD_MAP[normalized] ?? val;
+    return SAMPLING_METHOD_MAP.get(normalized) ?? val;
   }
   return val;
 };

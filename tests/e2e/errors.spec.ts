@@ -109,7 +109,7 @@ test.describe("Structured Error Responses", () => {
     }
   });
 
-  test("should return INVALID_INPUT for non-numeric stats column", async ({}, testInfo) => {
+  test("should return VALIDATION_ERROR for non-numeric stats column", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {

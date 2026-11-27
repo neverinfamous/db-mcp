@@ -233,6 +233,32 @@ test.describe("Audit Log & Backup Integration", () => {
     }
   });
 
+  test("audit_get_backup and audit_cleanup manage snapshots when enabled", async () => {
+    const client = await createClient(`http://127.0.0.1:${BACKUP_PORT_BASE}`);
+    try {
+      const listResult = await waitForSnapshots(client, 1);
+      const snapshots = Array.isArray(listResult.snapshots)
+        ? listResult.snapshots.filter(isRecord)
+        : [];
+      expect(snapshots.length).toBeGreaterThanOrEqual(1);
+      const filename = snapshots[0]?.["filename"];
+      expect(typeof filename).toBe("string");
+
+      const getResult = await callToolAndParse(client, "sqlite_audit_get_backup", {
+        filename: typeof filename === "string" ? filename : "",
+      });
+      expectSuccess(getResult);
+      expect(typeof getResult.ddl).toBe("string");
+      expect(getResult.metadata).toBeDefined();
+
+      const cleanupResult = await callToolAndParse(client, "sqlite_audit_cleanup", {});
+      expectSuccess(cleanupResult);
+      expect(typeof cleanupResult.deletedCount).toBe("number");
+    } finally {
+      await client.close();
+    }
+  });
+
   test("tools return structured error when backup is not enabled", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
@@ -250,6 +276,12 @@ test.describe("Audit Log & Backup Integration", () => {
 
       const restoreRes = await client.callTool({ name: "sqlite_audit_restore_backup", arguments: { filename: "fake.snapshot.json.gz" } });
       expect(restoreRes.isError).toBe(true);
+
+      const getRes = await client.callTool({ name: "sqlite_audit_get_backup", arguments: { filename: "fake.snapshot.json.gz" } });
+      expect(getRes.isError).toBe(true);
+
+      const cleanupRes = await client.callTool({ name: "sqlite_audit_cleanup", arguments: {} });
+      expect(cleanupRes.isError).toBe(true);
     } finally {
       await client.close();
     }

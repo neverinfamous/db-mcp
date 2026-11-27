@@ -90,11 +90,15 @@ test.describe("Zod Sweep: Schema", () => {
     "sqlite_create_table",
     "sqlite_describe_table",
     "sqlite_drop_table",
+    "sqlite_alter_table",
     "sqlite_create_index",
     "sqlite_drop_index",
     "sqlite_generate_series",
     "sqlite_create_view",
     "sqlite_drop_view",
+    "sqlite_create_trigger",
+    "sqlite_drop_trigger",
+    "sqlite_list_constraints",
   ];
 
   for (const tool of tools) {
@@ -264,6 +268,11 @@ test.describe("Zod Sweep: Admin", () => {
     "sqlite_analyze_csv_schema",
     "sqlite_create_rtree_table",
     "sqlite_create_series_table",
+    "sqlite_attach_database",
+    "sqlite_detach_database",
+    "sqlite_vacuum_into",
+    "sqlite_dump",
+    "sqlite_wal",
   ];
 
   for (const tool of tools) {
@@ -301,6 +310,7 @@ test.describe("Zod Sweep: Introspection", () => {
     "sqlite_cascade_simulator",
     "sqlite_migration_risks",
     "sqlite_query_plan",
+    "sqlite_schema_diff",
   ];
 
   for (const tool of tools) {
