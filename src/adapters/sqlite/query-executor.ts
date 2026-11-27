@@ -187,7 +187,17 @@ function toSqlJsParams(
   if (isRecord(normalized)) {
     const out: Record<string, SqlJsValue> = {};
     for (const [k, v] of Object.entries(normalized)) {
-      out[k] = toSqlJsValue(v);
+      const sqlVal = toSqlJsValue(v);
+      if (k === "__proto__") {
+        Object.defineProperty(out, "__proto__", {
+          value: sqlVal,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        out[k] = sqlVal;
+      }
     }
     return out;
   }

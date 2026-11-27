@@ -53,23 +53,27 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
-      const response = await client.callTool({
-        name: "sqlite_read_query",
-        arguments: {},
-      });
+      let response: Awaited<ReturnType<typeof client.callTool>> | undefined;
+      let thrown: unknown;
+      try {
+        response = await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {},
+        });
+      } catch (error: unknown) {
+        thrown = error;
+      }
 
-      // db-mcp may return errors via either:
-      // 1. isError: true with error content (SDK Zod validation)
-      // 2. P154 structured JSON with { success: false } (handler-level errors)
-      expect(Array.isArray((response.content as any))).toBe(true);
-      expect((response.content as any).length).toBeGreaterThan(0);
-      expect((response.content as any)[0].type).toBe("text");
-      const errorText = ((response.content as any)[0] as { text: string })
-        .text as string;
-      expect(errorText.toLowerCase()).toContain("required");
-    } catch (error: any) {
-      // If the SDK throws on tool error instead of returning it
-      expect(error.message.toLowerCase()).toContain("required");
+      if (thrown !== undefined) {
+        const msg = thrown instanceof Error ? thrown.message : String(thrown);
+        expect(msg.toLowerCase()).toContain("required");
+      } else {
+        expect(Array.isArray(response?.content)).toBe(true);
+        const contents = response?.content as { type: string; text: string }[];
+        expect(contents.length).toBeGreaterThan(0);
+        expect(contents[0]?.type).toBe("text");
+        expect((contents[0]?.text ?? "").toLowerCase()).toContain("required");
+      }
     } finally {
       await client.close();
     }

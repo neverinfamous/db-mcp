@@ -51,6 +51,9 @@ async function assertNumericCoercion(
       typeof parsed.success,
       `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
     ).toBe("boolean");
+    if (!parsed.success) {
+      expect(typeof parsed.error).toBe("string");
+    }
   } finally {
     await client.close();
   }

@@ -253,7 +253,16 @@ export function normalizeSqliteParams(
     // while sql.js expects keys with exact prefixes (e.g. "$name").
     // We populate all variants to ensure compatibility across backends.
     const baseName = key.replace(/^[$:@]/, "");
-    result[baseName] = p;
+    if (baseName === "__proto__") {
+      Object.defineProperty(result, "__proto__", {
+        value: p,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else {
+      result[baseName] = p;
+    }
     result[`$${baseName}`] = p;
     result[`:${baseName}`] = p;
     result[`@${baseName}`] = p;

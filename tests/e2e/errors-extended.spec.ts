@@ -159,6 +159,8 @@ test.describe("Errors: JSON", () => {
       expect(typeof p.success).toBe("boolean");
       if (p.success) {
         expect(p.valid).toBe(false);
+      } else {
+        expect(typeof p.error).toBe("string");
       }
     } finally {
       await client.close();
@@ -228,13 +230,21 @@ test.describe("Errors: Text", () => {
       expect(text).toBeDefined();
       expect(text!.length).toBeGreaterThan(0);
       // Verify an error occurred — either structured JSON failure or raw SDK Zod error
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text!.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-        expect(parsed.success).toBe(false);
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
         // Raw MCP error string is also acceptable for invalid enum
         expect(text!.toLowerCase()).toContain("error");
+        return;
       }
+      expect(parsed.success).toBe(false);
+      expect(typeof parsed.error).toBe("string");
     } finally {
       await client.close();
     }
@@ -495,6 +505,9 @@ test.describe("Errors: Admin", () => {
         return;
       }
       expect(typeof parsed.success).toBe("boolean");
+      if (!parsed.success) {
+        expect(typeof parsed.error).toBe("string");
+      }
     } finally {
       await client.close();
     }

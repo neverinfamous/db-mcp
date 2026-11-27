@@ -371,6 +371,18 @@ describe("Security: Tool Handler Integration", () => {
       expect(coerceHypothesisTestType("constructor")).toBe("constructor");
       expect(coerceRankType("constructor")).toBe("constructor");
       expect(coerceNativeRank("constructor")).toBe("constructor");
+
+      const { normalizeSqliteParams } = await import(
+        "../../src/adapters/sqlite-helpers.js"
+      );
+      const paramMap = normalizeSqliteParams({
+        $__proto__: new Uint8Array([1, 2]),
+        ":safe": 42,
+      }) as Record<string, unknown>;
+      expect(Object.getPrototypeOf(paramMap)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(paramMap, "__proto__")).toBe(true);
+      expect(paramMap["$__proto__"]).toBeInstanceOf(Uint8Array);
+      expect(paramMap["safe"]).toBe(42);
     });
   });
 });

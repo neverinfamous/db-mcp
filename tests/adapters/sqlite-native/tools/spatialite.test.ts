@@ -90,20 +90,23 @@ describe("SpatiaLite Tools", () => {
       const r1Cm = (await loadDef?.handler(
         { force: "FALSE" },
         codeModeCtx as never,
-      )) as { success: boolean };
-      expect(typeof r1Cm.success).toBe("boolean");
+      )) as { success: boolean; code?: string; error?: string };
+      expect(r1Cm.code).not.toBe("VALIDATION_ERROR");
+      if (!r1Cm.success) expect(typeof r1Cm.error).toBe("string");
 
       const r2Cm = (await loadDef?.handler(
         { reload: " true " },
         codeModeCtx as never,
-      )) as { success: boolean };
-      expect(typeof r2Cm.success).toBe("boolean");
+      )) as { success: boolean; code?: string; error?: string };
+      expect(r2Cm.code).not.toBe("VALIDATION_ERROR");
+      if (!r2Cm.success) expect(typeof r2Cm.error).toBe("string");
 
       const r3Cm = (await loadDef?.handler(
         { forceReload: "" },
         codeModeCtx as never,
-      )) as { success: boolean };
-      expect(typeof r3Cm.success).toBe("boolean");
+      )) as { success: boolean; code?: string; error?: string };
+      expect(r3Cm.code).not.toBe("VALIDATION_ERROR");
+      if (!r3Cm.success) expect(typeof r3Cm.error).toBe("string");
     });
   });
 

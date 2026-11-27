@@ -241,3 +241,120 @@ test.describe("Payload Contracts: Core", () => {
     }
   });
 });
+
+test.describe("Payload Contracts: Core Convenience, Datetime & OCC", () => {
+  test("sqlite_count, sqlite_exists, sqlite_date_add, sqlite_date_diff return expected shapes", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const countRes = await callToolAndParse(client, "sqlite_count", {
+        table: "test_products",
+      });
+      expectSuccess(countRes);
+      expect(countRes.count).toBe(16);
+
+      const existsRes = await callToolAndParse(client, "sqlite_exists", {
+        table: "test_products",
+        conditions: { id: 1 },
+      });
+      expectSuccess(existsRes);
+      expect(existsRes.exists).toBe(true);
+
+      const addRes = await callToolAndParse(client, "sqlite_date_add", {
+        table: "test_orders",
+        column: "order_date",
+        amount: 7,
+        unit: "days",
+        limit: 3,
+      });
+      expectSuccess(addRes);
+      expect(Array.isArray(addRes.rows)).toBe(true);
+      expect((addRes.rows as unknown[]).length).toBe(3);
+
+      const diffRes = await callToolAndParse(client, "sqlite_date_diff", {
+        table: "test_orders",
+        column1: "order_date",
+        column2: "order_date",
+        unit: "days",
+        limit: 3,
+      });
+      expectSuccess(diffRes);
+      expect(Array.isArray(diffRes.rows)).toBe(true);
+      expect((diffRes.rows as unknown[]).length).toBe(3);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_batch_insert, upsert, OCC versioning, conditional_update, truncate lifecycle", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    const tableName = "_e2e_core_ops";
+    try {
+      await callToolAndParse(client, "sqlite_drop_table", {
+        table: tableName,
+        ifExists: true,
+      });
+
+      const createRes = await callToolAndParse(client, "sqlite_create_table", {
+        table: tableName,
+        columns: [
+          { name: "id", type: "INTEGER", primaryKey: true },
+          { name: "name", type: "TEXT" },
+          { name: "val", type: "INTEGER" },
+        ],
+      });
+      expectSuccess(createRes);
+
+      const batchRes = await callToolAndParse(client, "sqlite_batch_insert", {
+        table: tableName,
+        rows: [
+          { id: 1, name: "alpha", val: 10 },
+          { id: 2, name: "beta", val: 20 },
+        ],
+      });
+      expectSuccess(batchRes);
+      expect(batchRes.rowsAffected).toBe(2);
+
+      const upsertRes = await callToolAndParse(client, "sqlite_upsert", {
+        table: tableName,
+        data: { id: 2, name: "beta_updated", val: 25 },
+        conflictColumns: ["id"],
+      });
+      expectSuccess(upsertRes);
+
+      const enableVer = await callToolAndParse(client, "sqlite_enable_versioning", {
+        table: tableName,
+      });
+      expectSuccess(enableVer);
+
+      const checkVer = await callToolAndParse(client, "sqlite_check_version", {
+        table: tableName,
+        conditions: { id: 1 },
+      });
+      expectSuccess(checkVer);
+
+      const condUpdate = await callToolAndParse(client, "sqlite_conditional_update", {
+        table: tableName,
+        conditions: { id: 1 },
+        data: { val: 99 },
+        expectedVersion: 1,
+      });
+      expectSuccess(condUpdate);
+
+      const disableVer = await callToolAndParse(client, "sqlite_disable_versioning", {
+        table: tableName,
+      });
+      expectSuccess(disableVer);
+
+      const truncRes = await callToolAndParse(client, "sqlite_truncate", {
+        table: tableName,
+      });
+      expectSuccess(truncRes);
+    } finally {
+      await callToolAndParse(client, "sqlite_drop_table", {
+        table: tableName,
+        ifExists: true,
+      }).catch(() => {});
+      await client.close();
+    }
+  });
+});

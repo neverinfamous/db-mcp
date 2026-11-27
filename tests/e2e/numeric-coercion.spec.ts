@@ -48,6 +48,9 @@ async function assertNumericCoercion(
       typeof parsed.success,
       `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
     ).toBe("boolean");
+    if (!parsed.success) {
+      expect(typeof parsed.error).toBe("string");
+    }
   } finally {
     await client.close();
   }
@@ -105,13 +108,21 @@ test.describe("Numeric Coercion: Stats", () => {
       const text = response.content[0]?.text;
       expect(text).toBeDefined();
       // Array params can't be coerced from string — accept either raw Zod or handler error
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-        expect(parsed.success).toBe(false);
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
         // Raw MCP -32602 is acceptable for incompatible type coercion
-        expect(text).toContain("error");
+        expect(text!.toLowerCase()).toContain("error");
+        return;
       }
+      expect(parsed.success).toBe(false);
+      expect(typeof parsed.error).toBe("string");
     } finally {
       await client.close();
     }
@@ -163,12 +174,20 @@ test.describe("Numeric Coercion: Geo", () => {
       const text = response.content[0]?.text;
       expect(text).toBeDefined();
       // Accept either structured handler error or raw Zod error
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
-        expect(parsed.success).toBe(false);
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
-        expect(text.toLowerCase()).toContain("error");
+        expect(text!.toLowerCase()).toContain("error");
+        return;
       }
+      expect(parsed.success).toBe(false);
+      expect(typeof parsed.error).toBe("string");
     } finally {
       await client.close();
     }

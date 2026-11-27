@@ -380,8 +380,13 @@ test.describe("Payload Contracts: JSON Write Extended", () => {
         column: "doc",
       });
 
-      // May succeed with rowsConverted, or fail if JSONB not supported
+      // May succeed with rowsAffected, or fail if JSONB not supported
       expect(typeof payload.success).toBe("boolean");
+      if (payload.success) {
+        expect(typeof payload.rowsAffected).toBe("number");
+      } else {
+        expect(typeof payload.error).toBe("string");
+      }
     } finally {
       await client.close();
     }
@@ -415,6 +420,45 @@ test.describe("Payload Contracts: JSON Write Extended", () => {
         query:
           "DELETE FROM test_jsonb_docs WHERE json_extract(doc, '$.e2e_insert_test') IS NOT NULL",
       });
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_json_security_scan returns { success, scannedRows, riskLevel }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_json_security_scan", {
+        table: "test_jsonb_docs",
+        column: "doc",
+        sampleSize: 10,
+      });
+
+      expectSuccess(payload);
+      expect(typeof payload.scannedRows).toBe("number");
+      expect(["low", "medium", "high"]).toContain(payload.riskLevel);
+      if (payload.issues !== undefined) {
+        expect(Array.isArray(payload.issues)).toBe(true);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_json_diff compares two JSON paths", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_json_diff", {
+        table: "test_jsonb_docs",
+        column: "doc",
+        path1: "$.author",
+        path2: "$.title",
+        limit: 5,
+      });
+
+      expectSuccess(payload);
+      expect(typeof payload.rowCount).toBe("number");
+      expect(Array.isArray(payload.diffs)).toBe(true);
     } finally {
       await client.close();
     }

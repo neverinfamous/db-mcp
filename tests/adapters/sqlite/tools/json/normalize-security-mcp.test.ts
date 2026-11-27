@@ -1136,7 +1136,11 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
           },
         }),
       );
-      expect(typeof jsonbConv["success"]).toBe("boolean");
+      if (jsonbConv["success"] === true) {
+        expect(typeof jsonbConv["normalized"]).toBe("number");
+      } else {
+        expect(jsonbConv["code"]).toBe("VALIDATION_ERROR");
+      }
 
       // 4. Structured domain errors over MCP wire (no raw -32602 leaks for validation/missing targets)
       const domainErrorCases: ReadonlyArray<{

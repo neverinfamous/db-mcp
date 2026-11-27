@@ -2,7 +2,7 @@
  * E2E Tests: MCP Resource Reads via SDK Client
  *
  * Uses the official @modelcontextprotocol/sdk client to connect
- * via Legacy SSE transport and read resources end-to-end.
+ * via Streamable HTTP transport and read resources end-to-end.
  */
 
 import yaml from "yaml";
@@ -223,18 +223,23 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   // ===========================================================================
 
   test("sqlite://table/nonexistent_table/schema → error, not crash", async () => {
+    let response: Awaited<ReturnType<typeof client.readResource>> | undefined;
+    let thrown: unknown;
     try {
-      const response = await client.readResource({
+      response = await client.readResource({
         uri: "sqlite://table/nonexistent_table/schema",
       });
-      // If it returns instead of throwing, check for error indicator
-      const text = (response.contents[0] as { text: string }).text;
+    } catch (error: unknown) {
+      // MCP SDK may throw for resource errors
+      thrown = error;
+    }
+    if (thrown !== undefined) {
+      expect(thrown).toBeDefined();
+    } else {
+      const text = (response?.contents[0] as { text?: string } | undefined)?.text ?? "";
       expect(text.toLowerCase()).toMatch(
         /not (found|exist)|error|no such table/,
       );
-    } catch (error: unknown) {
-      // MCP SDK may throw for resource errors — that's acceptable
-      expect(error).toBeDefined();
     }
   });
 

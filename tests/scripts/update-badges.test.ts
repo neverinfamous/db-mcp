@@ -114,11 +114,15 @@ describe("scripts/update-badges.ts", () => {
       const target = join(root, "real.json");
       writeFileSync(target, JSON.stringify({ total: { lines: { pct: 80 } } }));
       const symPath = join(root, "sym.json");
+      let symlinkCreated = false;
       try {
         symlinkSync(target, symPath, "file");
-        expect(readCoverageMetric(symPath)).toMatchObject({ status: "invalid" });
+        symlinkCreated = true;
       } catch {
         // Symlink creation may require elevated privileges on Windows
+      }
+      if (symlinkCreated) {
+        expect(readCoverageMetric(symPath)).toMatchObject({ status: "invalid" });
       }
     });
   });

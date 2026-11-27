@@ -1,9 +1,8 @@
 /**
  * E2E Tests: Streamable HTTP Transport (MCP 2025-03-26)
  *
- * Validates that the modern Streamable HTTP transport works alongside
- * the Legacy SSE transport. All other specs use SSE; this spec proves
- * the primary modern transport is fully functional.
+ * Validates the modern Streamable HTTP transport (primary across specs)
+ * alongside Legacy SSE transport compatibility.
  */
 
 import { test, expect } from "@playwright/test";

@@ -1,12 +1,10 @@
 /**
  * Payload Contract Tests: Introspection Tools
  *
- * Validates response shapes for all 8 introspection tools:
+ * Validates response shapes for the 10 introspection tools:
  * dependency_graph, topological_sort, cascade_simulator,
  * constraint_analysis, migration_risks, storage_analysis,
- * index_audit, query_plan.
- *
- * schema_snapshot is already covered in payloads-admin.spec.ts.
+ * index_audit, query_plan, schema_diff (plus schema_snapshot in payloads-admin.spec.ts).
  */
 
 import { test, expect } from "@playwright/test";
@@ -514,6 +512,56 @@ test.describe("Payload Contracts: Performance & Monitoring", () => {
       expect(typeof stats.dbSizeBytes).toBe("number");
       expect(typeof stats.journalMode).toBe("string");
       expect(Array.isArray(stats.compileOptions)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_explain_query returns { success, plan[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_explain_query", {
+        query: "SELECT * FROM test_products WHERE price > 10",
+      });
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.plan)).toBe(true);
+      expect((payload.plan as unknown[]).length).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_query_cost returns { success, estimatedRows, cost, plan[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_query_cost", {
+        query: "SELECT * FROM test_products WHERE price > 10",
+      });
+
+      expectSuccess(payload);
+      expect(typeof payload.estimatedRows).toBe("number");
+      expect(typeof payload.cost).toBe("number");
+      expect(Array.isArray(payload.plan)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_detect_query_anomalies returns { success, anomalies[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(
+        client,
+        "sqlite_detect_query_anomalies",
+        {
+          table: "test_orders",
+          column: "total_price",
+        },
+      );
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.anomalies)).toBe(true);
     } finally {
       await client.close();
     }

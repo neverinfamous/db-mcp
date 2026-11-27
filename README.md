@@ -216,7 +216,7 @@ Specify exactly the groups you need:
 | `spatial`    | 28      | 35      | +4         | Core, Geo, Vector                        |
 | `dev-schema` | 45      | 45      | +4         | Core, Schema, Introspection, Migration   |
 | `minimal`    | 13      | 13      | +4         | Core only                                |
-| `full`       | 157     | 177     | +4 (+7*)   | Everything enabled (*7 audit/admin tools) |
+| `full`       | 157     | 177     | +4 (+7*)   | Everything enabled (*7 server/audit tools: `sqlite_server_config` with `admin`, `sqlite_audit_search` with `--audit-log`, 5 backup tools with `--audit-log --audit-backup`) |
 
 ### Tool Groups (14 Available: 13 Domain + Code Mode)
 

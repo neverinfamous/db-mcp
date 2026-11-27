@@ -368,11 +368,13 @@ describe("Vector Tools", () => {
         id: 999,
       })) as {
         success: boolean;
-        vector: number[] | null;
+        code?: string;
+        error?: string;
       };
 
-      // Either returns success with null vector or success:false
-      expect(typeof result.success).toBe("boolean");
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("VECTOR_NOT_FOUND");
+      expect(typeof result.error).toBe("string");
     });
   });
 
