@@ -367,7 +367,7 @@ MCP resources provide read-only access to database metadata:
 | `sqlite_tables`          | `sqlite://tables`                   | List all tables                   | `minimal`     |
 | `sqlite_table_schema`    | `sqlite://table/{tableName}/schema` | Schema for a specific table       | `minimal`     |
 | `sqlite_indexes`         | `sqlite://indexes`                  | All indexes in the database       | `minimal`     |
-| `sqlite_views`           | `sqlite://views`                    | All views in the database         | `core,admin`  |
+| `sqlite_views`           | `sqlite://views`                    | All views in the database         | `core,schema`  |
 | `sqlite_health`          | `sqlite://health`                   | Database health and status        | _(read-only)_ |
 | `sqlite_meta`            | `sqlite://meta`                     | Database metadata and PRAGMAs     | `core,admin`  |
 | `sqlite_compile_options` | `sqlite://compile_options`          | SQLite compile-time build options | _(read-only)_ |

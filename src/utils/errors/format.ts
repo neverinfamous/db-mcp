@@ -32,11 +32,11 @@ export function sanitizeErrorMessage(msg: string): string {
       "$1<redacted_credential>",
     )
     .replace(
-      /(?<!unrecognized\s)(password|secret|key|token)\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;]+)/gi,
+      /(?<!unrecognized\s)(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|key|token)\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;]+)/gi,
       "$1=<redacted_credential>",
     )
     .replace(
-      /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|sk_live_[A-Za-z0-9_]{6,}|AKIA[0-9A-Z]{8,})/gi,
+      /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi,
       "<redacted_credential>",
     );
 }
@@ -49,8 +49,11 @@ function sanitizeDetailsValue(
   if (typeof value === "string") {
     return sanitizeErrorMessage(value);
   }
-  if (depth >= 8 || value === null || typeof value !== "object") {
+  if (value === null || typeof value !== "object") {
     return value;
+  }
+  if (depth >= 8) {
+    return "[REDACTED_DEPTH]";
   }
   if (seen.has(value)) return "[Circular]";
   seen.add(value);

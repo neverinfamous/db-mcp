@@ -163,6 +163,14 @@ databases:
     expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: ["relative/dir"] }).success).toBe(false);
     expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: [] }).success).toBe(true);
     expect(McpServerConfigSchema.safeParse({ ...baseConfig, allowedIoRoots: ["/app/data"] }).success).toBe(true);
+    const untrimmedRoot = McpServerConfigSchema.safeParse({
+      ...baseConfig,
+      allowedIoRoots: [" /app/data "],
+    });
+    expect(untrimmedRoot.success).toBe(true);
+    if (untrimmedRoot.success) {
+      expect(untrimmedRoot.data.allowedIoRoots).toEqual(["/app/data"]);
+    }
     expect(McpServerConfigSchema.safeParse({ ...baseConfig, host: "  " }).success).toBe(false);
     expect(McpServerConfigSchema.safeParse({ ...baseConfig, authToken: "" }).success).toBe(false);
     expect(

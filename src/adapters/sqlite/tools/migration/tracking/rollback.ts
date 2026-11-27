@@ -23,6 +23,7 @@ import {
   validateMigrationSql,
   migrationMutex,
 } from "../helpers.js";
+import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
 import { rowString, rowStringOrNull } from "../../../../../utils/row-accessors.js";
 
 interface RollbackInputShape {
@@ -195,9 +196,12 @@ async function executeRollbackWithSavepoint(
   migration: Record<string, unknown>,
   rollbackSql: string,
 ): Promise<Record<string, unknown> | RollbackDomainError> {
-  const hash = rowString(migration, "migration_hash") || Date.now().toString();
+  const rawHash = rowString(migration, "migration_hash") || Date.now().toString();
+  const safeHash =
+    rawHash.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 64) || Date.now().toString();
+  const savepointName = quoteSingleIdentifier(`mcp_rollback_${safeHash}`);
   try {
-    await adapter.executeScript(`SAVEPOINT "mcp_rollback_${hash}";`);
+    await adapter.executeScript(`SAVEPOINT ${savepointName};`);
     try {
       await adapter.executeScript(rollbackSql);
       const updateResult = await adapter.executeQuery(
@@ -205,7 +209,7 @@ async function executeRollbackWithSavepoint(
         [migration["id"]],
       );
       const record = updateResult.rows?.[0];
-      await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
+      await adapter.executeScript(`RELEASE SAVEPOINT ${savepointName};`);
       return {
         success: true,
         dryRun: false,
@@ -214,8 +218,8 @@ async function executeRollbackWithSavepoint(
       };
     } catch (err) {
       try {
-        await adapter.executeScript(`ROLLBACK TO SAVEPOINT "mcp_rollback_${hash}";`);
-        await adapter.executeScript(`RELEASE SAVEPOINT "mcp_rollback_${hash}";`);
+        await adapter.executeScript(`ROLLBACK TO SAVEPOINT ${savepointName};`);
+        await adapter.executeScript(`RELEASE SAVEPOINT ${savepointName};`);
       } catch {
         // Savepoint may already be destroyed if statement triggered transaction-level rollback
       }

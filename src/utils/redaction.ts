@@ -1,13 +1,13 @@
 import { isUint8Array } from "node:util/types";
 
 export const SENSITIVE_KEY_PATTERN =
-  /(?:["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})|(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,})/i;
+  /(?:["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]{2,}"|'[^'\r\n]{2,}'|[^\s'",;)}\]]{2,})|(?:sk-|Bearer |ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,})/i;
 
 const SENSITIVE_VALUE_REGEX = new RegExp(SENSITIVE_KEY_PATTERN.source, "gi");
 const URL_CREDENTIAL_REGEX = /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
 
 export const SENSITIVE_KEY_REGEX =
-  /^(?:token|authorization|(?:hex)?rekey|hexkey|passphrase)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth|hex)[_-]?key|(?:access|refresh|auth|bearer|api)[_-]?token|database[_-]?url|jwks[_-]?uri)/i;
+  /^(?:token|authorization|(?:hex)?rekey|hexkey|passphrase|cipher[_-]?key)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth|cipher|hex)[_-]?key|(?:access|refresh|auth|bearer|api)[_-]?token|database[_-]?url|jwks[_-]?uri)/i;
 
 /** Redact sensitive substrings (URL credentials, tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {

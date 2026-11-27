@@ -5,7 +5,10 @@ import type { PromptDefinition, RequestContext } from "../../types/index.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { hasReadScope } from "../../auth/scopes/index.js";
-import { sanitizePromptInjection } from "../../utils/index.js";
+import {
+  InvalidIdentifierError,
+  sanitizePromptInjection,
+} from "../../utils/index.js";
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
 import { ValidationError } from "../../utils/errors/classes.js";
@@ -142,7 +145,10 @@ export function registerPromptImpl(
     try {
       result = await prompt.handler(safeArgs, context);
     } catch (error: unknown) {
-      if (error instanceof ValidationError) {
+      if (
+        error instanceof ValidationError ||
+        error instanceof InvalidIdentifierError
+      ) {
         const cleaned = sanitizeErrorMessage(redactString(error.message));
         const injected = sanitizePromptInjection(cleaned);
         throw new McpError(

@@ -450,6 +450,35 @@ describe("setupCors", () => {
     state.app = null as any;
     expect(() => setupCors(state)).not.toThrow();
   });
+
+  it("applies state.config.cors headers to OPTIONS preflight before early 204 end", () => {
+    const state = createMockState({
+      corsOrigins: [],
+      cors: { origin: "https://app.example.com", credentials: true },
+    });
+    setupCors(state);
+
+    const corsPkgMiddleware = (state.app as any)._middlewares[0];
+    const req = createMockReq({
+      method: "OPTIONS",
+      headers: { origin: "https://app.example.com" },
+    });
+    const res = Object.assign(createMockRes(), {
+      getHeader: vi.fn(() => undefined),
+    });
+    const next = vi.fn();
+    corsPkgMiddleware(req, res, next);
+
+    expect(next).toHaveBeenCalledOnce();
+    expect(res.setHeader).toHaveBeenCalledWith(
+      "Access-Control-Allow-Origin",
+      "https://app.example.com",
+    );
+    expect(res.setHeader).toHaveBeenCalledWith(
+      "Access-Control-Allow-Credentials",
+      "true",
+    );
+  });
 });
 
 // =============================================================================

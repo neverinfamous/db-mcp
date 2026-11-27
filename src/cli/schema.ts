@@ -56,9 +56,9 @@ export const McpServerConfigSchema = z.object({
   noAuthEnforcement: z.boolean().optional(),
   metricsExport: z.literal("prometheus").optional(),
   allowedIoRoots: z
-    .array(nonBlankString)
+    .array(nonBlankString.transform((s) => s.trim()))
     .refine(
-      (roots) => roots.every((root) => path.isAbsolute(root.trim())),
+      (roots) => roots.every((root) => path.isAbsolute(root)),
       "Each allowedIoRoots entry must be an absolute path",
     )
     .optional(),

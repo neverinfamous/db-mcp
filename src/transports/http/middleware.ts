@@ -269,6 +269,13 @@ export function matchesCorsOrigin(origin: string, pattern: string): boolean {
 export function setupCors(state: HttpTransportState): void {
   if (!state.app) return;
 
+  // Additional CORS config runs first (with preflightContinue) so OPTIONS
+  // preflight requests receive configured Access-Control-Allow-* headers too.
+  if (state.config.cors) {
+    const corsMiddleware = cors({ ...state.config.cors, preflightContinue: true });
+    state.app.use((req, res, next) => corsMiddleware(req, res, next));
+  }
+
   const corsOrigins = state.config.corsOrigins ?? [];
   const isWildcard = corsOrigins.includes("*");
 
@@ -306,12 +313,6 @@ export function setupCors(state: HttpTransportState): void {
 
     next();
   });
-
-  // Additional CORS config if provided
-  if (state.config.cors) {
-    const corsMiddleware = cors(state.config.cors);
-    state.app.use((req, res, next) => corsMiddleware(req, res, next));
-  }
 }
 
 // =============================================================================

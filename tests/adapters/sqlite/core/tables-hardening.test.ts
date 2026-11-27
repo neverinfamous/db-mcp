@@ -968,6 +968,26 @@ describe("Schema Tables Hardening", () => {
       })) as { success: boolean };
       expect(anomalyRes.success).toBe(true);
     });
+
+    it("fails closed with CONFLICT_ERROR when truncating a table that has a _version column", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE trunc_occ (id INTEGER PRIMARY KEY, note TEXT, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO trunc_occ (id, note, _version) VALUES (1, 'keep', 3)",
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const truncRes = (await api.core.truncate({
+        table: "trunc_occ",
+      })) as { success: boolean; code?: string; rowsAffected?: number };
+      expect(truncRes.success).toBe(false);
+      expect(truncRes.code).toBe("CONFLICT_ERROR");
+      expect(truncRes.rowsAffected).toBe(0);
+
+      const check = await adapter.executeReadQuery("SELECT id, note, _version FROM trunc_occ");
+      expect(check.rows).toEqual([{ id: 1, note: "keep", _version: 3 }]);
+    });
   });
 });
 

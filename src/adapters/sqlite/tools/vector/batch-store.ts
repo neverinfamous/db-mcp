@@ -9,6 +9,7 @@ import {
   resolveVectorColumn,
   resolveVectorDatabaseNotFound,
   assertMutableVectorTarget,
+  assertNotVersionedVectorTarget,
 } from "./table-resolution.js";
 import { resolveStoreDimensionsAndColumns } from "./store-resolution.js";
 import {
@@ -106,6 +107,69 @@ function validateBatchItemDimensions(
   }
 }
 
+async function executeVectorBatchStore(
+  adapter: SqliteAdapter,
+  input: ReturnType<typeof VectorBatchStoreValidationSchema.parse>,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const initialTarget = await resolveInitialBatchStoreTarget(
+    adapter,
+    input.table,
+    input.idColumn,
+    input.vectorColumn,
+    isCodeMode,
+  );
+  if (input.items.length === 0) {
+    await verifyEmptyBatchTarget(adapter, input.table, initialTarget, isCodeMode);
+    return { success: true, stored: 0, message: "No items provided" };
+  }
+
+  const resolved = await resolveStoreDimensionsAndColumns(
+    adapter,
+    input.table,
+    initialTarget,
+    isCodeMode,
+  );
+  await assertMutableVectorTarget(adapter, resolved.resolvedTable, input.table);
+  const expectedDims = resolved.expectedDims ?? input.items[0]?.vector.length;
+  validateBatchItemDimensions(input.items, expectedDims);
+
+  const target = {
+    resolvedTable: resolved.resolvedTable,
+    table: resolved.table,
+    idColumn: resolved.idColumn,
+    vectorColumn: resolved.vectorColumn,
+    rawIdCol: resolved.rawIdCol,
+    rawVectorCol: resolved.rawVectorCol,
+  };
+  const groups = await groupBatchStoreItems(
+    adapter,
+    input.items,
+    target,
+    resolved.hasAnyDimsColumn,
+    resolved.idColType,
+    isCodeMode,
+  );
+  await assertNotVersionedVectorTarget(
+    adapter,
+    target.resolvedTable,
+    input.table,
+    "batch-store",
+  );
+  const stored = await writeBatchGroupsTransactional(
+    adapter,
+    groups,
+    target,
+    resolved.hasDimsColumn,
+  );
+
+  return {
+    success: true,
+    stored,
+    dimensions: input.items[0]?.vector.length,
+  };
+}
+
 async function handleVectorBatchStore(
   adapter: SqliteAdapter,
   params: unknown,
@@ -128,56 +192,7 @@ async function handleVectorBatchStore(
         : VectorBatchStoreDirectValidationSchema
     ).parse(params);
 
-    const initialTarget = await resolveInitialBatchStoreTarget(
-      adapter,
-      input.table,
-      input.idColumn,
-      input.vectorColumn,
-      isCodeMode,
-    );
-    if (input.items.length === 0) {
-      await verifyEmptyBatchTarget(adapter, input.table, initialTarget, isCodeMode);
-      return { success: true, stored: 0, message: "No items provided" };
-    }
-
-    const resolved = await resolveStoreDimensionsAndColumns(
-      adapter,
-      input.table,
-      initialTarget,
-      isCodeMode,
-    );
-    await assertMutableVectorTarget(adapter, resolved.resolvedTable, input.table);
-    const expectedDims = resolved.expectedDims ?? input.items[0]?.vector.length;
-    validateBatchItemDimensions(input.items, expectedDims);
-
-    const target = {
-      resolvedTable: resolved.resolvedTable,
-      table: resolved.table,
-      idColumn: resolved.idColumn,
-      vectorColumn: resolved.vectorColumn,
-      rawIdCol: resolved.rawIdCol,
-      rawVectorCol: resolved.rawVectorCol,
-    };
-    const groups = await groupBatchStoreItems(
-      adapter,
-      input.items,
-      target,
-      resolved.hasAnyDimsColumn,
-      resolved.idColType,
-      isCodeMode,
-    );
-    const stored = await writeBatchGroupsTransactional(
-      adapter,
-      groups,
-      target,
-      resolved.hasDimsColumn,
-    );
-
-    return {
-      success: true,
-      stored,
-      dimensions: input.items[0]?.vector.length,
-    };
+    return await executeVectorBatchStore(adapter, input, isCodeMode);
   } catch (error: unknown) {
     return await resolveVectorDatabaseNotFound(
       adapter,

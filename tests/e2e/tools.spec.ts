@@ -127,7 +127,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
 
   // --- Cross-group tool coverage (all groups via --tool-filter +all) ---
 
-  test("should describe a table (core: sqlite_describe_table)", async ({}, testInfo) => {
+  test("should describe a table (schema: sqlite_describe_table)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
@@ -146,7 +146,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
     }
   });
 
-  test("should get indexes (core: sqlite_get_indexes)", async ({}, testInfo) => {
+  test("should get indexes (schema: sqlite_get_indexes)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
@@ -261,7 +261,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
     }
   });
 
-  test("should list views (admin: sqlite_list_views)", async ({}, testInfo) => {
+  test("should list views (schema: sqlite_list_views)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {

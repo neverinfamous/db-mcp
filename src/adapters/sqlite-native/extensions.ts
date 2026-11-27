@@ -49,14 +49,14 @@ function tryLoadExtension(
   envVar: string,
   candidates: string[],
   log: ModuleLogger,
-): void {
+): boolean {
   for (const extPath of candidates) {
     try {
       db.loadExtension(extPath);
       log.info(`Loaded ${name} extension from ${extPath}`, {
         code: "SQLITE_EXTENSION",
       });
-      return;
+      return true;
     } catch {
       // Try next path
     }
@@ -64,6 +64,7 @@ function tryLoadExtension(
   log.warning(`${name} extension not available. Set ${envVar} env var.`, {
     code: "SQLITE_EXTENSION",
   });
+  return false;
 }
 
 // =============================================================================
@@ -107,7 +108,13 @@ export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
     }
   }
 
-  tryLoadExtension(db, "SpatiaLite", "SPATIALITE_PATH", spatialitePaths, log);
+  if (
+    tryLoadExtension(db, "SpatiaLite", "SPATIALITE_PATH", spatialitePaths, log)
+  ) {
+    // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
+    // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
+    db.pragma("trusted_schema = ON");
+  }
 }
 
 /**

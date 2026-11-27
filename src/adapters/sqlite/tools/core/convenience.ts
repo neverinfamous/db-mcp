@@ -12,7 +12,7 @@ import type {
 } from "../../../../types/index.js";
 import { readOnly, destructive } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { ValidationError } from "../../../../utils/errors/classes.js";
+import { ConflictError, ValidationError } from "../../../../utils/errors/classes.js";
 
 import {
   COUNT_ALIAS_MAP,
@@ -281,6 +281,26 @@ async function executeTruncateTarget(
     input.table,
     "truncate",
   );
+  const versionCheck = await adapter.executeReadQuery(
+    `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE hidden != 1 AND LOWER(name) = '_version' LIMIT 1`,
+    [target.table, target.schema],
+  );
+  if ((versionCheck.rows?.length ?? 0) > 0) {
+    return {
+      ...formatHandlerError(
+        new ConflictError(
+          `Cannot truncate versioned table '${input.table}' without OCC validation. Use sqlite_write_query with expectedVersion instead.`,
+          "CONFLICT_ERROR",
+          {
+            conflictType: "missing_expected_version",
+            suggestion:
+              "Use sqlite_write_query with expectedVersion on versioned tables.",
+          },
+        ),
+      ),
+      rowsAffected: 0,
+    };
+  }
   const result = await adapter.executeWriteQuery(
     `DELETE FROM ${target.safeTable}`,
     [],

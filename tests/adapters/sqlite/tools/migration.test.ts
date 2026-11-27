@@ -2636,5 +2636,24 @@ describe("Migration Tools", () => {
         total: 1,
       });
     });
+
+    it("sanitizes DB-sourced migration_hash before savepoint interpolation in rollback", async () => {
+      await tools.get("sqlite_migration_init")?.({});
+      await adapter.executeWriteQuery("CREATE TABLE crafted_tbl (id INT)");
+      await adapter.executeWriteQuery(
+        `INSERT INTO "main"."_mcp_migrations" (version, description, migration_sql, rollback_sql, migration_hash, applied_by, status)
+         VALUES ('9.9.9', 'crafted hash', 'CREATE TABLE crafted_tbl (id INT)', 'DROP TABLE crafted_tbl', 'x"; CREATE TABLE pwned (id INT); --', 'test', 'applied')`,
+      );
+
+      const rbRes = (await tools.get("sqlite_migration_rollback")?.({
+        version: "9.9.9",
+      })) as { success: boolean; code?: string };
+      expect(rbRes.success).toBe(true);
+
+      const pwnedCheck = await adapter.executeReadQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='pwned'",
+      );
+      expect(pwnedCheck.rows).toEqual([]);
+    });
   });
 });

@@ -10,6 +10,7 @@ import {
   verifyVectorColumnsExist,
   resolveVectorDatabaseNotFound,
   assertMutableVectorTarget,
+  assertNotVersionedVectorTarget,
 } from "./table-resolution.js";
 import {
   normalizeVectorStoreId,
@@ -276,6 +277,12 @@ async function executeVectorStoreWrite(
     resolved.hasAnyDimsColumn,
     resolved.rawIdCol,
     resolved.rawVectorCol,
+  );
+  await assertNotVersionedVectorTarget(
+    adapter,
+    resolved.resolvedTable,
+    input.table,
+    "store",
   );
 
   await executeStoreUpsert(

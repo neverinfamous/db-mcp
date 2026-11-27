@@ -72,6 +72,12 @@ const SENSITIVE_KEYS = new Set([
   "private_key",
   "authkey",
   "auth_key",
+  "hexkey",
+  "rekey",
+  "hexrekey",
+  "passphrase",
+  "cipher_key",
+  "cipherkey",
   "database_url",
   "databaseurl",
   // OAuth 2.1 configuration (may expose auth infrastructure)

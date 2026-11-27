@@ -71,10 +71,23 @@ describe("jwks-ssrf-guard hostname lookup (Node autoSelectFamily compatibility)"
       "2002:7f00:0001::1",
       "2001:0::1",
       "fec0::1",
+      "64:ff9b:1::1",
+      "100::1",
+      "2001:db8::1",
+      "192.0.2.1",
+      "198.51.100.1",
+      "203.0.113.1",
     ]) {
       expect(isPrivateOrReservedIp(reservedIp), reservedIp).toBe(true);
     }
     expect(isPrivateOrReservedIp("2606:4700:4700::1111")).toBe(false);
     expect(isPrivateOrReservedIp("93.184.216.34")).toBe(false);
+  });
+
+  it("blocks trailing-dot forbidden hostnames before DNS lookup", async () => {
+    const safeFetch = createSsrfSafeFetch();
+    await expect(
+      safeFetch("https://metadata.google.internal./computeMetadata/v1/"),
+    ).rejects.toThrow(/restricted|SSRF/i);
   });
 });

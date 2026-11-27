@@ -164,6 +164,9 @@ function initializeLoadedExtension(
   path?: string;
   error?: string;
 } {
+  // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
+  // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
+  db.pragma("trusted_schema = ON");
   const readonlyActive = isReadonlyContextActive();
   const alreadyInitialized = hasSpatialMetadataTables(db);
   if (!alreadyInitialized && !readonlyActive) {

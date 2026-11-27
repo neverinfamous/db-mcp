@@ -13,6 +13,7 @@ import {
   InvalidIdentifierError,
 } from "../../../../utils/index.js";
 import {
+  ConflictError,
   formatHandlerError,
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
@@ -89,6 +90,32 @@ export async function assertMutableVectorTarget(
     resolvedTable.table,
     displayTable,
   );
+}
+
+/**
+ * Reject non-OCC vector writes/deletes when the target table has a `_version` column.
+ */
+export async function assertNotVersionedVectorTarget(
+  adapter: SqliteAdapter,
+  resolvedTable: { schema?: string; table: string },
+  displayTable: string,
+  operationVerb: string,
+): Promise<void> {
+  const versionCheck = await adapter.executeReadQuery(
+    `SELECT 1 FROM pragma_table_list m JOIN pragma_table_xinfo(m.name, m.schema) p WHERE m.type = 'table' AND LOWER(m.schema) = LOWER(?) AND LOWER(m.name) = LOWER(?) AND p.hidden != 1 AND LOWER(p.name) = '_version' LIMIT 1`,
+    [resolvedTable.schema ?? "main", resolvedTable.table],
+  );
+  if ((versionCheck.rows?.length ?? 0) > 0) {
+    throw new ConflictError(
+      `Cannot ${operationVerb} rows in versioned table '${displayTable}' without OCC validation. Use sqlite_upsert, sqlite_conditional_update, or sqlite_write_query with expectedVersion instead.`,
+      "CONFLICT_ERROR",
+      {
+        conflictType: "missing_expected_version",
+        suggestion:
+          "Use sqlite_upsert, sqlite_conditional_update, or sqlite_write_query with expectedVersion on versioned tables.",
+      },
+    );
+  }
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   resolveVectorColumn,
   resolveVectorDatabaseNotFound,
   assertMutableVectorTarget,
+  assertNotVersionedVectorTarget,
 } from "./table-resolution.js";
 import {
   type VectorDeleteMutableState,
@@ -58,6 +59,45 @@ async function verifyIdColumnIfStringMatchesName(
   }
 }
 
+async function assertSafeVectorDeleteTarget(
+  adapter: SqliteAdapter,
+  resolvedTable: { schema?: string; table: string },
+  displayTable: string,
+): Promise<void> {
+  await assertMutableVectorTarget(adapter, resolvedTable, displayTable);
+  await assertNotVersionedVectorTarget(
+    adapter,
+    resolvedTable,
+    displayTable,
+    "delete",
+  );
+}
+
+async function executeEmptyIdsPreflight(
+  adapter: SqliteAdapter,
+  state: VectorDeleteMutableState,
+  displayTable: string,
+  isCodeMode: boolean,
+): Promise<void> {
+  try {
+    await adapter.executeReadQuery(
+      `SELECT ${state.idColumn} FROM ${state.table} LIMIT 0`,
+      [],
+    );
+    await verifyDeleteIdColumnExists(adapter, state);
+  } catch (error: unknown) {
+    if (!isCodeMode || !(await tryResolveAttachedDeleteSwap(adapter, state))) {
+      throw error;
+    }
+    await assertSafeVectorDeleteTarget(adapter, state.resolvedTable, displayTable);
+    await adapter.executeReadQuery(
+      `SELECT ${state.idColumn} FROM ${state.table} LIMIT 0`,
+      [],
+    );
+    await verifyDeleteIdColumnExists(adapter, state);
+  }
+}
+
 async function executeDeleteWithRecovery(
   adapter: SqliteAdapter,
   state: VectorDeleteMutableState,
@@ -74,7 +114,7 @@ async function executeDeleteWithRecovery(
   } catch (error: unknown) {
     const swapped = isCodeMode && (await tryResolveAttachedDeleteSwap(adapter, state));
     if (swapped) {
-      await assertMutableVectorTarget(adapter, state.resolvedTable, displayTable);
+      await assertSafeVectorDeleteTarget(adapter, state.resolvedTable, displayTable);
     }
     const recovered =
       swapped || (isCodeMode && (await tryResolveLeadingIdColFromIds(adapter, state)));
@@ -101,7 +141,7 @@ async function executeDeleteWithRecovery(
   } catch (error: unknown) {
     const swapped = isCodeMode && (await tryResolveAttachedDeleteSwap(adapter, state));
     if (swapped) {
-      await assertMutableVectorTarget(adapter, state.resolvedTable, displayTable);
+      await assertSafeVectorDeleteTarget(adapter, state.resolvedTable, displayTable);
     }
     const recovered =
       swapped || (isCodeMode && (await tryResolveLeadingIdColFromIds(adapter, state)));
@@ -146,7 +186,7 @@ async function handleVectorDelete(
       input.table,
       isCodeMode,
     );
-    await assertMutableVectorTarget(adapter, resolvedTable, input.table);
+    await assertSafeVectorDeleteTarget(adapter, resolvedTable, input.table);
     const idColumn = await resolveVectorColumn(
       adapter,
       resolvedTable,
@@ -168,23 +208,7 @@ async function handleVectorDelete(
     };
 
     if (input.ids.length === 0) {
-      try {
-        await adapter.executeReadQuery(
-          `SELECT ${state.idColumn} FROM ${state.table} LIMIT 0`,
-          [],
-        );
-        await verifyDeleteIdColumnExists(adapter, state);
-      } catch (error: unknown) {
-        if (!isCodeMode || !(await tryResolveAttachedDeleteSwap(adapter, state))) {
-          throw error;
-        }
-        await assertMutableVectorTarget(adapter, state.resolvedTable, input.table);
-        await adapter.executeReadQuery(
-          `SELECT ${state.idColumn} FROM ${state.table} LIMIT 0`,
-          [],
-        );
-        await verifyDeleteIdColumnExists(adapter, state);
-      }
+      await executeEmptyIdsPreflight(adapter, state, input.table, isCodeMode);
       return { success: true, deleted: 0 };
     }
 
@@ -192,7 +216,7 @@ async function handleVectorDelete(
     // heuristics when invoked via Code Mode; direct MCP calls pass explicit named
     // `ids` where elements like `"main"` or `"tag"` must be matched literally first.
     if (isCodeMode && (await tryResolveLeadingAttachedSchemaFromIds(adapter, state))) {
-      await assertMutableVectorTarget(adapter, state.resolvedTable, input.table);
+      await assertSafeVectorDeleteTarget(adapter, state.resolvedTable, input.table);
     }
 
     const deleted = await executeDeleteWithRecovery(adapter, state, input.table, isCodeMode);

@@ -577,4 +577,24 @@ describe("registerPromptImpl", () => {
     >;
     expect(opts.icons).toEqual([{ src: "prompt.svg", theme: "light" }]);
   });
+
+  it("maps InvalidIdentifierError in prompt handlers to McpError InvalidParams (-32602)", async () => {
+    const { InvalidIdentifierError } = await import("../../src/utils/index.js");
+    const { McpError, ErrorCode } = await import("@modelcontextprotocol/sdk/types.js");
+    const prompt: PromptDefinition = {
+      name: "bad-ident-prompt",
+      description: "Test",
+      arguments: [{ name: "table", description: "table", required: true }],
+      handler: () => {
+        throw new InvalidIdentifierError("bad-table", "Invalid identifier");
+      },
+    };
+
+    registerPromptImpl(adapter, server, prompt);
+    const handler = server.registerPrompt.mock.calls[0]?.[2] as Function;
+    await expect(handler({ table: "bad-table" })).rejects.toMatchObject({
+      code: ErrorCode.InvalidParams,
+    });
+    expect(McpError).toBeDefined();
+  });
 });

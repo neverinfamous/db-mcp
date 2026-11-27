@@ -353,6 +353,13 @@ export function processAdditionalData(
       };
     }
     const lowerCol = colInfo.colName.toLowerCase();
+    if (lowerCol === "_version") {
+      return {
+        success: false,
+        error:
+          "Cannot manually set _version column in additionalData. It is managed automatically by OCC triggers.",
+      };
+    }
     if (lowerCol === geometryColumn.toLowerCase()) {
       return {
         success: false,

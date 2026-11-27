@@ -674,6 +674,42 @@ describe("Vector Tools", () => {
       expect(rowidMetaBatch.code).toBe("INVALID_METADATA");
     });
 
+    it("fails closed with CONFLICT_ERROR when writing or deleting on OCC-versioned tables", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE occ_vecs (id INTEGER PRIMARY KEY, vector TEXT, dimensions INTEGER, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO occ_vecs (id, vector, dimensions, _version) VALUES (1, '[1,0,0]', 3, 2)`,
+      );
+
+      const storeRes = (await tools.get("sqlite_vector_store")?.({
+        table: "occ_vecs",
+        id: 1,
+        vector: [0, 1, 0],
+      })) as { success: boolean; code?: string };
+      expect(storeRes.success).toBe(false);
+      expect(storeRes.code).toBe("CONFLICT_ERROR");
+
+      const batchRes = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "occ_vecs",
+        items: [{ id: 1, vector: [0, 1, 0] }],
+      })) as { success: boolean; code?: string };
+      expect(batchRes.success).toBe(false);
+      expect(batchRes.code).toBe("CONFLICT_ERROR");
+
+      const delRes = (await tools.get("sqlite_vector_delete")?.({
+        table: "occ_vecs",
+        ids: [1],
+      })) as { success: boolean; code?: string };
+      expect(delRes.success).toBe(false);
+      expect(delRes.code).toBe("CONFLICT_ERROR");
+
+      const rowRes = await adapter.executeReadQuery(
+        "SELECT id, vector, _version FROM occ_vecs WHERE id = 1",
+      );
+      expect(rowRes.rows).toEqual([{ id: 1, vector: "[1,0,0]", _version: 2 }]);
+    });
+
     it("should preserve write order for duplicate IDs across metadata groups, support 3-part column identifiers, printable-ASCII Float32 buffers, and returnColumns/rowid/wildcard/aliases in search", async () => {
       await tools.get("sqlite_vector_create_table")?.({
         tableName: "order_vec_tbl",

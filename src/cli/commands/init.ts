@@ -103,7 +103,7 @@ async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
   if (audit) {
     const auditPath = await p.text({
       message: "Audit log path:",
-      defaultValue: "./audit.jsonl",
+      defaultValue: "./audit.db",
       validate: (val) =>
         val !== undefined && val.trim().length > 0 ? undefined : "Audit log path cannot be empty",
     });
