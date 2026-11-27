@@ -17,6 +17,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { databaseNotFoundError } from "../schema/system-filters.js";
+import { assertMutableTableTarget } from "../table-validation.js";
 import { resolveConvenienceTableTarget } from "../core/convenience-schemas.js";
 import {
   quoteTableColumn,
@@ -72,6 +73,22 @@ async function resolveDottedVectorTable(
     // Fall through to default single-identifier quoting
   }
   return undefined;
+}
+
+/**
+ * Reject direct vector mutations against system tables or virtual-table shadow tables.
+ */
+export async function assertMutableVectorTarget(
+  adapter: SqliteAdapter,
+  resolvedTable: { schema?: string; table: string },
+  displayTable: string,
+): Promise<void> {
+  await assertMutableTableTarget(
+    adapter,
+    resolvedTable.schema ?? "main",
+    resolvedTable.table,
+    displayTable,
+  );
 }
 
 /**

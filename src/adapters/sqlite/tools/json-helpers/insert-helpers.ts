@@ -26,6 +26,7 @@ import { quoteTableColumn } from "../core/convenience.js";
 import { normalizeBindValue } from "../core/bind-values.js";
 import { unwrapSingleStringFields } from "../json-operations/helpers.js";
 import { validateColumnExists } from "../column-validation.js";
+import { assertMutableTableTarget } from "../table-validation.js";
 import { validateNoNullByteKeys } from "./merge.js";
 
 export const INSERT_ALIAS_MAP = {
@@ -238,50 +239,46 @@ export async function inspectInsertTableMetadata(
   schema: string,
   resolvedMainCol: string,
 ): Promise<InsertTableMetadata> {
+  await assertMutableTableTarget(adapter, schema, table, table, "insert into");
   const normalizedMainCol = resolvedMainCol.toLowerCase();
   const generatedCols = new Set<string>();
-  let isWithoutRowid = false;
   let isStrictTextMainCol = false;
   let isStrictBlobMainCol = false;
 
-  try {
-    const tableTypeInfo = await adapter.executeReadQuery(
-      "SELECT type, strict, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
-      [table, schema],
+  const tableTypeInfo = await adapter.executeReadQuery(
+    "SELECT type, strict, wr FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+    [table, schema],
+  );
+  const resolvedTableRow = tableTypeInfo.rows?.[0];
+  const tableType = resolvedTableRow?.["type"];
+  if (tableType === "virtual" || tableType === "shadow") {
+    throw new ValidationError(
+      `Cannot insert JSON into a ${tableType} table`,
+      "VALIDATION_ERROR",
     );
-    const resolvedTableRow = tableTypeInfo.rows?.[0];
-    const tableType = resolvedTableRow?.["type"];
-    if (tableType === "virtual" || tableType === "shadow") {
-      throw new ValidationError(
-        `Cannot insert JSON into a ${tableType} table`,
-        "VALIDATION_ERROR",
+  }
+  const isWithoutRowid = Number(resolvedTableRow?.["wr"] ?? 0) === 1;
+  const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+  const colXInfo = await adapter.executeReadQuery(
+    "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)",
+    [table, schema],
+  );
+  for (const row of colXInfo.rows ?? []) {
+    const cName = typeof row["name"] === "string" ? row["name"] : "";
+    const cHidden = Number(row["hidden"] ?? 0);
+    if (cHidden === 2 || cHidden === 3) {
+      generatedCols.add(cName.toLowerCase());
+    }
+    if (cName.toLowerCase() === normalizedMainCol) {
+      const flags = classifyMainInsertColumn(
+        row,
+        resolvedMainCol,
+        table,
+        isStrict,
       );
+      isStrictTextMainCol = flags.isStrictTextMainCol;
+      isStrictBlobMainCol = flags.isStrictBlobMainCol;
     }
-    isWithoutRowid = Number(resolvedTableRow?.["wr"] ?? 0) === 1;
-    const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
-    const colXInfo = await adapter.executeReadQuery(
-      "SELECT name, type, hidden FROM pragma_table_xinfo(?, ?)",
-      [table, schema],
-    );
-    for (const row of colXInfo.rows ?? []) {
-      const cName = typeof row["name"] === "string" ? row["name"] : "";
-      const cHidden = Number(row["hidden"] ?? 0);
-      if (cHidden === 2 || cHidden === 3) {
-        generatedCols.add(cName.toLowerCase());
-      }
-      if (cName.toLowerCase() === normalizedMainCol) {
-        const flags = classifyMainInsertColumn(
-          row,
-          resolvedMainCol,
-          table,
-          isStrict,
-        );
-        isStrictTextMainCol = flags.isStrictTextMainCol;
-        isStrictBlobMainCol = flags.isStrictBlobMainCol;
-      }
-    }
-  } catch (metaErr: unknown) {
-    if (metaErr instanceof ValidationError) throw metaErr;
   }
 
   return {

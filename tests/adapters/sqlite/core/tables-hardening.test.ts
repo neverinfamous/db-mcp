@@ -769,6 +769,93 @@ describe("Schema Tables Hardening", () => {
       })) as { success: boolean; code?: string };
       expect(vecDeleteShadow.success).toBe(false);
       expect(vecDeleteShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const vecStoreShadow = (await tools.get("sqlite_vector_store")?.({
+        table: "mut_fts_data",
+        id: 999,
+        vector: [1, 0],
+        vectorColumn: "block",
+      })) as { success: boolean; code?: string };
+      expect(vecStoreShadow.success).toBe(false);
+      expect(vecStoreShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const vecBatchStoreShadow = (await tools.get("sqlite_vector_batch_store")?.({
+        table: "mut_fts_data",
+        vectorColumn: "block",
+        items: [{ id: 999, vector: [1, 0] }],
+      })) as { success: boolean; code?: string };
+      expect(vecBatchStoreShadow.success).toBe(false);
+      expect(vecBatchStoreShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const jsonSetShadow = (await tools.get("sqlite_json_set")?.({
+        table: "mut_fts_data",
+        column: "block",
+        path: "$.a",
+        value: 1,
+      })) as { success: boolean; code?: string };
+      expect(jsonSetShadow.success).toBe(false);
+      expect(jsonSetShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const jsonUpdateShadow = (await tools.get("sqlite_json_update")?.({
+        table: "mut_fts_data",
+        column: "block",
+        path: "$.a",
+        value: 1,
+      })) as { success: boolean; code?: string };
+      expect(jsonUpdateShadow.success).toBe(false);
+      expect(jsonUpdateShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const jsonInsertShadow = (await tools.get("sqlite_json_insert")?.({
+        table: "mut_fts_data",
+        column: "block",
+        data: { a: 1 },
+      })) as { success: boolean; code?: string };
+      expect(jsonInsertShadow.success).toBe(false);
+      expect(jsonInsertShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const jsonbConvertShadow = (await tools.get("sqlite_jsonb_convert")?.({
+        table: "mut_fts_data",
+        column: "block",
+      })) as { success: boolean; code?: string };
+      expect(jsonbConvertShadow.success).toBe(false);
+      expect(jsonbConvertShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const jsonNormShadow = (await tools.get("sqlite_json_normalize_column")?.({
+        table: "mut_fts_data",
+        column: "block",
+      })) as { success: boolean; code?: string };
+      expect(jsonNormShadow.success).toBe(false);
+      expect(jsonNormShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+    });
+
+    it("enforces OCC _version on swapped Code Mode targets in sqlite_json_set and sqlite_json_update", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE occ_json_docs (id INTEGER PRIMARY KEY, data TEXT, _version INTEGER NOT NULL DEFAULT 1)",
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO occ_json_docs (id, data, _version) VALUES (1, '{"a":1}', 1)`,
+      );
+
+      const api = createSqliteApi(adapter.getToolDefinitions());
+      const missingVerSet = (await api.json.set({
+        table: "occ_json_docs.main",
+        column: "data",
+        path: "$.a",
+        value: 2,
+      })) as { success: boolean; code?: string; details?: { conflictType?: string } };
+      expect(missingVerSet.success).toBe(false);
+      expect(missingVerSet.code).toBe("CONFLICT_ERROR");
+      expect(missingVerSet.details?.conflictType).toBe("missing_expected_version");
+
+      const missingVerUpdate = (await api.json.update({
+        table: "occ_json_docs.main",
+        column: "data",
+        path: "$.a",
+        value: 2,
+      })) as { success: boolean; code?: string; details?: { conflictType?: string } };
+      expect(missingVerUpdate.success).toBe(false);
+      expect(missingVerUpdate.code).toBe("CONFLICT_ERROR");
+      expect(missingVerUpdate.details?.conflictType).toBe("missing_expected_version");
     });
   });
 });

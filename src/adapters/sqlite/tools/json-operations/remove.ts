@@ -233,6 +233,8 @@ async function handleJsonRemove(
       input.expectedVersion,
       whereSqlBuilder,
       whereParams,
+      isCodeMode,
+      resolvedTarget,
     );
     if (versionRes.conflictError) return versionRes.conflictError;
 

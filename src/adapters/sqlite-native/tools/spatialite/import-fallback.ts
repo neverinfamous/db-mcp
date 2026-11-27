@@ -1,5 +1,6 @@
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { assertMutableTableTarget } from "../../../sqlite/tools/table-validation.js";
 import { getSpatialTableColumnNames } from "./analysis-targets.js";
 import {
   detectRegisteredGeometryColumn,
@@ -202,7 +203,16 @@ export async function resolveImportWriteFallback(
     rawGeometryColumnProvided &&
     isMissingTableOrColumnError(writeErr)
   ) {
-    return await tryResolveShiftedSchemaTable(adapter, tableInfo, geomColInfo);
+    const shifted = await tryResolveShiftedSchemaTable(adapter, tableInfo, geomColInfo);
+    if (shifted !== null) {
+      await assertMutableTableTarget(
+        adapter,
+        shifted.tableInfo.pragmaSchema,
+        shifted.tableInfo.pragmaTable,
+        shifted.effectiveTableName,
+      );
+    }
+    return shifted;
   }
   return null;
 }

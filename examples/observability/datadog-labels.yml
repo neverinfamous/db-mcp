@@ -17,9 +17,9 @@ services:
       --transport http --port 3100 --server-host 0.0.0.0
       --metrics-export prometheus
       --no-auth-enforcement
-      --allowed-io-roots /data
-      --sqlite-native /data/database.db
-      --audit-log /data/audit.db
+      --allowed-io-roots /app/data
+      --sqlite-native /app/data/database.db
+      --audit-log /app/data/audit.db
       --audit-reads
     environment:
       - NODE_ENV=development # In production, set REDIS_URL (or FORCE_IN_MEMORY_RATE_LIMIT=true)

@@ -9,6 +9,7 @@ import {
   resolveVectorColumn,
   verifyVectorColumnsExist,
   resolveVectorDatabaseNotFound,
+  assertMutableVectorTarget,
 } from "./table-resolution.js";
 import {
   normalizeVectorStoreId,
@@ -196,6 +197,7 @@ async function resolveVectorStoreWriteTarget(
     input.table,
     isCodeMode,
   );
+  await assertMutableVectorTarget(adapter, initialTable, input.table);
   const initialIdCol = await resolveVectorColumn(
     adapter,
     initialTable,
@@ -250,6 +252,7 @@ async function executeVectorStoreWrite(
     input,
     isCodeMode,
   );
+  await assertMutableVectorTarget(adapter, resolved.resolvedTable, input.table);
   if (
     resolved.expectedDims !== undefined &&
     input.vector.length !== resolved.expectedDims

@@ -566,6 +566,38 @@ describe("Geo Tools - Spatial", () => {
       expect(southPoleRes.success).toBe(true);
       expect(southPoleRes.rowCount).toBe(1);
     });
+
+    it("maps longitude keys with |lon| > 90 and respects stripLon when coordinates are selected", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE intl_places (id INTEGER PRIMARY KEY, name TEXT, lat_deg REAL, lon_deg REAL)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO intl_places (name, lat_deg, lon_deg) VALUES ('Sydney', -33.8688, 151.2093), ('Tokyo', 35.6762, 139.6503)",
+      );
+
+      const res = (await getTool().handler(
+        {
+          table: "intl_places",
+          latColumn: "LAT_DEG",
+          lonColumn: "LON_DEG",
+          centerLat: -33.87,
+          centerLon: 151.21,
+          radius: 5,
+          select: ["name"],
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        rowCount: number;
+        results: Record<string, unknown>[];
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.rowCount).toBe(1);
+      expect(res.results[0]?.["name"]).toBe("Sydney");
+      expect("lat_deg" in (res.results[0] ?? {})).toBe(false);
+      expect("lon_deg" in (res.results[0] ?? {})).toBe(false);
+    });
   });
 });
 

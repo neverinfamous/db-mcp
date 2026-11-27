@@ -5,6 +5,7 @@
  */
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
+import type { ReadAdapter } from "./schema/schema-resolution.js";
 import type { QueryResult } from "../../../types/index.js";
 import {
   ResourceNotFoundError,
@@ -15,7 +16,10 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
-import { collectShadowTablesInSchema } from "./schema/system-filters.js";
+import {
+  collectShadowTablesInSchema,
+  isSpatialiteSystemTable,
+} from "./schema/system-filters.js";
 
 /**
  * Validate that a raw table or column reference does not contain null bytes,
@@ -229,7 +233,7 @@ export async function validateTableExists(
  * Reject direct data mutations targeting virtual-table shadow tables.
  */
 export async function assertNotShadowTableTarget(
-  adapter: SqliteAdapter,
+  adapter: ReadAdapter,
   schemaName: string,
   tableName: string,
   displayTable: string,
@@ -245,4 +249,33 @@ export async function assertNotShadowTableTarget(
       "SHADOW_TABLE_PROTECTED",
     );
   }
+}
+
+/**
+ * Reject direct data mutations targeting SQLite/SpatiaLite system tables or
+ * virtual-table shadow tables.
+ */
+export async function assertMutableTableTarget(
+  adapter: ReadAdapter,
+  schemaName: string,
+  tableName: string,
+  displayTable: string,
+  action = "modify",
+): Promise<void> {
+  if (
+    tableName.toLowerCase().startsWith("sqlite_") ||
+    isSpatialiteSystemTable(tableName)
+  ) {
+    throw new ValidationError(
+      `Cannot ${action} system table '${displayTable}'`,
+      "SYSTEM_TABLE_PROTECTED",
+    );
+  }
+  await assertNotShadowTableTarget(
+    adapter,
+    schemaName,
+    tableName,
+    displayTable,
+    action,
+  );
 }

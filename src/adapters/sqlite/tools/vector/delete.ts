@@ -8,6 +8,7 @@ import {
   resolveVectorTableTarget,
   resolveVectorColumn,
   resolveVectorDatabaseNotFound,
+  assertMutableVectorTarget,
 } from "./table-resolution.js";
 import {
   type VectorDeleteMutableState,
@@ -24,12 +25,7 @@ import type {
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
-import {
-  ValidationError,
-  type ErrorResponse,
-} from "../../../../utils/errors/index.js";
-import { isSpatialiteSystemTable } from "../schema/system-filters.js";
-import { assertNotShadowTableTarget } from "../table-validation.js";
+import type { ErrorResponse } from "../../../../utils/errors/index.js";
 import {
   extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
@@ -40,28 +36,6 @@ import {
   VectorDeleteDirectValidationSchema,
   VectorDeleteOutputSchema,
 } from "../../schemas/vector.js";
-
-async function assertMutableVectorTarget(
-  adapter: SqliteAdapter,
-  resolvedTable: { schema?: string; table: string },
-  displayTable: string,
-): Promise<void> {
-  if (
-    resolvedTable.table.toLowerCase().startsWith("sqlite_") ||
-    isSpatialiteSystemTable(resolvedTable.table)
-  ) {
-    throw new ValidationError(
-      `Cannot modify system table '${displayTable}'`,
-      "SYSTEM_TABLE_PROTECTED",
-    );
-  }
-  await assertNotShadowTableTarget(
-    adapter,
-    resolvedTable.schema ?? "main",
-    resolvedTable.table,
-    displayTable,
-  );
-}
 
 function buildDeleteSql(state: VectorDeleteMutableState): string {
   return state.unsafeIntStrings.length > 0

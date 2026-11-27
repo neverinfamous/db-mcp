@@ -10,10 +10,13 @@ import { isJsonbSupported } from "../../json-utils.js";
 import {
   ConflictError,
   formatHandlerError,
+  ResourceNotFoundError,
   ValidationError,
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
+import { assertMutableTableTarget } from "../table-validation.js";
 
 export interface JsonWriteTargetMetadata {
   isStrictBlobColumn: boolean;
@@ -31,55 +34,52 @@ export async function checkJsonWriteTargetMetadata(
   resolvedMainCol: string,
   operationVerb: "merge" | "update",
 ): Promise<JsonWriteTargetMetadata> {
+  await assertMutableTableTarget(adapter, schema, table, table, operationVerb);
   let isStrictBlobColumn = false;
   let isStrictTextColumn = false;
-  try {
-    const tableTypeInfo = await adapter.executeReadQuery(
-      "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
-      [table, schema],
+  const tableTypeInfo = await adapter.executeReadQuery(
+    "SELECT type, strict FROM pragma_table_list WHERE LOWER(name) = LOWER(?) AND LOWER(schema) = LOWER(?)",
+    [table, schema],
+  );
+  const resolvedTableRow = tableTypeInfo.rows?.[0];
+  const tableType = resolvedTableRow?.["type"];
+  if (tableType === "virtual" || tableType === "shadow") {
+    throw new ValidationError(
+      `Cannot ${operationVerb} JSON in a ${tableType} table`,
+      "VALIDATION_ERROR",
     );
-    const resolvedTableRow = tableTypeInfo.rows?.[0];
-    const tableType = resolvedTableRow?.["type"];
-    if (tableType === "virtual" || tableType === "shadow") {
+  }
+  const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
+  const colXInfo = await adapter.executeReadQuery(
+    "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
+    [table, schema, resolvedMainCol],
+  );
+  const colInfoRow = colXInfo.rows?.[0];
+  const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
+  if (colHidden === 2 || colHidden === 3) {
+    throw new ValidationError(
+      `Cannot ${operationVerb} ${operationVerb === "merge" ? "into " : ""}generated column '${resolvedMainCol}'`,
+      "GENERATED_COLUMN_MODIFICATION",
+    );
+  }
+  const colDeclaredType =
+    isStrict && typeof colInfoRow?.["type"] === "string"
+      ? colInfoRow["type"].trim().toUpperCase()
+      : "";
+  if (isStrict && colDeclaredType !== "") {
+    if (
+      colDeclaredType === "INT" ||
+      colDeclaredType === "INTEGER" ||
+      colDeclaredType === "REAL"
+    ) {
+      const prep = operationVerb === "merge" ? "into" : "in";
       throw new ValidationError(
-        `Cannot ${operationVerb} JSON in a ${tableType} table`,
-        "VALIDATION_ERROR",
+        `Cannot ${operationVerb} JSON ${prep} '${resolvedMainCol}' (${colDeclaredType}) in STRICT table '${table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
+        "DATATYPE_MISMATCH",
       );
     }
-    const isStrict = Number(resolvedTableRow?.["strict"] ?? 0) === 1;
-    const colXInfo = await adapter.executeReadQuery(
-      "SELECT type, hidden FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?)",
-      [table, schema, resolvedMainCol],
-    );
-    const colInfoRow = colXInfo.rows?.[0];
-    const colHidden = Number(colInfoRow?.["hidden"] ?? 0);
-    if (colHidden === 2 || colHidden === 3) {
-      throw new ValidationError(
-        `Cannot ${operationVerb} ${operationVerb === "merge" ? "into " : ""}generated column '${resolvedMainCol}'`,
-        "GENERATED_COLUMN_MODIFICATION",
-      );
-    }
-    const colDeclaredType =
-      isStrict && typeof colInfoRow?.["type"] === "string"
-        ? colInfoRow["type"].trim().toUpperCase()
-        : "";
-    if (isStrict && colDeclaredType !== "") {
-      if (
-        colDeclaredType === "INT" ||
-        colDeclaredType === "INTEGER" ||
-        colDeclaredType === "REAL"
-      ) {
-        const prep = operationVerb === "merge" ? "into" : "in";
-        throw new ValidationError(
-          `Cannot ${operationVerb} JSON ${prep} '${resolvedMainCol}' (${colDeclaredType}) in STRICT table '${table}'. STRICT numeric columns cannot store TEXT or BLOB JSON values.`,
-          "DATATYPE_MISMATCH",
-        );
-      }
-      isStrictBlobColumn = colDeclaredType === "BLOB";
-      isStrictTextColumn = colDeclaredType === "TEXT";
-    }
-  } catch (metaErr: unknown) {
-    if (metaErr instanceof ValidationError) throw metaErr;
+    isStrictBlobColumn = colDeclaredType === "BLOB";
+    isStrictTextColumn = colDeclaredType === "TEXT";
   }
   return { isStrictBlobColumn, isStrictTextColumn };
 }
@@ -94,10 +94,15 @@ export async function resolveExpectedVersionWhere(
   whereSql: string,
   whereParams: unknown[],
   isCodeMode?: boolean,
+  resolvedTarget?: { schema: string; table: string },
 ): Promise<{ whereSql: string; conflictError: ErrorResponse | null }> {
+  const columnCheckTarget = resolvedTarget
+    ? `${quoteSingleIdentifier(resolvedTarget.schema)}.${quoteSingleIdentifier(resolvedTarget.table)}`
+    : tableName;
+
   if (expectedVersion === undefined) {
     try {
-      await validateColumnExists(adapter, tableName, "_version", isCodeMode);
+      await validateColumnExists(adapter, columnCheckTarget, "_version", isCodeMode);
       return {
         whereSql,
         conflictError: formatHandlerError(
@@ -112,22 +117,28 @@ export async function resolveExpectedVersionWhere(
           ),
         ),
       };
-    } catch {
-      return { whereSql, conflictError: null };
+    } catch (err: unknown) {
+      if (err instanceof ResourceNotFoundError && err.code === "COLUMN_NOT_FOUND") {
+        return { whereSql, conflictError: null };
+      }
+      throw err;
     }
   }
 
   try {
-    await validateColumnExists(adapter, tableName, "_version", isCodeMode);
-  } catch {
-    throw new ValidationError(
-      `expectedVersion was provided, but table '${tableName}' is not versioned (missing _version column)`,
-      "VALIDATION_ERROR",
-      {
-        suggestion:
-          "Remove expectedVersion from your request, or add a _version column to the table.",
-      },
-    );
+    await validateColumnExists(adapter, columnCheckTarget, "_version", isCodeMode);
+  } catch (err: unknown) {
+    if (err instanceof ResourceNotFoundError && err.code === "COLUMN_NOT_FOUND") {
+      throw new ValidationError(
+        `expectedVersion was provided, but table '${tableName}' is not versioned (missing _version column)`,
+        "VALIDATION_ERROR",
+        {
+          suggestion:
+            "Remove expectedVersion from your request, or add a _version column to the table.",
+        },
+      );
+    }
+    throw err;
   }
   const nextWhereSql = whereSql
     ? `(${whereSql}) AND typeof(_version) = 'integer' AND _version = ?`

@@ -8,6 +8,7 @@ import {
   resolveVectorTableTarget,
   resolveVectorColumn,
   resolveVectorDatabaseNotFound,
+  assertMutableVectorTarget,
 } from "./table-resolution.js";
 import { resolveStoreDimensionsAndColumns } from "./store-resolution.js";
 import {
@@ -56,6 +57,7 @@ async function resolveInitialBatchStoreTarget(
     tableName,
     isCodeMode,
   );
+  await assertMutableVectorTarget(adapter, resolvedTable, tableName);
   const idColumn = await resolveVectorColumn(
     adapter,
     resolvedTable,
@@ -144,6 +146,7 @@ async function handleVectorBatchStore(
       initialTarget,
       isCodeMode,
     );
+    await assertMutableVectorTarget(adapter, resolved.resolvedTable, input.table);
     const expectedDims = resolved.expectedDims ?? input.items[0]?.vector.length;
     validateBatchItemDimensions(input.items, expectedDims);
 

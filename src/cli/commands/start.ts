@@ -41,7 +41,11 @@ async function executeStartAction(
     const { bootstrapServer } = await import("../../server/bootstrap.js");
     const server = await bootstrapServer(parsedConfig);
 
-    const handleSignal = (): void => {
+    const handleShutdown = (): void => {
+      process.off("SIGINT", handleShutdown);
+      process.off("SIGTERM", handleShutdown);
+      process.stdin.off("end", handleShutdown);
+      process.stdin.off("close", handleShutdown);
       void server
         .shutdown()
         .then(() => {
@@ -52,8 +56,12 @@ async function executeStartAction(
         });
     };
 
-    process.on("SIGINT", handleSignal);
-    process.on("SIGTERM", handleSignal);
+    process.on("SIGINT", handleShutdown);
+    process.on("SIGTERM", handleShutdown);
+    if (parsedConfig.transport === "stdio") {
+      process.stdin.once("end", handleShutdown);
+      process.stdin.once("close", handleShutdown);
+    }
 
     await server.start();
 

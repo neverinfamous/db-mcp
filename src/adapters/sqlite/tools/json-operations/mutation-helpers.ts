@@ -9,6 +9,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../core/convenience.js";
+import { assertMutableTableTarget } from "../table-validation.js";
 import { resolveValidatedColumnAndConditions } from "./helpers.js";
 import {
   resolveExpectedVersionWhere,
@@ -116,6 +117,14 @@ export async function resolveAndValidateJsonMutationTarget<
       "VALIDATION_ERROR",
     );
   }
+
+  await assertMutableTableTarget(
+    adapter,
+    resolvedTarget.schema,
+    resolvedTarget.table,
+    rawTable,
+    tableTypeVerb,
+  );
 
   const { safeColumn, normalizedConditions } =
     await resolveValidatedColumnAndConditions(

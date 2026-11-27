@@ -8,6 +8,7 @@
 import {
   resolveVectorColumn,
   verifyVectorColumnsExist,
+  assertMutableVectorTarget,
 } from "./table-resolution.js";
 import { validateDimensions } from "./dimensions.js";
 import {
@@ -150,6 +151,7 @@ export async function verifyEmptyBatchTarget(
       initial,
       emptyErr,
     );
+    await assertMutableVectorTarget(adapter, fallbackTarget.resolvedTable, inputTable);
     await assertBatchTargetColumns(adapter, fallbackTarget);
   }
 }

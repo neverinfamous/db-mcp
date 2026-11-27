@@ -174,6 +174,7 @@ async function resolveUpdateWhereClause(
   adapter: SqliteAdapter,
   input: JsonUpdateInput,
   resolvedTarget: { table: string; schema: string; safeTable: string },
+  isCodeMode: boolean,
 ): Promise<{
   whereSql: string;
   whereParams: unknown[];
@@ -215,6 +216,8 @@ async function resolveUpdateWhereClause(
     input.expectedVersion,
     whereSqlBuilder,
     whereParams,
+    isCodeMode,
+    resolvedTarget,
   );
   return {
     whereSql: versionRes.whereSql,
@@ -377,6 +380,7 @@ async function handleJsonUpdate(
       adapter,
       input,
       resolvedTarget,
+      isCodeMode,
     );
     if (whereRes.conflictError) return whereRes.conflictError;
 

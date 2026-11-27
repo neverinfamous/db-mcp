@@ -12,6 +12,7 @@ import {
 import { isRecord } from "../../../../utils/type-guards.js";
 import { SpatialiteImportOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import { assertMutableTableTarget } from "../../../sqlite/tools/table-validation.js";
 import {
   resolveSpatialColumn,
   resolveSpatialTable,
@@ -127,6 +128,12 @@ async function resolveImportTableAndColumn(
     }
   }
   const tableInfo = await resolveSpatialTable(adapter, input.tableName);
+  await assertMutableTableTarget(
+    adapter,
+    tableInfo.pragmaSchema,
+    tableInfo.pragmaTable,
+    input.tableName,
+  );
   const geomColInfo = resolveSpatialColumn(
     input.geometryColumn,
     tableInfo.pragmaTable,

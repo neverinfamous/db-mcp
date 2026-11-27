@@ -24,6 +24,8 @@ import type {
 import { write } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { validateColumnExists } from "../column-validation.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -146,12 +148,21 @@ async function resolveAndValidateJsonbTarget(
   normalizedConditions: JsonbConvertInput["conditions"];
 }> {
   const tableName = resolvedTarget.table;
-  if (tableName.toLowerCase().startsWith("sqlite_")) {
+  if (
+    tableName.toLowerCase().startsWith("sqlite_") ||
+    isSpatialiteSystemTable(tableName)
+  ) {
     throw new ValidationError(
       "Cannot modify system tables",
       "VALIDATION_ERROR",
     );
   }
+  await assertNotShadowTableTarget(
+    adapter,
+    resolvedTarget.schema,
+    tableName,
+    input.table,
+  );
   if (unquoteIdentifier(input.column).toLowerCase() === "_version") {
     throw new ValidationError(
       "Cannot convert _version column to JSONB. It is managed automatically by OCC triggers.",

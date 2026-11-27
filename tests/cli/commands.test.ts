@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { ExitCode } from "../../src/cli/constants.js";
 
@@ -175,6 +176,71 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
         const combinedOutput = `${caught?.stderr ?? ""}${caught?.stdout ?? ""}`;
         expect(combinedOutput).toContain("AUTONOMOUS HEALING: Invalid --log-level");
       }
+    });
+  });
+
+  describe("stdio EOF shutdown", () => {
+    it("exits cleanly on stdin EOF when prometheus metrics server is active", async () => {
+      const freePort = await new Promise<number>((resolve, reject) => {
+        const srv = net.createServer();
+        srv.listen(0, "127.0.0.1", () => {
+          const addr = srv.address();
+          srv.close((err) => {
+            if (err || !addr || typeof addr === "string") {
+              reject(err ?? new Error("Failed to resolve ephemeral port"));
+            } else {
+              resolve(addr.port);
+            }
+          });
+        });
+      });
+
+      const cleanEnv = { ...process.env };
+      delete cleanEnv["DB_ENCRYPTION_KEY"];
+
+      const exitCode = await new Promise<number | null>((resolve, reject) => {
+        const child = spawn(
+          "node",
+          [
+            cliPath,
+            "--transport",
+            "stdio",
+            "--sqlite",
+            ":memory:",
+            "--metrics-export",
+            "prometheus",
+            "--port",
+            String(freePort),
+          ],
+          { env: cleanEnv, cwd: tempDir, stdio: ["pipe", "pipe", "pipe"] },
+        );
+
+        let stderrBuf = "";
+        let stdinClosed = false;
+        const killTimer = setTimeout(() => {
+          child.kill("SIGKILL");
+          reject(new Error(`stdio process hung after stdin EOF:\n${stderrBuf}`));
+        }, 10_000);
+
+        child.stderr?.on("data", (chunk: Buffer) => {
+          stderrBuf += chunk.toString("utf8");
+          if (!stdinClosed && stderrBuf.includes("started (stdio transport)")) {
+            stdinClosed = true;
+            child.stdin?.end();
+          }
+        });
+        child.stdout?.resume();
+        child.on("error", (err) => {
+          clearTimeout(killTimer);
+          reject(err);
+        });
+        child.on("exit", (code) => {
+          clearTimeout(killTimer);
+          resolve(code);
+        });
+      });
+
+      expect(exitCode).toBe(ExitCode.SUCCESS);
     });
   });
 });

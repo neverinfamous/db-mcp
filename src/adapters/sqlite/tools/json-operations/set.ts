@@ -306,6 +306,8 @@ async function handleJsonSet(
       input.expectedVersion,
       whereSqlBuilder,
       whereParams,
+      isCodeMode,
+      resolvedTarget,
     );
     if (versionRes.conflictError) return versionRes.conflictError;
 
