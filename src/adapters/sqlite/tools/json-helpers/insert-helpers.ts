@@ -300,6 +300,7 @@ async function validateAndPushOtherColumn(
   queryParams: unknown[],
   key: string,
   otherColumns: Record<string, unknown>,
+  isCodeMode: boolean,
 ): Promise<void> {
   const rawSafeKey = quoteTableColumn(
     key,
@@ -313,7 +314,12 @@ async function validateAndPushOtherColumn(
     );
   }
 
-  const resolvedOtherCol = await validateColumnExists(adapter, input.table, key);
+  const resolvedOtherCol = await validateColumnExists(
+    adapter,
+    input.table,
+    key,
+    isCodeMode,
+  );
   const safeKey = quoteSingleIdentifier(resolvedOtherCol);
   const normalizedKey = resolvedOtherCol.toLowerCase();
 
@@ -367,6 +373,7 @@ export async function resolveInsertOtherColumns(
   normalizedMainCol: string,
   generatedCols: Set<string>,
   queryParams: unknown[],
+  isCodeMode = false,
 ): Promise<string[]> {
   if (!input.otherColumns) return [];
   const otherColumns = input.otherColumns;
@@ -388,6 +395,7 @@ export async function resolveInsertOtherColumns(
           queryParams,
           key,
           otherColumns,
+          isCodeMode,
         ),
       ),
     Promise.resolve(),

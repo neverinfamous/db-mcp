@@ -280,6 +280,7 @@ async function handleJsonExtract(
         resolvedTarget,
         input.column,
         input.conditions,
+        isCodeMode,
       );
 
     const useMode9 = await supportsJsonValidMode9(adapter);

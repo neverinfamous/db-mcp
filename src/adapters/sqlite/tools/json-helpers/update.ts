@@ -142,6 +142,7 @@ async function resolveUpdateConditionColumn(
   target: { table: string; schema: string; safeTable: string },
   condColumn: string,
   resolvedColMap: Map<string, string>,
+  isCodeMode: boolean,
 ): Promise<void> {
   quoteTableColumn(condColumn, target.table, target.schema);
   try {
@@ -149,6 +150,7 @@ async function resolveUpdateConditionColumn(
       adapter,
       tableName,
       condColumn,
+      isCodeMode,
     );
     resolvedColMap.set(condColumn, resolvedCondCol);
   } catch (colErr: unknown) {
@@ -193,6 +195,7 @@ async function resolveUpdateWhereClause(
           resolvedTarget,
           cond.column,
           resolvedColMap,
+          isCodeMode,
         ),
       ),
     Promise.resolve(),
@@ -319,6 +322,7 @@ async function resolveAndValidateUpdateTarget(
     adapter,
     input.table,
     input.column,
+    isCodeMode,
   );
   if (resolvedMainCol.toLowerCase() === "_version") {
     throw new ValidationError(

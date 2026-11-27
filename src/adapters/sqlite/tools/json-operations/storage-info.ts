@@ -287,6 +287,7 @@ async function handleJsonStorageInfo(
         resolvedTarget,
         input.column,
         input.conditions,
+        isCodeMode,
       );
 
     return await queryJsonStorageMetrics(

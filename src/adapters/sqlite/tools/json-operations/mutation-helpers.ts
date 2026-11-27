@@ -102,6 +102,7 @@ export async function resolveAndValidateJsonMutationTarget<
   rawColumn: string,
   conditions: T[] | undefined,
   tableTypeVerb: "modify" | "remove",
+  isCodeMode = false,
 ): Promise<{
   safeColumn: string;
   normalizedConditions: T[] | undefined;
@@ -133,6 +134,7 @@ export async function resolveAndValidateJsonMutationTarget<
       resolvedTarget,
       rawColumn,
       conditions,
+      isCodeMode,
     );
   if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
     throw new ValidationError(

@@ -74,26 +74,6 @@ export function normalizeSingleJsonInputParam(params: unknown): unknown {
   return params;
 }
 
-export async function hasOccVersionColumn(
-  adapter: SqliteAdapter,
-  table: string,
-  schema: string,
-): Promise<boolean> {
-  try {
-    const res = await adapter.executeReadQuery(
-      "SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = '_version' LIMIT 1",
-      [table, schema],
-    );
-    return (res.rows ?? []).some(
-      (r) =>
-        typeof r["name"] === "string" &&
-        r["name"].toLowerCase() === "_version",
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function prettyPrintJsonString(jsonStr: string): string {
   const marker = `__BIGINT_${crypto.randomUUID().replace(/-/g, "")}_`;
   const parsed: unknown = JSON.parse(

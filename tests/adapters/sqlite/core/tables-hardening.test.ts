@@ -856,6 +856,58 @@ describe("Schema Tables Hardening", () => {
       expect(missingVerUpdate.success).toBe(false);
       expect(missingVerUpdate.code).toBe("CONFLICT_ERROR");
       expect(missingVerUpdate.details?.conflictType).toBe("missing_expected_version");
+
+      const validSwappedSet = (await api.json.set({
+        table: "occ_json_docs.main",
+        column: "data",
+        path: "$.b",
+        value: 9,
+        expectedVersion: 1,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; rowsAffected?: number };
+      expect(validSwappedSet.success).toBe(true);
+      expect(validSwappedSet.rowsAffected).toBe(1);
+
+      const okSwappedInsert = (await api.json.insert({
+        table: "occ_json_docs.main",
+        column: "data",
+        data: { ok: 1 },
+        otherColumns: { id: 99 },
+      })) as { success: boolean; rowsAffected?: number };
+      expect(okSwappedInsert.success).toBe(true);
+
+      const okSwappedInspect = (await api.json.type({
+        table: "occ_json_docs.main",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; types?: unknown[] };
+      expect(okSwappedInspect.success).toBe(true);
+
+      const missingVerNorm = (await api.json.normalizeColumn({
+        table: "occ_json_docs.main",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean; code?: string; details?: { conflictType?: string } };
+      expect(missingVerNorm.success).toBe(false);
+      expect(missingVerNorm.code).toBe("CONFLICT_ERROR");
+      expect(missingVerNorm.details?.conflictType).toBe("missing_expected_version");
+
+      const validSwappedNorm = (await api.json.normalizeColumn({
+        table: "occ_json_docs.main",
+        column: "data",
+        expectedVersion: 2,
+        conditions: [{ column: "id", operator: "=", value: 1 }],
+      })) as { success: boolean };
+      expect(validSwappedNorm.success).toBe(true);
+
+      const missingVerJsonb = (await api.json.jsonbConvert({
+        table: "occ_json_docs.main",
+        column: "data",
+        conditions: [{ column: "id", operator: "=", value: 99 }],
+      })) as { success: boolean; code?: string; details?: { conflictType?: string } };
+      expect(missingVerJsonb.success).toBe(false);
+      expect(missingVerJsonb.code).toBe("CONFLICT_ERROR");
+      expect(missingVerJsonb.details?.conflictType).toBe("missing_expected_version");
     });
   });
 });

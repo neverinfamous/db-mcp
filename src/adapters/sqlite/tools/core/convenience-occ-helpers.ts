@@ -225,7 +225,6 @@ export async function inspectUpsertVersionColumn(
 ): Promise<UpsertVersionColumnInspection> {
   let safeVersionCol = `"_version"`;
   let missingDefault = false;
-  let isVersioned = false;
   try {
     const pragmaCheck = await adapter.executeReadQuery(
       `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
@@ -236,7 +235,7 @@ export async function inspectUpsertVersionColumn(
       (col: Record<string, unknown>) =>
         String(col["name"]).toLowerCase() === "_version",
     );
-    isVersioned = versionColObj !== undefined;
+    const isVersioned = versionColObj !== undefined;
     if (versionColObj) {
       safeVersionCol = quoteSingleIdentifier(String(versionColObj["name"]));
       missingDefault =
@@ -253,10 +252,15 @@ export async function inspectUpsertVersionColumn(
     if (reqErr !== undefined) {
       return { isVersioned, safeVersionCol, missingDefault, error: reqErr };
     }
-  } catch {
-    // Ignore pragma errors
+    return { isVersioned, safeVersionCol, missingDefault };
+  } catch (error: unknown) {
+    return {
+      isVersioned: false,
+      safeVersionCol,
+      missingDefault: false,
+      error: { ...formatHandlerError(error), rowsAffected: 0 },
+    };
   }
-  return { isVersioned, safeVersionCol, missingDefault };
 }
 
 function checkVersionCellValue(

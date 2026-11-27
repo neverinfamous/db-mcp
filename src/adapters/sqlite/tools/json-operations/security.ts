@@ -139,6 +139,7 @@ async function handleJsonSecurityScan(
         resolvedTarget,
         input.column,
         input.conditions,
+        isCodeMode,
       );
 
     const isValidExpr = await resolveSecurityValidExpr(adapter, column);

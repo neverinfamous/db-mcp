@@ -83,7 +83,7 @@ function extractTargetTables(
   // Group 1 matches the optional schema name; Group 2 matches the table name.
   const identPattern = `(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\\\`|\\[[^\\]]+\\])`;
   const tableRegex = new RegExp(
-    `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|REPLACE\\s+INTO)\\s+(?:(${identPattern})\\s*\\.\\s*)?(${identPattern})`,
+    `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|(?:INSERT\\s+OR\\s+)?REPLACE\\s+INTO)\\s+(?:(${identPattern})\\s*\\.\\s*)?(${identPattern})`,
     "gi",
   );
   let match: RegExpExecArray | null;
@@ -172,8 +172,8 @@ export async function validateMissingExpectedVersion(
         ),
       );
     }
-  } catch {
-    // Ignore table lookup errors here, they will fail naturally during execution
+  } catch (error: unknown) {
+    return writeErrorResponse(error);
   }
   return null;
 }

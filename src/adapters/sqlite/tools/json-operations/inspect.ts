@@ -297,6 +297,7 @@ async function resolveInspectTargetAndBuildSql(
       resolvedTarget,
       input.column,
       input.conditions,
+      isCodeMode,
     );
   const jsonValidCheck = await resolveInspectJsonValidCheck(
     adapter,

@@ -371,6 +371,15 @@ describe("Core Tools - DML Edge Cases", () => {
       })) as { success: boolean; rowsAffected: number };
       expect(updVer.success).toBe(true);
       expect(updVer.rowsAffected).toBe(1);
+
+      // 5. INSERT OR REPLACE INTO on a versioned table without expectedVersion must fail with CONFLICT_ERROR
+      const insertOrReplaceMissingVer = (await tools.get("sqlite_write_query")?.({
+        query: 'INSERT OR REPLACE INTO "ver""tbl" (id, val) VALUES (1, ?)',
+        params: ["bypassed"],
+      })) as { success: boolean; code?: string; details?: { conflictType?: string } };
+      expect(insertOrReplaceMissingVer.success).toBe(false);
+      expect(insertOrReplaceMissingVer.code).toBe("CONFLICT_ERROR");
+      expect(insertOrReplaceMissingVer.details?.conflictType).toBe("missing_expected_version");
     });
   });
 });

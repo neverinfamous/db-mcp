@@ -145,8 +145,8 @@ async function checkReplaceOnVersionedTable(
         ),
       );
     }
-  } catch {
-    // Ignore pragma errors
+  } catch (error: unknown) {
+    return batchError(error);
   }
   return null;
 }

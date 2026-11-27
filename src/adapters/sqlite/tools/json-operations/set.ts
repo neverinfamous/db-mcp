@@ -294,6 +294,7 @@ async function handleJsonSet(
         input.column,
         input.conditions,
         "modify",
+        isCodeMode,
       );
 
     const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(

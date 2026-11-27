@@ -263,6 +263,7 @@ async function handleJsonArrayAppend(
         input.column,
         input.conditions,
         "modify",
+        isCodeMode,
       );
 
     const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(

@@ -138,12 +138,14 @@ async function handleJsonNormalizeColumn(
       adapter,
       input,
       resolvedTarget,
+      isCodeMode,
     );
     const occError = await validateNormalizeOccVersion(
       adapter,
       input.table,
       resolvedTarget,
       input.expectedVersion,
+      isCodeMode,
     );
     if (occError) return occError;
 

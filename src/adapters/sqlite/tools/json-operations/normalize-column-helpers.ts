@@ -20,22 +20,19 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
-import { validateColumnExists } from "../column-validation.js";
 import { isSpatialiteSystemTable } from "../schema/system-filters.js";
 import { assertNotShadowTableTarget } from "../table-validation.js";
 import {
-  formatHandlerError,
   ValidationError,
-  ConflictError,
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
+import { resolveExpectedVersionWhere } from "./mutation-helpers.js";
 import {
   resolveAttachedSchemaPositionalShift,
   resolveDottedTableColumnParam,
   resolveValidatedColumnAndConditions,
   unwrapJsonTupleOrMapParams,
 } from "./helpers.js";
-import { hasOccVersionColumn } from "./transform.js";
 
 export async function parseNormalizeColumnParams(
   adapter: SqliteAdapter,
@@ -154,6 +151,7 @@ export async function resolveAndValidateNormalizeTarget(
   adapter: SqliteAdapter,
   input: JsonNormalizeColumnInput,
   resolvedTarget: { table: string; safeTable: string; schema: string },
+  isCodeMode = false,
 ): Promise<ValidatedNormalizeTarget> {
   const { table: tableName, schema } = resolvedTarget;
   if (
@@ -185,6 +183,7 @@ export async function resolveAndValidateNormalizeTarget(
       resolvedTarget,
       input.column,
       input.conditions,
+      isCodeMode,
     );
   if (unquoteIdentifier(safeColumn).toLowerCase() === "_version") {
     throw new ValidationError(
@@ -232,42 +231,18 @@ export async function validateNormalizeOccVersion(
   rawTable: string,
   resolvedTarget: { table: string; schema: string },
   expectedVersion: number | undefined,
+  isCodeMode = false,
 ): Promise<ErrorResponse | null> {
-  if (expectedVersion === undefined) {
-    const isVersioned = await hasOccVersionColumn(
-      adapter,
-      resolvedTarget.table,
-      resolvedTarget.schema,
-    );
-    if (isVersioned) {
-      return formatHandlerError(
-        new ConflictError(
-          `expectedVersion is required when updating versioned table '${rawTable}'`,
-          "CONFLICT_ERROR",
-          {
-            conflictType: "missing_expected_version",
-            suggestion:
-              "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-          },
-        ),
-      );
-    }
-    return null;
-  }
-
-  try {
-    await validateColumnExists(adapter, rawTable, "_version");
-  } catch {
-    throw new ValidationError(
-      `expectedVersion was provided, but table '${rawTable}' is not versioned (missing _version column)`,
-      "VALIDATION_ERROR",
-      {
-        suggestion:
-          "Remove expectedVersion from your request, or add a _version column to the table.",
-      },
-    );
-  }
-  return null;
+  const { conflictError } = await resolveExpectedVersionWhere(
+    adapter,
+    rawTable,
+    expectedVersion,
+    "",
+    [],
+    isCodeMode,
+    resolvedTarget,
+  );
+  return conflictError;
 }
 
 export interface NormalizeSelectQueryPlan {

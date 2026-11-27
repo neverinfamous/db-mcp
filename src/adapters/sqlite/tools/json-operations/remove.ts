@@ -221,6 +221,7 @@ async function handleJsonRemove(
         input.column,
         input.conditions,
         "remove",
+        isCodeMode,
       );
 
     const { sql: whereSqlBuilder, params: whereParams } = buildWhereClause(

@@ -147,6 +147,7 @@ async function resolveInsertTargetColumn(
     adapter,
     input.table,
     input.column,
+    isCodeMode,
   );
   if (resolvedMainCol.toLowerCase() === "_version") {
     throw new ValidationError(
@@ -205,6 +206,7 @@ async function executeJsonInsertOperation(
     normalizedMainCol,
     generatedCols,
     queryParams,
+    isCodeMode,
   );
   const sqlTextFallback =
     safeKeys.length > 0
