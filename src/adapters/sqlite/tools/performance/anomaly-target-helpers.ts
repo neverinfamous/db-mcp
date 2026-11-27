@@ -186,6 +186,26 @@ async function tryRecoverSwappedColumnAsDb(
   };
 }
 
+async function throwIfMissingSchemaForTable(
+  adapter: SqliteAdapter,
+  rawTableUnquoted: string,
+  effectiveColumn: string,
+): Promise<void> {
+  const colAsTable = unquoteIdentifier(effectiveColumn).trim();
+  if (colAsTable === "") return;
+  const existsAsTable =
+    (await checkTableExistsInSchema(adapter, "main", colAsTable)) ??
+    (await checkTableExistsInSchema(adapter, "temp", colAsTable));
+  if (existsAsTable !== undefined) {
+    await resolveValidatedSchemaAndTable(
+      adapter,
+      rawTableUnquoted.trim(),
+      colAsTable,
+      true,
+    );
+  }
+}
+
 async function tryRecoverCodeModeTableError(
   adapter: SqliteAdapter,
   effectiveTable: string,
@@ -222,6 +242,18 @@ async function tryRecoverCodeModeTableError(
         effectiveColumn: recovered.effectiveColumn,
         tableValidationErr: null,
       };
+    }
+    if (
+      matchedDb === undefined &&
+      !effectiveTable.trim().includes(".") &&
+      !effectiveColumn.includes(".") &&
+      !effectiveColumn.includes(",")
+    ) {
+      await throwIfMissingSchemaForTable(
+        adapter,
+        rawTableUnquoted,
+        effectiveColumn,
+      );
     }
   }
   return { effectiveTable, effectiveColumn, tableValidationErr };

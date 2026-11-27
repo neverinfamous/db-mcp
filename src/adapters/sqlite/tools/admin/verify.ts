@@ -62,7 +62,8 @@ function validateVerifyFileStats(
   resolvedPath: string,
   backupPath: string,
 ): { ok: true; fileStat: fs.Stats | undefined } | { ok: false; errorResponse: Record<string, unknown> } {
-  if (!fs.existsSync(resolvedPath)) {
+  const fileStat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+  if (!fileStat) {
     return {
       ok: false,
       errorResponse: {
@@ -73,7 +74,6 @@ function validateVerifyFileStats(
       },
     };
   }
-  const fileStat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
   if (fileStat?.isDirectory()) {
     return {
       ok: false,

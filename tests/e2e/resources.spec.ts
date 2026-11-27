@@ -283,7 +283,7 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
   });
 
   // ===========================================================================
-  // R7: Views — empty array since test DB has no views
+  // R7: Views — returns seeded and newly created views
   // ===========================================================================
 
   test("sqlite://views returns valid array", async () => {

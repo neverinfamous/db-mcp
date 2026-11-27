@@ -1525,7 +1525,7 @@ describe.each(["native", "wasm"] as const)(
                     path: "$",
                     value: 2,
                   },
-                  code: "VALIDATION_ERROR",
+                  code: "SHADOW_TABLE_PROTECTED",
                 },
               ]
             : []),

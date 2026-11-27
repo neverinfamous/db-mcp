@@ -1273,7 +1273,7 @@ describe("JSON Normalize Column & Security Scan Dual-Schema + MCP Protocol", () 
               {
                 name: "sqlite_json_normalize_column",
                 args: { table: "p12_fts_data", column: "block" },
-                expectedCode: "VALIDATION_ERROR",
+                expectedCode: "SHADOW_TABLE_PROTECTED",
               },
             ] as const)
           : []),

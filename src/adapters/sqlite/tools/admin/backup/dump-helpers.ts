@@ -277,11 +277,13 @@ async function writeBatchInserts(
         state.getStreamError,
       );
     } else {
-      state.stream.write(", ");
+      await writeToStream(state.stream, ", ", state.getStreamError);
     }
 
-    state.stream.write(
+    await writeToStream(
+      state.stream,
       formatInsertRowValues(row, keys, includeFtsRowid, state.rowidAlias),
+      state.getStreamError,
     );
     valuesInBatch++;
 

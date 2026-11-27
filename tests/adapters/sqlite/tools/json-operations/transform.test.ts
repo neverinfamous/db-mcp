@@ -19,8 +19,11 @@ const ctx = { timestamp: new Date(), requestId: "test" };
 setJsonbSupported(true);
 
 function createMockAdapter() {
-  const executeReadQuery = vi.fn().mockImplementation((sql: string) => {
+  const executeReadQuery = vi.fn().mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
@@ -115,8 +118,11 @@ describe("createJsonStorageInfoTool", () => {
 
   it("should analyze text JSON storage", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -143,8 +149,11 @@ describe("createJsonStorageInfoTool", () => {
 
   it("should handle empty table", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({ rows: [] });
@@ -160,8 +169,11 @@ describe("createJsonStorageInfoTool", () => {
 
   it("should detect JSONB (Buffer) storage", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -210,8 +222,11 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should normalize JSON column rows", async () => {
     const adapter = createMockAdapter();
     // Return rows with json_data that can be normalized (keys out of order)
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -235,8 +250,11 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should skip null json_data", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -265,8 +283,11 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should support text outputFormat with JSONB data", async () => {
     const adapter = createMockAdapter();
     // raw_data is a Buffer (JSONB), outputFormat is 'text' → needs format change
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -286,8 +307,11 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should support jsonb outputFormat with text data", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -300,7 +324,6 @@ describe("createJsonNormalizeColumnTool", () => {
       { table: "users", column: "data", outputFormat: "jsonb" },
       ctx,
     )) as any;
-    console.log("RESULT:", result);
     expect(result.success).toBe(true);
     expect(result.normalized).toBe(1);
     // Should use jsonb() wrapper in UPDATE
@@ -331,8 +354,11 @@ describe("createJsonNormalizeColumnTool", () => {
   it("should report first error detail on row update failure", async () => {
     const adapter = createMockAdapter();
     // A normalizable row (keys out of order → wasModified: true) but write fails
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list") || sql.includes("pragma_table_info") || sql.includes("pragma_table_xinfo")) {
+        if (sql.includes("type = 'shadow'") || sql.toLowerCase().includes("'_version'") || params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({ rows: [{ 1: 1 }] });
       }
       return Promise.resolve({
@@ -341,7 +367,11 @@ describe("createJsonNormalizeColumnTool", () => {
       ],
     });
     });
-    adapter.executeWriteQuery.mockRejectedValue(new Error("disk full"));
+    adapter.executeWriteQuery.mockImplementation((sql: string) =>
+      sql.startsWith("UPDATE")
+        ? Promise.reject(new Error("disk full"))
+        : Promise.resolve({ rowsAffected: 0 }),
+    );
     const tool = createJsonNormalizeColumnTool(adapter);
     const result = (await tool.handler(
       { table: "users", column: "data" },
@@ -365,16 +395,24 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should preserve 64-bit integer primary keys and rowids using CAST(? AS INTEGER)", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list")) {
         return Promise.resolve({
-          rows: [{ type: "table", schema: "main", wr: 0 }],
+          rows: sql.includes("type = 'shadow'")
+            ? []
+            : [{ type: "table", schema: "main", wr: 0 }],
         });
       }
       if (
         sql.includes("pragma_table_info") ||
         sql.includes("pragma_table_xinfo")
       ) {
+        if (
+          sql.toLowerCase().includes("'_version'") ||
+          params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")
+        ) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({
           rows: [
             { name: "id", pk: 1 },
@@ -429,16 +467,24 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should use CAST(? AS INTEGER) in batch CASE UPDATE for single 64-bit integer PK", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list")) {
         return Promise.resolve({
-          rows: [{ type: "table", schema: "main", wr: 0 }],
+          rows: sql.includes("type = 'shadow'")
+            ? []
+            : [{ type: "table", schema: "main", wr: 0 }],
         });
       }
       if (
         sql.includes("pragma_table_info") ||
         sql.includes("pragma_table_xinfo")
       ) {
+        if (
+          sql.toLowerCase().includes("'_version'") ||
+          params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")
+        ) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({
           rows: [
             { name: "id", pk: 1 },
@@ -478,16 +524,24 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should reject keyless tables where all rowid aliases are shadowed", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list")) {
         return Promise.resolve({
-          rows: [{ type: "table", schema: "main", wr: 0 }],
+          rows: sql.includes("type = 'shadow'")
+            ? []
+            : [{ type: "table", schema: "main", wr: 0 }],
         });
       }
       if (
         sql.includes("pragma_table_info") ||
         sql.includes("pragma_table_xinfo")
       ) {
+        if (
+          sql.toLowerCase().includes("'_version'") ||
+          params?.some((p) => typeof p === "string" && p.toLowerCase() === "_version")
+        ) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({
           rows: [
             { name: "rowid", pk: 0 },
@@ -511,13 +565,21 @@ describe("createJsonNormalizeColumnTool", () => {
 
   it("should coerce outputFormat: null, expectedVersion: BigInt, and preserve BLOB affinity on STRICT BLOB columns", async () => {
     const adapter = createMockAdapter();
-    adapter.executeReadQuery.mockImplementation((sql: string) => {
+    adapter.executeReadQuery.mockImplementation((sql: string, params?: unknown[]) => {
       if (sql.includes("pragma_table_list")) {
+        if (sql.includes("type = 'shadow'")) {
+          return Promise.resolve({ rows: [] });
+        }
         return Promise.resolve({
           rows: [{ type: "table", schema: "main", wr: 0, strict: 1 }],
         });
       }
       if (sql.includes("pragma_table_xinfo")) {
+        if (sql.toLowerCase().includes("'_version'")) {
+          return Promise.resolve({
+            rows: [{ name: "_version", type: "INTEGER", hidden: 0 }],
+          });
+        }
         return Promise.resolve({
           rows: [{ name: "data", type: "BLOB", hidden: 0, pk: 0 }],
         });
@@ -541,6 +603,8 @@ describe("createJsonNormalizeColumnTool", () => {
             json_data: '{"b":2,"a":1}',
             is_valid: 1,
             is_jsonb: 0,
+            _mcp_version_type_: "integer",
+            _mcp_version_: 1,
           },
           {
             _id_0_: 2,
@@ -550,6 +614,8 @@ describe("createJsonNormalizeColumnTool", () => {
             json_data: '{"a":1,"b":2}',
             is_valid: 1,
             is_jsonb: 0,
+            _mcp_version_type_: "integer",
+            _mcp_version_: 1,
           },
         ],
       });

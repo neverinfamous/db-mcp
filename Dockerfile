@@ -79,9 +79,9 @@ ENV MCP_HOST=0.0.0.0
 # Switch to non-root user
 USER appuser
 
-# Health check — uses HTTP /health when container PID 1 runs with --transport http or MCP_TRANSPORT=http, else falls back to Node.js check for stdio
+# Health check — uses HTTP /health when container PID 1 runs with --transport http, else falls back to Node.js check for stdio
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD /bin/sh -c 'PORT_CFG=$(node -e "const a=require(\"node:fs\").readFileSync(\"/proc/1/cmdline\",\"utf8\").split(String.fromCharCode(0));const h=a.some((v,i)=>v===\"--transport=http\"||(v===\"--transport\"&&a[i+1]===\"http\")||v===\"-t=http\"||(v===\"-t\"&&a[i+1]===\"http\"))||process.env.MCP_TRANSPORT===\"http\";if(h){const i=a.findIndex((v)=>v===\"--port\"||v===\"-p\"),e=a.find((v)=>v.startsWith(\"--port=\")||v.startsWith(\"-p=\"));console.log((e?e.split(\"=\")[1]:i>=0?a[i+1]:(process.env.MCP_PORT||process.env.PORT||\"3000\"))||\"3000\")}") && if [ -n "$PORT_CFG" ]; then curl -sf "http://127.0.0.1:${PORT_CFG}/health"; else node -e "console.log(\"ok\")"; fi'
+    CMD /bin/sh -c 'PORT_CFG=$(node -e "const a=require(\"node:fs\").readFileSync(\"/proc/1/cmdline\",\"utf8\").split(String.fromCharCode(0));const h=a.some((v,i)=>v===\"--transport=http\"||(v===\"--transport\"&&a[i+1]===\"http\")||v===\"-t=http\"||(v===\"-t\"&&a[i+1]===\"http\"));if(h){const i=a.findIndex((v)=>v===\"--port\"||v===\"-p\"),e=a.find((v)=>v.startsWith(\"--port=\")||v.startsWith(\"-p=\"));console.log((e?e.split(\"=\")[1]:i>=0?a[i+1]:\"3000\")||\"3000\")}") && if [ -n "$PORT_CFG" ]; then curl -sf "http://127.0.0.1:${PORT_CFG}/health"; else node -e "console.log(\"ok\")"; fi'
 
 # Run the MCP server (default: stdio transport with native backend)
 ENTRYPOINT ["node", "dist/cli.js"]

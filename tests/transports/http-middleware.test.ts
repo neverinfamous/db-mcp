@@ -122,8 +122,18 @@ describe("matchesCorsOrigin", () => {
 // =============================================================================
 
 describe("setupHostValidation", () => {
+  let prevAllowedHosts: string | undefined;
+
+  beforeEach(() => {
+    prevAllowedHosts = process.env["ALLOWED_HOSTS"];
+  });
+
   afterEach(() => {
-    delete process.env["ALLOWED_HOSTS"];
+    if (prevAllowedHosts === undefined) {
+      delete process.env["ALLOWED_HOSTS"];
+    } else {
+      process.env["ALLOWED_HOSTS"] = prevAllowedHosts;
+    }
   });
 
   it("should reject missing Host header with 403", () => {

@@ -423,11 +423,7 @@ export async function writeBatchGroupsTransactional(
     } catch {
       // Already in an outer transaction — fall back to a SAVEPOINT for atomic rollback
       savepointName = `vec_batch_${String(Date.now())}_${String(++vectorBatchSavepointCounter)}`;
-      try {
-        await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-      } catch {
-        savepointName = "";
-      }
+      await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
     }
   }
 

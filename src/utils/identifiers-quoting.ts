@@ -190,19 +190,21 @@ export function parseTableReference(ref: string): {
     const char = ref[i];
 
     if (inQuote) {
-      if (char === inQuote) {
+      if (inQuote === "[") {
+        if (char === "]") {
+          inQuote = null;
+        }
+      } else if (char === inQuote) {
         if (i + 1 < ref.length && ref[i + 1] === inQuote) {
           i++; // skip escaped quote
         } else {
           inQuote = null;
         }
-      } else if (inQuote === "[" && char === "]") {
-        inQuote = null;
       }
     } else {
       if (char === '"' || char === "'" || char === "`" || char === "[") {
         inQuote = char;
-      } else if (char === "." && i > 0) {
+      } else if (char === "." && (i > 0 || ref.slice(1).trim() === "")) {
         return {
           schema: unquoteIdentifier(ref.substring(0, i)),
           table: unquoteIdentifier(ref.substring(i + 1)),

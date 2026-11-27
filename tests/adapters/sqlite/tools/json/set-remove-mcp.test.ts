@@ -1122,7 +1122,7 @@ describe.each(["native", "wasm"] as const)(
                     column: "block",
                     path: "$.a",
                   },
-                  code: "VALIDATION_ERROR",
+                  code: "SHADOW_TABLE_PROTECTED",
                 },
               ]
             : []),

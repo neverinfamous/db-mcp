@@ -154,7 +154,8 @@ src/
 │       ├── sessions/               # Session lifecycle handlers (mutex, stateful, stateful-helpers, stateless)
 │       ├── redis-store.ts          # Optional Redis rate-limit & session store integration
 │       ├── middleware.ts            # Security headers, rate limiting, CORS, body parsing, DNS rebinding guard
-│       ├── oauth.ts                # OAuth 2.1 integration middleware
+│       ├── oauth.ts                # OAuth 2.1 auth & scope enforcement middleware
+│       ├── oauth-setup.ts          # OAuth resource server, discovery & TokenValidator setup
 │       ├── type-adapters.ts        # Express→Node.js HTTP type bridges
 │       ├── types.ts                # HTTP transport types
 │       └── index.ts                # Barrel
@@ -167,7 +168,8 @@ src/
 │   ├── readonly-context.ts         # AsyncLocalStorage readonly barrier for Code Mode calls
 │   ├── auto-return.ts              # Last-expression auto-return transform (IIFE helper)
 │   ├── api.ts                      # sqlite.* API bridge (SqliteApi, createSqliteApi, toolNameToMethodName)
-│   ├── api-constants.ts            # API bridge constants and JSON-RPC codes
+│   ├── comment-stripper.ts         # Acorn/regex comment stripping helper
+│   ├── api-constants/              # API bridge constants and JSON-RPC codes
 │   ├── normalization/              # Positional & named parameter normalization (split from api.ts)
 │   │   ├── index.ts                # normalizeParams() entry point
 │   │   ├── types.ts                # PositionalNormalizationState & normalizer signatures
@@ -189,9 +191,12 @@ src/
 │   │
 │   ├── sqlite/                     # ── WASM adapter (sql.js) ──
 │   │   ├── sqlite-adapter.ts       # SqliteAdapter class (extends DatabaseAdapter)
+│   │   ├── sqlite-adapter/         # Extracted adapter helpers (lifecycle, schema, transactions, registration)
 │   │   ├── read-write-lock.ts      # Reader-writer lock for HTTP request serialization
 │   │   ├── query-executor.ts       # WASM query execution
 │   │   ├── schema-manager.ts       # Schema cache + metadata (TTL-based)
+│   │   ├── schema-manager-describe.ts # Table/column introspection helpers
+│   │   ├── schema-manager-tables.ts   # Table listing & metadata helpers
 │   │   ├── json-utils.ts           # JSON column detection and normalization
 │   │   ├── types.ts                # WASM-specific Zod schemas + TS types
 │   │   ├── resources.ts            # 9 data MCP resources (schema, tables, indexes, compile_options, etc.)

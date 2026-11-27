@@ -41,16 +41,17 @@ async function waitForSnapshots(
   maxAttempts = 100,
   intervalMs = 50,
 ): Promise<Record<string, unknown>> {
-  for (let i = 0; i < maxAttempts; i++) {
-    const result = await callToolAndParse(client, "sqlite_audit_list_backups", {});
-    if (typeof result.count === "number" && result.count >= minCount) {
-      return result;
-    }
-    await delay(intervalMs);
-  }
-  throw new Error(
-    `Expected at least ${minCount} snapshot(s) after ${maxAttempts * intervalMs}ms`,
-  );
+  let latest: Record<string, unknown> = {};
+  await expect
+    .poll(
+      async () => {
+        latest = await callToolAndParse(client, "sqlite_audit_list_backups", {});
+        return typeof latest.count === "number" ? latest.count : -1;
+      },
+      { timeout: maxAttempts * intervalMs, intervals: [intervalMs] },
+    )
+    .toBeGreaterThanOrEqual(minCount);
+  return latest;
 }
 
 test.describe("Audit Log & Backup Integration", () => {

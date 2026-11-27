@@ -504,15 +504,18 @@ describe("sqlite_vacuum_into and sqlite_dump Pass 2 hardening & parity", () => {
         ? realLstatSync(target, opts)
         : realLstatSync(target);
     });
-    expect(await adminApi.vacuumInto(symVac)).toMatchObject({
-      success: false,
-      code: "SECURITY_ERROR",
-    });
-    expect(await adminApi.dump(symDump)).toMatchObject({
-      success: false,
-      code: "SECURITY_ERROR",
-    });
-    lstatSpy.mockRestore();
+    try {
+      expect(await adminApi.vacuumInto(symVac)).toMatchObject({
+        success: false,
+        code: "SECURITY_ERROR",
+      });
+      expect(await adminApi.dump(symDump)).toMatchObject({
+        success: false,
+        code: "SECURITY_ERROR",
+      });
+    } finally {
+      lstatSpy.mockRestore();
+    }
 
     // Native & WASM McpServer + InMemoryTransport + Code Mode parity
     const nativeServer = new McpServer({ name: "p2-native", version: "1.0.0" });

@@ -5,15 +5,11 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
-import { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
-import { AuthorizationServerDiscovery } from "../../auth/authorization-server-discovery.js";
-import { TokenValidator } from "../../auth/token-validator.js";
 import {
   createAuthMiddleware,
   extractBearerToken,
   isPublicPath,
 } from "../../auth/middleware/index.js";
-import { SUPPORTED_SCOPES } from "../../auth/scopes/index.js";
 import {
   scopesGrantToolAccess,
   hasAdminScope,
@@ -24,6 +20,7 @@ import { InsufficientScopeError } from "../../auth/errors.js";
 import { ConfigurationError } from "../../utils/errors/classes.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { HttpTransportState } from "./types.js";
+import { setupOAuth } from "./oauth-setup.js";
 import type { RequestHandler, Response } from "express";
 import { z } from "zod";
 
@@ -375,93 +372,7 @@ export function applyScopeEnforcementMiddleware(
 }
 
 // =============================================================================
-// OAuth Setup
+// OAuth Setup (extracted to oauth-setup.ts)
 // =============================================================================
 
-/**
- * Set up OAuth 2.1 components (resource server, discovery, token validator)
- */
-export async function setupOAuth(
-  state: HttpTransportState,
-  resourceUri: string,
-): Promise<void> {
-  logger.info("Setting up OAuth 2.1...", { code: "HTTP_OAUTH_SETUP" });
-
-  if (state.config.oauth.enabled && !state.config.oauth.audience) {
-    throw new ConfigurationError(
-      "Security: OAuth audience must be explicitly configured when OAuth is enabled.",
-    );
-  }
-
-  // Create Resource Server
-  state.resourceServer = new OAuthResourceServer({
-    resource: resourceUri,
-    authorizationServers: [state.config.oauth.authorizationServerUrl],
-    scopesSupported: [...SUPPORTED_SCOPES],
-  });
-
-  // Serve Protected Resource Metadata endpoint
-  state.app?.get(
-    "/.well-known/oauth-protected-resource",
-    state.resourceServer.getMetadataHandler(),
-  );
-
-  // Discover authorization server metadata
-  state.authServerDiscovery = new AuthorizationServerDiscovery({
-    authServerUrl: state.config.oauth.authorizationServerUrl,
-  });
-
-  try {
-    const metadata = await state.authServerDiscovery.discover();
-    const resolvedJwksUri = state.config.oauth.jwksUri ?? metadata.jwks_uri;
-    if (!resolvedJwksUri) {
-      throw new ConfigurationError(
-        "Authorization server metadata missing jwks_uri and no oauth.jwksUri configured",
-      );
-    }
-
-    // Create Token Validator
-    state.tokenValidator = new TokenValidator({
-      jwksUri: resolvedJwksUri,
-      issuer: state.config.oauth.issuer ?? metadata.issuer,
-      audience: state.config.oauth.audience,
-      clockTolerance: state.config.oauth.clockTolerance,
-      ...(state.config.oauth.jwksCacheTtl !== undefined && {
-        jwksCacheTtl: state.config.oauth.jwksCacheTtl,
-      }),
-    });
-
-    logger.info("OAuth 2.1 setup complete", { code: "HTTP_OAUTH_READY" });
-  } catch (error: unknown) {
-    // F-2: If discovery fails, only proceed if explicit JWKS URI is provided.
-    // Never silently accept mismatched metadata — fail closed.
-    if (!state.config.oauth.jwksUri || !state.config.oauth.issuer) {
-      logger.error(
-        "OAuth discovery failed and explicit jwksUri/issuer were not provided. Hard failing to prevent spoofed token acceptance.",
-        {
-          code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
-          error: error instanceof Error ? error : undefined,
-        },
-      );
-      throw error;
-    }
-
-    logger.warning(
-      "Authorization server discovery failed; falling back to explicit jwksUri and issuer.",
-      {
-        code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
-        error: error instanceof Error ? error : undefined,
-      },
-    );
-
-    state.tokenValidator = new TokenValidator({
-      jwksUri: state.config.oauth.jwksUri,
-      issuer: state.config.oauth.issuer,
-      audience: state.config.oauth.audience,
-      clockTolerance: state.config.oauth.clockTolerance,
-      ...(state.config.oauth.jwksCacheTtl !== undefined && {
-        jwksCacheTtl: state.config.oauth.jwksCacheTtl,
-      }),
-    });
-  }
-}
+export { setupOAuth };

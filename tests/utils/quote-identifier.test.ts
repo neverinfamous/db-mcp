@@ -82,6 +82,7 @@ describe("Security: quoteIdentifier", () => {
 
     it("should reject empty schema or table parts in dotted references while preserving leading-dot identifiers", () => {
       expect(quoteIdentifier(".leading_dot")).toBe('".leading_dot"');
+      expect(quoteIdentifier("[a[b.c]")).toBe('"a[b.c"');
       for (const bad of ["main.", '""."users"', '"main".""']) {
         expect(() => quoteIdentifier(bad)).toThrow(InvalidIdentifierError);
       }

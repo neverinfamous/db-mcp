@@ -100,6 +100,7 @@ export async function fallBackListTables(
         tableInfo.columns.push({
           name: columnName,
           type: rowString(row, "dataType") || "UNKNOWN",
+          nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
   
           primaryKey: rowNumber(row, "pk") > 0,
           pkIndex: rowNumber(row, "pk"),

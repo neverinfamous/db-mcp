@@ -32,6 +32,7 @@ function createMockAdapter() {
   const mockDb = {
     exec: vi.fn(), // doesn't throw = spatialite "loaded"
     loadExtension: vi.fn(), // for tryLoadSpatialite
+    pragma: vi.fn(),
   };
   return {
     executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
@@ -58,6 +59,7 @@ function createUnloadedAdapter() {
     loadExtension: vi.fn().mockImplementation(() => {
       throw new Error("extension not found");
     }),
+    pragma: vi.fn(),
   };
   return {
     executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
@@ -2824,6 +2826,8 @@ describe("createSpatialImportTool", () => {
 
     // 5. Empty FeatureCollection on unqualified TEMP table falls back to pragma_table_info(?, 'temp')
     adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget pragma_table_list(shadow)
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget sqlite_master
       .mockResolvedValueOnce({ rows: [] }) // main
       .mockResolvedValueOnce({ rows: [{ name: "geom" }] }); // temp
     const emptyTempFcRes = (await tool.handler(
@@ -3076,6 +3080,8 @@ describe("createSpatialImportTool", () => {
 
     // 4. Empty FeatureCollection with VIRTUAL/STORED generated column in additionalData throws GENERATED_COLUMN_MODIFICATION
     adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget pragma_table_list(shadow)
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget sqlite_master
       .mockResolvedValueOnce({ rows: [{ name: "geom" }] }) // pragma_table_info
       .mockResolvedValueOnce({
         rows: [
@@ -3098,6 +3104,8 @@ describe("createSpatialImportTool", () => {
 
     // 5. Shifted (schema, tableName) recovery gated behind Code Mode
     adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget pragma_table_list(shadow)
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget sqlite_master
       .mockResolvedValueOnce({ rows: [{ valid: 1 }] }) // ST_IsValid
       .mockResolvedValueOnce({
         rows: [{ name: "main" }, { name: "aux_imp" }],
@@ -3125,7 +3133,10 @@ describe("createSpatialImportTool", () => {
     );
 
     // Direct MCP does not shift (schema, tableName)
-    adapter.executeReadQuery.mockResolvedValueOnce({ rows: [{ valid: 1 }] });
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget pragma_table_list(shadow)
+      .mockResolvedValueOnce({ rows: [] }) // assertMutableTableTarget sqlite_master
+      .mockResolvedValueOnce({ rows: [{ valid: 1 }] });
     adapter.executeWriteQuery.mockRejectedValueOnce(
       new Error("SqliteError: no such table: aux_imp"),
     );

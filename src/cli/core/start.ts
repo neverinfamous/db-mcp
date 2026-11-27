@@ -24,7 +24,7 @@ import {
   DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
   DEFAULT_AUDIT_BACKUP_MAX_COUNT,
 } from "../../audit/types.js";
-import type { AuditConfig } from "../../audit/types.js";
+import type { AuditConfigLayer } from "../../types/server.js";
 
 const nonBlankString = (label: string): z.ZodString =>
   z.string().refine((s) => s.trim().length > 0, `${label} cannot be blank`);
@@ -141,7 +141,7 @@ function buildCliOAuth(options: StartOptions): OAuthConfig | undefined {
   return oauth;
 }
 
-function buildCliAudit(options: StartOptions): Partial<AuditConfig> | undefined {
+function buildCliAudit(options: StartOptions): AuditConfigLayer | undefined {
   if (
     options.auditLog === undefined &&
     options.auditNoRedact === undefined &&
@@ -152,7 +152,8 @@ function buildCliAudit(options: StartOptions): Partial<AuditConfig> | undefined 
   ) {
     return undefined;
   }
-  const auditBackup = Boolean(options.auditBackup);
+  const hasBackupOpts =
+    options.auditBackup !== undefined || options.auditBackupData !== undefined;
   return {
     ...(options.auditLog !== undefined && {
       enabled: true,
@@ -163,13 +164,12 @@ function buildCliAudit(options: StartOptions): Partial<AuditConfig> | undefined 
     }),
     ...(options.auditRedact !== undefined && { redact: options.auditRedact }),
     ...(options.auditReads !== undefined && { auditReads: options.auditReads }),
-    ...(auditBackup && {
+    ...(hasBackupOpts && {
       backup: {
-        enabled: true,
-        includeData: Boolean(options.auditBackupData),
-        maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-        maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
-        maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+        ...(options.auditBackup !== undefined && { enabled: options.auditBackup }),
+        ...(options.auditBackupData !== undefined && {
+          includeData: options.auditBackupData,
+        }),
       },
     }),
   };
@@ -245,11 +245,13 @@ function mergeDatabasesWithEncryption(
   cliDatabases: DatabaseConfig[] | undefined,
   encryptionKey: string | undefined,
 ): DatabaseConfig[] {
-  const merged = [
-    ...(fileDatabases ?? []),
-    ...(envDatabases ?? []),
-    ...(cliDatabases ?? []),
-  ].map((db) => ({
+  const precedenceDatabases =
+    cliDatabases && cliDatabases.length > 0
+      ? cliDatabases
+      : envDatabases && envDatabases.length > 0
+        ? envDatabases
+        : (fileDatabases ?? []);
+  const merged = precedenceDatabases.map((db) => ({
     ...db,
     ...(db.options ? { options: { ...db.options } } : {}),
   }));
@@ -321,6 +323,11 @@ export function resolveServerConfig(
   const mergedAuditBackup =
     fileConfig.audit?.backup || envConfig.audit?.backup || auditConfig?.backup
       ? {
+          enabled: false,
+          includeData: false,
+          maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+          maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+          maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
           ...(fileConfig.audit?.backup ?? {}),
           ...(envConfig.audit?.backup ?? {}),
           ...(auditConfig?.backup ?? {}),

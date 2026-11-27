@@ -23,6 +23,7 @@ describe("Native Extensions Loader", () => {
         }
         throw new Error("Cannot load");
       },
+      pragma: vi.fn(),
     } as unknown as BetterSqliteDb;
 
     const mockLog: ModuleLogger = {

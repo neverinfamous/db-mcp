@@ -105,10 +105,14 @@ export function validateTargetIdentifier(raw: string, label: string): void {
   quoteIdentifier(trimmedRaw);
 
   const parsed = parseTableReference(trimmedRaw);
-  if (label.toLowerCase() === "schema" && parsed.schema !== undefined) {
+  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedRaw);
+  if (
+    label.toLowerCase() === "schema" &&
+    (parsed.schema !== undefined ||
+      (!entirelyQuoted && trimmedRaw.includes(".")))
+  ) {
     throw new Error("Schema name cannot contain unquoted dots");
   }
-  const entirelyQuoted = isEntirelyQuotedIdentifier(trimmedRaw);
   const cleanSchema =
     parsed.schema !== undefined
       ? unquoteIdentifier(parsed.schema.trim())

@@ -30,6 +30,7 @@ import {
 import {
   collectNormalizedRowUpdates,
   executeNormalizedColumnBatch,
+  type BatchExecutionCounts,
 } from "./normalize-column-batch.js";
 import {
   buildNormalizeSelectQuery,
@@ -38,22 +39,64 @@ import {
   validateNormalizeOccVersion,
 } from "./normalize-column-helpers.js";
 
-async function executeNormalizeBatches(
+let normalizeSavepointCounter = 0;
+
+async function executeNormalizeUpdatesAtomically<T>(
+  adapter: SqliteAdapter,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const isTxnSupported = adapter.getCapabilities?.().transactions ?? false;
+  let inTxn = false;
+  let savepointName = "";
+  if (isTxnSupported) {
+    try {
+      await adapter.executeWriteQuery("BEGIN IMMEDIATE;");
+      inTxn = true;
+    } catch {
+      savepointName = `norm_col_${String(Date.now())}_${String(++normalizeSavepointCounter)}`;
+      await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+    }
+  } else {
+    savepointName = `norm_col_${String(Date.now())}_${String(++normalizeSavepointCounter)}`;
+    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+  }
+
+  try {
+    const out = await fn();
+    if (inTxn) {
+      await adapter.executeWriteQuery("COMMIT;");
+    } else {
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+    }
+    return out;
+  } catch (error: unknown) {
+    if (inTxn) {
+      await adapter.executeWriteQuery("ROLLBACK;").catch(() => undefined);
+    } else {
+      await adapter
+        .executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
+        .catch(() => undefined);
+      await adapter
+        .executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`)
+        .catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+async function runNormalizeBatchPair(
   adapter: SqliteAdapter,
   input: JsonNormalizeColumnInput,
   resolvedTarget: { safeTable: string },
   target: { safeColumn: string; isStrictBlob: boolean },
-  rows: Record<string, unknown>[],
   idColumns: string[],
   unshadowedRowid: string | undefined,
-): Promise<Record<string, unknown>> {
-  const collected = collectNormalizedRowUpdates({
-    rows,
-    idColumns,
-    outputFormat: input.outputFormat,
-    isStrictBlob: target.isStrictBlob,
-  });
-
+  collected: ReturnType<typeof collectNormalizedRowUpdates>,
+): Promise<{
+  jsonbBatchRes: BatchExecutionCounts;
+  textBatchRes: BatchExecutionCounts;
+  firstError: string | undefined;
+}> {
   const jsonbBatchRes = await executeNormalizedColumnBatch({
     adapter,
     table: resolvedTarget.safeTable,
@@ -77,10 +120,6 @@ async function executeNormalizeBatches(
     isJsonb: false,
   });
 
-  const normalizedCount =
-    jsonbBatchRes.normalizedDelta + textBatchRes.normalizedDelta;
-  const errorCount =
-    collected.errorCount + jsonbBatchRes.errorDelta + textBatchRes.errorDelta;
   const firstError =
     collected.firstError ??
     jsonbBatchRes.firstBatchError ??
@@ -100,6 +139,50 @@ async function executeNormalizeBatches(
       },
     );
   }
+  return { jsonbBatchRes, textBatchRes, firstError };
+}
+
+async function executeNormalizeBatches(
+  adapter: SqliteAdapter,
+  input: JsonNormalizeColumnInput,
+  resolvedTarget: { safeTable: string },
+  target: { safeColumn: string; isStrictBlob: boolean },
+  rows: Record<string, unknown>[],
+  idColumns: string[],
+  unshadowedRowid: string | undefined,
+): Promise<Record<string, unknown>> {
+  const collected = collectNormalizedRowUpdates({
+    rows,
+    idColumns,
+    outputFormat: input.outputFormat,
+    isStrictBlob: target.isStrictBlob,
+  });
+
+  const hasUpdates =
+    collected.updatesJsonb.length > 0 || collected.updatesText.length > 0;
+  const runPair = (): Promise<{
+    jsonbBatchRes: BatchExecutionCounts;
+    textBatchRes: BatchExecutionCounts;
+    firstError: string | undefined;
+  }> =>
+    runNormalizeBatchPair(
+      adapter,
+      input,
+      resolvedTarget,
+      target,
+      idColumns,
+      unshadowedRowid,
+      collected,
+    );
+
+  const { jsonbBatchRes, textBatchRes, firstError } = hasUpdates
+    ? await executeNormalizeUpdatesAtomically(adapter, runPair)
+    : await runPair();
+
+  const normalizedCount =
+    jsonbBatchRes.normalizedDelta + textBatchRes.normalizedDelta;
+  const errorCount =
+    collected.errorCount + jsonbBatchRes.errorDelta + textBatchRes.errorDelta;
 
   const result: Record<string, unknown> = {
     success: true,

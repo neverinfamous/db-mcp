@@ -170,14 +170,27 @@ export class AuthorizationServerDiscovery {
 
     if (
       "registration_endpoint" in m &&
-      m.registration_endpoint !== undefined &&
-      typeof m.registration_endpoint !== "string"
+      m.registration_endpoint !== undefined
     ) {
-      throw new DbMcpError(
-        "Invalid field: registration_endpoint must be a string",
-        "AUTH_DISCOVERY_INVALID",
-        ErrorCategory.VALIDATION,
-      );
+      if (
+        typeof m.registration_endpoint !== "string" ||
+        m.registration_endpoint.trim() === ""
+      ) {
+        throw new DbMcpError(
+          "Invalid field: registration_endpoint must be a non-empty string URL",
+          "AUTH_DISCOVERY_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
+      try {
+        new URL(m.registration_endpoint);
+      } catch {
+        throw new DbMcpError(
+          "Invalid field: registration_endpoint must be a valid URL",
+          "AUTH_DISCOVERY_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
     }
   }
 

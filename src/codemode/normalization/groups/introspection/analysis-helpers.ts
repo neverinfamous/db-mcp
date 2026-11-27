@@ -83,7 +83,11 @@ const applySnakeRecordDefaults = (
       letter.toUpperCase(),
     );
     if (FORBIDDEN_NORM_KEYS.has(camelKey)) continue;
-    if (onlyIfUndefined ? target[camelKey] === undefined : target[camelKey] === undefined) {
+    if (
+      onlyIfUndefined
+        ? target[camelKey] === undefined
+        : target[camelKey] === undefined || target[camelKey] === null
+    ) {
       Object.defineProperty(target, camelKey, {
         value: v,
         enumerable: true,

@@ -9,7 +9,7 @@
  *   write: sqlite_transaction_begin (transactions group → write scope)
  *   admin: sqlite_integrity_check   (admin group → admin scope)
  *
- * Ports: 3157 (MCP server), 3158 (mock JWKS)
+ * Ports: 3157 (MCP server), ephemeral 127.0.0.1:0 (mock JWKS)
  */
 
 import { test, expect } from "@playwright/test";

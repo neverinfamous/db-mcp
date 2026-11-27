@@ -575,6 +575,15 @@ describe("Pass 7 redaction & safe expression hardening", () => {
     const tokenBearer = redactString("token: Bearer topSecretJwtValue123");
     expect(tokenBearer).not.toContain("topSecretJwtValue123");
 
+    const sqliteCreds = sanitizeErrorMessage("sqlite://admin:topSecretDbPass@db.internal/prod.db");
+    expect(sqliteCreds).not.toContain("topSecretDbPass");
+
+    const multiSpaceBearer = redactString("Authorization: Bearer  twoSpaceSecret99");
+    expect(multiSpaceBearer).not.toContain("twoSpaceSecret99");
+
+    const npmExact30 = redactString(`npm_${"a".repeat(30)}`);
+    expect(npmExact30).toBe("[REDACTED]");
+
     const formatted = formatHandlerError(
       new ValidationError("bad payload", "ERR", {
         details: {

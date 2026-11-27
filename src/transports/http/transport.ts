@@ -344,6 +344,16 @@ export class HttpTransport {
     return this.stopPromise;
   }
 
+  private clearSessionState(): void {
+    this.state.transports.clear();
+    this.state.sessionOwners.clear();
+    this.state.sessionLastActivity.clear();
+    this.state.sessionCreatedAt.clear();
+    this.state.sessionLocks.clear();
+    this.state.app = null;
+    this.state.mcpServer = null;
+  }
+
   private async performStop(): Promise<void> {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
@@ -370,14 +380,13 @@ export class HttpTransport {
         },
       ),
     );
-    this.state.transports.clear();
     if (this.state.sessionServers && this.state.sessionServers.size > 0) {
       await Promise.allSettled(
         [...this.state.sessionServers.values()].map((s) => s.close()),
       );
       this.state.sessionServers.clear();
     }
-    this.state.sessionOwners.clear();
+    this.clearSessionState();
 
     // Close stateless transport if in use
     if (this.state.statelessTransport) {

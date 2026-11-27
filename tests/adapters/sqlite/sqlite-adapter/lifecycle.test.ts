@@ -39,6 +39,10 @@ describe("connectSqliteDatabase", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("should connect to an in-memory database", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = {
@@ -109,12 +113,13 @@ describe("connectSqliteDatabase", () => {
     const readSpy = vi
       .spyOn(fs.promises, "readFile")
       .mockResolvedValue(new Uint8Array([1, 2, 3]));
-
-    const result = await connectSqliteDatabase(adapter as never, config);
-    expect(result.db).toBeDefined();
-
-    existSpy.mockRestore();
-    readSpy.mockRestore();
+    try {
+      const result = await connectSqliteDatabase(adapter as never, config);
+      expect(result.db).toBeDefined();
+    } finally {
+      existSpy.mockRestore();
+      readSpy.mockRestore();
+    }
   });
 
   it("should create new database if file doesn't exist", async () => {
@@ -125,12 +130,13 @@ describe("connectSqliteDatabase", () => {
     const readSpy = vi
       .spyOn(fs.promises, "readFile")
       .mockImplementation(() => undefined as any);
-
-    const result = await connectSqliteDatabase(adapter as never, config);
-    expect(result.db).toBeDefined();
-
-    existSpy.mockRestore();
-    readSpy.mockRestore();
+    try {
+      const result = await connectSqliteDatabase(adapter as never, config);
+      expect(result.db).toBeDefined();
+    } finally {
+      existSpy.mockRestore();
+      readSpy.mockRestore();
+    }
   });
 
   it("should fallback to memory if fs throws error during connect", async () => {
@@ -141,12 +147,13 @@ describe("connectSqliteDatabase", () => {
     const readSpy = vi
       .spyOn(fs.promises, "readFile")
       .mockRejectedValue(new Error("File access error"));
-
-    const result = await connectSqliteDatabase(adapter as never, config);
-    expect(result.db).toBeDefined();
-
-    existSpy.mockRestore();
-    readSpy.mockRestore();
+    try {
+      const result = await connectSqliteDatabase(adapter as never, config);
+      expect(result.db).toBeDefined();
+    } finally {
+      existSpy.mockRestore();
+      readSpy.mockRestore();
+    }
   });
 
   it("should catch and wrap initial connection errors", async () => {
@@ -171,6 +178,10 @@ describe("connectSqliteDatabase", () => {
 describe("disconnectSqliteDatabase", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("should close in-memory database without saving", async () => {

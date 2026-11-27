@@ -34,6 +34,14 @@ describe("CLI Start Command Logic", () => {
           {},
         ),
       ).toThrow(/At most one database/i);
+
+      const overridden = resolveServerConfig(
+        { sqlite: ["/cli/db.sqlite"] },
+        { databases: [{ type: "sqlite", connectionString: "/file/db.sqlite" }] },
+        { databases: [{ type: "sqlite", connectionString: "/env/db.sqlite" }] },
+      );
+      expect(overridden.databases).toHaveLength(1);
+      expect(overridden.databases?.[0]?.connectionString).toBe("/cli/db.sqlite");
     });
 
     it("should map sqliteNative arguments with extensions", () => {

@@ -6,13 +6,10 @@ import type {
   DatabaseConfig,
   OAuthConfig,
 } from "../types/index.js";
+import type { AuditConfigLayer } from "../types/server.js";
 import {
   DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-  DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
-  DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-  DEFAULT_AUDIT_BACKUP_MAX_COUNT,
 } from "../audit/types.js";
-import type { AuditConfig } from "../audit/types.js";
 
 const EnvSchema = z.object({
   MCP_HOST: z.string().optional(),
@@ -93,7 +90,7 @@ function parseOAuthEnv(
 
 function parseAuditEnv(
   env: z.infer<typeof EnvSchema>,
-): Partial<AuditConfig> | undefined {
+): AuditConfigLayer | undefined {
   const auditLog = nonBlankEnv(env.AUDIT_LOG);
   const auditRedact = env.AUDIT_REDACT;
   const auditReads = env.AUDIT_READS;
@@ -110,6 +107,7 @@ function parseAuditEnv(
     return undefined;
   }
 
+  const hasBackupCfg = auditBackup === "true" || auditBackupData === "true";
   return {
     ...(auditLog
       ? {
@@ -124,13 +122,10 @@ function parseAuditEnv(
     ...(auditReads !== undefined
       ? { auditReads: auditReads === "true" }
       : {}),
-    ...(auditBackup === "true" && {
+    ...(hasBackupCfg && {
       backup: {
-        enabled: true,
-        includeData: auditBackupData === "true",
-        maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-        maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
-        maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+        ...(auditBackup === "true" ? { enabled: true } : {}),
+        ...(auditBackupData === "true" ? { includeData: true } : {}),
       },
     }),
   };

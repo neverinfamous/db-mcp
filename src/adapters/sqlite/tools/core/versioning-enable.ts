@@ -215,13 +215,7 @@ async function executeVersioningDdlAtomic(
   dbTriggerSql: string,
 ): Promise<void> {
   const savepointName = `enable_ver_${String(Date.now())}_${String(Math.floor(Math.random() * 10000))}`;
-  let hasSavepoint = false;
-  try {
-    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-    hasSavepoint = true;
-  } catch {
-    // Best-effort if savepoints are unsupported
-  }
+  await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
 
   try {
     if (!hasVersionColumn) {
@@ -234,17 +228,13 @@ async function executeVersioningDdlAtomic(
       );
     }
     await adapter.executeWriteQuery(dbTriggerSql.trim());
-    if (hasSavepoint) {
-      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-    }
+    await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
   } catch (error: unknown) {
-    if (hasSavepoint) {
-      try {
-        await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
-        await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-      } catch {
-        // Ignore savepoint cleanup error
-      }
+    try {
+      await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+    } catch {
+      // Ignore savepoint cleanup error
     }
     throw error;
   }

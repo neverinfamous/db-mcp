@@ -600,7 +600,10 @@ describe("JSON Mutation Tools", () => {
       expect(genColUpd.code).toBe("GENERATED_COLUMN_MODIFICATION");
 
       // 5. Reject virtual and shadow tables in insert and update
-      for (const vTbl of ["fts_json_p1", "fts_json_p1_data"]) {
+      for (const [vTbl, expectedCode] of [
+        ["fts_json_p1", "VALIDATION_ERROR"],
+        ["fts_json_p1_data", "SHADOW_TABLE_PROTECTED"],
+      ] as const) {
         const vCol = vTbl === "fts_json_p1" ? "body" : "block";
         const vIns = (await tools.get("sqlite_json_insert")?.({
           table: vTbl,
@@ -608,7 +611,7 @@ describe("JSON Mutation Tools", () => {
           data: { a: 1 },
         })) as { success: boolean; code: string };
         expect(vIns.success).toBe(false);
-        expect(vIns.code).toBe("VALIDATION_ERROR");
+        expect(vIns.code).toBe(expectedCode);
 
         const vUpd = (await tools.get("sqlite_json_update")?.({
           table: vTbl,
@@ -617,7 +620,7 @@ describe("JSON Mutation Tools", () => {
           value: { a: 2 },
         })) as { success: boolean; code: string };
         expect(vUpd.success).toBe(false);
-        expect(vUpd.code).toBe("VALIDATION_ERROR");
+        expect(vUpd.code).toBe(expectedCode);
       }
 
       // 6. Trim whitespace-padded JSON path in update

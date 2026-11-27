@@ -16,6 +16,7 @@ vi.mock("node:fs", async () => {
     default: {
       ...actual,
       existsSync: vi.fn(),
+      statSync: vi.fn(),
     },
   };
 });
@@ -95,6 +96,10 @@ describe("createVerifyBackupTool", () => {
 
   it("should verify valid backup", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] }); // ATTACH/DETACH
     adapter.executeReadQuery.mockImplementation((sql: string) => {
@@ -120,6 +125,10 @@ describe("createVerifyBackupTool", () => {
 
   it("should detect invalid backup", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] });
     adapter.executeReadQuery.mockImplementation((sql: string) => {
@@ -151,6 +160,10 @@ describe("createVerifyBackupTool", () => {
 
   it("should handle ATTACH failure", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockRejectedValueOnce(new Error("ATTACH failed: locked"));
 
@@ -165,6 +178,10 @@ describe("createVerifyBackupTool", () => {
 
   it("should reject when a transaction is active", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.getDatabase = vi.fn().mockReturnValue({ inTransaction: true });
 
@@ -180,6 +197,10 @@ describe("createVerifyBackupTool", () => {
 
   it("should flag 0-byte empty backup file as invalid without attaching", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
     const statSpy = vi.spyOn(fs, "statSync").mockReturnValue({
       isDirectory: () => false,
       size: 0,
@@ -375,6 +396,10 @@ describe("createVerifyBackupTool", () => {
 
   it("should fall back to quick_check when integrity_check fails on contentless FTS4 table", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] });
     adapter.executeReadQuery.mockImplementation((sql: string) => {

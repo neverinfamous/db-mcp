@@ -37,7 +37,16 @@ async function openNativeDatabase(
       fileMustExist: false,
     });
     const escapedKey = sqliteConfig.options.encryptionKey.replace(/"/g, '""');
-    db.pragma(`key = "${escapedKey}"`);
+    try {
+      db.pragma(`key = "${escapedKey}"`);
+    } catch (error: unknown) {
+      try {
+        db.close();
+      } catch {
+        // Best-effort close on encryption key failure
+      }
+      throw error;
+    }
     log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
       code: "SQLITE_CONNECT_ENCRYPTED",
     });

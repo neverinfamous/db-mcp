@@ -212,10 +212,9 @@ async function cleanupFailedDump(
 }
 
 async function exportSchemaObjects(
-  stream: fs.WriteStream,
   targetSchema: string,
   runSchemaQuery: (sql: string, qParams?: unknown[]) => ReturnType<SqliteAdapter["executeQuery"]>,
-): Promise<{ tables: DumpTableDescriptor[]; deferredTriggerDdl: string[] }> {
+): Promise<{ tables: DumpTableDescriptor[]; deferredTriggerDdl: string[]; schemaDdl: string }> {
   const lowerTargetSchema = targetSchema.toLowerCase();
   const isMainSchema = lowerTargetSchema === "main";
   const masterTable = isMainSchema
@@ -238,6 +237,7 @@ async function exportSchemaObjects(
   );
 
   const tables: DumpTableDescriptor[] = [];
+  const ddlStatements: string[] = [];
   const deferredTriggerDdl: string[] = [];
   for (const row of schemaResult.rows ?? []) {
     const name = rowString(row, "name");
@@ -250,7 +250,7 @@ async function exportSchemaObjects(
       deferredTriggerDdl.push(`${sqlStr}${terminator}`);
       continue;
     }
-    stream.write(`${sqlStr}${terminator}`);
+    ddlStatements.push(`${sqlStr}${terminator}`);
     if (type !== "table") continue;
 
     const cleanSql = stripSqlCommentsAndLiterals(sqlStr, false);
@@ -271,7 +271,7 @@ async function exportSchemaObjects(
   for (const r of systemTablesResult.rows ?? []) {
     tables.push({ name: rowString(r, "name"), isWithoutRowid: false });
   }
-  return { tables, deferredTriggerDdl };
+  return { tables, deferredTriggerDdl, schemaDdl: ddlStatements.join("") };
 }
 
 async function writeFullDumpToStream(
@@ -282,7 +282,11 @@ async function writeFullDumpToStream(
   progress: ReturnType<typeof buildProgressContext>,
 ): Promise<void> {
   await waitForStreamReady(stream, getStreamError);
-  stream.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n");
+  await writeToStream(
+    stream,
+    "PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n",
+    getStreamError,
+  );
   await sendProgress(progress, 2, 4, "Exporting schema...");
 
   const isMainSchema = targetSchema.toLowerCase() === "main";
@@ -290,7 +294,10 @@ async function writeFullDumpToStream(
   const runSchemaQuery = (sql: string, qParams?: unknown[]): ReturnType<SqliteAdapter["executeQuery"]> =>
     isMainSchema ? adapter.executeReadQuery(sql, qParams) : adapter.executeQuery(sql, qParams);
 
-  const { tables, deferredTriggerDdl } = await exportSchemaObjects(stream, targetSchema, runSchemaQuery);
+  const { tables, deferredTriggerDdl, schemaDdl } = await exportSchemaObjects(targetSchema, runSchemaQuery);
+  if (schemaDdl.length > 0) {
+    await writeToStream(stream, schemaDdl, getStreamError);
+  }
   const metadata =
     tables.length > 0
       ? await collectDumpTableMetadata(adapter, tables, targetSchema)

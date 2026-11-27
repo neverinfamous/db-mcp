@@ -163,33 +163,46 @@ async function executeFtsCreate(
     isCodeMode,
   );
   validateCleanFtsColumns(config.cleanColumns, config.targetTableBaseName);
-  await dropExistingFtsTargetAndTriggers(adapter, config);
-
-  const safeColumns = config.cleanColumns.map((c) => quoteSingleIdentifier(c));
-  const columnList = safeColumns.join(", ");
-  const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${config.safeTargetTable} USING fts5(${columnList}, ${config.options})`;
-  await adapter.executeQuery(sql);
-
+  const savepointName = `fts_create_${String(Date.now())}`;
+  await adapter.executeQuery(`SAVEPOINT ${savepointName}`);
   let triggersCreated: string[] = [];
-  if (config.effectiveContentTable && config.resolvedContentTable) {
-    // Create sync triggers for external content FTS tables
-    if (input.createTriggers) {
-      triggersCreated = await createSyncTriggers(
-        adapter,
-        config.targetTableName,
-        config.resolvedContentTable,
-        config.cleanColumns,
-        config.tSchema,
-        config.targetTableBaseName,
-        config.safeContentTable,
-        config.safeContentRowidExpr,
+  try {
+    await dropExistingFtsTargetAndTriggers(adapter, config);
+
+    const safeColumns = config.cleanColumns.map((c) => quoteSingleIdentifier(c));
+    const columnList = safeColumns.join(", ");
+    const sql = `CREATE VIRTUAL TABLE IF NOT EXISTS ${config.safeTargetTable} USING fts5(${columnList}, ${config.options})`;
+    await adapter.executeQuery(sql);
+
+    if (config.effectiveContentTable && config.resolvedContentTable) {
+      // Create sync triggers for external content FTS tables
+      if (input.createTriggers) {
+        triggersCreated = await createSyncTriggers(
+          adapter,
+          config.targetTableName,
+          config.resolvedContentTable,
+          config.cleanColumns,
+          config.tSchema,
+          config.targetTableBaseName,
+          config.safeContentTable,
+          config.safeContentRowidExpr,
+        );
+      }
+
+      // Populate the FTS index with existing data
+      await adapter.executeQuery(
+        `INSERT INTO ${config.safeTargetTable}(${quoteSingleIdentifier(config.targetTableBaseName)}) VALUES('rebuild')`,
       );
     }
-
-    // Populate the FTS index with existing data
-    await adapter.executeQuery(
-      `INSERT INTO ${config.safeTargetTable}(${quoteSingleIdentifier(config.targetTableBaseName)}) VALUES('rebuild')`,
-    );
+    await adapter.executeQuery(`RELEASE SAVEPOINT ${savepointName}`);
+  } catch (error: unknown) {
+    await adapter
+      .executeQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
+      .catch(() => undefined);
+    await adapter
+      .executeQuery(`RELEASE SAVEPOINT ${savepointName}`)
+      .catch(() => undefined);
+    throw error;
   }
 
   const message = !config.effectiveContentTable

@@ -1309,7 +1309,7 @@ describe.each(["native", "wasm"] as const)(
           ...(backend === "native"
             ? ([
                 [{ table: "fts_docs", column: "body" }, "VALIDATION_ERROR"],
-                [{ table: "fts_docs_data", column: "block" }, "VALIDATION_ERROR"],
+                [{ table: "fts_docs_data", column: "block" }, "SHADOW_TABLE_PROTECTED"],
               ] as const)
             : []),
           [

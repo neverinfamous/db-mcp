@@ -295,6 +295,14 @@ export async function executeCreateOrReplaceView(
   let originalSql: string | null = null;
   let originalTriggers: TriggerBackup[] = [];
   let didDrop = false;
+  const savepointName = `view_replace_${String(Date.now())}`;
+  let hasSavepoint = false;
+  try {
+    await adapter.executeQuery(`SAVEPOINT ${savepointName}`);
+    hasSavepoint = true;
+  } catch {
+    // Fall back to explicit view/trigger restore when savepoints are unavailable
+  }
 
   if (replace) {
     const backup = await backupAndDropExistingView(
@@ -333,8 +341,19 @@ export async function executeCreateOrReplaceView(
       }
       await restoreTriggersSequentially(adapter, originalTriggers);
     }
+
+    if (hasSavepoint) {
+      await adapter.executeQuery(`RELEASE SAVEPOINT ${savepointName}`);
+    }
   } catch (error: unknown) {
-    if (didDrop && originalSql) {
+    if (hasSavepoint) {
+      await adapter
+        .executeQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
+        .catch(() => undefined);
+      await adapter
+        .executeQuery(`RELEASE SAVEPOINT ${savepointName}`)
+        .catch(() => undefined);
+    } else if (didDrop && originalSql) {
       try {
         await adapter.executeQuery(originalSql);
         await restoreTriggersSequentially(adapter, originalTriggers);
