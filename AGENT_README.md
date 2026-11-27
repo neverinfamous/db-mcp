@@ -86,7 +86,7 @@ db-mcp/
 │   ├── update-badges.ts                   # Updates README test and coverage badges
 │   ├── update-code-map.ts                 # Regenerates test-server/code-map.md from live registries
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
-├── skills/ (84 files)                     # Bundled SEP-2640 SQLite agent skills and references
+├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
 │   ├── adapters/ (923 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (11 files)                  # Structured audit logging and snapshot tracking
