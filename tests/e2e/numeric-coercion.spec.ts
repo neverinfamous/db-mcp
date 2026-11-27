@@ -1,8 +1,10 @@
 /**
  * Numeric Coercion Tests
  *
- * For tools with numeric params, pass string values like "abc".
- * Assert the response is a structured handler error, NOT a raw MCP -32602 error.
+ * For tools with numeric params, pass non-numeric strings like "abc".
+ * Assert the response is either a structured JSON handler response
+ * (coerced default / structured validation error) or an SDK -32602 validation
+ * error when strict Direct MCP registration schemas reject the type up front.
  *
  * Replaces the "Wrong-Type Numeric Parameter Coercion" items from test-tools.md.
  */
@@ -14,9 +16,8 @@ test.describe.configure({ mode: "serial" });
 
 /**
  * Call a tool with a string value for a numeric parameter.
- * Assert the response is structured JSON (not a raw MCP error frame).
- * Server may either: (1) coerce "abc" to a default and succeed, or (2) return a handler error.
- * Both are acceptable — the key assertion is that we DON'T get a raw MCP -32602 error.
+ * Assert a non-empty error/result response: either structured JSON
+ * (`typeof parsed.success === "boolean"`) or SDK Zod `-32602` validation error.
  */
 async function assertNumericCoercion(
   baseURL: string,
@@ -28,18 +29,17 @@ async function assertNumericCoercion(
     const response = await callToolRaw(client, toolName, args);
     const text = response.content[0]?.text;
     expect(text, `${toolName}: no response content`).toBeDefined();
+    expect(text!.length, `${toolName}: empty response content`).toBeGreaterThan(0);
 
     try {
-      const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
+      const parsed = JSON.parse(text!.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(
         typeof parsed.success,
         `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
       ).toBe("boolean");
     } catch {
-      // The SDK natively catches Zod validation failures before they reach the handler
-      // and returns a raw MCP error string (e.g., "MCP error -32602...").
-      // This is expected behavior when coercion correctly returns unparseable strings.
-      expect(text).toContain("error");
+      // Strict Direct MCP registration schemas reject unparseable strings up front via SDK -32602
+      expect(text!.toLowerCase()).toContain("error");
     }
   } finally {
     await client.close();

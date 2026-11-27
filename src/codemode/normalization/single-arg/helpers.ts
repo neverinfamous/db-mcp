@@ -219,6 +219,7 @@ function handleSingleArrayMappingArg(
   paramMapping: string[],
   preserveFilter: boolean,
   isListTables: boolean,
+  isCreateIndex: boolean,
   isListViews: boolean,
   isListVirtualTables: boolean,
   recurseSingleArg: (nextArg: unknown) => unknown,
@@ -228,7 +229,7 @@ function handleSingleArrayMappingArg(
     if (arg.length === 1) return recurseSingleArg(arg[0]);
     return normalizeArrayParamMapping(
       methodName, arg, groupName, scopedKey, paramMapping,
-      isListTables, false, isListViews, isListVirtualTables, preserveFilter,
+      isListTables, isCreateIndex, isListViews, isListVirtualTables, preserveFilter,
     );
   }
   const adminRes = normalizeSingleArgAdminIntrospection(arg, methodName, scopedKey, groupName);
@@ -257,6 +258,7 @@ export function handlePrimitiveOrArraySingleArg(
   paramMapping: string | string[] | undefined,
   preserveFilter: boolean,
   isListTables: boolean,
+  isCreateIndex: boolean,
   isListViews: boolean,
   isListVirtualTables: boolean,
   recurseSingleArg: (nextArg: unknown) => unknown,
@@ -291,7 +293,7 @@ export function handlePrimitiveOrArraySingleArg(
   if (Array.isArray(paramMapping) && paramMapping[0] !== undefined) {
     return handleSingleArrayMappingArg(
       arg, methodName, scopedKey, groupName, paramMapping,
-      preserveFilter, isListTables, isListViews, isListVirtualTables, recurseSingleArg,
+      preserveFilter, isListTables, isCreateIndex, isListViews, isListVirtualTables, recurseSingleArg,
     );
   }
   throw new ValidationError(

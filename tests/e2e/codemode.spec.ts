@@ -217,6 +217,42 @@ test.describe("Code Mode: API Discoverability", () => {
       await client.close();
     }
   });
+
+  test("method alias resolves: core.query() = core.readQuery()", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const p = await callToolAndParse(client, "sqlite_execute_code", {
+        code: `
+          const r1 = await sqlite.core.query("SELECT 1 AS num");
+          const r2 = await sqlite.core.readQuery("SELECT 1 AS num");
+          return { aliasRows: r1.rows, canonicalRows: r2.rows };
+        `,
+      });
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.aliasRows).toEqual(result.canonicalRows);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("top-level convenience alias: sqlite.listTables()", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const p = await callToolAndParse(client, "sqlite_execute_code", {
+        code: `
+          const tables = await sqlite.listTables();
+          return { success: true, tableCount: tables.tables?.length };
+        `,
+      });
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(typeof result.tableCount).toBe("number");
+      expect(result.tableCount as number).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  });
 });
 
 // =============================================================================
@@ -572,150 +608,6 @@ test.describe("Code Mode: Workflows", () => {
       expect(Object.keys(result).length).toBeLessThanOrEqual(5);
       for (const count of Object.values(result)) {
         expect(typeof count).toBe("number");
-      }
-    } finally {
-      await client.close();
-    }
-  });
-});
-
-// =============================================================================
-// API Discoverability: help(), method aliases, convenience aliases
-// =============================================================================
-
-test.describe("Code Mode: API Discoverability", () => {
-  test("sqlite.help() returns all expected groups", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: "return await sqlite.help();",
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      const groups = result.groups as string[];
-      expect(groups.length).toBe(isWasm ? 12 : 13);
-      const expected = isWasm
-        ? [
-            "core",
-            "json",
-            "text",
-            
-            "vector",
-            "admin",
-            "geo",
-            "introspection",
-            "migration",
-          ]
-        : [
-            "core",
-            "json",
-            "text",
-            
-            "vector",
-            "admin",
-            "transactions",
-            "geo",
-            "introspection",
-            "migration",
-          ];
-      for (const g of expected) {
-        expect(groups).toContain(g);
-      }
-      expect(
-        typeof result.totalMethods === "number" ||
-          result.totalMethods === undefined,
-      ).toBe(true);
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("sqlite.core.help() returns methods array", async ({}, testInfo) => {
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: "return await sqlite.core.help();",
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      expect(result.group).toBe("core");
-      const methods = result.methods as string[];
-      expect(Array.isArray(methods)).toBe(true);
-      expect(methods.length).toBeGreaterThan(0);
-      // Core should include these canonical methods
-      expect(methods).toContain("readQuery");
-      expect(methods).toContain("writeQuery");
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("method alias resolves: core.query() = core.readQuery()", async ({}, testInfo) => {
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `
-          const r1 = await sqlite.core.query("SELECT 1 AS num");
-          const r2 = await sqlite.core.readQuery("SELECT 1 AS num");
-          return { aliasRows: r1.rows, canonicalRows: r2.rows };
-        `,
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      expect(result.aliasRows).toEqual(result.canonicalRows);
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("top-level convenience alias: sqlite.listTables()", async ({}, testInfo) => {
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `
-          const tables = await sqlite.listTables();
-          return { success: true, tableCount: tables.tables?.length };
-        `,
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      expect(typeof result.tableCount).toBe("number");
-      expect(result.tableCount as number).toBeGreaterThan(0);
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("all groups return >0 methods from help()", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const code = isWasm
-        ? `
-          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
-          const results = {};
-          for (const g of groups) {
-            const h = await sqlite[g].help();
-            results[g] = h.methods.length;
-          }
-          return results;
-        `
-        : `
-          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
-          const results = {};
-          for (const g of groups) {
-            const h = await sqlite[g].help();
-            results[g] = h.methods.length;
-          }
-          return results;
-        `;
-      const p = await callToolAndParse(client, "sqlite_execute_code", { code });
-      expectSuccess(p);
-      const result = p.result as Record<string, number>;
-      expect(Object.keys(result).length).toBe(isWasm ? 12 : 13);
-      for (const [group, count] of Object.entries(result)) {
-        expect(count, `${group} should have >0 methods`).toBeGreaterThan(0);
       }
     } finally {
       await client.close();

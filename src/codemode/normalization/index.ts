@@ -177,6 +177,7 @@ export function normalizeParams(
       paramMapping,
       scope.preserveFilter,
       scope.isListTables,
+      scope.isCreateIndex,
       scope.isListViews,
       scope.isListVirtualTables,
     );

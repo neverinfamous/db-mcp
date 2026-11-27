@@ -226,13 +226,14 @@ test.describe("Errors: Text", () => {
       });
       const text = response.content[0]?.text;
       expect(text).toBeDefined();
-      // We just verify an error occurred — either raw MCP or structured
+      expect(text!.length).toBeGreaterThan(0);
+      // Verify an error occurred — either structured JSON failure or raw SDK Zod error
       try {
-        const parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
+        const parsed = JSON.parse(text!.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
         expect(parsed.success).toBe(false);
       } catch {
         // Raw MCP error string is also acceptable for invalid enum
-        expect(text).toContain("error");
+        expect(text!.toLowerCase()).toContain("error");
       }
     } finally {
       await client.close();

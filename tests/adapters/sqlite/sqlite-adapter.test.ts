@@ -213,8 +213,8 @@ describe("SqliteAdapter", () => {
       const tools = adapter.getToolDefinitions();
 
       expect(tools.length).toBeGreaterThan(0);
-      // Native adapter has 106 tools, WASM has 102
-      expect(tools.length).toBeGreaterThanOrEqual(102);
+      // Native adapter has 178 tools, WASM has 158
+      expect(tools.length).toBeGreaterThanOrEqual(158);
     });
 
     it("should have required tool properties", () => {

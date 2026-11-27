@@ -622,6 +622,23 @@ describe("Schema stress-test fixes", () => {
       expect(leadCustom2.success).toBe(true);
       expect(leadCustom2.sql).toContain('"aux_ci"."custom_name_key4" ON "ci_users" ("email", "name")');
 
+      // Single-array positional tuple preserves createIndex disambiguation
+      const singleArr1 = await api.schema.createIndex([
+        "idx_single_arr_1",
+        "main_idx_users",
+        ["email"],
+      ]);
+      expect(singleArr1.success).toBe(true);
+      expect(singleArr1.sql).toContain('"idx_single_arr_1" ON "main_idx_users" ("email")');
+
+      const singleArr2 = await api.schema.createIndex([
+        "main_idx_users",
+        "idx_single_arr_2",
+        ["name"],
+      ]);
+      expect(singleArr2.success).toBe(true);
+      expect(singleArr2.sql).toContain('"idx_single_arr_2" ON "main_idx_users" ("name")');
+
       // 4-arg nonexistent leading schema returns DATABASE_NOT_FOUND
       for (const badArgs of [
         ["no_such_db_xyz", "main_idx_users", "idx_bad_1", "email"],

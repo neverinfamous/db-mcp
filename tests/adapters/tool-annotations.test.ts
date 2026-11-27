@@ -39,7 +39,7 @@ function validateToolAnnotations(tool: ToolDefinition): string | null {
 }
 
 // =============================================================================
-// Native Adapter (better-sqlite3) — All 139+ tools
+// Native Adapter (better-sqlite3) — All 178 tools
 // =============================================================================
 
 describe("Tool Annotation Invariants (Native)", () => {
@@ -59,7 +59,7 @@ describe("Tool Annotation Invariants (Native)", () => {
   });
 
   it("should have tool definitions", () => {
-    expect(tools.length).toBeGreaterThan(100);
+    expect(tools.length).toBe(178);
   });
 
   it("every tool must have annotations defined", () => {
@@ -248,7 +248,7 @@ describe("Tool Annotation Invariants (WASM)", () => {
   });
 
   it("should have tool definitions", () => {
-    expect(tools.length).toBeGreaterThan(50);
+    expect(tools.length).toBe(158);
   });
 
   it("every WASM tool must have annotations defined", () => {

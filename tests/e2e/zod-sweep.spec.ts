@@ -368,6 +368,12 @@ test.describe("Zod Sweep: Dynamic Type Mismatches", () => {
       const { tools } = await client.listTools();
       expect(tools.length).toBeGreaterThan(0);
 
+      const builtInTools = new Set([
+        "server_info",
+        "server_health",
+        "list_adapters",
+      ]);
+
       for (const tool of tools) {
         const schema = tool.inputSchema as {
           properties?: Record<string, { type?: unknown }>;
@@ -401,9 +407,28 @@ test.describe("Zod Sweep: Dynamic Type Mismatches", () => {
         const response = await callToolRaw(client, tool.name, badArgs);
         const text = response.content[0]?.text ?? "";
         expect(
+          text.length,
+          `${tool.name}: empty error response payload`,
+        ).toBeGreaterThan(0);
+        expect(
           text,
           `${tool.name}: leaked raw -32602 error: ${text.slice(0, 200)}`,
         ).not.toContain("-32602");
+        const parsed: unknown = JSON.parse(
+          text.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        );
+        if (!builtInTools.has(tool.name)) {
+          expect(
+            parsed !== null &&
+              typeof parsed === "object" &&
+              !Array.isArray(parsed) &&
+              typeof Reflect.get(parsed, "success") === "boolean",
+            `${tool.name}: missing boolean success field in ${text.slice(0, 200)}`,
+          ).toBe(true);
+        }
       }
     } finally {
       await client.close();

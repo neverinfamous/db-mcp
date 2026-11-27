@@ -111,6 +111,7 @@ function handleBinaryDateOrSetSingleArg(
   paramMapping: string | string[] | undefined,
   preserveFilter: boolean,
   isListTables: boolean,
+  isCreateIndex: boolean,
   isListViews: boolean,
   isListVirtualTables: boolean,
 ): unknown {
@@ -124,7 +125,7 @@ function handleBinaryDateOrSetSingleArg(
     ) {
       return normalizeSingleArg(
         Array.from(arg), methodName, scopedKey, groupName,
-        paramMapping, preserveFilter, isListTables, isListViews, isListVirtualTables,
+        paramMapping, preserveFilter, isListTables, isCreateIndex, isListViews, isListVirtualTables,
       );
     }
     if (
@@ -183,6 +184,7 @@ export function normalizeSingleArg(
   paramMapping: string | string[] | undefined,
   preserveFilter: boolean,
   isListTables: boolean,
+  isCreateIndex: boolean,
   isListViews: boolean,
   isListVirtualTables: boolean,
 ): unknown {
@@ -201,7 +203,7 @@ export function normalizeSingleArg(
   if (unwrapped === null || isBinaryOrDateValue(unwrapped)) {
     return handleBinaryDateOrSetSingleArg(
       unwrapped, methodName, scopedKey, groupName, paramMapping,
-      preserveFilter, isListTables, isListViews, isListVirtualTables,
+      preserveFilter, isListTables, isCreateIndex, isListViews, isListVirtualTables,
     );
   }
   if (isNonArrayObject(unwrapped)) {
@@ -215,6 +217,7 @@ export function normalizeSingleArg(
     paramMapping,
     preserveFilter,
     isListTables,
+    isCreateIndex,
     isListViews,
     isListVirtualTables,
     (nextArg) =>
@@ -226,6 +229,7 @@ export function normalizeSingleArg(
         paramMapping,
         preserveFilter,
         isListTables,
+        isCreateIndex,
         isListViews,
         isListVirtualTables,
       ),
