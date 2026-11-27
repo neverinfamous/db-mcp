@@ -39,6 +39,7 @@ import {
   validateConvenienceTableExists,
 } from "./convenience-schemas.js";
 import { getDatabaseSchemas, isSpatialiteSystemTable } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   buildConvenienceWhereFilter,
@@ -271,6 +272,13 @@ async function executeTruncateTarget(
       rowsAffected: 0,
     };
   }
+  await assertNotShadowTableTarget(
+    adapter,
+    target.schema,
+    target.table,
+    input.table,
+    "truncate",
+  );
   const result = await adapter.executeWriteQuery(
     `DELETE FROM ${target.safeTable}`,
     [],

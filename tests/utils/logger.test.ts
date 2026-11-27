@@ -20,6 +20,7 @@ import {
   createModuleLogger,
   logger as defaultLogger,
 } from "../../src/utils/logger/index.js";
+import { redactString } from "../../src/utils/redaction.js";
 
 describe("Logger Security", () => {
   let logger: Logger;
@@ -532,6 +533,37 @@ describe("Logger Security", () => {
       expect(combined).toContain("[REDACTED]");
       expect(combined).toContain("[Circular]");
       expect(combined).toContain("42n");
+    });
+
+    it("redacts encryptionKey, privateKey, authKey, passwd, and database_url across Logger and redactString", () => {
+      logger.warning("Sensitive context keys", {
+        encryptionKey: "encSecret01",
+        encryption_key: "encSecret02",
+        privateKey: "privSecret03",
+        authKey: "authSecret04",
+        passwd: "passSecret05",
+        database_url: "sqlite:///secret06.db",
+      });
+
+      const combined = stderrOutput.join("\n");
+      for (const secret of [
+        "encSecret01",
+        "encSecret02",
+        "privSecret03",
+        "authSecret04",
+        "passSecret05",
+        "secret06",
+      ]) {
+        expect(combined).not.toContain(secret);
+      }
+
+      const cliErrorText =
+        'encryptionKey=val1 --encryption-key="val2" privateKey=val3 authKey=val4 passwd=val5 database_url=val6';
+      const redacted = redactString(cliErrorText);
+      for (const secret of ["val1", "val2", "val3", "val4", "val5", "val6"]) {
+        expect(redacted).not.toContain(secret);
+      }
+      expect(redacted).toContain("[REDACTED]");
     });
   });
 });

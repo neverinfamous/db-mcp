@@ -19,6 +19,7 @@ import {
   getDatabaseSchemas,
   isSpatialiteSystemTable,
 } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
 import {
   parseTableReference,
   unquoteIdentifier,
@@ -190,6 +191,12 @@ async function resolveAndValidateUpsertTarget(
         "SYSTEM_TABLE_PROTECTED",
       ),
     );
+  }
+
+  try {
+    await assertNotShadowTableTarget(adapter, target.schema, target.table, tableInput);
+  } catch (error: unknown) {
+    return upsertError(error);
   }
 
   return { ok: true, ...target };

@@ -15,7 +15,9 @@ import {
 import {
   registerPrometheusMetricsEndpoint,
   assertHttpBindIsSafe,
+  HttpTransport,
 } from "../../src/transports/http/transport.js";
+import { createServer } from "../../src/server/mcp-server.js";
 import {
   setupHostValidation,
   setupRateLimiting,
@@ -738,5 +740,48 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
         {} as McpServer,
       ),
     ).rejects.toThrow("Unsupported transport: sse (use 'http' for Streamable HTTP)");
+  });
+
+  it("fails closed when OAuth is enabled on HTTP transport without an explicit audience", async () => {
+    await expect(
+      startServerTransport(
+        {
+          name: "db-mcp",
+          version: "1.0.0",
+          transport: "http",
+          port: 0,
+          oauth: {
+            enabled: true,
+            authorizationServerUrl: "https://auth.example.com",
+          },
+          databases: [{ type: "sqlite", connectionString: ":memory:" }],
+        },
+        {} as McpServer,
+      ),
+    ).rejects.toThrow("OAuth audience must be explicitly configured");
+  });
+
+  it("deduplicates concurrent HttpTransport.stop() and DbMcpServer.shutdown() calls without ERR_SERVER_NOT_RUNNING", async () => {
+    const dbServer = createServer({
+      name: "test",
+      version: "1.0.0",
+      transport: "stdio",
+      databases: [],
+    });
+    await expect(Promise.all([dbServer.shutdown(), dbServer.shutdown()])).resolves.toBeDefined();
+
+    const transport = new HttpTransport({
+      port: 0,
+      host: "127.0.0.1",
+      noAuthEnforcement: true,
+      oauth: {
+        enabled: false,
+        authorizationServerUrl: "",
+        audience: "",
+      },
+    });
+    await transport.initialize({} as McpServer);
+    await transport.start();
+    await expect(Promise.all([transport.stop(), transport.stop()])).resolves.toBeDefined();
   });
 });

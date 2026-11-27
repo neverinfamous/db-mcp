@@ -729,6 +729,47 @@ describe("Schema Tables Hardening", () => {
       })) as { success: boolean };
       expect(dropParentVtable.success).toBe(true);
     });
+
+    it("protects virtual-table shadow tables across truncate, batch_insert, upsert, text_replace, and vector_delete", async () => {
+      await adapter.executeWriteQuery("CREATE VIRTUAL TABLE mut_fts USING fts5(body)");
+      await adapter.executeWriteQuery("INSERT INTO mut_fts(body) VALUES ('hello world')");
+
+      const truncateShadow = (await tools.get("sqlite_truncate")?.({
+        table: "MUT_FTS_DATA",
+      })) as { success: boolean; code?: string };
+      expect(truncateShadow.success).toBe(false);
+      expect(truncateShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const batchInsertShadow = (await tools.get("sqlite_batch_insert")?.({
+        table: "mut_fts_data",
+        rows: [{ id: 999, block: "bad" }],
+      })) as { success: boolean; code?: string };
+      expect(batchInsertShadow.success).toBe(false);
+      expect(batchInsertShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const upsertShadow = (await tools.get("sqlite_upsert")?.({
+        table: "mut_fts_data",
+        data: { id: 999, block: "bad" },
+      })) as { success: boolean; code?: string };
+      expect(upsertShadow.success).toBe(false);
+      expect(upsertShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const replaceShadow = (await tools.get("sqlite_text_replace")?.({
+        table: "mut_fts_config",
+        column: "k",
+        search: "version",
+        replacement: "broken",
+      })) as { success: boolean; code?: string };
+      expect(replaceShadow.success).toBe(false);
+      expect(replaceShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+
+      const vecDeleteShadow = (await tools.get("sqlite_vector_delete")?.({
+        table: "mut_fts_data",
+        ids: [1],
+      })) as { success: boolean; code?: string };
+      expect(vecDeleteShadow.success).toBe(false);
+      expect(vecDeleteShadow.code).toBe("SHADOW_TABLE_PROTECTED");
+    });
   });
 });
 

@@ -240,4 +240,16 @@ describe("disconnectSqliteDatabase", () => {
     existSpy.mockRestore();
     writeSpy.mockRestore();
   });
+
+  it("enforces PRAGMA trusted_schema = OFF on newly connected WASM databases", async () => {
+    const adapter = createMockAdapter();
+    const { db } = await connectSqliteDatabase(adapter as never, {
+      type: "sqlite",
+      filePath: ":memory:",
+    });
+
+    const pragmaResult = db.exec("PRAGMA trusted_schema");
+    expect(pragmaResult[0]?.values[0]?.[0]).toBe(0);
+    await disconnectSqliteDatabase(db, null);
+  });
 });

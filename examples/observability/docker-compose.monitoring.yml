@@ -1,25 +1,28 @@
 # Optional Monitoring Sidecar for db-mcp
 #
-# Adds Prometheus and Grafana alongside db-mcp for self-hosted monitoring.
+# Standalone local development observability stack (db-mcp + Prometheus + Grafana).
 # Grafana auto-provisions the Prometheus datasource and db-mcp dashboard.
+#
+# SECURITY WARNING: This file enables `--no-auth-enforcement` and uses an ephemeral
+# `/tmp/test.db` workspace on port 3120. Never pass `-f` with `docker-compose.prod.yml`
+# (the `db-mcp` service definition would overwrite production auth and volumes).
 #
 # Usage (standalone — create external network once, then build db-mcp from source):
 #   docker network create unified-database-ecosystem-net
 #   docker compose -f examples/observability/docker-compose.monitoring.yml up -d
 #
-# Usage (extending prod compose — single-source Datadog Docker AD v2):
-#   docker compose -f docker-compose.prod.yml -f examples/observability/docker-compose.monitoring.yml up -d
-#   Note: Docker Autodiscovery v2 labels on `db-mcp` are the single Datadog source
+# Datadog Agent Note:
+#   Docker Autodiscovery v2 labels on `db-mcp` are the single Datadog source
 #   (`reported_hostname: db-mcp-host`, `env:development`); never pair with static
 #   `openmetrics.d/conf.yaml`. Override `WINDOWS_HOST_IP` or `DD_REPORTED_HOSTNAME`
 #   if needed, or set `"openmetrics_endpoint": "http://db-mcp:3100/metrics"` when
 #   scraping a containerized HTTP server instead of the host stdio listener.
 #
-# Access:
-#   - db-mcp:     http://localhost:3120/health
-#   - Metrics:    http://localhost:3120/metrics
-#   - Prometheus: http://localhost:9099
-#   - Grafana:    http://localhost:3011 (admin/admin)
+# Access (loopback-bound):
+#   - db-mcp:     http://127.0.0.1:3120/health
+#   - Metrics:    http://127.0.0.1:3120/metrics
+#   - Prometheus: http://127.0.0.1:9099
+#   - Grafana:    http://127.0.0.1:3011 (admin/admin)
 
 services:
   db-mcp:
@@ -68,7 +71,7 @@ services:
         }]
       com.datadoghq.ad.logs: '[{"source":"db_mcp","service":"db-mcp"}]'
     ports:
-      - "3120:3100"
+      - "127.0.0.1:3120:3100"
     networks:
       - db-mcp-net
       - unified-database-ecosystem-net
@@ -93,7 +96,7 @@ services:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9099:9090"
+      - "127.0.0.1:9099:9090"
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 256m
@@ -124,7 +127,7 @@ services:
       - ./provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana-dashboard.json:/var/lib/grafana/dashboards/db-mcp.json:ro
     ports:
-      - "3011:3000"
+      - "127.0.0.1:3011:3000"
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 768m

@@ -26,6 +26,7 @@ import {
   getDatabaseSchemas,
   isSpatialiteSystemTable,
 } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
 
 import { parseTableReference, unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { normalizeBindValue as normalizeValue, getTableColumnMap, quoteWriteColumn, formatReturningColumn } from "./bind-values.js";
@@ -107,6 +108,11 @@ async function resolveAndValidateBatchTarget(
         ),
       ),
     };
+  }
+  try {
+    await assertNotShadowTableTarget(adapter, target.schema, target.table, tableInput);
+  } catch (error: unknown) {
+    return { ok: false, errorResponse: batchError(error) };
   }
   return { ok: true, target };
 }

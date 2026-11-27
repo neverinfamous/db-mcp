@@ -8,6 +8,8 @@ import {
 } from "./helpers.js";
 import { isJsonbSupported } from "../../json-utils.js";
 import { validateColumnExists } from "../column-validation.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -326,9 +328,18 @@ async function handleTextReplace(
       state,
       isCodeMode,
     );
-    if (tableCheck.table.toLowerCase().startsWith("sqlite_")) {
+    if (
+      tableCheck.table.toLowerCase().startsWith("sqlite_") ||
+      isSpatialiteSystemTable(tableCheck.table)
+    ) {
       throw new ValidationError("Cannot modify system tables");
     }
+    await assertNotShadowTableTarget(
+      adapter,
+      tableCheck.schema,
+      tableCheck.table,
+      state.tableStr,
+    );
 
     const table = formatRegexTable(state.tableStr, tableCheck);
     const existingColumns = await getTableColumnSet(adapter, tableCheck);

@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { McpServerConfigSchema } from "../../src/cli/schema.js";
-import { StartOptionsSchema, getSafeConfig } from "../../src/cli/core/start.js";
+import { StartOptionsSchema, getSafeConfig, resolveServerConfig } from "../../src/cli/core/start.js";
+import { bootstrapServer } from "../../src/server/bootstrap.js";
 import { setConfigValue } from "../../src/cli/core/config.js";
 import { loadConfigFile } from "../../src/cli/config-loader.js";
 
@@ -311,6 +312,34 @@ databases:
       expect(loadConfigFile()).toBeNull();
     } finally {
       process.chdir(origCwd);
+    }
+  });
+
+  it("fails closed when --encryption-key or DB_ENCRYPTION_KEY is used without better-sqlite3", async () => {
+    expect(() =>
+      resolveServerConfig({ sqlite: [":memory:"], encryptionKey: "top-secret-key" }, {}, {}),
+    ).toThrow("SQLCipher encryption is only supported with the native better-sqlite3 backend");
+
+    expect(() =>
+      resolveServerConfig({ encryptionKey: "top-secret-key" }, {}, {}),
+    ).toThrow("SQLCipher encryption is only supported with the native better-sqlite3 backend");
+
+    const prevKey = process.env["DB_ENCRYPTION_KEY"];
+    process.env["DB_ENCRYPTION_KEY"] = "env-secret-key";
+    try {
+      await expect(
+        bootstrapServer({
+          name: "test",
+          version: "1.0.0",
+          transport: "stdio",
+          databases: [{ type: "sqlite", connectionString: ":memory:" }],
+        }),
+      ).rejects.toThrow(
+        "SQLCipher encryption is only supported with the native better-sqlite3 backend",
+      );
+    } finally {
+      if (prevKey === undefined) delete process.env["DB_ENCRYPTION_KEY"];
+      else process.env["DB_ENCRYPTION_KEY"] = prevKey;
     }
   });
 });

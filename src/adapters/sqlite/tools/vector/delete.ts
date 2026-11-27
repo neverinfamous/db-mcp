@@ -24,7 +24,12 @@ import type {
 } from "../../../../types/index.js";
 import { destructive } from "../../../../utils/annotations.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
-import type { ErrorResponse } from "../../../../utils/errors/index.js";
+import {
+  ValidationError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
+import { isSpatialiteSystemTable } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
 import {
   extractDirectExplicitVectorSchema,
   extractExplicitVectorSchema,
@@ -35,6 +40,28 @@ import {
   VectorDeleteDirectValidationSchema,
   VectorDeleteOutputSchema,
 } from "../../schemas/vector.js";
+
+async function assertMutableVectorTarget(
+  adapter: SqliteAdapter,
+  resolvedTable: { schema?: string; table: string },
+  displayTable: string,
+): Promise<void> {
+  if (
+    resolvedTable.table.toLowerCase().startsWith("sqlite_") ||
+    isSpatialiteSystemTable(resolvedTable.table)
+  ) {
+    throw new ValidationError(
+      `Cannot modify system table '${displayTable}'`,
+      "SYSTEM_TABLE_PROTECTED",
+    );
+  }
+  await assertNotShadowTableTarget(
+    adapter,
+    resolvedTable.schema ?? "main",
+    resolvedTable.table,
+    displayTable,
+  );
+}
 
 function buildDeleteSql(state: VectorDeleteMutableState): string {
   return state.unsafeIntStrings.length > 0
@@ -60,6 +87,7 @@ async function verifyIdColumnIfStringMatchesName(
 async function executeDeleteWithRecovery(
   adapter: SqliteAdapter,
   state: VectorDeleteMutableState,
+  displayTable: string,
   isCodeMode: boolean,
 ): Promise<number | undefined> {
   let result;
@@ -70,10 +98,12 @@ async function executeDeleteWithRecovery(
       state.sqlParams,
     );
   } catch (error: unknown) {
+    const swapped = isCodeMode && (await tryResolveAttachedDeleteSwap(adapter, state));
+    if (swapped) {
+      await assertMutableVectorTarget(adapter, state.resolvedTable, displayTable);
+    }
     const recovered =
-      isCodeMode &&
-      ((await tryResolveAttachedDeleteSwap(adapter, state)) ||
-        (await tryResolveLeadingIdColFromIds(adapter, state)));
+      swapped || (isCodeMode && (await tryResolveLeadingIdColFromIds(adapter, state)));
     if (!recovered) throw error;
     await verifyIdColumnIfStringMatchesName(adapter, state);
     result = await adapter.executeWriteQuery(
@@ -95,10 +125,12 @@ async function executeDeleteWithRecovery(
       );
     }
   } catch (error: unknown) {
+    const swapped = isCodeMode && (await tryResolveAttachedDeleteSwap(adapter, state));
+    if (swapped) {
+      await assertMutableVectorTarget(adapter, state.resolvedTable, displayTable);
+    }
     const recovered =
-      isCodeMode &&
-      ((await tryResolveAttachedDeleteSwap(adapter, state)) ||
-        (await tryResolveLeadingIdColFromIds(adapter, state)));
+      swapped || (isCodeMode && (await tryResolveLeadingIdColFromIds(adapter, state)));
     if (!recovered) throw error;
     await verifyDeleteIdColumnExists(adapter, state);
     result = await adapter.executeWriteQuery(
@@ -140,6 +172,7 @@ async function handleVectorDelete(
       input.table,
       isCodeMode,
     );
+    await assertMutableVectorTarget(adapter, resolvedTable, input.table);
     const idColumn = await resolveVectorColumn(
       adapter,
       resolvedTable,
@@ -171,6 +204,7 @@ async function handleVectorDelete(
         if (!isCodeMode || !(await tryResolveAttachedDeleteSwap(adapter, state))) {
           throw error;
         }
+        await assertMutableVectorTarget(adapter, state.resolvedTable, input.table);
         await adapter.executeReadQuery(
           `SELECT ${state.idColumn} FROM ${state.table} LIMIT 0`,
           [],
@@ -183,11 +217,11 @@ async function handleVectorDelete(
     // [INVARIANT] Only run Code Mode positional schema-in-ids / idColumn-in-ids
     // heuristics when invoked via Code Mode; direct MCP calls pass explicit named
     // `ids` where elements like `"main"` or `"tag"` must be matched literally first.
-    if (isCodeMode) {
-      await tryResolveLeadingAttachedSchemaFromIds(adapter, state);
+    if (isCodeMode && (await tryResolveLeadingAttachedSchemaFromIds(adapter, state))) {
+      await assertMutableVectorTarget(adapter, state.resolvedTable, input.table);
     }
 
-    const deleted = await executeDeleteWithRecovery(adapter, state, isCodeMode);
+    const deleted = await executeDeleteWithRecovery(adapter, state, input.table, isCodeMode);
     return { success: true, deleted };
   } catch (error: unknown) {
     return await resolveVectorDatabaseNotFound(

@@ -62,6 +62,7 @@ export class DbMcpServer {
   private systemDb: SystemDb | null = null;
   private auditInterceptor: AuditInterceptor | null = null;
   private auditInitPromise: Promise<void> | null = null;
+  private shutdownPromise: Promise<void> | undefined;
   private transportHandle: ServerTransportHandle | undefined;
   private healthInterval: ReturnType<typeof setInterval> | undefined;
   private sessionServers = new Set<McpServer>();
@@ -300,9 +301,14 @@ export class DbMcpServer {
   }
 
   /**
-   * Gracefully shut down the server
+   * Gracefully shut down the server (idempotent for overlapping signals)
    */
   async shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.performShutdown();
+    return this.shutdownPromise;
+  }
+
+  private async performShutdown(): Promise<void> {
     logger.info("Shutting down db-mcp server...", { module: "SERVER" });
 
     if (this.auditInitPromise) {

@@ -41,7 +41,7 @@ async function executeStartAction(
     const { bootstrapServer } = await import("../../server/bootstrap.js");
     const server = await bootstrapServer(parsedConfig);
 
-    process.on("SIGINT", () => {
+    const handleSignal = (): void => {
       void server
         .shutdown()
         .then(() => {
@@ -50,17 +50,10 @@ async function executeStartAction(
         .catch((err: unknown) => {
           handleCliError(err, isJson);
         });
-    });
-    process.on("SIGTERM", () => {
-      void server
-        .shutdown()
-        .then(() => {
-          process.exit(ExitCode.SUCCESS);
-        })
-        .catch((err: unknown) => {
-          handleCliError(err, isJson);
-        });
-    });
+    };
+
+    process.on("SIGINT", handleSignal);
+    process.on("SIGTERM", handleSignal);
 
     await server.start();
 

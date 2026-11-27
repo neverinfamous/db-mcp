@@ -52,6 +52,7 @@ const FORMAT_EXCLUDED_CONTEXT_KEYS: ReadonlySet<string> = new Set([
 const SENSITIVE_KEYS = new Set([
   // Authentication credentials
   "password",
+  "passwd",
   "secret",
   "token",
   "authorization",
@@ -65,6 +66,14 @@ const SENSITIVE_KEYS = new Set([
   "credentials",
   "client_secret",
   "clientsecret",
+  "encryptionkey",
+  "encryption_key",
+  "privatekey",
+  "private_key",
+  "authkey",
+  "auth_key",
+  "database_url",
+  "databaseurl",
   // OAuth 2.1 configuration (may expose auth infrastructure)
   "issuer",
   "audience",

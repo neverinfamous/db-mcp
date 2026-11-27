@@ -151,6 +151,9 @@ export class HttpTransport {
   /** Sweep timer for session timeout cleanup */
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
 
+  /** In-flight stop promise so concurrent shutdown signals are idempotent */
+  private stopPromise: Promise<void> | null = null;
+
   constructor(config: HttpTransportConfig) {
     this.state = {
       config: {
@@ -272,6 +275,7 @@ export class HttpTransport {
       );
     }
 
+    this.stopPromise = null;
     return new Promise((resolve, reject) => {
       try {
         this.state.httpServer =
@@ -313,9 +317,14 @@ export class HttpTransport {
   }
 
   /**
-   * Stop the server and close all active sessions
+   * Stop the server and close all active sessions (idempotent for concurrent signals)
    */
   async stop(): Promise<void> {
+    this.stopPromise ??= this.performStop();
+    return this.stopPromise;
+  }
+
+  private async performStop(): Promise<void> {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
@@ -376,12 +385,15 @@ export class HttpTransport {
     }
 
     return new Promise((resolve, reject) => {
-      if (!this.state.httpServer) {
+      const server = this.state.httpServer;
+      if (!server?.listening) {
+        this.state.httpServer = null;
         resolve();
         return;
       }
 
-      this.state.httpServer.close((error) => {
+      this.state.httpServer = null;
+      server.close((error) => {
         if (error) {
           logger.error("Error stopping HTTP server", {
             code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
@@ -393,7 +405,7 @@ export class HttpTransport {
           resolve();
         }
       });
-      this.state.httpServer.closeIdleConnections();
+      server.closeIdleConnections();
     });
   }
 

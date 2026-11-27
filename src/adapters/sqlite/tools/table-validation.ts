@@ -6,12 +6,16 @@
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { QueryResult } from "../../../types/index.js";
-import { ResourceNotFoundError } from "../../../utils/errors/index.js";
+import {
+  ResourceNotFoundError,
+  ValidationError,
+} from "../../../utils/errors/index.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
+import { collectShadowTablesInSchema } from "./schema/system-filters.js";
 
 /**
  * Validate that a raw table or column reference does not contain null bytes,
@@ -219,4 +223,26 @@ export async function validateTableExists(
   }
 
   return resolvePreferredTableRow(tableCheck.rows, tableName, schema, table);
+}
+
+/**
+ * Reject direct data mutations targeting virtual-table shadow tables.
+ */
+export async function assertNotShadowTableTarget(
+  adapter: SqliteAdapter,
+  schemaName: string,
+  tableName: string,
+  displayTable: string,
+  action = "modify",
+): Promise<void> {
+  const shadowTablesLower = await collectShadowTablesInSchema(
+    adapter,
+    schemaName,
+  );
+  if (shadowTablesLower.has(tableName.toLowerCase())) {
+    throw new ValidationError(
+      `Cannot ${action} virtual-table shadow table '${displayTable}'`,
+      "SHADOW_TABLE_PROTECTED",
+    );
+  }
 }

@@ -15,8 +15,7 @@ async function registerDatabaseConfig(
   const existingKey = dbOpts["encryptionKey"];
   if (
     globalEncryptionKey &&
-    (typeof existingKey !== "string" || existingKey === "") &&
-    backend === "better-sqlite3"
+    (typeof existingKey !== "string" || existingKey === "")
   ) {
     dbOpts["encryptionKey"] = globalEncryptionKey;
   }

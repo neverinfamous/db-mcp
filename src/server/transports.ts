@@ -258,7 +258,7 @@ async function startHttp(
   const oauthConfig: HttpTransportConfig["oauth"] = {
     enabled: config.oauth?.enabled ?? false,
     authorizationServerUrl: config.oauth?.authorizationServerUrl ?? "",
-    audience: config.oauth?.audience ?? config.name,
+    audience: config.oauth?.audience ?? "",
   };
 
   if (config.oauth?.issuer !== undefined) {

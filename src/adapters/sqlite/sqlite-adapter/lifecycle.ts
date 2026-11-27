@@ -104,6 +104,7 @@ export async function connectSqliteDatabase(
     // SECURITY: operator-controlled only, never from user input
     const filePath = config.filePath ?? config.connectionString ?? ":memory:";
     const db = await openSqlJsDatabase(sqlJsInstance, filePath);
+    db.run("PRAGMA trusted_schema = OFF");
 
     if (config.options) {
       applyCommonPragmas(

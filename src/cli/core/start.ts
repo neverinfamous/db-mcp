@@ -239,6 +239,45 @@ function toExactMcpServerConfig(parsed: McpServerConfigType): McpServerConfig {
   };
 }
 
+function mergeDatabasesWithEncryption(
+  fileDatabases: DatabaseConfig[] | undefined,
+  envDatabases: DatabaseConfig[] | undefined,
+  cliDatabases: DatabaseConfig[] | undefined,
+  encryptionKey: string | undefined,
+): DatabaseConfig[] {
+  const merged = [
+    ...(fileDatabases ?? []),
+    ...(envDatabases ?? []),
+    ...(cliDatabases ?? []),
+  ].map((db) => ({
+    ...db,
+    ...(db.options ? { options: { ...db.options } } : {}),
+  }));
+
+  if (encryptionKey === undefined) return merged;
+
+  let hasNativeSqlite = false;
+  for (const db of merged) {
+    if (db.type !== "sqlite") continue;
+    if (db.options?.["backend"] !== "better-sqlite3") {
+      throw new Error(
+        "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
+      );
+    }
+    hasNativeSqlite = true;
+    db.options = {
+      ...db.options,
+      encryptionKey: db.options["encryptionKey"] ?? encryptionKey,
+    };
+  }
+  if (!hasNativeSqlite) {
+    throw new Error(
+      "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
+    );
+  }
+  return merged;
+}
+
 export function resolveServerConfig(
   rawOptions: unknown,
   fileConfig: McpServerConfigLayer,
@@ -300,6 +339,13 @@ export function resolveServerConfig(
         }
       : undefined;
 
+  const rawDatabases = mergeDatabasesWithEncryption(
+    fileConfig.databases,
+    envConfig.databases,
+    config.databases,
+    options.encryptionKey,
+  );
+
   const merged = {
     ...DEFAULT_SERVER_CONFIG,
     ...fileConfig,
@@ -307,11 +353,7 @@ export function resolveServerConfig(
     ...config,
     ...(mergedOauth ? { oauth: mergedOauth } : {}),
     ...(mergedAudit ? { audit: mergedAudit } : {}),
-    databases: [
-      ...(fileConfig.databases ?? []),
-      ...(envConfig.databases ?? []),
-      ...(config.databases ?? []),
-    ],
+    databases: rawDatabases,
   };
 
   return toExactMcpServerConfig(McpServerConfigSchema.parse(merged));
