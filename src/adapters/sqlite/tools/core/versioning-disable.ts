@@ -11,6 +11,7 @@ import {
   ConfigurationError,
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import { logger } from "../../../../utils/logger/index.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
@@ -177,31 +178,7 @@ async function inspectVersionTriggersForDrop(
   return { rawTriggerName, triggerNamesToDrop, savedTriggerSqls };
 }
 
-async function restoreTriggersAndRethrow(
-  adapter: SqliteAdapter,
-  safeSchema: string,
-  savedTriggerSqls: string[],
-  dropError: unknown,
-): Promise<never> {
-  await savedTriggerSqls.reduce<Promise<void>>(
-    async (chain, savedTriggerSql) => {
-      await chain;
-      try {
-        const qualifiedTriggerSql = savedTriggerSql.replace(
-          /^(\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?)/i,
-          (prefix: string) =>
-            savedTriggerSql.slice(prefix.length).startsWith(`${safeSchema}.`)
-              ? prefix
-              : `${prefix}${safeSchema}.`,
-        );
-        await adapter.executeWriteQuery(qualifiedTriggerSql);
-      } catch {
-        // Ignore restoration error
-      }
-    },
-    Promise.resolve(),
-  );
-
+function mapAndThrowDropColumnError(dropError: unknown): never {
   if (
     dropError instanceof DbMcpError &&
     dropError.code === "COLUMN_NOT_FOUND" &&
@@ -222,6 +199,41 @@ async function restoreTriggersAndRethrow(
   throw dropError;
 }
 
+async function restoreTriggersAndRethrow(
+  adapter: SqliteAdapter,
+  safeSchema: string,
+  savedTriggerSqls: string[],
+  dropError: unknown,
+): Promise<never> {
+  await savedTriggerSqls.reduce<Promise<void>>(
+    async (chain, savedTriggerSql) => {
+      await chain;
+      try {
+        const qualifiedTriggerSql = savedTriggerSql.replace(
+          /^(\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?)/i,
+          (prefix: string) =>
+            savedTriggerSql.slice(prefix.length).startsWith(`${safeSchema}.`)
+              ? prefix
+              : `${prefix}${safeSchema}.`,
+        );
+        await adapter.executeWriteQuery(qualifiedTriggerSql);
+      } catch (restoreErr: unknown) {
+        logger.warning("Failed to restore OCC trigger after disable failure", {
+          error:
+            restoreErr instanceof Error
+              ? restoreErr
+              : new Error(String(restoreErr)),
+        });
+      }
+    },
+    Promise.resolve(),
+  );
+
+  mapAndThrowDropColumnError(dropError);
+}
+
+let disableSavepointCounter = 0;
+
 async function dropTriggersAndVersionColumn(
   adapter: SqliteAdapter,
   safeSchema: string,
@@ -231,21 +243,43 @@ async function dropTriggersAndVersionColumn(
   hasVersionColumn: boolean,
   dropVersionColRef: string,
 ): Promise<void> {
-  await triggerNamesToDrop.reduce<Promise<void>>(async (chain, trig) => {
-    await chain;
-    const quotedTrig = quoteSingleIdentifier(trig);
-    await adapter.executeWriteQuery(
-      `DROP TRIGGER IF EXISTS ${safeSchema}.${quotedTrig};`,
-    );
-  }, Promise.resolve());
-
-  if (!hasVersionColumn) return;
+  const savepointName = `ver_disable_${String(Date.now())}_${String(++disableSavepointCounter)}`;
+  let hasSavepoint = false;
+  try {
+    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+    hasSavepoint = true;
+  } catch {
+    // Fall back to explicit trigger restoration when savepoints are unavailable
+  }
 
   try {
-    await adapter.executeWriteQuery(
-      `ALTER TABLE ${safeTable} DROP COLUMN ${dropVersionColRef};`,
-    );
+    await triggerNamesToDrop.reduce<Promise<void>>(async (chain, trig) => {
+      await chain;
+      const quotedTrig = quoteSingleIdentifier(trig);
+      await adapter.executeWriteQuery(
+        `DROP TRIGGER IF EXISTS ${safeSchema}.${quotedTrig};`,
+      );
+    }, Promise.resolve());
+
+    if (hasVersionColumn) {
+      await adapter.executeWriteQuery(
+        `ALTER TABLE ${safeTable} DROP COLUMN ${dropVersionColRef};`,
+      );
+    }
+
+    if (hasSavepoint) {
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+    }
   } catch (dropError: unknown) {
+    if (hasSavepoint) {
+      await adapter
+        .executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
+        .catch(() => undefined);
+      await adapter
+        .executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`)
+        .catch(() => undefined);
+      mapAndThrowDropColumnError(dropError);
+    }
     await restoreTriggersAndRethrow(
       adapter,
       safeSchema,

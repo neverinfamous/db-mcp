@@ -13,7 +13,6 @@ import { randomUUID } from "node:crypto";
 import { rm, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
 
 import { test, expect } from "@playwright/test";
 import {

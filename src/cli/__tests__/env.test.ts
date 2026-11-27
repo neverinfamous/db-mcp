@@ -118,4 +118,18 @@ describe("CLI Env Config Loader", () => {
     expect(config.oauth).toBeUndefined();
     expect(config.audit).toBeUndefined();
   });
+
+  it("should preserve fileConfig.audit defaults when AUDIT_LOG is set alone and allow AUDIT_BACKUP=false overrides", () => {
+    process.env["AUDIT_LOG"] = "/env/audit.db";
+    process.env["AUDIT_BACKUP"] = "false";
+    process.env["AUDIT_BACKUP_DATA"] = "false";
+    const config = loadEnvConfig();
+    expect(config.audit?.enabled).toBe(true);
+    expect(config.audit?.logPath).toBe("/env/audit.db");
+    expect(config.audit?.redact).toBeUndefined();
+    expect(config.audit?.auditReads).toBeUndefined();
+    expect(config.audit?.maxSizeBytes).toBeUndefined();
+    expect(config.audit?.backup?.enabled).toBe(false);
+    expect(config.audit?.backup?.includeData).toBe(false);
+  });
 });

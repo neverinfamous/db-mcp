@@ -1068,6 +1068,50 @@ describe("createVectorBatchStoreTool", () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe("DIMENSION_MISMATCH");
   });
+
+  it("should wrap WASM batch stores in a SAVEPOINT and roll back on failure", async () => {
+    const adapter = createMockAdapter();
+    adapter.getCapabilities.mockReturnValue({ transactions: false });
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      if (
+        sql &&
+        (sql.includes("type = 'shadow'") ||
+          sql.endsWith("WHERE type = 'table'") ||
+          sql.includes("'_version'"))
+      ) {
+        return { rows: [] };
+      }
+      return {
+        rows: [{ sql: "CREATE TABLE vecs (id, vector, meta, dimensions INTEGER DEFAULT 2)" }],
+      };
+    });
+    adapter.executeWriteQuery
+      .mockResolvedValueOnce({ rowsAffected: 0 }) // SAVEPOINT
+      .mockResolvedValueOnce({ rowsAffected: 1 }) // group 1 write
+      .mockRejectedValueOnce(new Error("UNIQUE constraint failed")); // group 2 write
+
+    const tool = createVectorBatchStoreTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "vecs",
+        idColumn: "id",
+        vectorColumn: "vector",
+        items: [
+          { id: 1, vector: [1, 0] },
+          { id: 2, vector: [0, 1], metadata: { meta: "a" } },
+        ],
+      },
+      ctx,
+    )) as any;
+
+    expect(result.success).toBe(false);
+    const writeSqls = adapter.executeWriteQuery.mock.calls.map(
+      (c: unknown[]) => String(c[0]),
+    );
+    expect(writeSqls.some((s) => s.startsWith("SAVEPOINT vec_batch_"))).toBe(true);
+    expect(writeSqls.some((s) => s.startsWith("ROLLBACK TO SAVEPOINT vec_batch_"))).toBe(true);
+    expect(writeSqls.some((s) => s.startsWith("RELEASE SAVEPOINT vec_batch_"))).toBe(true);
+  });
 });
 
 // =============================================================================

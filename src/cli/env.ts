@@ -7,9 +7,6 @@ import type {
   OAuthConfig,
 } from "../types/index.js";
 import type { AuditConfigLayer } from "../types/server.js";
-import {
-  DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-} from "../audit/types.js";
 
 const EnvSchema = z.object({
   MCP_HOST: z.string().optional(),
@@ -96,26 +93,27 @@ function parseAuditEnv(
   const auditReads = env.AUDIT_READS;
   const auditBackup = env.AUDIT_BACKUP;
   const auditBackupData = env.AUDIT_BACKUP_DATA;
+  const hasBackupEnabled =
+    auditBackup === "true" || auditBackup === "false";
+  const hasBackupData =
+    auditBackupData === "true" || auditBackupData === "false";
 
   if (
     !auditLog &&
     auditRedact === undefined &&
     auditReads === undefined &&
-    auditBackup !== "true" &&
-    auditBackupData !== "true"
+    !hasBackupEnabled &&
+    !hasBackupData
   ) {
     return undefined;
   }
 
-  const hasBackupCfg = auditBackup === "true" || auditBackupData === "true";
+  const hasBackupCfg = hasBackupEnabled || hasBackupData;
   return {
     ...(auditLog
       ? {
           enabled: true,
           logPath: auditLog,
-          redact: true,
-          auditReads: false,
-          maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
         }
       : {}),
     ...(auditRedact !== undefined ? { redact: auditRedact !== "false" } : {}),
@@ -124,8 +122,8 @@ function parseAuditEnv(
       : {}),
     ...(hasBackupCfg && {
       backup: {
-        ...(auditBackup === "true" ? { enabled: true } : {}),
-        ...(auditBackupData === "true" ? { includeData: true } : {}),
+        ...(hasBackupEnabled ? { enabled: auditBackup === "true" } : {}),
+        ...(hasBackupData ? { includeData: auditBackupData === "true" } : {}),
       },
     }),
   };

@@ -31,6 +31,7 @@ const FORBIDDEN_HOSTNAMES = new Set([
 
 export interface SafeRemoteUrlOptions {
   allowLoopback?: boolean | undefined;
+  allowHttp?: boolean | undefined;
 }
 
 interface ResolvedAddress {
@@ -45,13 +46,11 @@ interface ResolvedRemoteTarget {
   addresses: readonly ResolvedAddress[];
 }
 
-async function resolveAndValidateRemoteUrl(
-  rawUrl: string,
-  options: SafeRemoteUrlOptions = {},
-): Promise<ResolvedRemoteTarget> {
-  const allowLoopback = options.allowLoopback ?? false;
-  const url = new URL(rawUrl);
-
+function validateRemoteProtocolAndHost(
+  url: URL,
+  allowLoopback: boolean,
+  allowHttp: boolean,
+): string {
   if (url.username !== "" || url.password !== "") {
     throw new Error("Security: Remote URL must not contain credentials.");
   }
@@ -61,7 +60,10 @@ async function resolveAndValidateRemoteUrl(
   const hostIsLoopback = isLoopbackHost(host);
 
   if (url.protocol !== "https:") {
-    if (!(allowLoopback && url.protocol === "http:" && hostIsLoopback)) {
+    if (
+      url.protocol !== "http:" ||
+      (!allowHttp && !(allowLoopback && hostIsLoopback))
+    ) {
       throw new Error(
         `Security: Remote URL must use HTTPS (got ${url.protocol}).`,
       );
@@ -80,6 +82,17 @@ async function resolveAndValidateRemoteUrl(
       );
     }
   }
+  return cleanHost;
+}
+
+async function resolveAndValidateRemoteUrl(
+  rawUrl: string,
+  options: SafeRemoteUrlOptions = {},
+): Promise<ResolvedRemoteTarget> {
+  const allowLoopback = options.allowLoopback ?? false;
+  const allowHttp = options.allowHttp ?? false;
+  const url = new URL(rawUrl);
+  const cleanHost = validateRemoteProtocolAndHost(url, allowLoopback, allowHttp);
 
   if (isIP(cleanHost) !== 0) {
     if (
@@ -288,12 +301,14 @@ function executePinnedHttpGet(
 
 export interface SsrfSafeFetchOptions {
   allowLoopback?: boolean | undefined;
+  allowHttp?: boolean | undefined;
   timeoutMs?: number | undefined;
   maxBytes?: number | undefined;
 }
 
 export function createSsrfSafeFetch(options: SsrfSafeFetchOptions = {}) {
   const allowLoopback = options.allowLoopback ?? false;
+  const allowHttp = options.allowHttp ?? false;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 
@@ -306,7 +321,10 @@ export function createSsrfSafeFetch(options: SsrfSafeFetchOptions = {}) {
       signal?: AbortSignal;
     } = {},
   ): Promise<Response> => {
-    const target = await resolveAndValidateRemoteUrl(url, { allowLoopback });
+    const target = await resolveAndValidateRemoteUrl(url, {
+      allowLoopback,
+      allowHttp,
+    });
 
     const controller = new AbortController();
     const externalSignal = init.signal;

@@ -148,5 +148,31 @@ describe("CLI Start Command Logic", () => {
 
       expect(() => resolveServerConfig(rawOptions, fileConfig, {})).toThrow();
     });
+    it("should preserve fileConfig.audit.redact/auditReads/maxSizeBytes when AUDIT_LOG env is set", () => {
+      const fileConfig = {
+        audit: {
+          enabled: true,
+          logPath: "/file/audit.db",
+          redact: false,
+          auditReads: true,
+          maxSizeBytes: 20971520,
+          backup: { enabled: true, includeData: true },
+        },
+      };
+      const envConfig = {
+        audit: {
+          enabled: true,
+          logPath: "/env/audit.db",
+          backup: { enabled: false, includeData: false },
+        },
+      };
+      const config = resolveServerConfig({}, fileConfig, envConfig);
+      expect(config.audit?.logPath).toBe("/env/audit.db");
+      expect(config.audit?.redact).toBe(false);
+      expect(config.audit?.auditReads).toBe(true);
+      expect(config.audit?.maxSizeBytes).toBe(20971520);
+      expect(config.audit?.backup?.enabled).toBe(false);
+      expect(config.audit?.backup?.includeData).toBe(false);
+    });
   });
 });

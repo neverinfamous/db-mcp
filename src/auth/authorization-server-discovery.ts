@@ -7,12 +7,18 @@
  * @see https://datatracker.ietf.org/doc/html/rfc8414
  */
 
+import { isIP } from "node:net";
 import type {
   AuthorizationServerMetadata,
   AuthServerDiscoveryConfig,
 } from "./types.js";
 import { AuthServerDiscoveryError } from "./errors.js";
-import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
+import {
+  createSsrfSafeFetch,
+  isLoopbackHost,
+  isPrivateOrReservedIp,
+} from "./jwks-ssrf-guard.js";
+import { stripIpv6Decorations } from "./ssrf-ip-classifier.js";
 import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
 import { DbMcpError, ErrorCategory } from "../utils/errors/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
@@ -130,8 +136,10 @@ export class AuthorizationServerDiscovery {
     const parsedUrl = new URL(metadataUrl);
     const isConfiguredLoopback = isLoopbackHost(parsedUrl.hostname);
     const allowLoopback = isConfiguredLoopback;
+    const allowHttp = process.env["ALLOW_HTTP_DISCOVERY"] === "true";
     const safeFetch = createSsrfSafeFetch({
       allowLoopback,
+      allowHttp,
       timeoutMs: this.timeout,
       maxBytes: MAX_METADATA_BYTES,
     });
@@ -150,6 +158,75 @@ export class AuthorizationServerDiscovery {
     }
 
     return await response.json();
+  }
+
+  private validateMetadataEndpointUrl(
+    rawUrl: string,
+    fieldName: string,
+    allowHttpEnv?: "ALLOW_HTTP_JWKS",
+  ): void {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new DbMcpError(
+        `Invalid ${fieldName} URL format in authorization server metadata`,
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    if (parsed.username !== "" || parsed.password !== "") {
+      throw new DbMcpError(
+        `Metadata ${fieldName} must not contain credentials`,
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new DbMcpError(
+        `Metadata ${fieldName} must use HTTPS or HTTP (got ${parsed.protocol})`,
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    const authServerIsLoopback = isLoopbackHost(
+      new URL(this.authServerUrl).hostname,
+    );
+    const targetIsLoopback = isLoopbackHost(parsed.hostname);
+    const cleanHost = stripIpv6Decorations(parsed.hostname.toLowerCase()).replace(
+      /\.+$/,
+      "",
+    );
+    if (!authServerIsLoopback) {
+      if (
+        targetIsLoopback ||
+        cleanHost === "localhost" ||
+        cleanHost.endsWith(".localhost") ||
+        cleanHost.endsWith(".local") ||
+        cleanHost.endsWith(".internal") ||
+        cleanHost === "metadata" ||
+        cleanHost === "metadata.google.internal" ||
+        (isIP(cleanHost) !== 0 && isPrivateOrReservedIp(cleanHost))
+      ) {
+        throw new DbMcpError(
+          `Authorization server metadata cannot advertise a restricted or loopback ${fieldName} for a remote issuer`,
+          "AUTH_DISCOVERY_INVALID",
+          ErrorCategory.VALIDATION,
+        );
+      }
+    }
+    if (
+      parsed.protocol !== "https:" &&
+      !targetIsLoopback &&
+      process.env["ALLOW_HTTP_DISCOVERY"] !== "true" &&
+      (allowHttpEnv === undefined || process.env[allowHttpEnv] !== "true")
+    ) {
+      throw new DbMcpError(
+        `Metadata ${fieldName} must use HTTPS (got ${parsed.protocol})`,
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
   }
 
   private validateOptionalMetadataFields(
@@ -182,15 +259,10 @@ export class AuthorizationServerDiscovery {
           ErrorCategory.VALIDATION,
         );
       }
-      try {
-        new URL(m.registration_endpoint);
-      } catch {
-        throw new DbMcpError(
-          "Invalid field: registration_endpoint must be a valid URL",
-          "AUTH_DISCOVERY_INVALID",
-          ErrorCategory.VALIDATION,
-        );
-      }
+      this.validateMetadataEndpointUrl(
+        m.registration_endpoint,
+        "registration_endpoint",
+      );
     }
   }
 
@@ -230,7 +302,6 @@ export class AuthorizationServerDiscovery {
 
     try {
       new URL(m.issuer);
-      new URL(m.token_endpoint);
     } catch {
       throw new DbMcpError(
         "Invalid URL format in metadata fields",
@@ -238,6 +309,7 @@ export class AuthorizationServerDiscovery {
         ErrorCategory.VALIDATION,
       );
     }
+    this.validateMetadataEndpointUrl(m.token_endpoint, "token_endpoint");
 
     // Validate issuer matches the expected URL
     // Per RFC 8414 §3.3, issuer MUST be identical to the authorization server URL
@@ -252,38 +324,11 @@ export class AuthorizationServerDiscovery {
     }
 
     if (m.jwks_uri !== undefined) {
-      let jwksUrl: URL;
-      try {
-        jwksUrl = new URL(m.jwks_uri);
-      } catch {
-        throw new DbMcpError(
-          "Invalid jwks_uri URL format in authorization server metadata",
-          "AUTH_DISCOVERY_INVALID",
-          ErrorCategory.VALIDATION,
-        );
-      }
-      const authServerIsLoopback = isLoopbackHost(
-        new URL(this.authServerUrl).hostname,
+      this.validateMetadataEndpointUrl(
+        m.jwks_uri,
+        "jwks_uri",
+        "ALLOW_HTTP_JWKS",
       );
-      const jwksIsLoopback = isLoopbackHost(jwksUrl.hostname);
-      if (!authServerIsLoopback && jwksIsLoopback) {
-        throw new DbMcpError(
-          "Authorization server metadata cannot advertise a loopback jwks_uri for a remote issuer",
-          "AUTH_DISCOVERY_INVALID",
-          ErrorCategory.VALIDATION,
-        );
-      }
-      if (
-        jwksUrl.protocol !== "https:" &&
-        !jwksIsLoopback &&
-        process.env["ALLOW_HTTP_JWKS"] !== "true"
-      ) {
-        throw new DbMcpError(
-          `Metadata jwks_uri must use HTTPS (got ${jwksUrl.protocol})`,
-          "AUTH_DISCOVERY_INVALID",
-          ErrorCategory.VALIDATION,
-        );
-      }
     }
   }
 

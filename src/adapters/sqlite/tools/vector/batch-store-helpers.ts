@@ -425,6 +425,9 @@ export async function writeBatchGroupsTransactional(
       savepointName = `vec_batch_${String(Date.now())}_${String(++vectorBatchSavepointCounter)}`;
       await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
     }
+  } else {
+    savepointName = `vec_batch_${String(Date.now())}_${String(++vectorBatchSavepointCounter)}`;
+    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
   }
 
   let stored = 0;

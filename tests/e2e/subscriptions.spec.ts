@@ -129,9 +129,11 @@ test.describe("E2E MCP Subscriptions", () => {
       },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await expect
+      .poll(() => receivedNotifications, { timeout: 2500 })
+      .toContain("sqlite://tables");
 
-    // Should NOT receive notification
+    // Should NOT receive notification for unsubscribed sqlite://schema
     expect(receivedNotifications).not.toContain("sqlite://schema");
 
     await client.callTool({

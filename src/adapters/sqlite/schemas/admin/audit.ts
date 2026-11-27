@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { ErrorResponseFields } from "../../../../utils/errors/error-response-fields.js";
 
+const CANONICAL_INT_RE = /^-?(?:0|[1-9]\d*)$/;
+
 const coerceNumber = (val: unknown): unknown => {
+  if (val === undefined) return undefined;
   if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
+    const trimmed = val.trim();
+    if (!CANONICAL_INT_RE.test(trimmed)) return val;
+    const num = Number(trimmed);
+    return Number.isSafeInteger(num) ? num : val;
   }
   return val;
 };

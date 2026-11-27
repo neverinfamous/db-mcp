@@ -40,6 +40,8 @@ src/
 │       ├── audit-tools/            # Modular audit tools & `sqlite://audit` resource (6 tools + resource)
 │       ├── built-in-tools.ts       # Registration logic for server_info, server_health, list_adapters
 │       ├── help-resources.ts       # Registration logic for sqlite://help + 13 group help resources
+│       ├── index.ts                # Registration barrel re-exports
+│       ├── metrics-wrapper.ts      # Tool metrics recording wrapper
 │       └── observability-resources.ts  # Registration logic for observability resources (sqlite://metrics)
 │
 ├── types/                          # Core TypeScript types (barrel: types/index.ts)
@@ -86,15 +88,25 @@ src/
 │
 ├── utils/
 │   ├── annotations.ts              # MCP tool annotation helpers (readOnly, destructive hints)
+│   ├── conditions-polymorphism-helpers.ts  # Condition polymorphism coercion sub-helpers
 │   ├── conditions-polymorphism.ts  # Pure polymorphic conditions/whereClause normalizers (`resolveConditionsPolymorphism`, `applyConditionPolymorphism`, `isSetOrMap`, `isBinaryOrDateValue` — cycle-free utility shared by schema preprocessors & handlers)
+│   ├── health.ts                   # Shared health status builders
 │   ├── icons.ts                    # MCP icon definitions per tool group
+│   ├── identifiers-quoting.ts      # SQL identifier quoting & table reference parsing (`parseTableReference`, `splitDottedTableColumn`)
 │   ├── identifiers.ts              # SQL identifier validation/sanitization (table names, columns)
-│   ├── validate-json-path.ts       # JSONPath, aggregate function & safe expression validation (prefix, unbalanced brackets/quotes/parens, null bytes, unquoted negative array index, top-level comma/AS alias, and window/filter rejection)
 │   ├── progress-utils.ts           # MCP progress notification helpers
-│   ├── stream-utils.ts             # MCP streaming result chunks utility
+│   ├── redaction.ts                # Token/secret/connection-string log & output redaction
 │   ├── resource-annotations.ts     # MCP resource annotation helpers
-│   ├── where-clause.ts             # WHERE clause builder/validator (leading WHERE normalization, balanced-parentheses check, 64-bit BigInt & non-finite number & circular JSON rejection)
+│   ├── row-accessors.ts            # Type-safe row value accessors
+│   ├── security-utils.ts           # Allowed IO root parsing & security utilities
+│   ├── stream-utils.ts             # MCP streaming result chunks utility
+│   ├── tokens.ts                   # Token estimation helpers
+│   ├── type-guards.ts              # Runtime type guards (`isRecord`, etc.)
+│   ├── validate-json-path.ts       # JSONPath, aggregate function & safe expression validation (prefix, unbalanced brackets/quotes/parens, null bytes, unquoted negative array index, top-level comma/AS alias, and window/filter rejection)
 │   ├── validate-path.ts            # Path traversal validation (shared by attach_database, vacuum_into, dump)
+│   ├── where-clause-patterns.ts    # WHERE clause unsafe SQL pattern tables
+│   ├── where-clause.ts             # WHERE clause builder/validator (leading WHERE normalization, balanced-parentheses check, 64-bit BigInt & non-finite number & circular JSON rejection)
+│   ├── zod-helpers.ts              # Sentinel-free `buildValidatedPreprocessSchema()` Zod validation wrapper
 │   ├── index.ts                    # Barrel re-export
 │   ├── errors/                     # Error class hierarchy (see § Error Classes below)
 │   │   ├── base.ts                 # DbMcpError (abstract base) — auto-refines generic codes via suggestions
@@ -102,6 +114,9 @@ src/
 │   │   ├── classes.ts              # 14 concrete error subclasses
 │   │   ├── error-response-fields.ts # ErrorResponseFields mixin (SSoT, re-exported from format.ts)
 │   │   ├── format.ts               # formatHandlerError() — structured {success:false} builder
+│   │   ├── guards.ts               # Error code/category type guards
+│   │   ├── suggestions-query-runtime.ts # Query/runtime recovery suggestion builders
+│   │   ├── suggestions-validation-resource.ts # Validation/resource suggestion builders
 │   │   ├── suggestions.ts          # Error suggestion helpers (typo hints, table/column suggestions)
 │   │   └── index.ts                # Barrel
 │   └── logger/
@@ -122,6 +137,7 @@ src/
 │   │   └── index.ts                # Barrel
 │   ├── token-validator.ts          # JWT/JWKS token validation
 │   ├── jwks-ssrf-guard.ts          # DNS-pinned JWKS/discovery SSRF guard
+│   ├── ssrf-ip-classifier.ts       # IPv4/IPv6 loopback & private CIDR SSRF classifiers
 │   ├── scopes/                     # Scope parsing, enforcement (split from scopes.ts)
 │   │   ├── constants.ts            # Standard OAuth scope definitions (SCOPES, BASE_SCOPES)
 │   │   ├── display.ts              # Scope display name helpers

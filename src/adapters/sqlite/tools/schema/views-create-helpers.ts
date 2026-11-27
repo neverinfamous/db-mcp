@@ -304,20 +304,20 @@ export async function executeCreateOrReplaceView(
     // Fall back to explicit view/trigger restore when savepoints are unavailable
   }
 
-  if (replace) {
-    const backup = await backupAndDropExistingView(
-      adapter,
-      targetDb,
-      targetMaster,
-      actualViewName,
-      qualifiedTarget,
-    );
-    originalSql = backup.originalSql;
-    originalTriggers = backup.originalTriggers;
-    didDrop = backup.didDrop;
-  }
-
   try {
+    if (replace) {
+      const backup = await backupAndDropExistingView(
+        adapter,
+        targetDb,
+        targetMaster,
+        actualViewName,
+        qualifiedTarget,
+      );
+      originalSql = backup.originalSql;
+      originalTriggers = backup.originalTriggers;
+      didDrop = backup.didDrop;
+    }
+
     await adapter.executeQuery(sql);
 
     if (!viewExisted) {

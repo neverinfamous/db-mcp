@@ -447,6 +447,30 @@ describe("AuthorizationServerDiscovery", () => {
       await expect(disc.discover()).rejects.toThrow(AuthServerDiscoveryError);
     });
 
+    it("should reject non-HTTPS, credentialed, or SSRF registration_endpoint and token_endpoint URLs for remote issuers", async () => {
+      for (const badUrl of [
+        "javascript:alert(1)",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://127.0.0.1:8080/register",
+        "http://auth.example.com/insecure",
+        "https://user:pass@auth.example.com/register",
+      ]) {
+        stubHttpsJson({
+          ...VALID_METADATA,
+          registration_endpoint: badUrl,
+        });
+        const discReg = createDiscovery();
+        await expect(discReg.discover()).rejects.toThrow(AuthServerDiscoveryError);
+
+        stubHttpsJson({
+          ...VALID_METADATA,
+          token_endpoint: badUrl,
+        });
+        const discTok = createDiscovery();
+        await expect(discTok.discover()).rejects.toThrow(AuthServerDiscoveryError);
+      }
+    });
+
     it("should reject metadata responses exceeding 1 MB via Content-Length", async () => {
       const oversizedPayload = JSON.stringify({
         ...VALID_METADATA,
