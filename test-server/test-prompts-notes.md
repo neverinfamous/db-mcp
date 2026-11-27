@@ -70,7 +70,7 @@ These prompts format a structured request but require database tools to execute 
 **Expected Behavior:**
 
 - LLM receives schema and table list from test database
-- Should explain purpose of all 12 test tables and 1 view in pre-seeded `test.db` (or 21 tables, 3 FTS5 virtual tables, and 2 views after `reset-database.mjs`)
+- Should explain purpose of all 12 test tables and 1 view in pre-seeded `test.db` (or 21 tables and 2 views after `reset-database.mjs`; 3 FTS5 virtual tables and shadow tables are filtered out)
 - Should identify relationships (e.g., `test_orders.product_id` → `test_products.id`)
 
 ---

@@ -115,9 +115,10 @@ node dist/cli.js --transport stdio --sqlite-native :memory:
 Expected output:
 
 ```
-[db-mcp] Starting MCP server...
-[db-mcp] Registered adapter: Native SQLite Adapter (better-sqlite3) (sqlite:default)
-[db-mcp] Server started successfully
+[<timestamp>] [INFO] [SERVER] MCP Server initialized
+...
+[<timestamp>] [INFO] [SERVER] Registered adapter: Native SQLite Adapter (better-sqlite3) (sqlite:default)
+[<timestamp>] [INFO] [SERVER] db-mcp server started (stdio transport)
 ```
 
 Run the test suite:

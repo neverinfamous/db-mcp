@@ -167,7 +167,8 @@ test.describe("Payload Contracts: Transactions", () => {
       expect(rows.length).toBe(1);
       expect(rows[0].val).toBe("committed");
     } finally {
-      // Cleanup
+      // Rollback any open transaction before dropping cleanup table
+      await callToolAndParse(client, "sqlite_transaction_rollback", {});
       await callToolAndParse(client, "sqlite_drop_table", {
         table: "_e2e_txn_test",
       });
