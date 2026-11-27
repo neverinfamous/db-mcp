@@ -28,7 +28,7 @@ SQLite allows one writer at a time. To prevent `SQLITE_BUSY` errors and enable c
 
 SQLite uses flexible type affinity and disables foreign keys by default.
 
-- **Foreign Keys**: Execute `PRAGMA foreign_keys=ON;` on every connection (`db-mcp` enforces this per connection; standalone drivers do not persist it).
+- **Foreign Keys**: Execute `PRAGMA foreign_keys=ON;` on every connection (`db-mcp` only sets it when `options.foreignKeys` is configured; default SQLite and standalone connections keep it `OFF` unless executed explicitly).
 - **Strict Typing**: Use `STRICT` on `CREATE TABLE` (`strict: true` in `sqlite_create_table`) to reject affinity coercion bugs; use `ANY` only when you intentionally need untyped storage inside a `STRICT` table.
 - **Schema Migrations**: Because `ALTER TABLE` is limited, wrap complex table changes in a transaction (`CREATE TABLE new ...`, copy rows, `DROP TABLE old`, `ALTER TABLE new RENAME TO old`).
 - **Date/Time & Booleans**: Store timestamps as ISO-8601 `TEXT` or Unix `INTEGER` epoch seconds, and booleans as `INTEGER` (`0`/`1`).
