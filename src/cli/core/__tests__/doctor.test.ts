@@ -113,7 +113,7 @@ describe("CLI Doctor Command Logic", () => {
       const mockEnvResolver = vi.fn().mockReturnValue({});
       const mockDbChecker = vi
         .fn()
-        .mockResolvedValue(["Cannot access database at Bearer sk-db-access-secret"]);
+        .mockResolvedValue(["Cannot access database at file:///tmp/secret.db?key=my-db-secret&token=tok99"]);
 
       const report = await analyzeSetup(
         {},
@@ -124,7 +124,31 @@ describe("CLI Doctor Command Logic", () => {
 
       expect(report.valid).toBe(false);
       expect(report.exitCode).toBe(ExitCode.NOT_FOUND);
-      expect(report.errors.join("\n")).not.toContain("sk-db-access-secret");
+      expect(report.errors.join("\n")).not.toContain("my-db-secret");
+      expect(report.errors.join("\n")).not.toContain("tok99");
+      expect(report.errors.join("\n")).toContain("[REDACTED]");
+    });
+
+    it("should catch and redact envConfigResolver errors instead of rejecting", async () => {
+      const mockFileResolver = vi.fn().mockReturnValue({
+        databases: [{ type: "sqlite", connectionString: "/valid.db" }],
+      });
+      const mockEnvResolver = vi.fn().mockImplementation(() => {
+        throw new Error("Invalid env ALLOWED_IO_ROOTS with Bearer sk-env-secret-123");
+      });
+      const mockDbChecker = vi.fn().mockResolvedValue([]);
+
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker,
+      );
+
+      expect(report.valid).toBe(false);
+      expect(report.exitCode).toBe(ExitCode.VALIDATION);
+      expect(report.errors.join("\n")).toContain("Error loading environment configuration:");
+      expect(report.errors.join("\n")).not.toContain("sk-env-secret-123");
       expect(report.errors.join("\n")).toContain("[REDACTED]");
     });
   });

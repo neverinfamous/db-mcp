@@ -308,20 +308,35 @@ async function recoverWithExplicitColumn<
   );
   if (matchedCombinedSplit !== null) return matchedCombinedSplit;
 
-  await findFirstSequential(splits, async (split) => {
-    if (
-      (await validateConvenienceTableExists(adapter, split.table, true)) === null &&
-      (await isValidRecoveredCol(adapter, split.table, split.column))
-    ) {
-      CountCodeModeValidationSchema.parse({
-        ...input,
-        table: split.table,
-        column: split.column,
-        distinct: inputColumn,
-      });
-    }
-    return null;
-  });
+  if (input.distinct === undefined) {
+    const matchedDistinctSplit = await findFirstSequential(
+      splits,
+      async (split) => {
+        if (
+          (await validateConvenienceTableExists(adapter, split.table, true)) ===
+            null &&
+          (await isValidRecoveredCol(adapter, split.table, split.column))
+        ) {
+          const parsed = CountCodeModeValidationSchema.safeParse({
+            ...input,
+            table: split.table,
+            column: split.column,
+            distinct: inputColumn,
+          });
+          if (parsed.success) {
+            return {
+              ...input,
+              table: split.table,
+              column: split.column,
+              distinct: parsed.data.distinct,
+            };
+          }
+        }
+        return null;
+      },
+    );
+    if (matchedDistinctSplit !== null) return matchedDistinctSplit;
+  }
   return null;
 }
 

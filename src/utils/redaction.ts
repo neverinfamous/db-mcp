@@ -14,6 +14,7 @@ export const SENSITIVE_KEY_PATTERN = new RegExp(
 const TOKEN_PREFIX_REGEX = new RegExp(TOKEN_PREFIX_SOURCE, "gi");
 const SENSITIVE_VALUE_REGEX = new RegExp(KEY_VALUE_SOURCE, "gi");
 const URL_CREDENTIAL_REGEX = /(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
+const URL_QUERY_CREDENTIAL_REGEX = /([?&](?:password|secret|key|token)=)[^&\s'"#]+/gi;
 
 export const SENSITIVE_KEY_REGEX =
   /^(?:token|authorization|(?:hex)?rekey|hexkey|passphrase|cipher[_-]?key)$|(?:password|passwd|secret|credential|(?:api|private|encryption|auth|cipher|hex)[_-]?key|(?:access|refresh|auth|bearer|api)[_-]?token|database[_-]?url|jwks[_-]?uri)/i;
@@ -22,6 +23,7 @@ export const SENSITIVE_KEY_REGEX =
 export function redactString(value: string): string {
   return value
     .replace(URL_CREDENTIAL_REGEX, "$1[REDACTED]$2")
+    .replace(URL_QUERY_CREDENTIAL_REGEX, "$1[REDACTED]")
     .replace(TOKEN_PREFIX_REGEX, "[REDACTED]")
     .replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
 }

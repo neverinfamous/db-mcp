@@ -58,7 +58,15 @@ export async function analyzeSetup(
     exitCode = Math.max(exitCode, ExitCode.VALIDATION);
   }
   
-  const envConfig = envConfigResolver();
+  let envConfig: McpServerConfigLayer = {};
+  try {
+    envConfig = envConfigResolver();
+  } catch (err: unknown) {
+    const msg = redactString(err instanceof Error ? err.message : String(err));
+    report.errors.push(`Error loading environment configuration: ${msg}`);
+    hasErrors = true;
+    exitCode = Math.max(exitCode, ExitCode.VALIDATION);
+  }
 
   let parsedConfig: McpServerConfig | undefined;
   

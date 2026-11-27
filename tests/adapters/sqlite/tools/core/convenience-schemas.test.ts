@@ -350,6 +350,18 @@ describe("convenience-schemas", () => {
         {} as RequestContext,
       );
       expect(res2).toMatchObject({ success: true, count: 1 });
+
+      const bogusColRes = await countTool.handler(
+        { table: "orders.status", column: "bogus_col" },
+        { isCodeMode: true } as RequestContext,
+      );
+      expect(bogusColRes).toMatchObject({ success: false, code: "TABLE_NOT_FOUND" });
+
+      const recoveredDistinctRes = await countTool.handler(
+        { table: "orders.status", column: "true" },
+        { isCodeMode: true } as RequestContext,
+      );
+      expect(recoveredDistinctRes).toMatchObject({ success: true, count: 3 });
     });
   });
 });

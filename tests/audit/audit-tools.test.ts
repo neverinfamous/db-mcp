@@ -646,6 +646,29 @@ describe("Audit Backup Tool Hardening", () => {
       ]);
     });
 
+    it("parses unquoted identifiers containing $ in sqlite_audit_diff_backup", async () => {
+      const fakeManager = {
+        getSnapshot: vi.fn().mockResolvedValue({
+          metadata: { timestamp: "2026-01-01T00:00:00Z", target: "foo$bar" },
+          ddl: "CREATE TABLE foo$bar (id INT);",
+        }),
+      } as unknown as BackupManager;
+      const executeReadQuery = vi.fn().mockResolvedValue({
+        rows: [
+          { name: "foo$bar", type: "table", sql: "CREATE TABLE foo$bar (id INT)" },
+        ],
+      });
+      const adapters = new Map<string, DatabaseAdapter>([
+        ["default", { executeReadQuery } as unknown as DatabaseAdapter],
+      ]);
+      const handler = captureToolHandler((server) =>
+        registerDiffBackupTool(server, fakeManager, adapters),
+      );
+      const res = await handler({ filename: "dollar.snapshot.json.gz" });
+      expect(res.isError).toBeUndefined();
+      expect(res.structuredContent["diffs"]).toEqual([]);
+    });
+
     it("routes server admin and audit tools through auditInterceptor when wired", async () => {
       const around = vi.fn(
         async (

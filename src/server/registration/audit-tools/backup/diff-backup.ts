@@ -49,7 +49,7 @@ interface ParsedObjectDef {
 }
 
 const DDL_OBJECT_RE =
-  /^CREATE\s+(?:VIRTUAL\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(TABLE|INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"((?:""|[^"])+)"|`((?:``|[^`])+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*))/i;
+  /^CREATE\s+(?:VIRTUAL\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(TABLE|INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"((?:""|[^"])+)"|`((?:``|[^`])+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_$]*))/i;
 
 function parseSnapshotDdlObjects(
   snapshotDdl: string,
