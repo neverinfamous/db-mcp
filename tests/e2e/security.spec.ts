@@ -84,16 +84,48 @@ test.describe("HTTP Transport Security & Limits", () => {
   test("should ignore X-Forwarded-For for rate limiting when trustProxy is not enabled", async ({
     request,
   }) => {
-    // Send requests with X-Forwarded-For header — should be ignored since trustProxy defaults to false
-    // All requests should be tracked by socket IP, not the forwarded IP
-    const response = await request.get("/health", {
-      headers: { "X-Forwarded-For": "1.2.3.4" },
+    // Send two rate-limited POST /mcp requests with distinct X-Forwarded-For IPs.
+    // Because trustProxy defaults to false, both map to the same socket IP and decrement the same counter.
+    const r1 = await request.post("/mcp", {
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Forwarded-For": "1.2.3.4",
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "xff-test-1", version: "1.0" },
+        },
+      },
     });
-    expect(response.status()).toBe(200);
+    const r2 = await request.post("/mcp", {
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Forwarded-For": "5.6.7.8",
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "xff-test-2", version: "1.0" },
+        },
+      },
+    });
 
-    // Verify the response still works normally — the X-Forwarded-For header is simply ignored
-    const body = await response.json();
-    expect(body).toHaveProperty("status", "healthy");
+    const rem1 = Number(r1.headers()["ratelimit-remaining"]);
+    const rem2 = Number(r2.headers()["ratelimit-remaining"]);
+    expect(Number.isFinite(rem1)).toBe(true);
+    expect(Number.isFinite(rem2)).toBe(true);
+    expect(rem2).toBeLessThan(rem1);
   });
 
   test("should set Referrer-Policy header to no-referrer", async ({

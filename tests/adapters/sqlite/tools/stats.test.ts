@@ -3,7 +3,8 @@
  *
  * Tests for SQLite statistics tools:
  * basic stats, count, group by, histogram, percentile, correlation,
- * top N, distinct, summary, frequency, outliers, regression, hypothesis.
+ * top N, distinct, summary, frequency, outliers, regression, hypothesis,
+ * sample, and window functions (row_number, rank, lag_lead, running_total, moving_avg, ntile).
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";

@@ -410,28 +410,31 @@ describe("CodeModeSecurityManager", () => {
   describe("secret redaction & close", () => {
     it("redacts multiple secrets in codePreview, error, and stack", () => {
       const warnSpy = vi.spyOn(logger, "warning").mockImplementation(() => {});
-      const record = security.createExecutionRecord(
-        "const a = 'Bearer secretTokenOne'; const b = 'sk-secretTokenTwo';",
-        {
-          success: false,
-          error: "bad token=alphaSecret123 and password=betaSecret456",
-          stack: "at ghp_firstToken123\nat ghp_secondToken456",
-          metrics: { wallTimeMs: 1, cpuTimeMs: 1, memoryUsedMb: 0 },
-        },
-        false,
-      );
+      try {
+        const record = security.createExecutionRecord(
+          "const a = 'Bearer secretTokenOne'; const b = 'sk-secretTokenTwo';",
+          {
+            success: false,
+            error: "bad token=alphaSecret123 and password=betaSecret456",
+            stack: "at ghp_firstToken123\nat ghp_secondToken456",
+            metrics: { wallTimeMs: 1, cpuTimeMs: 1, memoryUsedMb: 0 },
+          },
+          false,
+        );
 
-      expect(record.codePreview).not.toContain("secretTokenOne");
-      expect(record.codePreview).not.toContain("secretTokenTwo");
+        expect(record.codePreview).not.toContain("secretTokenOne");
+        expect(record.codePreview).not.toContain("secretTokenTwo");
 
-      security.auditLog(record);
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      const [msg, ctx] = warnSpy.mock.calls[0] ?? [];
-      expect(msg).not.toContain("alphaSecret123");
-      expect(msg).not.toContain("betaSecret456");
-      expect((ctx as { stack?: string }).stack).not.toContain("ghp_firstToken123");
-      expect((ctx as { stack?: string }).stack).not.toContain("ghp_secondToken456");
-      warnSpy.mockRestore();
+        security.auditLog(record);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const [msg, ctx] = warnSpy.mock.calls[0] ?? [];
+        expect(msg).not.toContain("alphaSecret123");
+        expect(msg).not.toContain("betaSecret456");
+        expect((ctx as { stack?: string }).stack).not.toContain("ghp_firstToken123");
+        expect((ctx as { stack?: string }).stack).not.toContain("ghp_secondToken456");
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
 
     it("awaits in-flight lazy Redis initialization during close() with bounded socket options", async () => {

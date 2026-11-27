@@ -2,8 +2,7 @@
  * Payload Contract Tests: Virtual Tables, Views & Analysis
  *
  * Validates response shapes for:
- * list_virtual_tables, virtual_table_info, generate_series,
- * list_views, dbstat, vacuum.
+ * list_virtual_tables, generate_series, dbstat, vacuum.
  */
 
 import { test, expect } from "@playwright/test";

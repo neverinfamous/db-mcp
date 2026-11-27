@@ -187,38 +187,39 @@ describe("disconnectSqliteDatabase", () => {
   it("should close in-memory database without saving", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite", filePath: ":memory:" };
+    const writeSpy = vi.spyOn(fs.promises, "writeFile");
     const { db } = await connectSqliteDatabase(adapter as never, config);
 
-    // Should not throw
-    await disconnectSqliteDatabase(db, config);
+    await expect(disconnectSqliteDatabase(db, config)).resolves.toBeUndefined();
+    expect(writeSpy).not.toHaveBeenCalled();
   });
 
   it("should close database when config has no filePath", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite" };
+    const writeSpy = vi.spyOn(fs.promises, "writeFile");
     const { db } = await connectSqliteDatabase(adapter as never, config);
 
-    // Should not throw; no save attempt since filePath is undefined
-    await disconnectSqliteDatabase(db, config);
+    await expect(disconnectSqliteDatabase(db, config)).resolves.toBeUndefined();
+    expect(writeSpy).not.toHaveBeenCalled();
   });
 
   it("should close database when config is null", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite" };
+    const writeSpy = vi.spyOn(fs.promises, "writeFile");
     const { db } = await connectSqliteDatabase(adapter as never, config);
 
-    // Should not throw
-    await disconnectSqliteDatabase(db, null);
+    await expect(disconnectSqliteDatabase(db, null)).resolves.toBeUndefined();
+    expect(writeSpy).not.toHaveBeenCalled();
   });
 
   it("should save database to file if path is not :memory:", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite", filePath: "test.db" };
 
-    const existSpy = vi.spyOn(fs, "existsSync").mockReturnValue(false);
-    const readSpy = vi
-      .spyOn(fs.promises, "readFile")
-      .mockImplementation(() => undefined as any);
+    vi.spyOn(fs, "existsSync").mockReturnValue(false);
+    vi.spyOn(fs.promises, "readFile").mockImplementation(() => undefined as any);
     const writeSpy = vi
       .spyOn(fs.promises, "writeFile")
       .mockResolvedValue(undefined);
@@ -230,26 +231,20 @@ describe("disconnectSqliteDatabase", () => {
     await disconnectSqliteDatabase(db, config);
 
     expect(writeSpy).toHaveBeenCalled();
-
-    existSpy.mockRestore();
-    readSpy.mockRestore();
-    writeSpy.mockRestore();
   });
 
   it("should handle error when saving database to file", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite", filePath: "test.db" };
 
-    const existSpy = vi.spyOn(fs, "existsSync").mockReturnValue(false);
+    vi.spyOn(fs, "existsSync").mockReturnValue(false);
     const writeSpy = vi
       .spyOn(fs.promises, "writeFile")
       .mockRejectedValue(new Error("Save failed"));
 
     const { db } = await connectSqliteDatabase(adapter as never, config);
-    await disconnectSqliteDatabase(db, config); // Should log warning but not throw
-
-    existSpy.mockRestore();
-    writeSpy.mockRestore();
+    await expect(disconnectSqliteDatabase(db, config)).resolves.toBeUndefined();
+    expect(writeSpy).toHaveBeenCalledOnce();
   });
 
   it("enforces PRAGMA trusted_schema = OFF on newly connected WASM databases", async () => {

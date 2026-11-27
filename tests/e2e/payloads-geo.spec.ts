@@ -2,7 +2,7 @@
  * Payload Contract Tests: Geo Group
  *
  * Validates response shapes for WASM-accessible geo tools:
- * geo_distance, geo_nearby, geo_bounding_box.
+ * geo_distance, geo_nearby, geo_bounding_box, geo_cluster.
  */
 
 import { test, expect } from "@playwright/test";

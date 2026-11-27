@@ -4,12 +4,22 @@ import { ErrorResponseFields } from "../../../../utils/errors/error-response-fie
 const CANONICAL_INT_RE = /^-?(?:0|[1-9]\d*)$/;
 
 const coerceNumber = (val: unknown): unknown => {
-  if (val === undefined) return undefined;
+  if (val === undefined || val === null) return undefined;
   if (typeof val === "string") {
     const trimmed = val.trim();
     if (!CANONICAL_INT_RE.test(trimmed)) return val;
     const num = Number(trimmed);
     return Number.isSafeInteger(num) ? num : val;
+  }
+  return val;
+};
+
+const coerceBoolean = (val: unknown): unknown => {
+  if (val === undefined || typeof val === "boolean") return val;
+  if (typeof val === "string") {
+    const lower = val.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
   }
   return val;
 };
@@ -113,8 +123,8 @@ export const AuditRestoreBackupSchema = z
 export const AuditRestoreBackupValidationSchema = z
   .object({
     filename: z.string().min(1, "filename is required"),
-    dryRun: z.boolean().optional(),
-    dry_run: z.boolean().optional(),
+    dryRun: z.preprocess(coerceBoolean, z.boolean().optional()),
+    dry_run: z.preprocess(coerceBoolean, z.boolean().optional()),
   })
   .strict()
   .transform((data) => ({
@@ -174,7 +184,7 @@ export const AuditSearchValidationSchema = z
   .object({
     tool: z.string().optional(),
     category: z.enum(["read", "write", "admin", "auth", "error"]).optional(),
-    success: z.boolean().optional(),
+    success: z.preprocess(coerceBoolean, z.boolean().optional()),
     requestId: z.string().optional(),
     fromTimestamp: z.string().optional(),
     toTimestamp: z.string().optional(),

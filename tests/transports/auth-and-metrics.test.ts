@@ -2,12 +2,14 @@
  * HTTP Bearer Auth, Host Validation, Rate Limit & Stdio /metrics Tests
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import express from "express";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { clearToolScopes } from "../../src/auth/scopes/enforcement.js";
+import { clearToolScopeMap } from "../../src/auth/scope-map.js";
 import {
   applyAuthMiddleware,
   applyScopeEnforcementMiddleware,
@@ -78,6 +80,12 @@ async function withServer<T>(
 }
 
 describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearToolScopes();
+    clearToolScopeMap();
+  });
+
   it("enforces constant-time MCP_AUTH_TOKEN bearer auth with /health and /.well-known exempt", async () => {
     const token = "test-secret-token-at-least-32-chars";
     const app = express();
@@ -851,6 +859,5 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     await expect(dbServer.shutdown()).rejects.toThrow("close failed");
     expect(fakeClose).toHaveBeenCalledOnce();
     expect(closeSpy).toHaveBeenCalledOnce();
-    vi.restoreAllMocks();
   });
 });

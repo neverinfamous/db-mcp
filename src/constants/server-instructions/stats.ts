@@ -23,7 +23,7 @@ sqlite_stats_percentile({
 sqlite_stats_histogram({ table: "products", column: "price", buckets: 10 });
 sqlite_stats_correlation({ table: "data", column1: "x", column2: "y" }); // Pearson coefficient
 sqlite_stats_distinct({ table: "orders", column: "status" }); // distinct values
-sqlite_stats_sample({ table: "orders", sampleSize: 50 }); // random sample (aliases: method, fraction, percentage, strataColumn, seed)
+sqlite_stats_sample({ table: "orders", sampleSize: 50 }); // random sample (options: method, fraction, percentage, strataColumn, seed)
 sqlite_stats_sample({ table: "orders", fraction: 0.1, method: "systematic", seed: 42 }); // systematic sample with seed
 sqlite_stats_sample({ table: "orders", percentage: 25, method: "stratified", strataColumn: "status" }); // stratified sample
 sqlite_stats_summary({

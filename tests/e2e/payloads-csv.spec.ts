@@ -143,6 +143,8 @@ test.describe("Payload Contracts: CSV Tools", () => {
   });
 
   test("sqlite_create_csv_table with relative path → error", async ({}, testInfo) => {
+    if (!csvAvailable) test.skip();
+
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(
@@ -156,6 +158,8 @@ test.describe("Payload Contracts: CSV Tools", () => {
 
       // Should fail because relative paths are not supported
       expect(payload.success).toBe(false);
+      expect(payload.code).toBe("VALIDATION_ERROR");
+      expect(String(payload.error)).toContain("Relative path not supported");
     } finally {
       await client.close();
     }

@@ -1507,12 +1507,53 @@ describe("Admin Tools", () => {
         code?: string;
       };
 
-      expect(typeof result.success).toBe("boolean");
-      if (result.success) {
-        expect(result.path).toBe(uniquePath);
-      } else {
-        expect(typeof result.error).toBe("string");
-      }
+      expect(result.success).toBe(false);
+      expect(typeof result.error).toBe("string");
+    });
+  });
+
+  describe("audit schemas dual-contract coercion", () => {
+    it("accepts null limit/offset and coerces string booleans while rejecting invalid strings", async () => {
+      const {
+        AuditListBackupsValidationSchema,
+        AuditRestoreBackupValidationSchema,
+        AuditSearchValidationSchema,
+      } = await import("../../../../src/adapters/sqlite/schemas/admin/audit.js");
+
+      expect(
+        AuditListBackupsValidationSchema.parse({ limit: null, offset: null }),
+      ).toEqual({ limit: 10, offset: 0 });
+
+      expect(
+        AuditRestoreBackupValidationSchema.parse({
+          filename: "snap.db",
+          dryRun: "true",
+        }),
+      ).toEqual({ filename: "snap.db", dryRun: true });
+      expect(
+        AuditRestoreBackupValidationSchema.parse({
+          filename: "snap.db",
+          dry_run: "FALSE",
+        }),
+      ).toEqual({ filename: "snap.db", dryRun: false });
+      expect(() =>
+        AuditRestoreBackupValidationSchema.parse({
+          filename: "snap.db",
+          dryRun: "invalid",
+        }),
+      ).toThrow();
+
+      const searchParsed = AuditSearchValidationSchema.parse({
+        success: "true",
+        limit: null,
+        offset: null,
+      });
+      expect(searchParsed.success).toBe(true);
+      expect(searchParsed.limit).toBe(10);
+      expect(searchParsed.offset).toBe(0);
+      expect(() =>
+        AuditSearchValidationSchema.parse({ success: "notabool" }),
+      ).toThrow();
     });
   });
 
@@ -1544,9 +1585,7 @@ describe("Admin Tools", () => {
         wasmLimitation?: boolean;
       };
 
-      // Should return structured error (not throw)
-      expect(typeof result.success).toBe("boolean");
-      // In WASM mode: wasmLimitation error; in Native: file not found error
+      // Should return structured error (not throw) — WASM limitation or file not found
       expect(result.success).toBe(false);
     });
   });

@@ -2,7 +2,7 @@
  * FTS (Full-Text Search) Tools Tests
  *
  * Tests for SQLite FTS5 tools:
- * create, search, rebuild, match_info.
+ * create, search, rebuild, match_info, headline.
  *
  * Note: The test adapter uses NativeSqliteAdapter (better-sqlite3) which
  * includes FTS5 tools. The WASM adapter (sql.js) does NOT register FTS tools

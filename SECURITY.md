@@ -131,7 +131,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 
 > **⚠️ Reverse Proxy Note:** When `trustedProxyIps` (`HttpTransportConfig` programmatic option) is enabled, rate limiting uses the rightmost `X-Forwarded-For` IPs (up to the trusted proxy count). **Only configure `trustedProxyIps` when deploying behind a trusted reverse proxy** (e.g., nginx, Cloudflare Tunnel) that securely appends to the `X-Forwarded-For` header. Without a trusted proxy, clients can spoof this header to bypass rate limits. When `trustedProxyIps` is unconfigured (the default), `req.socket.remoteAddress` is used directly and behind a proxy all requests share the same source IP — apply rate limiting at the proxy layer instead.
 
-> **⚠️ Multi-Instance Deployments:** The default `express-rate-limit` in-memory store is per-process. In multi-instance deployments behind a load balancer, each instance maintains independent counters, effectively multiplying the rate limit by the number of instances. For production clusters, configure a shared rate limit store by providing a Redis store instance (e.g., `rate-limit-redis`).
+> **⚠️ Multi-Instance Deployments:** When `NODE_ENV=production`, both HTTP transport and Code Mode require `REDIS_URL` for distributed rate limiting and fail closed at startup if it is omitted (unless `FORCE_IN_MEMORY_RATE_LIMIT=true` is explicitly set). Configure `REDIS_URL` (`redis://...` or `rediss://...`) to enable the built-in Redis rate-limit store automatically across instances.
 
 ### **Session Management**
 
@@ -292,7 +292,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + `readOnly`/`read_only` aliases + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
 - [x] Code Mode execution timeout (30s hard limit)
 - [x] Code Mode RPC bridge quota enforcement (50 calls/execution)
-- [x] Code Mode Regex input truncation (10,000 chars) for ReDoS mitigation
+- [x] Code Mode source length limit (`maxCodeLength` = 50 KB rejected before isolate execution) and text regex VM timeouts / 10,000-row chunked batch processing
 - [x] Code Mode rate limiting (60 executions/min, enforced prior to code AST validation)
 - [x] LRU eviction algorithm for rate-limit map to prevent starvation DoS
 - [x] Code Mode result size limit (10 MB `maxResultSize` cap)

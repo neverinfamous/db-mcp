@@ -276,7 +276,9 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     adapter = createSqliteAdapter();
     await adapter.connect({ type: "sqlite" });
     await adapter.disconnect();
-    await adapter.disconnect();
+    await expect(adapter.disconnect()).resolves.toBeUndefined();
+    const health = await adapter.getHealth();
+    expect(health.connected).toBe(false);
   });
 
   it("ensureConnected should throw if db is null but connected is true", async () => {
