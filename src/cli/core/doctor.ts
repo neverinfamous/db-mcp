@@ -89,7 +89,7 @@ export async function analyzeSetup(
       if (accessibilityErrors.length > 0) {
         exitCode = Math.max(exitCode, ExitCode.NOT_FOUND);
         for (const errMsg of accessibilityErrors) {
-          report.errors.push(`database: ${errMsg}`);
+          report.errors.push(`database: ${redactString(errMsg)}`);
         }
         hasErrors = true;
       }

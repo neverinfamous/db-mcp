@@ -123,6 +123,11 @@ describe("scripts/run-checks.ts", () => {
       writeFileSync(statusFile, "{not-valid-json");
       expect(loadHealthStatus(statusFile)).toEqual({ lintOk: true, typecheckOk: true });
       expect(warnSpy).toHaveBeenCalledOnce();
+
+      writeFileSync(statusFile, "[]");
+      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: true, typecheckOk: true });
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy.mock.calls[1]?.[0]).toContain("Ignoring non-object health status");
     });
   });
 

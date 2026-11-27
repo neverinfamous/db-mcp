@@ -8,6 +8,7 @@ import { loadEnvConfig } from "../env.js";
 import { loadConfigFile } from "../config-loader.js";
 import { resolveServerConfig } from "../core/start.js";
 import { AuthStatusOptionsSchema } from "../core/auth.js";
+import { redactString } from "../../utils/redaction.js";
 
 function handleAuthStatusAction(rawOptions: unknown, command: Command): void {
   const { isJson, isInteractive, isQuiet } = getEnvironmentState(command);
@@ -39,7 +40,7 @@ function handleAuthStatusAction(rawOptions: unknown, command: Command): void {
           parsedConfig.oauth?.issuer ??
           parsedConfig.oauth?.authorizationServerUrl ??
           "(not configured)";
-        p.note(`Configured with issuer: ${issuerDisplay}`, "Status");
+        p.note(`Configured with issuer: ${redactString(issuerDisplay)}`, "Status");
       } else {
         p.log.warn("Authentication mode: " + pc.yellow("None (Open Access)"));
         p.note("The server is currently running with NO authentication.", "Status");

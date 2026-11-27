@@ -317,8 +317,12 @@ export function evictExpiredSession(
   sid: string,
   transport: StreamableHTTPServerTransport | undefined,
 ): void {
+  const sessionServer = state.sessionServers?.get(sid);
   if (transport && typeof transport.close === "function") {
     void Promise.resolve(transport.close()).catch(() => undefined);
+  }
+  if (sessionServer && typeof sessionServer.close === "function") {
+    void Promise.resolve(sessionServer.close()).catch(() => undefined);
   }
   state.transports.delete(sid);
   state.sessionOwners.delete(sid);

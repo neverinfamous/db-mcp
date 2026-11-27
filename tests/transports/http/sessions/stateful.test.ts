@@ -4,6 +4,7 @@ import {
   touchSession,
   setupStatefulEndpoints,
 } from "../../../../src/transports/http/sessions/stateful.js";
+import { evictExpiredSession } from "../../../../src/transports/http/sessions/stateful-helpers.js";
 import type { HttpTransportState } from "../../../../src/transports/http/types.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
@@ -431,6 +432,35 @@ describe("Stateful Sessions", () => {
           }),
         );
       });
+    });
+  });
+
+  describe("evictExpiredSession", () => {
+    it("closes isolated sessionServer even when transport is missing or does not invoke onclose", () => {
+      const sid1 = "00000000-0000-4000-8000-000000000101";
+      const sid2 = "00000000-0000-4000-8000-000000000102";
+      const sessionServer1 = {
+        close: vi.fn().mockResolvedValue(undefined),
+      } as unknown as Server;
+      const sessionServer2 = {
+        close: vi.fn().mockResolvedValue(undefined),
+      } as unknown as Server;
+      const silentTransport = { close: vi.fn() } as any;
+
+      mockState.sessionServers = new Map([
+        [sid1, sessionServer1],
+        [sid2, sessionServer2],
+      ]);
+      mockState.transports.set(sid2, silentTransport);
+
+      evictExpiredSession(mockState, sid1, undefined);
+      evictExpiredSession(mockState, sid2, silentTransport);
+
+      expect(sessionServer1.close).toHaveBeenCalledTimes(1);
+      expect(sessionServer2.close).toHaveBeenCalledTimes(1);
+      expect(silentTransport.close).toHaveBeenCalledTimes(1);
+      expect(mockState.sessionServers.size).toBe(0);
+      expect(mockState.transports.size).toBe(0);
     });
   });
 });

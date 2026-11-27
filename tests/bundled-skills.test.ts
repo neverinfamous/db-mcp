@@ -175,7 +175,7 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
           const mdContent = readFileSync(mdPath, "utf8");
           const mentionedFlags = new Set<string>();
           for (const spanText of extractCliFlagSpans(mdContent)) {
-            for (const flagMatch of spanText.matchAll(/(?:^|[\s,"'\[])(--[a-z][a-z0-9-]*)/g)) {
+            for (const flagMatch of spanText.matchAll(/(?:^|[\s,"'\[(])(--[a-z][a-z0-9-]*)/g)) {
               if (flagMatch[1] !== undefined) {
                 mentionedFlags.add(flagMatch[1]);
               }
@@ -217,7 +217,7 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
       const content = readFileSync(resolve(ROOT_DIR, docFile), "utf8");
       for (const spanText of extractCliFlagSpans(content)) {
         for (const flagMatch of spanText.matchAll(
-          /(?:^|[\s,"'\[])(--[a-z][a-z0-9-]*)/g,
+          /(?:^|[\s,"'\[(])(--[a-z][a-z0-9-]*)/g,
         )) {
           const flag = flagMatch[1];
           if (flag === undefined || EXTERNAL_TOOL_FLAGS.has(flag)) continue;

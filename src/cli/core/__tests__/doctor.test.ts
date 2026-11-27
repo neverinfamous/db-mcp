@@ -105,5 +105,27 @@ describe("CLI Doctor Command Logic", () => {
       expect(report.errors.join("\n")).not.toContain("supersecretkey");
       expect(report.errors.join("\n")).toContain("[REDACTED]");
     });
+
+    it("should redact secrets in database accessibility errors", async () => {
+      const mockFileResolver = vi.fn().mockReturnValue({
+        databases: [{ type: "sqlite", connectionString: "file:///tmp/secret.db?key=my-db-secret" }],
+      });
+      const mockEnvResolver = vi.fn().mockReturnValue({});
+      const mockDbChecker = vi
+        .fn()
+        .mockResolvedValue(["Cannot access database at Bearer sk-db-access-secret"]);
+
+      const report = await analyzeSetup(
+        {},
+        mockFileResolver,
+        mockEnvResolver,
+        mockDbChecker,
+      );
+
+      expect(report.valid).toBe(false);
+      expect(report.exitCode).toBe(ExitCode.NOT_FOUND);
+      expect(report.errors.join("\n")).not.toContain("sk-db-access-secret");
+      expect(report.errors.join("\n")).toContain("[REDACTED]");
+    });
   });
 });

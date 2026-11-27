@@ -200,7 +200,7 @@ export function loadHealthStatus(filePath: string): HealthStatus {
 
   try {
     const parsed: unknown = JSON.parse(rawText)
-    if (typeof parsed !== 'object' || parsed === null) {
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       console.warn(`⚠️  Ignoring non-object health status in ${filePath}`)
       return defaults
     }
