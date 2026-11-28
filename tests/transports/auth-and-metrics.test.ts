@@ -7,7 +7,7 @@ import express from "express";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { clearToolScopes } from "../../src/auth/scopes/enforcement.js";
 import { clearToolScopeMap } from "../../src/auth/scope-map.js";
 import {

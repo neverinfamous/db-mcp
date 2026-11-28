@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { DatabaseAdapter } from "../../adapters/database-adapter.js";
 import type { McpServerConfig, ToolFilterConfig } from "../../types/index.js";
 import { SERVER_ICONS } from "../../utils/icons.js";

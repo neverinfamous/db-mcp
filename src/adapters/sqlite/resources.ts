@@ -13,7 +13,7 @@ import {
   LOW_PRIORITY,
   ASSISTANT_FOCUSED,
 } from "../../utils/resource-annotations.js";
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError } from "@modelcontextprotocol/server";
 import yaml from "yaml";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
@@ -149,13 +149,13 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
       const regex = /^sqlite:\/\/table\/([^/]+)\/schema$/;
       const match = regex.exec(uri);
       if (!match?.[1]) {
-        throw new McpError(-32002, "Invalid table URI format");
+        throw new ProtocolError(-32002, "Invalid table URI format");
       }
       let tableName: string;
       try {
         tableName = decodeURIComponent(match[1]);
       } catch {
-        throw new McpError(-32002, "Invalid table name encoding in URI");
+        throw new ProtocolError(-32002, "Invalid table name encoding in URI");
       }
       try {
         const tableInfo = await adapter.describeTable(tableName);
@@ -176,9 +176,9 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
               error.code === "SQLITE_TABLE_NOT_FOUND")) ||
           /\b(?:not found|does not exist)\b/i.test(safeMsg);
         if (isResourceNotFound) {
-          throw new McpError(-32002, safeMsg);
+          throw new ProtocolError(-32002, safeMsg);
         }
-        throw new McpError(-32603, safeMsg);
+        throw new ProtocolError(-32603, safeMsg);
       }
     },
   };

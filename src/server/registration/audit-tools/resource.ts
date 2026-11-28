@@ -1,5 +1,5 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import type { BackupManager } from "../../../audit/backup-manager.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { metrics } from "../../../observability/metrics.js";
@@ -75,7 +75,7 @@ export function registerAuditResource(
         };
       } catch (error) {
         if (
-          error instanceof McpError ||
+          error instanceof ProtocolError ||
           error instanceof InsufficientScopeError
         ) {
           throw error;
@@ -84,8 +84,8 @@ export function registerAuditResource(
         const cleaned = sanitizeErrorMessage(redactString(rawMsg));
         const sanitized = sanitizePromptInjection(cleaned);
         const safeMsg = typeof sanitized === "string" ? sanitized : cleaned;
-        throw new McpError(
-          ErrorCode.InternalError,
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
           `Failed to read audit resource: ${safeMsg}`,
         );
       }

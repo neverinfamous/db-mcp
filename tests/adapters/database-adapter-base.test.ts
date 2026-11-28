@@ -17,7 +17,7 @@ import type {
   ToolGroup,
   RequestContext,
 } from "../../src/types/index.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 // We mock the implementations that the base class uses so we can observe calls
 vi.mock("../../src/adapters/registration/index.js", () => ({

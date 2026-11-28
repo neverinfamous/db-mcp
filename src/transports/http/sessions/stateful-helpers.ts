@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import { isInitializeRequest } from "@modelcontextprotocol/server";
 import { createModuleLogger } from "../../../utils/logger/index.js";
 import type { HttpTransportState } from "../types.js";
 import {
@@ -71,7 +71,7 @@ export function isNewSessionRequest(body: unknown): boolean {
 /** Execute a transport request while holding an in-flight session lock. */
 export async function runWithSessionLock(
   state: HttpTransportState,
-  transport: StreamableHTTPServerTransport,
+  transport: NodeStreamableHTTPServerTransport,
   sessionId: string | undefined,
   req: Request,
   res: Response,
@@ -200,7 +200,7 @@ export function reserveNewSessionSlot(
   };
 }
 
-/** Create a new StreamableHTTPServerTransport wired to state cleanup maps. */
+/** Create a new NodeStreamableHTTPServerTransport wired to state cleanup maps. */
 export function createSessionTransport(
   state: HttpTransportState,
   server: McpServer,
@@ -208,8 +208,8 @@ export function createSessionTransport(
   touchFn: (s: HttpTransportState, sid: string) => void,
   isolatedServer = false,
   onInitialized?: () => void,
-): StreamableHTTPServerTransport {
-  const newTransport = new StreamableHTTPServerTransport({
+): NodeStreamableHTTPServerTransport {
+  const newTransport = new NodeStreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: (sid: string) => {
       logger.info("HTTP session initialized", {
@@ -256,7 +256,7 @@ export function createSessionTransport(
 /** Connect a newly created transport to the shared McpServer under the connection mutex. */
 export async function connectSessionTransport(
   server: McpServer,
-  newTransport: StreamableHTTPServerTransport,
+  newTransport: NodeStreamableHTTPServerTransport,
 ): Promise<void> {
   const release = await connectionMutex.acquire();
   try {
@@ -315,7 +315,7 @@ export async function connectSessionTransport(
 export function evictExpiredSession(
   state: HttpTransportState,
   sid: string,
-  transport: StreamableHTTPServerTransport | undefined,
+  transport: NodeStreamableHTTPServerTransport | undefined,
 ): void {
   const sessionServer = state.sessionServers?.get(sid);
   if (transport && typeof transport.close === "function") {

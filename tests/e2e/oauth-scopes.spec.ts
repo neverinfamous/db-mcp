@@ -16,8 +16,8 @@ import { test, expect } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { Buffer } from "node:buffer";
 import * as jose from "jose";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { startServer, stopServer } from "./helpers.js";
 
 const MCP_PORT = 3157;

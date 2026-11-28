@@ -17,7 +17,7 @@ import {
   registerPromptImpl,
   type PromptRegistrationAdapter,
 } from "../../src/adapters/registration/prompts.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { getAuthContext } from "../../src/auth/auth-context.js";
 import { InsufficientScopeError } from "../../src/auth/errors.js";
 import { z } from "zod";
@@ -578,9 +578,9 @@ describe("registerPromptImpl", () => {
     expect(opts.icons).toEqual([{ src: "prompt.svg", theme: "light" }]);
   });
 
-  it("maps InvalidIdentifierError in prompt handlers to McpError InvalidParams (-32602)", async () => {
+  it("maps InvalidIdentifierError in prompt handlers to ProtocolError InvalidParams (-32602)", async () => {
     const { InvalidIdentifierError } = await import("../../src/utils/index.js");
-    const { McpError, ErrorCode } = await import("@modelcontextprotocol/sdk/types.js");
+    const { ProtocolError, ProtocolErrorCode } = await import("@modelcontextprotocol/server");
     const prompt: PromptDefinition = {
       name: "bad-ident-prompt",
       description: "Test",
@@ -593,8 +593,8 @@ describe("registerPromptImpl", () => {
     registerPromptImpl(adapter, server, prompt);
     const handler = server.registerPrompt.mock.calls[0]?.[2] as Function;
     await expect(handler({ table: "bad-table" })).rejects.toMatchObject({
-      code: ErrorCode.InvalidParams,
+      code: ProtocolErrorCode.InvalidParams,
     });
-    expect(McpError).toBeDefined();
+    expect(ProtocolError).toBeDefined();
   });
 });

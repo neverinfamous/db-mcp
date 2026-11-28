@@ -7,7 +7,7 @@
 
 import yaml from "yaml";
 import { test, expect } from "@playwright/test";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });

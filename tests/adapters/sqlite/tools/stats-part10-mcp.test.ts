@@ -15,9 +15,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
 import { createWindowNtileTool } from "../../../../src/adapters/sqlite/tools/stats/window/ntile.js";

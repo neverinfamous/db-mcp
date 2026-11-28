@@ -1,6 +1,6 @@
-import { McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ProtocolError } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { ResourceTemplate } from "@modelcontextprotocol/server";
 import type { ResourceDefinition, RequestContext } from "../../types/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
@@ -60,13 +60,13 @@ async function readAndSanitizeResource(
       ],
     };
   } catch (error: unknown) {
-    if (error instanceof McpError || error instanceof InsufficientScopeError) {
+    if (error instanceof ProtocolError || error instanceof InsufficientScopeError) {
       throw error;
     }
     const rawMsg = error instanceof Error ? error.message : String(error);
     const cleaned = sanitizeErrorMessage(redactString(rawMsg));
     const injected = sanitizePromptInjection(cleaned);
-    throw new McpError(
+    throw new ProtocolError(
       -32603,
       typeof injected === "string" ? injected : cleaned,
     );

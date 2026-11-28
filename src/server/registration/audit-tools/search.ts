@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { AuditInterceptor } from "../../../audit/interceptor.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { logger } from "../../../utils/logger/index.js";

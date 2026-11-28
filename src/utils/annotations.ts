@@ -8,7 +8,7 @@
  */
 
 import type { ToolAnnotations } from "../types/index.js";
-import type { ToolAnnotations as SDKToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolAnnotations as SDKToolAnnotations } from "@modelcontextprotocol/server";
 
 // =============================================================================
 // Base Annotation Presets

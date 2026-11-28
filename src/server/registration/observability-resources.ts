@@ -4,7 +4,7 @@
  * Registers the sqlite://metrics resource.
  */
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { stringify } from "yaml";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";

@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import {
   ERROR_CODES,
   createModuleLogger,
@@ -66,7 +66,7 @@ async function handleNewSessionRequest(
     return;
   }
   let sessionServer: McpServer | undefined;
-  let newTransport: StreamableHTTPServerTransport | undefined;
+  let newTransport: NodeStreamableHTTPServerTransport | undefined;
   try {
     sessionServer = state.config.serverFactory?.();
     const targetServer = sessionServer ?? server;
@@ -165,7 +165,7 @@ function validateSessionGetOrDelete(
   state: HttpTransportState,
   req: Request,
   res: Response,
-): { sessionId: string; httpTransport: StreamableHTTPServerTransport } | null {
+): { sessionId: string; httpTransport: NodeStreamableHTTPServerTransport } | null {
   const sessionId = extractSessionIdHeader(req);
   if (sessionId === undefined || !isValidSessionId(sessionId)) {
     res.status(400).send("Invalid or missing session ID");

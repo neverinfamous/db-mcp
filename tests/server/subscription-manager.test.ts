@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { SubscriptionManager } from "../../src/server/subscription-manager.js";
 import type { McpServerConfig } from "../../src/types/index.js";
 

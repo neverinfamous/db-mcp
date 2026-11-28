@@ -6,11 +6,11 @@ import {
 } from "../../../../src/transports/http/sessions/stateful.js";
 import { evictExpiredSession } from "../../../../src/transports/http/sessions/stateful-helpers.js";
 import type { HttpTransportState } from "../../../../src/transports/http/types.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { Server } from "@modelcontextprotocol/server";
 
-vi.mock("@modelcontextprotocol/sdk/server/streamableHttp.js", () => {
+vi.mock("@modelcontextprotocol/node", () => {
   return {
-    StreamableHTTPServerTransport: class MockTransport {
+    NodeStreamableHTTPServerTransport: class MockTransport {
       sessionId: string | undefined;
       onclose: any;
       private options: any;

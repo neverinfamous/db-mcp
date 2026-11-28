@@ -1,5 +1,5 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { PromptDefinition, RequestContext } from "../../types/index.js";
 import { getAuthContext } from "../../auth/auth-context.js";
@@ -151,19 +151,19 @@ export function registerPromptImpl(
       ) {
         const cleaned = sanitizeErrorMessage(redactString(error.message));
         const injected = sanitizePromptInjection(cleaned);
-        throw new McpError(
-          ErrorCode.InvalidParams,
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
           typeof injected === "string" ? injected : cleaned,
         );
       }
-      if (error instanceof McpError || error instanceof InsufficientScopeError) {
+      if (error instanceof ProtocolError || error instanceof InsufficientScopeError) {
         throw error;
       }
       const rawMsg = error instanceof Error ? error.message : String(error);
       const cleaned = sanitizeErrorMessage(redactString(rawMsg));
       const injected = sanitizePromptInjection(cleaned);
-      throw new McpError(
-        ErrorCode.InternalError,
+      throw new ProtocolError(
+        ProtocolErrorCode.InternalError,
         typeof injected === "string" ? injected : cleaned,
       );
     }

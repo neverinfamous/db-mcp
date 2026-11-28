@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { setupStatelessEndpoints } from "../../../../src/transports/http/sessions/stateless.js";
 import type { HttpTransportState } from "../../../../src/transports/http/types.js";
 
@@ -30,7 +30,7 @@ describe("Stateless Sessions", () => {
     } as unknown as HttpTransportState;
 
     vi.spyOn(
-      StreamableHTTPServerTransport.prototype,
+      NodeStreamableHTTPServerTransport.prototype,
       "handleRequest",
     ).mockRejectedValueOnce(new Error("stateless boom"));
 
@@ -83,10 +83,10 @@ describe("Stateless Sessions", () => {
     } as unknown as HttpTransportState;
 
     const handleSpy = vi
-      .spyOn(StreamableHTTPServerTransport.prototype, "handleRequest")
+      .spyOn(NodeStreamableHTTPServerTransport.prototype, "handleRequest")
       .mockResolvedValue(undefined);
     const closeSpy = vi
-      .spyOn(StreamableHTTPServerTransport.prototype, "close")
+      .spyOn(NodeStreamableHTTPServerTransport.prototype, "close")
       .mockResolvedValue(undefined);
 
     await setupStatelessEndpoints(mockState);

@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import {
   ERROR_CODES,
   createModuleLogger,
@@ -49,9 +49,9 @@ async function executeStatelessRequest(
     return;
   }
 
-  // [INVARIANT] @modelcontextprotocol/sdk StreamableHTTPServerTransport in stateless mode
+  // [INVARIANT] @modelcontextprotocol/sdk NodeStreamableHTTPServerTransport in stateless mode
   // forbids reuse across requests; instantiate a fresh transport per POST request.
-  const transport = new StreamableHTTPServerTransport({
+  const transport = new NodeStreamableHTTPServerTransport({
     enableJsonResponse: true,
   });
   transport.onclose ??= () => {

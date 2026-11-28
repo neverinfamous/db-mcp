@@ -6,7 +6,7 @@
  * tools, resources, prompts, subscriptions, and scope/error patches.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import type {
   McpServerConfig,
   ToolFilterConfig,

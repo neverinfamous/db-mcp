@@ -1,9 +1,9 @@
 import { test, expect } from "@playwright/test";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import {
   CallToolResultSchema,
   ProgressNotificationSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/server";
 import { createClient, getBaseURL } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });

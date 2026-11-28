@@ -1,8 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import {
-  SubscribeRequestSchema,
-  UnsubscribeRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+﻿import type { McpServer } from "@modelcontextprotocol/server";
 import { ValidationError } from "../utils/errors/classes.js";
 import type { McpServerConfig } from "../types/index.js";
 import { logger } from "../utils/logger/index.js";
@@ -23,18 +19,36 @@ function hasControlCharacters(value: string): boolean {
   return false;
 }
 
+/** [BOUNDARY] SDK v2 handler context: `sessionId` plus `http.req.headers` (web `Headers` or plain record). */
+interface SubscriptionRequestContext {
+  sessionId?: string | undefined;
+  http?: { req?: { headers?: unknown } | undefined } | undefined;
+}
+
+function readSessionHeader(headers: unknown): string | undefined {
+  if (typeof headers !== "object" || headers === null) return undefined;
+  const getter: unknown = Reflect.get(headers, "get");
+  if (typeof getter === "function") {
+    const value: unknown = getter.call(headers, "mcp-session-id");
+    return typeof value === "string" ? value : undefined;
+  }
+  const raw: unknown = Reflect.get(headers, "mcp-session-id");
+  if (Array.isArray(raw)) {
+    const first: unknown = raw[0];
+    return typeof first === "string" ? first : undefined;
+  }
+  return typeof raw === "string" ? raw : undefined;
+}
+
 function resolveSubscriptionSessionId(
-  extra: { sessionId?: string | undefined; requestInfo?: { headers?: Record<string, string | string[] | undefined> } | undefined },
+  extra: SubscriptionRequestContext,
   config: McpServerConfig,
 ): string | undefined {
   let sessionId =
     extra.sessionId ??
     (config.statelessHttp === true
       ? undefined
-      : extra.requestInfo?.headers?.["mcp-session-id"]);
-  if (Array.isArray(sessionId)) {
-    sessionId = sessionId[0];
-  }
+      : readSessionHeader(extra.http?.req?.headers));
   if (typeof sessionId !== "string" || sessionId.trim() === "") {
     sessionId = undefined;
   }
@@ -64,7 +78,7 @@ export class SubscriptionManager {
   public registerHandlers(config: McpServerConfig): void {
     // Handle subscribe request
     this.server.server.setRequestHandler(
-      SubscribeRequestSchema,
+      "resources/subscribe",
       (request, extra) => {
         const authCtx = getAuthContext();
         if (authCtx && !hasReadScope(authCtx.scopes)) {
@@ -99,7 +113,7 @@ export class SubscriptionManager {
 
     // Handle unsubscribe request
     this.server.server.setRequestHandler(
-      UnsubscribeRequestSchema,
+      "resources/unsubscribe",
       (request, extra) => {
         const authCtx = getAuthContext();
         if (authCtx && !hasReadScope(authCtx.scopes)) {

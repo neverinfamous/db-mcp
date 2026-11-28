@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { registerToolImpl } from "../../src/adapters/registration/tools.js";
 import { clearToolScopeMap } from "../../src/auth/scope-map.js";
 import { clearToolScopes } from "../../src/auth/scopes/enforcement.js";

@@ -17,9 +17,9 @@ vi.mock("node:fs", async () => {
   );
   return { ...actual, lstatSync, realpathSync, default: { ...actual, lstatSync, realpathSync } };
 });
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
 import {
   AnalyzeCsvSchemaCodeModeValidationSchema,
   CreateCsvTableCodeModeValidationSchema,

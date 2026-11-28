@@ -8,13 +8,13 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   CallToolResultSchema,
   ProgressNotificationSchema,
   ResourceUpdatedNotificationSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/server";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

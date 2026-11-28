@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { DatabaseAdapter } from "../../src/adapters/database-adapter.js";
 import type { BackupManager } from "../../src/audit/backup-manager.js";
 import {

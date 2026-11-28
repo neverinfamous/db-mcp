@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/server";
 import { randomUUID } from "node:crypto";
 import { getBaseURL } from "./helpers.js";
 

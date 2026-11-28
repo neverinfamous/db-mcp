@@ -4,8 +4,8 @@
  * Shared interfaces and constants for the HTTP transport module.
  */
 
-import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
 import type { AuthorizationServerDiscovery } from "../../auth/authorization-server-discovery.js";
 import type { TokenValidator } from "../../auth/token-validator.js";
@@ -168,11 +168,11 @@ export interface HttpTransportState {
   httpServer: http.Server | null;
 
   // Streamable HTTP session storage (stateful mode)
-  transports: Map<string, StreamableHTTPServerTransport>;
+  transports: Map<string, NodeStreamableHTTPServerTransport>;
   sessionServers?: Map<string, McpServer>;
 
   // Single transport for stateless mode
-  statelessTransport: StreamableHTTPServerTransport | null;
+  statelessTransport: NodeStreamableHTTPServerTransport | null;
 
   // Session ownership — maps sessionId → authenticated subject (req.auth.sub).
   // Used to verify that only the client that created a session can use it (H-2).
