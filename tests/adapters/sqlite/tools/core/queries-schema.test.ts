@@ -820,7 +820,6 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
               chunkSize: 2,
             },
           },
-          undefined,
           {
             onprogress: (p) => {
               progressEvents.push(p.progress);
