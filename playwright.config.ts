@@ -18,6 +18,10 @@ if (!fs.existsSync(".test-output")) {
 }
 fs.writeFileSync(emptyConfigPath, JSON.stringify({}));
 
+const WASM_PORT = Number(process.env["E2E_WASM_PORT"] ?? "3200");
+const NATIVE_PORT = Number(process.env["E2E_NATIVE_PORT"] ?? "3201");
+const AUTH_PORT = Number(process.env["E2E_AUTH_PORT"] ?? "3215");
+
 export default defineConfig({
   testDir: "./tests/e2e",
   globalTeardown: "./tests/e2e/global-teardown.ts",
@@ -39,7 +43,7 @@ export default defineConfig({
     {
       name: "wasm",
       use: {
-        baseURL: "http://127.0.0.1:3000",
+        baseURL: `http://127.0.0.1:${String(WASM_PORT)}`,
       },
       testIgnore: [
         /native\./,
@@ -57,14 +61,14 @@ export default defineConfig({
     {
       name: "native",
       use: {
-        baseURL: "http://127.0.0.1:3001",
+        baseURL: `http://127.0.0.1:${String(NATIVE_PORT)}`,
       },
       testIgnore: [/wasm\./, /auth\./, /rate-limiting\./],
     },
     {
       name: "auth",
       use: {
-        baseURL: "http://127.0.0.1:3015",
+        baseURL: `http://127.0.0.1:${String(AUTH_PORT)}`,
       },
       testMatch: /auth\.spec\.ts/,
     },
@@ -72,8 +76,8 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "node dist/cli.js -q --transport http --port 3000 --sqlite ./data/e2e-test.db --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-wasm.db",
-      url: "http://127.0.0.1:3000/health",
+        `node dist/cli.js -q --transport http --port ${String(WASM_PORT)} --sqlite ./data/e2e-test.db --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-wasm.db`,
+      url: `http://127.0.0.1:${String(WASM_PORT)}/health`,
       reuseExistingServer: process.env.PW_REUSE_SERVER === "true",
       timeout: 60_000,
       stdout: "pipe",
@@ -90,8 +94,8 @@ export default defineConfig({
     },
     {
       command:
-        "node dist/cli.js -q --transport http --port 3001 --sqlite-native ./data/e2e-native-test.db --csv --spatialite --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-native.db",
-      url: "http://127.0.0.1:3001/health",
+        `node dist/cli.js -q --transport http --port ${String(NATIVE_PORT)} --sqlite-native ./data/e2e-native-test.db --csv --spatialite --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-native.db`,
+      url: `http://127.0.0.1:${String(NATIVE_PORT)}/health`,
       reuseExistingServer: process.env.PW_REUSE_SERVER === "true",
       timeout: 60_000,
       stdout: "pipe",
@@ -113,8 +117,8 @@ export default defineConfig({
     },
     {
       command:
-        "node dist/cli.js -q --transport http --port 3015 --sqlite ./data/e2e-auth-test.db --config .test-output/empty-config.json --tool-filter +all",
-      url: "http://127.0.0.1:3015/health",
+        `node dist/cli.js -q --transport http --port ${String(AUTH_PORT)} --sqlite ./data/e2e-auth-test.db --config .test-output/empty-config.json --tool-filter +all`,
+      url: `http://127.0.0.1:${String(AUTH_PORT)}/health`,
       reuseExistingServer: process.env.PW_REUSE_SERVER === "true",
       timeout: 60_000,
       stdout: "pipe",

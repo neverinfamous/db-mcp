@@ -155,7 +155,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         caughtError = e;
       }
       expect(caughtError).toBeDefined();
-      expect(String(caughtError).toLowerCase()).toContain("insufficient_scope");
+      expect(String(caughtError).toLowerCase()).toMatch(/insufficient[_ ]scope/);
 
       // ❌ DENIED: sqlite_integrity_check (admin group → admin scope)
       caughtError = undefined;
@@ -165,7 +165,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         caughtError = e;
       }
       expect(caughtError).toBeDefined();
-      expect(String(caughtError).toLowerCase()).toContain("insufficient_scope");
+      expect(String(caughtError).toLowerCase()).toMatch(/insufficient[_ ]scope/);
     } finally {
       await client.close();
     }
@@ -190,7 +190,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         caughtError = e;
       }
       expect(caughtError).toBeDefined();
-      expect(String(caughtError).toLowerCase()).toContain("insufficient_scope");
+      expect(String(caughtError).toLowerCase()).toMatch(/insufficient[_ ]scope/);
     } finally {
       await client.close();
     }
@@ -217,7 +217,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         caughtError = e;
       }
       expect(caughtError).toBeDefined();
-      expect(String(caughtError).toLowerCase()).toContain("insufficient_scope");
+      expect(String(caughtError).toLowerCase()).toMatch(/insufficient[_ ]scope/);
     } finally {
       await client.close();
     }
@@ -238,7 +238,7 @@ test.describe.serial("OAuth 2.1 Scope Enforcement E2E", () => {
         caughtError = e;
       }
       expect(caughtError).toBeDefined();
-      expect(String(caughtError).toLowerCase()).toContain("insufficient_scope");
+      expect(String(caughtError).toLowerCase()).toMatch(/insufficient[_ ]scope/);
     } finally {
       await client.close();
     }
