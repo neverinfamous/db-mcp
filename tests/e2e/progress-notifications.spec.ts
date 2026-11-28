@@ -1,9 +1,5 @@
 import { test, expect } from "@playwright/test";
 import type { Client } from "@modelcontextprotocol/client";
-import {
-  CallToolResultSchema,
-  ProgressNotificationSchema,
-} from "@modelcontextprotocol/server";
 import { createClient, getBaseURL } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
@@ -22,7 +18,7 @@ test.describe("Progress Notifications (Transport Layer)", () => {
   test("sqlite_read_query emits progress events when stream=true", async () => {
     const notifications: Array<{ progress: number; total?: number }> = [];
 
-    client.setNotificationHandler(ProgressNotificationSchema, (notif) => {
+    client.setNotificationHandler("notifications/progress", (notif) => {
       const p = notif.params;
       notifications.push(
         p.total !== undefined
@@ -41,7 +37,6 @@ test.describe("Progress Notifications (Transport Layer)", () => {
           chunkSize: 1, // small chunk size to guarantee multiple progress events
         },
       },
-      CallToolResultSchema,
       {
         onprogress: () => {},
       }

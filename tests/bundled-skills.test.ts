@@ -8,7 +8,15 @@
 
 import { describe, it, expect } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { SkillsClient } from "@modelcontextprotocol/client/ext/skills";
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
+import {
+  resolveBundledSkillsDir,
+  loadBundledSkillCatalog,
+} from "../src/server/bundled-skills.js";
 import { createSqliteAdapter } from "../src/adapters/sqlite/sqlite-adapter.js";
 import { createNativeSqliteAdapter } from "../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { getToolGroup } from "../src/filtering/tool-filter.js";
@@ -100,8 +108,8 @@ function collectAllRegisteredCliFlags(): Set<string> {
   return registeredFlags;
 }
 
-describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
-  it("package.json files array explicitly packages bundled skills without exposing skills/datadog", () => {
+describe("Bundled Skills (skills/sqlite, skills/opentelemetry, skills/datadog)", () => {
+  it("package.json files array explicitly packages all bundled skills without blanket skills/", () => {
     const pkg = JSON.parse(
       readFileSync(resolve(ROOT_DIR, "package.json"), "utf8"),
     ) as { files?: string[] };
@@ -110,9 +118,10 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
     expect(pkg.files).toContain("dist");
     expect(pkg.files).toContain("skills/sqlite");
     expect(pkg.files).toContain("skills/opentelemetry");
+    expect(pkg.files).toContain("skills/datadog");
+    expect(pkg.files).toContain("skills/README.md");
     expect(pkg.files).not.toContain("skills");
     expect(pkg.files).not.toContain("skills/");
-    expect(pkg.files).not.toContain("skills/datadog");
   });
 
   for (const skillName of BUNDLED_SKILLS) {
@@ -293,5 +302,97 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry)", () => {
         nativeConnected ? nativeAdapter.disconnect() : Promise.resolve(),
       ]);
     }
+  });
+});
+
+describe("Bundled SEP-2640 Skills over MCP", () => {
+  const EXPECTED_MCP_SKILLS = ["sqlite", "opentelemetry", "datadog"] as const;
+
+  it("resolves the bundled skills directory containing sqlite/SKILL.md", () => {
+    const dir = resolveBundledSkillsDir();
+    expect(dir).toBeDefined();
+    expect(dir).toMatch(/skills$/);
+  });
+
+  it("degrades gracefully when given a nonexistent skills directory", async () => {
+    const catalog = await loadBundledSkillCatalog("/nonexistent/skills/directory/path");
+    expect(catalog).toBeUndefined();
+  });
+
+  it("loads every bundled skill without SEP-2640 warnings", async () => {
+    const dir = resolveBundledSkillsDir();
+    expect(dir).toBeDefined();
+    if (dir === undefined) return;
+    const warnings: string[] = [];
+    const catalog = await loadSkills(dir, {
+      onWarning: (w) => warnings.push(`${w.path}: ${w.message}`),
+    });
+    expect(warnings).toEqual([]);
+    const uris = catalog.entries.map((e) => e.uri);
+    for (const name of EXPECTED_MCP_SKILLS) {
+      expect(uris).toContain(`skill://${name}/SKILL.md`);
+    }
+    for (const entry of catalog.entries) {
+      expect(entry.frontmatter.description.length).toBeLessThanOrEqual(1024);
+    }
+  });
+
+  it("serves skills/list, skills/get, and verified skill:// reads via SkillsClient", async () => {
+    const catalog = await loadBundledSkillCatalog();
+    expect(catalog).toBeDefined();
+    if (catalog === undefined) return;
+
+    const server = new McpServer(
+      { name: "db-mcp", version: "1.0.0" },
+      { capabilities: { resources: { subscribe: true } } },
+    );
+    catalog.attach(server);
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-skills-client", version: "1.0.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const skillsClient = new SkillsClient(client);
+      expect(skillsClient.supported).toBe(true);
+
+      const listing = await skillsClient.list();
+      expect(listing.invalid).toEqual([]);
+      const skill = listing.skills.find((s) => s.uri === "skill://sqlite/SKILL.md");
+      expect(skill).toBeDefined();
+      if (skill === undefined) return;
+
+      const fetched = await skillsClient.get("skill://sqlite/SKILL.md");
+      expect(fetched.skill.frontmatter.name).toBe("sqlite");
+
+      const file = await skillsClient.read(skill);
+      expect(file.verified).toBe(true);
+      expect(file.body.length).toBeGreaterThan(0);
+
+      const resources = await client.listResources();
+      expect(resources.resources.map((r) => r.uri)).toContain("skill://sqlite/SKILL.md");
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+  });
+
+  it("keeps every bundled skill file free of machine-local paths", () => {
+    const dir = resolveBundledSkillsDir();
+    expect(dir).toBeDefined();
+    if (dir === undefined) return;
+    const forbidden = /[A-Za-z]:\\Users\\|\/Users\/(?!me\/)[a-z]|\/home\/[a-z]|\/mnt\/[a-z]\/Users\//i;
+    const offenders: string[] = [];
+    const walk = (current: string): void => {
+      for (const item of readdirSync(current, { withFileTypes: true })) {
+        const full = join(current, item.name);
+        if (item.isDirectory()) {
+          walk(full);
+        } else if (/\.(md|py|json|ya?ml|txt|csv)$/i.test(item.name)) {
+          if (forbidden.test(readFileSync(full, "utf8"))) offenders.push(full);
+        }
+      }
+    };
+    walk(dir);
+    expect(offenders).toEqual([]);
   });
 });

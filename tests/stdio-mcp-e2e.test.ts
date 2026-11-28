@@ -10,11 +10,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import {
-  CallToolResultSchema,
-  ProgressNotificationSchema,
-  ResourceUpdatedNotificationSchema,
-} from "@modelcontextprotocol/server";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -232,7 +227,7 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
       // stdio tools (e.g. sqlite_read_query stream) coalesce notifications and response into one pipe chunk
       // under load, synchronous _onresponse deletion drops queued _onprogress callbacks.
       let activeEvents: Array<{ progress: number; total?: number }> = [];
-      client.setNotificationHandler(ProgressNotificationSchema, (notif) => {
+      client.setNotificationHandler("notifications/progress", (notif) => {
         const p = notif.params;
         activeEvents.push(
           p.total !== undefined
@@ -314,7 +309,6 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
           activeEvents = events;
           const res = await client.callTool(
             { name: tc.name, arguments: tc.args },
-            CallToolResultSchema,
             {
               // Keep onprogress defined so Protocol.request attaches _meta.progressToken on the wire.
               onprogress: () => {},
@@ -349,7 +343,7 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
 
       let notifications: string[] = [];
       client.setNotificationHandler(
-        ResourceUpdatedNotificationSchema,
+        "notifications/resources/updated",
         (notif) => {
           if (notif.params.uri) {
             notifications.push(notif.params.uri);

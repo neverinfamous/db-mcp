@@ -171,6 +171,55 @@ describe("Audit Hardening Invariants", () => {
     expect(noopHandler).not.toHaveBeenCalled();
   });
 
+  it("enforces read scope on skills/list, skills/get, and resources/directory/read via applyScopePatches", async () => {
+    const server = new McpServer(
+      { name: "test-skills-scope", version: "1.0.0" },
+      { capabilities: { resources: {} } },
+    );
+
+    const noopHandler = vi.fn().mockResolvedValue({ ok: true });
+    const internalServer = Reflect.get(server, "server") as {
+      _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>>;
+    };
+    internalServer._requestHandlers.set("tools/list", async () => ({ tools: [] }));
+    internalServer._requestHandlers.set("skills/list", noopHandler);
+    internalServer._requestHandlers.set("skills/get", noopHandler);
+    internalServer._requestHandlers.set("resources/directory/read", noopHandler);
+
+    applyScopePatches(server);
+
+    const listHandler = internalServer._requestHandlers.get("skills/list");
+    const getHandler = internalServer._requestHandlers.get("skills/get");
+    const dirHandler = internalServer._requestHandlers.get("resources/directory/read");
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: [] }, () =>
+        listHandler!({ method: "skills/list", params: {} }, {}),
+      ),
+    ).rejects.toThrow(InsufficientScopeError);
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: [] }, () =>
+        getHandler!({ method: "skills/get", params: { uri: "skill://sqlite/SKILL.md" } }, {}),
+      ),
+    ).rejects.toThrow(InsufficientScopeError);
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: [] }, () =>
+        dirHandler!({ method: "resources/directory/read", params: { uri: "skill://sqlite/" } }, {}),
+      ),
+    ).rejects.toThrow(InsufficientScopeError);
+
+    expect(noopHandler).not.toHaveBeenCalled();
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: ["read"] }, () =>
+        listHandler!({ method: "skills/list", params: {} }, {}),
+      ),
+    ).resolves.toEqual({ ok: true });
+    expect(noopHandler).toHaveBeenCalledTimes(1);
+  });
+
   it("has zero inline z.object() schema definitions under src/server/registration/**", () => {
     const regDir = join(ROOT_DIR, "src", "server", "registration");
     const files = collectTsFiles(regDir);

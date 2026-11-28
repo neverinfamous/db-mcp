@@ -7,6 +7,7 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import type {
   McpServerConfig,
   ToolFilterConfig,
@@ -39,6 +40,7 @@ export interface McpServerInstanceDeps {
   auditLogger: AuditLogger | null;
   backupManager: BackupManager | null;
   includeAdapters?: boolean;
+  skillCatalog?: SkillCatalog | null;
 }
 
 export interface BuiltMcpServerInstance {
@@ -106,6 +108,8 @@ export function buildMcpServerInstance(
       adapter.registerPrompts(server);
     }
   }
+
+  deps.skillCatalog?.attach(server);
 
   applyScopePatches(server);
 

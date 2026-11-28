@@ -328,8 +328,11 @@ export function applyScopePatches(mcpServer: McpServer): void {
   patchHandler("resources/list", wrapResourcesListHandler);
   patchHandler("resources/templates/list", wrapResourceTemplatesListHandler);
   patchHandler("resources/read", wrapResourcesReadHandler);
+  patchHandler("resources/directory/read", wrapResourcesReadHandler);
   patchHandler("resources/subscribe", wrapResourcesSubscribeHandler);
   patchHandler("resources/unsubscribe", wrapResourcesSubscribeHandler);
   patchHandler("prompts/list", wrapPromptsListHandler);
   patchHandler("prompts/get", wrapPromptsGetHandler);
+  patchHandler("skills/list", wrapPromptsGetHandler);
+  patchHandler("skills/get", wrapPromptsGetHandler);
 }

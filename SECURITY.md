@@ -246,6 +246,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - ✅ **Dependabot Action Updates** — proactive weekly `.github/dependabot.yml` policy monitors and updates GitHub Action versions.
 - ✅ **Credential Isolation** — CI workflows strictly pass credentials (`DOCKER_USERNAME`, `DOCKER_TOKEN`, `NPM_TOKEN`) via environment variables rather than command-line arguments to prevent leakage into intermediate shell evaluations or process listings.
 - ✅ **E2E transport parity** — Playwright suite validates Streamable HTTP security behavior
+- ✅ **Bundled Agent Skills (`skills/`)** — The npm package and Docker image ship an explicit `package.json` `files` whitelist (`sqlite`, `opentelemetry`, `datadog`, and `skills/README.md`) served read-only over SEP-2640 (`skills/list`, `skills/get`, `skill://` reads). The server never executes skill scripts. Over HTTP and in `applyScopePatches`, skill requests require authentication and `read` scope under OAuth; `tests/bundled-skills.test.ts` enforces zero load warnings, the whitelist, and machine-local-path hygiene.
 - ✅ **Artifact Exposure Limits** — sensitive workflow artifacts are explicitly purged after 24 hours
 
 ## 🚨 **Security Best Practices**

@@ -12,7 +12,9 @@
   "files": [
     "dist",
     "skills/sqlite",
-    "skills/opentelemetry"
+    "skills/opentelemetry",
+    "skills/datadog",
+    "skills/README.md"
   ],
   "scripts": {
     "install": "echo \"Skipping automatic native build to preserve optional dependencies\"",

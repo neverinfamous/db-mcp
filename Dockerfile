@@ -62,6 +62,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY package.json pnpm-lock.yaml ./
 COPY LICENSE ./
+COPY skills ./skills
 
 # Create data directory for SQLite database with proper permissions
 RUN mkdir -p /app/data && chmod 700 /app/data

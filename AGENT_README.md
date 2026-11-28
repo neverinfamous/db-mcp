@@ -96,7 +96,7 @@ db-mcp/
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
-│   ├── server/ (22 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── server/ (23 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
 │   ├── utils/ (37 files)                  # Identifier quoting, type coercion, errors, and sanitization
@@ -135,7 +135,7 @@ db-mcp/
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
 │   ├── build-externals.test.ts            # Built bundle externals smoke test
-│   ├── bundled-skills.test.ts             # Bundled SQLite and OpenTelemetry skill hygiene tests
+│   ├── bundled-skills.test.ts             # Bundled SEP-2640 skill serving and hygiene tests
 │   ├── cli-e2e.test.ts                    # CLI end-to-end execution test
 │   ├── README.md                          # Automated test runner overview
 │   └── stdio-mcp-e2e.test.ts              # stdio MCP protocol round-trip E2E test

@@ -84,17 +84,26 @@ function buildToolOptions(tool: ToolDefinition): Record<string, unknown> {
 }
 
 function extractProgressToken(extra: unknown): string | number | undefined {
+  if (typeof extra !== "object" || extra === null) {
+    return undefined;
+  }
+  const meta: unknown =
+    "mcpReq" in extra &&
+    typeof extra.mcpReq === "object" &&
+    extra.mcpReq !== null &&
+    "_meta" in extra.mcpReq
+      ? extra.mcpReq._meta
+      : "_meta" in extra
+        ? extra._meta
+        : undefined;
   if (
-    typeof extra === "object" &&
-    extra !== null &&
-    "_meta" in extra &&
-    typeof extra._meta === "object" &&
-    extra._meta !== null &&
-    "progressToken" in extra._meta &&
-    (typeof extra._meta.progressToken === "string" ||
-      typeof extra._meta.progressToken === "number")
+    typeof meta === "object" &&
+    meta !== null &&
+    "progressToken" in meta &&
+    (typeof meta.progressToken === "string" ||
+      typeof meta.progressToken === "number")
   ) {
-    return extra._meta.progressToken;
+    return meta.progressToken;
   }
   return undefined;
 }

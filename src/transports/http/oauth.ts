@@ -265,7 +265,7 @@ function enforceRpcCallScope(
     return false;
   }
 
-  if (rpcMethod === "resources/read") {
+  if (rpcMethod === "resources/read" || rpcMethod === "resources/directory/read") {
     const rawUri = body?.params?.["uri"];
     if (rawUri !== undefined && typeof rawUri !== "string") {
       sendInvalidScopeParam(res, "uri");
@@ -298,7 +298,32 @@ function enforceRpcCallScope(
     return false;
   }
 
+  if (rpcMethod === "skills/list" || rpcMethod === "skills/get") {
+    return enforceSkillMethodScope(res, rpcMethod, scopes);
+  }
+
   return enforceSubscriptionOrPromptScope(res, rpcMethod, body, scopes);
+}
+
+function enforceSkillMethodScope(
+  res: Response,
+  rpcMethod: "skills/list" | "skills/get",
+  scopes: string[],
+): boolean {
+  if (hasReadScope(scopes)) {
+    return true;
+  }
+  const error = new InsufficientScopeError(`Skill access: ${rpcMethod}`, scopes);
+  logger.warning(`Insufficient scope for ${rpcMethod}`, {
+    code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+    rpcMethod,
+    providedScopes: scopes,
+  });
+  sendScopeDenied(res, error, {
+    error: "insufficient_scope",
+    error_description: `${rpcMethod} requires 'read' scope`,
+  });
+  return false;
 }
 
 /**

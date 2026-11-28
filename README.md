@@ -416,6 +416,10 @@ MCP prompts provide AI-assisted database workflows:
 | `sqlite_hybrid_search_workflow` | Hybrid FTS5 + vector search workflow             |
 | `sqlite_demo`                   | Interactive demo of MCP capabilities             |
 
+## 📚 Agent Skills (SEP-2640)
+
+`db-mcp` bundles three skills in [`skills/`](skills/README.md) (`sqlite`, `opentelemetry`, and `datadog`) and serves them read-only over the MCP skills protocol (SEP-2640): compatible clients can call `skills/list` / `skills/get` or read `skill://<name>/SKILL.md` resources directly. Over HTTP, skill requests require standard authentication plus `read` scope under OAuth. See [`skills/README.md`](skills/README.md) for manual installation instructions.
+
 ## 🔧 Configuration
 
 ### Environment Variables

@@ -6,6 +6,7 @@
  */
 
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import type {
   McpServerConfig,
   DatabaseConfig,
@@ -42,6 +43,7 @@ import {
   registerAuditCapabilitiesOnServer,
   type McpServerInstanceDeps,
 } from "./mcp-server-setup.js";
+import { loadBundledSkillCatalog } from "./bundled-skills.js";
 import {
   cleanupCodeMode,
   closeCodeModeSecurity,
@@ -65,6 +67,8 @@ export class DbMcpServer {
   private shutdownPromise: Promise<void> | undefined;
   private transportHandle: ServerTransportHandle | undefined;
   private healthInterval: ReturnType<typeof setInterval> | undefined;
+  private skillCatalog: SkillCatalog | null = null;
+  private skillsAttached = false;
   private sessionServers = new Set<McpServer>();
   private subscriptionManagers = new Set<SubscriptionManager>();
   public readonly subscriptionManager: SubscriptionManager;
@@ -143,6 +147,7 @@ export class DbMcpServer {
       auditLogger: this.auditLogger,
       backupManager: this.backupManager,
       includeAdapters,
+      skillCatalog: this.skillCatalog,
     };
   }
 
@@ -304,6 +309,13 @@ export class DbMcpServer {
   async start(): Promise<void> {
     if (this.auditInitPromise) {
       await this.auditInitPromise;
+    }
+    // [INTENT] Serve bundled skills (SEP-2640) before any transport connects.
+    if (!this.skillsAttached) {
+      this.skillCatalog ??= (await loadBundledSkillCatalog()) ?? null;
+      this.skillCatalog?.attach(this.server);
+      this.skillsAttached = true;
+      applyScopePatches(this.server);
     }
     this.transportHandle = await startServerTransport(
       this.config,

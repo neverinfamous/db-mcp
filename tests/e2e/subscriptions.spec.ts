@@ -1,7 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/server";
 import { randomUUID } from "node:crypto";
 import { getBaseURL } from "./helpers.js";
 
@@ -22,7 +21,7 @@ test.describe("E2E MCP Subscriptions", () => {
       { capabilities: {} },
     );
     
-    client.setNotificationHandler(ResourceUpdatedNotificationSchema, (notification) => {
+    client.setNotificationHandler("notifications/resources/updated", (notification) => {
       if (notification.params.uri) {
         receivedNotifications.push(notification.params.uri);
       }

@@ -787,6 +787,51 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     });
   });
 
+  it("enforces read scope on skills/list, skills/get, and resources/directory/read in HTTP scope middleware", async () => {
+    const app = express();
+    app.use(express.json());
+    let scopes: string[] = [];
+    app.use((req, _res, next) => {
+      req.auth = {
+        sub: "scoped-user",
+        scopes,
+        exp: Math.floor(Date.now() / 1000) + 60,
+        iat: Math.floor(Date.now() / 1000),
+      };
+      next();
+    });
+    applyScopeEnforcementMiddleware(createHttpState(app));
+    app.post("/mcp", (_req, res) => res.json({ ok: true }));
+
+    await withServer(app, async (baseUrl) => {
+      for (const reqBody of [
+        { jsonrpc: "2.0", id: 1, method: "skills/list", params: {} },
+        { jsonrpc: "2.0", id: 2, method: "skills/get", params: { uri: "skill://sqlite/SKILL.md" } },
+        { jsonrpc: "2.0", id: 3, method: "resources/directory/read", params: { uri: "skill://sqlite/" } },
+      ]) {
+        const denied = await fetch(`${baseUrl}/mcp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(reqBody),
+        });
+        expect(denied.status).toBe(403);
+      }
+
+      scopes = ["read"];
+      const allowed = await fetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 4,
+          method: "skills/list",
+          params: {},
+        }),
+      });
+      expect(allowed.status).toBe(200);
+    });
+  });
+
   it("rejects deprecated sse transport with Streamable HTTP guidance", async () => {
     await expect(
       startServerTransport(
