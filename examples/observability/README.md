@@ -8,8 +8,9 @@ This directory contains production-ready observability configurations and sideca
 
 | File | Purpose |
 |---|---|
-| [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Self-hosted `db-mcp-monitoring` (`127.0.0.1:3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `127.0.0.1:9099:9090`), and Grafana (`grafana/grafana:13.3.1` on `127.0.0.1:3011:3000`) standalone dev stack with auto-provisioned datasource and dashboard. |
+| [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Self-hosted `db-mcp-monitoring` (`127.0.0.1:3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `127.0.0.1:9099:9090`), and Grafana (`grafana/grafana:13.3.2` on `127.0.0.1:3011:3000`) standalone dev stack with auto-provisioned datasource and dashboard. |
 | [`prometheus.yml`](./prometheus.yml) | Prometheus scrape configuration targeting the host `db-mcp` stdio metrics listener (`host.docker.internal:3130` on `/metrics`, or `db-mcp:3100` for container-only scraping). |
+| [`up.ps1`](./up.ps1) | Windows PowerShell launcher for WSL2 `docker-ce`: detects the WSL default gateway, writes the gitignored `.env` (`WINDOWS_HOST_IP`), and runs `docker compose up -d` inside WSL (`-Build` to build the image). |
 | [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose service template with Datadog OpenMetrics Autodiscovery labels. |
 | [`grafana-dashboard.json`](./grafana-dashboard.json) | Pre-provisioned 7-panel Grafana overview dashboard (`db-mcp Overview`). |
 | [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable 15-widget Datadog overview dashboard synced via `scripts/upload-dashboard.mjs` / `scripts/backup-dashboard.mjs`. |
@@ -128,7 +129,7 @@ services:
 
 ### `docker-compose.monitoring.yml`
 
-Launches `db-mcp-monitoring` (`127.0.0.1:3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `127.0.0.1:9099:9090`), and Grafana (`grafana/grafana:13.3.1` on `127.0.0.1:3011:3000`) across `db-mcp-net` and `unified-database-ecosystem-net` with healthchecks and auto-provisioned Grafana resources (standalone local dev stack; do not combine with `docker-compose.prod.yml`).
+Launches `db-mcp-monitoring` (`127.0.0.1:3120:3100`), Prometheus (`prom/prometheus:v3.16.0` on `127.0.0.1:9099:9090`), and Grafana (`grafana/grafana:13.3.2` on `127.0.0.1:3011:3000`) across `db-mcp-net` and `unified-database-ecosystem-net` with healthchecks and auto-provisioned Grafana resources (standalone local dev stack; do not combine with `docker-compose.prod.yml`).
 
 ---
 
