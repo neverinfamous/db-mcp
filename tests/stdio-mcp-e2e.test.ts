@@ -51,7 +51,12 @@ async function createStdioClient(
     { name: "vitest-stdio-e2e", version: "1.0.0" },
     { capabilities: {} },
   );
-  await client.connect(transport);
+  try {
+    await client.connect(transport);
+  } catch (err) {
+    await transport.close().catch(() => {});
+    throw err;
+  }
   return { client, transport };
 }
 
