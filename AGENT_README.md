@@ -86,7 +86,7 @@ db-mcp/
 │   ├── update-badges.ts                   # Updates README test and coverage badges
 │   ├── update-code-map.ts                 # Regenerates test-server/code-map.md from live registries
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
-├── skills/ (81 files)                     # Bundled SEP-2640 SQLite agent skills and references
+├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
 │   ├── adapters/ (923 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (11 files)                  # Structured audit logging and snapshot tracking
@@ -126,7 +126,7 @@ db-mcp/
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
 │   ├── cli/ (2 files)                     # CLI option parsing tests
 │   ├── codemode/ (7 files)                # Code Mode sandbox isolation and bridge tests
-│   ├── e2e/ (58 files)                    # Playwright MCP protocol and HTTP transport E2E specs
+│   ├── e2e/ (59 files)                    # Playwright MCP protocol and HTTP transport E2E specs
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
