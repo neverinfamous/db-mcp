@@ -9,6 +9,7 @@ import {
   mapLikeToRecord,
 } from "../schema-container-guards.js";
 import { stripOuterQuotes } from "./helpers-coercion.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 
 export const scopeVectorTableName = (
   rawTableValue: string,
@@ -36,8 +37,6 @@ export const scopeVectorTableName = (
   }
   return rawTableValue;
 };
-
-const FORBIDDEN_VECTOR_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const VECTOR_SCOPE_FIELD_ALIASES: ReadonlyMap<string, string> = new Map([
   ["tableName", "table"], ["table_name", "table"], ["name", "table"], ["tbl", "table"],
@@ -89,8 +88,8 @@ const mergeWrappedTableRecord = (
     const mapped = VECTOR_SCOPE_FIELD_ALIASES.get(k) ?? k;
     const targetKey =
       wrapKey === "tableName" && mapped === "table" ? "tableName" : mapped;
-    if (!FORBIDDEN_VECTOR_KEYS.has(targetKey) && !Object.hasOwn(record, targetKey)) {
-      record[targetKey] = v;
+    if (!Object.hasOwn(record, targetKey)) {
+      setSafeOwnProp(record, targetKey, v);
     }
   }
 };

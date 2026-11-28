@@ -1512,48 +1512,55 @@ describe("Admin Tools", () => {
     });
   });
 
-  describe("audit schemas dual-contract coercion", () => {
-    it("accepts null limit/offset and coerces string booleans while rejecting invalid strings", async () => {
+  describe("audit schemas dual-contract boundary", () => {
+    it("accepts null/string inputs in registration schemas while validation schemas reject them", async () => {
       const {
+        AuditListBackupsSchema,
         AuditListBackupsValidationSchema,
+        AuditRestoreBackupSchema,
         AuditRestoreBackupValidationSchema,
+        AuditSearchSchema,
         AuditSearchValidationSchema,
       } = await import("../../../../src/adapters/sqlite/schemas/admin/audit.js");
 
       expect(
-        AuditListBackupsValidationSchema.parse({ limit: null, offset: null }),
-      ).toEqual({ limit: 10, offset: 0 });
+        AuditListBackupsSchema.safeParse({ limit: null, offset: null }).success,
+      ).toBe(true);
+      expect(
+        AuditListBackupsValidationSchema.safeParse({ limit: null }).success,
+      ).toBe(false);
+      expect(
+        AuditListBackupsValidationSchema.safeParse({ offset: null }).success,
+      ).toBe(false);
 
       expect(
-        AuditRestoreBackupValidationSchema.parse({
+        AuditRestoreBackupSchema.safeParse({
           filename: "snap.db",
           dryRun: "true",
-        }),
-      ).toEqual({ filename: "snap.db", dryRun: true });
+        }).success,
+      ).toBe(true);
       expect(
-        AuditRestoreBackupValidationSchema.parse({
+        AuditRestoreBackupValidationSchema.safeParse({
           filename: "snap.db",
-          dry_run: "FALSE",
-        }),
-      ).toEqual({ filename: "snap.db", dryRun: false });
-      expect(() =>
-        AuditRestoreBackupValidationSchema.parse({
+          dryRun: "true",
+        }).success,
+      ).toBe(false);
+      expect(
+        AuditRestoreBackupValidationSchema.safeParse({
           filename: "snap.db",
-          dryRun: "invalid",
-        }),
-      ).toThrow();
+          dry_run: "false",
+        }).success,
+      ).toBe(false);
 
-      const searchParsed = AuditSearchValidationSchema.parse({
-        success: "true",
-        limit: null,
-        offset: null,
-      });
-      expect(searchParsed.success).toBe(true);
-      expect(searchParsed.limit).toBe(10);
-      expect(searchParsed.offset).toBe(0);
-      expect(() =>
-        AuditSearchValidationSchema.parse({ success: "notabool" }),
-      ).toThrow();
+      expect(
+        AuditSearchSchema.safeParse({ success: "true", limit: null }).success,
+      ).toBe(true);
+      expect(
+        AuditSearchValidationSchema.safeParse({ success: "true" }).success,
+      ).toBe(false);
+      expect(
+        AuditSearchValidationSchema.safeParse({ limit: null }).success,
+      ).toBe(false);
     });
   });
 

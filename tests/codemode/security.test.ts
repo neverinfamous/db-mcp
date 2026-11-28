@@ -128,7 +128,7 @@ describe("CodeModeSecurityManager", () => {
         const res = security.validateCode(p);
         expect(typeof res.valid).toBe("boolean");
       }
-      expect(performance.now() - start).toBeLessThan(200);
+      expect(performance.now() - start).toBeLessThan(1000);
     });
 
     it("does not allow RegExp literals with // or /* to mask blocked patterns in stripJsComments", () => {

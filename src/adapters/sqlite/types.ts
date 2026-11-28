@@ -7,6 +7,7 @@
 
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
 import { isRecord } from "../../utils/type-guards.js";
+import { setSafeOwnProp } from "../sqlite-helpers.js";
 
 // =============================================================================
 // Configuration Types
@@ -138,17 +139,12 @@ function copyAliasRecord(params: object): Record<string, unknown> {
   const obj: Record<string, unknown> = {};
   if (isMapLike(params)) {
     for (const [key, value] of params.entries()) {
-      const strKey = String(key);
-      if (!FORBIDDEN_ALIAS_KEYS.has(strKey)) {
-        obj[strKey] = value;
-      }
+      setSafeOwnProp(obj, String(key), value);
     }
     return obj;
   }
   for (const [key, value] of Object.entries(params)) {
-    if (!FORBIDDEN_ALIAS_KEYS.has(key)) {
-      obj[key] = value;
-    }
+    setSafeOwnProp(obj, key, value);
   }
   return obj;
 }

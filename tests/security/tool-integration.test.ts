@@ -353,7 +353,7 @@ describe("Security: Tool Handler Integration", () => {
         ["table_name", "users"],
       ]);
       const resolved = resolveAliases(pollutedMap) as Record<string, unknown>;
-      expect(Object.prototype.hasOwnProperty.call(resolved, "__proto__")).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(resolved, "__proto__")).toBe(true);
       expect(Object.getPrototypeOf(resolved)).toBe(Object.prototype);
       expect(resolved["tableName"]).toBe("users");
 
