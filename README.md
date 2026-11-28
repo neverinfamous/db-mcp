@@ -624,7 +624,7 @@ This implementation follows:
 
 The server exposes metadata at `/.well-known/oauth-protected-resource`.
 
-> **Note for Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens.
+> **Note for Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens. Reviewed against Keycloak 26.8.2; in dev mode on Keycloak 26.6+ use `--http-host=0.0.0.0` if running in a container.
 
 > [!NOTE]
 > **Per-tool scope enforcement:** Scopes are enforced at the tool level — each tool group maps to a required scope (`read`, `write`, or `admin`). Unknown or unmapped tools default to `admin` (fail-closed). When OAuth is enabled, every tool invocation checks the calling token's scopes before execution; when `MCP_AUTH_TOKEN` is used without OAuth, authenticated requests receive `["admin"]` scope. When neither OAuth nor `MCP_AUTH_TOKEN` is configured (`--no-auth-enforcement`), scope checks are skipped.
