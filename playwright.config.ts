@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -20,6 +20,7 @@ fs.writeFileSync(emptyConfigPath, JSON.stringify({}));
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  globalTeardown: "./tests/e2e/global-teardown.ts",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -38,7 +39,6 @@ export default defineConfig({
     {
       name: "wasm",
       use: {
-        ...devices["Desktop Chrome"],
         baseURL: "http://127.0.0.1:3000",
       },
       testIgnore: [
@@ -57,7 +57,6 @@ export default defineConfig({
     {
       name: "native",
       use: {
-        ...devices["Desktop Chrome"],
         baseURL: "http://127.0.0.1:3001",
       },
       testIgnore: [/wasm\./, /auth\./, /rate-limiting\./],
@@ -65,7 +64,6 @@ export default defineConfig({
     {
       name: "auth",
       use: {
-        ...devices["Desktop Chrome"],
         baseURL: "http://127.0.0.1:3015",
       },
       testMatch: /auth\.spec\.ts/,
@@ -76,7 +74,7 @@ export default defineConfig({
       command:
         "node dist/cli.js -q --transport http --port 3000 --sqlite ./data/e2e-test.db --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-wasm.db",
       url: "http://127.0.0.1:3000/health",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: process.env.PW_REUSE_SERVER === "true",
       timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",
@@ -94,7 +92,7 @@ export default defineConfig({
       command:
         "node dist/cli.js -q --transport http --port 3001 --sqlite-native ./data/e2e-native-test.db --csv --spatialite --config .test-output/empty-config.json --tool-filter +all --no-auth-enforcement --audit-log ./logs/playwright-audit-native.db",
       url: "http://127.0.0.1:3001/health",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: process.env.PW_REUSE_SERVER === "true",
       timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",
@@ -117,7 +115,7 @@ export default defineConfig({
       command:
         "node dist/cli.js -q --transport http --port 3015 --sqlite ./data/e2e-auth-test.db --config .test-output/empty-config.json --tool-filter +all",
       url: "http://127.0.0.1:3015/health",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: process.env.PW_REUSE_SERVER === "true",
       timeout: 60_000,
       stdout: "pipe",
       stderr: "pipe",

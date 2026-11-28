@@ -1,59 +1,143 @@
-import { execFileSync } from "node:child_process";
-import os from "node:os";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
-const ports = [3000, 3001, 3015];
+const execFileAsync = promisify(execFile);
 
-console.log(`[cleanup] Checking for orphaned test servers on ports: ${ports.join(", ")}...`);
+interface ProcessRow {
+  pid: number;
+  commandLine: string;
+}
 
-if (os.platform() === "win32") {
-  try {
-    const output = execFileSync("netstat", ["-ano", "-p", "tcp"], {
+/**
+ * Match only db-mcp Playwright E2E HTTP servers, never unrelated dev servers
+ * on port 3000 or live stdio MCP servers.
+ */
+export function isOrphanedDbMcpE2eServer(commandLine: string): boolean {
+  const normalized = commandLine.replace(/\\/g, "/").toLowerCase();
+  const isCliHttpServer =
+    normalized.includes("dist/cli.js") &&
+    normalized.includes("--transport") &&
+    normalized.includes("http");
+  if (!isCliHttpServer) return false;
+  return (
+    normalized.includes("e2e-test.db") ||
+    normalized.includes("e2e-native-test.db") ||
+    normalized.includes("e2e-auth-test.db") ||
+    normalized.includes(".test-output/empty-config.json")
+  );
+}
+
+async function listWindowsNodeProcesses(): Promise<ProcessRow[]> {
+  const script =
+    "$p = Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" -Property ProcessId,CommandLine; " +
+    "if ($p) { $p | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress }";
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
       encoding: "utf-8",
       windowsHide: true,
-    });
-    const lines = output.split("\n");
-    for (const port of ports) {
-      for (const line of lines) {
-        const parts = line.trim().split(/\s+/);
-        if (parts[1]?.endsWith(`:${String(port)}`) && parts[3] === "LISTENING") {
-          const pid = parts[parts.length - 1];
-          if (pid && /^[1-9]\d*$/.test(pid)) {
-            console.log(`[cleanup] Killing orphaned process ${pid} on port ${port}...`);
-            try {
-              execFileSync("taskkill", ["/F", "/PID", pid], {
-                stdio: "ignore",
-                windowsHide: true,
-              });
-            } catch {
-              // Process might have already terminated
-            }
-          }
-        }
-      }
+      timeout: 10_000,
+      maxBuffer: 5 * 1024 * 1024,
+    },
+  );
+  const trimmed = stdout.trim();
+  if (trimmed === "") return [];
+
+  const parsed: unknown = JSON.parse(trimmed);
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  const rows: ProcessRow[] = [];
+  for (const item of items) {
+    if (typeof item !== "object" || item === null) continue;
+    const rec = item as { ProcessId?: unknown; CommandLine?: unknown };
+    if (
+      typeof rec.ProcessId === "number" &&
+      Number.isSafeInteger(rec.ProcessId) &&
+      typeof rec.CommandLine === "string"
+    ) {
+      rows.push({ pid: rec.ProcessId, commandLine: rec.CommandLine });
     }
-  } catch {
-    // Ignore errors
   }
-} else {
-  for (const port of ports) {
-    try {
-      const output = execFileSync("lsof", [`-ti:${port}`], {
-        encoding: "utf-8",
-      });
-      for (const rawPid of output.split(/\s+/)) {
-        if (/^[1-9]\d*$/.test(rawPid)) {
-          try {
-            process.kill(Number(rawPid), "SIGKILL");
-          } catch {
-            // Process might have already terminated
-          }
-        }
-      }
-    } catch {
-      // Ignore errors, port is likely free
+  return rows;
+}
+
+async function listPosixNodeProcesses(): Promise<ProcessRow[]> {
+  const { stdout } = await execFileAsync("ps", ["-eo", "pid=,args="], {
+    encoding: "utf-8",
+    timeout: 10_000,
+    maxBuffer: 5 * 1024 * 1024,
+  });
+  const rows: ProcessRow[] = [];
+  for (const line of stdout.split("\n")) {
+    const match = /^\s*([1-9]\d*)\s+(.+)$/.exec(line);
+    if (match === null) continue;
+    const pid = Number(match[1]);
+    const commandLine = match[2] ?? "";
+    if (Number.isSafeInteger(pid) && /\bnode\b/i.test(commandLine)) {
+      rows.push({ pid, commandLine });
     }
+  }
+  return rows;
+}
+
+async function terminatePid(pid: number): Promise<void> {
+  if (process.platform === "win32") {
+    try {
+      await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        timeout: 5_000,
+      });
+    } catch {
+      // Process might have already terminated
+    }
+    return;
+  }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Process might have already terminated
   }
 }
 
-console.log(`[cleanup] Port cleanup complete.`);
+export async function cleanupDbMcpE2eServers(verbose = false): Promise<number> {
+  if (verbose) {
+    console.log("[cleanup] Checking for orphaned db-mcp E2E HTTP servers...");
+  }
 
+  let rows: ProcessRow[];
+  try {
+    rows =
+      process.platform === "win32"
+        ? await listWindowsNodeProcesses()
+        : await listPosixNodeProcesses();
+  } catch {
+    return 0;
+  }
+
+  const excluded = new Set<number>([process.pid, process.ppid]);
+  const targets = rows.filter(
+    (row) => !excluded.has(row.pid) && isOrphanedDbMcpE2eServer(row.commandLine),
+  );
+
+  if (targets.length > 0) {
+    if (verbose) {
+      console.log(
+        `[cleanup] Terminating ${String(targets.length)} orphaned db-mcp E2E server(s): ${targets.map((t) => t.pid).join(", ")}`,
+      );
+    }
+    await Promise.allSettled(targets.map((target) => terminatePid(target.pid)));
+  }
+
+  if (verbose) {
+    console.log("[cleanup] E2E server cleanup complete.");
+  }
+  return targets.length;
+}
+
+const isDirectRun =
+  process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/cleanup-ports.ts") ===
+  true;
+
+if (isDirectRun) {
+  await cleanupDbMcpE2eServers(true);
+}
