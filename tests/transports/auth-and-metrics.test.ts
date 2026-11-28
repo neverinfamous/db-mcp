@@ -509,6 +509,57 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     }
   });
 
+  it("continues stdio MCP startup when Prometheus metrics port is already in use (EADDRINUSE)", async () => {
+    const fakeServer1 = {
+      connect: vi.fn().mockResolvedValue(undefined),
+    } as unknown as McpServer;
+    const fakeServer2 = {
+      connect: vi.fn().mockResolvedValue(undefined),
+    } as unknown as McpServer;
+
+    const handle1 = await startServerTransport(
+      {
+        name: "db-mcp-test-1",
+        version: "0.0.0-test",
+        transport: "stdio",
+        port: 0,
+        host: "127.0.0.1",
+        metricsExport: "prometheus",
+        databases: [],
+      },
+      fakeServer1,
+    );
+
+    try {
+      const addr = handle1?.address?.();
+      expect(typeof addr === "object" && addr !== null).toBe(true);
+      const boundPort =
+        typeof addr === "object" && addr !== null ? addr.port : 0;
+      expect(boundPort).toBeGreaterThan(0);
+
+      const handle2 = await startServerTransport(
+        {
+          name: "db-mcp-test-2",
+          version: "0.0.0-test",
+          transport: "stdio",
+          port: boundPort,
+          host: "127.0.0.1",
+          metricsExport: "prometheus",
+          databases: [],
+        },
+        fakeServer2,
+      );
+
+      expect(handle2).toBeUndefined();
+      expect(fakeServer2.connect).toHaveBeenCalledTimes(1);
+
+      const res = await fetch(`http://127.0.0.1:${String(boundPort)}/metrics`);
+      expect(res.status).toBe(200);
+    } finally {
+      await handle1?.close();
+    }
+  });
+
   it("assertHttpBindIsSafe blocks unauthenticated non-loopback HTTP binds unless opted in", () => {
     const prevAllow = process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"];
     delete process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"];

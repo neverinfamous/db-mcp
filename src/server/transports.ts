@@ -99,22 +99,35 @@ function isAllowedStdioMetricsHost(
   );
 }
 
+function isAddrInUseError(err: unknown): boolean {
+  return err instanceof Error && "code" in err && err.code === "EADDRINUSE";
+}
+
 function awaitMetricsServerListening(
   metricsServer: HttpServer,
   host: string,
   port: number,
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
+): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
     const onListening = (): void => {
       metricsServer.off("error", onStartupError);
       logger.info(
         `Prometheus metrics exported on http://${host}:${String(port)}/metrics`,
         { module: "SERVER" },
       );
-      resolve();
+      resolve(true);
     };
     const onStartupError = (err: Error): void => {
       metricsServer.off("listening", onListening);
+      if (isAddrInUseError(err)) {
+        metricsServer.removeAllListeners();
+        logger.warning(
+          `Prometheus metrics port ${host}:${String(port)} is already in use by another instance; continuing stdio MCP without binding /metrics`,
+          { module: "SERVER", code: "METRICS_PORT_IN_USE" },
+        );
+        resolve(false);
+        return;
+      }
       logger.error("Stdio Prometheus metrics server failed to start", {
         module: "SERVER",
         error: err,
@@ -142,7 +155,7 @@ function assertSafeStdioMetricsBind(host: string): void {
 
 async function startStdioMetricsServer(
   config: McpServerConfig,
-): Promise<ServerTransportHandle> {
+): Promise<ServerTransportHandle | undefined> {
   const port = config.port ?? 3105;
   const host = config.host ?? "127.0.0.1";
   assertSafeStdioMetricsBind(host);
@@ -199,7 +212,8 @@ async function startStdioMetricsServer(
   metricsServer.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
   metricsServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
 
-  await awaitMetricsServerListening(metricsServer, host, port);
+  const started = await awaitMetricsServerListening(metricsServer, host, port);
+  if (!started) return undefined;
 
   metricsServer.on("error", (err) => {
     logger.error("Stdio Prometheus metrics server error", {
