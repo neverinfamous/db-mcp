@@ -1,5 +1,5 @@
 ---
-name: upgrade-browser-sdk-v6
+name: upgrade-v6
 description: >
   Upgrade Datadog Browser SDK from v5 to v6. Use when encountering removed options like
   useCrossSiteSessionCookie, sendLogsAfterSessionExpiration, or when dropping IE11 support,

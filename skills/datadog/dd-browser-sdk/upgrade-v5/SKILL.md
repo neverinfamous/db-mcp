@@ -1,5 +1,5 @@
 ---
-name: upgrade-browser-sdk-v5
+name: upgrade-v5
 description: >
   Upgrade Datadog Browser SDK from v4 to v5. Use when encountering removed options like
   proxyUrl, sampleRate, replaySampleRate, premiumSampleRate, allowedTracingOrigins, or

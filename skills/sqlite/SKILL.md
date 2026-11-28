@@ -16,7 +16,7 @@ SQLite provides lightweight, serverless SQL, but its defaults prioritize backwar
 SQLite allows one writer at a time. To prevent `SQLITE_BUSY` errors and enable concurrent reads during writes:
 
 - **Enable WAL Mode**: Execute `PRAGMA journal_mode=WAL;` on file-backed DBs (`sqlite_wal({ action: "enable" })`). Keep `-wal` and `-shm` sidecar files together with the `.db` file.
-- **Checkpoints**: Prevent unbounded WAL growth via `PRAGMA wal_checkpoint(TRUNCATE);` (`sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" })`).
+- **Checkpoints**: Prevent unbounded WAL growth via `PRAGMA wal_checkpoint(TRUNCATE);` (`sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" })`), failing closed on restore/migration paths unless `busy === 0`.
 - **Configure Timeouts**: Set `PRAGMA busy_timeout=5000;` so writers wait before failing.
 - **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` (`sqlite_transaction_begin({ mode: "immediate" })`) to avoid write-lock upgrade deadlocks.
 - **Synchronization**: `PRAGMA synchronous=NORMAL;` balances durability and throughput under WAL mode.
@@ -43,6 +43,7 @@ SQLite uses flexible type affinity and disables foreign keys by default.
 
 ## Security & Safety Gates
 
+- **Defense-in-Depth PRAGMAs**: Set `PRAGMA trusted_schema = OFF;` on every connection, and pair `PRAGMA integrity_check;` with `PRAGMA foreign_key_check;` on verification/restore (`integrity_check` alone does not verify foreign keys).
 - **Filesystem Sandbox**: Backup, restore, dump, attach, and CSV tools require explicit `ALLOWED_IO_ROOTS` (stdio defaults to empty / disabled) and block path traversal (`..`, encoded `%2e%2e`, null bytes, Win32 ADS/UNC/device names, symlinks).
 - **Safe Backups**: NEVER copy an active `.db` file with OS file copy commands while writers are active. Use `sqlite_backup`, `sqlite_vacuum_into`, or the SQLite online backup API.
 - **Parameterized SQL**: Never interpolate untrusted input into SQL strings; pass bound `params` to `sqlite_read_query` / `sqlite_write_query` and use `conditions` builders over raw `whereClause`.

@@ -1,5 +1,5 @@
 ---
-name: upgrade-browser-sdk-v7
+name: upgrade-v7
 description: >
   Upgrade Datadog Browser SDK from v6 to v7. Use when encountering removed options like
   betaEncodeCookieOptions, allowFallbackToLocalStorage, trackBfcacheViews, usePciIntake,

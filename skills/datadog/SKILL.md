@@ -135,5 +135,5 @@ com.datadoghq.ad.instances: |
 - **`opentelemetry`**: OTLP HTTP/gRPC export (`:4318`), `gen_ai.*` semantic conventions, cumulative monotonic sum invariants, and Prometheus `/metrics` formatting.
 - **`mysql-mcp-infrastructure`**: Docker Compose topology, `mysql-mcp-exporter`, Alloy/Loki `9p` log routing, and `check-status.mjs` orchestration.
 - **`mysql-router`** & **`proxysql`**: Router REST API (`:8443` `http_check` / `:6446-6447` `tcp_check`) and ProxySQL Admin (`:6032`) integration labels and expected log patterns.
-- **`docker`** & **`wsl`**: Compose v5 schema rules (`cgroup: host`), container healthchecks, and WSL2 `9p` bind-mount log-tailing behavior.
+- **`docker`** & **`wsl`**: Compose v5 schema rules (`daemon.json` `"default-cgroupns-mode": "host"`), container healthchecks, and WSL2 `9p` bind-mount log-tailing behavior.
 - **Workflow counterparts**: `observability-audit` (full pipeline metric/dashboard audit) and `docker-db-ecosystem` (cluster lifecycle & sync).

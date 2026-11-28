@@ -1,5 +1,5 @@
 ---
-name: dd-audit-compliance-report
+name: compliance-report
 description: Generate auditor-ready compliance evidence from Datadog Audit Trail for SOC 2 and PCI DSS. Maps framework controls to specific query patterns and produces formatted output. Do NOT use for non-Datadog compliance tools or generic application logging.
 metadata:
   version: "0.1.0"

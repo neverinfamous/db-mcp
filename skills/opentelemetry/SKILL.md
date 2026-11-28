@@ -1,6 +1,6 @@
 ---
 name: opentelemetry
-description: Production observability standards for OpenTelemetry (OTLP traces, metrics, structured logs) and db-mcp telemetry endpoints (`sqlite://metrics`, `--metrics-export`, Prometheus `/metrics`, `AUDIT_LOG`). Use when instrumenting telemetry, configuring collectors, or debugging db-mcp metrics/audit pipelines. Do NOT use for SQL query authoring or unrelated application business logic.
+description: Production observability standards for OpenTelemetry (OTLP traces, metrics, structured logs) and db-mcp telemetry endpoints (`sqlite://metrics`, `--metrics-export`, Prometheus `/metrics`, `AUDIT_LOG`). Use when instrumenting telemetry, configuring collectors, or debugging db-mcp metrics/audit pipelines. Do NOT use for SQL query authoring, Datadog-specific `pup`/dashboard configs (use `datadog`), or unrelated application business logic.
 license: MIT
 metadata:
   author: db-mcp

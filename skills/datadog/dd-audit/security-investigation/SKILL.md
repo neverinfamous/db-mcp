@@ -1,5 +1,5 @@
 ---
-name: dd-audit-security-investigation
+name: security-investigation
 description: Answer "who did what" security questions from Datadog Audit Trail — deletions, config changes, login activity, permission changes, actions from a specific user or IP. Do NOT use for generic SIEM logs or application error debugging.
 metadata:
   version: "0.1.0"

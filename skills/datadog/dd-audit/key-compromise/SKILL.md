@@ -1,5 +1,5 @@
 ---
-name: dd-audit-key-compromise
+name: key-compromise
 description: Investigate a potentially compromised Datadog API key — timeline of actions, geo/IP breakdown, endpoints called, anomaly flags, and remediation steps. Do NOT use for non-Datadog secrets or AWS/GitHub key rotations.
 metadata:
   version: "0.1.0"

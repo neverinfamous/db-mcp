@@ -1,5 +1,5 @@
 ---
-name: k9-ownership-byod-setup
+name: ownership-agent
 description: >
   Generate a BYOD ownership preferences reference table for a customer.
   Walks through preference types, generates CSV, and provides upload instructions (UI, API, cloud storage, or Terraform).

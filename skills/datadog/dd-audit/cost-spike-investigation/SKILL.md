@@ -1,5 +1,5 @@
 ---
-name: dd-audit-cost-spike-investigation
+name: cost-spike-investigation
 description: Investigate a Datadog product usage or cost spike by correlating Usage Metering data (when/what spiked) with Audit Trail config changes (who changed what in the preceding window). Do NOT use for cloud provider billing unrelated to Datadog.
 metadata:
   version: "0.1.0"
