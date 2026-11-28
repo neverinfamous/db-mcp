@@ -18,6 +18,8 @@ $gateway = $match.Groups[1].Value
 Set-Content -Path (Join-Path $here '.env') -Value "WINDOWS_HOST_IP=$gateway" -Encoding ascii
 Write-Host "WINDOWS_HOST_IP=$gateway"
 
-$args = @('compose', '-f', (Join-Path $here 'docker-compose.monitoring.yml'), 'up', '-d')
-if (-not $Build) { $args += '--no-build' }
-docker @args
+$composeFile = (wsl -e wslpath -a (Join-Path $here 'docker-compose.monitoring.yml')).Trim()
+$composeArgs = @('docker', 'compose', '-f', $composeFile, 'up', '-d')
+if (-not $Build) { $composeArgs += '--no-build' }
+# Run inside WSL: the Docker engine is native docker-ce in WSL2 (no Docker Desktop on Windows).
+wsl -e @composeArgs
