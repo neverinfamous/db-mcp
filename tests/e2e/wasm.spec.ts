@@ -22,13 +22,13 @@ test.describe("WASM Adapter Graceful Degradation", () => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
-      const response = await client.callTool({
-        name: "sqlite_transaction_begin",
-        arguments: {},
-      });
-
-      // WASM adapter returns isError: true because the tool is not registered at all
-      expect(response.isError).toBe(true);
+      // WASM adapter does not register transaction tools; SDK v2 rejects with ProtocolError(-32602)
+      await expect(
+        client.callTool({
+          name: "sqlite_transaction_begin",
+          arguments: {},
+        }),
+      ).rejects.toThrow(/not found/i);
     } finally {
       await client.close();
     }

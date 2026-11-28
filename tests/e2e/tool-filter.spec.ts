@@ -13,7 +13,7 @@ import { startServer, stopServer, createClient } from "./helpers.js";
 // Force sequential execution to prevent parallel workers from colliding on manual ports/files
 test.describe.configure({ mode: "serial" });
 
-const FILTER_PORT_BASE = 3310;
+const FILTER_PORT_BASE = 3230;
 
 test.describe("Tool Filter Runtime Behavior", () => {
   test.beforeAll(async () => {

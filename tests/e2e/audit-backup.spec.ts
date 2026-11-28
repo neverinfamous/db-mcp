@@ -272,26 +272,25 @@ test.describe("Audit Log & Backup Integration", () => {
   test("tools return structured error when backup is not enabled", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
-      const listRes = await client.callTool({ name: "sqlite_audit_list_backups", arguments: {} });
-      expect(listRes.isError).toBe(true);
-      const firstContent = Array.isArray(listRes.content) ? listRes.content[0] : undefined;
-      expect(isRecord(firstContent)).toBe(true);
-      if (isRecord(firstContent)) {
-        expect(typeof firstContent["text"]).toBe("string");
-        expect(firstContent["text"]).toContain("not found");
-      }
+      await expect(
+        client.callTool({ name: "sqlite_audit_list_backups", arguments: {} }),
+      ).rejects.toThrow(/not found/i);
 
-      const diffRes = await client.callTool({ name: "sqlite_audit_diff_backup", arguments: { filename: "fake.snapshot.json.gz" } });
-      expect(diffRes.isError).toBe(true);
+      await expect(
+        client.callTool({ name: "sqlite_audit_diff_backup", arguments: { filename: "fake.snapshot.json.gz" } }),
+      ).rejects.toThrow(/not found/i);
 
-      const restoreRes = await client.callTool({ name: "sqlite_audit_restore_backup", arguments: { filename: "fake.snapshot.json.gz" } });
-      expect(restoreRes.isError).toBe(true);
+      await expect(
+        client.callTool({ name: "sqlite_audit_restore_backup", arguments: { filename: "fake.snapshot.json.gz" } }),
+      ).rejects.toThrow(/not found/i);
 
-      const getRes = await client.callTool({ name: "sqlite_audit_get_backup", arguments: { filename: "fake.snapshot.json.gz" } });
-      expect(getRes.isError).toBe(true);
+      await expect(
+        client.callTool({ name: "sqlite_audit_get_backup", arguments: { filename: "fake.snapshot.json.gz" } }),
+      ).rejects.toThrow(/not found/i);
 
-      const cleanupRes = await client.callTool({ name: "sqlite_audit_cleanup", arguments: {} });
-      expect(cleanupRes.isError).toBe(true);
+      await expect(
+        client.callTool({ name: "sqlite_audit_cleanup", arguments: {} }),
+      ).rejects.toThrow(/not found/i);
     } finally {
       await client.close();
     }

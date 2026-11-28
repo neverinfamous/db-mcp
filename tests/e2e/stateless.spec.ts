@@ -8,7 +8,7 @@
 import { test, expect } from "@playwright/test";
 import { startServer, stopServer } from "./helpers.js";
 
-const STATELESS_PORT = 3002;
+const STATELESS_PORT = 3202;
 const STATELESS_BASE = `http://127.0.0.1:${STATELESS_PORT}`;
 
 test.describe("Stateless HTTP Mode", () => {
