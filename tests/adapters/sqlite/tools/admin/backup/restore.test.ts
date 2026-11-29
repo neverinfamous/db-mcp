@@ -539,6 +539,7 @@ describe("restore - successful flow", () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
     const statSpy = vi.spyOn(fs, "statSync").mockReturnValue({
       isDirectory: () => false,
+      isFile: () => true,
       size: 0,
     } as any);
     try {
@@ -837,6 +838,23 @@ describe("restore - successful flow", () => {
     expect(rawSqls).toContain("BEGIN IMMEDIATE");
     expect(rawSqls).not.toContain("BEGIN TRANSACTION");
     expect(result.note).toContain("Foreign key check reported 1 violation(s)");
+  });
+
+  it("should reject sqlite_restore when a database transaction is already active (D-H2)", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    (adapter as Record<string, unknown>)["getDatabase"] = () => ({
+      inTransaction: true,
+    });
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db" },
+      ctx,
+    )) as { success: boolean; code?: string };
+
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("TRANSACTION_CONFLICT");
+    expect(adapter.rawQuery).not.toHaveBeenCalled();
   });
 });
 

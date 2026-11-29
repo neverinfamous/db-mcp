@@ -134,6 +134,136 @@ function formatVectorSearchResponse(
   return response;
 }
 
+const VECTOR_SEARCH_CHUNK_SIZE = 1000;
+
+type ScoredSearchRow = Record<string, unknown> & {
+  _similarity: number;
+  _distance?: number;
+};
+
+interface VectorSearchChunkContext {
+  baseSql: string;
+  queryParams: unknown[];
+  vectorAlias: string;
+  queryVector: number[];
+  scoreFn: ReturnType<typeof buildVectorScoreFn>;
+  minSimilarity: number | undefined;
+  maxDistance: number | undefined;
+  limit: number;
+}
+
+interface VectorSearchChunkAcc {
+  topScored: ScoredSearchRow[];
+  scoredRowIndices: Map<Record<string, unknown>, number>;
+  scoredRawMetrics: Map<
+    Record<string, unknown>,
+    { similarity: number; distance: number }
+  >;
+  skipped: number;
+}
+
+function compareScoredRows(
+  a: ScoredSearchRow,
+  b: ScoredSearchRow,
+  scoredRawMetrics: Map<
+    Record<string, unknown>,
+    { similarity: number; distance: number }
+  >,
+): number {
+  const roundedDiff =
+    b._similarity - a._similarity || (a._distance ?? 0) - (b._distance ?? 0);
+  if (roundedDiff !== 0) return roundedDiff;
+  const rawA = scoredRawMetrics.get(a);
+  const rawB = scoredRawMetrics.get(b);
+  return rawA && rawB
+    ? rawB.similarity - rawA.similarity || rawA.distance - rawB.distance
+    : 0;
+}
+
+async function scanVectorSearchChunk(
+  adapter: SqliteAdapter,
+  ctx: VectorSearchChunkContext,
+  acc: VectorSearchChunkAcc,
+  offset: number,
+): Promise<void> {
+  const chunkSql = `${ctx.baseSql} LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)} OFFSET ${String(offset)}`;
+  const result = await adapter.executeReadQuery(chunkSql, ctx.queryParams);
+  const rawRows = result.rows ?? [];
+  if (rawRows.length === 0) {
+    return;
+  }
+
+  const chunkResult = await scoreVectorSearchRows(
+    rawRows,
+    ctx.vectorAlias,
+    ctx.queryVector,
+    ctx.scoreFn,
+    ctx.minSimilarity,
+    ctx.maxDistance,
+  );
+  acc.skipped += chunkResult.skipped;
+  for (const item of chunkResult.scored) {
+    const localIdx = chunkResult.scoredRowIndices.get(item);
+    if (localIdx !== undefined) {
+      acc.scoredRowIndices.set(item, offset + localIdx);
+    }
+    const rawMetrics = chunkResult.scoredRawMetrics.get(item);
+    if (rawMetrics !== undefined) {
+      acc.scoredRawMetrics.set(item, rawMetrics);
+    }
+    acc.topScored.push(item);
+  }
+  acc.topScored.sort((a, b) => compareScoredRows(a, b, acc.scoredRawMetrics));
+  if (acc.topScored.length > ctx.limit) {
+    const dropped = acc.topScored.splice(ctx.limit);
+    for (const d of dropped) {
+      acc.scoredRowIndices.delete(d);
+      acc.scoredRawMetrics.delete(d);
+    }
+  }
+
+  if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) {
+    return;
+  }
+  return scanVectorSearchChunk(
+    adapter,
+    ctx,
+    acc,
+    offset + VECTOR_SEARCH_CHUNK_SIZE,
+  );
+}
+
+async function executeChunkedVectorScan(
+  adapter: SqliteAdapter,
+  baseSql: string,
+  queryParams: unknown[],
+  vectorAlias: string,
+  input: ReturnType<typeof VectorSearchValidationSchema.parse>,
+): Promise<VectorSearchChunkAcc> {
+  const acc: VectorSearchChunkAcc = {
+    topScored: [],
+    scoredRowIndices: new Map(),
+    scoredRawMetrics: new Map(),
+    skipped: 0,
+  };
+  await scanVectorSearchChunk(
+    adapter,
+    {
+      baseSql,
+      queryParams,
+      vectorAlias,
+      queryVector: input.queryVector,
+      scoreFn: buildVectorScoreFn(input.metric),
+      minSimilarity: input.minSimilarity,
+      maxDistance: input.maxDistance,
+      limit: input.limit,
+    },
+    acc,
+    0,
+  );
+  return acc;
+}
+
 async function executeVectorSearchQuery(
   adapter: SqliteAdapter,
   input: ReturnType<typeof VectorSearchValidationSchema.parse>,
@@ -168,31 +298,15 @@ async function executeVectorSearchQuery(
     input,
     queryParams,
   );
-  const sql = `SELECT ${baseSelectClause} FROM ${table}${whereClausePart}`;
-
-  const result = await adapter.executeReadQuery(sql, queryParams);
-  const scoreFn = buildVectorScoreFn(input.metric);
-  const { scored, scoredRowIndices, scoredRawMetrics, skipped } =
-    await scoreVectorSearchRows(
-      result.rows ?? [],
-      vectorAlias,
-      input.queryVector,
-      scoreFn,
-      input.minSimilarity,
-      input.maxDistance,
-    );
-
-  scored.sort((a, b) => {
-    const roundedDiff =
-      b._similarity - a._similarity || (a._distance ?? 0) - (b._distance ?? 0);
-    if (roundedDiff !== 0) return roundedDiff;
-    const rawA = scoredRawMetrics.get(a);
-    const rawB = scoredRawMetrics.get(b);
-    return rawA && rawB
-      ? rawB.similarity - rawA.similarity || rawA.distance - rawB.distance
-      : 0;
-  });
-  const limited = scored.slice(0, input.limit);
+  const baseSql = `SELECT ${baseSelectClause} FROM ${table}${whereClausePart}`;
+  const acc = await executeChunkedVectorScan(
+    adapter,
+    baseSql,
+    queryParams,
+    vectorAlias,
+    input,
+  );
+  const limited = acc.topScored;
 
   await recoverUnsafeIntTextColumns(
     adapter,
@@ -200,7 +314,7 @@ async function executeVectorSearchQuery(
     whereClausePart,
     queryParams,
     limited,
-    scoredRowIndices,
+    acc.scoredRowIndices,
     vectorAlias,
     rawVectorCol.toLowerCase(),
     baseSelectClause,
@@ -214,7 +328,7 @@ async function executeVectorSearchQuery(
     explicitVectorInWildcard,
     vectorAlias,
     rawVectorCol,
-    skipped,
+    acc.skipped,
   );
 }
 

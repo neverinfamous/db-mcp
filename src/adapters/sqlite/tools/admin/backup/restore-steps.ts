@@ -67,12 +67,18 @@ export async function dropExistingMainObjects(
     await chain;
     const type = rowString(row, "type");
     const name = rowString(row, "name");
-    await adapter
-      .rawQuery(
+    try {
+      await adapter.rawQuery(
         `DROP ${type.toUpperCase()} IF EXISTS main.${quoteSingleIdentifier(name)}`,
         undefined,
-      )
-      .catch(() => undefined);
+      );
+    } catch (dropErr: unknown) {
+      logger.warning(
+        `Failed dropping existing ${type} '${name}' during restore: ${dropErr instanceof Error ? dropErr.message : String(dropErr)}`,
+        { module: "SQLITE", operation: "restore" },
+      );
+      throw dropErr;
+    }
   }, Promise.resolve());
 }
 

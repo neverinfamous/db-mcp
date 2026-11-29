@@ -38,6 +38,8 @@ const SKIP_DIRS = new Set([
   '.test-output',
 ])
 
+// skills/datadog contains synced upstream MIT-licensed Datadog sub-skills (see skills/README.md)
+// and is intentionally excluded from the repo's 500-line ceiling enforcement.
 const WALK_TARGETS: ReadonlyArray<{ dir: string; includeMarkdown: boolean; isSrc: boolean }> = [
   { dir: 'src', includeMarkdown: false, isSrc: true },
   { dir: 'scripts', includeMarkdown: false, isSrc: false },
@@ -187,7 +189,7 @@ export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
 }
 
 export function loadHealthStatus(filePath: string): HealthStatus {
-  const defaults: HealthStatus = { lintOk: true, typecheckOk: true }
+  const defaults: HealthStatus = { lintOk: false, typecheckOk: false }
   let rawText: string
   try {
     rawText = readFileSync(filePath, 'utf-8')
@@ -207,8 +209,8 @@ export function loadHealthStatus(filePath: string): HealthStatus {
     const lintVal: unknown = 'lintOk' in parsed ? parsed.lintOk : undefined
     const typecheckVal: unknown = 'typecheckOk' in parsed ? parsed.typecheckOk : undefined
     return {
-      lintOk: typeof lintVal === 'boolean' ? lintVal : true,
-      typecheckOk: typeof typecheckVal === 'boolean' ? typecheckVal : true,
+      lintOk: typeof lintVal === 'boolean' ? lintVal : false,
+      typecheckOk: typeof typecheckVal === 'boolean' ? typecheckVal : false,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)

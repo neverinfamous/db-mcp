@@ -106,11 +106,12 @@ export class SqliteAdapter extends DatabaseAdapter {
    * Disconnect from the database
    */
   override async disconnect(): Promise<void> {
+    this.connected = false;
     this.rwLock.dispose();
     if (this.db) {
-      await disconnectSqliteDatabase(this.db, this.config);
+      const db = this.db;
       this.db = null;
-      this.connected = false;
+      await disconnectSqliteDatabase(db, this.config);
     }
   }
 

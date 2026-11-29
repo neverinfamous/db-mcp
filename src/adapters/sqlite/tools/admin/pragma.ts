@@ -19,6 +19,7 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
+import { getAuthContext } from "../../../../auth/auth-context.js";
 import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
 import {
@@ -52,6 +53,58 @@ export {
   createDetachDatabaseTool,
 } from "./attach-detach.js";
 
+function buildRedactedDatabaseListPayload(
+  adapter: SqliteAdapter,
+  rows: Record<string, unknown>[],
+  shouldRedactPaths: boolean,
+): Record<string, unknown> {
+  const databases = rows.map((r) => {
+    const rawFile = typeof r["file"] === "string" ? r["file"] : "";
+    const exposedFile =
+      shouldRedactPaths && rawFile !== "" && rawFile !== ":memory:"
+        ? "<redacted>"
+        : rawFile;
+    return {
+      seq: rowNumber(r, "seq", 0),
+      name: rowString(r, "name"),
+      file: exposedFile,
+    };
+  });
+
+  const rawConfiguredPath = adapter.getConfiguredPath();
+  const exposedConfiguredPath =
+    shouldRedactPaths &&
+    rawConfiguredPath !== undefined &&
+    rawConfiguredPath !== "" &&
+    rawConfiguredPath !== ":memory:"
+      ? "<redacted>"
+      : rawConfiguredPath;
+
+  const normalize = (p: string): string => p.replace(/\\/g, "/").toLowerCase();
+  const isNative =
+    typeof adapter.isNativeBackend === "function" && adapter.isNativeBackend();
+  const mainDbRow = rows.find((r) => r["name"] === "main");
+  const isMemory =
+    rawConfiguredPath === ":memory:" && mainDbRow?.["file"] === "";
+  const internalPathDiffers =
+    !shouldRedactPaths &&
+    !isNative &&
+    !isMemory &&
+    rawConfiguredPath !== undefined &&
+    mainDbRow !== undefined &&
+    typeof mainDbRow["file"] === "string" &&
+    normalize(mainDbRow["file"]) !== normalize(rawConfiguredPath);
+
+  return {
+    success: true,
+    databases,
+    configuredPath: exposedConfiguredPath,
+    note: internalPathDiffers
+      ? "Internal file paths shown above are WASM virtual filesystem paths. The actual database is located elsewhere."
+      : undefined,
+  };
+}
+
 /**
  * List attached databases
  */
@@ -69,55 +122,20 @@ export function createPragmaDatabaseListTool(
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
         PragmaDatabaseListValidationSchema.parse(_params);
+        const authCtx = getAuthContext();
+        const shouldRedactPaths =
+          authCtx?.authenticated === true &&
+          !authCtx.scopes.includes("admin") &&
+          !authCtx.scopes.includes("full");
+
         // Use executeQuery (writer connection) instead of executeReadQuery (reader connection)
         // because attached databases are connection-scoped and ATTACH uses the writer.
         const result = await adapter.executeQuery("PRAGMA database_list");
-        const rows = result.rows ?? [];
-        const n = rows.length;
-        const databases: { seq: number; name: string; file: string }[] = [];
-        for (let i = 0; i < n; i++) {
-          const r = rows[i];
-          if (!r) continue;
-          let fileName = "";
-          if (typeof r["file"] === "string") {
-            fileName = r["file"];
-          }
-          databases.push({
-            seq: rowNumber(r, "seq", 0),
-            name: rowString(r, "name"),
-            file: fileName,
-          });
-        }
-
-        // Get the user's configured path
-        const configuredPath = adapter.getConfiguredPath();
-
-        // Check if internal path differs from configured path (common in WASM mode)
-        // Normalize slashes and case for comparison — Windows SQLite returns backslashes and case might differ
-        const normalize = (p: string): string =>
-          p.replace(/\\/g, "/").toLowerCase();
-        const isNative =
-          typeof adapter.isNativeBackend === "function" &&
-          adapter.isNativeBackend();
-        const mainDbRow = rows.find((r) => r?.["name"] === "main");
-        const isMemory =
-          configuredPath === ":memory:" && mainDbRow?.["file"] === "";
-        const internalPathDiffers =
-          !isNative &&
-          !isMemory &&
-          configuredPath !== undefined &&
-          mainDbRow !== undefined &&
-          typeof mainDbRow["file"] === "string" &&
-          normalize(mainDbRow["file"]) !== normalize(configuredPath);
-
-        return {
-          success: true,
-          databases,
-          configuredPath,
-          note: internalPathDiffers
-            ? "Internal file paths shown above are WASM virtual filesystem paths. The actual database is located elsewhere."
-            : undefined,
-        };
+        return buildRedactedDatabaseListPayload(
+          adapter,
+          result.rows ?? [],
+          shouldRedactPaths,
+        );
       } catch (error: unknown) {
         const response = formatHandlerError(error);
         enrichAdminResourceError(response, _params);

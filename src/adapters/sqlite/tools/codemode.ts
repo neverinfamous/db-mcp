@@ -20,7 +20,7 @@ import {
   type ISandboxPool,
   type SandboxMode,
 } from "../../../codemode/sandbox-factory.js";
-import type { SandboxResult } from "../../../codemode/types.js";
+import type { ApiBindings } from "../../../codemode/types.js";
 import { logger } from "../../../utils/logger/index.js";
 import {
   formatHandlerError,
@@ -37,6 +37,12 @@ import {
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 import { redactString } from "../../../utils/redaction.js";
+import {
+  estimateResultTokens,
+  formatExecuteCodeOutcome,
+  wrapBindingsWithExecutionAbort,
+  type ExecutionAbortState,
+} from "./codemode-execution-guard.js";
 import { wrapReadonlyGuards } from "./codemode-readonly-guards.js";
 
 // =============================================================================
@@ -124,11 +130,27 @@ function rollbackLeakedTransaction(
   }
 }
 
+function scheduleLateDrainRollback(
+  adapter: SqliteAdapter,
+  abortState: ExecutionAbortState,
+  wasInTransaction: boolean,
+): void {
+  if (abortState.inFlight > 0 && !wasInTransaction) {
+    abortState.onDrain = () => {
+      rollbackLeakedTransaction(
+        adapter,
+        wasInTransaction,
+        "Code Mode drained late RPC with leaked transaction. Automatically rolling back.",
+      );
+    };
+  }
+}
+
 function buildGuardedSandboxBindings(
   adapter: SqliteAdapter,
   context: RequestContext,
   isReadonly: boolean,
-): Record<string, unknown> {
+): ApiBindings {
   // Use capability-filtered tools if available to accurately reflect runtime
   const baseTools =
     "getAvailableToolDefinitions" in adapter &&
@@ -173,58 +195,10 @@ function buildGuardedSandboxBindings(
   return bindings;
 }
 
-function estimateResultTokens(sanitizedResult: unknown): number {
-  if (sanitizedResult === undefined) {
-    return 0;
-  }
-  try {
-    const json = JSON.stringify(sanitizedResult);
-    return Math.ceil(Buffer.byteLength(json, "utf8") / 4);
-  } catch {
-    return 0;
-  }
-}
-
-function formatExecuteCodeOutcome(
-  result: SandboxResult,
-  sanitizedResult: unknown,
-  tokenEstimate: number,
-): Record<string, unknown> {
-  const sec = getCodeModeSecurity();
-  return {
-    success: result.success,
-    result: sanitizedResult,
-    error: result.error
-      ? (() => {
-          const s = sec.sanitizeResult(result.error);
-          return typeof s === "string" ? s : JSON.stringify(s);
-        })()
-      : undefined,
-    ...(result.success
-      ? {}
-      : {
-          code: "CODEMODE_EXECUTION_ERROR",
-          category: ErrorCategory.INTERNAL,
-          recoverable: false,
-          suggestion:
-            "Check your code for syntax errors, infinite loops, or invalid operations.",
-        }),
-    consoleOutput: result.logs
-      ? (() => {
-          const s = sec.sanitizeResult(result.logs);
-          return Array.isArray(s) ? s.map(String) : [JSON.stringify(s)];
-        })()
-      : undefined,
-    metrics: {
-      ...result.metrics,
-      tokenEstimate,
-    },
-  };
-}
-
 function handleExecuteCodeFailure(
   adapter: SqliteAdapter,
   wasInTransaction: boolean,
+  abortState: ExecutionAbortState,
   error: unknown,
 ): ReturnType<typeof formatHandlerError> {
   rollbackLeakedTransaction(
@@ -232,6 +206,7 @@ function handleExecuteCodeFailure(
     wasInTransaction,
     "Code Mode leaked an active transaction on error. Automatically rolling back.",
   );
+  scheduleLateDrainRollback(adapter, abortState, wasInTransaction);
 
   const errorMsg = redactString(
     error instanceof Error ? error.message : String(error),
@@ -336,6 +311,7 @@ async function handleExecuteCode(
   context: RequestContext,
 ): Promise<unknown> {
   let wasInTransaction = false;
+  const abortState: ExecutionAbortState = { aborted: false, inFlight: 0 };
   try {
     const prepared = await prepareValidatedCodeModeRequest(params, context);
     if (!prepared.ok) {
@@ -347,7 +323,8 @@ async function handleExecuteCode(
       initializePool();
     }
     wasInTransaction = tryGetTransactionState(adapter);
-    const bindings = buildGuardedSandboxBindings(adapter, context, isReadonly);
+    const rawBindings = buildGuardedSandboxBindings(adapter, context, isReadonly);
+    const bindings = wrapBindingsWithExecutionAbort(rawBindings, abortState);
     if (!pool) {
       throw new DbMcpError(
         "Sandbox pool not initialized",
@@ -357,11 +334,14 @@ async function handleExecuteCode(
     }
 
     const activePool = pool;
-    const result = isReadonly
-      ? await runInReadonlyContext(() =>
+    const result = await (isReadonly
+      ? runInReadonlyContext(() =>
           activePool.execute(code, bindings, timeoutMs),
         )
-      : await activePool.execute(code, bindings, timeoutMs);
+      : activePool.execute(code, bindings, timeoutMs)
+    ).finally(() => {
+      abortState.aborted = true;
+    });
 
     const sec = getCodeModeSecurity();
     const sanitizedResult = result.success
@@ -377,6 +357,7 @@ async function handleExecuteCode(
       wasInTransaction,
       "Code Mode leaked an active transaction. Automatically rolling back.",
     );
+    scheduleLateDrainRollback(adapter, abortState, wasInTransaction);
 
     if (
       !result.success &&
@@ -391,9 +372,9 @@ async function handleExecuteCode(
       );
     }
 
-    return formatExecuteCodeOutcome(result, sanitizedResult, tokenEstimate);
+    return formatExecuteCodeOutcome(sec, result, sanitizedResult, tokenEstimate);
   } catch (error: unknown) {
-    return handleExecuteCodeFailure(adapter, wasInTransaction, error);
+    return handleExecuteCodeFailure(adapter, wasInTransaction, abortState, error);
   }
 }
 

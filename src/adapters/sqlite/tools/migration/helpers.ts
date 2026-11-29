@@ -192,6 +192,29 @@ function stripSqlCommentsAndLiterals(sql: string): string {
   return cleanSql;
 }
 
+const CREATE_TRIGGER_START_RE = /\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/g;
+const TRIGGER_END_RE = /(?:;|\bBEGIN)\s*END\b(?:\s*;)?/g;
+
+function stripCreateTriggerBlocks(upperSql: string): string {
+  CREATE_TRIGGER_START_RE.lastIndex = 0;
+  let result = "";
+  let cursor = 0;
+  let startMatch: RegExpExecArray | null;
+  while ((startMatch = CREATE_TRIGGER_START_RE.exec(upperSql)) !== null) {
+    if (startMatch.index < cursor) continue;
+    const bodyRegionStart = startMatch.index + startMatch[0].length;
+    TRIGGER_END_RE.lastIndex = bodyRegionStart;
+    const endMatch = TRIGGER_END_RE.exec(upperSql);
+    if (!endMatch) {
+      break;
+    }
+    result += upperSql.slice(cursor, startMatch.index) + ";";
+    cursor = endMatch.index + endMatch[0].length;
+    CREATE_TRIGGER_START_RE.lastIndex = cursor;
+  }
+  return cursor === 0 ? upperSql : result + upperSql.slice(cursor);
+}
+
 function assertNoDisallowedMigrationCommands(cleanSql: string): void {
   const upperSql = cleanSql.toUpperCase();
   // Remove CASE ... END blocks so they don't interfere with BEGIN ... END trigger matching.
@@ -205,12 +228,7 @@ function assertNoDisallowedMigrationCommands(cleanSql: string): void {
       " __MCP_TOKEN__ ",
     );
   }
-  // Temporarily strip CREATE TRIGGER blocks for transaction keyword validation to avoid false positives on BEGIN/END.
-  // In SQLite, every statement inside a trigger body ends with ';', so the closing END is always preceded by ';' or 'BEGIN'.
-  const sqlWithoutTriggers = sqlWithoutCase.replace(
-    /\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b[\s\S]+?(?:;|\bBEGIN)\s*END\s*(?:;|$)/g,
-    ";",
-  );
+  const sqlWithoutTriggers = stripCreateTriggerBlocks(sqlWithoutCase);
 
   if (
     /(?:^|;)\s*ATTACH\b/.test(upperSql) ||

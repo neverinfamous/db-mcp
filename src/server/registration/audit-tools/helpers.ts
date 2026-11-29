@@ -135,7 +135,7 @@ const ALLOWED_DDL_START_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\b/i;
 const FORBIDDEN_DDL_COMMAND_RE = /\b(?:ATTACH|DETACH|PRAGMA)\b/i;
 const FORBIDDEN_DDL_FUNCTION_RE =
-  /(?:\b|["`[])(?:LOAD_EXTENSION|WRITEFILE|READFILE|SQLITE_EXEC|FTS3_TOKENIZER)["`\]]?\s*\(/i;
+  /(?:\b|["`[])(?:LOAD_EXTENSION|WRITEFILE|READFILE|BLOBFROMFILE|BLOBTOFILE|SQLITE_EXEC|FTS3_TOKENIZER|EVAL|XB_CREATE|XB_GETPAYLOAD|(?:IMPORT|EXPORT)(?:SHP|DBF|DXF|GEOJSON2?|KML|GML|WFS|ZIPSHP|XLS)|(?:SQLPROC|STOREDPROC|STOREDVAR)_[A-Z0-9_]+)["`\]]?\s*\(/i;
 const TRIGGER_STATEMENT_RE = /^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i;
 const SCHEMA_QUALIFIED_OBJECT_RE =
   /^CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?(?:TABLE|VIEW|TRIGGER)|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
@@ -357,6 +357,34 @@ function validateVirtualTableDdlModule(
   }
 }
 
+function validateTriggerBlockStructure(
+  maskedSql: string,
+  structure: ReturnType<typeof scanSingleStatementStructure>,
+): void {
+  if (!TRIGGER_STATEMENT_RE.test(maskedSql)) {
+    return;
+  }
+  if (
+    !structure.sawTriggerBegin ||
+    !structure.sawTriggerEnd ||
+    structure.blockDepth !== 0 ||
+    structure.hasTrailingTokensAfterEnd
+  ) {
+    throw new ValidationError(
+      "DDL validation failed: malformed trigger BEGIN...END block",
+    );
+  }
+  const triggerHeader =
+    structure.triggerBeginIndex === -1
+      ? maskedSql
+      : maskedSql.slice(0, structure.triggerBeginIndex);
+  if (TRIGGER_QUALIFIED_TARGET_RE.test(triggerHeader)) {
+    throw new ValidationError(
+      "DDL validation failed: trigger attempts to target a specific database",
+    );
+  }
+}
+
 /**
  * Validate DDL to prevent execution of unauthorized or destructive statements
  * during restore operations from tampered backups.
@@ -419,26 +447,5 @@ export function validateDdl(sql: string): void {
     );
   }
 
-  // Ensure triggers have balanced BEGIN..END blocks and do not target another database
-  if (TRIGGER_STATEMENT_RE.test(maskedSql)) {
-    if (
-      !structure.sawTriggerBegin ||
-      !structure.sawTriggerEnd ||
-      structure.blockDepth !== 0 ||
-      structure.hasTrailingTokensAfterEnd
-    ) {
-      throw new ValidationError(
-        "DDL validation failed: malformed trigger BEGIN...END block",
-      );
-    }
-    const triggerHeader =
-      structure.triggerBeginIndex === -1
-        ? maskedSql
-        : maskedSql.slice(0, structure.triggerBeginIndex);
-    if (TRIGGER_QUALIFIED_TARGET_RE.test(triggerHeader)) {
-      throw new ValidationError(
-        `DDL validation failed: trigger attempts to target a specific database`,
-      );
-    }
-  }
+  validateTriggerBlockStructure(maskedSql, structure);
 }

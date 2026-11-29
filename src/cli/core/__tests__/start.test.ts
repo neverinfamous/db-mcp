@@ -206,5 +206,21 @@ describe("CLI Start Command Logic", () => {
         resolveServerConfig({ auditLog: "stderr", auditBackup: true }, {}, {}),
       ).toThrow(/--audit-backup requires a file-backed --audit-log/i);
     });
+
+    it("should reject blank CLI path flags and non-canonical integer flags (A-M1..M3)", () => {
+      for (const badOpts of [
+        { auditLog: "   " },
+        { config: "" },
+        { toolFilter: "  " },
+        { allowedIoRoots: "\t" },
+        { sqlite: ["   "] },
+        { port: "080" },
+        { port: "80.5" },
+        { port: "99999" },
+        { oauthClockTolerance: "-1" },
+      ]) {
+        expect(() => resolveServerConfig(badOpts, {}, {})).toThrow();
+      }
+    });
   });
 });

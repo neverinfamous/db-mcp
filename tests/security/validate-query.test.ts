@@ -9,6 +9,11 @@
 
 import { describe, it, expect, beforeAll } from "vitest";
 import { DatabaseAdapter } from "../../src/adapters/database-adapter.js";
+import {
+  isReadOnlySqlStatement,
+  extractMainStatementAfterWith,
+  hasBalancedParentheses,
+} from "../../src/adapters/query-validation.js";
 import type {
   DatabaseConfig,
   QueryResult,
@@ -379,6 +384,77 @@ describe("DatabaseAdapter.validateQuery Security", () => {
       expect(() =>
         adapter.testValidateQuery("SELECT InitSpatialMetaData(1)", true),
       ).toThrow(/Read-only mode: mutating SpatiaLite function/);
+    });
+
+    it("should block spatial/stored-proc bypasses, comment-quoted identifiers, and stacked PRAGMA/WITH queries (C-H1, C-H2, C-M1, C-M4)", () => {
+      // C-H1: Identifiers containing '--' or '/*' must not suppress spatial scan
+      for (const sql of [
+        'SELECT 1 AS "--", DropTable(\'main\', \'users\')',
+        'SELECT 1 AS "/*", DropTable(\'main\', \'users\')',
+        "SELECT 1 AS `--`, DropTable('main', 'users')",
+        "SELECT 1 AS [--], DropTable('main', 'users')",
+      ]) {
+        expect(() => adapter.testValidateQuery(sql, true)).toThrow(
+          /Read-only mode: mutating SpatiaLite function/,
+        );
+      }
+
+      // C-H2: Additional mutating SpatiaLite / SqlProc functions
+      expect(() =>
+        adapter.testValidateQuery(
+          "SELECT ElementaryGeometries('t', 'geom', 'out', 'id', 'row', 1, 0)",
+          true,
+        ),
+      ).toThrow(/Read-only mode: mutating SpatiaLite function/);
+      expect(() =>
+        adapter.testValidateQuery(
+          "SELECT SqlProc_Execute(SqlProc_FromText('CREATE TABLE p(x INT);'))",
+          false,
+        ),
+      ).toThrow(/Unsafe function call detected: SQLPROC_EXECUTE/i);
+
+      // C-M1: Trailing semicolons on safe read PRAGMA vs stacked statement
+      expect(() =>
+        adapter.testValidateQuery("PRAGMA table_info('users');;", true),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery("PRAGMA table_info('users'); DELETE FROM users", true),
+      ).toThrow(/Multiple stacked statements/);
+
+      // C-M4: CTE named "recursive" without RECURSIVE keyword allowed in read-only; mutating body still rejected
+      expect(() =>
+        adapter.testValidateQuery(
+          "WITH recursive AS (SELECT 1 AS n) SELECT * FROM recursive",
+          true,
+        ),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery(
+          "WITH recursive AS (SELECT 1 AS n) INSERT INTO t VALUES (1)",
+          true,
+        ),
+      ).toThrow(/Read-only mode/);
+    });
+
+    it("enforces quoted-PRAGMA, dry-run optimize mask, and parenthesis-balance helpers (C-H4)", () => {
+      expect(isReadOnlySqlStatement("PRAGMA 'table_info'('users')")).toBe(true);
+      expect(
+        isReadOnlySqlStatement("PRAGMA optimize(1)", {
+          allowDryRunOptimize: true,
+        }),
+      ).toBe(true);
+      expect(
+        isReadOnlySqlStatement("PRAGMA optimize(0)", {
+          allowDryRunOptimize: true,
+        }),
+      ).toBe(false);
+      expect(
+        extractMainStatementAfterWith(
+          "WITH a AS MATERIALIZED (SELECT 1), b(x) AS NOT MATERIALIZED (SELECT 2) DELETE FROM t",
+        ),
+      ).toBe("DELETE FROM t");
+      expect(hasBalancedParentheses("SELECT (1); SELECT (2")).toBe(false);
+      expect(hasBalancedParentheses("SELECT '(unbalanced' FROM t")).toBe(true);
     });
   });
 });

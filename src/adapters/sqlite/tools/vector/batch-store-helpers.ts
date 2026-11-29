@@ -16,6 +16,8 @@ import {
   normalizeVectorStoreId,
 } from "./store-resolution.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { logger } from "../../../../utils/logger/index.js";
+import { redactString } from "../../../../utils/redaction.js";
 import {
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -407,6 +409,35 @@ async function writeBatchGroup(
 
 let vectorBatchSavepointCounter = 0;
 
+async function rollbackVectorBatchSafely(
+  adapter: SqliteAdapter,
+  inTxn: boolean,
+  savepointName: string,
+): Promise<void> {
+  if (inTxn) {
+    try {
+      await adapter.executeWriteQuery("ROLLBACK;");
+    } catch (rollbackErr: unknown) {
+      logger.warning(
+        `Failed to rollback vector batch transaction: ${redactString(rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr))}`,
+        { module: "SQLITE", operation: "batchStore" },
+      );
+    }
+    return;
+  }
+  if (savepointName !== "") {
+    try {
+      await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
+    } catch (savepointErr: unknown) {
+      logger.warning(
+        `Failed to rollback vector batch savepoint '${savepointName}': ${redactString(savepointErr instanceof Error ? savepointErr.message : String(savepointErr))}`,
+        { module: "SQLITE", operation: "batchStore" },
+      );
+    }
+  }
+}
+
 export async function writeBatchGroupsTransactional(
   adapter: SqliteAdapter,
   groups: NormalizedBatchGroup[],
@@ -444,20 +475,7 @@ export async function writeBatchGroupsTransactional(
     }
     return stored;
   } catch (error: unknown) {
-    if (inTxn) {
-      try {
-        await adapter.executeWriteQuery("ROLLBACK;");
-      } catch {
-        // Ignore rollback errors
-      }
-    } else if (savepointName !== "") {
-      try {
-        await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
-        await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-      } catch {
-        // Ignore rollback errors
-      }
-    }
+    await rollbackVectorBatchSafely(adapter, inTxn, savepointName);
     throw error;
   }
 }

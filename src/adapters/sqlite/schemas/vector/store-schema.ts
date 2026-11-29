@@ -51,7 +51,7 @@ export const VECTOR_STORE_ALIASES: Record<string, string> = {
 
 const StoreIdFieldSchema = z.union([z.string(), z.number()]);
 const StoreVectorFieldSchema = z.union([
-  z.array(z.number()).min(1),
+  z.array(z.number().finite()).min(1).max(10000),
   z.string(),
 ]);
 const StoreMetadataFieldSchema = z.union([

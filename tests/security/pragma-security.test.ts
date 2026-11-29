@@ -11,6 +11,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createTestAdapter, type TestAdapter } from "../utils/test-adapter.js";
+import { runWithAuthContext } from "../../src/auth/auth-context.js";
 
 describe("Security: PRAGMA Operations", () => {
   let adapter: TestAdapter;
@@ -439,6 +440,27 @@ describe("Security: PRAGMA Operations", () => {
       } finally {
         await adapter.rawQuery("DETACH DATABASE test_pragma_sec");
       }
+    });
+
+    it("should reject PRAGMA and REINDEX write queries for authenticated non-admin callers (C-H4)", async () => {
+      await expect(
+        runWithAuthContext({ authenticated: true, scopes: ["read", "write"] }, () =>
+          adapter.executeWriteQuery("REINDEX"),
+        ),
+      ).rejects.toThrow(/require 'admin' or 'full' scope/i);
+
+      await expect(
+        runWithAuthContext({ authenticated: true, scopes: ["read", "write"] }, () =>
+          adapter.executeWriteQuery("PRAGMA optimize"),
+        ),
+      ).rejects.toThrow(/require 'admin' or 'full' scope/i);
+
+      await expect(
+        runWithAuthContext(
+          { authenticated: true, scopes: ["read", "write", "admin"] },
+          () => adapter.executeWriteQuery("PRAGMA optimize"),
+        ),
+      ).resolves.toBeDefined();
     });
   });
 });

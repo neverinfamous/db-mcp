@@ -37,13 +37,20 @@ export const MigrationRecordSchema = z.object({
     .describe("Human-readable description of the migration"),
   migrationSql: z
     .string()
+    .max(1_000_000, "Migration SQL exceeds maximum allowed length of 1,000,000 characters")
     .optional()
     .describe("The DDL/SQL statements applied. Note: Either sql or migrationSql MUST be provided."),
   sql: z
     .string()
+    .max(1_000_000, "Migration SQL exceeds maximum allowed length of 1,000,000 characters")
     .optional()
     .describe("The DDL/SQL statements applied (alias for migrationSql). Note: Either sql or migrationSql MUST be provided."),
-  rollbackSql: z.string().nullable().optional().describe("SQL to reverse this migration"),
+  rollbackSql: z
+    .string()
+    .max(1_000_000, "Rollback SQL exceeds maximum allowed length of 1,000,000 characters")
+    .nullable()
+    .optional()
+    .describe("SQL to reverse this migration"),
   sourceSystem: z
     .string()
     .max(50, "Source system must be 50 characters or less")

@@ -4,6 +4,8 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { destructive } from "../../../../../utils/annotations.js";
+import { logger } from "../../../../../utils/logger/index.js";
+import { redactString } from "../../../../../utils/redaction.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -95,12 +97,44 @@ async function cleanupFtsSyncTriggers(
         await adapter.executeWriteQuery(
           `DROP TRIGGER IF EXISTS ${safeTriggerName}`,
         );
-      } catch {
-        // Non-fatal if single trigger cannot be dropped
+      } catch (dropErr: unknown) {
+        logger.warning(
+          `Non-fatal trigger cleanup error for ${safeTriggerName}: ${redactString(dropErr instanceof Error ? dropErr.message : String(dropErr))}`,
+          { module: "SQLITE", operation: "dropVirtualTable" },
+        );
       }
     }, Promise.resolve());
-  } catch {
-    // Non-fatal if trigger query or cleanup fails
+  } catch (queryErr: unknown) {
+    logger.warning(
+      `Non-fatal trigger lookup error during virtual table drop: ${redactString(queryErr instanceof Error ? queryErr.message : String(queryErr))}`,
+      { module: "SQLITE", operation: "dropVirtualTable" },
+    );
+  }
+}
+
+function assertMatchedVirtualTable(
+  matchedRow: Record<string, unknown>,
+  displayTable: string,
+): void {
+  const sqlValue = matchedRow["sql"];
+  const tableType = matchedRow["type"];
+  if (tableType === "view") {
+    throw new ValidationError(
+      `'${displayTable}' is a view, not a virtual table. Use sqlite_drop_view instead.`,
+      "VALIDATION_ERROR",
+      { suggestion: "Use sqlite_drop_view for views" },
+    );
+  }
+  const isVirtualTable =
+    tableType === "table" &&
+    typeof sqlValue === "string" &&
+    /^CREATE\s+VIRTUAL\s+TABLE/i.test(stripSqlComments(sqlValue).trim());
+  if (!isVirtualTable) {
+    throw new ValidationError(
+      `'${displayTable}' is a regular table, not a virtual table. Use sqlite_drop_table instead.`,
+      "VALIDATION_ERROR",
+      { suggestion: "Use sqlite_drop_table for regular tables" },
+    );
   }
 }
 
@@ -140,28 +174,7 @@ async function handleDropVirtualTable(
       );
     }
 
-    const sqlValue = matchedRow["sql"];
-    const tableType = matchedRow["type"];
-    const isVirtualTable =
-      tableType === "table" &&
-      typeof sqlValue === "string" &&
-      /^CREATE\s+VIRTUAL\s+TABLE/i.test(stripSqlComments(sqlValue).trim());
-
-    if (tableType === "view") {
-      throw new ValidationError(
-        `'${displayTable}' is a view, not a virtual table. Use sqlite_drop_view instead.`,
-        "VALIDATION_ERROR",
-        { suggestion: "Use sqlite_drop_view for views" },
-      );
-    }
-
-    if (!isVirtualTable) {
-      throw new ValidationError(
-        `'${displayTable}' is a regular table, not a virtual table. Use sqlite_drop_table instead.`,
-        "VALIDATION_ERROR",
-        { suggestion: "Use sqlite_drop_table for regular tables" },
-      );
-    }
+    assertMatchedVirtualTable(matchedRow, displayTable);
 
     const matchedName = matchedRow["name"];
     const resolvedTableName =

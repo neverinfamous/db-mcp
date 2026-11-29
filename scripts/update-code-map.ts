@@ -110,8 +110,9 @@ function extractPrompts(): { name: string, description: string }[] {
         let match
         while ((match = regex.exec(content)) !== null) {
             const name = match[1]
-            if (skipNames.has(name)) continue
-            prompts.push({ name, description: match[2] })
+            const description = match[2]
+            if (name === undefined || description === undefined || skipNames.has(name)) continue
+            prompts.push({ name, description })
         }
     }
     prompts.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))

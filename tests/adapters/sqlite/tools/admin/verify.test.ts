@@ -99,6 +99,7 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] }); // ATTACH/DETACH
@@ -128,6 +129,7 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] });
@@ -163,6 +165,7 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] });
@@ -196,6 +199,7 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockRejectedValueOnce(new Error("ATTACH failed: locked"));
@@ -214,6 +218,7 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.getDatabase = vi.fn().mockReturnValue({ inTransaction: true });
@@ -233,9 +238,11 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const statSpy = vi.spyOn(fs, "statSync").mockReturnValue({
       isDirectory: () => false,
+      isFile: () => true,
       size: 0,
     } as any);
     try {
@@ -432,6 +439,7 @@ describe("createVerifyBackupTool", () => {
     vi.mocked(fs.statSync).mockReturnValue({
       size: 49152,
       isDirectory: () => false,
+      isFile: () => true,
     } as fs.Stats);
     const adapter = createMockAdapter();
     adapter.rawQuery.mockResolvedValue({ rows: [] });
@@ -461,6 +469,28 @@ describe("createVerifyBackupTool", () => {
     expect(result.success).toBe(true);
     expect(result.valid).toBe(true);
     expect(result.integrity).toBe("ok");
+  });
+
+  it("should reject sqlite_verify_backup when a transaction is active (D-H2)", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 4096,
+      isDirectory: () => false,
+      isFile: () => true,
+    } as fs.Stats);
+    const adapter = createMockAdapter();
+    (adapter as Record<string, unknown>)["getDatabase"] = () => ({
+      inTransaction: true,
+    });
+    const tool = createVerifyBackupTool(adapter);
+    const result = (await tool.handler(
+      { backupPath: "/tmp/tx_active.db" },
+      ctx,
+    )) as { success: boolean; code?: string };
+
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("TRANSACTION_CONFLICT");
+    expect(adapter.rawQuery).not.toHaveBeenCalled();
   });
 });
 

@@ -54,9 +54,10 @@ const coerceSeriesInteger = (rawVal: unknown): unknown => {
   }
   if (typeof val === "bigint") {
     const num = Number(val);
-    return Number.isSafeInteger(num) ? num : val;
+    return Number.isSafeInteger(num) ? num : INVALID_ADMIN_INPUT;
   }
   if (typeof val === "number") {
+    if (!Number.isSafeInteger(val)) return INVALID_ADMIN_INPUT;
     return Object.is(val, -0) ? 0 : val;
   }
   if (typeof val === "string") {
@@ -69,7 +70,7 @@ const coerceSeriesInteger = (rawVal: unknown): unknown => {
       return rawVal;
     }
     const num = Number(trimmed);
-    if (Number.isNaN(num)) {
+    if (Number.isNaN(num) || !Number.isSafeInteger(num)) {
       return rawVal;
     }
     return Object.is(num, -0) ? 0 : num;
@@ -101,31 +102,37 @@ export const OptionalRtreeDimensions = buildValidatedPreprocessSchema(
 /** Post-preprocess R-Tree `dimensions` field defaulting to 2. */
 export const RtreeDimensionsField = OptionalRtreeDimensions.default(2);
 
+const SAFE_SERIES_INT_MSG = "Series integer must be within safe integer bounds";
+
+const SafeSeriesIntSchema = z
+  .number()
+  .int()
+  .refine((val) => Number.isSafeInteger(val), { message: SAFE_SERIES_INT_MSG });
+
 /** Handler-side optional integer field for series `start`, `stop`, and `step` aliases. */
 export const OptionalSeriesInt = buildValidatedPreprocessSchema(
   coerceOptionalSeriesInt,
   INVALID_ADMIN_INPUT,
-  z.number().int(),
-  "Invalid series integer: expected an integer",
+  SafeSeriesIntSchema,
+  "Invalid series integer: expected a safe integer",
 ).optional();
 
 /** Post-preprocess required integer field for series `start` and `stop`. */
 export const RequiredSeriesInt = buildValidatedPreprocessSchema(
   coerceRequiredSeriesInt,
   INVALID_ADMIN_INPUT,
-  z.number().int(),
-  "Invalid series integer: expected an integer",
+  SafeSeriesIntSchema,
+  "Invalid series integer: expected a safe integer",
 );
 
 /** Post-preprocess optional non-zero `step` alias field. */
 export const OptionalNonZeroStepField = buildValidatedPreprocessSchema(
   coerceOptionalSeriesInt,
   INVALID_ADMIN_INPUT,
-  z
-    .number()
-    .int()
-    .refine((val) => val !== 0, { message: "Step cannot be zero" }),
-  "Invalid step: expected a non-zero integer",
+  SafeSeriesIntSchema.refine((val) => val !== 0, {
+    message: "Step cannot be zero",
+  }),
+  "Invalid step: expected a non-zero safe integer",
 ).optional();
 
 /** Post-preprocess `step` field defaulting to 1 after null/undefined omission. */

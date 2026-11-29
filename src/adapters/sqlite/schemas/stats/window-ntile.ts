@@ -159,6 +159,7 @@ export const WindowNtileDirectPostPreprocessSchema = WindowNtileSchema.extend({
     .number()
     .int()
     .min(1)
+    .max(10000)
     .describe("Number of buckets (e.g., 4 for quartiles, 10 for deciles)"),
   orderBy: DirectWindowIdentifierSchema.describe(
     "Column(s) to order by (determines bucket assignment)",
@@ -208,7 +209,7 @@ export const WindowNtileCodeModePostPreprocessSchema = WindowNtileSchema.extend(
     .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
     .describe("Table name"),
   buckets: z
-    .preprocess(coerceStatsNumber, z.number().int().min(1))
+    .preprocess(coerceStatsNumber, z.number().int().min(1).max(10000))
     .describe("Number of buckets (e.g., 4 for quartiles, 10 for deciles)"),
   orderBy: z
     .preprocess(coerceWindowClauseField, z.string().trim().min(1))

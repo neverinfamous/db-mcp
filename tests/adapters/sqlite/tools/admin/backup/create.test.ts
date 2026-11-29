@@ -574,5 +574,30 @@ describe("Admin Tools - Backup Create & Vacuum Into", () => {
       expect(quotedEmptySchemaRes.success).toBe(false);
       expect(quotedEmptySchemaRes.code).toBe("VALIDATION_ERROR");
     });
+
+    it("rejects sqlite_vacuum_into in an active transaction and rejects directory backup targets (D-H2)", async () => {
+      const dirTarget = path.join(path.dirname(backupTarget), "dir_target_d_h2");
+      fs.mkdirSync(dirTarget, { recursive: true });
+      try {
+        const dirBackupRes = (await tools.get("sqlite_backup")?.({
+          targetPath: dirTarget,
+        })) as { success: boolean };
+        expect(dirBackupRes.success).toBe(false);
+        expect(fs.statSync(dirTarget).isDirectory()).toBe(true);
+      } finally {
+        fs.rmSync(dirTarget, { recursive: true, force: true });
+      }
+
+      await adapter.rawQuery("BEGIN TRANSACTION");
+      try {
+        const txVacRes = (await tools.get("sqlite_vacuum_into")?.({
+          outputPath: vacuumTarget,
+        })) as { success: boolean; code?: string };
+        expect(txVacRes.success).toBe(false);
+        expect(txVacRes.code).toBe("TRANSACTION_CONFLICT");
+      } finally {
+        await adapter.rawQuery("ROLLBACK");
+      }
+    });
   });
 });

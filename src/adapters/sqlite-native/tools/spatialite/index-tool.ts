@@ -27,7 +27,7 @@ import {
   SpatialIndexValidationSchema,
   VALID_INDEX_ACTIONS,
 } from "./schemas.js";
-import { ensureSpatialite } from "./loader.js";
+import { ensureSpatialite, requireSpatialiteLoaded } from "./loader.js";
 import { SpatialiteIndexOutputSchema } from "../../../sqlite/schemas/index.js";
 import { resolveSpatialIndexTarget } from "./index-target.js";
 
@@ -334,7 +334,11 @@ export function createSpatialIndexTool(
           return createReadonlyViolationResponse("spatialiteIndex");
         }
 
-        ensureSpatialite(adapter);
+        if (normalizedAction === "check") {
+          requireSpatialiteLoaded(adapter);
+        } else {
+          ensureSpatialite(adapter);
+        }
         const { tableName, geometryColumn, geoCol } =
           await resolveSpatialIndexTarget(
             adapter,

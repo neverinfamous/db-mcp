@@ -1,6 +1,8 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import type { Database as BetterSqliteDb } from "better-sqlite3";
 import { ExtensionNotAvailableError } from "../../../../utils/errors/index.js";
+import { InsufficientScopeError } from "../../../../auth/errors.js";
+import { getAuthContext } from "../../../../auth/auth-context.js";
 import { isReadonlyContextActive } from "../../../../codemode/readonly-context.js";
 import { EXTENSIONS_DIR, PROJECT_ROOT } from "../../extensions.js";
 import { createRequire } from "module";
@@ -154,6 +156,14 @@ function attemptLoadCandidate(
   return { loaded, dllCookie };
 }
 
+function revertTrustedSchemaSafely(db: BetterSqliteDb): void {
+  try {
+    db.pragma("trusted_schema = OFF");
+  } catch {
+    // Ignore rollback failure on partially initialized handle
+  }
+}
+
 function initializeLoadedExtension(
   db: BetterSqliteDb,
   candidatePath: string,
@@ -183,6 +193,7 @@ function initializeLoadedExtension(
       const txArg = db.inTransaction ? 0 : 1;
       db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
     } catch (err) {
+      revertTrustedSchemaSafely(db);
       if (win32Dll !== null && dllCookie !== null) {
         win32Dll.removeDllDirectory(dllCookie);
       }
@@ -279,12 +290,28 @@ export function requireSpatialiteLoaded(adapter: NativeSqliteAdapter): void {
  * Ensure SpatiaLite is loaded, throw if not
  */
 export function ensureSpatialite(adapter: NativeSqliteAdapter): void {
-  if (!isSpatialiteLoaded(adapter)) {
-    const result = tryLoadSpatialite(adapter);
-    if (!result.success) {
-      throw new ExtensionNotAvailableError("SpatiaLite", {
-        suggestion: result.error || "Install mod_spatialite and set SPATIALITE_PATH environment variable.",
-      });
-    }
+  if (isSpatialiteLoaded(adapter)) {
+    return;
+  }
+  if (isReadonlyContextActive()) {
+    throw new ExtensionNotAvailableError("SpatiaLite", {
+      suggestion: "Cannot load SpatiaLite extension in read-only mode",
+    });
+  }
+  const authCtx = getAuthContext();
+  if (
+    authCtx?.authenticated === true &&
+    !authCtx.scopes.includes("admin") &&
+    !authCtx.scopes.includes("full")
+  ) {
+    throw new InsufficientScopeError("admin", authCtx.scopes);
+  }
+  const result = tryLoadSpatialite(adapter);
+  if (!result.success) {
+    throw new ExtensionNotAvailableError("SpatiaLite", {
+      suggestion:
+        result.error ||
+        "Install mod_spatialite and set SPATIALITE_PATH environment variable.",
+    });
   }
 }

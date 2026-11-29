@@ -6,6 +6,25 @@
 
 import type { PromptDefinition } from "../../../types/index.js";
 
+function sanitizeQueryPromptArg(value: string, singleLine = false): string {
+  let noControls = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      code === 0x7f ||
+      (code >= 0x80 && code <= 0x9f)
+    ) {
+      continue;
+    }
+    noControls += value[i] ?? "";
+  }
+  const collapsed = singleLine
+    ? noControls.replace(/[\r\n]+/g, " ").trim()
+    : noControls;
+  return collapsed.replace(/```/g, "`\u200b``");
+}
+
 /**
  * Help build SQL queries
  */
@@ -32,9 +51,9 @@ export function createQueryBuilderPrompt(): PromptDefinition {
       },
     ],
     handler: (args: Record<string, string | undefined>) => {
-      const operation = args["operation"] ?? "select";
-      const tables = args["tables"] ?? "";
-      const description = args["description"] ?? "";
+      const operation = sanitizeQueryPromptArg(args["operation"] ?? "select", true);
+      const tables = sanitizeQueryPromptArg(args["tables"] ?? "", true);
+      const description = sanitizeQueryPromptArg(args["description"] ?? "");
 
       return Promise.resolve({
         messages: [
@@ -81,7 +100,7 @@ export function createMigrationPrompt(): PromptDefinition {
       },
     ],
     handler: (args: Record<string, string | undefined>) => {
-      const change = args["change"] ?? "";
+      const change = sanitizeQueryPromptArg(args["change"] ?? "");
       const reversible = args["reversible"] !== "false";
       const steps = [
         "UP migration (the change)",
@@ -142,9 +161,13 @@ export function createDebugQueryPrompt(): PromptDefinition {
       },
     ],
     handler: (args: Record<string, string | undefined>) => {
-      const query = args["query"] ?? "";
-      const error = args["error"] ?? "No specific error - unexpected results";
-      const expected = args["expected"] ?? "Not specified";
+      const query = sanitizeQueryPromptArg(args["query"] ?? "");
+      const error = sanitizeQueryPromptArg(
+        args["error"] ?? "No specific error - unexpected results",
+      );
+      const expected = sanitizeQueryPromptArg(
+        args["expected"] ?? "Not specified",
+      );
 
       return Promise.resolve({
         messages: [

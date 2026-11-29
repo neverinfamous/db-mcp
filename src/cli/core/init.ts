@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -82,7 +83,7 @@ export async function writeInitConfig(config: Partial<McpServerConfig>, fullPath
     const resolved = path.resolve(fullPath);
     const parentReal = fsSync.realpathSync(path.dirname(resolved));
     const safeTarget = path.join(parentReal, path.basename(resolved));
-    const tmpPath = `${safeTarget}.tmp.${String(process.pid)}.${String(Date.now())}`;
+    const tmpPath = `${safeTarget}.tmp.${String(process.pid)}.${String(Date.now())}.${randomBytes(6).toString("hex")}`;
     await fs.writeFile(tmpPath, serialized, { encoding: "utf-8", flag: "wx", mode: 0o600 });
     try {
       await fs.chmod(tmpPath, 0o600);

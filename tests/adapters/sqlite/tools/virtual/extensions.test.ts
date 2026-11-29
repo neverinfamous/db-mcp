@@ -916,4 +916,49 @@ describe("createSeriesTableTool", () => {
       expect.anything(),
     );
   });
+
+  it("should enforce strict Direct MCP numeric and identifier validation on R-Tree and Series tools (D-H1, D-M1)", async () => {
+    vi.mocked(isModuleAvailable).mockResolvedValue(true);
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockResolvedValue({ rows: [{ name: "main" }] });
+    const rtreeTool = createRtreeTableTool(adapter);
+    const seriesTool = createSeriesTableTool(adapter);
+
+    for (const badRtree of [
+      { tableName: "rt", dimensions: "2" },
+      { tableName: "rt", dimensions: 2.5 },
+      { tableName: "rt", dimensions: 6 },
+      { tableName: "rt", dimensions: BigInt(2) },
+      { table_name: "rt", dimensions: 2 },
+      { tableName: "", table: "rt", dimensions: 2 },
+    ]) {
+      const res = (await rtreeTool.handler(badRtree, ctx)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    }
+
+    for (const badSeries of [
+      { tableName: "ser", start: "1", stop: 5 },
+      { tableName: "ser", start: 1, stop: 5, step: 0 },
+      { tableName: "ser", start: 1, stop: 5.5 },
+      { tableName: "ser", start: 1, stop: BigInt(5) },
+      { table_name: "ser", start: 1, stop: 5 },
+      { tableName: "ser", start: 1e20, stop: 1e20 + 10 },
+      { tableName: "ser", start: 1, stop: 1e20 },
+      { tableName: "ser", start: 1, stop: 5, step: 1e20 },
+    ]) {
+      const res = (await seriesTool.handler(badSeries, ctx)) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("VALIDATION_ERROR");
+    }
+
+    expect(rtreeTool.requiredScopes).toEqual(["admin"]);
+    expect(seriesTool.requiredScopes).toEqual(["admin"]);
+  });
 });

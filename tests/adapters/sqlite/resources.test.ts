@@ -262,6 +262,21 @@ describe("SQLite Resources", () => {
       const meta = yaml.parse(result);
       expect(meta.database_list).toBeNull();
     });
+
+    it("should redact non-empty file paths in sqlite_meta database_list", async () => {
+      const resources = adapter.getResourceDefinitions();
+      const metaResource = resources.find((r) => r.name === "sqlite_meta");
+
+      vi.spyOn(adapter, "executeReadQuery").mockResolvedValueOnce({
+        rows: [{ seq: 0, name: "main", file: "/secret/prod.sqlite" }],
+      });
+
+      const result = (await metaResource!.handler("sqlite://meta", ctx)) as string;
+      const meta = yaml.parse(result);
+      expect(meta.database_list).toEqual([
+        { seq: 0, name: "main", file: "<redacted>" },
+      ]);
+    });
   });
 
   describe("sqlite_compile_options resource", () => {
@@ -316,6 +331,19 @@ describe("SQLite Resources", () => {
 
       const data = yaml.parse(result);
       expect(data.settings.page_size.value).toBeNull(); // Falls back to null on error
+    });
+
+    it("should reject sqlite://table/{tableName}/schema for sqlite_* and temp.* tables (D-M4)", async () => {
+      const resources = adapter.getResourceDefinitions();
+      const schemaResource = resources.find((r) => r.name === "sqlite_table_schema");
+      expect(schemaResource).toBeDefined();
+
+      await expect(
+        schemaResource!.handler("sqlite://table/sqlite_master/schema", ctx),
+      ).rejects.toThrow();
+      await expect(
+        schemaResource!.handler("sqlite://table/temp.users/schema", ctx),
+      ).rejects.toThrow();
     });
   });
 });

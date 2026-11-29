@@ -4,6 +4,7 @@ import {
   createModuleLogger,
   ERROR_CODES,
 } from "../../../utils/logger/index.js";
+import { redactString } from "../../../utils/redaction.js";
 import {
   ConnectionError,
   ConfigurationError,
@@ -18,6 +19,7 @@ import {
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 
 const log = createModuleLogger("SQLITE");
+const fallbackInMemoryDbs = new WeakSet<Database>();
 
 export interface ConnectionResult {
   db: Database;
@@ -55,18 +57,19 @@ async function openSqlJsDatabase(
     if (fs.existsSync(filePath)) {
       const buffer = await fs.promises.readFile(filePath);
       const db = new sqlJsInstance.Database(buffer);
-      log.info(`Connected to SQLite database: ${filePath}`, {
+      log.info(`Connected to SQLite database: ${redactString(filePath)}`, {
         code: "SQLITE_CONNECT",
       });
       return db;
     }
     const db = new sqlJsInstance.Database();
-    log.info(`Created new SQLite database: ${filePath}`, {
+    log.info(`Created new SQLite database: ${redactString(filePath)}`, {
       code: "SQLITE_CONNECT",
     });
     return db;
   } catch {
     const db = new sqlJsInstance.Database();
+    fallbackInMemoryDbs.add(db);
     log.warning("File access unavailable, using in-memory database", {
       code: "SQLITE_FALLBACK",
     });
@@ -153,16 +156,15 @@ export async function connectSqliteDatabase(
     if (!connected) {
       closeSqliteDbSafely(db);
     }
-    const message = error instanceof Error ? error.message : String(error);
+    const message = redactString(
+      error instanceof Error ? error.message : String(error),
+    );
     log.error(`Failed to connect to SQLite: ${message}`, {
       code: ERROR_CODES.DB.CONNECT_FAILED.full,
     });
     throw new ConnectionError(
       `SQLite connection failed: ${message}`,
       "DB_CONNECT_FAILED",
-      {
-        cause: error instanceof Error ? error : undefined,
-      },
     );
   }
 }
@@ -172,16 +174,23 @@ export async function disconnectSqliteDatabase(
   config: SqliteConfig | null,
 ): Promise<void> {
   const targetPath = config?.filePath ?? config?.connectionString;
-  if (targetPath && targetPath !== ":memory:") {
+  if (
+    targetPath &&
+    targetPath !== ":memory:" &&
+    !fallbackInMemoryDbs.has(db)
+  ) {
     try {
       const fs = await import("fs");
       const data = db.export();
       await fs.promises.writeFile(targetPath, Buffer.from(data));
-      log.info(`Saved database to: ${targetPath}`, {
+      log.info(`Saved database to: ${redactString(targetPath)}`, {
         code: "SQLITE_DISCONNECT",
       });
-    } catch {
-      log.warning("Could not save database to file", {
+    } catch (saveErr: unknown) {
+      const saveMsg = redactString(
+        saveErr instanceof Error ? saveErr.message : String(saveErr),
+      );
+      log.error(`Could not save database to file: ${saveMsg}`, {
         code: "SQLITE_SAVE_FAILED",
       });
     }

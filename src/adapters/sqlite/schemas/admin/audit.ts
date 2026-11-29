@@ -117,6 +117,19 @@ export const AuditRestoreBackupValidationSchema = z
     dry_run: z.boolean().optional(),
   })
   .strict()
+  .superRefine((data, ctx) => {
+    if (
+      data.dryRun !== undefined &&
+      data.dry_run !== undefined &&
+      data.dryRun !== data.dry_run
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Conflicting values provided for 'dryRun' and 'dry_run'.",
+        path: ["dryRun"],
+      });
+    }
+  })
   .transform((data) => ({
     filename: data.filename,
     dryRun: data.dryRun ?? data.dry_run ?? false,

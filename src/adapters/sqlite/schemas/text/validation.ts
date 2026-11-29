@@ -251,7 +251,7 @@ export const TextValidateDirectPostPreprocessSchema = z
     maxInvalid: z
       .preprocess(
         regexDirectNullToUndefined,
-        z.number().int().min(0).optional().default(20),
+        z.number().int().min(0).max(10000).optional().default(20),
       )
       .describe(
         "Maximum number of invalid rows to return (default 20). Reduces payload size.",
@@ -275,7 +275,10 @@ export const TextValidatePostPreprocessSchema = z
       "Regex flags for custom pattern (e.g., 'i')",
     ),
     maxInvalid: z
-      .preprocess(coerceNumber, z.number().int().min(0).optional().default(20))
+      .preprocess(
+        coerceNumber,
+        z.number().int().min(0).max(10000).optional().default(20),
+      )
       .describe(
         "Maximum number of invalid rows to return (default 20). Reduces payload size.",
       ),

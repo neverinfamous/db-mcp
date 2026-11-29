@@ -167,10 +167,17 @@ export const OptionalAdminRtreeDimensions = z.preprocess(
     .optional(),
 );
 
+const safeSeriesIntBase = z
+  .number()
+  .int()
+  .refine((val) => Number.isSafeInteger(val), {
+    message: "Value must be a safe integer",
+  });
+
 /** Registration field helper preserving `integer` JSON Schema type while accepting JSON `null`. */
 export const OptionalAdminSeriesInt = z.preprocess(
   nullToUndefined,
-  z.number().int().optional(),
+  safeSeriesIntBase.optional(),
 );
 
 /** Direct MCP table identifier field (literal string, no container unwrapping). */
@@ -202,13 +209,13 @@ export const rtreeDirectDimensionsField = z
   .max(5, "Dimensions cannot exceed 5");
 
 /** Direct MCP series integer field (literal safe integer without string/BigInt/container coercion). */
-export const seriesDirectIntField = z.number().int();
+export const seriesDirectIntField = safeSeriesIntBase;
 
 /** Direct MCP series `step` field (literal non-zero integer without string/BigInt/container coercion). */
-export const seriesDirectNonZeroStepField = z
-  .number()
-  .int()
-  .refine((val) => val !== 0, { message: "Step cannot be zero" });
+export const seriesDirectNonZeroStepField = safeSeriesIntBase.refine(
+  (val) => val !== 0,
+  { message: "Step cannot be zero" },
+);
 
 function normalizeNegZeroKeys(
   obj: Record<string, unknown>,

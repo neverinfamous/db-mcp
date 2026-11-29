@@ -3,6 +3,7 @@ import { DEFAULT_POOL_OPTIONS, DEFAULT_SANDBOX_OPTIONS } from "./types.js";
 import type { SandboxOptions, PoolOptions, SandboxResult, ApiBindings } from "./types.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { CodeModeSandbox } from "./sandbox.js";
+import { getPendingIsolateDisposalCount } from "./sandbox-ivm.js";
 
 export class SandboxPool {
     private readonly options: Required<PoolOptions>;
@@ -47,7 +48,8 @@ export class SandboxPool {
           await SandboxPool.initialize();
         }
 
-        if (this.inUseCount >= this.options.maxInstances) {
+        const pendingDisposals = getPendingIsolateDisposalCount();
+        if (this.inUseCount + pendingDisposals >= this.options.maxInstances) {
           throw new InternalError(
             `Sandbox pool exhausted (max ${this.options.maxInstances})`,
             "POOL_EXHAUSTED",
@@ -66,6 +68,7 @@ export class SandboxPool {
           return await sandbox.execute(code, apiBindings, timeoutMs);
         } finally {
           this.inUseCount--;
+          sandbox.clearConsoleOutput();
           if (this.idlePool.length < this.options.minInstances && sandbox.isHealthy()) {
             this.idlePool.push(sandbox);
           } else {
@@ -83,9 +86,10 @@ export class SandboxPool {
     }
 
     getStats(): { available: number; inUse: number; max: number; idle: number } {
+        const activeCount = this.inUseCount + getPendingIsolateDisposalCount();
         return {
-          available: Math.max(0, this.options.maxInstances - this.inUseCount),
-          inUse: this.inUseCount,
+          available: Math.max(0, this.options.maxInstances - activeCount),
+          inUse: activeCount,
           max: this.options.maxInstances,
           idle: this.idlePool.length,
         };

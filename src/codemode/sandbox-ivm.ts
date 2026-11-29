@@ -1,5 +1,9 @@
 import type ivm from "isolated-vm";
-import { transformAutoReturn } from "./auto-return.js";
+import {
+  buildIsolateConsoleScriptBody,
+  buildRpcWrapperSnippet,
+  buildWrappedSandboxCode,
+} from "./sandbox-ivm-scripts.js";
 import type { SandboxResult, ApiBindings, ApiBindingFn } from "./types.js";
 
 const MAX_LOGS = 1000;
@@ -7,6 +11,11 @@ const MAX_LOG_LENGTH = 1024;
 // Security (CWE-400): Limit host tool calls per execution to prevent
 // malicious code from flooding the host via rapid RPC requests.
 const MAX_RPC_CALLS = 50;
+let pendingIsolateDisposals = 0;
+
+export function getPendingIsolateDisposalCount(): number {
+  return pendingIsolateDisposals;
+}
 
 interface RpcState {
   rpcCount: number;
@@ -26,55 +35,13 @@ function formatConsoleArg(arg: unknown): string {
   }
 }
 
-const ISOLATE_CONSOLE_SCRIPT_BODY = `
-  let __consoleSealed = false;
-  Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
-  const __safeLogArg = (a) => {
-    if (typeof a === 'function') return '[Function]';
-    if (typeof a === 'symbol') return String(a);
-    if (typeof a === 'bigint') return String(a) + 'n';
-    return a;
-  };
-  const __emitLog = (level, args) => {
-    if (__consoleSealed) return;
-    try {
-      __logRef.applyIgnored(undefined, [level, ...args.map(__safeLogArg)], { arguments: { copy: true } });
-    } catch {
-      __logRef.applyIgnored(undefined, [level, ...args.map((a) => { try { return String(a); } catch { return '[Unserializable]'; } })], { arguments: { copy: true } });
-    }
-  };
-  globalThis.console = {
-    log: (...args) => __emitLog('LOG', args),
-    error: (...args) => __emitLog('ERROR', args),
-    warn: (...args) => __emitLog('WARN', args),
-    info: (...args) => __emitLog('INFO', args),
-    debug: (...args) => __emitLog('DEBUG', args)
-  };
-  globalThis.sqlite = Object.create(null);
-  for (const __proto of [
-    Function.prototype,
-    Object.getPrototypeOf(async function () {}),
-    Object.getPrototypeOf(function* () {}),
-    Object.getPrototypeOf(async function* () {}),
-  ]) {
-    try {
-      Object.defineProperty(__proto, 'constructor', {
-        value: undefined,
-        writable: false,
-        configurable: false,
-      });
-    } catch {
-      // Ignore non-configurable prototypes
-    }
-  }
-`;
-
 function setupIsolateConsole(
   ivmLib: typeof ivm,
   context: ivm.Context,
   logs: string[],
   supportsEvalClosure: boolean,
 ): ivm.Reference<unknown> {
+  const consoleBody = buildIsolateConsoleScriptBody(MAX_LOGS);
   const logRef = new ivmLib.Reference((level: string, ...args: unknown[]) => {
     if (logs.length >= MAX_LOGS) return;
     const msg = args.map((a) => formatConsoleArg(a)).join(" ");
@@ -86,17 +53,14 @@ function setupIsolateConsole(
   });
 
   if (supportsEvalClosure) {
-    context.evalClosureSync(
-      `const __logRef = $0;\n${ISOLATE_CONSOLE_SCRIPT_BODY}`,
-      [logRef],
-    );
+    context.evalClosureSync(`const __logRef = $0;\n${consoleBody}`, [logRef]);
   } else {
     context.global.setSync("__ivm_logRef", logRef);
     context.evalSync(`
       (() => {
         const __logRef = globalThis.__ivm_logRef;
         delete globalThis.__ivm_logRef;
-        ${ISOLATE_CONSOLE_SCRIPT_BODY}
+        ${consoleBody}
       })();
     `);
   }
@@ -137,46 +101,6 @@ function createRpcReference(
       }
     }
   });
-}
-
-function buildRpcWrapperSnippet(
-  targetExpr: string,
-  refAccessor: string,
-  isJsonValidMethod: boolean,
-): string {
-  const jsonValidFallback = isJsonValidMethod
-    ? `return { success: true, valid: false, message: "Invalid JSON: " + e.message };`
-    : "";
-  return `{
-    const __fnRef = ${refAccessor};
-    ${targetExpr} = async (...args) => {
-      if (__rpcSealed) {
-        throw new Error("Sandbox execution has ended; RPC calls are disabled during result serialization");
-      }
-      try {
-        const res = await __fnRef.apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-        if (res && typeof res === 'object' && Object.hasOwn(res, '__ivmError')) throw new Error(res.__ivmError);
-        return res;
-      } catch(e) {
-        if (e && e.message && (e.message.includes('Maximum call stack') || e.message.includes('circular structure') || e.message.includes('could not be cloned'))) {
-          ${jsonValidFallback}
-          return {
-            success: false,
-            error: e.message.includes('could not be cloned')
-              ? "Invalid JSON: " + e.message
-              : "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
-            code: "MALFORMED_JSON",
-            category: "validation",
-            suggestion: e.message.includes('could not be cloned')
-              ? "Ensure all input values are valid JSON-serializable types."
-              : "Reduce the nesting depth or remove circular references.",
-            recoverable: false
-          };
-        }
-        throw e;
-      }
-    };
-  }\n`;
 }
 
 function injectApiBindings(
@@ -314,46 +238,11 @@ function releaseSafely(releasable: { release(): void } | undefined): void {
   }
 }
 
-function buildWrappedSandboxCode(code: string): string {
-  return `"use strict";
-(async () => {
-    const __ivmSealRpc = globalThis.__ivmSealRpc;
-    const __ivmSealConsole = globalThis.__ivmSealConsole;
-    delete globalThis.__ivmSealRpc;
-    delete globalThis.__ivmSealConsole;
-    const __ivmJsonStringify = JSON.stringify;
-    const __ivmJsonParse = JSON.parse;
-    let __ivm_res;
-    try {
-      __ivm_res = await (async () => {\n${transformAutoReturn(code)}\n})();
-    } finally {
-      if (typeof __ivmSealRpc === "function") {
-        __ivmSealRpc();
-      }
-      if (typeof __ivmSealConsole === "function") {
-        __ivmSealConsole();
-      }
-    }
-    // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
-    if (__ivm_res === undefined) return undefined;
-    const __ivm_json = __ivmJsonStringify(__ivm_res, (_k, v) => {
-      if (typeof v === "bigint") return v.toString();
-      if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
-      if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
-        return "[Unresolved Promise — use await]";
-      }
-      return v;
-    });
-    if (__ivm_json === undefined) return undefined;
-    return __ivmJsonParse(__ivm_json);
-  })()`;
-}
-
 async function runScriptWithWallTimeout(
   script: ivm.Script,
   context: ivm.Context,
   effectiveTimeout: number,
-): Promise<{ result: unknown; wallTimedOut: boolean }> {
+): Promise<unknown> {
   const runPromise: Promise<unknown> = script.run(context, {
     timeout: effectiveTimeout,
     promise: true,
@@ -363,7 +252,6 @@ async function runScriptWithWallTimeout(
     /* isolate disposal / timeout suppresses post-abort rejection */
   });
   let wallTimer: ReturnType<typeof setTimeout> | undefined;
-  const wallTimedOut = false;
   const wallTimeoutPromise = new Promise<never>((_, reject) => {
     wallTimer = setTimeout(() => {
       reject(
@@ -375,11 +263,32 @@ async function runScriptWithWallTimeout(
     wallTimer.unref();
   });
   try {
-    const result = await Promise.race([runPromise, wallTimeoutPromise]);
-    return { result, wallTimedOut };
+    return await Promise.race([runPromise, wallTimeoutPromise]);
   } finally {
     clearTimeout(wallTimer);
   }
+}
+
+function measureIsolateMemoryMb(isolate: ivm.Isolate): number {
+  try {
+    if (
+      "getHeapStatisticsSync" in isolate &&
+      typeof isolate.getHeapStatisticsSync === "function"
+    ) {
+      const stats = isolate.getHeapStatisticsSync();
+      if (
+        typeof stats === "object" &&
+        stats !== null &&
+        "used_heap_size" in stats &&
+        typeof stats.used_heap_size === "number"
+      ) {
+        return Math.round((stats.used_heap_size / (1024 * 1024)) * 100) / 100;
+      }
+    }
+  } catch {
+    // Isolate may already be disposed on fatal OOM
+  }
+  return 0;
 }
 
 function scheduleIsolateDisposal(
@@ -392,9 +301,14 @@ function scheduleIsolateDisposal(
   isolate: ivm.Isolate,
 ): void {
   let cleaned = false;
+  let countedPending = false;
   const cleanupIsolate = (): void => {
     if (cleaned) return;
     cleaned = true;
+    if (countedPending) {
+      countedPending = false;
+      pendingIsolateDisposals = Math.max(0, pendingIsolateDisposals - 1);
+    }
     for (const ref of refCleanup) releaseSafely(ref);
     releaseSafely(logRef);
     releaseSafely(script);
@@ -406,6 +320,8 @@ function scheduleIsolateDisposal(
     }
   };
   if (rpcState.activeRpcCount > 0) {
+    countedPending = true;
+    pendingIsolateDisposals++;
     const forceTimer = setTimeout(cleanupIsolate, wallTimedOut ? 5_000 : 30_000);
     forceTimer.unref();
     rpcState.onDrain = () => {
@@ -437,6 +353,7 @@ export async function executeIsolatedVm(
   let success = true;
   let errorMsg: string | undefined;
   let wallTimedOut = false;
+  let memoryUsedMb: number;
 
   try {
     context = isolate.createContextSync();
@@ -460,12 +377,11 @@ export async function executeIsolatedVm(
     script = isolate.compileScriptSync(buildWrappedSandboxCode(code), {
       filename: `code-mode-${crypto.randomUUID()}.js`,
     });
-    const runOut = await runScriptWithWallTimeout(
+    result = await runScriptWithWallTimeout(
       script,
       context,
       effectiveTimeout,
     );
-    result = runOut.result;
   } catch (error: unknown) {
     success = false;
     errorMsg = error instanceof Error ? error.message : String(error);
@@ -473,6 +389,7 @@ export async function executeIsolatedVm(
   } finally {
     rpcState.ended = true;
     await waitForPendingRpcs(rpcState, wallTimedOut ? 50 : 5_000);
+    memoryUsedMb = measureIsolateMemoryMb(isolate);
     scheduleIsolateDisposal(
       rpcState,
       wallTimedOut,
@@ -492,7 +409,7 @@ export async function executeIsolatedVm(
     metrics: {
       wallTimeMs: Math.round(endTime - startTime),
       cpuTimeMs: Math.round(endTime - startTime),
-      memoryUsedMb: 0,
+      memoryUsedMb,
     },
   };
 }

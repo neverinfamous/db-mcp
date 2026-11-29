@@ -159,17 +159,27 @@ export const WindowMovingAvgDirectPostPreprocessSchema =
     windowSize: z
       .preprocess(
         statsDirectNullToUndefined,
-        z.number().int().min(1).optional().default(7),
+        z.number().int().min(1).max(10000).optional().default(7),
       )
       .describe(
         "Number of rows for moving average window including current row (default: 7)",
       ),
-    preceding: DirectNonNegativeIntOptional.describe(
-      "Number of preceding rows in the moving window",
-    ),
-    following: DirectNonNegativeIntOptional.describe(
-      "Number of following rows in the moving window",
-    ),
+    preceding: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(0).max(10000).optional(),
+      )
+      .describe(
+        "Number of preceding rows in the moving window",
+      ),
+    following: z
+      .preprocess(
+        statsDirectNullToUndefined,
+        z.number().int().min(0).max(10000).optional(),
+      )
+      .describe(
+        "Number of following rows in the moving window",
+      ),
     partitionBy: z
       .preprocess(
         statsDirectNullToUndefined,
@@ -220,16 +230,16 @@ export const WindowMovingAvgCodeModePostPreprocessSchema =
     windowSize: z
       .preprocess(
         coerceStatsNumber,
-        z.number().int().min(1).optional().default(7),
+        z.number().int().min(1).max(10000).optional().default(7),
       )
       .describe(
         "Number of rows for moving average window including current row (default: 7)",
       ),
     preceding: z
-      .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
+      .preprocess(coerceStatsNumber, z.number().int().min(0).max(10000).optional())
       .describe("Number of preceding rows in the moving window"),
     following: z
-      .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
+      .preprocess(coerceStatsNumber, z.number().int().min(0).max(10000).optional())
       .describe("Number of following rows in the moving window"),
     partitionBy: z
       .preprocess(coerceWindowClauseField, z.string().trim().min(1).optional())

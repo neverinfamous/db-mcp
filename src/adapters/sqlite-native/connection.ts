@@ -60,9 +60,12 @@ async function openNativeDatabase(
       readonly: false,
       fileMustExist: false,
     });
-    log.info(`Connected to SQLite database (native): ${filePath}`, {
-      code: "SQLITE_CONNECT",
-    });
+    log.info(
+      `Connected to SQLite database (native): ${redactString(filePath)}`,
+      {
+        code: "SQLITE_CONNECT",
+      },
+    );
     return db;
   }
 
@@ -79,9 +82,12 @@ async function openNativeDatabase(
     closeNativeDbSafely(db);
     throw error;
   }
-  log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
-    code: "SQLITE_CONNECT_ENCRYPTED",
-  });
+  log.info(
+    `Connected to SQLite database (native encrypted): ${redactString(filePath)}`,
+    {
+      code: "SQLITE_CONNECT_ENCRYPTED",
+    },
+  );
   return db;
 }
 

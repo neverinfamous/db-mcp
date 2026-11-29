@@ -75,7 +75,7 @@ function validateVerifyFileStats(
       },
     };
   }
-  if (fileStat?.isDirectory()) {
+  if (fileStat.isDirectory()) {
     return {
       ok: false,
       errorResponse: {
@@ -83,6 +83,20 @@ function validateVerifyFileStats(
           new ValidationError(
             `Backup path must be a file, not a directory: ${backupPath}`,
             "FILE_NOT_FOUND",
+          ),
+        ),
+        backupPath,
+      },
+    };
+  }
+  if (!fileStat.isFile()) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(
+            `Backup path must be a regular file: ${backupPath}`,
+            "VALIDATION_ERROR",
           ),
         ),
         backupPath,

@@ -153,14 +153,36 @@ function resolveAttachFilesystemPath(
       },
     );
   }
-  if (fs.statSync(finalResolvedPath, { throwIfNoEntry: false })?.isDirectory()) {
+  const targetStat = fs.statSync(finalResolvedPath, { throwIfNoEntry: false });
+  if (targetStat?.isDirectory()) {
     throw new ValidationError(
       `Database path must be a file, not a directory: ${rawFilePath}`,
       "IS_DIRECTORY",
       { suggestion: "Specify a valid SQLite database file path." },
     );
   }
+  if (targetStat !== undefined && !targetStat.isFile()) {
+    throw new ValidationError(
+      `Database path must be a regular file: ${rawFilePath}`,
+      "VALIDATION_ERROR",
+      { suggestion: "Specify a regular SQLite database file path." },
+    );
+  }
   return finalResolvedPath;
+}
+
+function assertValidAttachAlias(alias: string): void {
+  const aliasLower = alias.toLowerCase();
+  if (aliasLower === "main" || aliasLower === "temp") {
+    throw new ValidationError(
+      `Cannot attach using reserved alias '${alias}'`,
+      "VALIDATION_ERROR",
+      {
+        suggestion:
+          "Choose a different alias for the attached database (e.g., 'archive')",
+      },
+    );
+  }
 }
 
 /**
@@ -189,19 +211,7 @@ export function createAttachDatabaseTool(
           ? AttachDatabaseCodeModeValidationSchema.parse(_params)
           : AttachDatabaseValidationSchema.parse(_params);
         resolvedAlias = input.alias;
-
-        // Prevent attaching as 'main' or 'temp'
-        const aliasLower = input.alias.toLowerCase();
-        if (aliasLower === "main" || aliasLower === "temp") {
-          throw new ValidationError(
-            `Cannot attach using reserved alias '${input.alias}'`,
-            "VALIDATION_ERROR",
-            {
-              suggestion:
-                "Choose a different alias for the attached database (e.g., 'archive')",
-            },
-          );
-        }
+        assertValidAttachAlias(input.alias);
 
         const isEphemeral =
           input.filepath === ":memory:" || input.filepath === "";

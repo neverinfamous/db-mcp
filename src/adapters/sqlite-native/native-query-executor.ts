@@ -54,16 +54,24 @@ export function nativeExecuteRead(
   log: ModuleLogger,
 ): Promise<QueryResult> {
   const start = Date.now();
+  const supportsPragma = typeof db.pragma === "function";
+  let prevQueryOnly: unknown;
+  if (supportsPragma) {
+    prevQueryOnly = db.pragma("query_only", { simple: true });
+    if (prevQueryOnly === 0 || prevQueryOnly === "0") {
+      db.pragma("query_only = ON");
+    }
+  }
 
   try {
     const stmt = db.prepare(sql);
     const normalizedParams = normalizeSqliteParams(params);
-    
+
     // Some PRAGMAs might not return data (reader is false). Executing them in a read context is a violation.
     if (!stmt.reader) {
       throw new ValidationError(
         "Read-only mode: Statement does not return data",
-        "DB_READ_ONLY_VIOLATION"
+        "DB_READ_ONLY_VIOLATION",
       );
     }
 
@@ -90,7 +98,15 @@ export function nativeExecuteRead(
       executionTimeMs: Date.now() - start,
     });
   } catch (error: unknown) {
-    translateSqliteError(error, sql, "Query execution", log);
+    return translateSqliteError(error, sql, "Query execution", log);
+  } finally {
+    if (supportsPragma && (prevQueryOnly === 0 || prevQueryOnly === "0")) {
+      try {
+        db.pragma("query_only = OFF");
+      } catch {
+        // Ignore cleanup failure if handle closed after query error
+      }
+    }
   }
 }
 

@@ -10,75 +10,60 @@ import { stripSqlComments } from "./sqlite-helpers.js";
  * (e.g., loading extensions, writing files, or data exfiltration oracles).
  */
 export const UNSAFE_FUNCTIONS = new Set([
-  "LOAD_EXTENSION",
-  "WRITEFILE",
-  "READFILE",
-  "BLOBFROMFILE",
-  "BLOBTOFILE",
-  "IMPORTSHP",
-  "EXPORTSHP",
-  "EXPORTGEOJSON",
-  "EXPORTGEOJSON2",
-  "EXPORTKML",
-  "EXPORTGML",
-  "EXPORTDXF",
-  "IMPORTDXF",
-  "IMPORTDBF",
-  "EXPORTDBF",
-  "IMPORTWFS",
-  "IMPORTZIPSHP",
-  "IMPORTXLS",
+  "LOAD_EXTENSION", "WRITEFILE", "READFILE", "BLOBFROMFILE", "BLOBTOFILE",
+  "IMPORTSHP", "EXPORTSHP", "EXPORTGEOJSON", "EXPORTGEOJSON2", "EXPORTKML",
+  "EXPORTGML", "EXPORTDXF", "IMPORTDXF", "IMPORTDBF", "EXPORTDBF",
+  "IMPORTWFS", "IMPORTZIPSHP", "IMPORTXLS", "EVAL", "XB_CREATE", "XB_GETPAYLOAD",
 ]);
 
 /**
  * SpatiaLite SQL functions that mutate schema or table data despite being invoked via SELECT.
  */
 export const MUTATING_SPATIALITE_FUNCTIONS = [
-  "DropTable",
-  "DropGeoTable",
-  "CloneTable",
-  "AddGeometryColumn",
-  "DiscardGeometryColumn",
-  "RecoverGeometryColumn",
-  "CreateSpatialIndex",
-  "DisableSpatialIndex",
-  "RebuildGeometryTriggers",
-  "UpgradeGeometryTriggers",
-  "InitSpatialMetaData",
-  "InitSpatialMetaDataFull",
-  "InsertEpsgSrid",
-  "UpdateLayerStatistics",
-  "InvalidateLayerStatistics",
+  "DropTable", "DropGeoTable", "CloneTable", "CreateClonedTable", "ElementaryGeometries",
+  "AddGeometryColumn", "AddFDOGeometryColumn", "AddTemporaryGeometryColumn",
+  "DiscardGeometryColumn", "DiscardFDOGeometryColumn", "RecoverGeometryColumn", "RecoverFDOGeometryColumn",
+  "CreateSpatialIndex", "CreateTemporarySpatialIndex", "RecoverSpatialIndex", "DisableSpatialIndex",
+  "RebuildGeometryTriggers", "UpgradeGeometryTriggers",
+  "InitSpatialMetaData", "InitSpatialMetaDataFull", "InitAdvancedMetaData", "InitFDOSpatialMetaData",
+  "InsertEpsgSrid", "UpdateLayerStatistics", "InvalidateLayerStatistics", "UpdateMetaCatalogStatistics",
+  "CreateTopology", "DropTopology", "CreateTopoTables", "CreateNetwork", "DropNetwork",
+  "CreateRouting", "CreateRoutingNodes", "CreateStylingTables", "CreateIsoMetaDataTables",
+  "CreateMetaCatalogTables", "CreateMbrCache", "CreateRasterCoveragesTable", "CreateVectorCoveragesTables",
+  "CreateMissingSystemTables", "CreateMissingRasterLite2Columns", "RegisterVirtualGeometry",
+  "DropVirtualGeometry", "RegisterIsoMetadata", "RegisterDataLicense", "UnregisterDataLicense",
+  "SetDataLicenseUrl", "RemoveDuplicateRows",
 ] as const;
 
+const MUTATING_SPATIALITE_PREFIX_GROUP =
+  "(?:TopoGeo|TopoNet|ST_CreateTopoGeo|ST_InitTopoGeo|ST_InitTopoNet|GPKGCreate|GPKGAdd|GPKGInsert|EnableGpkg|DisableGpkg|EnableTinyPoint|DisableTinyPoint|EnablePause|DisablePause|AutoFDO|AutoGPKG|Recreate(?:IsoMetaRefs|RasterCoverages|Styling|Topo|VectorCoverages)Triggers|SE_(?:Auto)?Register|SE_Unregister|SE_Update|RL2_(?:Register|Reload|Unregister)MapConfiguration|WMS_(?:Create|Register|Unregister)|XB_(?:Create|Compress|Uncompress|Add|Set|CacheFlush))\\w*";
+
 export const MUTATING_SPATIALITE_FN_PATTERN = new RegExp(
-  `\\b(${MUTATING_SPATIALITE_FUNCTIONS.join("|")})\\s*\\(`,
+  `\\b(${MUTATING_SPATIALITE_FUNCTIONS.join("|")}|${MUTATING_SPATIALITE_PREFIX_GROUP})\\s*\\(`,
   "i",
 );
+
+export const UNSAFE_PREFIX_PATTERN = /\b(?:SQLPROC_|STOREDPROC_|STOREDVAR_)\w*\b/i;
 
 /**
  * Security-sensitive PRAGMAs that must be blocked globally.
  */
 export const BLOCKED_PRAGMAS = new Set([
-  "writable_schema",
-  "trusted_schema",
-  "defensive",
-  "cell_size_check",
-  "temp_store_directory",
-  "journal_mode",
-  "synchronous",
-  "page_size",
-  "temp_store",
-  "wal_autocheckpoint",
-  "locking_mode",
-  "mmap_size",
-  "busy_timeout",
-  "cache_size",
+  "writable_schema", "trusted_schema", "defensive", "cell_size_check",
+  "temp_store_directory", "journal_mode", "synchronous", "page_size",
+  "temp_store", "wal_autocheckpoint", "locking_mode", "mmap_size",
+  "busy_timeout", "cache_size", "query_only", "ignore_check_constraints",
+  "hard_heap_limit", "soft_heap_limit", "recursive_triggers",
 ]);
 
+const UNQUOTED_SQLITE_IDENT = "[a-zA-Z0-9_$\\u0080-\\uFFFF]+";
+const QUOTED_OR_UNQUOTED_SCHEMA = `(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]*\\]|${UNQUOTED_SQLITE_IDENT})?\\s*\\.\\s*)`;
+
 // Pre-compiled regular expressions for validation performance
-export const PRAGMA_MATCH_PATTERN =
-  /\bPRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[a-zA-Z_0-9_]+)?\s*\.\s*)?["'`[]?([a-zA-Z_0-9_]+)["'`\]]?\s*(?:=|\()|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/gi;
+export const PRAGMA_MATCH_PATTERN = new RegExp(
+  `\\bPRAGMA(?:\\s+|(?=["'\`[]))${QUOTED_OR_UNQUOTED_SCHEMA}?["'\`[]?(${UNQUOTED_SQLITE_IDENT})["'\`\\]]?\\s*(?:=|\\()|'(?:[^']|'')*'|"(?:[^"]|"")*"|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]*\\]`,
+  "gi",
+);
 // Note: We intentionally allow SELECT and EXPLAIN inside the first statement, but block them
 // if they appear after a semicolon (stacked query)
 export const MULTIPLE_STMT_PATTERN =
@@ -113,9 +98,9 @@ export function isSingleCreateTriggerStatement(rootStmt: string): boolean {
 
 export const SAFE_READ_PATTERN = /^\s*(?:SELECT|EXPLAIN|PRAGMA|VALUES)\b/i;
 export const WRITE_MATCH_PATTERN =
-  /^\s*(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i;
+  /^\s*(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|REINDEX|TRUNCATE)\b/i;
 export const DDL_PATTERN =
-  /^\s*(?:BEGIN\s+)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
+  /^\s*(?:BEGIN\s+)?(CREATE|DROP|ALTER|VACUUM|ANALYZE|REINDEX)\b/i;
 export const UNSAFE_PATTERN = new RegExp(
   `\\b(${Array.from(UNSAFE_FUNCTIONS).join("|")})\\b`,
   "i",
@@ -234,7 +219,11 @@ export function extractMainStatementAfterWith(sql: string): string | null {
 
   let i = skipSqlWhitespace(trimmed, 4); // skip "WITH"
   if (/^RECURSIVE\b/.test(upper.slice(i))) {
-    i += 9;
+    const afterRec = skipSqlWhitespace(trimmed, i + 9);
+    // Treat RECURSIVE as the CTE keyword only when not naming a CTE (`WITH recursive AS ...` / `WITH recursive(...) AS ...`)
+    if (!/^AS\b/.test(upper.slice(afterRec)) && trimmed[afterRec] !== "(") {
+      i = afterRec;
+    }
   }
 
   while (i < trimmed.length) {
@@ -295,24 +284,15 @@ export function hasBalancedParentheses(sql: string): boolean {
   return depth === 0 && !inQuote;
 }
 
-/**
- * Reject SpatiaLite functions that mutate schema or table data when called via SELECT
- * in user-facing read-only query tools (sqlite_spatialite_query, sqlite_read_query).
- */
-export function validateReadOnlySpatialFunctions(sql: string): void {
-  if (!sql || sql.trim() === "") {
-    return;
-  }
-
+function stripForSpatialFnScan(sql: string): string {
   let stripped = "";
-  let inSingleQuote = false;
+  let quoteMode: "'" | '"' | "`" | "[" | null = null;
   let inBlockComment = false;
   let inLineComment = false;
 
   for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
+    const c = sql[i] ?? "";
     const next = sql[i + 1] ?? "";
-
     if (inBlockComment) {
       if (c === "*" && next === "/") {
         inBlockComment = false;
@@ -328,18 +308,21 @@ export function validateReadOnlySpatialFunctions(sql: string): void {
       }
       continue;
     }
-    if (inSingleQuote) {
-      if (c === "'") {
-        if (next === "'") {
+    if (quoteMode !== null) {
+      const closeCh = quoteMode === "[" ? "]" : quoteMode;
+      if (c === closeCh) {
+        if (closeCh !== "]" && next === closeCh) {
           i++;
         } else {
-          inSingleQuote = false;
+          quoteMode = null;
         }
+      } else if (quoteMode !== "'") {
+        stripped += c;
       }
       continue;
     }
-    if (c === "'") {
-      inSingleQuote = true;
+    if (c === "'" || c === '"' || c === "`" || c === "[") {
+      quoteMode = c;
       continue;
     }
     if (c === "-" && next === "-") {
@@ -352,11 +335,21 @@ export function validateReadOnlySpatialFunctions(sql: string): void {
       i++;
       continue;
     }
-    if (c !== '"' && c !== "`" && c !== "[" && c !== "]") {
-      stripped += c;
-    }
+    stripped += c;
+  }
+  return stripped;
+}
+
+/**
+ * Reject SpatiaLite functions that mutate schema or table data when called via SELECT
+ * in user-facing read-only query tools (sqlite_spatialite_query, sqlite_read_query).
+ */
+export function validateReadOnlySpatialFunctions(sql: string): void {
+  if (!sql || sql.trim() === "") {
+    return;
   }
 
+  const stripped = stripForSpatialFnScan(sql);
   const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(stripped);
   if (fnMatch?.[1] !== undefined) {
     throw new ValidationError(
@@ -366,20 +359,58 @@ export function validateReadOnlySpatialFunctions(sql: string): void {
   }
 }
 
-const READ_ONLY_PRAGMA_CALL_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'`\]]?\s*\(/i;
+const PRAGMA_PREFIX_WITH_OPT_SCHEMA = `^\\s*PRAGMA(?:\\s+|(?=["'\`[]))${QUOTED_OR_UNQUOTED_SCHEMA}?`;
 
-const DRY_RUN_PRAGMA_OPTIMIZE_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?optimize["'`\]]?\s*\(\s*(\d+)\s*\)(?:\s*;|\s*$)/i;
+export const READ_ONLY_PRAGMA_CALL_PATTERN = new RegExp(
+  `${PRAGMA_PREFIX_WITH_OPT_SCHEMA}["'\`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|integrity_check|quick_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list)["'\`\\]]?\\s*\\(`,
+  "i",
+);
 
-const MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN =
-  /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|'(?:[^`']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i;
+const DRY_RUN_PRAGMA_OPTIMIZE_PATTERN = new RegExp(
+  `${PRAGMA_PREFIX_WITH_OPT_SCHEMA}["'\`[]?optimize["'\`\\]]?\\s*\\(\\s*(\\d+)\\s*\\)(?:\\s*;+)*\\s*$`,
+  "i",
+);
+
+export const MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN = new RegExp(
+  `${PRAGMA_PREFIX_WITH_OPT_SCHEMA}["'\`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'\`\\]]?(?:\\s*;+)*\\s*$`,
+  "i",
+);
+
+function hasTopLevelStackedSemicolon(cleanSql: string): boolean {
+  let quoteMode: "'" | '"' | "`" | "[" | null = null;
+  let seenSemicolon = false;
+  for (let i = 0; i < cleanSql.length; i++) {
+    const c = cleanSql[i] ?? "";
+    const next = cleanSql[i + 1] ?? "";
+    if (quoteMode !== null) {
+      const closeCh = quoteMode === "[" ? "]" : quoteMode;
+      if (c === closeCh) {
+        if (closeCh !== "]" && next === closeCh) i++;
+        else quoteMode = null;
+      }
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`" || c === "[") {
+      if (seenSemicolon) return true;
+      quoteMode = c;
+      continue;
+    }
+    if (c === ";") {
+      seenSemicolon = true;
+      continue;
+    }
+    if (seenSemicolon && !/\s/.test(c)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Determine whether a SQL statement is strictly read-only (`SELECT`, `EXPLAIN`,
  * `VALUES`, `WITH ... SELECT/EXPLAIN/VALUES`, read-only `PRAGMA`, or optionally
  * dry-run `PRAGMA optimize(mask)` with bit `0x01` set) and contains no mutating
- * SpatiaLite calls.
+ * SpatiaLite calls or stacked statements.
  */
 export function isReadOnlySqlStatement(
   sql: string,
@@ -388,6 +419,9 @@ export function isReadOnlySqlStatement(
   const cleanSql = stripSqlComments(sql).replace(/^[;\s]+/, "").trim();
   if (cleanSql === "") {
     return true;
+  }
+  if (hasTopLevelStackedSemicolon(cleanSql)) {
+    return false;
   }
 
   try {

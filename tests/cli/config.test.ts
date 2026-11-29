@@ -352,7 +352,7 @@ databases:
 
     expect(() =>
       resolveServerConfig({ encryptionKey: "top-secret-key" }, {}, {}),
-    ).toThrow("SQLCipher encryption is only supported with the native better-sqlite3 backend");
+    ).toThrow("SQLCipher encryption requires a native better-sqlite3 database");
 
     const prevKey = process.env["DB_ENCRYPTION_KEY"];
     process.env["DB_ENCRYPTION_KEY"] = "env-secret-key";
@@ -399,5 +399,43 @@ databases:
     const arrayPath = path.join(tempDir, "array-config.json");
     fs.writeFileSync(arrayPath, JSON.stringify([{ type: "sqlite" }]));
     expect(() => loadConfigFile(arrayPath)).toThrow(/JSON\/YAML object/i);
+  });
+
+  it("overrides file encryptionKey with CLI --encryption-key, normalizes stderr auditLog, and loads partial audit.backup (A-M1..A-M3)", () => {
+    const resolvedEnc = resolveServerConfig(
+      { encryptionKey: "cli-key" },
+      {},
+      {
+        databases: [
+          {
+            type: "sqlite",
+            connectionString: ":memory:",
+            options: { backend: "better-sqlite3", encryptionKey: "file-key" },
+          },
+        ],
+      },
+    );
+    expect(resolvedEnc.databases?.[0]?.options?.["encryptionKey"]).toBe("cli-key");
+
+    const resolvedStderr = resolveServerConfig(
+      { sqlite: [":memory:"], auditLog: "  STDERR  " },
+      {},
+      {},
+    );
+    expect(resolvedStderr.audit?.logPath).toBe("stderr");
+
+    const partialAuditPath = path.join(tempDir, "partial-audit.json");
+    fs.writeFileSync(
+      partialAuditPath,
+      JSON.stringify({
+        audit: {
+          logPath: path.join(tempDir, "audit.log"),
+          backup: { enabled: true },
+        },
+      }),
+    );
+    const loaded = loadConfigFile(partialAuditPath);
+    expect(loaded?.audit?.backup?.enabled).toBe(true);
+    expect(loaded?.audit?.backup?.maxCount).toBeUndefined();
   });
 });

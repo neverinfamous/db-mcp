@@ -21,6 +21,7 @@ export type {
 // MCP Server types: transport, server config
 export type {
   TransportType,
+  AuditConfigLayer,
   McpServerConfig,
   McpServerConfigLayer,
 } from "./server.js";

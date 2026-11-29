@@ -123,8 +123,9 @@ export const VectorBatchStoreItemPostSchema = z
       .preprocess(
         coerceNumberArray,
         z
-          .array(z.number())
+          .array(z.number().finite())
           .min(1)
+          .max(10000, "Vector dimensions cannot exceed 10000")
           .describe("Vector data as array of numbers"),
       )
       .describe("Vector data"),
@@ -160,13 +161,15 @@ export const VectorBatchStorePostPreprocessSchema = z
     items: buildValidatedPreprocessSchema(
       coerceBatchStoreItems,
       INVALID_VECTOR_INPUT,
-      z.array(
-        buildValidatedPreprocessSchema(
-          coerceBatchStoreItem,
-          INVALID_VECTOR_INPUT,
-          VectorBatchStoreItemPostSchema,
-        ),
-      ),
+      z
+        .array(
+          buildValidatedPreprocessSchema(
+            coerceBatchStoreItem,
+            INVALID_VECTOR_INPUT,
+            VectorBatchStoreItemPostSchema,
+          ),
+        )
+        .max(10000, "Batch store items cannot exceed 10000"),
     ).describe("Array of items to store"),
   })
   .strict();

@@ -144,9 +144,28 @@ async function runQuickCheckFallback(
  * Attaching and querying a backup inside an active transaction locks the attached
  * alias into the transaction and prevents DETACH DATABASE in finally.
  */
+const ACTIVE_TX_MESSAGES = new Map<string, string>([
+  [
+    "restore",
+    "Cannot restore database while a transaction is active. Commit or rollback the transaction first.",
+  ],
+  [
+    "verify",
+    "Cannot verify backup while a transaction is active. Commit or rollback the transaction first.",
+  ],
+  [
+    "backup",
+    "Cannot backup database while a transaction is active. Commit or rollback the transaction first.",
+  ],
+  [
+    "vacuum",
+    "Cannot run VACUUM INTO while a transaction is active. Commit or rollback the transaction first.",
+  ],
+]);
+
 export function assertNoActiveTransaction(
   adapter: SqliteAdapter,
-  operation: "restore" | "verify",
+  operation: "restore" | "verify" | "backup" | "vacuum",
 ): void {
   if ("getDatabase" in adapter && typeof adapter.getDatabase === "function") {
     const db: unknown = adapter.getDatabase();
@@ -156,11 +175,11 @@ export function assertNoActiveTransaction(
       "inTransaction" in db &&
       db.inTransaction === true
     ) {
-      const msg =
-        operation === "restore"
-          ? "Cannot restore database while a transaction is active. Commit or rollback the transaction first."
-          : "Cannot verify backup while a transaction is active. Commit or rollback the transaction first.";
-      throw new TransactionError(msg, "TRANSACTION_CONFLICT");
+      throw new TransactionError(
+        ACTIVE_TX_MESSAGES.get(operation) ??
+          "Cannot perform operation while a transaction is active.",
+        "TRANSACTION_CONFLICT",
+      );
     }
   }
 }

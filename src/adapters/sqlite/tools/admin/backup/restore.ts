@@ -187,10 +187,19 @@ async function runRestoreWorkflow(
     );
     await adapter.rawQuery("PRAGMA foreign_keys = ON", undefined);
 
+    const postRestoreFk = await runAttachedForeignKeyCheck(adapter, "main", 10);
+    if (postRestoreFk.length > 0) {
+      logger.warning(
+        `Restored main database has ${postRestoreFk.length} foreign key violation(s): ${postRestoreFk[0] ?? ""}`,
+        { module: "SQLITE", operation: "restore" },
+      );
+    }
+    const allFkMessages = Array.from(new Set([...fkMessages, ...postRestoreFk]));
+
     const duration = Date.now() - start;
     await sendProgress(progress, 5, 5, "Restore complete");
 
-    const note = buildRestoreNote(skippedTables, fkMessages);
+    const note = buildRestoreNote(skippedTables, allFkMessages);
 
     return {
       success: true,

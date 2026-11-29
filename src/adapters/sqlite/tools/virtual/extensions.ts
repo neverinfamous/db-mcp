@@ -137,15 +137,26 @@ export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
     group: "admin",
     inputSchema: CreateRtreeTableSchema,
     outputSchema: CreateRtreeTableOutputSchema,
-    requiredScopes: ["write"],
+    requiredScopes: ["admin"],
     annotations: idempotent("Create R-Tree Table"),
     handler: (params: unknown, context: RequestContext) =>
       handleRtreeTable(adapter, params, context),
   };
 }
 
+const MAX_SERIES_LENGTH = 100000;
+
 function validateSeriesLength(start: number, stop: number, step: number): void {
-  const MAX_SERIES_LENGTH = 100000;
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(stop) ||
+    !Number.isSafeInteger(step)
+  ) {
+    throw new ValidationError(
+      "Series start, stop, and step must be safe integers.",
+      "VALIDATION_ERROR",
+    );
+  }
   const diff = BigInt(stop) - BigInt(start);
   const stepBig = BigInt(step);
   const sameDirection =
@@ -183,7 +194,7 @@ async function populateSeriesTable(
             WHERE x + (${step}) ${operator} ${stop}
         )
       INSERT OR IGNORE INTO ${qualifiedTableName} (${columnName})
-      SELECT x FROM cnt;
+      SELECT x FROM cnt LIMIT ${MAX_SERIES_LENGTH};
       `,
     );
   } catch (error) {
@@ -286,7 +297,7 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
     group: "admin",
     inputSchema: CreateSeriesTableSchema,
     outputSchema: CreateSeriesTableOutputSchema,
-    requiredScopes: ["write"],
+    requiredScopes: ["admin"],
     annotations: idempotent("Create Series Table"),
     handler: (params: unknown, context: RequestContext) =>
       handleSeriesTable(adapter, params, context),

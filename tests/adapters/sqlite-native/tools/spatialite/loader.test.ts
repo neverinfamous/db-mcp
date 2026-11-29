@@ -2,12 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSpatialImportTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/import.js";
 import {
+  ensureSpatialite,
   isSpatialiteLoaded,
   tryLoadSpatialite,
 } from "../../../../../src/adapters/sqlite-native/tools/spatialite/loader.js";
+import { runWithAuthContext } from "../../../../../src/auth/auth-context.js";
+import { InsufficientScopeError } from "../../../../../src/auth/errors.js";
 import { createSpatialQueryTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/query.js";
 import { createSpatialAnalysisTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/analysis.js";
 import { createGeometryTransformTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/transform.js";
+import { createSpatialIndexTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/index-tool.js";
 
 describe("SpatiaLite Loader", () => {
   const originalEnv = process.env;
@@ -148,5 +152,107 @@ describe("SpatiaLite Loader", () => {
     }
     expect(loadExtensionSpy).not.toHaveBeenCalled();
     expect(pragmaSpy).not.toHaveBeenCalled();
+  });
+
+  it("blocks temp-table shadowing on spatial index creation and surfaces drop cleanup errors (C-H3)", async () => {
+    const adapter = new NativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", filePath: ":memory:" });
+    try {
+      const db = adapter.getDatabase();
+      if (db === null) {
+        throw new Error("Expected connected native database");
+      }
+      db.function("spatialite_version", () => "5.1.0");
+      await adapter.executeWriteQuery(
+        "CREATE TABLE pts (id INTEGER PRIMARY KEY, geom BLOB)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE geometry_columns (f_table_name TEXT, f_geometry_column TEXT, geometry_type INTEGER, coord_dimension INTEGER, srid INTEGER, spatial_index_enabled INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO geometry_columns VALUES ('pts', 'geom', 1, 2, 4326, 0)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE idx_pts_geom (pkid INTEGER)",
+      );
+
+      const indexTool = createSpatialIndexTool(adapter);
+      const ctx = { timestamp: new Date(), requestId: "c-h3-test", scopes: ["read", "write"] };
+
+      const shadowRes = (await indexTool.handler(
+        { tableName: "pts", geometryColumn: "geom", action: "create" },
+        ctx,
+      )) as { success: boolean; code?: string };
+      expect(shadowRes.success).toBe(false);
+      expect(shadowRes.code).toBe("VALIDATION_ERROR");
+
+      const failingDropAdapter = {
+        isNativeBackend: () => true,
+        getDatabase: () => db,
+        executeReadQuery: vi.fn(async (sql: string) => {
+          if (sql.includes("geometry_columns")) {
+            return {
+              rows: [
+                {
+                  f_table_name: "pts",
+                  f_geometry_column: "geom",
+                  spatial_index_enabled: 0,
+                },
+              ],
+            };
+          }
+          if (sql.includes("sqlite_master")) {
+            return { rows: [{ name: "idx_pts_geom" }] };
+          }
+          return { rows: [] };
+        }),
+        executeWriteQuery: vi.fn(async () => {
+          throw new Error("drop failed");
+        }),
+      } as never;
+
+      const failingIndexTool = createSpatialIndexTool(failingDropAdapter);
+      const dropRes = (await failingIndexTool.handler(
+        { tableName: "pts", geometryColumn: "geom", action: "drop" },
+        ctx,
+      )) as { success: boolean; error?: string };
+      expect(dropRes.success).toBe(false);
+      expect(dropRes.error).toContain("drop failed");
+    } finally {
+      await adapter.disconnect();
+    }
+  });
+
+  it("blocks spatialite_index check from loading extension and blocks ensureSpatialite for non-admin auth (C-H3)", async () => {
+    const loadExtensionSpy = vi.fn();
+    const pragmaSpy = vi.fn();
+    const unloadedDb = {
+      exec: vi.fn(() => {
+        throw new Error("no such function: spatialite_version");
+      }),
+      loadExtension: loadExtensionSpy,
+      pragma: pragmaSpy,
+    };
+    const unloadedAdapter = {
+      getDatabase: () => unloadedDb,
+      isNativeBackend: () => true,
+    } as never;
+
+    const indexTool = createSpatialIndexTool(unloadedAdapter);
+    const checkRes = (await indexTool.handler(
+      { tableName: "pts", geometryColumn: "geom", action: "check" },
+      { timestamp: new Date(), requestId: "c-h3-check" },
+    )) as Record<string, unknown>;
+    expect(checkRes["success"]).toBe(false);
+    expect(checkRes["code"]).toBe("EXTENSION_MISSING");
+    expect(loadExtensionSpy).not.toHaveBeenCalled();
+    expect(pragmaSpy).not.toHaveBeenCalled();
+
+    expect(() =>
+      runWithAuthContext({ authenticated: true, scopes: ["read", "write"] }, () =>
+        ensureSpatialite(unloadedAdapter),
+      ),
+    ).toThrow(InsufficientScopeError);
+    expect(loadExtensionSpy).not.toHaveBeenCalled();
   });
 });

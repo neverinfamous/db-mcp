@@ -2224,6 +2224,14 @@ describe("Admin Tools", () => {
       expect(result.success).toBe(false);
       // Schema validation error
     });
+
+    it("should reject sqlite_pragma_settings targeting an unattached database schema (D-M5)", async () => {
+      const result = (await tools.get("sqlite_pragma_settings")?.({
+        pragma: "unknown_schema.cache_size",
+      })) as { success: boolean; code?: string };
+      expect(result.success).toBe(false);
+      expect(result.code).toBe("DATABASE_NOT_FOUND");
+    });
   });
 });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -112,7 +113,7 @@ async function writeSafeConfigFile(
     lowerPath.endsWith(".yaml") || lowerPath.endsWith(".yml")
       ? yaml.stringify(configObj)
       : JSON.stringify(configObj, null, 2);
-  const tmpPath = `${resolvedTarget}.tmp.${String(process.pid)}.${String(Date.now())}`;
+  const tmpPath = `${resolvedTarget}.tmp.${String(process.pid)}.${String(Date.now())}.${randomBytes(6).toString("hex")}`;
   await fs.writeFile(tmpPath, serialized, {
     encoding: "utf-8",
     flag: "wx",

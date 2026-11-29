@@ -1210,12 +1210,42 @@ describe("Audit Backup Tool Hardening", () => {
       expect(badSearch.structuredContent["code"]).toBe("VALIDATION_ERROR");
       expect(fakeLogger.search).not.toHaveBeenCalled();
 
-      const parsedPrecedence = AuditRestoreBackupValidationSchema.parse({
-        filename: "snap.gz",
-        dryRun: false,
-        dry_run: true,
-      });
-      expect(parsedPrecedence.dryRun).toBe(false);
+      const strSuccessSearch = await searchHandler({ success: "true" });
+      expect(strSuccessSearch.isError).toBe(true);
+      expect(strSuccessSearch.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      await searchHandler({ success: true });
+      expect(fakeLogger.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ success: true }),
+      );
+      await searchHandler({ success: false });
+      expect(fakeLogger.search).toHaveBeenLastCalledWith(
+        expect.objectContaining({ success: false }),
+      );
+      const invalidSuccessSearch = await searchHandler({ success: "maybe" });
+      expect(invalidSuccessSearch.isError).toBe(true);
+      expect(invalidSuccessSearch.structuredContent["code"]).toBe("VALIDATION_ERROR");
+
+      expect(() =>
+        AuditRestoreBackupValidationSchema.parse({
+          filename: "snap.gz",
+          dryRun: false,
+          dry_run: true,
+        }),
+      ).toThrow(/Conflicting values/);
+      expect(
+        AuditRestoreBackupValidationSchema.parse({
+          filename: "snap.gz",
+          dry_run: true,
+        }),
+      ).toEqual({ filename: "snap.gz", dryRun: true });
+      expect(
+        AuditRestoreBackupValidationSchema.parse({
+          filename: "snap.gz",
+          dryRun: false,
+          dry_run: false,
+        }),
+      ).toEqual({ filename: "snap.gz", dryRun: false });
 
       expect(() =>
         validateDdl('CREATE TABLE t AS SELECT "writefile"(\'x\',\'y\');'),

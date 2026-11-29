@@ -143,7 +143,7 @@ export class AuditLogger {
   constructor(config: AuditConfig, systemDb: SystemDb | null = null) {
     this.config = config;
     this.systemDb = systemDb;
-    this.stderrMode = config.logPath.toLowerCase() === STDERR_SENTINEL;
+    this.stderrMode = config.logPath.trim().toLowerCase() === STDERR_SENTINEL;
 
     if (config.enabled) {
       // Use unref() so the timer doesn't keep the process alive

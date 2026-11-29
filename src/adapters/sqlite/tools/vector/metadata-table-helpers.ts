@@ -224,8 +224,41 @@ function shouldExcludeBlobRow(
   }
 }
 
+const BLOB_COUNT_CHUNK_SIZE = 1000;
+
+async function countExcludedBlobChunk(
+  adapter: SqliteAdapter,
+  blobBaseSql: string,
+  queryParams: unknown[],
+  expectedDimensions: number | undefined,
+  offset: number,
+  accumulatedExcluded: number,
+): Promise<number> {
+  const chunkSql = `${blobBaseSql} LIMIT ${String(BLOB_COUNT_CHUNK_SIZE)} OFFSET ${String(offset)}`;
+  const blobRows = await adapter.executeReadQuery(chunkSql, queryParams);
+  const rows = blobRows.rows ?? [];
+  let chunkExcluded = 0;
+  for (const row of rows) {
+    if (shouldExcludeBlobRow(row, expectedDimensions)) {
+      chunkExcluded++;
+    }
+  }
+  const nextTotal = accumulatedExcluded + chunkExcluded;
+  if (rows.length < BLOB_COUNT_CHUNK_SIZE) {
+    return nextTotal;
+  }
+  return countExcludedBlobChunk(
+    adapter,
+    blobBaseSql,
+    queryParams,
+    expectedDimensions,
+    offset + BLOB_COUNT_CHUNK_SIZE,
+    nextTotal,
+  );
+}
+
 /**
- * Fetch matching BLOB vector rows and count invalid / dimension-mismatched ones to subtract.
+ * Fetch matching BLOB vector rows in bounded chunks and count invalid / dimension-mismatched ones to subtract.
  */
 export async function countExcludedBlobVectors(
   adapter: SqliteAdapter,
@@ -240,15 +273,15 @@ export async function countExcludedBlobVectors(
     blobCond,
     ...(userWhereSql !== "" ? [`(${userWhereSql})`] : []),
   ];
-  const blobSql = `SELECT ${vc} as _vec FROM ${table} WHERE ${blobWhereParts.join(" AND ")}`;
-  const blobRows = await adapter.executeReadQuery(blobSql, queryParams);
-  let excluded = 0;
-  for (const row of blobRows.rows ?? []) {
-    if (shouldExcludeBlobRow(row, expectedDimensions)) {
-      excluded++;
-    }
-  }
-  return excluded;
+  const blobBaseSql = `SELECT ${vc} as _vec FROM ${table} WHERE ${blobWhereParts.join(" AND ")}`;
+  return countExcludedBlobChunk(
+    adapter,
+    blobBaseSql,
+    queryParams,
+    expectedDimensions,
+    0,
+    0,
+  );
 }
 
 /**

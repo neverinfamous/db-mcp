@@ -24,6 +24,7 @@ import { readOnly } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import {
   formatHandlerError,
+  TimeoutError,
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import vm from "node:vm";
@@ -53,6 +54,7 @@ export function executeRegexSafely(
   matchLimit = 100,
   flags = "",
   invertMatch = false,
+  timeoutMs = 1000,
 ): (boolean | string | null | undefined)[] {
   const effectiveFlags = resolveEffectiveRegexFlags(pattern, flags);
   const results: (boolean | string | null | undefined)[] = [];
@@ -68,7 +70,7 @@ export function executeRegexSafely(
 
   const code = buildRegexVmCode(operation);
   try {
-    vm.runInContext(code, context, { timeout: 1000 });
+    vm.runInContext(code, context, { timeout: timeoutMs });
     return results;
   } catch (err: unknown) {
     translateRegexVmError(err, pattern, groupIndex);
@@ -105,6 +107,7 @@ interface RegexChunkState {
   matchesFound: number;
   targetOffset: number;
   totalMatchesNeeded: number;
+  deadlineMs: number;
 }
 
 function cleanMatchedRegexRow(
@@ -162,6 +165,13 @@ async function fetchNextRegexChunk(
   if (state.matchesFound >= state.totalMatchesNeeded) {
     return;
   }
+  const remainingBudgetMs = state.deadlineMs - Date.now();
+  if (remainingBudgetMs <= 0) {
+    throw new TimeoutError(
+      "Regex operation exceeded 5000ms cumulative time budget",
+      "REGEX_TIMEOUT",
+    );
+  }
   const chunkSql =
     cfg.sql +
     ` LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(currentSqlOffset)}`;
@@ -185,6 +195,7 @@ async function fetchNextRegexChunk(
     remainingNeeded,
     cfg.input.flags ?? "",
     cfg.input.invertMatch ?? false,
+    Math.min(1000, Math.max(10, state.deadlineMs - Date.now())),
   );
 
   for (let i = 0; i < rawRows.length; i++) {
@@ -322,6 +333,7 @@ async function runChunkedRegexOperation(
     matchesFound: 0,
     targetOffset,
     totalMatchesNeeded: targetOffset + targetLimit,
+    deadlineMs: Date.now() + 5_000,
   };
 
   await fetchNextRegexChunk(adapter, chunkConfig, state, 0);

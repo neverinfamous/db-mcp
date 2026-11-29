@@ -258,16 +258,64 @@ export class BackupManager {
     requestId: string,
     adapter: SnapshotQueryAdapter,
   ): Promise<string | undefined> {
+    if (toolName === "sqlite_backup") {
+      const safeTarget = redactString(target.replace(/[\r\n]+/g, " "));
+      return this.writeSnapshot(
+        toolName,
+        target,
+        requestId,
+        `-- File backup target: "${safeTarget}"`,
+      );
+    }
 
-          const ddl = await buildDdl(target, adapter);
-          const { rowCount } = await captureVolumeMetadata(target, adapter);
-          const { data, dataSkipped, dataSkippedReason } = await captureTableData(target, adapter, this.config);
+    const ddl = await buildDdl(target, adapter);
+    const { rowCount } = await captureVolumeMetadata(target, adapter);
+    const { data, dataSkipped, dataSkippedReason } = await captureTableData(
+      target,
+      adapter,
+      this.config,
+    );
 
-          return this.writeSnapshot(toolName, target, requestId, ddl, data, {
-            ...(rowCount !== undefined && { rowCount }),
-            ...(dataSkipped && { dataSkipped }),
-            ...(dataSkippedReason !== undefined && { dataSkippedReason }),
-          });
+    return this.writeSnapshot(toolName, target, requestId, ddl, data, {
+      ...(rowCount !== undefined && { rowCount }),
+      ...(dataSkipped && { dataSkipped }),
+      ...(dataSkippedReason !== undefined && { dataSkippedReason }),
+    });
+  }
+
+  private async persistCompressedSnapshot(
+    filePath: string,
+    filename: string,
+    compressed: Buffer,
+  ): Promise<boolean> {
+    // Atomic write (secure temp dir -> rename); await persistence so callers never log phantom paths
+    let writeFailed = false;
+    const writePromise = mkdtemp(`${this.snapshotDir}${sep}.tmp-`)
+      .then(async (tempDir) => {
+        const tmpPath = join(tempDir, filename);
+        try {
+          await writeFile(tmpPath, compressed, { flag: "wx" });
+          await rename(tmpPath, filePath);
+        } finally {
+          await rm(tempDir, { recursive: true, force: true }).catch(() => null);
+        }
+      })
+      .catch((err: unknown) => {
+        writeFailed = true;
+        const msg = redactString(
+          err instanceof Error ? err.message : String(err),
+        );
+        process.stderr.write(
+          `[AUDIT-BACKUP] Snapshot write failed for ${filename}: ${msg}\n`,
+        );
+      });
+    this.pendingWrites.add(writePromise);
+    try {
+      await writePromise;
+    } finally {
+      this.pendingWrites.delete(writePromise);
+    }
+    return !writeFailed;
   }
 
   private async writeSnapshot(
@@ -320,34 +368,13 @@ export class BackupManager {
       `"sizeBytes": ${String(sizeBytes)}`,
     );
 
-    // Async gzip compress + fire-and-forget write
     const compressed = await gzipAsync(Buffer.from(finalJson, "utf-8"));
     const filePath = join(this.snapshotDir, filename);
-
-    // Async atomic write (secure temp dir → rename) + fire-and-forget
-    const writePromise = mkdtemp(`${this.snapshotDir}${sep}.tmp-`)
-      .then(async (tempDir) => {
-        const tmpPath = join(tempDir, filename);
-        try {
-          await writeFile(tmpPath, compressed, { flag: "wx" });
-          await rename(tmpPath, filePath);
-        } finally {
-          await rm(tempDir, { recursive: true, force: true }).catch(() => null);
-        }
-      })
-      .catch((err: unknown) => {
-        const msg = redactString(
-          err instanceof Error ? err.message : String(err),
-        );
-        process.stderr.write(
-          `[AUDIT-BACKUP] Async write failed for ${filename}: ${msg}\n`,
-        );
-      });
-    this.pendingWrites.add(writePromise);
-    void writePromise.finally(() => {
-      this.pendingWrites.delete(writePromise);
-    });
-
-    return filename;
+    const persisted = await this.persistCompressedSnapshot(
+      filePath,
+      filename,
+      compressed,
+    );
+    return persisted ? filename : undefined;
   }
 }

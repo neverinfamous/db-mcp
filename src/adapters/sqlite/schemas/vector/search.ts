@@ -44,7 +44,7 @@ const NullableOptionalString = z.preprocess(
 );
 
 const SearchVectorFieldSchema = z.union([
-  z.array(z.number()).min(1),
+  z.array(z.number().finite()).min(1).max(10000),
   z.string(),
 ]);
 

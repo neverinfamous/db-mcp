@@ -16,6 +16,8 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
+import { logger } from "../../../../utils/logger/index.js";
+import { redactString } from "../../../../utils/redaction.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -70,15 +72,25 @@ async function executeNormalizeUpdatesAtomically<T>(
     }
     return out;
   } catch (error: unknown) {
+    const logRollbackFailure =
+      (op: string) =>
+      (err: unknown): void => {
+        logger.warning(
+          `Failed ${op} during normalize-column cleanup: ${redactString(err instanceof Error ? err.message : String(err))}`,
+          { module: "SQLITE", operation: "normalizeColumn" },
+        );
+      };
     if (inTxn) {
-      await adapter.executeWriteQuery("ROLLBACK;").catch(() => undefined);
+      await adapter
+        .executeWriteQuery("ROLLBACK;")
+        .catch(logRollbackFailure("ROLLBACK"));
     } else {
       await adapter
         .executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
-        .catch(() => undefined);
+        .catch(logRollbackFailure(`ROLLBACK TO SAVEPOINT ${savepointName}`));
       await adapter
         .executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`)
-        .catch(() => undefined);
+        .catch(logRollbackFailure(`RELEASE SAVEPOINT ${savepointName}`));
     }
     throw error;
   }

@@ -337,12 +337,26 @@ export function setupRateLimiting(state: HttpTransportState): void {
   if (!state.app) return;
 
   const windowMs = DEFAULT_RATE_LIMIT_WINDOW_MS;
-  const parsedMax = process.env["MCP_RATE_LIMIT_MAX"]
-    ? parseInt(process.env["MCP_RATE_LIMIT_MAX"], 10)
-    : DEFAULT_RATE_LIMIT_MAX;
-  const safeParsedMax = Number.isNaN(parsedMax)
-    ? DEFAULT_RATE_LIMIT_MAX
-    : parsedMax;
+  const rawRateLimitMax = process.env["MCP_RATE_LIMIT_MAX"]?.trim();
+  let safeParsedMax = DEFAULT_RATE_LIMIT_MAX;
+  if (rawRateLimitMax !== undefined && rawRateLimitMax !== "") {
+    if (/^[1-9]\d*$/.test(rawRateLimitMax)) {
+      const candidate = Number(rawRateLimitMax);
+      if (Number.isSafeInteger(candidate)) {
+        safeParsedMax = candidate;
+      } else {
+        logger.warn("MCP_RATE_LIMIT_MAX exceeds safe integer bounds; using default", {
+          module: "HTTP",
+          defaultValue: DEFAULT_RATE_LIMIT_MAX,
+        });
+      }
+    } else {
+      logger.warn("Invalid MCP_RATE_LIMIT_MAX; expected positive integer, using default", {
+        module: "HTTP",
+        defaultValue: DEFAULT_RATE_LIMIT_MAX,
+      });
+    }
+  }
   // L-4: Clamp max requests to a safe range (1 to 10000)
   const maxRequests = Math.max(1, Math.min(safeParsedMax, 10000));
   // M-4: Warning: The default express-rate-limit in-memory store is per-process.

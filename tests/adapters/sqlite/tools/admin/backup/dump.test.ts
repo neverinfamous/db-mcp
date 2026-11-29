@@ -442,5 +442,16 @@ describe("Admin Tools - Dump", () => {
       expect(quotedEmptyMapRes.success).toBe(false);
       expect(quotedEmptyMapRes.code).toBe("VALIDATION_ERROR");
     });
+
+    it("should reject sqlite_dump for an unattached database schema (D-H2/D-M3)", async () => {
+      const res = (await tools.get("sqlite_dump")?.({
+        outputPath: dumpTarget,
+        schema: "nonexistent_attached_db",
+      })) as { success: boolean; code?: string };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("DATABASE_NOT_FOUND");
+      expect(fs.existsSync(dumpTarget)).toBe(false);
+    });
   });
 });

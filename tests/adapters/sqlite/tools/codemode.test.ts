@@ -11,10 +11,15 @@ import {
   getCodeModeTools,
   cleanupCodeMode,
 } from "../../../../src/adapters/sqlite/tools/codemode.js";
+import {
+  type ExecutionAbortState,
+  wrapBindingsWithExecutionAbort,
+} from "../../../../src/adapters/sqlite/tools/codemode-execution-guard.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { ToolDefinition } from "../../../../src/types/index.js";
 
 let lastCapturedBindings: any;
+let nextExecuteHook: ((bindings: any) => Promise<void>) | undefined;
 
 vi.mock("../../../../src/codemode/sandbox.js", () => {
   return {
@@ -25,8 +30,13 @@ vi.mock("../../../../src/codemode/sandbox.js", () => {
       initialize(): Promise<void> {
         return Promise.resolve();
       }
-      execute(code: string, bindings: any, timeoutMs: number) {
+      async execute(code: string, bindings: any, timeoutMs: number) {
         lastCapturedBindings = bindings;
+        if (nextExecuteHook) {
+          const hook = nextExecuteHook;
+          nextExecuteHook = undefined;
+          await hook(bindings);
+        }
         if (code.includes("42")) {
           return Promise.resolve({ success: true, result: 42, metrics: {} });
         } else if (code.includes("Worker Error")) {
@@ -352,31 +362,36 @@ describe("sqlite_execute_code handler - readonly guards", () => {
       getToolDefinitions: vi.fn().mockReturnValue([rollbackTool]),
     };
     const tool = getCodeModeTools(adapter as any)[0]!;
-    await tool.handler(
-      { code: "return 1;", readonly: true },
-      { timestamp: new Date(), requestId: "test" },
-    );
+    nextExecuteHook = async (bindings) => {
+      const roMigration = bindings?.migration as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(roMigration).toBeDefined();
 
-    const roMigration = lastCapturedBindings?.migration as Record<
-      string,
-      (...args: unknown[]) => Promise<Record<string, unknown>>
-    >;
-    expect(roMigration).toBeDefined();
+      // Blocked when dryRun is false or omitted
+      const blockedRes = await roMigration["rollback"]!("v1.0.0", "false");
+      expect(blockedRes.success).toBe(false);
+      expect(blockedRes.code).toBe("CODEMODE_READONLY_VIOLATION");
 
-    // Blocked when dryRun is false or omitted
-    const blockedRes = await roMigration["rollback"]!("v1.0.0", "false");
-    expect(blockedRes.success).toBe(false);
-    expect(blockedRes.code).toBe("CODEMODE_READONLY_VIOLATION");
+      // Allowed when dryRun is "'true'" (quoted boolean string) or positional "true"
+      const allowedObjRes = await roMigration["migrationRollback"]!({
+        version: "v1.0.0",
+        dryRun: "'true'",
+      });
+      expect(allowedObjRes.success).toBe(true);
 
-    // Allowed when dryRun is "'true'" (quoted boolean string) or positional "true"
-    const allowedObjRes = await roMigration["migrationRollback"]!({
-      version: "v1.0.0",
-      dryRun: "'true'",
-    });
-    expect(allowedObjRes.success).toBe(true);
-
-    const allowedPosRes = await roMigration["rollback"]!(1, "true");
-    expect(allowedPosRes.success).toBe(true);
+      const allowedPosRes = await roMigration["rollback"]!(1, "true");
+      expect(allowedPosRes.success).toBe(true);
+    };
+    try {
+      await tool.handler(
+        { code: "return 1;", readonly: true },
+        { timestamp: new Date(), requestId: "test" },
+      );
+    } finally {
+      nextExecuteHook = undefined;
+    }
   });
 
   it("should enforce readonly guards accurately for pragmaSettings and pragmaOptimize across positional, null-value, BigInt, and trailing-options signatures", async () => {
@@ -419,56 +434,61 @@ describe("sqlite_execute_code handler - readonly guards", () => {
     };
 
     const tool = getCodeModeTools(adapter as any)[0]!;
-    await tool.handler(
-      { code: "return 1;", readonly: true },
-      { timestamp: new Date(), requestId: "test" },
-    );
+    nextExecuteHook = async (bindings) => {
+      const roAdmin = bindings?.admin as Record<
+        string,
+        (...args: unknown[]) => Promise<Record<string, unknown>>
+      >;
+      expect(roAdmin).toBeDefined();
 
-    const roAdmin = lastCapturedBindings?.admin as Record<
-      string,
-      (...args: unknown[]) => Promise<Record<string, unknown>>
-    >;
-    expect(roAdmin).toBeDefined();
+      // 2-arg schema+pragma reads should succeed in readonly mode
+      expect((await roAdmin["pragmaSettings"]!("main", "cache_size")).success).toBe(true);
+      expect((await roAdmin["pragmaSettings"]!("cache_size", "main")).success).toBe(true);
+      expect((await roAdmin["pragmaSettings"]!("attached_ro", "cache_size")).success).toBe(true);
+      expect((await roAdmin["pragmaSettings"]!("cache_size", "attached_ro")).success).toBe(true);
 
-    // 2-arg schema+pragma reads should succeed in readonly mode
-    expect((await roAdmin["pragmaSettings"]!("main", "cache_size")).success).toBe(true);
-    expect((await roAdmin["pragmaSettings"]!("cache_size", "main")).success).toBe(true);
-    expect((await roAdmin["pragmaSettings"]!("attached_ro", "cache_size")).success).toBe(true);
-    expect((await roAdmin["pragmaSettings"]!("cache_size", "attached_ro")).success).toBe(true);
+      // Null value is stripped to undefined (read), so should succeed in readonly mode
+      expect(
+        (await roAdmin["pragmaSettings"]!({ pragma: "cache_size", value: null }))
+          .success,
+      ).toBe(true);
 
-    // Null value is stripped to undefined (read), so should succeed in readonly mode
-    expect(
-      (await roAdmin["pragmaSettings"]!({ pragma: "cache_size", value: null }))
-        .success,
-    ).toBe(true);
+      // Mutating readless pragma in 2nd arg object or string should be blocked
+      const blockedVacuumObj = await roAdmin["pragmaSettings"]!("main", {
+        pragma: "incremental_vacuum",
+      });
+      expect(blockedVacuumObj.success).toBe(false);
+      expect(blockedVacuumObj.code).toBe("CODEMODE_READONLY_VIOLATION");
 
-    // Mutating readless pragma in 2nd arg object or string should be blocked
-    const blockedVacuumObj = await roAdmin["pragmaSettings"]!("main", {
-      pragma: "incremental_vacuum",
-    });
-    expect(blockedVacuumObj.success).toBe(false);
-    expect(blockedVacuumObj.code).toBe("CODEMODE_READONLY_VIOLATION");
+      const blockedVacuumPos = await roAdmin["pragmaSettings"]!(
+        "main",
+        "incremental_vacuum",
+      );
+      expect(blockedVacuumPos.success).toBe(false);
+      expect(blockedVacuumPos.code).toBe("CODEMODE_READONLY_VIOLATION");
 
-    const blockedVacuumPos = await roAdmin["pragmaSettings"]!(
-      "main",
-      "incremental_vacuum",
-    );
-    expect(blockedVacuumPos.success).toBe(false);
-    expect(blockedVacuumPos.code).toBe("CODEMODE_READONLY_VIOLATION");
+      // Dry-run pragmaOptimize with BigInt mask or trailing options object should succeed
+      expect((await roAdmin["pragmaOptimize"]!({ mask: 1n })).success).toBe(true);
+      expect(
+        (await roAdmin["pragmaOptimize"]!("main", { mask: 1 })).success,
+      ).toBe(true);
+      expect((await roAdmin["pragmaOptimize"]!(1n, "main")).success).toBe(true);
 
-    // Dry-run pragmaOptimize with BigInt mask or trailing options object should succeed
-    expect((await roAdmin["pragmaOptimize"]!({ mask: 1n })).success).toBe(true);
-    expect(
-      (await roAdmin["pragmaOptimize"]!("main", { mask: 1 })).success,
-    ).toBe(true);
-    expect((await roAdmin["pragmaOptimize"]!(1n, "main")).success).toBe(true);
-
-    // Mutating pragmaOptimize mask (0xfffe) in trailing options should be blocked
-    const blockedOpt = await roAdmin["pragmaOptimize"]!("main", {
-      mask: 0xfffe,
-    });
-    expect(blockedOpt.success).toBe(false);
-    expect(blockedOpt.code).toBe("CODEMODE_READONLY_VIOLATION");
+      // Mutating pragmaOptimize mask (0xfffe) in trailing options should be blocked
+      const blockedOpt = await roAdmin["pragmaOptimize"]!("main", {
+        mask: 0xfffe,
+      });
+      expect(blockedOpt.success).toBe(false);
+      expect(blockedOpt.code).toBe("CODEMODE_READONLY_VIOLATION");
+    };
+    try {
+      await tool.handler(
+        { code: "return 1;", readonly: true },
+        { timestamp: new Date(), requestId: "test" },
+      );
+    } finally {
+      nextExecuteHook = undefined;
+    }
   });
 
   it("should normalize positional arguments for statsOutliers and statsRegression across dotted, schema-qualified, and trailing options signatures", async () => {
@@ -567,5 +587,78 @@ describe("cleanupCodeMode", () => {
       cleanupCodeMode();
       cleanupCodeMode();
     }).not.toThrow();
+  });
+
+  it("should abort late RPC binding invocations after execution finishes or fails (B-H1)", async () => {
+    const mockAdapter = createMockAdapter();
+    const readTool = mockAdapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_read_query");
+    const tools = getCodeModeTools(mockAdapter as never);
+    const executeCodeTool = tools.find((t) => t.name === "sqlite_execute_code");
+    const ctx = { timestamp: new Date(), requestId: "abort-guard-test" };
+
+    await executeCodeTool?.handler({ code: "throw new Error('Worker Error')" }, ctx);
+    const lateFailureResult = (await lastCapturedBindings.core.readQuery({
+      query: "SELECT 1",
+    })) as { success: boolean; code?: string };
+    expect(lateFailureResult.success).toBe(false);
+    expect(lateFailureResult.code).toBe("CODEMODE_TIMEOUT");
+
+    await executeCodeTool?.handler({ code: "return 42" }, ctx);
+    const lateSuccessResult = (await lastCapturedBindings.core.readQuery({
+      query: "SELECT 1",
+    })) as { success: boolean; code?: string };
+    expect(lateSuccessResult.success).toBe(false);
+    expect(lateSuccessResult.code).toBe("CODEMODE_TIMEOUT");
+    expect(readTool?.handler).not.toHaveBeenCalled();
+
+    cleanupCodeMode();
+  });
+});
+
+describe("wrapBindingsWithExecutionAbort", () => {
+  it("blocks post-abort calls and invokes onDrain when in-flight calls finish (B-H1)", async () => {
+    let resolveInFlight!: (val: unknown) => void;
+    const underlying = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+    const abortState: ExecutionAbortState = {
+      aborted: false,
+      inFlight: 0,
+    };
+    let drained = false;
+    abortState.onDrain = () => {
+      drained = true;
+    };
+
+    const wrapped = wrapBindingsWithExecutionAbort(
+      { core: { readQuery: underlying } } as never,
+      abortState,
+    );
+    const coreGroup = wrapped["core"] as Record<
+      string,
+      (...args: unknown[]) => Promise<unknown>
+    >;
+    const inFlightPromise = coreGroup["readQuery"]?.({ query: "SELECT 1" });
+    expect(abortState.inFlight).toBe(1);
+
+    abortState.aborted = true;
+    const blocked = (await coreGroup["readQuery"]?.({ query: "SELECT 2" })) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(blocked.success).toBe(false);
+    expect(blocked.code).toBe("CODEMODE_TIMEOUT");
+    expect(underlying).toHaveBeenCalledTimes(1);
+    expect(drained).toBe(false);
+
+    resolveInFlight({ success: true, rows: [] });
+    await expect(inFlightPromise).resolves.toEqual({ success: true, rows: [] });
+    expect(abortState.inFlight).toBe(0);
+    expect(drained).toBe(true);
   });
 });

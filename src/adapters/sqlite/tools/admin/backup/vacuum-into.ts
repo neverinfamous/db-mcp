@@ -17,6 +17,7 @@ import {
   quoteSingleIdentifier,
 } from "../../../../../utils/index.js";
 import { getUnsafeWin32PathReason } from "../../../../../utils/validate-path.js";
+import { assertNoActiveTransaction } from "./attached-check.js";
 import { validateCleanSchemaIdentifier } from "./restore-helpers.js";
 import {
   VacuumIntoCopyCodeModeValidationSchema,
@@ -43,7 +44,7 @@ function resolveCanonicalPathForCompare(targetPath: string): string {
   }
 }
 
-/** Compare two paths by resolved path and realpath equivalence across symlinks. */
+/** Compare two paths by resolved path, realpath, and inode/device equivalence across symlinks & hardlinks. */
 export function isSameFileOrRealpath(pathA: string, pathB: string): boolean {
   const resolvedA = nodePath.resolve(pathA);
   const resolvedB = nodePath.resolve(pathB);
@@ -52,7 +53,20 @@ export function isSameFileOrRealpath(pathA: string, pathB: string): boolean {
   }
   const canonicalA = resolveCanonicalPathForCompare(resolvedA);
   const canonicalB = resolveCanonicalPathForCompare(resolvedB);
-  return normalizeComparePath(canonicalA) === normalizeComparePath(canonicalB);
+  if (normalizeComparePath(canonicalA) === normalizeComparePath(canonicalB)) {
+    return true;
+  }
+  const statA = fsSync.statSync(resolvedA, { throwIfNoEntry: false });
+  const statB = fsSync.statSync(resolvedB, { throwIfNoEntry: false });
+  return (
+    statA !== undefined &&
+    statB !== undefined &&
+    statA.isFile() &&
+    statB.isFile() &&
+    statA.ino !== 0 &&
+    statA.dev === statB.dev &&
+    statA.ino === statB.ino
+  );
 }
 
 function checkOutputPathSyntax(targetPath: string): string | undefined {
@@ -234,6 +248,13 @@ async function checkVacuumTargetFilesystem(
         "IS_DIRECTORY",
       );
     }
+    if (!stats.isFile()) {
+      return vacuumValidationError(
+        "Output path must be a regular file.",
+        outputPath,
+        "VALIDATION_ERROR",
+      );
+    }
     return vacuumValidationError(
       "Output file already exists",
       outputPath,
@@ -361,6 +382,18 @@ async function handleVacuumInto(
       success: false,
       wasmLimitation: true,
     };
+  }
+
+  try {
+    assertNoActiveTransaction(adapter, "vacuum");
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), outputPath: input.outputPath };
+  }
+
+  try {
+    assertNoActiveTransaction(adapter, "vacuum");
+  } catch (e: unknown) {
+    return { ...formatHandlerError(e), outputPath: input.outputPath };
   }
 
   const targetResult = await validateVacuumTarget(adapter, input.outputPath);

@@ -282,5 +282,5 @@ export function hasBalancedParentheses(input: string): boolean {
       if (depth < 0) return false;
     }
   }
-  return depth === 0;
+  return depth === 0 && inQuote === null;
 }

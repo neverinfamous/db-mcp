@@ -117,15 +117,15 @@ describe("scripts/run-checks.ts", () => {
       const statusFile = join(root, "health-status.json");
 
       writeFileSync(statusFile, JSON.stringify({ lintOk: false, typecheckOk: "bad" }));
-      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: false, typecheckOk: true });
+      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: false, typecheckOk: false });
 
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       writeFileSync(statusFile, "{not-valid-json");
-      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: true, typecheckOk: true });
+      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: false, typecheckOk: false });
       expect(warnSpy).toHaveBeenCalledOnce();
 
       writeFileSync(statusFile, "[]");
-      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: true, typecheckOk: true });
+      expect(loadHealthStatus(statusFile)).toEqual({ lintOk: false, typecheckOk: false });
       expect(warnSpy).toHaveBeenCalledTimes(2);
       expect(warnSpy.mock.calls[1]?.[0]).toContain("Ignoring non-object health status");
     });

@@ -100,7 +100,7 @@ export const DirectRegConditionsOptional = z.preprocess(
 // and RegexMatchCodeModeValidationSchema).
 const RegexNonNegativeIntOptional = z.preprocess(
   coerceRegexNumber,
-  z.number().int().min(0).optional(),
+  z.number().int().min(0).max(100000).optional(),
 );
 const RegexFlagsOptional = z.preprocess(
   coerceRegexFlags,
@@ -264,7 +264,7 @@ const sharedDirectPostPreprocessFields = {
   offset: z
     .preprocess(
       regexDirectNullToUndefined,
-      z.number().int().min(0).optional(),
+      z.number().int().min(0).max(100000).optional(),
     )
     .describe("Offset for pagination"),
   includeRowData: z.preprocess(
@@ -288,6 +288,7 @@ export const RegexExtractDirectPostPreprocessSchema = z
         .number()
         .int()
         .min(0)
+        .max(100)
         .optional()
         .default(0)
         .describe("Capture group index"),
@@ -377,6 +378,7 @@ export const RegexExtractPostPreprocessSchema = z
         .number()
         .int()
         .min(0)
+        .max(100)
         .optional()
         .default(0)
         .describe("Capture group index"),

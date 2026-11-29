@@ -17,6 +17,7 @@ import {
 } from "./vacuum-into.js";
 import { sendProgress, buildProgressContext } from "../../../../../utils/progress-utils.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { getErrnoCode } from "../../../../../utils/type-guards.js";
 import { stripSqlCommentsAndLiterals } from "./restore-helpers.js";
 import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import {
@@ -84,6 +85,45 @@ async function validateDumpSchema(
   return { ok: true, targetSchema: cleanSchema };
 }
 
+function checkDumpTargetPathAvailable(
+  resolvedPath: string,
+  outputPath: string,
+): Record<string, unknown> | undefined {
+  const dir = nodePath.dirname(resolvedPath);
+  try {
+    if (!fs.statSync(dir).isDirectory()) throw new Error("Parent is not a directory");
+  } catch {
+    return dumpValidationError(
+      "Target parent directory does not exist",
+      outputPath,
+      "DIRECTORY_NOT_FOUND",
+      "Create the target directory before initiating SQL dump.",
+    );
+  }
+  const targetStats = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+  if (targetStats === undefined) return undefined;
+  if (targetStats.isDirectory()) {
+    return dumpValidationError(
+      "Output path is a directory. SQL Dump requires a file path.",
+      outputPath,
+      "IS_DIRECTORY",
+    );
+  }
+  if (!targetStats.isFile()) {
+    return dumpValidationError(
+      "Output path must be a regular file.",
+      outputPath,
+      "VALIDATION_ERROR",
+    );
+  }
+  return dumpValidationError(
+    "Output file already exists",
+    outputPath,
+    "FILE_ALREADY_EXISTS",
+    "The specified output file already exists. Specify a different file path or remove the existing file.",
+  );
+}
+
 async function validateDumpTarget(
   adapter: SqliteAdapter,
   outputPath: string,
@@ -114,34 +154,8 @@ async function validateDumpTarget(
       ),
     };
   }
-  const dir = nodePath.dirname(resolvedPath);
-  try {
-    if (!fs.statSync(dir).isDirectory()) throw new Error("Parent is not a directory");
-  } catch {
-    return {
-      ok: false,
-      errorResponse: dumpValidationError(
-        "Target parent directory does not exist",
-        outputPath,
-        "DIRECTORY_NOT_FOUND",
-        "Create the target directory before initiating SQL dump.",
-      ),
-    };
-  }
-  const targetStats = fs.statSync(resolvedPath, { throwIfNoEntry: false });
-  if (targetStats !== undefined) {
-    return {
-      ok: false,
-      errorResponse: targetStats.isDirectory()
-        ? dumpValidationError("Output path is a directory. SQL Dump requires a file path.", outputPath, "IS_DIRECTORY")
-        : dumpValidationError(
-            "Output file already exists",
-            outputPath,
-            "FILE_ALREADY_EXISTS",
-            "The specified output file already exists. Specify a different file path or remove the existing file.",
-          ),
-    };
-  }
+  const targetErr = checkDumpTargetPathAvailable(resolvedPath, outputPath);
+  if (targetErr !== undefined) return { ok: false, errorResponse: targetErr };
 
   const schemaCheck = await validateDumpSchema(adapter, outputPath, schema);
   if (!schemaCheck.ok) return schemaCheck;
@@ -156,6 +170,10 @@ async function waitForStreamReady(
     const existingErr = getStreamError();
     if (existingErr) {
       reject(existingErr);
+      return;
+    }
+    if (!stream.pending) {
+      resolve();
       return;
     }
     const onReady = (): void => {
@@ -195,6 +213,7 @@ async function finishDumpStream(
 async function cleanupFailedDump(
   stream: fs.WriteStream,
   resolvedPath: string,
+  unlinkCreatedFile: boolean,
 ): Promise<void> {
   await new Promise<void>((resolve) => {
     if (stream.closed || stream.destroyed) {
@@ -204,6 +223,7 @@ async function cleanupFailedDump(
     stream.once("close", () => resolve());
     stream.destroy();
   });
+  if (!unlinkCreatedFile) return;
   try {
     if (fs.existsSync(resolvedPath)) fs.unlinkSync(resolvedPath);
   } catch {
@@ -361,7 +381,15 @@ async function handleDump(
   const start = Date.now();
   await sendProgress(progress, 1, 4, "Preparing dump file...");
 
-  const stream = fs.createWriteStream(targetResult.resolvedPath, { encoding: "utf8" });
+  let openedForWrite = false;
+  const stream = fs.createWriteStream(targetResult.resolvedPath, {
+    flags: "wx",
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  stream.once("open", () => {
+    openedForWrite = true;
+  });
   let streamError: Error | null = null;
   stream.on("error", (err) => {
     streamError = err;
@@ -371,7 +399,15 @@ async function handleDump(
   try {
     await writeFullDumpToStream(adapter, stream, getStreamError, targetResult.targetSchema, progress);
   } catch (err) {
-    await cleanupFailedDump(stream, targetResult.resolvedPath);
+    await cleanupFailedDump(stream, targetResult.resolvedPath, openedForWrite);
+    if (getErrnoCode(err) === "EEXIST") {
+      return dumpValidationError(
+        "Output file already exists",
+        input.outputPath,
+        "FILE_ALREADY_EXISTS",
+        "The specified output file already exists. Specify a different file path or remove the existing file.",
+      );
+    }
     const error = err instanceof Error ? err : new Error(String(err));
     return { ...formatHandlerError(error), path: input.outputPath };
   }

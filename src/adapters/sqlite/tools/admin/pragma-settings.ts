@@ -44,11 +44,6 @@ export {
   type ResolvedPragmaSettingsIntent,
 };
 
-const WRITE_ONLY_SIDE_EFFECT_PRAGMAS: ReadonlySet<string> = new Set([
-  "optimize",
-  "shrink_memory",
-]);
-
 async function executePragmaWrite(
   adapter: SqliteAdapter,
   intent: ResolvedPragmaSettingsIntent,
@@ -98,8 +93,8 @@ async function executePragmaRead(
   }
 
   // [INVARIANT] Reject side-effect-only PRAGMAs before executing SQL so errored
-  // read calls never mutate sqlite_stat1 or memory before returning VALIDATION_ERROR.
-  if (WRITE_ONLY_SIDE_EFFECT_PRAGMAS.has(basePragmaName)) {
+  // read calls never mutate sqlite_stat1, WAL, or memory before returning VALIDATION_ERROR.
+  if (MUTATING_READLESS_PRAGMAS.has(basePragmaName)) {
     throw new ValidationError(
       `Unknown or write-only PRAGMA: '${canonicalPragma}'`,
       "VALIDATION_ERROR",
@@ -165,6 +160,32 @@ function extractFallbackPragmaName(
   return "unknown";
 }
 
+async function assertTargetSchemaAttached(
+  adapter: SqliteAdapter,
+  targetSchema: string | undefined,
+): Promise<void> {
+  if (
+    targetSchema === undefined ||
+    targetSchema.toLowerCase() === "main" ||
+    targetSchema.toLowerCase() === "temp"
+  ) {
+    return;
+  }
+  const dbNames = await getAttachedDatabaseNames(adapter);
+  if (!dbNames.some((n) => n.toLowerCase() === targetSchema.toLowerCase())) {
+    throw new ResourceNotFoundError(
+      `Database '${targetSchema}' not found`,
+      "DATABASE_NOT_FOUND",
+      {
+        resourceType: "database",
+        resourceName: targetSchema,
+        suggestion:
+          "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
+      },
+    );
+  }
+}
+
 async function handlePragmaSettings(
   adapter: SqliteAdapter,
   params: unknown,
@@ -194,29 +215,7 @@ async function handlePragmaSettings(
       );
     }
 
-    if (
-      intent.targetSchema !== undefined &&
-      intent.targetSchema.toLowerCase() !== "main" &&
-      intent.targetSchema.toLowerCase() !== "temp"
-    ) {
-      const dbNames = await getAttachedDatabaseNames(adapter);
-      if (
-        !dbNames.some(
-          (n) => n.toLowerCase() === intent.targetSchema?.toLowerCase(),
-        )
-      ) {
-        throw new ResourceNotFoundError(
-          `Database '${intent.targetSchema}' not found`,
-          "DATABASE_NOT_FOUND",
-          {
-            resourceType: "database",
-            resourceName: intent.targetSchema,
-            suggestion:
-              "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
-          },
-        );
-      }
-    }
+    await assertTargetSchemaAttached(adapter, intent.targetSchema);
 
     const isSensitive = SENSITIVE_PRAGMAS.has(intent.basePragmaName);
     return intent.targetValue !== undefined

@@ -29,10 +29,17 @@ export class ReadWriteLock {
   
   private readonly maxConcurrentReaders: number;
   private consecutiveWriters = 0;
+  private disposed = false;
   private readonly MAX_CONSECUTIVE_WRITERS = 5;
 
   constructor(options?: ReadWriteLockOptions) {
-    this.maxConcurrentReaders = options?.maxConcurrentReaders ?? 10;
+    const maxReaders = options?.maxConcurrentReaders ?? 10;
+    if (!Number.isSafeInteger(maxReaders) || maxReaders < 1) {
+      throw new Error(
+        `Invalid maxConcurrentReaders: ${String(maxReaders)} (must be a positive integer)`,
+      );
+    }
+    this.maxConcurrentReaders = maxReaders;
   }
 
   /**
@@ -42,8 +49,23 @@ export class ReadWriteLock {
    * the read request is queued.
    */
   async acquireRead(): Promise<() => void> {
+    if (this.disposed) {
+      throw new ConnectionError(
+        "Database connection shutting down",
+        "CONNECTION_CLOSED",
+      );
+    }
     return new Promise<() => void>((resolve, reject) => {
       const grantRead = (): void => {
+        if (this.disposed) {
+          reject(
+            new ConnectionError(
+              "Database connection shutting down",
+              "CONNECTION_CLOSED",
+            ),
+          );
+          return;
+        }
         this.activeReaders++;
         let released = false;
         resolve(() => {
@@ -73,8 +95,23 @@ export class ReadWriteLock {
    * If there are active readers or an active writer, the write request is queued.
    */
   async acquireWrite(): Promise<() => void> {
+    if (this.disposed) {
+      throw new ConnectionError(
+        "Database connection shutting down",
+        "CONNECTION_CLOSED",
+      );
+    }
     return new Promise<() => void>((resolve, reject) => {
       const grantWrite = (): void => {
+        if (this.disposed) {
+          reject(
+            new ConnectionError(
+              "Database connection shutting down",
+              "CONNECTION_CLOSED",
+            ),
+          );
+          return;
+        }
         this.isWriting = true;
         this.consecutiveWriters++;
         let released = false;
@@ -181,6 +218,7 @@ export class ReadWriteLock {
    * Force release all waiting locks (useful for shutdown)
    */
   dispose(): void {
+    this.disposed = true;
     const cancelError = new ConnectionError("Database connection shutting down", "CONNECTION_CLOSED");
     
     for (let i = this.readHead; i < this.readWaiters.length; i++) {
@@ -195,5 +233,8 @@ export class ReadWriteLock {
     this.readHead = 0;
     this.writeWaiters = [];
     this.writeHead = 0;
+    this.activeReaders = 0;
+    this.isWriting = false;
+    this.consecutiveWriters = 0;
   }
 }

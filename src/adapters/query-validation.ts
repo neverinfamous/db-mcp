@@ -15,7 +15,10 @@ import {
   SAFE_READ_PATTERN,
   WRITE_MATCH_PATTERN,
   DDL_PATTERN,
+  READ_ONLY_PRAGMA_CALL_PATTERN,
+  MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN,
   UNSAFE_PATTERN,
+  UNSAFE_PREFIX_PATTERN,
   isSingleCreateTriggerStatement,
   extractMainStatementAfterWith,
   validateReadOnlySpatialFunctions,
@@ -160,6 +163,9 @@ function checkStackedStatements(rootStmt: string): boolean {
   return parseError;
 }
 
+const MUTATING_PRAGMA_ASSIGN_RE =
+  /^\s*PRAGMA(?:\s+|(?=["'`[]))[^=]+\s*(?:=|\()/i;
+
 function assertReadOnlyQuerySafe(
   effectiveStmt: string,
   effectiveCommentsOnly: string,
@@ -182,18 +188,13 @@ function assertReadOnlyQuerySafe(
     "",
   );
   const isMutatingPragma =
-    /^\s*PRAGMA(?:\s+|(?=["'`[]))[^=]+\s*(?:=|\()/i.test(
-      pragmaTargetCommentsOnly,
-    ) ||
-    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i.test(
-      pragmaTargetCommentsOnly,
-    );
+    MUTATING_PRAGMA_ASSIGN_RE.test(pragmaTargetCommentsOnly) ||
+    MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN.test(pragmaTargetCommentsOnly);
 
   // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
-  const isReadOnlyPragmaFn =
-    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
-      pragmaTargetCommentsOnly,
-    );
+  const isReadOnlyPragmaFn = READ_ONLY_PRAGMA_CALL_PATTERN.test(
+    pragmaTargetCommentsOnly,
+  );
 
   if (isMutatingPragma && !isReadOnlyPragmaFn) {
     throw new ValidationError(
@@ -223,7 +224,8 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
       "DB_DANGEROUS_PATTERN",
     );
   }
-  if (!DDL_PATTERN.test(effectiveStmt)) {
+  const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(effectiveStmt);
+  if (!DDL_PATTERN.test(effectiveStmt) && !isPragmaStmt) {
     return;
   }
   const authCtx = getAuthContext();
@@ -234,7 +236,9 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
     !authCtx.scopes.includes("full")
   ) {
     throw new ValidationError(
-      "DDL operations (CREATE, DROP, ALTER) require 'admin' or 'full' scope",
+      isPragmaStmt
+        ? "PRAGMA operations require 'admin' or 'full' scope"
+        : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
       "DB_ADMIN_REQUIRED",
     );
   }
@@ -286,7 +290,9 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     assertWriteQueryAllowed(effectiveStmt);
   }
 
-  const match = UNSAFE_PATTERN.exec(strippedStringsOnly);
+  const match =
+    UNSAFE_PATTERN.exec(strippedStringsOnly) ??
+    UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);
   if (match) {
     throw new ValidationError(
       `Unsafe function call detected: ${match[0].toUpperCase()}`,

@@ -4,6 +4,8 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
+import { logger } from "../../../../utils/logger/index.js";
+import { redactString } from "../../../../utils/redaction.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -371,8 +373,11 @@ async function executeBatchChunksInSavepoint(
     try {
       await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
       await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-    } catch {
-      // Ignore rollback errors
+    } catch (rollbackErr: unknown) {
+      logger.warning(
+        `Failed to rollback batch insert savepoint '${savepointName}': ${redactString(rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr))}`,
+        { module: "SQLITE", operation: "batchInsert" },
+      );
     }
     return batchError(error);
   }

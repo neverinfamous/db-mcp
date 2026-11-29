@@ -352,7 +352,6 @@ describe("BackupManager", () => {
       "idx_orders_user",
       "orders_archive",
       "v_active_users",
-      "/tmp/out.db",
     ]);
   });
 
@@ -570,10 +569,15 @@ describe("BackupManager", () => {
       auditLogPath,
     );
     let releaseRename!: () => void;
+    let markRenameStarted!: () => void;
+    const renameStarted = new Promise<void>((resolve) => {
+      markRenameStarted = resolve;
+    });
     let renamed = false;
     vi.mocked(fs.rename).mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
+          markRenameStarted();
           releaseRename = () => {
             renamed = true;
             resolve();
@@ -584,15 +588,25 @@ describe("BackupManager", () => {
       executeQuery: async () => ({ rows: [{ sql: "CREATE TABLE t (id INT)" }] }),
     };
 
-    const fname = await manager.createSnapshot("sqlite_drop_table", { table: "t" }, "req-1", mockAdapter);
+    const createPromise = manager.createSnapshot("sqlite_drop_table", { table: "t" }, "req-1", mockAdapter);
+    await renameStarted;
     vi.mocked(fs.readFile).mockResolvedValueOnce(
       Buffer.from(JSON.stringify({ metadata: { timestamp: "2026-01-01", target: "t" }, ddl: "CREATE TABLE t (id INT)" })),
     );
-    const getPromise = manager.getSnapshot(fname ?? "");
+    let listSettled = false;
+    const listPromise = manager.listSnapshots().then((res) => {
+      listSettled = true;
+      return res;
+    });
+    await Promise.resolve();
     expect(renamed).toBe(false);
+    expect(listSettled).toBe(false);
     releaseRename();
-    const snap = await getPromise;
+    const fname = await createPromise;
+    await listPromise;
     expect(renamed).toBe(true);
+    expect(listSettled).toBe(true);
+    const snap = await manager.getSnapshot(fname ?? "");
     expect(snap?.metadata.target).toBe("t");
 
     // Symlink skipped in getStats
@@ -722,5 +736,32 @@ describe("BackupManager", () => {
           "stderr",
         ),
     ).toThrow(/file-backed audit logPath/i);
+  });
+
+  it("returns undefined when snapshot persistence fails instead of logging a phantom path (M4)", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    vi.mocked(fs.rename).mockRejectedValueOnce(new Error("ENOSPC: disk full"));
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async () => ({ rows: [{ sql: "CREATE TABLE t (id INT)" }] }),
+    };
+
+    try {
+      const fname = await manager.createSnapshot(
+        "sqlite_drop_table",
+        { table: "t" },
+        "req-fail-1",
+        mockAdapter,
+      );
+      expect(fname).toBeUndefined();
+      expect(stderrSpy).toHaveBeenCalledWith(
+        expect.stringContaining("[AUDIT-BACKUP] Snapshot write failed"),
+      );
+    } finally {
+      stderrSpy.mockRestore();
+    }
   });
 });

@@ -1,6 +1,10 @@
 import type { IndexInfo, SchemaInfo, TableInfo } from "../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
-import { quoteIdentifier } from "../../utils/index.js";
+import {
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  validateIdentifier,
+} from "../../utils/index.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 
@@ -215,7 +219,9 @@ export async function describeTable(
     return schemaManager.describeTable(tableName);
   }
   // Fallback: direct query without caching
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
+  try {
+    validateIdentifier(tableName);
+  } catch {
     throw new DbMcpError(
       "Invalid table name",
       "SQLITE_INVALID_TABLE",
@@ -223,7 +229,7 @@ export async function describeTable(
     );
   }
   const result = await adapter.executeReadQuery(
-    `PRAGMA table_info("${tableName}")`,
+    `PRAGMA table_info(${quoteSingleIdentifier(tableName)})`,
   );
   if (!result.rows || result.rows.length === 0) {
     throw new DbMcpError(

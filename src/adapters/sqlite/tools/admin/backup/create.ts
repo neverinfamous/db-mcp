@@ -1,4 +1,4 @@
-import nodeFs from "node:fs";
+import { randomBytes } from "node:crypto";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -23,7 +23,11 @@ import {
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { getErrnoCode } from "../../../../../utils/type-guards.js";
 import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
-import { resolveSafeOutputPath } from "./vacuum-into.js";
+import { assertNoActiveTransaction } from "./attached-check.js";
+import {
+  isSameFileOrRealpath,
+  resolveSafeOutputPath,
+} from "./vacuum-into.js";
 
 export { resolveSafeOutputPath, createVacuumIntoTool } from "./vacuum-into.js";
 
@@ -39,23 +43,6 @@ function isBackupCapableDb(db: unknown): db is BackupCapableDb {
     "backup" in db &&
     typeof db.backup === "function"
   );
-}
-
-function safeRealpath(p: string): string {
-  try {
-    return nodeFs.realpathSync(p);
-  } catch {
-    return nodePath.resolve(p);
-  }
-}
-
-function isSameFileOrRealpath(a: string, b: string): boolean {
-  const norm = (p: string): string =>
-    process.platform === "win32" ? nodePath.resolve(p).toLowerCase() : nodePath.resolve(p);
-  if (norm(a) === norm(b)) {
-    return true;
-  }
-  return norm(safeRealpath(a)) === norm(safeRealpath(b));
 }
 
 function backupValidationError(
@@ -119,6 +106,13 @@ async function checkBackupFilesystemTarget(
         "Target path is a directory. Backup requires a file path.",
         targetPath,
         "IS_DIRECTORY",
+      );
+    }
+    if (!stats.isFile()) {
+      return backupValidationError(
+        "Target path must be a regular file.",
+        targetPath,
+        "VALIDATION_ERROR",
       );
     }
   } catch (e: unknown) {
@@ -189,15 +183,9 @@ async function validateBackupTarget(
   };
 }
 
-async function unlinkBackupTargetWithSidecars(
-  resolvedPath: string,
-): Promise<void> {
+async function unlinkBackupSidecars(resolvedPath: string): Promise<void> {
   const fs = await import("node:fs/promises");
-  const candidates = [
-    resolvedPath,
-    `${resolvedPath}-wal`,
-    `${resolvedPath}-shm`,
-  ];
+  const candidates = [`${resolvedPath}-wal`, `${resolvedPath}-shm`];
   await Promise.all(
     candidates.map(async (candidate) => {
       try {
@@ -211,26 +199,39 @@ async function unlinkBackupTargetWithSidecars(
   );
 }
 
+async function runVacuumFallbackAtomic(
+  adapter: SqliteAdapter,
+  resolvedPath: string,
+): Promise<void> {
+  const fs = await import("node:fs/promises");
+  const tempPath = `${resolvedPath}.tmp-${randomBytes(6).toString("hex")}`;
+  const escapedTempPath = tempPath.replace(/'/g, "''");
+  try {
+    await adapter.rawQuery(`VACUUM INTO '${escapedTempPath}'`);
+    await unlinkBackupSidecars(resolvedPath);
+    await fs.rename(tempPath, resolvedPath);
+  } catch (err: unknown) {
+    try {
+      await fs.unlink(tempPath);
+    } catch {
+      // Best-effort cleanup of temp backup artifact
+    }
+    throw err;
+  }
+}
+
 async function performBackupWrite(
   adapter: SqliteAdapter,
   resolvedPath: string,
-  escapedPath: string,
 ): Promise<void> {
   const hasGetDatabase =
     "getDatabase" in adapter && typeof adapter.getDatabase === "function";
   if (!hasGetDatabase) {
-    await unlinkBackupTargetWithSidecars(resolvedPath);
-    await adapter.rawQuery(`VACUUM INTO '${escapedPath}'`);
+    await runVacuumFallbackAtomic(adapter, resolvedPath);
     return;
   }
 
   const db: unknown = adapter.getDatabase();
-  const isInTx =
-    typeof db === "object" &&
-    db !== null &&
-    "inTransaction" in db &&
-    db.inTransaction === true;
-
   let journalMode = "delete";
   try {
     const modeResult = await adapter.executeQuery("PRAGMA journal_mode");
@@ -243,15 +244,8 @@ async function performBackupWrite(
     // ignore
   }
 
-  const runVacuumFallback = async (): Promise<void> => {
-    if (!isInTx) {
-      await unlinkBackupTargetWithSidecars(resolvedPath);
-    }
-    await adapter.rawQuery(`VACUUM INTO '${escapedPath}'`);
-  };
-
   if (journalMode === "wal" || !isBackupCapableDb(db)) {
-    await runVacuumFallback();
+    await runVacuumFallbackAtomic(adapter, resolvedPath);
     return;
   }
 
@@ -262,7 +256,7 @@ async function performBackupWrite(
       backupErr instanceof Error &&
       backupErr.message.includes("incompatible source and target databases")
     ) {
-      await runVacuumFallback();
+      await runVacuumFallbackAtomic(adapter, resolvedPath);
       return;
     }
     throw backupErr;
@@ -299,6 +293,7 @@ async function handleBackup(
 
   let targetResult: Awaited<ReturnType<typeof validateBackupTarget>>;
   try {
+    assertNoActiveTransaction(adapter, "backup");
     targetResult = await validateBackupTarget(adapter, input.targetPath);
   } catch (error: unknown) {
     return { ...formatHandlerError(error), path: input.targetPath };
@@ -316,11 +311,7 @@ async function handleBackup(
       2,
       `Creating backup at ${nodePath.basename(targetResult.resolvedPath)}...`,
     );
-    await performBackupWrite(
-      adapter,
-      targetResult.resolvedPath,
-      targetResult.escapedPath,
-    );
+    await performBackupWrite(adapter, targetResult.resolvedPath);
     await sendProgress(progress, 2, 2, "Backup complete");
     const duration = Date.now() - start;
 

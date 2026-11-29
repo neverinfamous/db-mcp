@@ -2,14 +2,15 @@ import { cosmiconfigSync } from "cosmiconfig";
 import yaml from "yaml";
 import { z } from "zod";
 import type {
+  AuditConfigLayer,
   DatabaseConfig,
   McpServerConfigLayer,
   OAuthConfig,
 } from "../types/index.js";
-import type { AuditConfig } from "../audit/types.js";
 import { isRecord } from "../utils/type-guards.js";
 import {
   AuditConfigSchema,
+  BackupConfigSchema,
   DatabaseConfigSchema,
   McpServerConfigSchema,
   OAuthConfigSchema,
@@ -18,7 +19,11 @@ import path from "node:path";
 import fsSync from "node:fs";
 
 const PartialOAuthConfigSchema = OAuthConfigSchema.partial();
-const PartialAuditConfigSchema = AuditConfigSchema.partial();
+const PartialAuditConfigSchema = AuditConfigSchema.omit({ backup: true })
+  .extend({
+    backup: BackupConfigSchema.partial().optional(),
+  })
+  .partial();
 
 const FileConfigLayerSchema = McpServerConfigSchema.omit({
   audit: true,
@@ -74,16 +79,32 @@ function toExactPartialOAuth(
   };
 }
 
+function toExactPartialBackup(
+  backup: NonNullable<z.infer<typeof PartialAuditConfigSchema>["backup"]>,
+): NonNullable<AuditConfigLayer["backup"]> {
+  return {
+    ...(backup.enabled !== undefined && { enabled: backup.enabled }),
+    ...(backup.includeData !== undefined && { includeData: backup.includeData }),
+    ...(backup.maxAgeDays !== undefined && { maxAgeDays: backup.maxAgeDays }),
+    ...(backup.maxCount !== undefined && { maxCount: backup.maxCount }),
+    ...(backup.maxDataSizeBytes !== undefined && {
+      maxDataSizeBytes: backup.maxDataSizeBytes,
+    }),
+  };
+}
+
 function toExactPartialAudit(
   audit: z.infer<typeof PartialAuditConfigSchema>,
-): Partial<AuditConfig> {
+): AuditConfigLayer {
   return {
     ...(audit.enabled !== undefined && { enabled: audit.enabled }),
     ...(audit.logPath !== undefined && { logPath: audit.logPath }),
     ...(audit.redact !== undefined && { redact: audit.redact }),
     ...(audit.auditReads !== undefined && { auditReads: audit.auditReads }),
     ...(audit.maxSizeBytes !== undefined && { maxSizeBytes: audit.maxSizeBytes }),
-    ...(audit.backup !== undefined && { backup: audit.backup }),
+    ...(audit.backup !== undefined && {
+      backup: toExactPartialBackup(audit.backup),
+    }),
   };
 }
 

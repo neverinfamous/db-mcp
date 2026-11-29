@@ -256,65 +256,69 @@ function scrubStringValue(value: string, forceSql: boolean): string {
  * Returns a new object with sensitive values replaced by '[REDACTED]'.
  * Handles nested objects and arrays up to a configurable depth limit.
  */
-export function redactSensitiveKeys(value: unknown, depth = 0): unknown {
+export function redactSensitiveKeys(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet(),
+): unknown {
   const MAX_DEPTH = 5;
   if (value === null || value === undefined) {
     return value;
   }
-  if (depth > MAX_DEPTH) {
-    if (typeof value === "string") {
-      return scrubStringValue(value, false);
-    }
-    if (typeof value === "bigint") {
-      return value.toString();
-    }
-    return typeof value === "object" ? "[REDACTED_DEPTH]" : value;
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveKeys(item, depth + 1));
-  }
-
   if (typeof value === "string") {
     return scrubStringValue(value, false);
   }
-
   if (typeof value === "bigint") {
     return value.toString();
   }
-
+  if (typeof value !== "object") {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (value instanceof RegExp) {
+    return String(value);
+  }
   if (isUint8Array(value)) {
     return redactBytes(value);
   }
-
-  if (typeof value === "object") {
-    const result: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value)) {
-      let safeValue: unknown;
-      if (SENSITIVE_KEY_REGEX.test(key)) {
-        safeValue = "[REDACTED]";
-      } else if (typeof val === "object" && val !== null) {
-        safeValue = redactSensitiveKeys(val, depth + 1);
-      } else if (typeof val === "bigint") {
-        safeValue = val.toString();
-      } else if (typeof val === "string") {
-        const lowerKey = key.toLowerCase();
-        safeValue = scrubStringValue(
-          val,
-          lowerKey === "sql" || lowerKey === "query",
-        );
-      } else {
-        safeValue = val;
-      }
-      Object.defineProperty(result, key, {
-        value: safeValue,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-    return result;
+  if (seen.has(value)) {
+    return "[Circular]";
+  }
+  if (depth > MAX_DEPTH) {
+    return "[REDACTED_DEPTH]";
   }
 
-  return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveKeys(item, depth + 1, seen));
+  }
+
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value)) {
+    let safeValue: unknown;
+    if (SENSITIVE_KEY_REGEX.test(key)) {
+      safeValue = "[REDACTED]";
+    } else if (typeof val === "object" && val !== null) {
+      safeValue = redactSensitiveKeys(val, depth + 1, seen);
+    } else if (typeof val === "bigint") {
+      safeValue = val.toString();
+    } else if (typeof val === "string") {
+      const lowerKey = key.toLowerCase();
+      safeValue = scrubStringValue(
+        val,
+        lowerKey === "sql" || lowerKey === "query",
+      );
+    } else {
+      safeValue = val;
+    }
+    Object.defineProperty(result, key, {
+      value: safeValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return result;
 }

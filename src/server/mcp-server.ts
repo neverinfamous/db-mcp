@@ -188,6 +188,33 @@ export class DbMcpServer {
     return toolDefs;
   }
 
+  private wireAdapterRuntimeIntegrations(adapter: DatabaseAdapter): void {
+    if (
+      "setAllowedIoRoots" in adapter &&
+      typeof adapter.setAllowedIoRoots === "function"
+    ) {
+      adapter.setAllowedIoRoots(this.config.allowedIoRoots);
+    }
+    if (
+      this.auditInterceptor &&
+      "setAuditInterceptor" in adapter &&
+      typeof adapter.setAuditInterceptor === "function"
+    ) {
+      adapter.setAuditInterceptor(this.auditInterceptor);
+      this.auditInterceptor.setQueryAdapter({
+        executeQuery: (sql: string, params: unknown[]) =>
+          adapter.executeReadQuery(sql, params),
+      });
+    }
+    if (
+      this.backupManager &&
+      "setBackupManager" in adapter &&
+      typeof adapter.setBackupManager === "function"
+    ) {
+      adapter.setBackupManager(this.backupManager);
+    }
+  }
+
   /**
    * Register a database adapter
    */
@@ -207,39 +234,9 @@ export class DbMcpServer {
       await this.auditInitPromise;
     }
 
-    // Connect to database
     await adapter.connect(config);
-
-    // Store adapter
     this.adapters.set(adapterId, adapter);
-
-    // Inject allowed IO roots if supported
-    if (
-      "setAllowedIoRoots" in adapter &&
-      typeof adapter.setAllowedIoRoots === "function"
-    ) {
-      adapter.setAllowedIoRoots(this.config.allowedIoRoots);
-    }
-
-    // Inject audit interceptor if available (narrowed for type-only import)
-    if (
-      this.auditInterceptor &&
-      "setAuditInterceptor" in adapter &&
-      typeof adapter.setAuditInterceptor === "function"
-    ) {
-      adapter.setAuditInterceptor(this.auditInterceptor);
-
-      this.auditInterceptor.setQueryAdapter({
-        executeQuery: (sql: string, params: unknown[]) => adapter.executeReadQuery(sql, params),
-      });
-    }
-    if (
-      this.backupManager &&
-      "setBackupManager" in adapter &&
-      typeof adapter.setBackupManager === "function"
-    ) {
-      adapter.setBackupManager(this.backupManager);
-    }
+    this.wireAdapterRuntimeIntegrations(adapter);
 
     // Register adapter's tools with filtering
     adapter.registerTools(this.server, this.toolFilter);
@@ -274,19 +271,16 @@ export class DbMcpServer {
       module: "SERVER",
     });
 
-    // Pre-register all enabled tools and resources for metrics (Datadog monotonic_diff).
-    // When Code Mode is active, pre-register all inner adapter tools too so first-call deltas
-    // are captured on fresh DBs without losing the initial monotonic_diff sample.
-    const preRegisterToolNames = isToolEnabled({ name: "sqlite_execute_code", group: "codemode" }, this.toolFilter)
+    const preRegisterToolNames = isToolEnabled(
+      { name: "sqlite_execute_code", group: "codemode" },
+      this.toolFilter,
+    )
       ? toolDefs.map((t) => t.name)
       : toolDefs.filter((t) => isToolEnabled(t, this.toolFilter)).map((t) => t.name);
     metrics.preRegisterTools(preRegisterToolNames);
 
     const resourceDefs = adapter.getResourceDefinitions?.() ?? [];
-    const resourceUris = resourceDefs.map(
-      (r: { uri: string }) => r.uri,
-    );
-    metrics.preRegisterResources(resourceUris);
+    metrics.preRegisterResources(resourceDefs.map((r: { uri: string }) => r.uri));
   }
 
   /**
@@ -444,7 +438,7 @@ export class DbMcpServer {
     const auditConfig = config.audit;
     if (!auditConfig?.enabled) return;
 
-    if (auditConfig.logPath.toLowerCase() !== "stderr") {
+    if (auditConfig.logPath.trim().toLowerCase() !== "stderr") {
       this.systemDb = new SystemDb({ dbPath: auditConfig.logPath });
       await this.systemDb.init();
       metrics.setSystemDb(this.systemDb);

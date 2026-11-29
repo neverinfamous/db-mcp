@@ -4,9 +4,14 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { McpServer } from "@modelcontextprotocol/server";
+import { runWithAuthContext } from "../../../../../src/auth/auth-context.js";
 import {
   IndexStatsCodeModeValidationSchema,
   IndexStatsValidationSchema,
@@ -634,6 +639,46 @@ describe("sqlite_index_stats and sqlite_pragma_database_list Pass 3 hardening & 
       clearToolScopes();
       await Promise.allSettled([wasmClient.close(), wasmServer.close()]);
       await wasmAdapter.disconnect();
+    }
+  });
+
+  it("redacts database file paths in sqlite_pragma_database_list for authenticated non-admin callers (D-M5)", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), `db-mcp-dblist-${crypto.randomUUID()}-`),
+    );
+    const dbPath = path.join(tmpDir, "secret.db");
+    const fileAdapter = createTestAdapter();
+    try {
+      await fileAdapter.connect({ type: "sqlite", connectionString: dbPath });
+      const dbListTool = fileAdapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_pragma_database_list");
+      expect(dbListTool).toBeDefined();
+
+      const ctx = { timestamp: new Date(), requestId: "dblist-redact-test" };
+      const redacted = (await runWithAuthContext(
+        { authenticated: true, scopes: ["read"] },
+        () => dbListTool!.handler({}, ctx),
+      )) as {
+        success: boolean;
+        configuredPath?: string;
+        databases?: Array<{ name: string; file: string }>;
+      };
+      expect(redacted.success).toBe(true);
+      expect(redacted.configuredPath).toBe("<redacted>");
+
+      const full = (await runWithAuthContext(
+        { authenticated: true, scopes: ["read", "admin"] },
+        () => dbListTool!.handler({}, ctx),
+      )) as {
+        success: boolean;
+        configuredPath?: string;
+      };
+      expect(full.success).toBe(true);
+      expect(full.configuredPath).toBe(dbPath);
+    } finally {
+      await fileAdapter.disconnect();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
