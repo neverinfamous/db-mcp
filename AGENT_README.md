@@ -70,7 +70,7 @@ db-mcp/
 ├── config/                                # Sample environment and OAuth identity templates
 │   ├── db-mcp.keycloak.example.json       # Example Keycloak OAuth 2.1 client configuration
 │   └── README.md                          # Configuration folder usage notes
-├── examples/ (8 files)                    # Observability and deployment configuration examples
+├── examples/ (9 files)                    # Observability and deployment configuration examples
 ├── extensions/ (31 files)                 # SpatiaLite and SQLite native extension builds/assets
 ├── releases/ (12 files)                   # Release notes archive
 ├── scripts/                               # Build, doc generation, dashboard, and check utilities
