@@ -10,7 +10,7 @@ RUN apk add --no-cache python3 make g++ && \
     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main curl openssl musl musl-utils nghttp2 brotli-libs
 
 # Pin pnpm version for reproducible builds
-RUN npm install -g pnpm@11.9.0 && pnpm config set store-dir /app/.pnpm-store
+RUN npm install -g pnpm@12.23.0 && pnpm config set store-dir /app/.pnpm-store
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
