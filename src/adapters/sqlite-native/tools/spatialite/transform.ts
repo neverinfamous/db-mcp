@@ -7,7 +7,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { SpatialiteTransformOutputSchema } from "../../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { ensureSpatialite } from "./loader.js";
+import { requireSpatialiteLoaded } from "./loader.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
 import {
   GeometryTransformCodeModeValidationSchema,
@@ -109,7 +109,7 @@ async function handleGeometryTransform(
     const input = isCodeMode
       ? GeometryTransformCodeModeValidationSchema.parse(params)
       : GeometryTransformValidationSchema.parse(params);
-    ensureSpatialite(adapter);
+    requireSpatialiteLoaded(adapter);
 
     const { normalizedOp, g1, g2, effectiveDistance, simplifyDist } =
       resolveTransformOperationAndInputs(input, isCodeMode);

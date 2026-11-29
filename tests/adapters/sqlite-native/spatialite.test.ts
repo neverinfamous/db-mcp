@@ -341,13 +341,15 @@ describe("createSpatialTableTool", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockImplementation((sql: string) => {
       if (sql.includes("sqlite_master")) return Promise.resolve({ rows: [] });
-      if (sql.includes("AddGeometryColumn"))
-        return Promise.resolve({ rows: [{ res: 0 }] });
       if (sql.includes("pragma_table_info"))
         return Promise.resolve({ rows: [] }); // column NOT found
       return Promise.resolve({ rows: [] });
     });
-    adapter.executeWriteQuery.mockResolvedValue({ rows: [] });
+    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+      if (sql.includes("AddGeometryColumn"))
+        return Promise.resolve({ rows: [{ res: 0 }] });
+      return Promise.resolve({ rows: [] });
+    });
 
     const tool = createSpatialTableTool(adapter);
     const result = (await tool.handler(
@@ -392,7 +394,7 @@ describe("createSpatialTableTool", () => {
     expect(setRes.success).toBe(true);
     expect(setRes.tableName).toBe("places_set");
     expect(setRes.geometryColumn).toBe("geom");
-    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
       expect.stringContaining(
         'CREATE TABLE "places_set" (id INTEGER PRIMARY KEY AUTOINCREMENT, "label" TEXT, "score" REAL)',
       ),
@@ -410,7 +412,7 @@ describe("createSpatialTableTool", () => {
       cmCtx,
     )) as any;
     expect(mapRes.success).toBe(true);
-    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
       expect.stringContaining(
         'CREATE TABLE "places_map" (id INTEGER PRIMARY KEY AUTOINCREMENT, "title" VARCHAR(50), "count" INTEGER)',
       ),
@@ -429,7 +431,7 @@ describe("createSpatialTableTool", () => {
       cmCtx,
     )) as any;
     expect(tupleRes.success).toBe(true);
-    expect(adapter.executeWriteQuery).toHaveBeenLastCalledWith(
+    expect(adapter.executeWriteQuery).toHaveBeenCalledWith(
       expect.stringContaining(
         'CREATE TABLE "places_tuple" (id INTEGER PRIMARY KEY AUTOINCREMENT, "city" TEXT, "active" BOOLEAN, "amount" NUMERIC(10, 2))',
       ),

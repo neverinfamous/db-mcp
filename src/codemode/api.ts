@@ -202,6 +202,7 @@ function attachGroupAliases(
 ): void {
   if (!aliases) return;
   for (const [aliasName, canonicalName] of Object.entries(aliases)) {
+    if (toolByCanonicalName.has(aliasName)) continue;
     const canonicalFn = api[canonicalName];
     if (canonicalFn === undefined) continue;
     discoverableMethods.add(aliasName);

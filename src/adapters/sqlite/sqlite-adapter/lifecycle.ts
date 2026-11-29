@@ -27,7 +27,11 @@ export interface ConnectionResult {
 
 let _sqlJsPromise: ReturnType<typeof initSqlJs> | null = null;
 function getSqlJs(): ReturnType<typeof initSqlJs> {
-  return (_sqlJsPromise ??= initSqlJs());
+  _sqlJsPromise ??= initSqlJs().catch((err: unknown) => {
+    _sqlJsPromise = null;
+    throw err;
+  });
+  return _sqlJsPromise;
 }
 
 function isSqliteConfig(config: DatabaseConfig): config is SqliteConfig {
@@ -88,6 +92,15 @@ function runSqliteInitializationSql(
   );
 }
 
+function closeSqliteDbSafely(db: Database | undefined): void {
+  if (db === undefined) return;
+  try {
+    db.close();
+  } catch {
+    // Best-effort cleanup of partially initialized handle
+  }
+}
+
 export async function connectSqliteDatabase(
   adapter: SqliteAdapter,
   config: DatabaseConfig,
@@ -137,12 +150,8 @@ export async function connectSqliteDatabase(
 
     return { db, sqlJsInstance, schemaManager };
   } catch (error: unknown) {
-    if (db !== undefined && !connected) {
-      try {
-        db.close();
-      } catch {
-        // Best-effort cleanup of partially initialized handle
-      }
+    if (!connected) {
+      closeSqliteDbSafely(db);
     }
     const message = error instanceof Error ? error.message : String(error);
     log.error(`Failed to connect to SQLite: ${message}`, {
@@ -162,12 +171,13 @@ export async function disconnectSqliteDatabase(
   db: Database,
   config: SqliteConfig | null,
 ): Promise<void> {
-  if (config?.filePath && config.filePath !== ":memory:") {
+  const targetPath = config?.filePath ?? config?.connectionString;
+  if (targetPath && targetPath !== ":memory:") {
     try {
       const fs = await import("fs");
       const data = db.export();
-      await fs.promises.writeFile(config.filePath, Buffer.from(data));
-      log.info(`Saved database to: ${config.filePath}`, {
+      await fs.promises.writeFile(targetPath, Buffer.from(data));
+      log.info(`Saved database to: ${targetPath}`, {
         code: "SQLITE_DISCONNECT",
       });
     } catch {

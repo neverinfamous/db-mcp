@@ -47,18 +47,27 @@ function extractResources(): { uri: string, name: string }[] {
         const regex1 = /uri:\s*['"]([^'"]+)['"][\s\S]{0,150}?name:\s*['"]([^'"]+)['"]/g
         let match
         while ((match = regex1.exec(content)) !== null) {
-            resources.push({ uri: match[1]!, name: match[2]! })
+            const uri = match[1]
+            const name = match[2]
+            if (uri !== undefined && name !== undefined) {
+                resources.push({ uri, name })
+            }
         }
         
         const regex2 = /name:\s*['"]([^'"]+)['"][\s\S]{0,150}?uri:\s*['"]([^'"]+)['"]/g
         while ((match = regex2.exec(content)) !== null) {
-            resources.push({ uri: match[2]!, name: match[1]! })
+            const name = match[1]
+            const uri = match[2]
+            if (uri !== undefined && name !== undefined) {
+                resources.push({ uri, name })
+            }
         }
 
         const regex3 = /server\.registerResource\(\s*['"]([^'"]+)['"]\s*,\s*['"](sqlite:\/\/[^'"]+)['"]/g
         while ((match = regex3.exec(content)) !== null) {
-            const rawName = match[1]!
-            const uri = match[2]!
+            const rawName = match[1]
+            const uri = match[2]
+            if (rawName === undefined || uri === undefined) continue
             const normalizedName = rawName === uri ? uri.replace('sqlite://', 'sqlite_') : rawName
             resources.push({ uri, name: normalizedName })
         }
@@ -66,8 +75,10 @@ function extractResources(): { uri: string, name: string }[] {
         if (file.endsWith('help-resources.ts')) {
             const groupKeyRegex = /\{\s*group:\s*['"]([^'"]+)['"]\s*,\s*key:\s*['"]([^'"]+)['"]\s*\}/g
             while ((match = groupKeyRegex.exec(content)) !== null) {
-                const group = match[1]!
-                resources.push({ uri: `sqlite://help/${group}`, name: `sqlite_help_${group}` })
+                const group = match[1]
+                if (group !== undefined) {
+                    resources.push({ uri: `sqlite://help/${group}`, name: `sqlite_help_${group}` })
+                }
             }
         }
     }
@@ -107,6 +118,36 @@ function extractPrompts(): { name: string, description: string }[] {
     return prompts
 }
 
+function renderCodeMapSections(): {
+    toolsMd: string
+    resourcesMd: string
+    promptsMd: string
+} {
+    const tools = extractTools()
+    let toolsMd = '| Group | Tools |\n| ----- | ----- |\n'
+    for (const group of Array.from(tools.keys()).sort()) {
+        const info = tools.get(group)
+        if (info === undefined) continue
+        const toolList = Array.from(info.tools).map(t => `\`${t}\``).join(', ')
+        toolsMd += `| **${group}** | ${toolList} |\n`
+    }
+
+    const resources = extractResources()
+    let resourcesMd = '| URI | Name |\n| --- | ---- |\n'
+    for (const res of resources) {
+        resourcesMd += `| \`${res.uri}\` | ${res.name} |\n`
+    }
+
+    const prompts = extractPrompts()
+    let promptsMd = '| Prompt | Description |\n| ------ | ----------- |\n'
+    for (const p of prompts) {
+        const safeDesc = p.description.replace(/\n/g, ' ').replace(/\|/g, '\\|')
+        promptsMd += `| \`${p.name}\` | ${safeDesc.substring(0, 80)}${safeDesc.length > 80 ? '...' : ''} |\n`
+    }
+
+    return { toolsMd, resourcesMd, promptsMd }
+}
+
 function updateCodeMap(argv: readonly string[]): number {
     let checkOnly = false
     for (const arg of argv) {
@@ -130,30 +171,7 @@ function updateCodeMap(argv: readonly string[]): number {
         content = `${AUTO_GEN_HEADER}\n\n${content}`
     }
 
-    // Generate Tools Markdown
-    const tools = extractTools()
-    let toolsMd = '| Group | Tools |\n| ----- | ----- |\n'
-    const sortedGroups = Array.from(tools.keys()).sort()
-    for (const group of sortedGroups) {
-        const info = tools.get(group)!
-        const toolList = Array.from(info.tools).map(t => `\`${t}\``).join(', ')
-        toolsMd += `| **${group}** | ${toolList} |\n`
-    }
-
-    // Generate Resources Markdown
-    const resources = extractResources()
-    let resourcesMd = '| URI | Name |\n| --- | ---- |\n'
-    for (const res of resources) {
-        resourcesMd += `| \`${res.uri}\` | ${res.name} |\n`
-    }
-
-    // Generate Prompts Markdown
-    const prompts = extractPrompts()
-    let promptsMd = '| Prompt | Description |\n| ------ | ----------- |\n'
-    for (const p of prompts) {
-        const safeDesc = p.description.replace(/\n/g, ' ').replace(/\|/g, '\\|');
-        promptsMd += `| \`${p.name}\` | ${safeDesc.substring(0, 80)}${safeDesc.length > 80 ? '...' : ''} |\n`
-    }
+    const { toolsMd, resourcesMd, promptsMd } = renderCodeMapSections()
 
     const requiredMarkers = [
         ['<!-- BEGIN: TOOL_MAPPING -->', '<!-- END: TOOL_MAPPING -->'],

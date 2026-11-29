@@ -181,6 +181,10 @@ describe("validateSameDirPath — edge cases", () => {
       "//./backup.db",
       "\\\\server\\share\\backup.db",
       "//server/share/backup.db",
+      join(DB_DIR, "con ", "backup.db"),
+      join(DB_DIR, "sub.", "backup.db"),
+      join(DB_DIR, "nul."),
+      join(DB_DIR, "backup.db "),
     ]) {
       const result = validateSameDirPath(unsafePath, DB_PATH);
       expect(result.valid).toBe(false);

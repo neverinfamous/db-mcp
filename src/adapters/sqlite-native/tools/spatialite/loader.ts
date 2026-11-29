@@ -164,12 +164,20 @@ function initializeLoadedExtension(
   path?: string;
   error?: string;
 } {
+  if (isReadonlyContextActive()) {
+    if (win32Dll !== null && dllCookie !== null) {
+      win32Dll.removeDllDirectory(dllCookie);
+    }
+    return {
+      success: false,
+      error: "Cannot load SpatiaLite extension in read-only mode",
+    };
+  }
   // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
   // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
   db.pragma("trusted_schema = ON");
-  const readonlyActive = isReadonlyContextActive();
   const alreadyInitialized = hasSpatialMetadataTables(db);
-  if (!alreadyInitialized && !readonlyActive) {
+  if (!alreadyInitialized) {
     try {
       // Initialize spatial metadata (pass 0 when already inside an active transaction)
       const txArg = db.inTransaction ? 0 : 1;
@@ -183,10 +191,8 @@ function initializeLoadedExtension(
         error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
-    loadedDatabases.add(db);
-  } else if (alreadyInitialized) {
-    loadedDatabases.add(db);
   }
+  loadedDatabases.add(db);
 
   if (win32Dll !== null && dllCookie !== null) {
     win32Dll.removeDllDirectory(dllCookie);
@@ -205,6 +211,12 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
   const db = adapter.getDatabase();
   if (db === null) {
     return { success: false, error: "Database not connected" };
+  }
+  if (isReadonlyContextActive()) {
+    return {
+      success: false,
+      error: "Cannot load SpatiaLite extension in read-only mode",
+    };
   }
 
   const paths = getSpatialitePaths();
@@ -230,7 +242,7 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
 }
 
 /**
- * Check if SpatiaLite is loaded
+ * Check if SpatiaLite is loaded (strictly read-only probe, never mutates DB)
  * Exported for health check access
  */
 export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
@@ -241,19 +253,25 @@ export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
 
   try {
     db.exec("SELECT spatialite_version()");
-    const alreadyInitialized = hasSpatialMetadataTables(db);
-    if (!alreadyInitialized && !isReadonlyContextActive()) {
-      // Extension is loaded but not tracked - ensure metadata tables exist
-      // InitSpatialMetaData safely skips if already initialized
-      const txArg = db.inTransaction ? 0 : 1;
-      db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
-      loadedDatabases.add(db);
-    } else if (alreadyInitialized) {
+    if (hasSpatialMetadataTables(db)) {
       loadedDatabases.add(db);
     }
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Require SpatiaLite to already be loaded without triggering extension loading or DB mutation.
+ * Used by read-scoped SpatiaLite tools (`read` scope / readOnlyHint).
+ */
+export function requireSpatialiteLoaded(adapter: NativeSqliteAdapter): void {
+  if (!isSpatialiteLoaded(adapter)) {
+    throw new ExtensionNotAvailableError("SpatiaLite", {
+      suggestion:
+        "SpatiaLite is not loaded. Load it first via sqlite_spatialite_load (admin scope) or start the server with --spatialite.",
+    });
   }
 }
 

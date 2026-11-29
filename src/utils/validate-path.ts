@@ -30,6 +30,25 @@ export type PathValidationResult =
   | { valid: true; resolvedPath: string }
   | { valid: false; error: string; dbDir: string };
 
+function getUnsafeWin32SegmentReason(pathStr: string): string | undefined {
+  const afterDrive = /^[A-Za-z]:/.test(pathStr) ? pathStr.slice(2) : pathStr;
+  if (afterDrive.includes(":")) {
+    return "Security: Alternate data streams and colons in path are not allowed.";
+  }
+  const segments = pathStr.split(/[/\\]/).filter(Boolean);
+  if (segments.some((seg) => seg !== "." && seg !== ".." && /[. ]$/.test(seg))) {
+    return "Security: Path segments with trailing dots or spaces are not allowed.";
+  }
+  if (
+    segments.some((seg) =>
+      WIN32_RESERVED_DEVICE_RE.test(seg.replace(/[. ]+$/, "")),
+    )
+  ) {
+    return "Security: Win32 reserved device names are not allowed.";
+  }
+  return undefined;
+}
+
 /**
  * Reject Win32 device namespace (`\\.\`, `\\?\`), UNC (`\\server\share`),
  * Alternate Data Streams (`file.db:stream`), reserved Win32 device names
@@ -57,27 +76,12 @@ export function getUnsafeWin32PathReason(
     if (nextDecoded.includes("\x00")) {
       return "Security: Encoded null bytes in path are not allowed.";
     }
-    if (
-      nextDecoded
-        .replace(/\\/g, "/")
-        .split("/")
-        .some((s) => s === "..")
-    ) {
+    if (nextDecoded.replace(/\\/g, "/").split("/").some((s) => s === "..")) {
       return "Security: Path traversal (..) detected.";
     }
-    const afterNextDrive = /^[A-Za-z]:/.test(nextDecoded)
-      ? nextDecoded.slice(2)
-      : nextDecoded;
-    if (afterNextDrive.includes(":")) {
-      return "Security: Alternate data streams and colons in path are not allowed.";
-    }
-    if (
-      nextDecoded
-        .split(/[/\\]/)
-        .filter(Boolean)
-        .some((seg) => WIN32_RESERVED_DEVICE_RE.test(seg))
-    ) {
-      return "Security: Win32 reserved device names are not allowed.";
+    const unsafeDecoded = getUnsafeWin32SegmentReason(nextDecoded);
+    if (unsafeDecoded !== undefined) {
+      return unsafeDecoded;
     }
     decoded = nextDecoded;
   }
@@ -88,17 +92,7 @@ export function getUnsafeWin32PathReason(
   if (targetPath.startsWith("\\\\") || targetPath.startsWith("//")) {
     return "Security: Win32 UNC paths are not allowed.";
   }
-  const afterDrive = /^[A-Za-z]:/.test(targetPath)
-    ? targetPath.slice(2)
-    : targetPath;
-  if (afterDrive.includes(":")) {
-    return "Security: Alternate data streams and colons in path are not allowed.";
-  }
-  const segments = targetPath.split(/[/\\]/).filter(Boolean);
-  if (segments.some((seg) => WIN32_RESERVED_DEVICE_RE.test(seg))) {
-    return "Security: Win32 reserved device names are not allowed.";
-  }
-  return undefined;
+  return getUnsafeWin32SegmentReason(targetPath);
 }
 
 const ALLOWED_IO_EXTENSIONS = [

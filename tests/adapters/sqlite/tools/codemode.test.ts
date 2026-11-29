@@ -22,7 +22,9 @@ vi.mock("../../../../src/codemode/sandbox.js", () => {
       create: vi.fn(),
     },
     SandboxPool: class MockSandboxPool {
-      initialize() {}
+      initialize(): Promise<void> {
+        return Promise.resolve();
+      }
       execute(code: string, bindings: any, timeoutMs: number) {
         lastCapturedBindings = bindings;
         if (code.includes("42")) {

@@ -201,3 +201,48 @@ export async function runAttachedIntegrityCheck(
     return { isOk: false, messages: [errMsg] };
   }
 }
+
+/**
+ * Run PRAGMA foreign_key_check on an attached schema and return formatted
+ * violation messages (up to maxErrors).
+ */
+export async function runAttachedForeignKeyCheck(
+  adapter: SqliteAdapter,
+  alias: string,
+  maxErrors = 10,
+): Promise<string[]> {
+  try {
+    const fkResult = await adapter.executeQuery(
+      `PRAGMA ${alias}.foreign_key_check`,
+    );
+    const rows = (fkResult.rows ?? []).filter(
+      (r) => typeof r["table"] === "string" || typeof r["fkid"] === "number",
+    );
+    if (rows.length === 0) {
+      return [];
+    }
+    return rows.slice(0, maxErrors).map((r) => {
+      const table = rowString(r, "table") || "unknown";
+      const rawRowId = r["rowid"];
+      const rowid =
+        typeof rawRowId === "number" ||
+        typeof rawRowId === "bigint" ||
+        typeof rawRowId === "string"
+          ? String(rawRowId)
+          : "unknown";
+      const parent = rowString(r, "parent") || "unknown";
+      const rawFkid = r["fkid"];
+      const fkid =
+        typeof rawFkid === "number" ||
+        typeof rawFkid === "bigint" ||
+        typeof rawFkid === "string"
+          ? String(rawFkid)
+          : "unknown";
+      return `Foreign key violation in table '${table}' (rowid ${rowid}) referencing '${parent}' (fkid ${fkid})`;
+    });
+  } catch (e: unknown) {
+    return [
+      `foreign_key_check failed: ${e instanceof Error ? e.message : String(e)}`,
+    ];
+  }
+}

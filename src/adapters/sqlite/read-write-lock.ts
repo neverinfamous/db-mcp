@@ -127,8 +127,8 @@ export class ReadWriteLock {
     const writersWaiting = this.writeWaiters.length - this.writeHead > 0;
     const readersWaiting = this.readWaiters.length - this.readHead > 0;
 
-    // Reset consecutive writers if no writers are waiting, or if we force a reader to prevent starvation
-    if (!writersWaiting || (readersWaiting && this.consecutiveWriters >= this.MAX_CONSECUTIVE_WRITERS)) {
+    // Reset consecutive writers only when no writers remain waiting
+    if (!writersWaiting) {
       this.consecutiveWriters = 0;
     }
 
@@ -148,12 +148,19 @@ export class ReadWriteLock {
 
     // Grant as many readers as possible
     if (!this.isWriting && (!writersWaiting || this.consecutiveWriters >= this.MAX_CONSECUTIVE_WRITERS)) {
+      let grantedReader = false;
       while (
         this.readWaiters.length - this.readHead > 0 &&
         this.activeReaders < this.maxConcurrentReaders
       ) {
         const nextReader = this.popReader();
-        nextReader?.resolve(() => undefined);
+        if (nextReader) {
+          nextReader.resolve(() => undefined);
+          grantedReader = true;
+        }
+      }
+      if (grantedReader) {
+        this.consecutiveWriters = 0;
       }
     }
   }

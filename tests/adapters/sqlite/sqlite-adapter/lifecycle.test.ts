@@ -258,4 +258,23 @@ describe("disconnectSqliteDatabase", () => {
     expect(pragmaResult[0]?.values[0]?.[0]).toBe(0);
     await disconnectSqliteDatabase(db, null);
   });
+
+  it("saves WASM database opened via connectionString on disconnect (M6)", async () => {
+    const adapter = createMockAdapter();
+    const config: SqliteConfig = {
+      type: "sqlite",
+      connectionString: "conn-save.db",
+    };
+
+    vi.spyOn(fs, "existsSync").mockReturnValue(false);
+    const writeSpy = vi
+      .spyOn(fs.promises, "writeFile")
+      .mockResolvedValue(undefined);
+
+    const { db } = await connectSqliteDatabase(adapter as never, config);
+    db.export = vi.fn().mockReturnValue(new Uint8Array([1, 2, 3]));
+
+    await disconnectSqliteDatabase(db, config);
+    expect(writeSpy).toHaveBeenCalledWith("conn-save.db", expect.any(Buffer));
+  });
 });

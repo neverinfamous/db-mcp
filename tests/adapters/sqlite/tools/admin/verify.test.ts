@@ -158,6 +158,39 @@ describe("createVerifyBackupTool", () => {
     expect(result.messages).toHaveLength(2);
   });
 
+  it("should detect foreign key violations in backup (M11)", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({
+      size: 49152,
+      isDirectory: () => false,
+    } as fs.Stats);
+    const adapter = createMockAdapter();
+    adapter.rawQuery.mockResolvedValue({ rows: [] });
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("page_count"))
+        return Promise.resolve({ rows: [{ page_count: 10 }] });
+      if (sql.includes("page_size"))
+        return Promise.resolve({ rows: [{ page_size: 4096 }] });
+      if (sql.includes("integrity_check"))
+        return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      if (sql.includes("foreign_key_check"))
+        return Promise.resolve({
+          rows: [{ table: "orders", rowid: 7, parent: "users", fkid: 0 }],
+        });
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createVerifyBackupTool(adapter);
+    const result = (await tool.handler(
+      { backupPath: "/tmp/fk_bad.db" },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.valid).toBe(false);
+    expect(result.integrity).toBe("errors_found");
+    expect(result.messages?.[0]).toContain("Foreign key violation in table 'orders'");
+  });
+
   it("should handle ATTACH failure", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
     vi.mocked(fs.statSync).mockReturnValue({

@@ -18,6 +18,7 @@ import {
   UNSAFE_PATTERN,
   isSingleCreateTriggerStatement,
   extractMainStatementAfterWith,
+  validateReadOnlySpatialFunctions,
 } from "./query-validation-lexing.js";
 
 export {
@@ -29,9 +30,11 @@ export {
 } from "./query-validation-lexing.js";
 
 function stripSqlCommentsAndLiterals(sql: string): {
+  strippedCommentsOnly: string;
   strippedStringsOnly: string;
   strippedAll: string;
 } {
+  let strippedCommentsOnly = "";
   let strippedStringsOnly = "";
   let strippedAll = "";
   let inString = false;
@@ -46,6 +49,7 @@ function stripSqlCommentsAndLiterals(sql: string): {
     if (inBlockComment) {
       if (c === "*" && next === "/") {
         inBlockComment = false;
+        strippedCommentsOnly += " ";
         strippedStringsOnly += " ";
         strippedAll += " ";
         i++;
@@ -55,17 +59,20 @@ function stripSqlCommentsAndLiterals(sql: string): {
     if (inLineComment) {
       if (c === "\n") {
         inLineComment = false;
+        strippedCommentsOnly += "\n";
         strippedStringsOnly += "\n";
         strippedAll += "\n";
       }
       continue;
     }
     if (inString) {
+      strippedCommentsOnly += c;
       if (c !== stringChar) {
         if (stringChar !== "'") strippedStringsOnly += c;
         continue;
       }
       if (stringChar !== "]" && next === stringChar) {
+        strippedCommentsOnly += next;
         if (stringChar !== "'") strippedStringsOnly += c + next;
         i++; // escape
         continue;
@@ -78,6 +85,7 @@ function stripSqlCommentsAndLiterals(sql: string): {
     if (c === "'" || c === '"' || c === "`" || c === "[") {
       inString = true;
       stringChar = c === "[" ? "]" : c;
+      strippedCommentsOnly += c;
       if (stringChar !== "'") strippedStringsOnly += c;
       strippedAll += c;
       continue;
@@ -92,15 +100,16 @@ function stripSqlCommentsAndLiterals(sql: string): {
       i++;
       continue;
     }
+    strippedCommentsOnly += c;
     strippedStringsOnly += c;
     strippedAll += c;
   }
 
-  return { strippedStringsOnly, strippedAll };
+  return { strippedCommentsOnly, strippedStringsOnly, strippedAll };
 }
 
-function assertNoBlockedPragmas(strippedStringsOnly: string): void {
-  for (const match of strippedStringsOnly.matchAll(PRAGMA_MATCH_PATTERN)) {
+function assertNoBlockedPragmas(strippedCommentsOnly: string): void {
+  for (const match of strippedCommentsOnly.matchAll(PRAGMA_MATCH_PATTERN)) {
     if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
       throw new ValidationError(
         `Mutating PRAGMA '${match[1]}' is blocked for security`,
@@ -153,7 +162,7 @@ function checkStackedStatements(rootStmt: string): boolean {
 
 function assertReadOnlyQuerySafe(
   effectiveStmt: string,
-  effectiveStringsOnly: string,
+  effectiveCommentsOnly: string,
 ): void {
   const isSafeRead = SAFE_READ_PATTERN.test(effectiveStmt);
   const writeMatch = WRITE_MATCH_PATTERN.exec(effectiveStmt);
@@ -168,20 +177,22 @@ function assertReadOnlyQuerySafe(
 
   // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '('),
   // as well as argument-less mutating PRAGMAs (wal_checkpoint, optimize, incremental_vacuum, shrink_memory)
-  const pragmaTargetStringsOnly = effectiveStringsOnly.replace(
+  const pragmaTargetCommentsOnly = effectiveCommentsOnly.replace(
     /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
     "",
   );
   const isMutatingPragma =
-    /^\s*PRAGMA\s+[^=]+\s*(?:=|\()/i.test(pragmaTargetStringsOnly) ||
-    /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i.test(
-      pragmaTargetStringsOnly,
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))[^=]+\s*(?:=|\()/i.test(
+      pragmaTargetCommentsOnly,
+    ) ||
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:wal_checkpoint|optimize|incremental_vacuum|shrink_memory)["'`\]]?(?:\s*;|\s*$)/i.test(
+      pragmaTargetCommentsOnly,
     );
 
   // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
   const isReadOnlyPragmaFn =
-    /^\s*PRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
-      pragmaTargetStringsOnly,
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[\w_]+)?\s*\.\s*)?["'`[]?(?:table_info|table_xinfo|table_list|index_list|index_info|index_xinfo|foreign_key_list|foreign_key_check|database_list|compile_options|function_list|module_list|pragma_list|collation_list|integrity_check|quick_check)["'`\]]?\s*\(/i.test(
+      pragmaTargetCommentsOnly,
     );
 
   if (isMutatingPragma && !isReadOnlyPragmaFn) {
@@ -242,9 +253,9 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
     return; // Empty queries are validated elsewhere
   }
 
-  const { strippedStringsOnly, strippedAll } =
+  const { strippedCommentsOnly, strippedStringsOnly, strippedAll } =
     stripSqlCommentsAndLiterals(sql);
-  assertNoBlockedPragmas(strippedStringsOnly);
+  assertNoBlockedPragmas(strippedCommentsOnly);
 
   const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
   const parseError = checkStackedStatements(rootStmt);
@@ -252,10 +263,10 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   const effectiveStmt = /^WITH\b/i.test(rootStmt)
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;
-  const rootStringsOnly = strippedStringsOnly.replace(/^[;\s]+/, "").trim();
-  const effectiveStringsOnly = /^WITH\b/i.test(rootStringsOnly)
-    ? (extractMainStatementAfterWith(rootStringsOnly) ?? "")
-    : rootStringsOnly;
+  const rootCommentsOnly = strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
+  const effectiveCommentsOnly = /^WITH\b/i.test(rootCommentsOnly)
+    ? (extractMainStatementAfterWith(rootCommentsOnly) ?? "")
+    : rootCommentsOnly;
 
   if (
     parseError &&
@@ -269,7 +280,8 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   }
 
   if (isReadOnly) {
-    assertReadOnlyQuerySafe(effectiveStmt, effectiveStringsOnly);
+    assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
+    validateReadOnlySpatialFunctions(sql);
   } else {
     assertWriteQueryAllowed(effectiveStmt);
   }

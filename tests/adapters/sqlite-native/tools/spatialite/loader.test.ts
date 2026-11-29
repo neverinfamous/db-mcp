@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSpatialImportTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/import.js";
-import { tryLoadSpatialite } from "../../../../../src/adapters/sqlite-native/tools/spatialite/loader.js";
+import {
+  isSpatialiteLoaded,
+  tryLoadSpatialite,
+} from "../../../../../src/adapters/sqlite-native/tools/spatialite/loader.js";
+import { createSpatialQueryTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/query.js";
+import { createSpatialAnalysisTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/analysis.js";
+import { createGeometryTransformTool } from "../../../../../src/adapters/sqlite-native/tools/spatialite/transform.js";
 
 describe("SpatiaLite Loader", () => {
   const originalEnv = process.env;
@@ -89,5 +95,58 @@ describe("SpatiaLite Loader", () => {
     } finally {
       await adapter.disconnect();
     }
+  });
+
+  it("keeps isSpatialiteLoaded read-only and fails closed on unloaded read-scoped SpatiaLite tools (H2)", async () => {
+    const execCalls: string[] = [];
+    const loadExtensionSpy = vi.fn();
+    const pragmaSpy = vi.fn();
+    const mockDb = {
+      exec: vi.fn((sql: string) => {
+        execCalls.push(sql);
+      }),
+      loadExtension: loadExtensionSpy,
+      pragma: pragmaSpy,
+      prepare: vi.fn().mockReturnValue({ get: () => undefined }),
+    };
+    const mockLoadedAdapter = {
+      getDatabase: () => mockDb,
+      isNativeBackend: () => true,
+    } as never;
+
+    expect(isSpatialiteLoaded(mockLoadedAdapter)).toBe(true);
+    expect(execCalls).toEqual(["SELECT spatialite_version()"]);
+    expect(pragmaSpy).not.toHaveBeenCalled();
+
+    const unloadedDb = {
+      exec: vi.fn(() => {
+        throw new Error("no such function: spatialite_version");
+      }),
+      loadExtension: loadExtensionSpy,
+      pragma: pragmaSpy,
+    };
+    const unloadedAdapter = {
+      getDatabase: () => unloadedDb,
+      isNativeBackend: () => true,
+    } as never;
+
+    const ctx = { timestamp: new Date(), requestId: "h2-test" };
+    for (const [tool, params] of [
+      [createSpatialQueryTool(unloadedAdapter), { query: "SELECT 1" }],
+      [
+        createSpatialAnalysisTool(unloadedAdapter),
+        { analysisType: "spatial_extent", sourceTable: "pts" },
+      ],
+      [
+        createGeometryTransformTool(unloadedAdapter),
+        { operation: "centroid", geometry1: "POINT(0 0)" },
+      ],
+    ] as const) {
+      const res = (await tool.handler(params, ctx)) as Record<string, unknown>;
+      expect(res["success"]).toBe(false);
+      expect(res["code"]).toBe("EXTENSION_MISSING");
+    }
+    expect(loadExtensionSpy).not.toHaveBeenCalled();
+    expect(pragmaSpy).not.toHaveBeenCalled();
   });
 });

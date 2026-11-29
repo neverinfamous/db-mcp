@@ -192,8 +192,7 @@ function wrapResourcesListHandler(
       const admin = hasAdminScope(authCtx.scopes);
       const read = hasReadScope(authCtx.scopes);
       result.resources = result.resources.filter((r: { uri?: string }) =>
-        typeof r.uri === "string" &&
-        r.uri.toLowerCase().startsWith("sqlite://audit")
+        typeof r.uri === "string" && isAuditResourceUri(r.uri)
           ? admin
           : read,
       );

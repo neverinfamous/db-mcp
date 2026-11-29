@@ -239,11 +239,17 @@ function toExactMcpServerConfig(parsed: McpServerConfigType): McpServerConfig {
   };
 }
 
-function mergeDatabasesWithEncryption(
+interface CliDatabaseOverrides {
+  encryptionKey?: string | undefined;
+  csv?: boolean | undefined;
+  spatialite?: boolean | undefined;
+}
+
+function mergeDatabasesWithCliOptions(
   fileDatabases: DatabaseConfig[] | undefined,
   envDatabases: DatabaseConfig[] | undefined,
   cliDatabases: DatabaseConfig[] | undefined,
-  encryptionKey: string | undefined,
+  overrides: CliDatabaseOverrides,
 ): DatabaseConfig[] {
   const precedenceDatabases =
     cliDatabases && cliDatabases.length > 0
@@ -256,28 +262,76 @@ function mergeDatabasesWithEncryption(
     ...(db.options ? { options: { ...db.options } } : {}),
   }));
 
-  if (encryptionKey === undefined) return merged;
+  const wantsNativeOnly =
+    overrides.encryptionKey !== undefined ||
+    overrides.csv === true ||
+    overrides.spatialite === true;
+  if (!wantsNativeOnly) return merged;
 
   let hasNativeSqlite = false;
   for (const db of merged) {
     if (db.type !== "sqlite") continue;
     if (db.options?.["backend"] !== "better-sqlite3") {
       throw new Error(
-        "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
+        "FATAL: --encryption-key, --csv, and --spatialite are only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
       );
     }
     hasNativeSqlite = true;
     db.options = {
       ...db.options,
-      encryptionKey: db.options["encryptionKey"] ?? encryptionKey,
+      ...(overrides.encryptionKey !== undefined && {
+        encryptionKey: db.options["encryptionKey"] ?? overrides.encryptionKey,
+      }),
+      ...(overrides.csv === true && { csv: true }),
+      ...(overrides.spatialite === true && { spatialite: true }),
     };
   }
   if (!hasNativeSqlite) {
     throw new Error(
-      "FATAL: SQLCipher encryption is only supported with the native better-sqlite3 backend. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
+      "FATAL: --encryption-key, --csv, and --spatialite require a native better-sqlite3 database. Use --sqlite-native or specify backend: 'better-sqlite3' in config.",
     );
   }
   return merged;
+}
+
+function mergeAuditConfig(
+  fileAudit: AuditConfigLayer | undefined,
+  envAudit: AuditConfigLayer | undefined,
+  cliAudit: AuditConfigLayer | undefined,
+): Record<string, unknown> | undefined {
+  const mergedAuditBackup =
+    fileAudit?.backup || envAudit?.backup || cliAudit?.backup
+      ? {
+          enabled: false,
+          includeData: false,
+          maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
+          maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
+          maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
+          ...(fileAudit?.backup ?? {}),
+          ...(envAudit?.backup ?? {}),
+          ...(cliAudit?.backup ?? {}),
+        }
+      : undefined;
+
+  const mergedAudit =
+    fileAudit || envAudit || cliAudit
+      ? {
+          redact: true,
+          auditReads: false,
+          maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
+          ...(fileAudit ?? {}),
+          ...(envAudit ?? {}),
+          ...(cliAudit ?? {}),
+          ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {}),
+        }
+      : undefined;
+
+  if (mergedAudit?.backup?.enabled === true && mergedAudit.logPath === "stderr") {
+    throw new Error(
+      "FATAL: --audit-backup requires a file-backed --audit-log path and cannot be used with 'stderr'.",
+    );
+  }
+  return mergedAudit;
 }
 
 export function resolveServerConfig(
@@ -320,38 +374,17 @@ export function resolveServerConfig(
         }
       : undefined;
 
-  const mergedAuditBackup =
-    fileConfig.audit?.backup || envConfig.audit?.backup || auditConfig?.backup
-      ? {
-          enabled: false,
-          includeData: false,
-          maxAgeDays: DEFAULT_AUDIT_BACKUP_MAX_AGE_DAYS,
-          maxCount: DEFAULT_AUDIT_BACKUP_MAX_COUNT,
-          maxDataSizeBytes: DEFAULT_AUDIT_BACKUP_MAX_DATA_SIZE_BYTES,
-          ...(fileConfig.audit?.backup ?? {}),
-          ...(envConfig.audit?.backup ?? {}),
-          ...(auditConfig?.backup ?? {}),
-        }
-      : undefined;
+  const mergedAudit = mergeAuditConfig(fileConfig.audit, envConfig.audit, auditConfig);
 
-  const mergedAudit =
-    fileConfig.audit || envConfig.audit || auditConfig
-      ? {
-          redact: true,
-          auditReads: false,
-          maxSizeBytes: DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES,
-          ...(fileConfig.audit ?? {}),
-          ...(envConfig.audit ?? {}),
-          ...(auditConfig ?? {}),
-          ...(mergedAuditBackup ? { backup: mergedAuditBackup } : {}),
-        }
-      : undefined;
-
-  const rawDatabases = mergeDatabasesWithEncryption(
+  const rawDatabases = mergeDatabasesWithCliOptions(
     fileConfig.databases,
     envConfig.databases,
     config.databases,
-    options.encryptionKey,
+    {
+      encryptionKey: options.encryptionKey,
+      csv: options.csv,
+      spatialite: options.spatialite,
+    },
   );
 
   const merged = {

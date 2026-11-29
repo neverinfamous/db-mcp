@@ -1,10 +1,12 @@
 import { BASE_SCOPES, SCOPES } from "./constants.js";
 
+const AUDIT_URI_PATTERN = /^sqlite:\/\/audit(?:[/?#]|$)/i;
+
 export function isAuditResourceUri(rawUri: string): boolean {
   try {
-    return new URL(rawUri).toString().toLowerCase().startsWith("sqlite://audit");
+    return AUDIT_URI_PATTERN.test(new URL(rawUri).toString());
   } catch {
-    return rawUri.trim().toLowerCase().startsWith("sqlite://audit");
+    return AUDIT_URI_PATTERN.test(rawUri.trim());
   }
 }
 

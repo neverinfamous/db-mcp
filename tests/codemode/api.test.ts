@@ -7308,5 +7308,28 @@ describe("codemode api", () => {
         expect.any(Object),
       );
     });
+
+    it("should ignore Object.prototype collisions and forbidden keys in single-arg normalization (L3)", async () => {
+      const mockTool: ToolDefinition = {
+        name: "sqlite_read_query",
+        description: "Read",
+        group: "core",
+        handler: vi.fn().mockResolvedValue({ success: true }),
+      };
+      const api = createSqliteApi([mockTool]);
+      const payload = JSON.parse(
+        '{"query":"SELECT 1","__proto__":{"polluted":true},"constructor":"bad","to_string":"ok"}',
+      ) as Record<string, unknown>;
+      await api.core.readQuery(payload);
+
+      const captured = vi.mocked(mockTool.handler).mock.calls[0]?.[0] as Record<
+        string,
+        unknown
+      >;
+      expect(captured["query"]).toBe("SELECT 1");
+      expect(Object.hasOwn(captured, "toString")).toBe(true);
+      expect(captured["toString"]).toBe("ok");
+      expect(Object.hasOwn(captured, "constructor")).toBe(false);
+    });
   });
 });

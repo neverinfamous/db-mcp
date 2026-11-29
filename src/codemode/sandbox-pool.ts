@@ -66,7 +66,7 @@ export class SandboxPool {
           return await sandbox.execute(code, apiBindings, timeoutMs);
         } finally {
           this.inUseCount--;
-          if (this.idlePool.length < 4 && sandbox.isHealthy()) {
+          if (this.idlePool.length < this.options.minInstances && sandbox.isHealthy()) {
             this.idlePool.push(sandbox);
           } else {
             sandbox.dispose();

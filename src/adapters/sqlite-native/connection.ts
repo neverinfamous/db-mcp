@@ -24,42 +24,63 @@ function isSqliteConfig(cfg: DatabaseConfig): cfg is SqliteConfig {
   return cfg.type === "sqlite";
 }
 
+function closeNativeDbSafely(db: BetterSqliteDb | undefined): void {
+  if (db === undefined) return;
+  try {
+    db.close();
+  } catch {
+    // Best-effort cleanup of partially initialized handle
+  }
+}
+
+function sanitizeNativeError(
+  error: unknown,
+  encryptionKey: string | undefined,
+): string {
+  let rawMsg = error instanceof Error ? error.message : String(error);
+  if (encryptionKey !== undefined && encryptionKey !== "") {
+    const escapedKey = encryptionKey.replace(/"/g, '""');
+    rawMsg = rawMsg
+      .replaceAll(escapedKey, "[REDACTED]")
+      .replaceAll(encryptionKey, "[REDACTED]");
+  }
+  return redactString(rawMsg);
+}
+
 async function openNativeDatabase(
   sqliteConfig: SqliteConfig,
   filePath: string,
   log: ModuleLogger,
 ): Promise<BetterSqliteDb> {
-  if (sqliteConfig.options?.encryptionKey) {
-    const DatabaseDriver = (await import("better-sqlite3-multiple-ciphers"))
-      .default;
+  const encryptionKey =
+    sqliteConfig.options?.encryptionKey ?? sqliteConfig.encryptionKey;
+  if (encryptionKey === undefined || encryptionKey === "") {
+    const DatabaseDriver = (await import("better-sqlite3")).default;
     const db = new DatabaseDriver(filePath, {
       readonly: false,
       fileMustExist: false,
     });
-    const escapedKey = sqliteConfig.options.encryptionKey.replace(/"/g, '""');
-    try {
-      db.pragma(`key = "${escapedKey}"`);
-    } catch (error: unknown) {
-      try {
-        db.close();
-      } catch {
-        // Best-effort close on encryption key failure
-      }
-      throw error;
-    }
-    log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
-      code: "SQLITE_CONNECT_ENCRYPTED",
+    log.info(`Connected to SQLite database (native): ${filePath}`, {
+      code: "SQLITE_CONNECT",
     });
     return db;
   }
 
-  const DatabaseDriver = (await import("better-sqlite3")).default;
+  const DatabaseDriver = (await import("better-sqlite3-multiple-ciphers"))
+    .default;
   const db = new DatabaseDriver(filePath, {
     readonly: false,
     fileMustExist: false,
   });
-  log.info(`Connected to SQLite database (native): ${filePath}`, {
-    code: "SQLITE_CONNECT",
+  const escapedKey = encryptionKey.replace(/"/g, '""');
+  try {
+    db.pragma(`key = "${escapedKey}"`);
+  } catch (error: unknown) {
+    closeNativeDbSafely(db);
+    throw error;
+  }
+  log.info(`Connected to SQLite database (native encrypted): ${filePath}`, {
+    code: "SQLITE_CONNECT_ENCRYPTED",
   });
   return db;
 }
@@ -133,22 +154,12 @@ export async function connectNativeDb(
     connected = true;
     return { db, schemaManager, sqliteConfig };
   } catch (error: unknown) {
-    if (db !== undefined && !connected) {
-      try {
-        db.close();
-      } catch {
-        // Best-effort cleanup of partially initialized handle
-      }
+    if (!connected) {
+      closeNativeDbSafely(db);
     }
-    let rawMsg = error instanceof Error ? error.message : String(error);
-    const encKey = sqliteConfig.options?.encryptionKey;
-    if (encKey !== undefined && encKey !== "") {
-      const escapedKey = encKey.replace(/"/g, '""');
-      rawMsg = rawMsg
-        .replaceAll(escapedKey, "[REDACTED]")
-        .replaceAll(encKey, "[REDACTED]");
-    }
-    const message = redactString(rawMsg);
+    const encKey =
+      sqliteConfig.options?.encryptionKey ?? sqliteConfig.encryptionKey;
+    const message = sanitizeNativeError(error, encKey);
     log.error(`Failed to connect to native SQLite: ${message}`, {
       code: ERROR_CODES.DB.CONNECT_FAILED.full,
     });

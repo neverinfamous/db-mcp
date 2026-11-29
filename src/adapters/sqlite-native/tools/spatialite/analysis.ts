@@ -23,7 +23,7 @@ import {
   type ResolvedSpatialTable,
 } from "./identifiers.js";
 import { deriveAnalysisTablesFromColumns } from "./fallback-rowid.js";
-import { ensureSpatialite } from "./loader.js";
+import { requireSpatialiteLoaded } from "./loader.js";
 import {
   SpatialAnalysisCodeModeValidationSchema,
   SpatialAnalysisPreDeriveCodeModeSchema,
@@ -140,7 +140,7 @@ async function handleSpatialAnalysis(
       ? SpatialAnalysisCodeModeValidationSchema.parse(aliased)
       : SpatialAnalysisValidationSchema.parse(aliased);
 
-    ensureSpatialite(adapter);
+    requireSpatialiteLoaded(adapter);
 
     const analysisType = isCodeMode
       ? unquoteIdentifier(input.analysisType.trim())

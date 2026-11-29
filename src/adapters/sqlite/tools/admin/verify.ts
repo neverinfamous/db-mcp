@@ -30,6 +30,7 @@ import {
 } from "../../schemas/admin.js";
 import {
   assertNoActiveTransaction,
+  runAttachedForeignKeyCheck,
   runAttachedIntegrityCheck,
 } from "./backup/attached-check.js";
 
@@ -221,13 +222,16 @@ async function attachAndVerifyBackup(
     }
 
     const { isOk, messages } = await runAttachedIntegrityCheck(adapter, alias, 10);
+    const fkMessages = await runAttachedForeignKeyCheck(adapter, alias, 10);
+    const allOk = isOk && fkMessages.length === 0;
+    const combinedMessages = [...(isOk ? [] : messages), ...fkMessages];
     return {
       success: true,
-      valid: isOk,
+      valid: allOk,
       pageCount,
       pageSize,
-      integrity: isOk ? "ok" : "errors_found",
-      messages: isOk ? undefined : messages,
+      integrity: allOk ? "ok" : "errors_found",
+      messages: allOk ? undefined : combinedMessages,
       backupPath,
     };
   } finally {

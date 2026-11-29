@@ -204,10 +204,11 @@ export function loadHealthStatus(filePath: string): HealthStatus {
       console.warn(`⚠️  Ignoring non-object health status in ${filePath}`)
       return defaults
     }
-    const record = parsed as Record<string, unknown>
+    const lintVal: unknown = 'lintOk' in parsed ? parsed.lintOk : undefined
+    const typecheckVal: unknown = 'typecheckOk' in parsed ? parsed.typecheckOk : undefined
     return {
-      lintOk: typeof record['lintOk'] === 'boolean' ? record['lintOk'] : true,
-      typecheckOk: typeof record['typecheckOk'] === 'boolean' ? record['typecheckOk'] : true,
+      lintOk: typeof lintVal === 'boolean' ? lintVal : true,
+      typecheckOk: typeof typecheckVal === 'boolean' ? typecheckVal : true,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)

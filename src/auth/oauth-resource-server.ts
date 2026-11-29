@@ -142,7 +142,7 @@ export class OAuthResourceServer {
 
   /**
    * Check if a scope is supported by this resource server.
-   * Validates standard scopes and dynamic patterns (db:*, table:*:*).
+   * Validates standard scopes (`read`, `write`, `admin`, `full`) and configured scopes.
    */
   isScopeSupported(scope: string): boolean {
     // Check standard base scopes

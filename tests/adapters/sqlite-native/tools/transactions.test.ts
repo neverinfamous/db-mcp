@@ -760,6 +760,17 @@ describe("Transaction Tools", () => {
 
       adapter.rollbackTransaction();
     });
+
+    it("should reject invalid transaction mode inside beginTransaction allowlist (L7)", async () => {
+      const { beginTransaction } = await import(
+        "../../../../src/adapters/sqlite-native/transaction-methods.js"
+      );
+      const db = adapter.getDatabase();
+      if (db === null) throw new Error("Expected connected native db");
+      expect(() => beginTransaction(db, "IMMEDIATE; DROP TABLE test_txn")).toThrow(
+        /Invalid transaction mode/i,
+      );
+    });
   });
 });
 

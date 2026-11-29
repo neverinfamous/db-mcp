@@ -78,7 +78,7 @@ export const BLOCKED_PRAGMAS = new Set([
 
 // Pre-compiled regular expressions for validation performance
 export const PRAGMA_MATCH_PATTERN =
-  /\bPRAGMA\s+(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[a-zA-Z_0-9_]+)?\s*\.\s*)?["'`[]?([a-zA-Z_0-9_]+)["'`\]]?\s*(?:=|\()/gi;
+  /\bPRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[a-zA-Z_0-9_]+)?\s*\.\s*)?["'`[]?([a-zA-Z_0-9_]+)["'`\]]?\s*(?:=|\()|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/gi;
 // Note: We intentionally allow SELECT and EXPLAIN inside the first statement, but block them
 // if they appear after a semicolon (stacked query)
 export const MULTIPLE_STMT_PATTERN =

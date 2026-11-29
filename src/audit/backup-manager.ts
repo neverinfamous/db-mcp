@@ -33,6 +33,7 @@ import type {
   SnapshotContent,
 } from "./types.js";
 import { buildDdl, captureVolumeMetadata, captureTableData } from "./backup-capture.js";
+import { ConfigurationError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
 import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, listSnapshotFiles } from "./backup-storage.js";
 
@@ -131,6 +132,12 @@ export class BackupManager {
   private readonly pendingWrites = new Set<Promise<void>>();
 
   constructor(config: BackupConfig, auditLogPath: string) {
+    if (auditLogPath.trim().toLowerCase() === "stderr") {
+      throw new ConfigurationError(
+        "Audit backup snapshots require a file-backed audit logPath and cannot be used with 'stderr'.",
+        "AUDIT_BACKUP_INVALID_LOG_PATH",
+      );
+    }
     this.config = config;
     // Snapshots live alongside the audit log file
     const logDir = dirname(auditLogPath);

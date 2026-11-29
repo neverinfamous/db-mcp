@@ -174,5 +174,37 @@ describe("CLI Start Command Logic", () => {
       expect(config.audit?.backup?.enabled).toBe(false);
       expect(config.audit?.backup?.includeData).toBe(false);
     });
+
+    it("should thread --csv and --spatialite into config/env native databases and reject WASM (M2)", () => {
+      const merged = resolveServerConfig(
+        { csv: true, spatialite: true },
+        {
+          databases: [
+            {
+              type: "sqlite",
+              connectionString: "/data/native.db",
+              options: { backend: "better-sqlite3" },
+            },
+          ],
+        },
+        {},
+      );
+      expect(merged.databases[0]?.options?.["csv"]).toBe(true);
+      expect(merged.databases[0]?.options?.["spatialite"]).toBe(true);
+
+      expect(() =>
+        resolveServerConfig(
+          { csv: true },
+          { databases: [{ type: "sqlite", connectionString: "/data/wasm.db" }] },
+          {},
+        ),
+      ).toThrow(/native better-sqlite3 backend/i);
+    });
+
+    it("should reject --audit-backup when --audit-log is stderr (M4)", () => {
+      expect(() =>
+        resolveServerConfig({ auditLog: "stderr", auditBackup: true }, {}, {}),
+      ).toThrow(/--audit-backup requires a file-backed --audit-log/i);
+    });
   });
 });

@@ -20,8 +20,10 @@ import {
 } from "../../../schemas/admin.js";
 import {
   assertNoActiveTransaction,
+  runAttachedForeignKeyCheck,
   runAttachedIntegrityCheck,
 } from "./attached-check.js";
+import { logger } from "../../../../../utils/logger/index.js";
 import {
   setNativeUnsafeMode,
   resolveRestoreSourcePath,
@@ -73,7 +75,7 @@ async function executeRestoreTransaction(
 ): Promise<void> {
   let transactionActive = false;
   try {
-    await adapter.rawQuery("BEGIN TRANSACTION", undefined);
+    await adapter.rawQuery("BEGIN IMMEDIATE", undefined);
     transactionActive = true;
 
     await dropExistingMainObjects(adapter);
@@ -118,6 +120,24 @@ async function executeRestoreTransaction(
   }
 }
 
+function buildRestoreNote(
+  skippedTables: string[],
+  fkMessages: string[],
+): string | undefined {
+  const notes: string[] = [];
+  if (skippedTables.length > 0) {
+    notes.push(
+      "Some items could not be restored due to missing modules (e.g., FTS5, R-Tree in WASM mode) or security validation rules.",
+    );
+  }
+  if (fkMessages.length > 0) {
+    notes.push(
+      `Foreign key check reported ${fkMessages.length} violation(s) in backup: ${fkMessages.join("; ")}`,
+    );
+  }
+  return notes.length > 0 ? notes.join(" ") : undefined;
+}
+
 async function runRestoreWorkflow(
   adapter: SqliteAdapter,
   input: RestoreInput,
@@ -142,6 +162,14 @@ async function runRestoreWorkflow(
       };
     }
 
+    const fkMessages = await runAttachedForeignKeyCheck(adapter, alias, 10);
+    if (fkMessages.length > 0) {
+      logger.warning(
+        `Backup database has ${fkMessages.length} foreign key violation(s): ${fkMessages[0] ?? ""}`,
+        { module: "SQLITE", operation: "restore" },
+      );
+    }
+
     await sendProgress(progress, 3, 5, "Cleaning up existing database...");
     await adapter.rawQuery("PRAGMA foreign_keys = OFF", undefined);
     setNativeUnsafeMode(adapter, true);
@@ -162,6 +190,8 @@ async function runRestoreWorkflow(
     const duration = Date.now() - start;
     await sendProgress(progress, 5, 5, "Restore complete");
 
+    const note = buildRestoreNote(skippedTables, fkMessages);
+
     return {
       success: true,
       message:
@@ -171,10 +201,7 @@ async function runRestoreWorkflow(
       sourcePath: input.sourcePath,
       durationMs: duration,
       skippedTables: skippedTables.length > 0 ? skippedTables : undefined,
-      note:
-        skippedTables.length > 0
-          ? "Some items could not be restored due to missing modules (e.g., FTS5, R-Tree in WASM mode) or security validation rules."
-          : undefined,
+      note,
     };
   } catch (error: unknown) {
     return { ...formatHandlerError(error), sourcePath: input.sourcePath };

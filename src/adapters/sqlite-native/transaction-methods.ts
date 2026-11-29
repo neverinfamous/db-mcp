@@ -6,7 +6,13 @@
  */
 
 import type { Database as BetterSqliteDb } from "better-sqlite3";
+import { ValidationError } from "../../utils/errors/index.js";
 
+const VALID_TRANSACTION_MODES = new Set([
+  "DEFERRED",
+  "IMMEDIATE",
+  "EXCLUSIVE",
+]);
 
 /**
  * Transaction-related helpers. Callers catch thrown errors via `instanceof Error`
@@ -17,7 +23,17 @@ import type { Database as BetterSqliteDb } from "better-sqlite3";
  * Begin a transaction
  */
 export function beginTransaction(db: BetterSqliteDb, mode?: string): void {
-  const modeStr = mode ? ` ${mode.toUpperCase()}` : "";
+  let modeStr = "";
+  if (mode !== undefined) {
+    const normalizedMode = mode.trim().toUpperCase();
+    if (!VALID_TRANSACTION_MODES.has(normalizedMode)) {
+      throw new ValidationError(
+        `Invalid transaction mode '${mode}'. Must be one of: DEFERRED, IMMEDIATE, EXCLUSIVE`,
+        "VALIDATION_ERROR",
+      );
+    }
+    modeStr = ` ${normalizedMode}`;
+  }
   db.exec(`BEGIN${modeStr} TRANSACTION`);
 }
 

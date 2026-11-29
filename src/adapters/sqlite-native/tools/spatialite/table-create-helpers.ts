@@ -267,6 +267,48 @@ async function handleAddGeometryColumnZeroResult(
   };
 }
 
+const SPATIAL_CREATE_SAVEPOINT = "spatialite_create_table";
+
+function beginAtomicSpatialTx(adapter: NativeSqliteAdapter): boolean {
+  try {
+    adapter.beginTransaction();
+    return false;
+  } catch (e: unknown) {
+    if (e instanceof Error && e.message.includes("within a transaction")) {
+      adapter.savepoint(SPATIAL_CREATE_SAVEPOINT);
+      return true;
+    }
+    throw e;
+  }
+}
+
+function rollbackAtomicSpatialTx(
+  adapter: NativeSqliteAdapter,
+  wasInTransaction: boolean,
+): void {
+  try {
+    if (!wasInTransaction) {
+      adapter.rollbackTransaction();
+      return;
+    }
+    adapter.rollbackToSavepoint(SPATIAL_CREATE_SAVEPOINT);
+    adapter.releaseSavepoint(SPATIAL_CREATE_SAVEPOINT);
+  } catch {
+    // Transaction may have already been rolled back
+  }
+}
+
+function commitAtomicSpatialTx(
+  adapter: NativeSqliteAdapter,
+  wasInTransaction: boolean,
+): void {
+  if (!wasInTransaction) {
+    adapter.commitTransaction();
+    return;
+  }
+  adapter.releaseSavepoint(SPATIAL_CREATE_SAVEPOINT);
+}
+
 export async function executeAtomicSpatialTableCreation(
   adapter: NativeSqliteAdapter,
   tableName: string,
@@ -276,49 +318,18 @@ export async function executeAtomicSpatialTableCreation(
   srid: number,
   columns: string[],
 ): Promise<Record<string, unknown> | null> {
-  let wasInTransaction = false;
-  const savepointName = "spatialite_create_table";
-  const rollbackAtomic = (): void => {
-    try {
-      if (!wasInTransaction) {
-        adapter.rollbackTransaction();
-      } else {
-        adapter.rollbackToSavepoint(savepointName);
-        adapter.releaseSavepoint(savepointName);
-      }
-    } catch {
-      // Transaction may have already been rolled back
-    }
-  };
-  const commitAtomic = (): void => {
-    if (!wasInTransaction) {
-      adapter.commitTransaction();
-    } else {
-      adapter.releaseSavepoint(savepointName);
-    }
-  };
-
-  try {
-    adapter.beginTransaction();
-  } catch (e: unknown) {
-    if (e instanceof Error && e.message.includes("within a transaction")) {
-      wasInTransaction = true;
-      adapter.savepoint(savepointName);
-    } else {
-      throw e;
-    }
-  }
+  const wasInTransaction = beginAtomicSpatialTx(adapter);
 
   try {
     await adapter.executeWriteQuery(
       `CREATE TABLE ${sanitizeIdentifier(tableName)} (${columns.join(", ")})`,
     );
-    const addResult = await adapter.executeReadQuery(
+    const addResult = await adapter.executeWriteQuery(
       `SELECT AddGeometryColumn(?, ?, CAST(? AS INTEGER), ?, ?) as res`,
       [tableName, geometryColumn, srid, geometryType, dimension],
     );
     if (addResult.rows?.[0]?.["res"] === 0) {
-      rollbackAtomic();
+      rollbackAtomicSpatialTx(adapter, wasInTransaction);
       return await handleAddGeometryColumnZeroResult(
         adapter,
         geometryColumn,
@@ -331,7 +342,7 @@ export async function executeAtomicSpatialTableCreation(
       [tableName, geometryColumn],
     );
     if (!verifyResult.rows || verifyResult.rows.length === 0) {
-      rollbackAtomic();
+      rollbackAtomicSpatialTx(adapter, wasInTransaction);
       return {
         success: false,
         error: `Failed to verify geometry column '${geometryColumn}'.`,
@@ -341,12 +352,12 @@ export async function executeAtomicSpatialTableCreation(
       };
     }
 
-    commitAtomic();
+    commitAtomicSpatialTx(adapter, wasInTransaction);
     adapter.clearSchemaCache();
     adapter.emit("schemaChanged");
     return null;
   } catch (e) {
-    rollbackAtomic();
+    rollbackAtomicSpatialTx(adapter, wasInTransaction);
     throw e;
   }
 }

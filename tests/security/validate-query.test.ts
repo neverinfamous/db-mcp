@@ -354,5 +354,31 @@ describe("DatabaseAdapter.validateQuery Security", () => {
       const elapsedMs = performance.now() - start;
       expect(elapsedMs).toBeLessThan(500);
     });
+
+    it("should block single-quoted PRAGMA names and mutating SpatiaLite functions (H1, M8)", () => {
+      for (const sql of [
+        "PRAGMA 'writable_schema' = ON",
+        "PRAGMA 'main'.'writable_schema' = ON",
+        "PRAGMA'trusted_schema'=ON",
+        "PRAGMA /* comment */ 'defensive' = OFF",
+      ]) {
+        expect(() => adapter.testValidateQuery(sql, false)).toThrow(
+          /blocked for security/i,
+        );
+      }
+
+      expect(() =>
+        adapter.testValidateQuery("PRAGMA 'wal_checkpoint'", true),
+      ).toThrow(/Read-only mode/);
+      expect(() =>
+        adapter.testValidateQuery("PRAGMA 'optimize'", true),
+      ).toThrow(/Read-only mode/);
+      expect(() =>
+        adapter.testValidateQuery("SELECT 'PRAGMA writable_schema = ON'", true),
+      ).not.toThrow();
+      expect(() =>
+        adapter.testValidateQuery("SELECT InitSpatialMetaData(1)", true),
+      ).toThrow(/Read-only mode: mutating SpatiaLite function/);
+    });
   });
 });

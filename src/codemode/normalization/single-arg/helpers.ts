@@ -87,6 +87,12 @@ export function isNonOrderByTuple(items: unknown[]): boolean {
   );
 }
 
+const FORBIDDEN_PROTOTYPE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 export function handleObjectSingleArg(
   arg: Record<string, unknown>,
   methodName: string,
@@ -102,7 +108,15 @@ export function handleObjectSingleArg(
   if (!preserveSnake) {
     for (const [key, value] of Object.entries(arg)) {
       const camelKey = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
-      const existing = normalized[camelKey];
+      if (
+        FORBIDDEN_PROTOTYPE_KEYS.has(key) ||
+        FORBIDDEN_PROTOTYPE_KEYS.has(camelKey)
+      ) {
+        continue;
+      }
+      const existing = Object.hasOwn(normalized, camelKey)
+        ? normalized[camelKey]
+        : undefined;
       const existingIsBlank = isBlankOrQuotedBlankStr(existing);
       const valueIsBlank = isBlankOrQuotedBlankStr(value);
       if (

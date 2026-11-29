@@ -115,8 +115,12 @@ function rollbackLeakedTransaction(
       });
       rollbackNativeTransaction(adapter);
     }
-  } catch {
-    // ignore
+  } catch (err: unknown) {
+    logger.error("Failed to rollback leaked transaction", {
+      module: "CODEMODE" as const,
+      operation: "executeCode",
+      error: new Error(redactString(err instanceof Error ? err.message : String(err))),
+    });
   }
 }
 
@@ -433,7 +437,13 @@ function initializePool(): void {
 
   setDefaultSandboxMode(mode);
   pool = createSandboxPool(mode, undefined, { timeoutMs: 30000 });
-  pool.initialize();
+  void Promise.resolve(pool.initialize()).catch((err: unknown) => {
+    logger.warn("Code Mode sandbox pool pre-warm failed", {
+      module: "CODEMODE" as const,
+      operation: "initialize",
+      error: new Error(redactString(err instanceof Error ? err.message : String(err))),
+    });
+  });
 
   logger.info(`Code Mode initialized with ${mode} sandbox`, {
     module: "CODEMODE" as const,

@@ -18,7 +18,9 @@ export interface SandboxOptions {
   memoryLimitMb?: number;
   /** Execution timeout in milliseconds (default: 30000) */
   timeoutMs?: number;
-  /** CPU time limit in milliseconds (default: 10000) */
+  /**
+   * @deprecated Unused by isolated-vm sandbox execution; retained for config compatibility.
+   */
   cpuLimitMs?: number;
 }
 
@@ -26,11 +28,13 @@ export interface SandboxOptions {
  * Options for the sandbox pool
  */
 export interface PoolOptions {
-  /** Minimum instances to keep warm (default: 2) */
+  /** Maximum warm idle instances retained in pool (default: 2) */
   minInstances?: number;
   /** Maximum instances in pool (default: 10) */
   maxInstances?: number;
-  /** Idle timeout before disposing instance (default: 60000ms) */
+  /**
+   * @deprecated Unused by SandboxPool; retained for config compatibility.
+   */
   idleTimeoutMs?: number;
 }
 

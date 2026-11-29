@@ -805,6 +805,39 @@ describe("restore - successful flow", () => {
       validateDdl("CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT `sqlite_exec`('SELECT 1'); END", "trigger", "tr", true),
     ).toThrow(/unauthorized command/i);
   });
+
+  it("should use BEGIN IMMEDIATE and report foreign_key_check violations during restore (M10, M11)", async () => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    const adapter = createMockAdapter(true);
+    const rawSqls: string[] = [];
+
+    adapter.executeReadQuery.mockImplementation((sql: string) => {
+      if (sql.includes("integrity_check")) {
+        return Promise.resolve({ rows: [{ integrity_check: "ok" }] });
+      }
+      if (sql.includes("foreign_key_check")) {
+        return Promise.resolve({
+          rows: [{ table: "orders", rowid: 42, parent: "users", fkid: 0 }],
+        });
+      }
+      return Promise.resolve({ rows: [] });
+    });
+    adapter.rawQuery.mockImplementation((sql: string) => {
+      rawSqls.push(sql);
+      return Promise.resolve({ rows: [] });
+    });
+
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler(
+      { sourcePath: "/tmp/backup.db" },
+      ctx,
+    )) as any;
+
+    expect(result.success).toBe(true);
+    expect(rawSqls).toContain("BEGIN IMMEDIATE");
+    expect(rawSqls).not.toContain("BEGIN TRANSACTION");
+    expect(result.note).toContain("Foreign key check reported 1 violation(s)");
+  });
 });
 
 

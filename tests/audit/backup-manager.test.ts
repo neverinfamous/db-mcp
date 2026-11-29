@@ -713,4 +713,14 @@ describe("BackupManager", () => {
     expect(parsed.ddl).not.toContain("\nCREATE TABLE injected");
     expect(parsed.ddl.startsWith("-- Object ")).toBe(true);
   });
+
+  it("rejects stderr as auditLogPath when constructing BackupManager (M4)", () => {
+    expect(
+      () =>
+        new BackupManager(
+          { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+          "stderr",
+        ),
+    ).toThrow(/file-backed audit logPath/i);
+  });
 });

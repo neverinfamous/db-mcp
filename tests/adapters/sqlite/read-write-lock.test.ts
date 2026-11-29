@@ -112,4 +112,58 @@ describe("ReadWriteLock", () => {
     expect(r2Acquired).toBe(true);
     r2();
   });
+
+  it("yields to waiting readers after MAX_CONSECUTIVE_WRITERS writers (M1)", async () => {
+    const lock = new ReadWriteLock();
+    const order: string[] = [];
+
+    // Acquire initial write lock so subsequent requests queue up.
+    const w0 = await lock.acquireWrite();
+
+    let readerAcquired = false;
+    const readerPromise = lock.acquireRead().then((rel) => {
+      readerAcquired = true;
+      order.push("reader");
+      return rel;
+    });
+
+    // Queue 6 more writers while reader is waiting (MAX_CONSECUTIVE_WRITERS = 5).
+    const writerPromises: Array<Promise<() => void>> = [];
+    for (let i = 1; i <= 6; i++) {
+      writerPromises.push(
+        lock.acquireWrite().then((rel) => {
+          order.push(`writer-${i}`);
+          return rel;
+        }),
+      );
+    }
+
+    // Grant writers 1..4 (plus w0 makes 5 consecutive writers).
+    w0();
+    for (let i = 0; i < 4; i++) {
+      const rel = await writerPromises[i];
+      expect(readerAcquired).toBe(false);
+      rel?.();
+    }
+
+    // After 5 consecutive writers, the waiting reader MUST be granted before writer 5 & 6.
+    const rRel = await readerPromise;
+    expect(readerAcquired).toBe(true);
+    expect(order.indexOf("reader")).toBe(4);
+    rRel();
+
+    for (let i = 4; i < 6; i++) {
+      const rel = await writerPromises[i];
+      rel?.();
+    }
+    expect(order).toEqual([
+      "writer-1",
+      "writer-2",
+      "writer-3",
+      "writer-4",
+      "reader",
+      "writer-5",
+      "writer-6",
+    ]);
+  });
 });

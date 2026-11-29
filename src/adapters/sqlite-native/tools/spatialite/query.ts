@@ -26,7 +26,7 @@ import {
   SpatialQueryValidationSchema,
 } from "./schemas.js";
 import {
-  ensureSpatialite,
+  requireSpatialiteLoaded,
 } from "./loader.js";
 import {
   SpatialiteQueryOutputSchema,
@@ -141,7 +141,7 @@ export function createSpatialQueryTool(
           ? SpatialQueryCodeModeValidationSchema.parse(params)
           : SpatialQueryValidationSchema.parse(params);
 
-        ensureSpatialite(adapter);
+        requireSpatialiteLoaded(adapter);
         const { finalQuery, isLimitable } = prepareSpatialReadSql(
           input.query,
           input.limit,

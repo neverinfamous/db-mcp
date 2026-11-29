@@ -17,6 +17,7 @@ import {
   ValidationError,
   InternalError,
 } from "../../../../utils/errors/index.js";
+import { logger } from "../../../../utils/logger/index.js";
 import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
 import { write } from "../../../../utils/annotations.js";
 import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
@@ -112,12 +113,12 @@ async function handleCreateSpatialIndex(
         indexed: true,
       };
     }
-    await adapter.executeReadQuery(`SELECT DisableSpatialIndex(?, ?) as res`, [
+    await adapter.executeWriteQuery(`SELECT DisableSpatialIndex(?, ?) as res`, [
       tableName,
       geometryColumn,
     ]);
   }
-  const createRes = await adapter.executeReadQuery(
+  const createRes = await adapter.executeWriteQuery(
     `SELECT CreateSpatialIndex(?, ?) as res`,
     [tableName, geometryColumn],
   );
@@ -137,6 +138,27 @@ async function handleCreateSpatialIndex(
   };
 }
 
+async function cleanupLeftoverVirtualRtreeTable(
+  adapter: NativeSqliteAdapter,
+  virtualTableName: string,
+  quotedVirtualTable: string,
+): Promise<void> {
+  if (!(await hasVirtualRtreeTable(adapter, virtualTableName))) {
+    return;
+  }
+  try {
+    await adapter.executeWriteQuery(
+      `DROP TABLE IF EXISTS "main".${quotedVirtualTable}`,
+    );
+  } catch (err: unknown) {
+    logger.warn(
+      `Failed to clean up spatial index virtual table '${virtualTableName}': ${err instanceof Error ? err.message : String(err)}`,
+      { module: "SQLITE", operation: "spatialiteIndex" },
+    );
+    throw err;
+  }
+}
+
 async function handleDropSpatialIndex(
   adapter: NativeSqliteAdapter,
   tableName: string,
@@ -146,13 +168,11 @@ async function handleDropSpatialIndex(
 ): Promise<Record<string, unknown>> {
   const quotedVirtualTable = quoteSingleIdentifier(virtualTableName);
   if (!indexed) {
-    try {
-      await adapter.executeWriteQuery(
-        `DROP TABLE IF EXISTS "main".${quotedVirtualTable}`,
-      );
-    } catch {
-      // Silently ignore
-    }
+    await cleanupLeftoverVirtualRtreeTable(
+      adapter,
+      virtualTableName,
+      quotedVirtualTable,
+    );
     return {
       success: true,
       message: `No spatial index exists on ${tableName}.${geometryColumn}`,
@@ -161,7 +181,7 @@ async function handleDropSpatialIndex(
       indexed: false,
     };
   }
-  const dropRes = await adapter.executeReadQuery(
+  const dropRes = await adapter.executeWriteQuery(
     `SELECT DisableSpatialIndex(?, ?) as res`,
     [tableName, geometryColumn],
   );
@@ -171,13 +191,11 @@ async function handleDropSpatialIndex(
       "SPATIAL_INDEX_DROP_FAILED",
     );
   }
-  try {
-    await adapter.executeWriteQuery(
-      `DROP TABLE IF EXISTS "main".${quotedVirtualTable}`,
-    );
-  } catch {
-    // Silently ignore
-  }
+  await cleanupLeftoverVirtualRtreeTable(
+    adapter,
+    virtualTableName,
+    quotedVirtualTable,
+  );
   adapter.clearSchemaCache();
   adapter.emit("schemaChanged");
   return {

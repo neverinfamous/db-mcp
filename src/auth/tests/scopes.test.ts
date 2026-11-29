@@ -23,6 +23,7 @@ import {
   getAccessibleToolGroups,
   clearToolScopes,
   TOOL_GROUP_SCOPES,
+  isAuditResourceUri,
 } from "../scopes/index.js";
 
 beforeEach(() => {
@@ -331,5 +332,16 @@ describe("getScopeDisplayName", () => {
   it("should return unknown scopes as-is", () => {
     expect(getScopeDisplayName("custom_scope")).toBe("custom_scope");
     expect(getScopeDisplayName("db:mydb")).toBe("db:mydb");
+  });
+});
+
+describe("isAuditResourceUri", () => {
+  it("matches only delimiter-bounded sqlite://audit URIs (L1)", () => {
+    expect(isAuditResourceUri("sqlite://audit")).toBe(true);
+    expect(isAuditResourceUri("SQLITE://AUDIT?limit=10")).toBe(true);
+    expect(isAuditResourceUri("sqlite://audit/entries")).toBe(true);
+    expect(isAuditResourceUri("sqlite://audit#tail")).toBe(true);
+    expect(isAuditResourceUri("sqlite://audit-summary")).toBe(false);
+    expect(isAuditResourceUri("sqlite://audits")).toBe(false);
   });
 });
