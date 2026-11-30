@@ -142,7 +142,8 @@ function resolveAttachFilesystemPath(
     );
   }
   // Pre-validate file exists (ATTACH silently creates an empty DB file on disk for nonexistent paths)
-  if (!fs.existsSync(finalResolvedPath)) {
+  const targetStat = fs.statSync(finalResolvedPath, { throwIfNoEntry: false });
+  if (targetStat === undefined) {
     throw new ResourceNotFoundError(
       `Database file not found: ${rawFilePath}`,
       "FILE_NOT_FOUND",
@@ -154,15 +155,14 @@ function resolveAttachFilesystemPath(
       },
     );
   }
-  const targetStat = fs.statSync(finalResolvedPath, { throwIfNoEntry: false });
-  if (targetStat?.isDirectory()) {
+  if (targetStat.isDirectory()) {
     throw new ValidationError(
       `Database path must be a file, not a directory: ${rawFilePath}`,
       "IS_DIRECTORY",
       { suggestion: "Specify a valid SQLite database file path." },
     );
   }
-  if (targetStat !== undefined && !targetStat.isFile()) {
+  if (!targetStat.isFile()) {
     throw new ValidationError(
       `Database path must be a regular file: ${rawFilePath}`,
       "VALIDATION_ERROR",

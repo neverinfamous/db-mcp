@@ -244,10 +244,11 @@ export class CodeModeSecurityManager {
 
     if (!existing || now >= existing.resetTime) {
       if (this.rateLimitMap.size > 10000) {
-        // Evict oldest 1000 items instead of clearing the whole map
-        const keysToEvict = Array.from(this.rateLimitMap.keys()).slice(0, 1000);
-        for (const key of keysToEvict) {
+        // Evict oldest 1000 items without copying all keys to an intermediate array
+        let evicted = 0;
+        for (const key of this.rateLimitMap.keys()) {
           this.rateLimitMap.delete(key);
+          if (++evicted >= 1000) break;
         }
       }
       // Start new window
@@ -283,7 +284,8 @@ export class CodeModeSecurityManager {
       try {
         const key = `codemode:rl:${clientId}`;
         const current = await this.redisClient.get(key);
-        const count = current ? parseInt(current, 10) : 0;
+        const parsed = current ? Number.parseInt(current, 10) : 0;
+        const count = Number.isNaN(parsed) ? 0 : parsed;
         return Math.max(0, this.config.maxExecutionsPerMinute - count);
       } catch (err: unknown) {
         logger.debug("Redis rate limit remaining check failed, falling back to memory", {

@@ -13,6 +13,7 @@ const MAX_LOG_LENGTH = 1024;
 const MAX_RPC_CALLS = 50;
 const MAX_RPC_ARG_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_RPC_ARG_BYTES = 10 * 1024 * 1024;
+const MAX_SANDBOX_ERROR_LENGTH = 16_384;
 let pendingIsolateDisposals = 0;
 
 export function getPendingIsolateDisposalCount(): number {
@@ -191,15 +192,19 @@ function installSnakeCaseProxy(context: ivm.Context): void {
   context.evalSync(`
     (() => {
       const LocalProxy = globalThis.Proxy;
+      const call = Function.prototype.call;
+      const strReplace = call.bind(String.prototype.replace);
+      const strToUpper = call.bind(String.prototype.toUpperCase);
+      const reflectGet = Reflect.get;
       const proxyHandler = {
         get(target, prop, receiver) {
           if (typeof prop === "string" && !(prop in target)) {
-            const camelProp = prop.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+            const camelProp = strReplace(prop, /_([a-z])/g, (_, letter) => strToUpper(letter));
             if (camelProp in target) {
-              return Reflect.get(target, camelProp, receiver);
+              return reflectGet(target, camelProp, receiver);
             }
           }
-          return Reflect.get(target, prop, receiver);
+          return reflectGet(target, prop, receiver);
         }
       };
       if (typeof LocalProxy === "function") {
@@ -344,6 +349,13 @@ function scheduleIsolateDisposal(
   }
 }
 
+function formatSandboxError(error: unknown): string {
+  const rawErrorMsg = error instanceof Error ? error.message : String(error);
+  return rawErrorMsg.length > MAX_SANDBOX_ERROR_LENGTH
+    ? `${rawErrorMsg.slice(0, MAX_SANDBOX_ERROR_LENGTH)}... [TRUNCATED]`
+    : rawErrorMsg;
+}
+
 export async function executeIsolatedVm(
   ivmLib: typeof ivm,
   code: string,
@@ -395,7 +407,7 @@ export async function executeIsolatedVm(
     );
   } catch (error: unknown) {
     success = false;
-    errorMsg = error instanceof Error ? error.message : String(error);
+    errorMsg = formatSandboxError(error);
     wallTimedOut = errorMsg.includes("wall-clock limit");
   } finally {
     rpcState.ended = true;

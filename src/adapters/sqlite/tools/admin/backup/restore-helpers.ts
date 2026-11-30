@@ -137,7 +137,7 @@ export function validateDdl(
   // Check quoted identifiers too so "writefile"(...), [readfile](...), `sqlite_exec`(...) cannot bypass.
   const sqlWithQuotedIds = stripSqlCommentsAndLiterals(sql, true);
   const unsafeRestoreFnRe =
-    /(?:\b|["`[])(?:load_extension|writefile|readfile|blobfromfile|blobtofile|sqlite_exec|fts3_tokenizer|eval|xb_create|xb_getpayload|(?:import|export)(?:shp|dbf|dxf|geojson2?|kml|gml|wfs|zipshp|xls)|(?:sqlproc|storedproc|storedvar)_[a-z0-9_]+)["`\]]?\s*\(/i;
+    /(?:\b|["`[])(?:load_extension|writefile|readfile|blobfromfile|blobtofile|sqlite_exec|fts3_tokenizer|eval|edit|xb_create|xb_getpayload|xb_loadxml|xb_storexml|(?:import|export)(?:shp|dbf|dxf|geojson2?|kml|gml|wfs|zipshp|xls)|(?:sqlproc|storedproc|storedvar)_[a-z0-9_]+)["`\]]?\s*\(/i;
   if (
     unsafeRestoreFnRe.test(cleanSql) ||
     unsafeRestoreFnRe.test(sqlWithQuotedIds) ||
@@ -315,20 +315,20 @@ export function resolveRestoreSourcePath(
     );
   }
 
-  if (!fs.existsSync(resolvedPath)) {
+  const stat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+  if (stat === undefined) {
     throw new ValidationError(
       `Source file not found: ${sourcePath}`,
       "FILE_NOT_FOUND",
     );
   }
-  const stat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
-  if (stat?.isDirectory()) {
+  if (stat.isDirectory()) {
     throw new ValidationError(
       `Source path must be a file, not a directory: ${sourcePath}`,
       "FILE_NOT_FOUND",
     );
   }
-  if (stat !== undefined && !stat.isFile()) {
+  if (!stat.isFile()) {
     throw new ValidationError(
       `Source path must be a regular file: ${sourcePath}`,
       "VALIDATION_ERROR",

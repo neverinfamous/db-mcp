@@ -78,23 +78,30 @@ const READ_ONLY_PRAGMA_FUNCTIONS = new Set([
   "quick_check",
 ]);
 
-const ALLOWED_READ_PREFIXES = ["SELECT", "PRAGMA", "EXPLAIN", "WITH", "VALUES"];
+const ALLOWED_READ_PREFIX_RES = [
+  "SELECT",
+  "PRAGMA",
+  "EXPLAIN",
+  "WITH",
+  "VALUES",
+].map((p) => new RegExp(`^${p}\\b`));
 
-const REJECTED_READ_PREFIXES = [
-  "INSERT",
-  "UPDATE",
-  "DELETE",
-  "REPLACE",
-  "CREATE",
-  "ALTER",
-  "DROP",
-  "TRUNCATE",
-  "VACUUM",
-  "REINDEX",
-  "ANALYZE",
-  "ATTACH",
-  "DETACH",
-];
+const REJECTED_READ_PREFIX_RES: readonly { prefix: string; re: RegExp }[] =
+  [
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "REPLACE",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "TRUNCATE",
+    "VACUUM",
+    "REINDEX",
+    "ANALYZE",
+    "ATTACH",
+    "DETACH",
+  ].map((prefix) => ({ prefix, re: new RegExp(`^${prefix}\\b`) }));
 
 function readErrorResponse(error: unknown): Record<string, unknown> {
   return {
@@ -163,8 +170,8 @@ function isAllowedReadStatement(
     // Fallback to string-walking heuristic if parser fails (e.g., modern SQLite syntax)
   }
 
-  const hasAllowedPrefix = ALLOWED_READ_PREFIXES.some((p) =>
-    new RegExp(`^${p}\\b`).test(cleanUpper),
+  const hasAllowedPrefix = ALLOWED_READ_PREFIX_RES.some((re) =>
+    re.test(cleanUpper),
   );
   if (!hasAllowedPrefix) return false;
 
@@ -188,11 +195,11 @@ function buildDisallowedReadStatementError(
   mainStmtAfterWith: string | null,
 ): Record<string, unknown> {
   const checkTarget = mainStmtAfterWith ?? cleanUpper;
-  const rejectedPrefix = REJECTED_READ_PREFIXES.find((p) =>
-    new RegExp(`^${p}\\b`).test(checkTarget),
+  const rejectedEntry = REJECTED_READ_PREFIX_RES.find(({ re }) =>
+    re.test(checkTarget),
   );
-  const message = rejectedPrefix
-    ? `Statement type not allowed: ${rejectedPrefix} is not a SELECT query. Use sqlite_write_query for INSERT, UPDATE, or DELETE, or appropriate admin tools for DDL.`
+  const message = rejectedEntry
+    ? `Statement type not allowed: ${rejectedEntry.prefix} is not a SELECT query. Use sqlite_write_query for INSERT, UPDATE, or DELETE, or appropriate admin tools for DDL.`
     : "Statement type not allowed in sqlite_read_query. Only SELECT, PRAGMA, EXPLAIN, or WITH statements are permitted.";
   return readErrorResponse(
     new ValidationError(message, "VALIDATION_ERROR", {
@@ -227,15 +234,9 @@ function parseReadQueryCursor(cursor: string): number {
   });
 }
 
-async function executeValidatedReadQuery(
-  adapter: SqliteAdapter,
-  input: ReadQueryInput,
-  isCodeMode: boolean,
-  cleanUpper: string,
-  context: RequestContext,
-): Promise<unknown> {
+function prepareValidatedReadQuery(rawQuery: string): string {
   // Normalize: strip comments safely, then strip trailing whitespace and semicolons
-  let finalQuery = stripSqlComments(input.query)
+  let finalQuery = stripSqlComments(rawQuery)
     .replace(/^[;\s]+/, "")
     .trim();
   while (
@@ -260,6 +261,17 @@ async function executeValidatedReadQuery(
       { details: { sql: finalQuery } },
     );
   }
+  return finalQuery;
+}
+
+async function executeValidatedReadQuery(
+  adapter: SqliteAdapter,
+  input: ReadQueryInput,
+  isCodeMode: boolean,
+  cleanUpper: string,
+  context: RequestContext,
+): Promise<unknown> {
+  let finalQuery = prepareValidatedReadQuery(input.query);
 
   const offset = input.cursor ? parseReadQueryCursor(input.cursor) : 0;
 
