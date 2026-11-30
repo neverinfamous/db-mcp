@@ -432,11 +432,30 @@ export function buildWrappedSandboxCode(
     delete globalThis.__ivmSealRpc;
     delete globalThis.__ivmSealConsole;
     const __ivmJsonStringify = JSON.stringify;
-    const __ivmJsonParse = JSON.parse;
     const __ivmStrSlice = Function.prototype.call.bind(String.prototype.slice);
+    const __ivmStrCodeAt = Function.prototype.call.bind(String.prototype.charCodeAt);
+    const __ivmNumToStr = Function.prototype.call.bind(Number.prototype.toString);
     const __ivmDefineProp = Object.defineProperty;
     const __ivmError = Error;
     const __ivmString = String;
+    const __ivmEscapeJsonStr = (s) => {
+      let out = '"';
+      for (let i = 0; i < s.length; i++) {
+        const c = __ivmStrCodeAt(s, i);
+        if (c === 34) out += '\\\\"';
+        else if (c === 92) out += '\\\\\\\\';
+        else if (c === 8) out += '\\\\b';
+        else if (c === 12) out += '\\\\f';
+        else if (c === 10) out += '\\\\n';
+        else if (c === 13) out += '\\\\r';
+        else if (c === 9) out += '\\\\t';
+        else if (c < 32) {
+          const hx = __ivmNumToStr(c, 16);
+          out += hx.length === 1 ? '\\\\u000' + hx : '\\\\u00' + hx;
+        } else out += __ivmStrSlice(s, i, i + 1);
+      }
+      return out + '"';
+    };
     try {
       let __ivm_res;
       try {
@@ -445,7 +464,7 @@ export function buildWrappedSandboxCode(
         if (typeof __ivmSealRpc === "function") __ivmSealRpc();
         if (typeof __ivmSealConsole === "function") __ivmSealConsole();
       }
-      // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
+      // Return primitive JSON string (or undefined) so Object.prototype.then cannot hijack outer async resolution
       if (__ivm_res === undefined) return undefined;
       const __ivm_json = __ivmJsonStringify(__ivm_res, (_k, v) => {
         if (typeof v === "bigint") return v.toString();
@@ -458,13 +477,9 @@ export function buildWrappedSandboxCode(
       if (__ivm_json === undefined) return undefined;
       if (__ivm_json.length > ${String(maxResultSize)}) {
         const __previewLen = ${String(maxResultSize)} < 1000 ? ${String(maxResultSize)} : 1000;
-        return {
-          _truncated: true,
-          _originalSize: __ivm_json.length,
-          _maxSize: ${String(maxResultSize)},
-          preview: __ivmStrSlice(__ivm_json, 0, __previewLen) + "...",
-        };
+        const __previewStr = __ivmStrSlice(__ivm_json, 0, __previewLen) + "...";
+        return '{"_truncated":true,"_originalSize":' + __ivm_json.length + ',"_maxSize":${String(maxResultSize)},"preview":' + __ivmEscapeJsonStr(__previewStr) + '}';
       }
-      return __ivmJsonParse(__ivm_json);${buildBoundedErrorCatchSnippet()}
+      return __ivm_json;${buildBoundedErrorCatchSnippet()}
   })()`;
 }

@@ -376,6 +376,14 @@ function formatSandboxError(error: unknown): string {
     : rawErrorMsg;
 }
 
+function parseIsolateResult(rawResult: unknown): unknown {
+  if (typeof rawResult !== "string") {
+    return rawResult;
+  }
+  const parsed: unknown = JSON.parse(rawResult);
+  return parsed;
+}
+
 export async function executeIsolatedVm(
   ivmLib: typeof ivm,
   code: string,
@@ -420,10 +428,8 @@ export async function executeIsolatedVm(
     script = isolate.compileScriptSync(buildWrappedSandboxCode(code), {
       filename: `code-mode-${crypto.randomUUID()}.js`,
     });
-    result = await runScriptWithWallTimeout(
-      script,
-      context,
-      effectiveTimeout,
+    result = parseIsolateResult(
+      await runScriptWithWallTimeout(script, context, effectiveTimeout),
     );
   } catch (error: unknown) {
     success = false;
