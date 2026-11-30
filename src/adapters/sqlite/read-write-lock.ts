@@ -30,6 +30,7 @@ export class ReadWriteLock {
   private readonly maxConcurrentReaders: number;
   private consecutiveWriters = 0;
   private disposed = false;
+  private generation = 0;
   private readonly MAX_CONSECUTIVE_WRITERS = 5;
 
   constructor(options?: ReadWriteLockOptions) {
@@ -66,12 +67,13 @@ export class ReadWriteLock {
           );
           return;
         }
+        const gen = this.generation;
         this.activeReaders++;
         let released = false;
         resolve(() => {
           if (released) return;
           released = true;
-          this.releaseRead();
+          this.releaseRead(gen);
         });
       };
 
@@ -112,13 +114,14 @@ export class ReadWriteLock {
           );
           return;
         }
+        const gen = this.generation;
         this.isWriting = true;
         this.consecutiveWriters++;
         let released = false;
         resolve(() => {
           if (released) return;
           released = true;
-          this.releaseWrite();
+          this.releaseWrite(gen);
         });
       };
 
@@ -130,16 +133,16 @@ export class ReadWriteLock {
     });
   }
 
-  private releaseRead(): void {
-    if (this.disposed) return;
+  private releaseRead(gen: number): void {
+    if (this.disposed || gen !== this.generation) return;
     if (this.activeReaders > 0) {
       this.activeReaders--;
     }
     this.processQueues();
   }
 
-  private releaseWrite(): void {
-    if (this.disposed) return;
+  private releaseWrite(gen: number): void {
+    if (this.disposed || gen !== this.generation) return;
     this.isWriting = false;
     this.processQueues();
   }
@@ -230,6 +233,7 @@ export class ReadWriteLock {
    */
   dispose(): void {
     this.disposed = true;
+    this.generation++;
     const cancelError = new ConnectionError("Database connection shutting down", "CONNECTION_CLOSED");
     
     for (let i = this.readHead; i < this.readWaiters.length; i++) {

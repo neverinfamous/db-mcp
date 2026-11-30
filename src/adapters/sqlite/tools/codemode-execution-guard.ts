@@ -21,7 +21,9 @@ function wrapSingleApiBinding(
       );
     }
     abortState.inFlight++;
-    return Promise.resolve(origFn(...args)).finally(() => {
+    return Promise.resolve()
+      .then(() => origFn(...args))
+      .finally(() => {
       abortState.inFlight--;
       if (abortState.aborted && abortState.inFlight === 0 && abortState.onDrain) {
         const cb = abortState.onDrain;

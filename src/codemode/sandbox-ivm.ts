@@ -1,6 +1,7 @@
 import type ivm from "isolated-vm";
 import {
   buildIsolateConsoleScriptBody,
+  buildRpcPreambleSnippet,
   buildRpcWrapperSnippet,
   buildWrappedSandboxCode,
 } from "./sandbox-ivm-scripts.js";
@@ -8,9 +9,10 @@ import type { SandboxResult, ApiBindings, ApiBindingFn } from "./types.js";
 
 const MAX_LOGS = 1000;
 const MAX_LOG_LENGTH = 1024;
-// Security (CWE-400): Limit host tool calls per execution to prevent
-// malicious code from flooding the host via rapid RPC requests.
+// Security (CWE-400): Limit host tool calls and argument copy bytes per execution
 const MAX_RPC_CALLS = 50;
+const MAX_RPC_ARG_BYTES = 2 * 1024 * 1024;
+const MAX_TOTAL_RPC_ARG_BYTES = 10 * 1024 * 1024;
 let pendingIsolateDisposals = 0;
 
 export function getPendingIsolateDisposalCount(): number {
@@ -120,9 +122,11 @@ function injectApiBindings(
 ): void {
   // Inject apiBindings inside lexical closures so zero ivm.Reference handles remain on globalThis
   const closureRefs: ivm.Reference<unknown>[] = [];
-  let batchedClosureBody =
-    "let __rpcSealed = false;\n" +
-    "Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: true, writable: false });\n";
+  let batchedClosureBody = buildRpcPreambleSnippet(
+    MAX_RPC_CALLS,
+    MAX_RPC_ARG_BYTES,
+    MAX_TOTAL_RPC_ARG_BYTES,
+  );
 
   const registerRpc = (
     targetExpr: string,

@@ -374,4 +374,55 @@ describe("Code Mode Security: Adapter Barrier, Schema Aliases, Sandbox & Scopes"
       sb.dispose();
     }
   });
+
+  it("enforces isolate-side console truncation even when String.prototype.slice is tampered and caps RPC calls/arg bytes inside isolate", async () => {
+    const sb = CodeModeSandbox.create();
+    const pingFn = vi.fn().mockResolvedValue({ ok: true });
+    try {
+      // B-H1: Tampering String.prototype.slice inside isolate must not bypass console truncation
+      const sliceBypassRes = await sb.execute(
+        `
+        String.prototype.slice = function () { return this; };
+        console.log("A".repeat(10000));
+        return "ok";
+        `,
+        {},
+      );
+      expect(sliceBypassRes.success).toBe(true);
+      const logLine = sb.getConsoleOutput()[0] ?? "";
+      expect(logLine.endsWith("... [TRUNCATED]")).toBe(true);
+      expect(logLine.length).toBeLessThanOrEqual(1024 + "... [TRUNCATED]".length);
+
+      // B-H2: Oversized (>2MB) RPC arg fails inside isolate before host binding runs
+      const bigArgRes = await sb.execute(
+        `
+        const big = "x".repeat(3 * 1024 * 1024);
+        return await sqlite.core.ping(big);
+        `,
+        { core: { ping: pingFn } },
+      );
+      expect(bigArgRes.success).toBe(false);
+      expect(bigArgRes.error).toContain("QuotaExceededError");
+      expect(pingFn).not.toHaveBeenCalled();
+
+      // B-H2: >50 concurrent RPC calls are blocked at call 51 inside isolate
+      const quotaRes = await sb.execute(
+        `
+        const calls = [];
+        for (let i = 0; i < 60; i++) calls.push(sqlite.core.ping(i));
+        const settled = await Promise.allSettled(calls);
+        return {
+          fulfilled: settled.filter((r) => r.status === "fulfilled").length,
+          rejected: settled.filter((r) => r.status === "rejected").length,
+        };
+        `,
+        { core: { ping: pingFn } },
+      );
+      expect(quotaRes.success).toBe(true);
+      expect(quotaRes.result).toEqual({ fulfilled: 50, rejected: 10 });
+      expect(pingFn).toHaveBeenCalledTimes(50);
+    } finally {
+      sb.dispose();
+    }
+  });
 });

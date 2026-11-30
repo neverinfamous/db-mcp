@@ -197,7 +197,8 @@ export async function isModuleAvailable(
 ): Promise<boolean> {
   try {
     const result = await adapter.executeQuery(
-      `SELECT name FROM pragma_module_list WHERE name = '${moduleName}'`,
+      "SELECT name FROM pragma_module_list WHERE name = ?",
+      [moduleName],
     );
     return (result.rows?.length ?? 0) > 0;
   } catch {

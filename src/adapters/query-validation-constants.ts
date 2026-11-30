@@ -24,6 +24,8 @@ export const UNSAFE_FUNCTIONS = new Set([
   "EVAL",
   "XB_CREATE",
   "XB_GETPAYLOAD",
+  "XB_LOADXML",
+  "XB_STOREXML",
   "FTS3_TOKENIZER",
   "SQLITE_EXEC",
   "EDIT",

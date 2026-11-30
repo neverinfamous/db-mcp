@@ -36,6 +36,8 @@ export class SandboxPool {
         const lib = await SandboxPool.ivmPromise;
         if (lib !== null) {
           SandboxPool.cachedIvmLib = lib;
+        } else {
+          SandboxPool.ivmPromise = null;
         }
     }
 

@@ -8,6 +8,10 @@ import { createHash } from "node:crypto";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { ValidationError } from "../../../../utils/errors/classes.js";
 import { rowNumber, rowString, rowStringOrNull } from "../../../../utils/row-accessors.js";
+import {
+  UNSAFE_FUNCTIONS,
+  UNSAFE_PREFIX_PATTERN,
+} from "../../../query-validation-constants.js";
 
 // =============================================================================
 // Constants
@@ -120,6 +124,62 @@ export async function isMigrationTableInitialized(
   return false;
 }
 
+const ALLOWED_MIGRATION_VTABLE_MODULES = new Set([
+  "fts3",
+  "fts4",
+  "fts5",
+  "rtree",
+  "rtree_i32",
+  "geopoly",
+]);
+
+const MIGRATION_UNSAFE_FN_CALL_RE = new RegExp(
+  `\\b(?:${Array.from(UNSAFE_FUNCTIONS).join("|")})\\s*\\(`,
+);
+
+const MIGRATION_CREATE_VTABLE_SCAN_RE =
+  /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)|(\bCREATE\s+VIRTUAL\s+TABLE\b)/gim;
+
+const MIGRATION_VTABLE_MODULE_RE =
+  /^CREATE\s+VIRTUAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?(?:"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|[A-Za-z_][A-Za-z0-9_$]*)\s+USING\s+("(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|[A-Za-z_][A-Za-z0-9_$]*)/i;
+
+function unquoteVtableModule(token: string): string {
+  if (token.startsWith('"') && token.endsWith('"')) {
+    return token.slice(1, -1).replace(/""/g, '"').trim().toLowerCase();
+  }
+  if (token.startsWith("`") && token.endsWith("`")) {
+    return token.slice(1, -1).replace(/``/g, "`").trim().toLowerCase();
+  }
+  if (token.startsWith("[") && token.endsWith("]")) {
+    return token.slice(1, -1).trim().toLowerCase();
+  }
+  return token.trim().toLowerCase();
+}
+
+function isFollowedByCallParen(sql: string, startIdx: number): boolean {
+  let i = startIdx;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "-" && sql[i + 1] === "-") {
+      const nl = sql.indexOf("\n", i + 2);
+      i = nl === -1 ? sql.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end === -1) return false;
+      i = end + 2;
+      continue;
+    }
+    return ch === "(";
+  }
+  return false;
+}
+
 function replaceSqlTokenForValidation(
   match: string,
   s1: string | undefined,
@@ -127,6 +187,8 @@ function replaceSqlTokenForValidation(
   s3: string | undefined,
   s4: string | undefined,
   comment: string | undefined,
+  offset: number,
+  fullSql: string,
 ): string {
   if (comment !== undefined) return " ";
 
@@ -143,7 +205,11 @@ function replaceSqlTokenForValidation(
         `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`
       );
     }
-    if (identifier === "LOAD_EXTENSION") {
+    const isBlockedFnCall =
+      (UNSAFE_FUNCTIONS.has(identifier) ||
+        UNSAFE_PREFIX_PATTERN.test(identifier)) &&
+      isFollowedByCallParen(fullSql, offset + match.length);
+    if (identifier === "LOAD_EXTENSION" || isBlockedFnCall) {
       throw new ValidationError(
         `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`
       );
@@ -167,6 +233,45 @@ function replaceSqlTokenForValidation(
   }
 
   return match;
+}
+
+function assertAllowedMigrationVirtualTables(sql: string): void {
+  const commentStripped = sql.replace(
+    /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
+    (
+      match: string,
+      s1: string | undefined,
+      s2: string | undefined,
+      s3: string | undefined,
+      s4: string | undefined,
+      comment: string | undefined,
+    ) => {
+      if (comment !== undefined) return " ";
+      if (s1 !== undefined) return " __MCP_STR__ ";
+      if (s2 !== undefined || s3 !== undefined || s4 !== undefined) return match;
+      return match;
+    },
+  );
+  MIGRATION_CREATE_VTABLE_SCAN_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = MIGRATION_CREATE_VTABLE_SCAN_RE.exec(commentStripped)) !== null) {
+    if (match[6] === undefined) continue;
+    const modMatch = MIGRATION_VTABLE_MODULE_RE.exec(
+      commentStripped.slice(match.index),
+    );
+    const rawModule = modMatch?.[1];
+    if (rawModule === undefined) {
+      throw new ValidationError(
+        "Migration validation failed: unable to verify virtual table module in CREATE VIRTUAL TABLE statement.",
+      );
+    }
+    const moduleName = unquoteVtableModule(rawModule);
+    if (!ALLOWED_MIGRATION_VTABLE_MODULES.has(moduleName)) {
+      throw new ValidationError(
+        `Migration validation failed: virtual table module '${moduleName}' is not allowed in migrations.`,
+      );
+    }
+  }
 }
 
 function stripSqlCommentsAndLiterals(sql: string): string {
@@ -241,7 +346,9 @@ function assertNoDisallowedMigrationCommands(cleanSql: string): void {
     /(?:^|;)\s*ROLLBACK\b/.test(sqlWithoutTriggers) ||
     /(?:^|;)\s*SAVEPOINT\b/.test(sqlWithoutTriggers) ||
     /(?:^|;)\s*RELEASE\b/.test(sqlWithoutTriggers) ||
-    /\bLOAD_EXTENSION\b/.test(upperSql)
+    /\bLOAD_EXTENSION\b/.test(upperSql) ||
+    MIGRATION_UNSAFE_FN_CALL_RE.test(upperSql) ||
+    UNSAFE_PREFIX_PATTERN.test(upperSql)
   ) {
     throw new ValidationError(
       `Migration validation failed: unauthorized command or function call (transaction control and pragmas are not allowed inside migrations)`,
@@ -261,6 +368,7 @@ function assertNoDisallowedMigrationCommands(cleanSql: string): void {
  */
 export function validateMigrationSql(sql: string): void {
   const cleanSql = stripSqlCommentsAndLiterals(sql);
+  assertAllowedMigrationVirtualTables(sql);
   assertNoDisallowedMigrationCommands(cleanSql);
 }
 
