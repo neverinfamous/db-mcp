@@ -52,13 +52,27 @@ function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
   try {
     const row: unknown = db
       .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND LOWER(name) = 'spatial_ref_sys' LIMIT 1",
+        "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND LOWER(name) IN ('spatial_ref_sys', 'geometry_columns')",
       )
       .get();
-    return row !== undefined && row !== null;
+    if (typeof row !== "object" || row === null) {
+      return false;
+    }
+    const cnt: unknown = Reflect.get(row, "cnt");
+    return typeof cnt === "number" && cnt >= 2;
   } catch {
     return false;
   }
+}
+
+export function hasSpatialiteMetadata(adapter: NativeSqliteAdapter): boolean {
+  let db: BetterSqliteDb | null;
+  try {
+    db = adapter.getDatabase();
+  } catch {
+    return false;
+  }
+  return db !== null && hasSpatialMetadataTables(db);
 }
 
 interface Win32DllAddon {

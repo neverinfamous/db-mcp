@@ -167,7 +167,7 @@ test.describe("Payload Contracts: Admin Extended", () => {
     const isWasm = testInfo.project.name === "wasm";
     const backupPath = path.join(
       process.cwd(),
-      ".test-output",
+      "data",
       `e2e-backup-${randomUUID()}.db`,
     );
     try {
@@ -449,7 +449,7 @@ test.describe("Payload Contracts: Admin Lifecycle", () => {
     const client = await createClient(getBaseURL(testInfo));
     const isWasm = testInfo.project.name === "wasm";
     const id = randomUUID();
-    const outDir = path.join(process.cwd(), ".test-output");
+    const outDir = path.join(process.cwd(), "data");
     const vacPath = path.join(outDir, `e2e-vac-${id}.db`);
     const dumpPath = path.join(outDir, `e2e-dump-${id}.sql`);
     try {

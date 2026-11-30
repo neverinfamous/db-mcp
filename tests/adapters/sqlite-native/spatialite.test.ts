@@ -33,6 +33,9 @@ function createMockAdapter() {
     exec: vi.fn(), // doesn't throw = spatialite "loaded"
     loadExtension: vi.fn(), // for tryLoadSpatialite
     pragma: vi.fn(),
+    prepare: vi.fn().mockReturnValue({
+      get: vi.fn().mockReturnValue({ cnt: 2 }),
+    }),
   };
   return {
     executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),

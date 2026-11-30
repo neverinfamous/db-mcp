@@ -25,6 +25,7 @@ import {
 import {
   tryLoadSpatialite,
   isSpatialiteLoaded,
+  hasSpatialiteMetadata,
   getSpatialitePaths,
 } from "./loader.js";
 import { rowStringOrNull } from "../../../../utils/row-accessors.js";
@@ -52,7 +53,11 @@ export function createLoadSpatialiteTool(
           ? LoadSpatialiteCodeModeValidationSchema.parse(_params)
           : LoadSpatialiteValidationSchema.parse(_params);
 
-        if (!input.forceReload && isSpatialiteLoaded(adapter)) {
+        if (
+          !input.forceReload &&
+          isSpatialiteLoaded(adapter) &&
+          hasSpatialiteMetadata(adapter)
+        ) {
           const versionResult = await adapter.executeReadQuery(
             "SELECT spatialite_version() as v",
           );
