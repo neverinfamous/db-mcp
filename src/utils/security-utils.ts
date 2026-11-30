@@ -350,29 +350,36 @@ function redactMarkdownRefs(input: string): string {
   return out;
 }
 
+function sanitizeStringValue(value: string): string {
+  let sanitized = value.replace(
+    /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+    "&lt;$1$2&gt;"
+  );
+  sanitized = sanitized.replace(
+    /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+    "&lt;/$1$2&gt;"
+  );
+  // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
+  sanitized = sanitized.replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
+  sanitized = redactMarkdownLinks(sanitized);
+  sanitized = redactMarkdownRefs(sanitized);
+  return sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
+}
+
 function sanitizePromptInjectionInner(
   value: unknown,
   seen: WeakSet<object>,
   depth: number,
+  budget: { remaining: number },
 ): unknown {
+  if (--budget.remaining < 0) {
+    return "[TRUNCATED_BUDGET]";
+  }
   if (depth > MAX_SANITIZE_DEPTH) {
     return "[Max Depth Exceeded]";
   }
   if (typeof value === "string") {
-    let sanitized = value.replace(
-      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-      "&lt;$1$2&gt;"
-    );
-    sanitized = sanitized.replace(
-      /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-      "&lt;/$1$2&gt;"
-    );
-    // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
-    sanitized = sanitized.replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
-    sanitized = redactMarkdownLinks(sanitized);
-    sanitized = redactMarkdownRefs(sanitized);
-    sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
-    return sanitized;
+    return sanitizeStringValue(value);
   }
   if (Array.isArray(value)) {
     if (seen.has(value)) {
@@ -381,7 +388,7 @@ function sanitizePromptInjectionInner(
     seen.add(value);
     try {
       return value.map((item) =>
-        sanitizePromptInjectionInner(item, seen, depth + 1),
+        sanitizePromptInjectionInner(item, seen, depth + 1, budget),
       );
     } finally {
       seen.delete(value);
@@ -410,10 +417,11 @@ function sanitizePromptInjectionInner(
             key,
             seen,
             depth + 1,
+            budget,
           );
           return [
             typeof sanitizedKey === "string" ? sanitizedKey : key,
-            sanitizePromptInjectionInner(val, seen, depth + 1),
+            sanitizePromptInjectionInner(val, seen, depth + 1, budget),
           ];
         }),
       );
@@ -436,5 +444,7 @@ function sanitizePromptInjectionInner(
  * with HTML entities, and neutralizes Markdown images to prevent blind SSRF/Exfiltration.
  */
 export function sanitizePromptInjection(value: unknown): unknown {
-  return sanitizePromptInjectionInner(value, new WeakSet(), 0);
+  return sanitizePromptInjectionInner(value, new WeakSet(), 0, {
+    remaining: 50_000,
+  });
 }

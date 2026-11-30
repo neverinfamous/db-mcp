@@ -148,7 +148,11 @@ export function redactRecord(
   depth = 0,
   maxDepth = 15,
   seen = new WeakSet(),
+  budget = { remaining: 50_000 },
 ): Record<string, unknown> {
+  if (budget.remaining <= 0) {
+    return { redacted: "[REDACTED_BUDGET]" };
+  }
   if (seen.has(obj)) {
     return { circular: "[Circular]" };
   }
@@ -159,7 +163,7 @@ export function redactRecord(
     for (const [key, value] of entries) {
       const safeValue = SENSITIVE_KEY_REGEX.test(key)
         ? "[REDACTED]"
-        : redactObject(value, depth + 1, maxDepth, seen);
+        : redactObject(value, depth + 1, maxDepth, seen, budget);
       Object.defineProperty(redacted, key, {
         value: safeValue,
         enumerable: true,
@@ -184,9 +188,14 @@ export function redactObject(
   depth = 0,
   maxDepth = 15,
   seen = new WeakSet(),
+  budget = { remaining: 50_000 },
 ): unknown {
   if (obj === null || obj === undefined) {
     return obj;
+  }
+
+  if (--budget.remaining < 0) {
+    return "[REDACTED_BUDGET]";
   }
 
   if (depth > maxDepth) {
@@ -228,12 +237,12 @@ export function redactObject(
     seen.add(obj);
     try {
       return obj.map((item: unknown) =>
-        redactObject(item, depth + 1, maxDepth, seen),
+        redactObject(item, depth + 1, maxDepth, seen, budget),
       );
     } finally {
       seen.delete(obj);
     }
   }
 
-  return redactRecord(obj, depth, maxDepth, seen);
+  return redactRecord(obj, depth, maxDepth, seen, budget);
 }

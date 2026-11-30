@@ -339,6 +339,7 @@ export function createSsrfSafeFetch(options: SsrfSafeFetchOptions = {}) {
       }
     }
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer.unref();
 
     try {
       return await executePinnedHttpGet(

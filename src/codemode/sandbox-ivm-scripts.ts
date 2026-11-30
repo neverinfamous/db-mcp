@@ -98,6 +98,19 @@ export function buildIsolateConsoleScriptBody(
   }
   try { Object.defineProperty(Error, 'prepareStackTrace', { value: undefined, writable: false, configurable: false }); } catch { /* ignore */ }
   try { Object.defineProperty(Error, 'stackTraceLimit', { value: 10, writable: false, configurable: false }); } catch { /* ignore */ }
+  try {
+    const __protoDesc = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__');
+    if (__protoDesc && typeof __protoDesc.get === 'function') {
+      Object.defineProperty(Object.prototype, '__proto__', {
+        get: __protoDesc.get,
+        set: () => { throw new TypeError('__proto__ mutation is disabled in sandbox'); },
+        enumerable: false,
+        configurable: false,
+      });
+    }
+  } catch { /* ignore */ }
+  try { Object.defineProperty(Object, 'setPrototypeOf', { value: () => { throw new TypeError('setPrototypeOf is disabled in sandbox'); }, writable: false, configurable: false }); } catch { /* ignore */ }
+  try { Object.defineProperty(Reflect, 'setPrototypeOf', { value: () => false, writable: false, configurable: false }); } catch { /* ignore */ }
 `;
 }
 
@@ -110,8 +123,14 @@ function buildRpcPrimordialsSnippet(): string {
   const __rpcGetProto = Object.getPrototypeOf;
   const __rpcGetOwnPropDesc = Object.getOwnPropertyDescriptor;
   const __rpcIsArray = Array.isArray;
+  const __rpcObjProto = Object.prototype;
+  const __rpcAbProto = ArrayBuffer.prototype;
+  const __rpcSabProto = typeof SharedArrayBuffer !== 'undefined' ? SharedArrayBuffer.prototype : null;
+  const __rpcDateProto = Date.prototype;
+  const __rpcRegExpProto = RegExp.prototype;
+  const __rpcMapProto = Map.prototype;
+  const __rpcSetProto = Set.prototype;
   const __rpcMap = Map;
-  const __rpcMapHas = __rpcCall.bind(Map.prototype.has);
   const __rpcMapGet = __rpcCall.bind(Map.prototype.get);
   const __rpcMapSet = __rpcCall.bind(Map.prototype.set);
   const __rpcMapForEach = __rpcCall.bind(Map.prototype.forEach);
@@ -122,6 +141,11 @@ function buildRpcPrimordialsSnippet(): string {
   const __rpcSetDelete = __rpcCall.bind(Set.prototype.delete);
   const __rpcSetForEach = __rpcCall.bind(Set.prototype.forEach);
   const __rpcSetSize = __rpcCall.bind(__rpcGetOwnPropDesc(Set.prototype, 'size').get);
+  const __rpcBuiltinProtos = new __rpcSet([
+    __rpcAbProto, ...(__rpcSabProto ? [__rpcSabProto] : []),
+    __rpcDateProto, __rpcRegExpProto, __rpcMapProto, __rpcSetProto,
+  ]);
+  const __rpcSentinel = {};
   const __rpcErrorCtor = Error;
   const __rpcStrIncludes = __rpcCall.bind(String.prototype.includes);
   const __rpcBigIntToStr = __rpcCall.bind(BigInt.prototype.toString);
@@ -160,7 +184,7 @@ function buildRpcPrimordialsSnippet(): string {
 
 function buildRpcViewCloneSnippet(): string {
   return `
-  const __rpcMeasureView = (val, seen, state) => {
+  const __rpcMeasureView = (val, state) => {
     const tag = __rpcTaTag(val);
     const isTyped = tag !== undefined;
     const buf = isTyped ? __rpcTaBuffer(val) : __rpcDvBuffer(val);
@@ -174,97 +198,115 @@ function buildRpcViewCloneSnippet(): string {
     const copyBuf = new __rpcAbCtor(byteLen);
     __rpcTaSet(new __rpcU8Ctor(copyBuf), new __rpcU8Ctor(buf, byteOffset, byteLen));
     const ViewCtor = isTyped ? (__rpcMapGet(__rpcTaCtors, tag) ?? __rpcU8Ctor) : __rpcDvCtor;
-    const clonedView = new ViewCtor(copyBuf);
-    __rpcMapSet(seen, val, clonedView);
-    return clonedView;
+    return new ViewCtor(copyBuf);
   };`;
 }
 
 function buildRpcCollectionCloneSnippet(): string {
   return `${buildRpcViewCloneSnippet()}
-  const __rpcCloneCollection = (val, seen, ancestors, state, depth) => {
-    let isMap = false;
-    try { __rpcMapSize(val); isMap = true; } catch { /* not Map */ }
-    if (isMap) {
-      const m = new __rpcMap();
-      __rpcCharge(state, 8);
-      __rpcMapSet(seen, val, m);
-      __rpcSetAdd(ancestors, val);
-      try {
-        __rpcMapForEach(val, (v, k) => {
-          __rpcMapSet(m, __rpcCloneAndMeasure(k, seen, ancestors, state, depth + 1), __rpcCloneAndMeasure(v, seen, ancestors, state, depth + 1));
-        });
-      } finally { __rpcSetDelete(ancestors, val); }
-      return m;
+  const __rpcCloneCollection = (val, matched, ancestors, state, depth) => {
+    if (matched === __rpcMapProto || matched === __rpcSentinel) {
+      let isMap = false;
+      try { __rpcMapSize(val); isMap = true; } catch { /* not Map */ }
+      if (isMap) {
+        const m = new __rpcMap();
+        __rpcCharge(state, 8);
+        __rpcSetAdd(ancestors, val);
+        try {
+          __rpcMapForEach(val, (v, k) => {
+            __rpcMapSet(m, __rpcCloneAndMeasure(k, ancestors, state, depth + 1), __rpcCloneAndMeasure(v, ancestors, state, depth + 1));
+          });
+        } finally { __rpcSetDelete(ancestors, val); }
+        return m;
+      }
     }
-    let isSet = false;
-    try { __rpcSetSize(val); isSet = true; } catch { /* not Set */ }
-    if (!isSet) return null;
-    const s = new __rpcSet();
-    __rpcCharge(state, 8);
-    __rpcMapSet(seen, val, s);
-    __rpcSetAdd(ancestors, val);
-    try {
-      __rpcSetForEach(val, (v) => {
-        __rpcSetAdd(s, __rpcCloneAndMeasure(v, seen, ancestors, state, depth + 1));
-      });
-    } finally { __rpcSetDelete(ancestors, val); }
-    return s;
+    if (matched === __rpcSetProto || matched === __rpcSentinel) {
+      let isSet = false;
+      try { __rpcSetSize(val); isSet = true; } catch { /* not Set */ }
+      if (isSet) {
+        const s = new __rpcSet();
+        __rpcCharge(state, 8);
+        __rpcSetAdd(ancestors, val);
+        try {
+          __rpcSetForEach(val, (v) => {
+            __rpcSetAdd(s, __rpcCloneAndMeasure(v, ancestors, state, depth + 1));
+          });
+        } finally { __rpcSetDelete(ancestors, val); }
+        return s;
+      }
+    }
+    return __rpcSentinel;
+  };
+  const __rpcCloneSpecial = (val, matched, ancestors, state, depth) => {
+    if (matched === __rpcAbProto || matched === __rpcSentinel) {
+      let abLen = -1;
+      try { abLen = __rpcAbByteLen(val); } catch { /* not ArrayBuffer */ }
+      if (abLen >= 0) {
+        __rpcCharge(state, abLen + 8);
+        const abCopy = new __rpcAbCtor(abLen);
+        __rpcTaSet(new __rpcU8Ctor(abCopy), new __rpcU8Ctor(val, 0, abLen));
+        return abCopy;
+      }
+    }
+    if (__rpcSabByteLen && (matched === __rpcSabProto || matched === __rpcSentinel)) {
+      let sabLen = -1;
+      try { sabLen = __rpcSabByteLen(val); } catch { /* not SharedArrayBuffer */ }
+      if (sabLen >= 0) throw new __rpcErrorCtor("QuotaExceededError: SharedArrayBuffer is not permitted in RPC arguments.");
+    }
+    if (matched === __rpcDateProto || matched === __rpcSentinel) {
+      try { const ts = __rpcDateGetTime(val); __rpcCharge(state, 8); return new __rpcDateCtor(ts); } catch { /* not Date */ }
+    }
+    if (matched === __rpcRegExpProto || matched === __rpcSentinel) {
+      try {
+        const src = __rpcRegExpSrc(val);
+        const fl = __rpcRegExpFlags(val);
+        __rpcCharge(state, src.length + fl.length + 8);
+        return new __rpcRegExpCtor(src, fl);
+      } catch { /* not RegExp */ }
+    }
+    return __rpcCloneCollection(val, matched, ancestors, state, depth);
   };`;
 }
 
 function buildRpcCloneSnippet(): string {
   return `${buildRpcCollectionCloneSnippet()}
-  const __rpcCloneAndMeasure = (val, seen, ancestors, state, depth) => {
+  const __rpcFindBuiltinProto = (val) => {
+    let p = __rpcGetProto(val);
+    let steps = 0;
+    while (p !== null && p !== __rpcObjProto) {
+      if (__rpcSetHas(__rpcBuiltinProtos, p)) return p;
+      if (++steps >= 32) return __rpcSentinel;
+      p = __rpcGetProto(p);
+    }
+    return null;
+  };
+  const __rpcCloneAndMeasure = (val, ancestors, state, depth) => {
     if (typeof val === 'string') { __rpcCharge(state, val.length); return val; }
     if (typeof val === 'bigint') { __rpcCharge(state, ((__rpcBigIntToStr(val, 16).length + 1) >> 1) + 8); return val; }
     if (val === null || typeof val !== 'object') { __rpcCharge(state, 8); return val; }
     if (depth > 64) throw new __rpcErrorCtor("Maximum call stack size exceeded");
     if (__rpcSetHas(ancestors, val)) throw new __rpcErrorCtor("Converting circular structure to JSON");
-    if (__rpcMapHas(seen, val)) return __rpcMapGet(seen, val);
     if (++state.nodes > 50000) throw new __rpcErrorCtor("QuotaExceededError: RPC argument node limit exceeded.");
-    let abLen = -1;
-    try { abLen = __rpcAbByteLen(val); } catch { /* not ArrayBuffer */ }
-    if (abLen >= 0) {
-      __rpcCharge(state, abLen + 8);
-      const abCopy = new __rpcAbCtor(abLen);
-      __rpcTaSet(new __rpcU8Ctor(abCopy), new __rpcU8Ctor(val, 0, abLen));
-      __rpcMapSet(seen, val, abCopy);
-      return abCopy;
-    }
-    if (__rpcSabByteLen) {
-      let sabLen = -1;
-      try { sabLen = __rpcSabByteLen(val); } catch { /* not SharedArrayBuffer */ }
-      if (sabLen >= 0) throw new __rpcErrorCtor("QuotaExceededError: SharedArrayBuffer is not permitted in RPC arguments.");
-    }
-    if (__rpcIsView(val)) return __rpcMeasureView(val, seen, state);
-    try { const ts = __rpcDateGetTime(val); __rpcCharge(state, 8); return new __rpcDateCtor(ts); } catch { /* not Date */ }
-    try {
-      const src = __rpcRegExpSrc(val);
-      const fl = __rpcRegExpFlags(val);
-      __rpcCharge(state, src.length + fl.length + 8);
-      const reCopy = new __rpcRegExpCtor(src, fl);
-      __rpcMapSet(seen, val, reCopy);
-      return reCopy;
-    } catch { /* not RegExp */ }
-    const col = __rpcCloneCollection(val, seen, ancestors, state, depth);
-    if (col !== null) return col;
     if (__rpcIsArray(val)) {
       if (val.length > 50000) throw new __rpcErrorCtor("QuotaExceededError: RPC argument array length limit exceeded.");
       const arr = [];
-      __rpcMapSet(seen, val, arr);
       __rpcSetAdd(ancestors, val);
       try {
         for (let i = 0; i < val.length; i++) {
           const item = val[i];
-          const clonedItem = __rpcCloneAndMeasure(item, seen, ancestors, state, depth + 1);
+          const clonedItem = __rpcCloneAndMeasure(item, ancestors, state, depth + 1);
           __rpcDefineProp(arr, i, { value: clonedItem, enumerable: true, writable: true, configurable: true });
         }
       } finally { __rpcSetDelete(ancestors, val); }
       return arr;
     }
+    if (__rpcIsView(val)) return __rpcMeasureView(val, state);
+    const matched = __rpcFindBuiltinProto(val);
+    if (matched !== null) {
+      const special = __rpcCloneSpecial(val, matched, ancestors, state, depth);
+      if (special !== __rpcSentinel) return special;
+    }
     const out = {};
-    __rpcMapSet(seen, val, out);
     __rpcSetAdd(ancestors, val);
     try {
       const keys = __rpcObjKeys(val);
@@ -273,7 +315,7 @@ function buildRpcCloneSnippet(): string {
         const k = keys[i];
         __rpcCharge(state, k.length);
         const rawVal = val[k];
-        const clonedVal = __rpcCloneAndMeasure(rawVal, seen, ancestors, state, depth + 1);
+        const clonedVal = __rpcCloneAndMeasure(rawVal, ancestors, state, depth + 1);
         __rpcDefineProp(out, k, { value: clonedVal, enumerable: true, writable: true, configurable: true });
       }
     } finally { __rpcSetDelete(ancestors, val); }
@@ -319,7 +361,7 @@ export function buildRpcWrapperSnippet(
       }
       const __argState = { bytes: 0, nodes: 0 };
       try {
-        const __safeArgs = __rpcCloneAndMeasure(args, new __rpcMap(), new __rpcSet(), __argState, 0);
+        const __safeArgs = __rpcCloneAndMeasure(args, new __rpcSet(), __argState, 0);
         if ((__rpcTotalArgBytes + __argState.bytes) > __MAX_TOTAL_RPC_ARG_BYTES) {
           throw new __rpcErrorCtor("QuotaExceededError: RPC argument size limit exceeded.");
         }
@@ -369,9 +411,8 @@ function buildBoundedErrorCatchSnippet(): string {
       } catch { /* ignore */ }
       try {
         const __errName = typeof __ivm_err === "object" && __ivm_err !== null ? __ivm_err.name : undefined;
-        if (typeof __errName === "string" && __errName.length <= 128) {
-          __ivmDefineProp(__wrappedErr, "name", { value: __errName, writable: true, enumerable: false, configurable: true });
-        }
+        const __safeName = typeof __errName === "string" && __errName.length <= 128 ? __errName : "Error";
+        __ivmDefineProp(__wrappedErr, "name", { value: __safeName, writable: true, enumerable: false, configurable: true });
       } catch { /* ignore */ }
       throw __wrappedErr;
     }`;
@@ -405,7 +446,7 @@ export function buildWrappedSandboxCode(
       if (__ivm_res === undefined) return undefined;
       const __ivm_json = __ivmJsonStringify(__ivm_res, (_k, v) => {
         if (typeof v === "bigint") return v.toString();
-        if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
+        if (v instanceof __ivmError) return { name: v.name, message: v.message, stack: v.stack };
         if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
           return "[Unresolved Promise — use await]";
         }
