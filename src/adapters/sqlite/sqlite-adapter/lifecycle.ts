@@ -174,29 +174,32 @@ export async function disconnectSqliteDatabase(
   config: SqliteConfig | null,
 ): Promise<void> {
   const targetPath = config?.filePath ?? config?.connectionString;
-  if (
-    targetPath &&
-    targetPath !== ":memory:" &&
-    !fallbackInMemoryDbs.has(db)
-  ) {
-    try {
-      const fs = await import("fs");
-      const data = db.export();
-      await fs.promises.writeFile(targetPath, Buffer.from(data));
-      log.info(`Saved database to: ${redactString(targetPath)}`, {
-        code: "SQLITE_DISCONNECT",
-      });
-    } catch (saveErr: unknown) {
-      const saveMsg = redactString(
-        saveErr instanceof Error ? saveErr.message : String(saveErr),
-      );
-      log.error(`Could not save database to file: ${saveMsg}`, {
-        code: "SQLITE_SAVE_FAILED",
-      });
+  try {
+    if (
+      targetPath &&
+      targetPath !== ":memory:" &&
+      !fallbackInMemoryDbs.has(db)
+    ) {
+      try {
+        const fs = await import("fs");
+        const data = db.export();
+        await fs.promises.writeFile(targetPath, Buffer.from(data));
+        log.info(`Saved database to: ${redactString(targetPath)}`, {
+          code: "SQLITE_DISCONNECT",
+        });
+      } catch (saveErr: unknown) {
+        const saveMsg = redactString(
+          saveErr instanceof Error ? saveErr.message : String(saveErr),
+        );
+        log.error(`Could not save database to file: ${saveMsg}`, {
+          code: "SQLITE_SAVE_FAILED",
+        });
+      }
     }
+  } finally {
+    db.close();
+    fallbackInMemoryDbs.delete(db);
   }
-
-  db.close();
   log.info("Disconnected from SQLite database", {
     code: "SQLITE_DISCONNECT",
   });

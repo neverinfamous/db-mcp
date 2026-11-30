@@ -14,14 +14,14 @@
  */
 
 import type { ToolDefinition, RequestContext } from "../types/index.js";
-import { type AuditInterceptor, executeWithToolMetrics } from "../audit/interceptor.js";
+import type { AuditInterceptor } from "../audit/interceptor.js";
 import type { ApiBindings, ApiBindingFn } from "./types.js";
 import { buildProgressContext, sendProgress } from "../utils/progress-utils.js";
 import { METHOD_ALIASES, GROUP_EXAMPLES, GROUP_PREFIX_MAP, KEEP_PREFIX_GROUPS } from "./api-constants.js";
-import { scopesGrantToolAccess } from "../auth/scopes/enforcement.js";
-import { formatHandlerError, AuthorizationError } from "../utils/errors/index.js";
-import { normalizeParams } from "./normalization/index.js";
-import { runInReadonlyContext } from "./readonly-context.js";
+import {
+  createBoundMethod,
+  createScopeDeniedStub,
+} from "./api-binding-helpers.js";
 
 export interface SqliteApiOptions {
   /** Whether execution is restricted to read-only operations */
@@ -67,131 +67,6 @@ const ALIASES_WITH_CUSTOM_NORMALIZATION = new Set([
   "cumeDist", "windowCumeDist",
   "upper", "uppercase", "toUpper", "toUpperCase", "lower", "lowercase", "toLower", "toLowerCase",
 ]);
-
-function buildScopeDeniedError(
-  toolName: string,
-  includeSuggestion: boolean,
-): AuthorizationError {
-  return new AuthorizationError(
-    `Forbidden: Required scope for tool '${toolName}' not granted.`,
-    "INSUFFICIENT_SCOPE",
-    includeSuggestion
-      ? {
-          suggestion:
-            "Authenticate with a token granting the required scope (read < write < admin).",
-        }
-      : undefined,
-  );
-}
-
-async function executeScopeDeniedCall(
-  toolName: string,
-  args: unknown[],
-  baseContext: RequestContext | undefined,
-  auditInterceptor: AuditInterceptor | null,
-  includeSuggestion: boolean,
-): Promise<unknown> {
-  const argsPayload =
-    args.length === 1 ? args[0] : args.length > 1 ? args : {};
-  const requestId = baseContext?.requestId ?? crypto.randomUUID();
-  const denyFn = (): Promise<unknown> =>
-    Promise.resolve(
-      formatHandlerError(buildScopeDeniedError(toolName, includeSuggestion)),
-    );
-
-  if (auditInterceptor !== null) {
-    return await auditInterceptor.around(
-      toolName,
-      argsPayload,
-      requestId,
-      denyFn,
-      { skipSnapshot: true },
-    );
-  }
-
-  return await executeWithToolMetrics(toolName, argsPayload, denyFn);
-}
-
-function createScopeDeniedStub(
-  toolName: string,
-  baseContext: RequestContext | undefined,
-  auditInterceptor: AuditInterceptor | null,
-): ApiBindingFn {
-  return (...args: unknown[]) =>
-    executeScopeDeniedCall(toolName, args, baseContext, auditInterceptor, true);
-}
-
-function buildInvocationContext(
-  baseContext: RequestContext | undefined,
-  isReadonly: boolean,
-): RequestContext {
-  const context: RequestContext = {
-    timestamp: baseContext?.timestamp ?? new Date(),
-    requestId: baseContext?.requestId ?? crypto.randomUUID(),
-    isCodeMode: true,
-    ...(isReadonly ? { readonly: true } : {}),
-  };
-  if (baseContext?.server !== undefined) context.server = baseContext.server;
-  if (baseContext?.progressToken !== undefined) {
-    context.progressToken = baseContext.progressToken;
-  }
-  if (baseContext?.auth !== undefined) context.auth = baseContext.auth;
-  if (baseContext?.clientIp !== undefined) {
-    context.clientIp = baseContext.clientIp;
-  }
-  return context;
-}
-
-function createBoundMethod(
-  groupName: string,
-  invokedName: string,
-  tool: ToolDefinition,
-  baseContext: RequestContext | undefined,
-  isReadonly: boolean,
-  auditInterceptor: AuditInterceptor | null,
-): ApiBindingFn {
-  return async (...args: unknown[]) => {
-    try {
-      if (
-        baseContext?.auth !== undefined &&
-        !scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)
-      ) {
-        return await executeScopeDeniedCall(
-          tool.name,
-          args,
-          baseContext,
-          auditInterceptor,
-          false,
-        );
-      }
-
-      const normalizedParams =
-        normalizeParams(invokedName, args, groupName) ?? {};
-      const context = buildInvocationContext(baseContext, isReadonly);
-      const invokeHandler = (): Promise<unknown> =>
-        isReadonly
-          ? runInReadonlyContext(() => tool.handler(normalizedParams, context))
-          : tool.handler(normalizedParams, context);
-
-      if (auditInterceptor !== null) {
-        return await auditInterceptor.around(
-          tool.name,
-          normalizedParams,
-          context.requestId,
-          invokeHandler,
-        );
-      }
-
-      return await executeWithToolMetrics(
-        tool.name,
-        normalizedParams,
-        invokeHandler,
-      );
-    } catch (error: unknown) {
-      return formatHandlerError(error);
-    }
-  };
-}
 
 function attachGroupAliases(
   api: GroupApiRecord,

@@ -356,7 +356,7 @@ async function handleDump(
     input = isCodeMode
       ? SqlDumpCodeModeValidationSchema.parse(params)
       : SqlDumpValidationSchema.parse(params);
-    assertWriteAllowedInContext("sqlite_dump");
+    assertWriteAllowedInContext("sqlite_dump", context.readonly);
   } catch (error: unknown) {
     return formatHandlerError(error);
   }

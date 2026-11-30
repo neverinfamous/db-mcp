@@ -1,6 +1,11 @@
 import type { PositionalNormalizationState } from "../../types.js";
 import { isMapLikeValue, isSetLikeValue, isSetOrMap, mapToRecord } from "../../primitives.js";
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasAnyDirtyContainerInValue,
+  hasDirtyObjectContainer,
+  isDirtyMapContainer,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { resolveDropPositionalMapping } from "./drop-index-trigger-table.js";
 
 const cleanIdStr = (v: unknown): string =>
@@ -179,6 +184,14 @@ function normalizeCreateTableColSpec(args: unknown[], colsArgIdx: number): void 
     typeof rawColsCandidate !== "object" ||
     Array.isArray(rawColsCandidate) ||
     isSetLikeValue(rawColsCandidate)
+  ) {
+    return;
+  }
+  if (
+    isDirtyMapContainer(rawColsCandidate) ||
+    (isRecord(rawColsCandidate) &&
+      (hasDirtyObjectContainer(rawColsCandidate) ||
+        hasAnyDirtyContainerInValue(rawColsCandidate)))
   ) {
     return;
   }

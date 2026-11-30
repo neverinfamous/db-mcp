@@ -10,16 +10,30 @@ import {
   isSetOrMap,
 } from "../../utils/conditions-polymorphism.js";
 import {
+  FORBIDDEN_PROTOTYPE_KEYS,
+  hasAnyDirtyContainerInValue,
+  hasDirtyObjectContainer,
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
+  isDirtyMapContainer,
+  isDirtySetContainer,
   isPlainZeroArgObject,
+  preserveDirtyObjectKeys,
 } from "../../utils/type-guards.js";
 
 export {
+  FORBIDDEN_PROTOTYPE_KEYS,
   applyConditionPolymorphism,
+  hasAnyDirtyContainerInValue,
+  hasDirtyObjectContainer,
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isBinaryOrDateValue,
+  isDirtyMapContainer,
+  isDirtySetContainer,
   isPlainZeroArgObject,
   isSetOrMap,
+  preserveDirtyObjectKeys,
 };
 
 export function isMapLikeValue(
@@ -200,54 +214,20 @@ export function mergeZeroArgOptions(
   return merged;
 }
 
-/** Detect dirty Map containers passed to migration, geo, or vector Code Mode methods. */
+/** Detect dirty Map containers passed to Code Mode methods. */
 export function isDirtyMigrationMap(
-  groupName: string | undefined,
+  _groupName: string | undefined,
   mapVal: unknown,
 ): boolean {
-  if (
-    (groupName !== "migration" && groupName !== "geo" && groupName !== "vector") ||
-    !isMapLikeValue(mapVal)
-  ) {
-    return false;
-  }
-  if (
-    hasExtraContainerProperties(mapVal, false) ||
-    Object.getOwnPropertySymbols(mapVal).length > 0
-  ) {
-    return true;
-  }
-  for (const [k, v] of mapVal) {
-    if (
-      typeof k === "symbol" ||
-      typeof k === "function" ||
-      (typeof k === "object" && k !== null) ||
-      (typeof k === "string" &&
-        ["__proto__", "constructor", "prototype"].includes(k)) ||
-      typeof v === "symbol" ||
-      typeof v === "function"
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return isDirtyMapContainer(mapVal);
 }
 
-/** Detect symbol, non-plain prototype, or forbidden prototype own keys on migration, geo, or vector objects. */
+/** Detect symbol, non-plain prototype, or forbidden prototype own keys on Code Mode objects. */
 export function hasDirtyMigrationObjectKeys(
-  groupName: string | undefined,
+  _groupName: string | undefined,
   obj: object,
 ): boolean {
-  if (groupName !== "migration" && groupName !== "geo" && groupName !== "vector") {
-    return false;
-  }
-  return (
-    Object.getOwnPropertySymbols(obj).length > 0 ||
-    ((groupName === "geo" || groupName === "vector") && !isPlainZeroArgObject(obj)) ||
-    ["__proto__", "constructor", "prototype"].some((k) =>
-      Object.hasOwn(obj, k),
-    )
-  );
+  return hasDirtyObjectContainer(obj);
 }
 
 /** Normalize a single argument passed to a zero-arg Code Mode method without unwrapping non-plain prototypes. */

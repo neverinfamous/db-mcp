@@ -274,8 +274,16 @@ function resolveE2eBadge(
     );
     return { failed: false };
   }
+  if (pwRes.data.unexpected > 0) {
+    console.error(
+      `Playwright E2E run failed: ${String(pwRes.data.unexpected)} unexpected failure(s).`,
+    );
+    return { failed: true };
+  }
+  const flakySuffix =
+    pwRes.data.flaky > 0 ? `, ${String(pwRes.data.flaky)} flaky` : "";
   console.log(
-    `Playwright E2E summary: ${String(pwRes.data.passing)} passing, ${String(pwRes.data.skipped)} skipped`,
+    `Playwright E2E summary: ${String(pwRes.data.passing)} passing, ${String(pwRes.data.skipped)} skipped${flakySuffix}`,
   );
   return {
     badge: `![E2E](https://img.shields.io/badge/E2E-${String(pwRes.data.passing)}%20passing%20%C2%B7%20${String(pwRes.data.skipped)}%20skipped-blue.svg)`,

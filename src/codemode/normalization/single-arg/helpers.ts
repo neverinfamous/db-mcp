@@ -6,7 +6,8 @@ import { ValidationError } from "../../../utils/errors/index.js";
 import {
   applyConditionPolymorphism,
   applyMethodAliasDefaults,
-  hasDirtyMigrationObjectKeys,
+  hasAnyDirtyContainerInValue,
+  hasDirtyObjectContainer,
   isUnknownArray,
 } from "../primitives.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
@@ -100,7 +101,9 @@ export function handleObjectSingleArg(
   groupName: string | undefined,
   preserveFilter: boolean,
 ): unknown {
-  if (hasDirtyMigrationObjectKeys(groupName, arg)) return arg;
+  if (hasDirtyObjectContainer(arg) || hasAnyDirtyContainerInValue(arg)) {
+    return arg;
+  }
   const preserveSnake = isPreserveSnakeConflictMethod(methodName, scopedKey, groupName);
   const normalized: Record<string, unknown> = preserveSnake
     ? normalizeVacuumDumpObjectArg(arg)

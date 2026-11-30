@@ -35,7 +35,7 @@ import { getPromptDefinitions } from "./prompts/index.js";
 // Query execution logic (extracted for modularity)
 import { executeRead, executeWrite, executeGeneral } from "./query-executor.js";
 
-import { isDDL } from "../sqlite-helpers.js";
+import { isDDL, stripSqlComments } from "../sqlite-helpers.js";
 import { isReadOnlySqlStatement } from "../query-validation.js";
 import {
   assertWriteAllowedInContext,
@@ -111,7 +111,13 @@ export class SqliteAdapter extends DatabaseAdapter {
     if (this.db) {
       const db = this.db;
       this.db = null;
-      await disconnectSqliteDatabase(db, this.config);
+      try {
+        await disconnectSqliteDatabase(db, this.config);
+      } finally {
+        this.schemaManager = null;
+      }
+    } else {
+      this.schemaManager = null;
     }
   }
 
@@ -477,7 +483,7 @@ export class SqliteAdapter extends DatabaseAdapter {
 
   private invalidateCacheIfDdl(sql: string): void {
     if (!isDDL(sql)) return;
-    const match = DDL_NAME_REGEX.exec(sql);
+    const match = DDL_NAME_REGEX.exec(stripSqlComments(sql));
     if (match?.[1] && this.schemaManager) {
       this.schemaManager.clearTableCache(match[1]);
     } else {

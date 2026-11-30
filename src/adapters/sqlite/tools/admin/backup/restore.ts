@@ -8,6 +8,7 @@ import {
   formatHandlerError,
   ValidationError,
 } from "../../../../../utils/errors/index.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import {
   buildProgressContext,
   sendProgress,
@@ -27,6 +28,7 @@ import { logger } from "../../../../../utils/logger/index.js";
 import {
   setNativeUnsafeMode,
   resolveRestoreSourcePath,
+  assertPathNotSameAsAttachedDbs,
   restoreSystemTables,
 } from "./restore-helpers.js";
 import {
@@ -232,6 +234,7 @@ async function handleRestore(
     input = isCodeMode
       ? RestoreCodeModeValidationSchema.parse(params)
       : RestoreValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_restore", context.readonly);
   } catch (error: unknown) {
     return { ...formatHandlerError(error), sourcePath: "" };
   }
@@ -254,8 +257,14 @@ async function handleRestore(
 
   let escapedPath: string;
   try {
-    escapedPath = resolveRestoreSourcePath(input.sourcePath, adapter);
+    const resolved = resolveRestoreSourcePath(input.sourcePath, adapter);
+    escapedPath = resolved.escapedPath;
     assertNoActiveTransaction(adapter, "restore");
+    await assertPathNotSameAsAttachedDbs(
+      adapter,
+      resolved.resolvedPath,
+      "Source path cannot be the same as an attached database.",
+    );
   } catch (error: unknown) {
     return { ...formatHandlerError(error), sourcePath: input.sourcePath };
   }

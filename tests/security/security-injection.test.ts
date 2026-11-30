@@ -16,6 +16,11 @@ import {
   sanitizeColumnRef,
   quoteIdentifier,
 } from "../../src/utils/index.js";
+import { buildWhereClause } from "../../src/utils/where-clause.js";
+import {
+  WhereConditionSchema,
+  OptionalWhereConditionsSchema,
+} from "../../src/adapters/sqlite/schemas/where.js";
 
 describe("Security: WHERE Clause Validation", () => {
   describe("validateWhereClause", () => {
@@ -423,6 +428,57 @@ describe("Security: Identifier Validation", () => {
 
     it("should escape identifiers with embedded special characters", () => {
       expect(quoteIdentifier('my"table')).toBe('"my""table"');
+    });
+  });
+
+  describe("Pass 2 regressions: WHERE injection, parenthesization & strict schema", () => {
+    it("rejects UNION/INTERSECT/EXCEPT/VALUES/ORDER BY/LIMIT/OFFSET clause injection while allowing quoted text (P2-A-H1)", () => {
+      expect(() => sanitizeWhereClause("id = 1 UNION ALL VALUES (99)")).toThrow(
+        UnsafeWhereClauseError,
+      );
+      expect(() => sanitizeWhereClause("id = 1 INTERSECT SELECT 1")).toThrow(
+        UnsafeWhereClauseError,
+      );
+      expect(() => sanitizeWhereClause("id = 1 EXCEPT VALUES (2)")).toThrow(
+        UnsafeWhereClauseError,
+      );
+      expect(() => sanitizeWhereClause("1=1 ORDER BY 1 LIMIT 5")).toThrow(
+        UnsafeWhereClauseError,
+      );
+      expect(() =>
+        sanitizeWhereClause("note = 'ORDER BY 1 LIMIT 2 OFFSET 3'"),
+      ).not.toThrow();
+
+      const built = buildWhereClause(undefined, "a = 1 OR b = 2");
+      expect(built.sql).toBe("(a = 1 OR b = 2)");
+      expect(
+        buildWhereClause(
+          [{ column: "a = 1 OR b = 2", operator: "=", value: 1, isExpression: true }],
+          undefined,
+        ).sql,
+      ).toBe("(a = 1 OR b = 2) = ?");
+    });
+
+    it("rejects strict extra keys, dirty containers, and forbidden prototype keys in WhereCondition schemas (P2-B-M1)", () => {
+      expect(
+        WhereConditionSchema.safeParse({
+          column: "id",
+          operator: "=",
+          value: 1,
+          extraField: true,
+        }).success,
+      ).toBe(false);
+      expect(
+        WhereConditionSchema.safeParse({
+          column: "id",
+          operator: "=",
+          value: 1,
+          [Symbol("s")]: 1,
+        }).success,
+      ).toBe(false);
+      const protoCond = JSON.parse('{"id":1,"__proto__":{"polluted":1}}') as unknown;
+      expect(OptionalWhereConditionsSchema.safeParse(protoCond).success).toBe(false);
+      expect(OptionalWhereConditionsSchema.safeParse({ constructor: "bad" }).success).toBe(false);
     });
   });
 });

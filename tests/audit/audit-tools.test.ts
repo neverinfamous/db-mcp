@@ -1258,6 +1258,12 @@ describe("Audit Backup Tool Hardening", () => {
           'CREATE TRIGGER tr AFTER UPDATE OF "BEGIN" ON other_db.tbl BEGIN SELECT 1; END',
         ),
       ).toThrow();
+      expect(() =>
+        validateDdl("CREATE TABLE 'other'.tbl (id INT);"),
+      ).toThrow(/target a specific database/);
+      expect(() =>
+        validateDdl("CREATE TRIGGER tr AFTER INSERT ON 'other'.tbl BEGIN SELECT 1; END"),
+      ).toThrow(/target a specific database/);
     });
   });
 });

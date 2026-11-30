@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { isRecord } from "../../../utils/type-guards.js";
+import {
+  hasDirtyObjectContainer,
+  hasExtraContainerProperties,
+  hasForbiddenOwnKey,
+  isDirtyMapContainer,
+  isDirtySetContainer,
+  isRecord,
+} from "../../../utils/type-guards.js";
 import {
   isMapLike,
   isSetLike,
@@ -106,48 +113,66 @@ const normalizeConditionRecord = (
 };
 
 const normalizeConditionItem = (item: unknown): unknown => {
+  if (isDirtyMapContainer(item) || isDirtySetContainer(item)) {
+    return null;
+  }
   const resolvedItem: unknown = isMapLike(item) ? mapLikeToRecord(item) : item;
   if (isRecord(resolvedItem)) {
-    return normalizeConditionRecord(resolvedItem);
+    if (hasDirtyObjectContainer(resolvedItem)) {
+      return null;
+    }
+    const normalized = normalizeConditionRecord(resolvedItem);
+    if (
+      typeof normalized["value"] === "object" &&
+      normalized["value"] !== null &&
+      Array.isArray(normalized["value"]) &&
+      (hasExtraContainerProperties(normalized["value"], true) ||
+        hasForbiddenOwnKey(normalized["value"]))
+    ) {
+      return null;
+    }
+    return normalized;
   }
   return item;
 };
 
 export const WhereConditionSchema = z.preprocess(
   normalizeConditionItem,
-  z.object({
-    column: z
-      .string()
-      .min(1, "Column name cannot be empty")
-      .refine((c) => c.trim().length > 0, {
-        message: "Column name cannot be empty",
-      })
-      .describe("Column name or expression to apply the condition against"),
-    operator: z.preprocess(
-      coerceOperator,
-      z.enum([
-        "=",
-        "!=",
-        ">",
-        ">=",
-        "<",
-        "<=",
-        "LIKE",
-        "IN",
-        "NOT IN",
-        "IS",
-        "IS NOT",
-        "NOT LIKE",
-      ]),
-    ).describe("SQL operator to use for the condition"),
-    value: z
-      .unknown()
-      .refine((v): boolean => v !== undefined, {
-        message: "Condition value cannot be undefined (use null for SQL NULL)",
-      })
-      .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
-    isExpression: z.boolean().optional().describe("If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted"),
-  }),
+  z
+    .object({
+      column: z
+        .string()
+        .min(1, "Column name cannot be empty")
+        .refine((c) => c.trim().length > 0, {
+          message: "Column name cannot be empty",
+        })
+        .describe("Column name or expression to apply the condition against"),
+      operator: z.preprocess(
+        coerceOperator,
+        z.enum([
+          "=",
+          "!=",
+          ">",
+          ">=",
+          "<",
+          "<=",
+          "LIKE",
+          "IN",
+          "NOT IN",
+          "IS",
+          "IS NOT",
+          "NOT LIKE",
+        ]),
+      ).describe("SQL operator to use for the condition"),
+      value: z
+        .unknown()
+        .refine((v): boolean => v !== undefined, {
+          message: "Condition value cannot be undefined (use null for SQL NULL)",
+        })
+        .describe("Value to compare against. Use arrays for IN/NOT IN operators"),
+      isExpression: z.boolean().optional().describe("If true, the column is treated as an expression (e.g., json_extract(...)) and is not quoted"),
+    })
+    .strict(),
 );
 
 export type WhereCondition = z.infer<typeof WhereConditionSchema>;
@@ -170,6 +195,9 @@ export const normalizeConditions = (val: unknown): unknown => {
       return val;
     }
   }
+  if (isDirtySetContainer(parsed) || isDirtyMapContainer(parsed)) {
+    return null;
+  }
   if (isSetLike(parsed)) {
     parsed = Array.from(parsed);
   }
@@ -177,21 +205,35 @@ export const normalizeConditions = (val: unknown): unknown => {
     parsed = mapLikeToRecord(parsed);
   }
   if (Array.isArray(parsed)) {
+    if (hasExtraContainerProperties(parsed, true) || hasForbiddenOwnKey(parsed)) {
+      return null;
+    }
     return parsed.map(normalizeConditionItem);
   }
   if (isRecord(parsed)) {
+    if (hasDirtyObjectContainer(parsed)) {
+      return null;
+    }
     const normalized = normalizeConditionRecord(parsed);
     if ("column" in normalized && "operator" in normalized) {
       return [normalized];
     }
-    return Object.entries(normalized)
-      .filter(([column]) => !FORBIDDEN_WHERE_KEYS.has(column))
-      .map(([column, value]) => {
+    const entries = Object.entries(normalized);
+    if (entries.some(([column]) => FORBIDDEN_WHERE_KEYS.has(column))) {
+      return null;
+    }
+    return entries.map(([column, value]) => {
+      if (isDirtySetContainer(value) || isDirtyMapContainer(value)) {
+        return null;
+      }
       if (
         isRecord(value) &&
         !Buffer.isBuffer(value) &&
         ("operator" in value || "op" in value)
       ) {
+        if (hasDirtyObjectContainer(value)) {
+          return null;
+        }
         const valKeys = Object.keys(value);
         if (
           valKeys.length > 0 &&

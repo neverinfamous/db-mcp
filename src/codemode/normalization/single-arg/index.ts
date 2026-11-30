@@ -8,8 +8,10 @@ import { ValidationError } from "../../../utils/errors/index.js";
 import {
   applyMethodAliasDefaults,
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isBinaryOrDateValue,
-  isDirtyMigrationMap,
+  isDirtyMapContainer,
+  isDirtySetContainer,
   isMapLikeValue,
   isSetLikeValue,
   isZeroArgMethod,
@@ -35,6 +37,9 @@ function shouldUnwrapSetArg(
   groupName: string | undefined,
   paramMapping: string | string[] | undefined,
 ): boolean {
+  if (hasExtraContainerProperties(arg, false) || hasForbiddenOwnKey(arg)) {
+    return false;
+  }
   if (groupName === "admin" || groupName === "schema" || CSV_ADMIN_METHODS.has(methodName)) {
     return true;
   }
@@ -85,7 +90,7 @@ function unwrapSingleContainerArg(
     paramMapping !== "json" &&
     !["valid", "pretty", "format", "prettyPrint"].includes(methodName) &&
     !["json.valid", "json.pretty", "json.format", "json.prettyPrint"].includes(scopedKey ?? "") &&
-    !isDirtyMigrationMap(groupName, unwrapped)
+    !isDirtyMapContainer(unwrapped)
   ) {
     unwrapped = mapToRecord(unwrapped);
   }
@@ -94,7 +99,7 @@ function unwrapSingleContainerArg(
     if (setArr.length === 0) return {};
     if (setArr.length === 1) {
       const single = setArr[0] ?? {};
-      return isMapLikeValue(single) && !isDirtyMigrationMap(groupName, single)
+      return isMapLikeValue(single) && !isDirtyMapContainer(single)
         ? mapToRecord(single)
         : single;
     }
@@ -200,6 +205,9 @@ export function normalizeSingleArg(
   if (adminSingleArg.handled) return adminSingleArg.value;
 
   const unwrapped = unwrapSingleContainerArg(arg, methodName, scopedKey, groupName, paramMapping);
+  if (isDirtyMapContainer(unwrapped) || isDirtySetContainer(unwrapped)) {
+    return unwrapped;
+  }
   if (unwrapped === null || isBinaryOrDateValue(unwrapped)) {
     return handleBinaryDateOrSetSingleArg(
       unwrapped, methodName, scopedKey, groupName, paramMapping,

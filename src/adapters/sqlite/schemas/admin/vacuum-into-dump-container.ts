@@ -185,6 +185,8 @@ export const normalizeVacuumIntoDumpObjectRecord = (
       defineSafeVacuumDumpProp(normalized, camelKey, value);
     } else if (existingSkip && !nextSkip) {
       defineSafeVacuumDumpProp(normalized, camelKey, value);
+    } else if (existing === null && nextSkip && typeof value === "string") {
+      defineSafeVacuumDumpProp(normalized, camelKey, value);
     } else if (!nextSkip && !Object.is(existing, value)) {
       defineSafeVacuumDumpProp(normalized, rawKey, value);
     }

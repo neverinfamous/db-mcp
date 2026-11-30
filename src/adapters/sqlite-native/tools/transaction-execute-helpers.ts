@@ -10,6 +10,7 @@ import {
   type ErrorResponse,
 } from "../../../utils/errors/index.js";
 import { validateQuery } from "../../query-validation.js";
+import { logger } from "../../../utils/logger/index.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
 
 export interface StatementResultItem {
@@ -226,8 +227,15 @@ export function finalizeActiveTransaction(
   if (savepointCreated) {
     try {
       adapter.releaseSavepoint(savepointName);
-    } catch {
-      // Ignore if savepoint was already released or rolled back
+    } catch (releaseErr: unknown) {
+      const msg =
+        releaseErr instanceof Error ? releaseErr.message : String(releaseErr);
+      if (!/no such savepoint/i.test(msg)) {
+        logger.warn(`Failed to release savepoint '${savepointName}': ${msg}`, {
+          module: "SQLITE",
+          operation: "transactionExecute",
+        });
+      }
     }
   }
 }

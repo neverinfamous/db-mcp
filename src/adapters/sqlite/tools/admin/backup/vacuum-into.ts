@@ -6,6 +6,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { adminFs } from "../../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -18,7 +19,10 @@ import {
 } from "../../../../../utils/index.js";
 import { getUnsafeWin32PathReason } from "../../../../../utils/validate-path.js";
 import { assertNoActiveTransaction } from "./attached-check.js";
-import { validateCleanSchemaIdentifier } from "./restore-helpers.js";
+import {
+  isSameFileOrRealpath,
+  validateCleanSchemaIdentifier,
+} from "./restore-helpers.js";
 import {
   VacuumIntoCopyCodeModeValidationSchema,
   VacuumIntoCopySchema,
@@ -27,47 +31,7 @@ import {
 } from "../../../schemas/admin.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 
-function normalizeComparePath(filePath: string): string {
-  return process.platform === "win32" ? filePath.toLowerCase() : filePath;
-}
-
-function resolveCanonicalPathForCompare(targetPath: string): string {
-  try {
-    return fsSync.realpathSync(targetPath);
-  } catch {
-    try {
-      const parentReal = fsSync.realpathSync(nodePath.dirname(targetPath));
-      return nodePath.join(parentReal, nodePath.basename(targetPath));
-    } catch {
-      return nodePath.resolve(targetPath);
-    }
-  }
-}
-
-/** Compare two paths by resolved path, realpath, and inode/device equivalence across symlinks & hardlinks. */
-export function isSameFileOrRealpath(pathA: string, pathB: string): boolean {
-  const resolvedA = nodePath.resolve(pathA);
-  const resolvedB = nodePath.resolve(pathB);
-  if (normalizeComparePath(resolvedA) === normalizeComparePath(resolvedB)) {
-    return true;
-  }
-  const canonicalA = resolveCanonicalPathForCompare(resolvedA);
-  const canonicalB = resolveCanonicalPathForCompare(resolvedB);
-  if (normalizeComparePath(canonicalA) === normalizeComparePath(canonicalB)) {
-    return true;
-  }
-  const statA = fsSync.statSync(resolvedA, { throwIfNoEntry: false });
-  const statB = fsSync.statSync(resolvedB, { throwIfNoEntry: false });
-  return (
-    statA !== undefined &&
-    statB !== undefined &&
-    statA.isFile() &&
-    statB.isFile() &&
-    statA.ino !== 0 &&
-    statA.dev === statB.dev &&
-    statA.ino === statB.ino
-  );
-}
+export { isSameFileOrRealpath };
 
 function checkOutputPathSyntax(targetPath: string): string | undefined {
   if (targetPath.includes("\0")) {
@@ -327,10 +291,11 @@ async function executeVacuumInto(
 
     let sizeBytes: number | undefined;
     try {
-      const { stat } = await import("node:fs/promises");
+      const { chmod, stat } = await import("node:fs/promises");
+      await chmod(resolvedPath, 0o600);
       sizeBytes = (await stat(resolvedPath)).size;
     } catch {
-      // File size retrieval is best-effort
+      // Permission tightening and file size retrieval are best-effort
     }
 
     return {
@@ -369,6 +334,7 @@ async function handleVacuumInto(
     input = isCodeMode
       ? VacuumIntoCopyCodeModeValidationSchema.parse(params)
       : VacuumIntoCopyValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_vacuum_into", context.readonly);
   } catch (error: unknown) {
     return formatHandlerError(error);
   }
@@ -388,12 +354,6 @@ async function handleVacuumInto(
     assertNoActiveTransaction(adapter, "vacuum");
   } catch (error: unknown) {
     return { ...formatHandlerError(error), outputPath: input.outputPath };
-  }
-
-  try {
-    assertNoActiveTransaction(adapter, "vacuum");
-  } catch (e: unknown) {
-    return { ...formatHandlerError(e), outputPath: input.outputPath };
   }
 
   const targetResult = await validateVacuumTarget(adapter, input.outputPath);

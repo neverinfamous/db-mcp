@@ -199,15 +199,15 @@ async function unlinkBackupSidecars(resolvedPath: string): Promise<void> {
   );
 }
 
-async function runVacuumFallbackAtomic(
-  adapter: SqliteAdapter,
+async function runAtomicBackupToTarget(
   resolvedPath: string,
+  writeTempFile: (tempPath: string) => Promise<void>,
 ): Promise<void> {
   const fs = await import("node:fs/promises");
   const tempPath = `${resolvedPath}.tmp-${randomBytes(6).toString("hex")}`;
-  const escapedTempPath = tempPath.replace(/'/g, "''");
   try {
-    await adapter.rawQuery(`VACUUM INTO '${escapedTempPath}'`);
+    await writeTempFile(tempPath);
+    await fs.chmod(tempPath, 0o600);
     await unlinkBackupSidecars(resolvedPath);
     await fs.rename(tempPath, resolvedPath);
   } catch (err: unknown) {
@@ -218,6 +218,16 @@ async function runVacuumFallbackAtomic(
     }
     throw err;
   }
+}
+
+async function runVacuumFallbackAtomic(
+  adapter: SqliteAdapter,
+  resolvedPath: string,
+): Promise<void> {
+  await runAtomicBackupToTarget(resolvedPath, async (tempPath) => {
+    const escapedTempPath = tempPath.replace(/'/g, "''");
+    await adapter.rawQuery(`VACUUM INTO '${escapedTempPath}'`);
+  });
 }
 
 async function performBackupWrite(
@@ -250,7 +260,9 @@ async function performBackupWrite(
   }
 
   try {
-    await db.backup(resolvedPath);
+    await runAtomicBackupToTarget(resolvedPath, async (tempPath) => {
+      await db.backup(tempPath);
+    });
   } catch (backupErr: unknown) {
     if (
       backupErr instanceof Error &&
@@ -276,7 +288,7 @@ async function handleBackup(
     input = isCodeMode
       ? BackupCodeModeValidationSchema.parse(params)
       : BackupValidationSchema.parse(params);
-    assertWriteAllowedInContext("sqlite_backup");
+    assertWriteAllowedInContext("sqlite_backup", context.readonly);
   } catch (error: unknown) {
     return { ...formatHandlerError(error), path: "" };
   }

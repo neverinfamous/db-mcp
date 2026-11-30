@@ -12,6 +12,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin, adminFs } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import {
   validateSameDirPath,
   assertSafeIoPath,
@@ -210,6 +211,7 @@ export function createAttachDatabaseTool(
         const input = isCodeMode
           ? AttachDatabaseCodeModeValidationSchema.parse(_params)
           : AttachDatabaseValidationSchema.parse(_params);
+        assertWriteAllowedInContext("sqlite_attach_database", _context.readonly);
         resolvedAlias = input.alias;
         assertValidAttachAlias(input.alias);
 
@@ -284,6 +286,7 @@ export function createDetachDatabaseTool(
         const input = isCodeMode
           ? DetachDatabaseCodeModeValidationSchema.parse(_params)
           : DetachDatabaseValidationSchema.parse(_params);
+        assertWriteAllowedInContext("sqlite_detach_database", _context.readonly);
         resolvedAlias = input.alias;
 
         const aliasLower = input.alias.toLowerCase();

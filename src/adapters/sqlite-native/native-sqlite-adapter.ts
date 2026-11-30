@@ -112,12 +112,17 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
    */
   override disconnect(): Promise<void> {
     if (this.db) {
-      this.db.close();
-      this.db = null;
-      this.connected = false;
-      log.info("Disconnected from native SQLite database", {
-        code: "SQLITE_DISCONNECT",
-      });
+      const db = this.db;
+      try {
+        db.close();
+        log.info("Disconnected from native SQLite database", {
+          code: "SQLITE_DISCONNECT",
+        });
+      } finally {
+        this.db = null;
+        this.schemaManager = null;
+        this.connected = false;
+      }
     }
     return Promise.resolve();
   }

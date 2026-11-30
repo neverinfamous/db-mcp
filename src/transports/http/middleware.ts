@@ -15,6 +15,7 @@ import {
   type HttpTransportState,
 } from "./types.js";
 import { logger } from "../../utils/logger/index.js";
+import { isRecord } from "../../utils/type-guards.js";
 import { createLazyRedisStore } from "./redis-store.js";
 
 // Removed manual getClientIp parsing. We rely natively on Express's req.ip
@@ -121,10 +122,11 @@ function isTrustedProxyRequest(
   req: Request,
   state: HttpTransportState,
 ): boolean {
-  const reqApp = (req as { app?: { get?: (name: string) => unknown } }).app;
+  const rawReqApp: unknown = "app" in req ? req.app : undefined;
+  const reqAppGet = isRecord(rawReqApp) ? rawReqApp["get"] : undefined;
   const getSetting = (key: string): unknown =>
-    typeof reqApp?.get === "function"
-      ? reqApp.get(key)
+    typeof reqAppGet === "function" && isRecord(rawReqApp)
+      ? Reflect.apply(reqAppGet, rawReqApp, [key])
       : typeof state.app?.get === "function"
         ? state.app.get(key)
         : undefined;

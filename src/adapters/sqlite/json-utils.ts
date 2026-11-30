@@ -33,9 +33,6 @@ export interface NormalizationOptions {
 
   /** Coerce string values to numbers/booleans when possible */
   typeCoercion?: boolean;
-
-  /** How to handle duplicate keys: 'last' (default), 'first', 'error' */
-  duplicateKeys?: "last" | "first" | "error";
 }
 
 /**
@@ -46,7 +43,6 @@ export const DEFAULT_NORMALIZATION_OPTIONS: Required<NormalizationOptions> = {
   compact: true,
   unicodeNormalize: true,
   typeCoercion: false,
-  duplicateKeys: "last",
 };
 
 // =============================================================================

@@ -1,7 +1,6 @@
 import type { IndexInfo, SchemaInfo, TableInfo } from "../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
-  quoteIdentifier,
   quoteSingleIdentifier,
   validateIdentifier,
 } from "../../utils/index.js";
@@ -96,7 +95,7 @@ async function queryTableInfoFallback(
 ): Promise<void> {
   try {
     const result = await adapter.executeReadQuery(
-      `PRAGMA table_info(${quoteIdentifier(table)})`,
+      `PRAGMA table_info(${quoteSingleIdentifier(table)})`,
     );
     const tableInfo = tableMap.get(table);
     if (!tableInfo) return;

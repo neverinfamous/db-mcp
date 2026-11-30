@@ -455,6 +455,18 @@ describe("DatabaseAdapter.validateQuery Security", () => {
       ).toBe("DELETE FROM t");
       expect(hasBalancedParentheses("SELECT (1); SELECT (2")).toBe(false);
       expect(hasBalancedParentheses("SELECT '(unbalanced' FROM t")).toBe(true);
+
+      // P2-C-H2 & P2-C-M1 regressions
+      expect(isReadOnlySqlStatement("SELECT load_extension('evil.so')")).toBe(false);
+      expect(isReadOnlySqlStatement("SELECT fts3_tokenizer('simple')")).toBe(false);
+      expect(isReadOnlySqlStatement("SELECT randomblob(100000000)")).toBe(false);
+      expect(isReadOnlySqlStatement("EXPLAIN PRAGMA writable_schema = 1")).toBe(false);
+      expect(isReadOnlySqlStatement("EXPLAIN QUERY PLAN PRAGMA optimize")).toBe(false);
+      expect(isReadOnlySqlStatement("EXPLAIN PRAGMA table_info('users')")).toBe(true);
+      expect(isReadOnlySqlStatement("SELECTX * FROM t")).toBe(false);
+      expect(() =>
+        adapter.testValidateQuery("VACUUM INTO '/tmp/exfil.db'", false),
+      ).toThrow(/Direct VACUUM INTO statements are not allowed/);
     });
   });
 });

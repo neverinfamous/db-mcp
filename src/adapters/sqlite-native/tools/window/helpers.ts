@@ -14,6 +14,7 @@ import {
   validateWindowTableExists,
 } from "./table-column-validation.js";
 import {
+  hasMatchingOuterDelimiters,
   resolveSelectColumns,
   validateOrderByColumns,
   validatePartitionByColumns,
@@ -67,7 +68,7 @@ export function sanitizePartitionBy(
       sanitized.push(quoteTableColumn(col, resolvedTableName));
       continue;
     }
-    const isQuoted = /^["'`[].*["'`\]]$/.test(col);
+    const isQuoted = hasMatchingOuterDelimiters(col);
     if (isQuoted) {
       sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
     } else {
@@ -113,7 +114,7 @@ export function sanitizeOrderByExpr(
     let sanitizedColName: string;
     if (resolvedTableName !== undefined) {
       sanitizedColName = quoteTableColumn(colToken, resolvedTableName);
-    } else if (/^["'`[].*["'`\]]$/.test(colToken)) {
+    } else if (hasMatchingOuterDelimiters(colToken)) {
       sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
     } else {
       const colName = colToken.replace(/^["'`[]|["'`\]]$/g, "");

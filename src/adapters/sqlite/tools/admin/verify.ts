@@ -33,22 +33,12 @@ import {
   runAttachedForeignKeyCheck,
   runAttachedIntegrityCheck,
 } from "./backup/attached-check.js";
+import {
+  isSameFileOrRealpath,
+  assertPathNotSameAsAttachedDbs,
+} from "./backup/restore-helpers.js";
 
 export { createIndexStatsTool } from "./index-stats.js";
-
-function isSameResolvedFilePath(a: string, b: string): boolean {
-  return process.platform === "win32"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
-}
-
-function safeRealpath(targetPath: string): string {
-  try {
-    return fs.realpathSync(targetPath);
-  } catch {
-    return targetPath;
-  }
-}
 
 type VerifyPathResolution =
   | {
@@ -177,10 +167,7 @@ function resolveVerifyBackupPath(
   }
 
   const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
-  const isSamePath =
-    isSameResolvedFilePath(resolvedPath, configuredPath) ||
-    isSameResolvedFilePath(safeRealpath(resolvedPath), safeRealpath(configuredPath));
-  if (isSamePath) {
+  if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
     return {
       ok: false,
       errorResponse: {
@@ -295,6 +282,11 @@ async function handleVerifyBackup(
     }
 
     assertNoActiveTransaction(adapter, "verify");
+    await assertPathNotSameAsAttachedDbs(
+      adapter,
+      resolved.resolvedPath,
+      "Cannot verify the currently active database file as a backup. Use sqlite_integrity_check instead.",
+    );
 
     if (resolved.fileStat?.size === 0) {
       return {

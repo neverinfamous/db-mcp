@@ -11,6 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -101,6 +102,7 @@ async function handleReindex(
     const input = isCodeMode
       ? ReindexCodeModeValidationSchema.parse(params)
       : ReindexValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_reindex", context.readonly);
     resolvedTargetInput = input.target;
     const start = Date.now();
 

@@ -22,6 +22,7 @@ import {
   normalizeSqliteParams,
   setSafeOwnProp,
 } from "../sqlite-helpers.js";
+import { redactString } from "../../utils/redaction.js";
 import { isRecord } from "../../utils/type-guards.js";
 
 const RETURNING_REGEX = /\bRETURNING\b/i;
@@ -117,17 +118,19 @@ export function translateSqliteError(
     throw error;
   }
   const message = error instanceof Error ? error.message : String(error);
+  const safeMessage = redactString(message);
   const match = findSuggestion(message);
   const truncatedSql =
     sql.length > 2000 ? sql.slice(0, 2000) + "... [truncated]" : sql;
-  const improvedMessage = `${operation} failed: ${message}`;
-  const details: Record<string, unknown> = { sql: truncatedSql };
+  const safeSql = redactString(truncatedSql);
+  const improvedMessage = `${operation} failed: ${safeMessage}`;
+  const details: Record<string, unknown> = { sql: safeSql };
   const cause = error instanceof Error ? error : undefined;
 
   throwResourceNotFoundIfMatched(match, improvedMessage, details, cause);
 
   const loggerToUse = overrideLog ?? log;
-  loggerToUse.error(`${operation} failed: ${message}`, {
+  loggerToUse.error(improvedMessage, {
     code: ERROR_CODES.DB.QUERY_FAILED.full,
   });
 
@@ -148,7 +151,7 @@ export function translateSqliteError(
   }
 
   throw new QueryError(improvedMessage, match?.code ?? "DB_QUERY_FAILED", {
-    sql: truncatedSql,
+    sql: safeSql,
     cause,
     suggestion: match?.suggestion,
   });

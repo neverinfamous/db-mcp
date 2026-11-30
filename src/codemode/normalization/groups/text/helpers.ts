@@ -2,7 +2,10 @@
  * db-mcp - Shared Text Positional Normalization Helpers
  */
 
-import { isRecord } from "../../../../utils/type-guards.js";
+import {
+  hasDirtyObjectContainer,
+  isRecord,
+} from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue, isSetLikeValue } from "../../primitives.js";
 
 export function splitUnquotedDots(ref: string, handleDoubledQuotes = true): string[] {
@@ -152,6 +155,9 @@ export function toTextCamelRecord(
   obj: Record<string, unknown>,
   extra?: Record<string, unknown>,
 ): Record<string, unknown> {
+  if (hasDirtyObjectContainer(obj)) {
+    return obj;
+  }
   const result: Record<string, unknown> = { ...(extra ?? {}) };
   for (const [k, v] of Object.entries(obj)) {
     const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>

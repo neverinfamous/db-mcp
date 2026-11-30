@@ -280,6 +280,35 @@ async function restoreTriggersSequentially(
   }, Promise.resolve());
 }
 
+let viewReplaceSavepointCounter = 0;
+
+async function rollbackViewReplacement(
+  adapter: SqliteAdapter,
+  hasSavepoint: boolean,
+  savepointName: string,
+  didDrop: boolean,
+  originalSql: string | null,
+  originalTriggers: TriggerBackup[],
+): Promise<void> {
+  if (hasSavepoint) {
+    await adapter
+      .executeQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
+      .catch(() => undefined);
+    await adapter
+      .executeQuery(`RELEASE SAVEPOINT ${savepointName}`)
+      .catch(() => undefined);
+    return;
+  }
+  if (didDrop && originalSql) {
+    try {
+      await adapter.executeQuery(originalSql);
+      await restoreTriggersSequentially(adapter, originalTriggers);
+    } catch {
+      // Ignore rollback errors, we want to throw the original error
+    }
+  }
+}
+
 export async function executeCreateOrReplaceView(
   adapter: SqliteAdapter,
   sql: string,
@@ -295,7 +324,7 @@ export async function executeCreateOrReplaceView(
   let originalSql: string | null = null;
   let originalTriggers: TriggerBackup[] = [];
   let didDrop = false;
-  const savepointName = `view_replace_${String(Date.now())}`;
+  const savepointName = `view_replace_${String(Date.now())}_${String(++viewReplaceSavepointCounter)}`;
   let hasSavepoint = false;
   try {
     await adapter.executeQuery(`SAVEPOINT ${savepointName}`);
@@ -346,21 +375,14 @@ export async function executeCreateOrReplaceView(
       await adapter.executeQuery(`RELEASE SAVEPOINT ${savepointName}`);
     }
   } catch (error: unknown) {
-    if (hasSavepoint) {
-      await adapter
-        .executeQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
-        .catch(() => undefined);
-      await adapter
-        .executeQuery(`RELEASE SAVEPOINT ${savepointName}`)
-        .catch(() => undefined);
-    } else if (didDrop && originalSql) {
-      try {
-        await adapter.executeQuery(originalSql);
-        await restoreTriggersSequentially(adapter, originalTriggers);
-      } catch {
-        // Ignore rollback errors, we want to throw the original error
-      }
-    }
+    await rollbackViewReplacement(
+      adapter,
+      hasSavepoint,
+      savepointName,
+      didDrop,
+      originalSql,
+      originalTriggers,
+    );
     throw error;
   }
 }

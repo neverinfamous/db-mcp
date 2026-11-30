@@ -52,7 +52,7 @@ export function mergeDatabasesWithCliOptions(
     db.options = {
       ...db.options,
       ...(overrides.encryptionKey !== undefined && {
-        encryptionKey: overrides.encryptionKey ?? db.options["encryptionKey"],
+        encryptionKey: overrides.encryptionKey,
       }),
       ...(overrides.csv === true && { csv: true }),
       ...(overrides.spatialite === true && { spatialite: true }),

@@ -7309,7 +7309,7 @@ describe("codemode api", () => {
       );
     });
 
-    it("should ignore Object.prototype collisions and forbidden keys in single-arg normalization (L3)", async () => {
+    it("should avoid Object.prototype collisions while failing closed on forbidden keys and dirty containers", async () => {
       const mockTool: ToolDefinition = {
         name: "sqlite_read_query",
         description: "Read",
@@ -7317,10 +7317,7 @@ describe("codemode api", () => {
         handler: vi.fn().mockResolvedValue({ success: true }),
       };
       const api = createSqliteApi([mockTool]);
-      const payload = JSON.parse(
-        '{"query":"SELECT 1","__proto__":{"polluted":true},"constructor":"bad","to_string":"ok"}',
-      ) as Record<string, unknown>;
-      await api.core.readQuery(payload);
+      await api.core.readQuery({ query: "SELECT 1", to_string: "ok" });
 
       const captured = vi.mocked(mockTool.handler).mock.calls[0]?.[0] as Record<
         string,
@@ -7329,7 +7326,40 @@ describe("codemode api", () => {
       expect(captured["query"]).toBe("SELECT 1");
       expect(Object.hasOwn(captured, "toString")).toBe(true);
       expect(captured["toString"]).toBe("ok");
-      expect(Object.hasOwn(captured, "constructor")).toBe(false);
+
+      const forbiddenPayload = JSON.parse(
+        '{"query":"SELECT 1","__proto__":{"polluted":true},"constructor":"bad"}',
+      ) as Record<string, unknown>;
+      const badRes = await api.core.readQuery(forbiddenPayload);
+      expect(badRes).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      class CustomParamBox {
+        query = "SELECT 1";
+      }
+      expect(await api.core.readQuery(new CustomParamBox())).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+      expect(
+        await api.core.readQuery({ query: "SELECT 1", [Symbol("s")]: 1 }),
+      ).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+      const dirtyMap = Object.assign(new Map([["query", "SELECT 1"]]), { extra: 1 });
+      expect(await api.core.readQuery(dirtyMap)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+      const dirtySet = Object.assign(new Set(["SELECT 1"]), { extra: 1 });
+      expect(await api.core.readQuery(dirtySet)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+      expect(vi.mocked(mockTool.handler)).toHaveBeenCalledTimes(1);
     });
   });
 });

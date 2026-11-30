@@ -344,6 +344,12 @@ describe("SQLite Resources", () => {
       await expect(
         schemaResource!.handler("sqlite://table/temp.users/schema", ctx),
       ).rejects.toThrow();
+      await expect(
+        schemaResource!.handler("sqlite://table/%22temp%22.%22users%22/schema", ctx),
+      ).rejects.toThrow();
+      await expect(
+        schemaResource!.handler("sqlite://table/%22sqlite_master%22/schema", ctx),
+      ).rejects.toThrow();
     });
   });
 });

@@ -11,7 +11,7 @@ import { ErrorCategory, type ErrorResponse } from "./categories.js";
 export type { ErrorResponse };
 import { DbMcpError } from "./base.js";
 import { findSuggestion } from "./suggestions.js";
-import { isRecord } from "../type-guards.js";
+import { getErrnoCode, isRecord } from "../type-guards.js";
 import { SENSITIVE_KEY_REGEX } from "../redaction.js";
 
 /**
@@ -171,6 +171,58 @@ function formatZodError(error: Error): string | null {
 // Primary Formatter
 // =============================================================================
 
+function mapErrnoToCategoryCode(
+  errnoCode: string | undefined,
+  defaultCategory: ErrorCategory,
+  defaultCode: string,
+): { category: ErrorCategory; code: string } {
+  if (errnoCode === "EACCES" || errnoCode === "EPERM") {
+    return { category: ErrorCategory.PERMISSION, code: "PERMISSION_DENIED" };
+  }
+  if (errnoCode === "ENOENT") {
+    return { category: ErrorCategory.VALIDATION, code: "NOT_FOUND" };
+  }
+  if (errnoCode === "EISDIR") {
+    return { category: ErrorCategory.VALIDATION, code: "IS_DIRECTORY" };
+  }
+  if (errnoCode === "EBUSY") {
+    return { category: ErrorCategory.CONFLICT, code: "RESOURCE_BUSY" };
+  }
+  return { category: defaultCategory, code: defaultCode };
+}
+
+function formatStandardError(error: Error): ErrorResponse {
+  const zodMessage = formatZodError(error);
+  if (zodMessage !== null) {
+    return {
+      success: false,
+      error: sanitizeErrorMessage(zodMessage),
+      code: "VALIDATION_ERROR",
+      category: ErrorCategory.VALIDATION,
+      suggestion:
+        findSuggestion(zodMessage)?.suggestion ??
+        "Check parameter names, types, and required fields against the tool schema.",
+      recoverable: false,
+      details: undefined,
+    };
+  }
+  const match = findSuggestion(error.message);
+  const defaultCategory = match?.category ?? ErrorCategory.INTERNAL;
+  const defaultCode = match?.code ?? CATEGORY_DEFAULT_CODES[defaultCategory];
+  const resolved = match
+    ? { category: defaultCategory, code: defaultCode }
+    : mapErrnoToCategoryCode(getErrnoCode(error), defaultCategory, defaultCode);
+  return {
+    success: false,
+    error: sanitizeErrorMessage(error.message),
+    code: resolved.code,
+    category: resolved.category,
+    suggestion: match?.suggestion,
+    recoverable: false,
+    details: undefined,
+  };
+}
+
 /**
  * Format any caught error into a structured handler error response.
  *
@@ -214,61 +266,10 @@ export function formatHandlerError(
     return res;
   }
 
-  // 2. ZodError — extract path + message for clear validation feedback
   if (error instanceof Error) {
-    const zodMessage = formatZodError(error);
-    if (zodMessage !== null) {
-      return {
-        success: false,
-        error: sanitizeErrorMessage(zodMessage),
-        code: "VALIDATION_ERROR",
-        category: ErrorCategory.VALIDATION,
-        suggestion:
-          findSuggestion(zodMessage)?.suggestion ??
-          "Check parameter names, types, and required fields against the tool schema.",
-        recoverable: false,
-        details: undefined,
-      };
-    }
+    return formatStandardError(error);
   }
 
-  // 3. Standard Error — match against suggestion patterns
-  if (error instanceof Error) {
-    const match = findSuggestion(error.message);
-    let category = match?.category ?? ErrorCategory.INTERNAL;
-    let code = match?.code ?? CATEGORY_DEFAULT_CODES[category];
-    const suggestion = match?.suggestion;
-
-    // Node.js FS Error coercions
-    if (!match) {
-      const nodeErr = error as NodeJS.ErrnoException;
-      if (nodeErr.code === "EACCES" || nodeErr.code === "EPERM") {
-        category = ErrorCategory.PERMISSION;
-        code = "PERMISSION_DENIED";
-      } else if (nodeErr.code === "ENOENT") {
-        category = ErrorCategory.VALIDATION;
-        code = "NOT_FOUND";
-      } else if (nodeErr.code === "EISDIR") {
-        category = ErrorCategory.VALIDATION;
-        code = "IS_DIRECTORY";
-      } else if (nodeErr.code === "EBUSY") {
-        category = ErrorCategory.CONFLICT;
-        code = "RESOURCE_BUSY";
-      }
-    }
-
-    return {
-      success: false,
-      error: sanitizeErrorMessage(error.message),
-      code,
-      category,
-      suggestion,
-      recoverable: false,
-      details: undefined,
-    };
-  }
-
-  // 4. Non-Error value
   return {
     success: false,
     error: sanitizeErrorMessage(String(error)),

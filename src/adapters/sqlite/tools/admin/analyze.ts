@@ -4,6 +4,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -43,6 +44,7 @@ export function createAnalyzeTool(adapter: SqliteAdapter): ToolDefinition {
         const input = isCodeMode
           ? AnalyzeCodeModeValidationSchema.parse(params)
           : AnalyzeValidationSchema.parse(params);
+        assertWriteAllowedInContext("sqlite_analyze", context.readonly);
 
         let sql: string;
         let displayTarget = input.table;

@@ -26,6 +26,16 @@ export {
   normalizeForPatternMatching,
 } from "./where-clause-patterns.js";
 
+function stripQuotedLiteralsAndIdentifiers(sql: string): string {
+  return sql.replace(
+    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
+    " ",
+  );
+}
+
+const UNQUOTED_CLAUSE_INJECTION_RE =
+  /\b(?:UNION(?:\s+ALL)?|INTERSECT|EXCEPT)\b|\bVALUES\s*\(|\bORDER\s+BY\b|\b(?:LIMIT|OFFSET)\b/i;
+
 export function sanitizeWhereClause(where: string): string {
   if (!where || typeof where !== "string") {
     throw new UnsafeWhereClauseError("WHERE clause must be a non-empty string");
@@ -62,6 +72,13 @@ export function sanitizeWhereClause(where: string): string {
     if (pattern.test(normalized)) {
       throw new UnsafeWhereClauseError(reason);
     }
+  }
+
+  const unquoted = stripQuotedLiteralsAndIdentifiers(normalized);
+  if (UNQUOTED_CLAUSE_INJECTION_RE.test(unquoted)) {
+    throw new UnsafeWhereClauseError(
+      "contains disallowed compound or query-tail SQL clause",
+    );
   }
 
   return effectiveWhere;
@@ -206,7 +223,7 @@ function buildSingleConditionClause(
     throw new ValidationError(`Invalid operator: ${cond.operator}`);
   }
   const col = cond.isExpression
-    ? sanitizeWhereClause(cond.column)
+    ? `(${sanitizeWhereClause(cond.column)})`
     : quoteIdentifier(cond.column);
 
   if (op === "IN" || op === "NOT IN") {
@@ -248,7 +265,7 @@ export function buildWhereClause(
 
   if (whereClause && whereClause.trim() !== "") {
     const safeWhere = sanitizeWhereClause(whereClause);
-    finalSql = finalSql ? `${finalSql} AND (${safeWhere})` : safeWhere;
+    finalSql = finalSql ? `${finalSql} AND (${safeWhere})` : `(${safeWhere})`;
   }
 
   return { sql: finalSql, params };

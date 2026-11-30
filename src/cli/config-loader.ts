@@ -18,12 +18,13 @@ import {
 import path from "node:path";
 import fsSync from "node:fs";
 
-const PartialOAuthConfigSchema = OAuthConfigSchema.partial();
+const PartialOAuthConfigSchema = OAuthConfigSchema.partial().strict();
 const PartialAuditConfigSchema = AuditConfigSchema.omit({ backup: true })
   .extend({
-    backup: BackupConfigSchema.partial().optional(),
+    backup: BackupConfigSchema.partial().strict().optional(),
   })
-  .partial();
+  .partial()
+  .strict();
 
 const FileConfigLayerSchema = McpServerConfigSchema.omit({
   audit: true,
@@ -31,12 +32,13 @@ const FileConfigLayerSchema = McpServerConfigSchema.omit({
   databases: true,
 })
   .extend({
+    $schema: z.string().optional(),
     databases: z.array(DatabaseConfigSchema).optional(),
     oauth: PartialOAuthConfigSchema.optional(),
     audit: PartialAuditConfigSchema.optional(),
   })
   .partial()
-  .loose();
+  .strict();
 
 function toExactDatabase(
   db: z.infer<typeof DatabaseConfigSchema>,

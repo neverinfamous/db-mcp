@@ -7,18 +7,12 @@ import {
   sep,
   parse as pathParse,
 } from "node:path";
-import { realpathSync, existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { DbMcpError } from "./errors/base.js";
 import { ErrorCategory } from "./errors/categories.js";
 import { ConfigurationError } from "./errors/classes.js";
 import { logger } from "./logger/index.js";
-import { getUnsafeWin32PathReason } from "./validate-path.js";
-
-const resolveRealpath: (target: string) => string =
-  typeof (realpathSync as { native?: (target: string) => string }).native ===
-  "function"
-    ? (realpathSync as { native: (target: string) => string }).native
-    : realpathSync;
+import { getUnsafeWin32PathReason, resolveRealpath } from "./validate-path.js";
 
 /**
  * Thrown when a path validation fails the security boundaries.

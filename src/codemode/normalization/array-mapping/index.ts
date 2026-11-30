@@ -9,14 +9,20 @@
 import type { PositionalNormalizationState } from "../types.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import {
+  FORBIDDEN_PROTOTYPE_KEYS,
   applyConditionPolymorphism,
   applyMethodAliasDefaults,
+  hasDirtyObjectContainer,
   isBinaryOrDateValue,
+  isDirtyMapContainer,
+  isDirtySetContainer,
   isMapLikeValue,
   isNonBufferTypedArray,
+  isPlainZeroArgObject,
   isSetLikeValue,
   isUnknownArray,
   mapToRecord,
+  preserveDirtyObjectKeys,
 } from "../primitives.js";
 import { getConditionOptionKeys } from "../condition-options/index.js";
 import { applyJsonDiffPostMappingPaths } from "../groups/json/diff.js";
@@ -44,9 +50,15 @@ function extractTrailingOptionsRecord(
     return undefined;
   }
   if (isSetLikeValue(arg) || ArrayBuffer.isView(arg)) return undefined;
-  if (isMapLikeValue(arg)) return mapToRecord(arg);
-  if (isBinaryOrDateValue(arg) || !isRecord(arg)) return undefined;
-  return { ...arg };
+  if (isMapLikeValue(arg)) {
+    return isDirtyMapContainer(arg) ? undefined : mapToRecord(arg);
+  }
+  if (isBinaryOrDateValue(arg) || !isRecord(arg) || !isPlainZeroArgObject(arg)) {
+    return undefined;
+  }
+  const copy: Record<string, unknown> = { ...arg };
+  preserveDirtyObjectKeys(arg, copy);
+  return copy;
 }
 
 function expandIdsArg(v: unknown): unknown[] {
@@ -55,8 +67,6 @@ function expandIdsArg(v: unknown): unknown[] {
   if (isNonBufferTypedArray(v)) return Array.from(v);
   return [v];
 }
-
-const FORBIDDEN_PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function assignMappedPositionalArg(
   result: Record<string, unknown>,
@@ -183,6 +193,7 @@ function mergeTrailingArrayOptions(
     methodName,
     scopedKey,
   );
+  preserveDirtyObjectKeys(options, result);
   const restOptions: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(options)) {
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
@@ -251,7 +262,7 @@ export function normalizeArrayParamMapping(
   isListViews: boolean,
   isListVirtualTables: boolean,
   preserveFilter: boolean,
-): Record<string, unknown> {
+): unknown {
   const result: Record<string, unknown> = {};
   const posState: PositionalNormalizationState = {
     args: initialArgs,
@@ -288,7 +299,8 @@ export function normalizeArrayParamMapping(
   }
 
   if (args.length > posCount) {
-    const options = extractTrailingOptionsRecord(args[args.length - 1]);
+    const lastArg = args[args.length - 1];
+    const options = extractTrailingOptionsRecord(lastArg);
     if (options !== undefined) {
       mergeTrailingArrayOptions(
         result,
@@ -298,6 +310,19 @@ export function normalizeArrayParamMapping(
         methodName,
         scopedKey,
       );
+    } else if (
+      lastArg !== undefined &&
+      lastArg !== null &&
+      (isDirtyMapContainer(lastArg) ||
+        isDirtySetContainer(lastArg) ||
+        (typeof lastArg === "object" &&
+          !Array.isArray(lastArg) &&
+          !isSetLikeValue(lastArg) &&
+          !isMapLikeValue(lastArg) &&
+          !isBinaryOrDateValue(lastArg) &&
+          hasDirtyObjectContainer(lastArg)))
+    ) {
+      return lastArg;
     }
   }
 

@@ -13,11 +13,10 @@
 import { resolve, dirname, normalize, basename, relative } from "node:path";
 import { lstatSync, realpathSync } from "node:fs";
 
-const resolveRealpath: (target: string) => string =
-  typeof (realpathSync as { native?: (target: string) => string }).native ===
-  "function"
-    ? (realpathSync as { native: (target: string) => string }).native
-    : realpathSync;
+export const resolveRealpath = (target: string): string =>
+  typeof realpathSync.native === "function"
+    ? realpathSync.native(target)
+    : realpathSync(target);
 
 const WIN32_RESERVED_DEVICE_RE =
   /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;

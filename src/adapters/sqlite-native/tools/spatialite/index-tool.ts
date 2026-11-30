@@ -349,6 +349,12 @@ export function createSpatialIndexTool(
         const val = geoCol["spatial_index_enabled"];
         const indexed = val === 1 || val === "1";
         const virtualTableName = `idx_${tableName}_${geometryColumn}`;
+        if (virtualTableName.length > 128) {
+          throw new ValidationError(
+            `Derived spatial index virtual table name '${virtualTableName.slice(0, 64)}...' exceeds maximum identifier length (128).`,
+            "VALIDATION_ERROR",
+          );
+        }
 
         if (normalizedAction === "create") {
           return await handleCreateSpatialIndex(

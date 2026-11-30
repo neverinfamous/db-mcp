@@ -131,11 +131,15 @@ export class ReadWriteLock {
   }
 
   private releaseRead(): void {
-    this.activeReaders--;
+    if (this.disposed) return;
+    if (this.activeReaders > 0) {
+      this.activeReaders--;
+    }
     this.processQueues();
   }
 
   private releaseWrite(): void {
+    if (this.disposed) return;
     this.isWriting = false;
     this.processQueues();
   }

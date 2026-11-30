@@ -179,7 +179,7 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
   // Mark local requestId BEFORE writing to SQLite so syncFromDb skips double-counting
   if (
     auditLogger.config.enabled &&
-    auditLogger.config.logPath.toLowerCase() !== "stderr"
+    auditLogger.config.logPath.trim().toLowerCase() !== "stderr"
   ) {
     metrics.trackLocalRequestId(requestId, loggedToolName);
   }
@@ -227,6 +227,29 @@ interface AroundInvocationParams<T> {
   requestId: string;
   fn: () => Promise<T>;
   options: { logAs?: string; skipSnapshot?: boolean } | undefined;
+}
+
+function finalizeInvocationTelemetry(
+  payload: AuditLogPayload,
+  startTime: number,
+  inputTokenEstimate: number | undefined,
+  tokenEstimate: number | undefined,
+  shouldAudit: boolean,
+): void {
+  const durationMs = Math.round(performance.now() - startTime);
+  metrics.recordToolCall(
+    payload.loggedToolName,
+    durationMs,
+    payload.success,
+    inputTokenEstimate ?? 0,
+    tokenEstimate ?? 0,
+  );
+  if (shouldAudit) {
+    emitAuditLogEntry({
+      ...payload,
+      durationMs,
+    });
+  }
 }
 
 async function runAroundInvocation<T>(
@@ -285,33 +308,26 @@ async function runAroundInvocation<T>(
     tokenEstimate = estimateThrownErrorTokens(err);
     throw err;
   } finally {
-    const durationMs = Math.round(performance.now() - start);
-    const loggedToolName = options?.logAs ?? toolName;
-
-    metrics.recordToolCall(
-      loggedToolName,
-      durationMs,
-      success,
-      inputTokenEstimate ?? 0,
-      tokenEstimate ?? 0,
-    );
-
-    if (shouldAudit) {
-      emitAuditLogEntry({
+    finalizeInvocationTelemetry(
+      {
         auditLogger,
         requestId,
-        loggedToolName,
+        loggedToolName: options?.logAs ?? toolName,
         effectiveScope,
         preserveIdentity: isCodeModeTool,
-        durationMs,
+        durationMs: 0,
         success,
         error,
         tokenEstimate,
         args,
         backupRef,
         authCtx,
-      });
-    }
+      },
+      start,
+      inputTokenEstimate,
+      tokenEstimate,
+      shouldAudit,
+    );
   }
 }
 

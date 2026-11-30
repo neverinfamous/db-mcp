@@ -121,6 +121,24 @@ function copyCamelEntries(
   source: Record<string, unknown>,
   excludedKeys?: readonly string[],
 ): void {
+  for (const sym of Object.getOwnPropertySymbols(source)) {
+    Object.defineProperty(target, sym, {
+      value: Reflect.get(source, sym),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  for (const key of ["__proto__", "constructor", "prototype"] as const) {
+    if (Object.hasOwn(source, key)) {
+      Object.defineProperty(target, key, {
+        value: Object.getOwnPropertyDescriptor(source, key)?.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
   for (const [k, v] of Object.entries(source)) {
     const camelKey = k.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),

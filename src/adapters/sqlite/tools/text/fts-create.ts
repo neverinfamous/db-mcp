@@ -142,6 +142,8 @@ async function dropExistingFtsTargetAndTriggers(
   await adapter.executeQuery(`DROP TABLE ${config.safeTargetTable}`);
 }
 
+let ftsCreateSavepointCounter = 0;
+
 async function executeFtsCreate(
   adapter: SqliteAdapter,
   params: unknown,
@@ -163,7 +165,7 @@ async function executeFtsCreate(
     isCodeMode,
   );
   validateCleanFtsColumns(config.cleanColumns, config.targetTableBaseName);
-  const savepointName = `fts_create_${String(Date.now())}`;
+  const savepointName = `fts_create_${String(Date.now())}_${String(++ftsCreateSavepointCounter)}`;
   await adapter.executeQuery(`SAVEPOINT ${savepointName}`);
   let triggersCreated: string[] = [];
   try {

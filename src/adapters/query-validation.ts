@@ -224,6 +224,12 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
       "DB_DANGEROUS_PATTERN",
     );
   }
+  if (/^\s*VACUUM\b[^;]*\bINTO\b/i.test(effectiveStmt)) {
+    throw new ValidationError(
+      "Direct VACUUM INTO statements are not allowed. Use sqlite_vacuum_into instead.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
   const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(effectiveStmt);
   if (!DDL_PATTERN.test(effectiveStmt) && !isPragmaStmt) {
     return;

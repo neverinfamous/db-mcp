@@ -32,6 +32,7 @@ import {
 } from "../../../../src/adapters/sqlite/schemas/text/fuzzy-phonetic-preprocess.js";
 import { hasNonPlainObjectValue } from "../../../../src/adapters/sqlite/schemas/text/regex-preprocess.js";
 import {
+  OptionalWhereConditionsSchema,
   WhereConditionSchema,
   normalizeConditions,
 } from "../../../../src/adapters/sqlite/schemas/where.js";
@@ -861,10 +862,10 @@ describe("Text Part 5 Dual-Schema Architecture", () => {
         enumerable: true,
         configurable: true,
       });
-      const normalized = normalizeConditions(protoObj) as Array<Record<string, unknown>>;
-      expect(Array.isArray(normalized)).toBe(true);
-      expect(normalized).toHaveLength(1);
-      expect(normalized[0]?.["column"]).toBe("name");
+      expect(normalizeConditions(protoObj)).toBeNull();
+      expect(OptionalWhereConditionsSchema.safeParse(protoObj).success).toBe(
+        false,
+      );
     });
   });
 });

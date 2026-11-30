@@ -8,6 +8,7 @@
  */
 
 import { isIP } from "node:net";
+import { z } from "zod";
 import type {
   AuthorizationServerMetadata,
   AuthServerDiscoveryConfig,
@@ -24,6 +25,20 @@ import { DbMcpError, ErrorCategory } from "../utils/errors/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 
 const logger = createModuleLogger("AUTH");
+
+const AuthorizationServerMetadataSchema = z
+  .object({
+    issuer: z.string().min(1),
+    token_endpoint: z.string().min(1),
+    jwks_uri: z.string().min(1).optional(),
+    registration_endpoint: z.string().min(1).optional(),
+    scopes_supported: z.array(z.string()).optional(),
+  })
+  .loose();
+
+type ParsedAuthorizationServerMetadata = z.infer<
+  typeof AuthorizationServerMetadataSchema
+>;
 
 // =============================================================================
 // Authorization Server Discovery
@@ -231,29 +246,10 @@ export class AuthorizationServerDiscovery {
   }
 
   private validateOptionalMetadataFields(
-    m: Partial<AuthorizationServerMetadata>,
+    m: ParsedAuthorizationServerMetadata,
   ): void {
-    if (
-      "scopes_supported" in m &&
-      m.scopes_supported !== undefined &&
-      (!Array.isArray(m.scopes_supported) ||
-        !m.scopes_supported.every((s) => typeof s === "string"))
-    ) {
-      throw new DbMcpError(
-        "Invalid field: scopes_supported must be a string array",
-        "AUTH_DISCOVERY_INVALID",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
-    if (
-      "registration_endpoint" in m &&
-      m.registration_endpoint !== undefined
-    ) {
-      if (
-        typeof m.registration_endpoint !== "string" ||
-        m.registration_endpoint.trim() === ""
-      ) {
+    if (m.registration_endpoint !== undefined) {
+      if (m.registration_endpoint.trim() === "") {
         throw new DbMcpError(
           "Invalid field: registration_endpoint must be a non-empty string URL",
           "AUTH_DISCOVERY_INVALID",
@@ -267,38 +263,71 @@ export class AuthorizationServerDiscovery {
     }
   }
 
-  /**
-   * Validate required metadata fields per RFC 8414
-   */
-  private validateMetadata(
+  private parseMetadataRecord(
     metadata: unknown,
-  ): asserts metadata is AuthorizationServerMetadata {
-    if (metadata === null || metadata === undefined || typeof metadata !== "object") {
+  ): ParsedAuthorizationServerMetadata {
+    const rawRecParsed = z.record(z.string(), z.unknown()).safeParse(metadata);
+    if (!rawRecParsed.success) {
       throw new DbMcpError(
         "Invalid metadata payload",
         "AUTH_DISCOVERY_INVALID",
         ErrorCategory.VALIDATION,
       );
     }
-    
-    const m = metadata as Partial<AuthorizationServerMetadata>;
-
-    if (!m.issuer) {
+    const raw = rawRecParsed.data;
+    if (typeof raw["issuer"] !== "string" || raw["issuer"] === "") {
       throw new DbMcpError(
         "Missing required field: issuer",
         "AUTH_DISCOVERY_INVALID",
         ErrorCategory.VALIDATION,
       );
     }
-
-    if (!m.token_endpoint) {
+    if (typeof raw["token_endpoint"] !== "string" || raw["token_endpoint"] === "") {
       throw new DbMcpError(
         "Missing required field: token_endpoint",
         "AUTH_DISCOVERY_INVALID",
         ErrorCategory.VALIDATION,
       );
     }
+    if (
+      raw["scopes_supported"] !== undefined &&
+      !z.array(z.string()).safeParse(raw["scopes_supported"]).success
+    ) {
+      throw new DbMcpError(
+        "Invalid field: scopes_supported must be a string array",
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    if (
+      raw["registration_endpoint"] !== undefined &&
+      (typeof raw["registration_endpoint"] !== "string" ||
+        raw["registration_endpoint"].trim() === "")
+    ) {
+      throw new DbMcpError(
+        "Invalid field: registration_endpoint must be a non-empty string URL",
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    const parsed = AuthorizationServerMetadataSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new DbMcpError(
+        "Invalid metadata payload",
+        "AUTH_DISCOVERY_INVALID",
+        ErrorCategory.VALIDATION,
+      );
+    }
+    return parsed.data;
+  }
 
+  /**
+   * Validate required metadata fields per RFC 8414
+   */
+  private validateMetadata(
+    metadata: unknown,
+  ): asserts metadata is AuthorizationServerMetadata {
+    const m = this.parseMetadataRecord(metadata);
     this.validateOptionalMetadataFields(m);
 
     try {
@@ -315,8 +344,7 @@ export class AuthorizationServerDiscovery {
     // Validate issuer matches the expected URL
     // Per RFC 8414 §3.3, issuer MUST be identical to the authorization server URL
     // F-2: Fail closed on mismatch to prevent key set swapping via DNS spoofing
-    const expectedIssuer = this.authServerUrl;
-    if (m.issuer !== expectedIssuer) {
+    if (m.issuer !== this.authServerUrl) {
       throw new DbMcpError(
         `Issuer validation failed. Per RFC 8414 §3.3, the issuer MUST be identical to the authorization server URL.`,
         "AUTH_ISSUER_MISMATCH",

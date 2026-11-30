@@ -97,6 +97,181 @@ export function getErrnoCode(err: unknown): string | undefined {
   return undefined;
 }
 
+export const FORBIDDEN_PROTOTYPE_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+/** True when `obj` has an own `__proto__`, `constructor`, or `prototype` key (enumerable or not). */
+export function hasForbiddenOwnKey(obj: object): boolean {
+  return (
+    Object.hasOwn(obj, "__proto__") ||
+    Object.hasOwn(obj, "constructor") ||
+    Object.hasOwn(obj, "prototype")
+  );
+}
+
+const isSetObject = (val: unknown): val is ReadonlySet<unknown> =>
+  typeof val === "object" &&
+  val !== null &&
+  (val instanceof Set || Object.prototype.toString.call(val) === "[object Set]");
+
+const isMapObject = (val: unknown): val is ReadonlyMap<unknown, unknown> =>
+  typeof val === "object" &&
+  val !== null &&
+  (val instanceof Map || Object.prototype.toString.call(val) === "[object Map]");
+
+const isBinaryOrSpecialObject = (val: object): boolean => {
+  if (
+    val instanceof Date ||
+    val instanceof RegExp ||
+    val instanceof ArrayBuffer ||
+    ArrayBuffer.isView(val)
+  ) {
+    return true;
+  }
+  const tag = Object.prototype.toString.call(val);
+  return (
+    tag === "[object Date]" ||
+    tag === "[object RegExp]" ||
+    tag === "[object ArrayBuffer]" ||
+    tag === "[object SharedArrayBuffer]" ||
+    tag === "[object DataView]" ||
+    /^\[object (?:BigInt|BigUint|Int|Uint|Float)(?:8|16|32|64)(?:Clamped)?Array\]$/.test(
+      tag,
+    )
+  );
+};
+
+/** True when `val` is a `Map` with extra properties, symbols, forbidden own keys, or invalid entry keys/values. */
+export function isDirtyMapContainer(val: unknown): boolean {
+  if (!isMapObject(val)) {
+    return false;
+  }
+  if (hasExtraContainerProperties(val, false) || hasForbiddenOwnKey(val)) {
+    return true;
+  }
+  for (const [k, v] of val) {
+    if (
+      typeof k === "symbol" ||
+      typeof k === "function" ||
+      (typeof k === "object" && k !== null) ||
+      (typeof k === "string" && FORBIDDEN_PROTOTYPE_KEYS.has(k)) ||
+      typeof v === "symbol" ||
+      typeof v === "function"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** True when `val` is a `Set` with extra own properties, symbols, or forbidden own keys. */
+export function isDirtySetContainer(val: unknown): boolean {
+  return (
+    isSetObject(val) &&
+    (hasExtraContainerProperties(val, false) || hasForbiddenOwnKey(val))
+  );
+}
+
+/** True when `obj` has own Symbol keys, non-plain prototype, or forbidden own prototype keys. */
+export function hasDirtyObjectContainer(obj: object): boolean {
+  return (
+    Object.getOwnPropertySymbols(obj).length > 0 ||
+    !isPlainZeroArgObject(obj) ||
+    hasForbiddenOwnKey(obj)
+  );
+}
+
+/** Preserve own Symbol keys and own forbidden prototype keys on `target` via `Object.defineProperty` so schemas/API fail closed. */
+export function preserveDirtyObjectKeys(
+  source: object,
+  target: Record<string, unknown>,
+): void {
+  for (const sym of Object.getOwnPropertySymbols(source)) {
+    Object.defineProperty(target, sym, {
+      value: Reflect.get(source, sym),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  for (const key of ["__proto__", "constructor", "prototype"] as const) {
+    if (Object.hasOwn(source, key)) {
+      Object.defineProperty(target, key, {
+        value: Object.getOwnPropertyDescriptor(source, key)?.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+}
+
+/** Cycle-safe deep check for Symbol/function values, extra container properties, or non-plain objects. */
+export function hasAnyDirtyContainerInValue(
+  val: unknown,
+  seen = new Set<object>(),
+): boolean {
+  if (typeof val === "symbol" || typeof val === "function") {
+    return true;
+  }
+  if (val === null || typeof val !== "object") {
+    return false;
+  }
+  if (seen.has(val)) {
+    return false;
+  }
+  seen.add(val);
+
+  if (isSetObject(val)) {
+    if (hasExtraContainerProperties(val, false) || hasForbiddenOwnKey(val)) {
+      return true;
+    }
+    for (const item of val) {
+      if (hasAnyDirtyContainerInValue(item, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (isMapObject(val)) {
+    if (isDirtyMapContainer(val)) {
+      return true;
+    }
+    for (const [, v] of val) {
+      if (hasAnyDirtyContainerInValue(v, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true) || hasForbiddenOwnKey(val)) {
+      return true;
+    }
+    for (const item of val) {
+      if (hasAnyDirtyContainerInValue(item, seen)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (isBinaryOrSpecialObject(val)) {
+    return Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
+  }
+  if (hasDirtyObjectContainer(val)) {
+    return true;
+  }
+  for (const v of Object.values(val)) {
+    if (hasAnyDirtyContainerInValue(v, seen)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Create a null-prototype dictionary without `Object.create(null) as ...` type assertions.
  */

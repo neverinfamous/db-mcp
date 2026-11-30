@@ -23,6 +23,7 @@ function isVisibleUserObject(
   shadowTables: ReadonlySet<string>,
 ): boolean {
   return (
+    !name.toLowerCase().startsWith("sqlite_") &&
     !isSpatialiteSystemTable(name) &&
     !isSpatialiteSystemView(name) &&
     !name.startsWith("_mcp_") &&

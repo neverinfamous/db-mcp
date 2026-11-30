@@ -12,6 +12,7 @@ export type ParsedCliArgs =
 export interface HealthStatus {
   lintOk: boolean
   typecheckOk: boolean
+  codeMapOk: boolean
 }
 
 export interface FileLengthResult {
@@ -189,7 +190,7 @@ export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {
 }
 
 export function loadHealthStatus(filePath: string): HealthStatus {
-  const defaults: HealthStatus = { lintOk: false, typecheckOk: false }
+  const defaults: HealthStatus = { lintOk: false, typecheckOk: false, codeMapOk: false }
   let rawText: string
   try {
     rawText = readFileSync(filePath, 'utf-8')
@@ -208,9 +209,11 @@ export function loadHealthStatus(filePath: string): HealthStatus {
     }
     const lintVal: unknown = 'lintOk' in parsed ? parsed.lintOk : undefined
     const typecheckVal: unknown = 'typecheckOk' in parsed ? parsed.typecheckOk : undefined
+    const codeMapVal: unknown = 'codeMapOk' in parsed ? parsed.codeMapOk : undefined
     return {
       lintOk: typeof lintVal === 'boolean' ? lintVal : false,
       typecheckOk: typeof typecheckVal === 'boolean' ? typecheckVal : false,
+      codeMapOk: typeof codeMapVal === 'boolean' ? codeMapVal : false,
     }
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -231,7 +234,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   const existing = loadHealthStatus(healthStatusFile)
   let lintOk = existing.lintOk
   let typecheckOk = existing.typecheckOk
-  let codeMapOk = true
+  let codeMapOk = existing.codeMapOk
   let success = true
 
   mkdirSync(testOutputDir, { recursive: true })

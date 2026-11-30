@@ -196,29 +196,84 @@ export function setNativeUnsafeMode(
   }
 }
 
-function isSameFileOrRealpath(a: string, b: string): boolean {
-  const norm = (p: string): string =>
-    process.platform === "win32" ? p.toLowerCase() : p;
-  if (norm(a) === norm(b)) {
-    return true;
-  }
-  const safeReal = (p: string): string => {
+function normalizeComparePath(filePath: string): string {
+  return process.platform === "win32" ? filePath.toLowerCase() : filePath;
+}
+
+function resolveCanonicalPathForCompare(targetPath: string): string {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
     try {
-      return fs.realpathSync(p);
+      const parentReal = fs.realpathSync(nodePath.dirname(targetPath));
+      return nodePath.join(parentReal, nodePath.basename(targetPath));
     } catch {
-      return p;
+      return nodePath.resolve(targetPath);
     }
-  };
-  return norm(safeReal(a)) === norm(safeReal(b));
+  }
 }
 
 /**
- * Validate and resolve the restore source path, returning the SQL-escaped path.
+ * Compare two paths by resolved path, realpath, and inode/device equivalence across symlinks & hardlinks.
+ */
+export function isSameFileOrRealpath(pathA: string, pathB: string): boolean {
+  const resolvedA = nodePath.resolve(pathA);
+  const resolvedB = nodePath.resolve(pathB);
+  if (normalizeComparePath(resolvedA) === normalizeComparePath(resolvedB)) {
+    return true;
+  }
+  const canonicalA = resolveCanonicalPathForCompare(resolvedA);
+  const canonicalB = resolveCanonicalPathForCompare(resolvedB);
+  if (normalizeComparePath(canonicalA) === normalizeComparePath(canonicalB)) {
+    return true;
+  }
+  const statA = fs.statSync(resolvedA, { throwIfNoEntry: false });
+  const statB = fs.statSync(resolvedB, { throwIfNoEntry: false });
+  return (
+    statA !== undefined &&
+    statB !== undefined &&
+    statA.isFile() &&
+    statB.isFile() &&
+    typeof statA.dev === "number" &&
+    typeof statB.dev === "number" &&
+    typeof statA.ino === "number" &&
+    typeof statB.ino === "number" &&
+    statA.ino !== 0 &&
+    statA.dev === statB.dev &&
+    statA.ino === statB.ino
+  );
+}
+
+/**
+ * Reject paths matching any currently attached file-backed database (including hardlinks/symlinks).
+ */
+export async function assertPathNotSameAsAttachedDbs(
+  adapter: SqliteAdapter,
+  resolvedTargetPath: string,
+  errorMessage: string,
+): Promise<void> {
+  if (typeof adapter.executeReadQuery !== "function") {
+    return;
+  }
+  const listResult = await adapter.executeReadQuery("PRAGMA database_list");
+  for (const row of listResult?.rows ?? []) {
+    const dbFile = rowString(row, "file");
+    if (dbFile === "" || dbFile === ":memory:") {
+      continue;
+    }
+    if (isSameFileOrRealpath(resolvedTargetPath, nodePath.resolve(dbFile))) {
+      throw new ValidationError(errorMessage, "INVALID_SOURCE");
+    }
+  }
+}
+
+/**
+ * Validate and resolve the restore source path, returning the SQL-escaped and resolved paths.
  */
 export function resolveRestoreSourcePath(
   sourcePath: string,
   adapter: SqliteAdapter,
-): string {
+): { escapedPath: string; resolvedPath: string } {
   const allowedIoRoots = adapter.getAllowedIoRoots();
   const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
   let resolvedPath = nodePath.resolve(sourcePath);
@@ -286,7 +341,10 @@ export function resolveRestoreSourcePath(
     );
   }
 
-  return resolvedPath.replace(/'/g, "''");
+  return {
+    escapedPath: resolvedPath.replace(/'/g, "''"),
+    resolvedPath,
+  };
 }
 
 /**

@@ -150,6 +150,21 @@ async function sanitizeSingleOrderByPart(
 }
 
 /**
+ * Return true when `value` begins and ends with a matching SQLite identifier quote pair.
+ */
+export function hasMatchingOuterDelimiters(value: string): boolean {
+  if (value.length < 2) return false;
+  const first = value[0];
+  const last = value[value.length - 1];
+  return (
+    (first === '"' && last === '"') ||
+    (first === "'" && last === "'") ||
+    (first === "`" && last === "`") ||
+    (first === "[" && last === "]")
+  );
+}
+
+/**
  * Validate that column names referenced in an ORDER BY clause exist in the table.
  * Handles multi-column ordering (comma-separated) and directional keywords (ASC/DESC/NULLS FIRST/LAST).
  */
@@ -158,6 +173,7 @@ export async function validateOrderByColumns(
   table: string,
   orderBy: string,
   allowSwappedSchema = false,
+  depth = 0,
 ): Promise<string> {
   const directSingle = await tryResolveSingleOrderByColumn(orderBy, (col) =>
     validateColumnInTable(adapter, table, col, allowSwappedSchema),
@@ -179,21 +195,23 @@ export async function validateOrderByColumns(
     );
   }
 
+  const trimmedOrderBy = orderBy.trim();
   const parts =
     orderBy.match(
       /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
     ) ?? [];
-  if (parts.length === 1 && /^["'`[].*["'`\]]$/.test(orderBy.trim())) {
-    const unquotedWhole = unquoteIdentifier(orderBy.trim()).trim();
+  if (depth === 0 && parts.length === 1 && hasMatchingOuterDelimiters(trimmedOrderBy)) {
+    const unquotedWhole = unquoteIdentifier(trimmedOrderBy).trim();
     if (
       unquotedWhole !== "" &&
+      unquotedWhole !== trimmedOrderBy &&
       (unquotedWhole.includes(",") ||
         /\S+\s+(?:asc|desc|nulls)\b/i.test(unquotedWhole))
     ) {
       try {
-        await validateColumnInTable(adapter, table, orderBy.trim(), allowSwappedSchema);
+        await validateColumnInTable(adapter, table, trimmedOrderBy, allowSwappedSchema);
       } catch {
-        return validateOrderByColumns(adapter, table, unquotedWhole, allowSwappedSchema);
+        return validateOrderByColumns(adapter, table, unquotedWhole, allowSwappedSchema, depth + 1);
       }
     }
   }
@@ -225,6 +243,63 @@ export async function validateOrderByColumns(
   return sanitizedParts.join(", ");
 }
 
+async function tryResolveSingleUnquotedPartitionList(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  trimmedPartitionBy: string,
+  allowSwappedSchema: boolean,
+): Promise<string | null> {
+  const unquotedWhole = unquoteIdentifier(trimmedPartitionBy).trim();
+  if (
+    unquotedWhole === "" ||
+    unquotedWhole === trimmedPartitionBy ||
+    !unquotedWhole.includes(",")
+  ) {
+    return null;
+  }
+  try {
+    await validateColumnInTable(
+      adapter,
+      table,
+      trimmedPartitionBy,
+      allowSwappedSchema,
+    );
+    return null;
+  } catch {
+    return unquotedWhole;
+  }
+}
+
+async function sanitizePartitionColumnsList(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  columns: readonly string[],
+  allowSwappedSchema: boolean,
+): Promise<string> {
+  const sanitizedCols = await columns.reduce<Promise<string[]>>(
+    (prevPromise, col) =>
+      prevPromise.then(async (acc) => {
+        const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
+        if (/[;()+*/|]/.test(colName)) {
+          throw new ValidationError(
+            `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
+            "NATIVE_WINDOW_INVALID_PARTITIONBY",
+          );
+        }
+        const resolvedCol = await validateColumnInTable(
+          adapter,
+          table,
+          col,
+          allowSwappedSchema,
+        );
+        acc.push(quoteSingleIdentifier(resolvedCol));
+        return acc;
+      }),
+    Promise.resolve([]),
+  );
+  return sanitizedCols.join(", ");
+}
+
 /**
  * Validate that column names referenced in a PARTITION BY clause exist in the table.
  */
@@ -233,6 +308,7 @@ export async function validatePartitionByColumns(
   table: string,
   partitionBy: string,
   allowSwappedSchema = false,
+  depth = 0,
 ): Promise<string> {
   const directSingle = await tryResolveSinglePartitionByColumn(
     partitionBy,
@@ -255,6 +331,7 @@ export async function validatePartitionByColumns(
     );
   }
 
+  const trimmedPartitionBy = partitionBy.trim();
   const columns = (
     partitionBy.match(
       /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
@@ -263,14 +340,25 @@ export async function validatePartitionByColumns(
     .map((c) => c.trim())
     .filter(Boolean);
 
-  if (columns.length === 1 && /^["'`[].*["'`\]]$/.test(partitionBy.trim())) {
-    const unquotedWhole = unquoteIdentifier(partitionBy.trim()).trim();
-    if (unquotedWhole !== "" && unquotedWhole.includes(",")) {
-      try {
-        await validateColumnInTable(adapter, table, partitionBy.trim(), allowSwappedSchema);
-      } catch {
-        return validatePartitionByColumns(adapter, table, unquotedWhole, allowSwappedSchema);
-      }
+  if (
+    depth === 0 &&
+    columns.length === 1 &&
+    hasMatchingOuterDelimiters(trimmedPartitionBy)
+  ) {
+    const fallbackList = await tryResolveSingleUnquotedPartitionList(
+      adapter,
+      table,
+      trimmedPartitionBy,
+      allowSwappedSchema,
+    );
+    if (fallbackList !== null) {
+      return validatePartitionByColumns(
+        adapter,
+        table,
+        fallbackList,
+        allowSwappedSchema,
+        depth + 1,
+      );
     }
   }
 
@@ -281,27 +369,10 @@ export async function validatePartitionByColumns(
     );
   }
 
-  const sanitizedCols = await columns.reduce<Promise<string[]>>(
-    (prevPromise, col) =>
-      prevPromise.then(async (acc) => {
-        const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
-        if (/[;()+*/|]/.test(colName)) {
-          throw new ValidationError(
-            `Invalid PARTITION BY expression: '${colName}' contains disallowed characters. Only column names are permitted.`,
-            "NATIVE_WINDOW_INVALID_PARTITIONBY",
-          );
-        }
-        const resolvedCol = await validateColumnInTable(
-          adapter,
-          table,
-          col,
-          allowSwappedSchema,
-        );
-        acc.push(quoteSingleIdentifier(resolvedCol));
-        return acc;
-      }),
-    Promise.resolve([]),
+  return sanitizePartitionColumnsList(
+    adapter,
+    table,
+    columns,
+    allowSwappedSchema,
   );
-
-  return sanitizedCols.join(", ");
 }

@@ -185,6 +185,12 @@ describe("Window Tools Helpers", () => {
         await expect(
           validateOrderByColumns(adapter, "space_cols", "val col BADMOD"),
         ).rejects.toThrow(DbMcpError);
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", '"id]` ASC'),
+        ).rejects.toThrow(DbMcpError);
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "'a,b"),
+        ).rejects.toThrow(DbMcpError);
       });
     });
 

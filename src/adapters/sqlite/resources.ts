@@ -28,7 +28,10 @@ import {
   readMetaPragma,
   readPragmaSetting,
 } from "./resources-meta-helpers.js";
-import { sanitizePromptInjection } from "../../utils/index.js";
+import {
+  parseTableReference,
+  sanitizePromptInjection,
+} from "../../utils/index.js";
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
 
@@ -162,17 +165,20 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
       } catch {
         throw new ProtocolError(-32002, "Invalid table name encoding in URI");
       }
-      const shadowTables = await collectShadowTablesInSchema(adapter, "main");
-      const dotIdx = tableName.indexOf(".");
-      const schemaPrefix =
-        dotIdx >= 0 ? tableName.slice(0, dotIdx).toLowerCase() : "";
-      const bareName = dotIdx >= 0 ? tableName.slice(dotIdx + 1) : tableName;
+      const trimmedName = tableName.trim();
+      const parsedRef = parseTableReference(trimmedName);
+      const rawSchema = parsedRef.schema?.trim();
+      const resolvedSchema =
+        rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
+      const unquotedTable = parsedRef.table.trim();
+      const shadowTables = await collectShadowTablesInSchema(
+        adapter,
+        resolvedSchema,
+      );
       if (
-        schemaPrefix === "temp" ||
-        bareName.toLowerCase().startsWith("sqlite_") ||
-        tableName.toLowerCase().startsWith("sqlite_") ||
-        !isVisibleUserObject(bareName, shadowTables) ||
-        !isVisibleUserObject(tableName, shadowTables)
+        resolvedSchema.toLowerCase() === "temp" ||
+        unquotedTable.toLowerCase().startsWith("sqlite_") ||
+        !isVisibleUserObject(unquotedTable, shadowTables)
       ) {
         throw new ProtocolError(
           -32002,
@@ -266,10 +272,15 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
       );
 
       const views = (result.rows ?? []).filter(
-        (row) =>
-          !isSpatialiteSystemTable(rowString(row, "name")) &&
-          !isSpatialiteSystemView(rowString(row, "name")) &&
-          !rowString(row, "name").startsWith("_mcp_"),
+        (row) => {
+          const name = rowString(row, "name");
+          return (
+            !name.toLowerCase().startsWith("sqlite_") &&
+            !isSpatialiteSystemTable(name) &&
+            !isSpatialiteSystemView(name) &&
+            !name.startsWith("_mcp_")
+          );
+        },
       );
 
       const yamlText = yaml.stringify(views);

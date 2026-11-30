@@ -4,10 +4,19 @@
 
 import { isRecord } from "../../utils/type-guards.js";
 import {
+  FORBIDDEN_PROTOTYPE_KEYS,
+  hasDirtyObjectContainer,
+  hasExtraContainerProperties,
+  hasForbiddenOwnKey,
+  isBinaryOrDateValue,
+  isDirtyMapContainer,
+  isDirtySetContainer,
   isMapLikeValue,
+  isPlainZeroArgObject,
   isSetLikeValue,
   isUnknownArray,
   mapToRecord,
+  preserveDirtyObjectKeys,
 } from "./primitives.js";
 import {
   isAdminDetachMethod,
@@ -33,12 +42,6 @@ const SINGLE_STRING_MULTI_ARG_METHODS = new Set([
   "rollbackTo", "rollbackToSavepoint", "transactionRollbackTo", "rollback_to", "rollback_to_savepoint",
   "transactions.rollbackTo", "transactions.rollbackToSavepoint", "transactions.transactionRollbackTo",
   "transactions.rollback_to", "transactions.rollback_to_savepoint",
-]);
-
-const FORBIDDEN_PROTOTYPE_KEYS = new Set([
-  "__proto__",
-  "constructor",
-  "prototype",
 ]);
 
 const isBlankSingleString = (v: unknown): boolean =>
@@ -73,6 +76,7 @@ function copyDefinedCamelEntries(
   source: Record<string, unknown>,
   target: Record<string, unknown>,
 ): void {
+  preserveDirtyObjectKeys(source, target);
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined) continue;
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
@@ -119,11 +123,17 @@ function normalizeGeoLoadArgs(
 
 function unwrapMultiArgContainer(a: unknown): unknown {
   if (isSetLikeValue(a)) {
+    if (isDirtySetContainer(a)) return a;
     const setArr = Array.from(a);
     return setArr.length === 0 ? {} : setArr.length === 1 ? setArr[0] : setArr;
   }
-  if (isUnknownArray(a) && a.length === 1) return a[0];
-  if (isMapLikeValue(a)) return mapToRecord(a);
+  if (isUnknownArray(a)) {
+    if (hasExtraContainerProperties(a, true) || hasForbiddenOwnKey(a)) return a;
+    if (a.length === 1) return a[0];
+  }
+  if (isMapLikeValue(a)) {
+    return isDirtyMapContainer(a) ? a : mapToRecord(a);
+  }
   return a;
 }
 
@@ -253,14 +263,27 @@ function mergeTrailingStringParamOptions(
   paramMapping: string,
   args: unknown[],
   result: Record<string, unknown>,
-): void {
+): unknown {
   const lastArg = args[args.length - 1];
+  if (
+    isDirtyMapContainer(lastArg) ||
+    isDirtySetContainer(lastArg) ||
+    (isRecord(lastArg) &&
+      !isSetLikeValue(lastArg) &&
+      !isBinaryOrDateValue(lastArg) &&
+      !isPlainZeroArgObject(lastArg))
+  ) {
+    return lastArg;
+  }
   const options = isMapLikeValue(lastArg)
     ? mapToRecord(lastArg)
-    : isRecord(lastArg)
+    : isRecord(lastArg) && !hasDirtyObjectContainer(lastArg)
       ? { ...lastArg }
-      : undefined;
-  if (options === undefined) return;
+      : isRecord(lastArg)
+        ? lastArg
+        : undefined;
+  if (options === undefined) return undefined;
+  preserveDirtyObjectKeys(options, result);
   const restOptions: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(options)) {
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
@@ -300,6 +323,7 @@ function mergeTrailingStringParamOptions(
   for (const [k, v] of Object.entries(restOptions)) {
     setSafeProperty(result, k, v);
   }
+  return undefined;
 }
 
 export function normalizeStringParamMapping(
@@ -308,7 +332,7 @@ export function normalizeStringParamMapping(
   methodName: string,
   scopedKey: string | undefined,
   groupName?: string,
-): Record<string, unknown> {
+): unknown {
   if (isAdminBackupMethod(methodName, scopedKey, groupName)) {
     return normalizeAdminBackupArgs(args);
   }
@@ -348,7 +372,14 @@ export function normalizeStringParamMapping(
     normalizeMigrationRisksArgs(paramMapping, args, result);
   }
   if (args.length > 1) {
-    mergeTrailingStringParamOptions(paramMapping, args, result);
+    const dirtyTrailing = mergeTrailingStringParamOptions(
+      paramMapping,
+      args,
+      result,
+    );
+    if (dirtyTrailing !== undefined) {
+      return dirtyTrailing;
+    }
   }
   return result;
 }

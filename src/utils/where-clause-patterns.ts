@@ -53,10 +53,14 @@ export const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
     pattern: /\bMATCH\b/i,
     reason: "contains MATCH (potential blind extraction oracle)",
   },
-  // UNION injection (data exfiltration)
+  // Compound SELECT / DML-in-WHERE / tail-clause injection (data exfiltration)
   {
-    pattern: /\bUNION\s+(ALL\s+)?SELECT\b/i,
-    reason: "contains UNION SELECT",
+    pattern: /\b(?:UNION(?:\s+ALL)?|INTERSECT|EXCEPT)\s+(?:SELECT|VALUES)\b/i,
+    reason: "contains compound SELECT/VALUES clause",
+  },
+  {
+    pattern: /\bVALUES\s*\(/i,
+    reason: "contains VALUES clause",
   },
   // SQLite-specific: Extension loading (code execution)
   {

@@ -105,10 +105,13 @@ describe("scripts/update-badges.ts", () => {
       writePlaywrightJson(root, { suites: [{}], stats: { expected: 1206, skipped: 2 } });
       expect(readPlaywrightStats(pwPath)).toEqual({
         status: "ok",
-        data: { passing: 1206, skipped: 2, suites: [{}] },
+        data: { passing: 1206, skipped: 2, unexpected: 0, flaky: 0, suites: [{}] },
       });
 
       writePlaywrightJson(root, { stats: { expected: -1, skipped: 0 } });
+      expect(readPlaywrightStats(pwPath)).toMatchObject({ status: "invalid" });
+
+      writePlaywrightJson(root, { stats: { expected: 10, skipped: 0, unexpected: -1 } });
       expect(readPlaywrightStats(pwPath)).toMatchObject({ status: "invalid" });
 
       const target = join(root, "real.json");
@@ -272,6 +275,26 @@ describe("scripts/update-badges.ts", () => {
         throw new Error("git failed");
       });
       expect(commitUpdatedBadges(root, ["README.md"], failingExec)).toBe(false);
+
+      const failRoot = createTempRepo();
+      tempDirs.push(failRoot);
+      createSpecFiles(failRoot, ["a.spec.ts"]);
+      writeFileSync(
+        join(failRoot, "README.md"),
+        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)\n",
+      );
+      writeFileSync(
+        join(failRoot, "DOCKER_README.md"),
+        "[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)\n",
+      );
+      writePlaywrightJson(failRoot, {
+        suites: [{}],
+        stats: { expected: 19, skipped: 0, unexpected: 1, flaky: 0 },
+      });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      expect(
+        updateBadges({ rootDir: failRoot, argv: ["--e2e-only", "--allow-partial"], env: {} }),
+      ).toBe(1);
     });
   });
 });

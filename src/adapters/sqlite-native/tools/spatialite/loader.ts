@@ -174,41 +174,41 @@ function initializeLoadedExtension(
   path?: string;
   error?: string;
 } {
-  if (isReadonlyContextActive()) {
-    if (win32Dll !== null && dllCookie !== null) {
-      win32Dll.removeDllDirectory(dllCookie);
-    }
-    return {
-      success: false,
-      error: "Cannot load SpatiaLite extension in read-only mode",
-    };
-  }
-  // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
-  // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
-  db.pragma("trusted_schema = ON");
-  const alreadyInitialized = hasSpatialMetadataTables(db);
-  if (!alreadyInitialized) {
-    try {
-      // Initialize spatial metadata (pass 0 when already inside an active transaction)
-      const txArg = db.inTransaction ? 0 : 1;
-      db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
-    } catch (err) {
-      revertTrustedSchemaSafely(db);
-      if (win32Dll !== null && dllCookie !== null) {
-        win32Dll.removeDllDirectory(dllCookie);
-      }
+  try {
+    if (isReadonlyContextActive()) {
       return {
         success: false,
-        error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`,
+        error: "Cannot load SpatiaLite extension in read-only mode",
       };
     }
+    // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
+    // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
+    db.pragma("trusted_schema = ON");
+    const alreadyInitialized = hasSpatialMetadataTables(db);
+    if (!alreadyInitialized) {
+      try {
+        // Initialize spatial metadata (pass 0 when already inside an active transaction)
+        const txArg = db.inTransaction ? 0 : 1;
+        db.exec(`SELECT InitSpatialMetaData(${String(txArg)})`);
+      } catch (err) {
+        revertTrustedSchemaSafely(db);
+        return {
+          success: false,
+          error: `Extension loaded, but failed to initialize metadata: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    loadedDatabases.add(db);
+    return { success: true, path: candidatePath };
+  } finally {
+    if (win32Dll !== null && dllCookie !== null) {
+      try {
+        win32Dll.removeDllDirectory(dllCookie);
+      } catch {
+        // Ignore cleanup failure when releasing temporary DLL directory cookie
+      }
+    }
   }
-  loadedDatabases.add(db);
-
-  if (win32Dll !== null && dllCookie !== null) {
-    win32Dll.removeDllDirectory(dllCookie);
-  }
-  return { success: true, path: candidatePath };
 }
 
 /**
@@ -219,7 +219,12 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
   path?: string;
   error?: string;
 } {
-  const db = adapter.getDatabase();
+  let db: BetterSqliteDb | null;
+  try {
+    db = adapter.getDatabase();
+  } catch {
+    return { success: false, error: "Database not connected" };
+  }
   if (db === null) {
     return { success: false, error: "Database not connected" };
   }
@@ -257,7 +262,12 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
  * Exported for health check access
  */
 export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
-  const db = adapter.getDatabase();
+  let db: BetterSqliteDb | null;
+  try {
+    db = adapter.getDatabase();
+  } catch {
+    return false;
+  }
   if (db === null) return false;
 
   if (loadedDatabases.has(db)) return true;

@@ -98,22 +98,38 @@ export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
 
   // On Windows, SpatiaLite DLL has many dependencies (libgeos, libproj, etc.)
   // These must be in PATH for Windows to find them when loading the extension.
-  // Prepend the extension directory to PATH before attempting to load.
+  // Temporarily prepend the extension directory to PATH and restore afterward.
   const envSpatialitePath = process.env["SPATIALITE_PATH"];
+  const prevPath = process.env["PATH"];
+  let modifiedPath = false;
   if (envSpatialitePath && process.platform === "win32") {
     const spatialiteExtDir = path.dirname(envSpatialitePath);
-    const currentPath = process.env["PATH"] ?? "";
+    const currentPath = prevPath ?? "";
     if (!currentPath.includes(spatialiteExtDir)) {
-      process.env["PATH"] = spatialiteExtDir + ";" + currentPath;
+      process.env["PATH"] =
+        currentPath !== ""
+          ? `${spatialiteExtDir};${currentPath}`
+          : spatialiteExtDir;
+      modifiedPath = true;
     }
   }
 
-  if (
-    tryLoadExtension(db, "SpatiaLite", "SPATIALITE_PATH", spatialitePaths, log)
-  ) {
-    // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
-    // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
-    db.pragma("trusted_schema = ON");
+  try {
+    if (
+      tryLoadExtension(db, "SpatiaLite", "SPATIALITE_PATH", spatialitePaths, log)
+    ) {
+      // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
+      // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
+      db.pragma("trusted_schema = ON");
+    }
+  } finally {
+    if (modifiedPath) {
+      if (prevPath === undefined) {
+        delete process.env["PATH"];
+      } else {
+        process.env["PATH"] = prevPath;
+      }
+    }
   }
 }
 

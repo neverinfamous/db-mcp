@@ -4,6 +4,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   buildProgressContext,
@@ -247,6 +248,7 @@ async function handleOptimize(
     const input = isCodeMode
       ? OptimizeCodeModeValidationSchema.parse(params)
       : OptimizeValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_optimize", context.readonly);
     const progress = buildProgressContext(context);
     const totalSteps = 1 + (input.reindex ? 1 : 0) + (input.analyze ? 1 : 0) + 1;
     let step = 0;

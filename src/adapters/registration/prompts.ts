@@ -12,6 +12,10 @@ import {
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
 import { ValidationError } from "../../utils/errors/classes.js";
+import {
+  FORBIDDEN_PROTOTYPE_KEYS,
+  createNullProtoRecord,
+} from "../../utils/type-guards.js";
 
 // Interface for adapter methods needed by prompt registration
 export interface PromptRegistrationAdapter {
@@ -32,13 +36,19 @@ function buildArgsSchema(
 ): Record<string, z.ZodType> | undefined {
   if (!args || args.length === 0) return undefined;
 
-  const schema: Record<string, z.ZodType> = {};
+  const schema: Record<string, z.ZodType> = createNullProtoRecord();
   for (const arg of args) {
+    if (FORBIDDEN_PROTOTYPE_KEYS.has(arg.name)) continue;
     const field = z
       .string()
       .max(10_000, "Argument too long")
       .describe(arg.description);
-    schema[arg.name] = arg.required ? field : field.optional();
+    Object.defineProperty(schema, arg.name, {
+      value: arg.required ? field : field.optional(),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return schema;
 }
@@ -104,23 +114,26 @@ function normalizePromptMessages(sanitizedResult: unknown): PromptMessageShape[]
 function coercePromptArgs(
   args: Record<string, unknown> | undefined,
 ): Record<string, string> {
-  const safeArgs: Record<string, string> = {};
+  const safeArgs: Record<string, string> = createNullProtoRecord();
   if (args === undefined || args === null) {
     return safeArgs;
   }
   for (const [key, value] of Object.entries(args)) {
-    if (value === undefined) continue;
-    if (typeof value === "string") {
-      safeArgs[key] = value;
-    } else if (
-      typeof value === "number" ||
-      typeof value === "boolean" ||
-      typeof value === "bigint"
-    ) {
-      safeArgs[key] = String(value);
-    } else {
-      safeArgs[key] = JSON.stringify(value);
-    }
+    if (value === undefined || FORBIDDEN_PROTOTYPE_KEYS.has(key)) continue;
+    const strVal =
+      typeof value === "string"
+        ? value
+        : typeof value === "number" ||
+            typeof value === "boolean" ||
+            typeof value === "bigint"
+          ? String(value)
+          : JSON.stringify(value);
+    Object.defineProperty(safeArgs, key, {
+      value: strVal,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   return safeArgs;
 }

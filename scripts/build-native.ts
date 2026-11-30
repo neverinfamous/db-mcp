@@ -100,11 +100,23 @@ function cleanupStaleParkedAddons(
         if (code !== undefined && (LOCK_ERROR_CODES.has(code) || code === "ENOENT")) {
           continue;
         }
+        process.stderr.write(
+          `[build:native] Failed to remove stale parked addon ${entry}: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
       }
     }
     rmdirSync(parkedDir);
-  } catch {
-    // Ignore when parked directory is non-empty (another process still holds a lock)
+  } catch (err: unknown) {
+    const code = getErrnoCode(err);
+    if (
+      code !== "ENOENT" &&
+      code !== "ENOTEMPTY" &&
+      code !== "EEXIST"
+    ) {
+      process.stderr.write(
+        `[build:native] Failed to clean parked native directory: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+    }
   }
 }
 

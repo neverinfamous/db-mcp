@@ -28,6 +28,8 @@ export interface PlaywrightRunConfig {
 export interface PlaywrightStats {
   passing: number;
   skipped: number;
+  unexpected: number;
+  flaky: number;
   suites?: readonly unknown[] | undefined;
   config?: PlaywrightRunConfig | undefined;
 }
@@ -162,17 +164,17 @@ export function readPlaywrightStats(playwrightPath: string): MetricReadResult<Pl
 
   const expected = parsed["stats"]["expected"] ?? 0;
   const skipped = parsed["stats"]["skipped"] ?? 0;
+  const unexpected = parsed["stats"]["unexpected"] ?? 0;
+  const flaky = parsed["stats"]["flaky"] ?? 0;
+  const counts = [expected, skipped, unexpected, flaky];
   if (
-    typeof expected !== "number" ||
-    !Number.isSafeInteger(expected) ||
-    expected < 0 ||
-    typeof skipped !== "number" ||
-    !Number.isSafeInteger(skipped) ||
-    skipped < 0
+    counts.some(
+      (n) => typeof n !== "number" || !Number.isSafeInteger(n) || n < 0,
+    )
   ) {
     return {
       status: "invalid",
-      error: `Invalid Playwright expected/skipped counts in ${playwrightPath}`,
+      error: `Invalid Playwright expected/skipped/unexpected/flaky counts in ${playwrightPath}`,
     };
   }
 
@@ -180,8 +182,10 @@ export function readPlaywrightStats(playwrightPath: string): MetricReadResult<Pl
   return {
     status: "ok",
     data: {
-      passing: expected,
-      skipped,
+      passing: Number(expected),
+      skipped: Number(skipped),
+      unexpected: Number(unexpected),
+      flaky: Number(flaky),
       ...(suitesRaw !== undefined ? { suites: suitesRaw } : {}),
       ...(config !== undefined ? { config } : {}),
     },

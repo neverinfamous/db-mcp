@@ -176,6 +176,8 @@ export function normalizeBackupAnalyzeObjectRecord(
       defineSafeBackupAnalyzeProp(normalized, camelKey, value);
     } else if (existingSkip && !nextSkip) {
       defineSafeBackupAnalyzeProp(normalized, camelKey, value);
+    } else if (existing === null && nextSkip && typeof value === "string") {
+      defineSafeBackupAnalyzeProp(normalized, camelKey, value);
     } else if (!nextSkip && !Object.is(existing, value)) {
       defineSafeBackupAnalyzeProp(normalized, rawKey, value);
     }

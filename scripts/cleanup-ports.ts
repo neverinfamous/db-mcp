@@ -49,13 +49,14 @@ async function listWindowsNodeProcesses(): Promise<ProcessRow[]> {
   const rows: ProcessRow[] = [];
   for (const item of items) {
     if (typeof item !== "object" || item === null) continue;
-    const rec = item as { ProcessId?: unknown; CommandLine?: unknown };
+    const pidVal: unknown = "ProcessId" in item ? item.ProcessId : undefined;
+    const cmdVal: unknown = "CommandLine" in item ? item.CommandLine : undefined;
     if (
-      typeof rec.ProcessId === "number" &&
-      Number.isSafeInteger(rec.ProcessId) &&
-      typeof rec.CommandLine === "string"
+      typeof pidVal === "number" &&
+      Number.isSafeInteger(pidVal) &&
+      typeof cmdVal === "string"
     ) {
-      rows.push({ pid: rec.ProcessId, commandLine: rec.CommandLine });
+      rows.push({ pid: pidVal, commandLine: cmdVal });
     }
   }
   return rows;
@@ -110,7 +111,9 @@ export async function cleanupDbMcpE2eServers(verbose = false): Promise<number> {
       process.platform === "win32"
         ? await listWindowsNodeProcesses()
         : await listPosixNodeProcesses();
-  } catch {
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[cleanup] Unable to list node processes: ${message}`);
     return 0;
   }
 

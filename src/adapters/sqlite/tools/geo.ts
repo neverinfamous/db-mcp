@@ -169,7 +169,7 @@ function collectNearbyResults(
   if (rows.length > 0 && rows[0] !== undefined) {
     const lowerLat = target.actualLatKey.toLowerCase();
     const lowerLon = target.actualLonKey.toLowerCase();
-    for (const k in rows[0]) {
+    for (const k of Object.keys(rows[0])) {
       if (k.toLowerCase() === lowerLat) actualLatKey = k;
       if (k.toLowerCase() === lowerLon) actualLonKey = k;
     }

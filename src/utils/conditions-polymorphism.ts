@@ -6,7 +6,12 @@
  */
 
 import { Buffer } from "node:buffer";
-import { isRecord } from "./type-guards.js";
+import {
+  hasDirtyObjectContainer,
+  isDirtyMapContainer,
+  isDirtySetContainer,
+  isRecord,
+} from "./type-guards.js";
 import { hasBalancedParentheses } from "./where-clause-patterns.js";
 import {
   isSetLike,
@@ -83,7 +88,7 @@ export function mergeConditionStringIntoWhereClause(
  * accidentally routed into `conditions` during positional normalization.
  */
 export function resolveConditionsPolymorphism(params: unknown): unknown {
-  if (!isRecord(params)) return params;
+  if (!isRecord(params) || hasDirtyObjectContainer(params)) return params;
   const target: Record<string, unknown> = { ...params };
   unpackTrailingColumnOptions(target);
 
@@ -159,10 +164,16 @@ export function applyConditionPolymorphism(
     resolveWhereClauseValue(target);
   }
 
-  if (isSetLike(target["conditions"])) {
+  if (
+    isSetLike(target["conditions"]) &&
+    !isDirtySetContainer(target["conditions"])
+  ) {
     target["conditions"] = Array.from(target["conditions"]);
   }
-  if (isMapLike(target["conditions"])) {
+  if (
+    isMapLike(target["conditions"]) &&
+    !isDirtyMapContainer(target["conditions"])
+  ) {
     target["conditions"] = Object.fromEntries(target["conditions"]);
   }
 
