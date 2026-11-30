@@ -1,24 +1,71 @@
 import { transformAutoReturn } from "./auto-return.js";
 
-export function buildIsolateConsoleScriptBody(maxLogs: number): string {
+function buildIsolateLogFormatterSnippet(): string {
+  return `
+  const __formatLogArg = (a, maxChars) => {
+    let str;
+    if (typeof a === 'string') {
+      str = a;
+    } else if (typeof a === 'function') {
+      str = '[Function]';
+    } else if (typeof a === 'symbol') {
+      str = String(a);
+    } else if (typeof a === 'bigint') {
+      str = String(a) + 'n';
+    } else if (typeof a === 'object' && a !== null) {
+      try {
+        str = JSON.stringify(a);
+        if (str === undefined) str = Object.prototype.toString.call(a);
+      } catch {
+        try {
+          str = Object.prototype.toString.call(a);
+        } catch {
+          str = '[Unserializable]';
+        }
+      }
+    } else {
+      try {
+        str = String(a);
+      } catch {
+        str = '[Unserializable]';
+      }
+    }
+    return str.length > maxChars ? str.slice(0, maxChars) : str;
+  };`;
+}
+
+export function buildIsolateConsoleScriptBody(
+  maxLogs: number,
+  maxLogLength = 1024,
+): string {
   return `
   let __consoleSealed = false;
   let __logCount = 0;
   Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
-  const __safeLogArg = (a) => {
-    if (typeof a === 'function') return '[Function]';
-    if (typeof a === 'symbol') return String(a);
-    if (typeof a === 'bigint') return String(a) + 'n';
-    return a;
-  };
+  const __MAX_LOG_ARGS = 32;
+  const __MAX_LOG_LEN = ${String(maxLogLength)};
+  const __TRUNC_SUFFIX = '... [TRUNCATED]';
+  ${buildIsolateLogFormatterSnippet()}
   const __emitLog = (level, args) => {
     if (__consoleSealed || __logCount >= ${String(maxLogs)}) return;
     __logCount++;
-    try {
-      __logRef.applyIgnored(undefined, [level, ...args.map(__safeLogArg)], { arguments: { copy: true } });
-    } catch {
-      __logRef.applyIgnored(undefined, [level, ...args.map((a) => { try { return String(a); } catch { return '[Unserializable]'; } })], { arguments: { copy: true } });
+    const argCap = args.length < __MAX_LOG_ARGS ? args.length : __MAX_LOG_ARGS;
+    let out = '';
+    let truncated = args.length > __MAX_LOG_ARGS;
+    for (let i = 0; i < argCap; i++) {
+      const remaining = __MAX_LOG_LEN - out.length;
+      if (remaining <= 0) { truncated = true; break; }
+      const sep = i === 0 ? '' : ' ';
+      if (remaining <= sep.length) { truncated = true; break; }
+      out += sep + __formatLogArg(args[i], remaining - sep.length + 1);
+      if (out.length > __MAX_LOG_LEN) {
+        out = out.slice(0, __MAX_LOG_LEN);
+        truncated = true;
+        break;
+      }
     }
+    if (truncated) out += __TRUNC_SUFFIX;
+    __logRef.applyIgnored(undefined, [level, out], { arguments: { copy: true } });
   };
   globalThis.console = {
     log: (...args) => __emitLog('LOG', args),

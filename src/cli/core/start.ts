@@ -188,9 +188,6 @@ function toExactMcpServerConfig(parsed: McpServerConfigType): McpServerConfig {
         ...(parsed.oauth.authorizationServerUrl !== undefined && {
           authorizationServerUrl: parsed.oauth.authorizationServerUrl,
         }),
-        ...(parsed.oauth.tokenEndpoint !== undefined && {
-          tokenEndpoint: parsed.oauth.tokenEndpoint,
-        }),
         ...(parsed.oauth.jwksUri !== undefined && {
           jwksUri: parsed.oauth.jwksUri,
         }),
@@ -364,11 +361,6 @@ export function getSafeConfig<T extends Partial<McpServerConfig>>(config: T): T 
     if (typeof safeConfig.oauth.authorizationServerUrl === "string") {
       safeConfig.oauth.authorizationServerUrl = redactString(
         safeConfig.oauth.authorizationServerUrl,
-      );
-    }
-    if (typeof safeConfig.oauth.tokenEndpoint === "string") {
-      safeConfig.oauth.tokenEndpoint = redactString(
-        safeConfig.oauth.tokenEndpoint,
       );
     }
     if (typeof safeConfig.oauth.issuer === "string") {

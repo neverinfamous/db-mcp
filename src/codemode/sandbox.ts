@@ -15,7 +15,7 @@ import { executeIsolatedVm } from "./sandbox-ivm.js";
 export { SandboxPool };
 
 const GROUP_NAME_REGEX = /^[a-zA-Z0-9_]+$/;
-const astCache = new Map<string, acorn.Node>();
+const astCache = new Set<string>();
 const MAX_AST_CACHE_SIZE = 500;
 
 const FORBIDDEN_IDENTIFIERS = new Set([
@@ -259,10 +259,10 @@ function validateSandboxCode(code: string): string | undefined {
     });
     validateAst(ast);
     if (astCache.size >= MAX_AST_CACHE_SIZE) {
-      const firstKey = astCache.keys().next().value;
-      if (firstKey) astCache.delete(firstKey);
+      const firstKey = astCache.values().next().value;
+      if (firstKey !== undefined) astCache.delete(firstKey);
     }
-    astCache.set(wrappedCode, ast);
+    astCache.add(wrappedCode);
     return undefined;
   } catch (e: unknown) {
     return (

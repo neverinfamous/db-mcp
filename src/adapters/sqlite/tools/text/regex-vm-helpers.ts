@@ -100,6 +100,7 @@ export function translateRegexVmError(
   err: unknown,
   pattern: string,
   groupIndex: number,
+  timeoutMs = 1000,
 ): never {
   const errorMsg =
     err instanceof Error
@@ -115,7 +116,7 @@ export function translateRegexVmError(
     throw new TimeoutError(
       "Regex execution timed out. Pattern may be too complex (possible ReDoS).",
       "REGEX_TIMEOUT",
-      { timeoutMs: 1000 },
+      { timeoutMs },
     );
   }
   if (errorMsg.startsWith("INVALID_GROUP_INDEX:")) {

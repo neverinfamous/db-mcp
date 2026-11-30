@@ -122,17 +122,29 @@ function assertWithinIoRoots(
     }
   });
 
-  const isAllowed = safeRoots.some((root) => {
+  const matchingRels: string[] = [];
+  for (const root of safeRoots) {
     let rel = relative(root, finalTargetPath);
     if (isAbsolute(rel) && process.platform === "win32") {
       rel = relative(root.toLowerCase(), finalTargetPath.toLowerCase());
     }
-    return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
-  });
+    if (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
+      matchingRels.push(rel);
+    }
+  }
 
-  if (!isAllowed) {
+  if (matchingRels.length === 0) {
     throw new IoPathError(
       `Directory path escapes allowed sandbox boundaries: ${targetPath}`,
+    );
+  }
+
+  const hasNonHiddenRootPath = matchingRels.some(
+    (rel) => !rel.split(/[\\/]/).some((segment) => segment.startsWith(".")),
+  );
+  if (!hasNonHiddenRootPath) {
+    throw new IoPathError(
+      "Security: Cannot access hidden files or directories.",
     );
   }
 }

@@ -41,13 +41,20 @@ function setupIsolateConsole(
   logs: string[],
   supportsEvalClosure: boolean,
 ): ivm.Reference<unknown> {
-  const consoleBody = buildIsolateConsoleScriptBody(MAX_LOGS);
+  const TRUNC_SUFFIX = "... [TRUNCATED]";
+  const consoleBody = buildIsolateConsoleScriptBody(MAX_LOGS, MAX_LOG_LENGTH);
   const logRef = new ivmLib.Reference((level: string, ...args: unknown[]) => {
     if (logs.length >= MAX_LOGS) return;
     const msg = args.map((a) => formatConsoleArg(a)).join(" ");
-    const truncatedMsg =
-      msg.length > MAX_LOG_LENGTH
-        ? msg.substring(0, MAX_LOG_LENGTH) + "... [TRUNCATED]"
+    const alreadyTruncatedInIsolate =
+      args.length === 1 &&
+      typeof args[0] === "string" &&
+      args[0].endsWith(TRUNC_SUFFIX) &&
+      args[0].length <= MAX_LOG_LENGTH + TRUNC_SUFFIX.length;
+    const truncatedMsg = alreadyTruncatedInIsolate
+      ? msg
+      : msg.length > MAX_LOG_LENGTH
+        ? msg.substring(0, MAX_LOG_LENGTH) + TRUNC_SUFFIX
         : msg;
     logs.push(level === "LOG" ? truncatedMsg : `[${level}] ${truncatedMsg}`);
   });

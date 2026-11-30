@@ -345,4 +345,33 @@ describe("Code Mode Security: Adapter Barrier, Schema Aliases, Sandbox & Scopes"
       expect(dropRes["code"]).toBe("INSUFFICIENT_SCOPE");
     }
   });
+
+  it("truncates oversized console logs and arg lists inside the isolate before ExternalCopy", async () => {
+    const sb = CodeModeSandbox.create();
+    try {
+      const res = await sb.execute(
+        `
+        console.log("A".repeat(100000));
+        console.warn(...Array.from({ length: 40 }, (_, i) => i));
+        return "ok";
+        `,
+        {},
+      );
+      expect(res.success).toBe(true);
+      expect(res.result).toBe("ok");
+      const logs = sb.getConsoleOutput();
+      expect(logs).toHaveLength(2);
+      const first = logs[0] ?? "";
+      expect(first.endsWith("... [TRUNCATED]")).toBe(true);
+      expect(first.length).toBeLessThanOrEqual(1024 + "... [TRUNCATED]".length);
+      expect(first).not.toContain("... [TRUNCATED]... [TRUNCATED]");
+
+      const second = logs[1] ?? "";
+      expect(second.startsWith("[WARN] ")).toBe(true);
+      expect(second.endsWith("... [TRUNCATED]")).toBe(true);
+      expect(second).not.toContain(" 32 ");
+    } finally {
+      sb.dispose();
+    }
+  });
 });

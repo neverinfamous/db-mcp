@@ -73,7 +73,7 @@ export function executeRegexSafely(
     vm.runInContext(code, context, { timeout: timeoutMs });
     return results;
   } catch (err: unknown) {
-    translateRegexVmError(err, pattern, groupIndex);
+    translateRegexVmError(err, pattern, groupIndex, timeoutMs);
   }
 }
 

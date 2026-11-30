@@ -716,6 +716,43 @@ describe("CodeModeSecurityManager", () => {
         vi.resetModules();
       }
     });
+
+    it("uses atomic Lua eval when Redis client provides eval()", async () => {
+      const evalMock = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(6);
+      const incrMock = vi.fn();
+      const client = {
+        isOpen: true,
+        on: vi.fn(),
+        eval: evalMock,
+        incr: incrMock,
+        pExpire: vi.fn(),
+        get: vi.fn().mockResolvedValue("1"),
+        connect: vi.fn().mockResolvedValue(undefined),
+        quit: vi.fn().mockResolvedValue("OK"),
+        disconnect: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.resetModules();
+      vi.doMock("redis", () => ({ createClient: () => client }));
+      const prevRedisUrl = process.env["REDIS_URL"];
+      process.env["REDIS_URL"] = "redis://localhost:6379";
+
+      const mgr = new CodeModeSecurityManager({ maxExecutionsPerMinute: 5 });
+      try {
+        await vi.waitFor(() => {
+          expect(client.connect).toHaveBeenCalledTimes(1);
+        }, { timeout: 5000 });
+        await expect(mgr.checkRateLimit("lua-client")).resolves.toBe(true);
+        await expect(mgr.checkRateLimit("lua-client")).resolves.toBe(false);
+        expect(evalMock).toHaveBeenCalledTimes(2);
+        expect(incrMock).not.toHaveBeenCalled();
+      } finally {
+        await mgr.close();
+        if (prevRedisUrl === undefined) delete process.env["REDIS_URL"];
+        else process.env["REDIS_URL"] = prevRedisUrl;
+        vi.doUnmock("redis");
+        vi.resetModules();
+      }
+    });
   });
 
   describe("Pass 7 lexer & pattern hardening", () => {

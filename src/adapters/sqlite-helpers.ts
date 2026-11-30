@@ -10,7 +10,7 @@ import {
   setJsonbSupported,
 } from "./sqlite/json-utils.js";
 import type { ModuleLogger } from "../utils/logger/index.js";
-import { ValidationError } from "../utils/errors/index.js";
+import { ConfigurationError, ValidationError } from "../utils/errors/index.js";
 import { isArrayBuffer } from "../utils/type-guards.js";
 
 function isDate(value: unknown): value is Date {
@@ -311,10 +311,20 @@ export function applyCommonPragmas(
     executor.runPragma(`foreign_keys = ${options.foreignKeys ? "ON" : "OFF"}`);
   }
   if (options.busyTimeout !== undefined) {
-    executor.runPragma(`busy_timeout = ${options.busyTimeout}`);
+    if (!Number.isSafeInteger(options.busyTimeout) || options.busyTimeout < 0) {
+      throw new ConfigurationError(
+        `Invalid SQLite busyTimeout: ${String(options.busyTimeout)}`,
+      );
+    }
+    executor.runPragma(`busy_timeout = ${String(options.busyTimeout)}`);
   }
   if (options.cacheSize !== undefined) {
-    executor.runPragma(`cache_size = ${options.cacheSize}`);
+    if (!Number.isSafeInteger(options.cacheSize)) {
+      throw new ConfigurationError(
+        `Invalid SQLite cacheSize: ${String(options.cacheSize)}`,
+      );
+    }
+    executor.runPragma(`cache_size = ${String(options.cacheSize)}`);
   }
 }
 

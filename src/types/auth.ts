@@ -18,9 +18,6 @@ export interface OAuthConfig {
   /** Authorization server URL */
   authorizationServerUrl?: string;
 
-  /** Token validation endpoint */
-  tokenEndpoint?: string;
-
   /** JWKS URI for token verification */
   jwksUri?: string;
 

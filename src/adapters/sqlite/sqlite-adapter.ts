@@ -97,6 +97,7 @@ export class SqliteAdapter extends DatabaseAdapter {
   override async connect(config: DatabaseConfig): Promise<void> {
     this.config = config;
     const { db, schemaManager } = await connectSqliteDatabase(this, config);
+    this.rwLock.reset();
     this.db = db;
     this.schemaManager = schemaManager;
     this.connected = true;

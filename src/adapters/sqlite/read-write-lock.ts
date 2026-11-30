@@ -219,6 +219,13 @@ export class ReadWriteLock {
   }
 
   /**
+   * Reset disposed state so the lock can be reused after adapter reconnect
+   */
+  reset(): void {
+    this.disposed = false;
+  }
+
+  /**
    * Force release all waiting locks (useful for shutdown)
    */
   dispose(): void {

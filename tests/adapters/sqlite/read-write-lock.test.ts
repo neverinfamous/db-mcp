@@ -166,4 +166,23 @@ describe("ReadWriteLock", () => {
       "writer-6",
     ]);
   });
+
+  it("allows lock re-acquisition after dispose() + reset() on reconnect", async () => {
+    const lock = new ReadWriteLock({ maxConcurrentReaders: 2 });
+    const r1 = await lock.acquireRead();
+    r1();
+
+    lock.dispose();
+    await expect(lock.acquireRead()).rejects.toThrow("Database connection shutting down");
+
+    lock.reset();
+    const r2 = await lock.acquireRead();
+    expect(lock.getStats().activeReaders).toBe(1);
+    r2();
+
+    const w1 = await lock.acquireWrite();
+    expect(lock.getStats().isWriting).toBe(true);
+    w1();
+    expect(lock.getStats().isWriting).toBe(false);
+  });
 });

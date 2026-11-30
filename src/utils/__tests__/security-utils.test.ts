@@ -86,6 +86,24 @@ describe("security-utils", () => {
       );
     });
 
+    it("should reject hidden intermediate subdirectories while allowing roots mounted under dotdirs", () => {
+      const hiddenSubdirTarget = join("/app/data", ".git", "backup.db");
+      expect(() => assertSafeIoPath(hiddenSubdirTarget, allowedRoots)).toThrow(
+        "Security: Cannot access hidden files or directories.",
+      );
+
+      const dotdirRoot = resolve("/home/user/.local/share/db-mcp");
+      const allowedUnderDotRoot = join(dotdirRoot, "backups", "safe.db");
+      expect(() =>
+        assertSafeIoPath(allowedUnderDotRoot, [dotdirRoot]),
+      ).not.toThrow();
+
+      const hiddenUnderDotRoot = join(dotdirRoot, ".git", "unsafe.db");
+      expect(() =>
+        assertSafeIoPath(hiddenUnderDotRoot, [dotdirRoot]),
+      ).toThrow("Security: Cannot access hidden files or directories.");
+    });
+
     it("should reject invalid extensions when validateExtension is true", () => {
       const targetPath = join("/app/data", "backup.exe");
       expect(() => assertSafeIoPath(targetPath, allowedRoots, true)).toThrow(

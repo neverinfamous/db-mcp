@@ -246,7 +246,7 @@ databases:
       oauth: {
         enabled: true,
         authorizationServerUrl: "https://client:oauth-secret@auth.example.com",
-        tokenEndpoint: "https://client:tok-secret@auth.example.com/token",
+        jwksUri: "https://client:jwks-secret@auth.example.com/jwks",
         issuer: "https://client:iss-secret@auth.example.com",
       },
       databases: [
@@ -263,7 +263,7 @@ databases:
       ],
     });
     expect(safe.oauth?.authorizationServerUrl).not.toContain("oauth-secret");
-    expect(safe.oauth?.tokenEndpoint).not.toContain("tok-secret");
+    expect(safe.oauth?.jwksUri).toBe("***REDACTED***");
     expect(safe.oauth?.issuer).not.toContain("iss-secret");
     expect(safe.databases?.[0]?.connectionString).not.toContain("db-secret");
     const opts = safe.databases?.[0]?.options as Record<string, unknown>;

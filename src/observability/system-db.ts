@@ -42,8 +42,8 @@ export class SystemDb {
         this.config.dbPath !== ":memory:" &&
         this.config.dbPath !== ""
       ) {
-        const escapedKey = encryptionKey.replace(/"/g, '""');
-        this.db.pragma(`key = "${escapedKey}"`);
+        const escapedKey = encryptionKey.replace(/'/g, "''");
+        this.db.pragma(`key = '${escapedKey}'`);
       }
 
       // Initialize schema
@@ -56,7 +56,7 @@ export class SystemDb {
       this.closeOnInitFailure();
       let rawMsg = err instanceof Error ? err.message : String(err);
       if (encryptionKey !== undefined && encryptionKey !== "") {
-        const escapedKey = encryptionKey.replace(/"/g, '""');
+        const escapedKey = encryptionKey.replace(/'/g, "''");
         rawMsg = rawMsg
           .replaceAll(escapedKey, "[REDACTED]")
           .replaceAll(encryptionKey, "[REDACTED]");

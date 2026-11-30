@@ -2,7 +2,8 @@ import { lstat, readFile, readdir, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
-import { isRecord } from "../utils/type-guards.js";
+import { getErrnoCode, isRecord } from "../utils/type-guards.js";
+import { logger } from "../utils/logger/index.js";
 import type { BackupConfig, SnapshotMetadata, SnapshotContent } from "./types.js";
 
 const gunzipAsync = promisify(gunzip);
@@ -45,8 +46,14 @@ function parseSnapshotJson(jsonText: string): SnapshotContent | null {
 export async function ensureDirectory(snapshotDir: string): Promise<void> {
   try {
     await mkdir(snapshotDir, { recursive: true });
-  } catch {
-    // Intentional
+  } catch (err: unknown) {
+    if (getErrnoCode(err) !== "EEXIST") {
+      logger.warning("Failed to ensure backup snapshot directory", {
+        module: "AUDIT",
+        snapshotDir,
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    }
   }
 }
 

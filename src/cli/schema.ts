@@ -17,7 +17,6 @@ export const OAuthConfigSchema = z
   .object({
     enabled: z.boolean(),
     authorizationServerUrl: nonBlankString.optional(),
-    tokenEndpoint: nonBlankString.optional(),
     jwksUri: nonBlankString.optional(),
     audience: nonBlankString.optional(),
     issuer: nonBlankString.optional(),

@@ -67,9 +67,6 @@ function toExactPartialOAuth(
     ...(oauth.authorizationServerUrl !== undefined && {
       authorizationServerUrl: oauth.authorizationServerUrl,
     }),
-    ...(oauth.tokenEndpoint !== undefined && {
-      tokenEndpoint: oauth.tokenEndpoint,
-    }),
     ...(oauth.jwksUri !== undefined && { jwksUri: oauth.jwksUri }),
     ...(oauth.audience !== undefined && { audience: oauth.audience }),
     ...(oauth.issuer !== undefined && { issuer: oauth.issuer }),

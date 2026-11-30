@@ -275,10 +275,10 @@ export function redactSensitiveKeys(
     return value;
   }
   if (value instanceof Date) {
-    return value.toISOString();
+    return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
   }
   if (value instanceof RegExp) {
-    return String(value);
+    return redactString(String(value));
   }
   if (isUint8Array(value)) {
     return redactBytes(value);
@@ -291,34 +291,38 @@ export function redactSensitiveKeys(
   }
 
   seen.add(value);
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveKeys(item, depth + 1, seen));
-  }
-
-  const result: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(value)) {
-    let safeValue: unknown;
-    if (SENSITIVE_KEY_REGEX.test(key)) {
-      safeValue = "[REDACTED]";
-    } else if (typeof val === "object" && val !== null) {
-      safeValue = redactSensitiveKeys(val, depth + 1, seen);
-    } else if (typeof val === "bigint") {
-      safeValue = val.toString();
-    } else if (typeof val === "string") {
-      const lowerKey = key.toLowerCase();
-      safeValue = scrubStringValue(
-        val,
-        lowerKey === "sql" || lowerKey === "query",
-      );
-    } else {
-      safeValue = val;
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => redactSensitiveKeys(item, depth + 1, seen));
     }
-    Object.defineProperty(result, key, {
-      value: safeValue,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      let safeValue: unknown;
+      if (SENSITIVE_KEY_REGEX.test(key)) {
+        safeValue = "[REDACTED]";
+      } else if (typeof val === "object" && val !== null) {
+        safeValue = redactSensitiveKeys(val, depth + 1, seen);
+      } else if (typeof val === "bigint") {
+        safeValue = val.toString();
+      } else if (typeof val === "string") {
+        const lowerKey = key.toLowerCase();
+        safeValue = scrubStringValue(
+          val,
+          lowerKey === "sql" || lowerKey === "query",
+        );
+      } else {
+        safeValue = val;
+      }
+      Object.defineProperty(result, key, {
+        value: safeValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return result;
+  } finally {
+    seen.delete(value);
   }
-  return result;
 }

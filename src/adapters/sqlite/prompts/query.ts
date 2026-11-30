@@ -101,7 +101,8 @@ export function createMigrationPrompt(): PromptDefinition {
     ],
     handler: (args: Record<string, string | undefined>) => {
       const change = sanitizeQueryPromptArg(args["change"] ?? "");
-      const reversible = args["reversible"] !== "false";
+      const reversible =
+        (args["reversible"] ?? "").trim().toLowerCase() !== "false";
       const steps = [
         "UP migration (the change)",
         ...(reversible ? ["DOWN migration (rollback)"] : []),

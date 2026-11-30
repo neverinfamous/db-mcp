@@ -22,6 +22,11 @@ interface LazyRedisClient {
   on(event: "error", listener: (err: unknown) => void): unknown;
   incr(key: string): Promise<number>;
   pExpire(key: string, milliseconds: number): Promise<number | boolean>;
+  pTTL?: (key: string) => Promise<number>;
+  eval?: (
+    script: string,
+    options?: { keys?: string[]; arguments?: string[] },
+  ) => Promise<unknown>;
   get(key: string): Promise<string | null>;
   quit(): Promise<unknown>;
   disconnect?: () => unknown;
@@ -183,6 +188,38 @@ export class CodeModeSecurityManager {
     };
   }
 
+  private async checkRedisRateLimit(
+    client: LazyRedisClient,
+    clientId: string,
+  ): Promise<boolean> {
+    const windowMs = 60000;
+    const key = `codemode:rl:${clientId}`;
+    if (typeof client.eval === "function") {
+      const rawCount = await client.eval(
+        "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return c",
+        { keys: [key], arguments: [String(windowMs)] },
+      );
+      const parsedCount =
+        typeof rawCount === "number" ? rawCount : Number(rawCount);
+      if (!Number.isSafeInteger(parsedCount) || parsedCount < 1) {
+        throw new Error(
+          `Invalid Redis rate-limit counter reply: ${String(rawCount)}`,
+        );
+      }
+      return parsedCount <= this.config.maxExecutionsPerMinute;
+    }
+    const current = await client.incr(key);
+    if (current === 1) {
+      await client.pExpire(key, windowMs);
+    } else if (typeof client.pTTL === "function") {
+      const ttl = await client.pTTL(key);
+      if (ttl < 0) {
+        await client.pExpire(key, windowMs);
+      }
+    }
+    return current <= this.config.maxExecutionsPerMinute;
+  }
+
   /**
    * Check rate limit for a client
    * @returns true if within limits, false if rate limited
@@ -191,13 +228,7 @@ export class CodeModeSecurityManager {
     this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
-        const windowMs = 60000;
-        const key = `codemode:rl:${clientId}`;
-        const current = await this.redisClient.incr(key);
-        if (current === 1) {
-          await this.redisClient.pExpire(key, windowMs);
-        }
-        return current <= this.config.maxExecutionsPerMinute;
+        return await this.checkRedisRateLimit(this.redisClient, clientId);
       } catch (err: unknown) {
         logger.error("Redis rate limit error, falling back to memory", {
           module: "CODEMODE",
