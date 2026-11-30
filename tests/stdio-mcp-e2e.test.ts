@@ -456,7 +456,7 @@ describe("Stdio MCP E2E Integration", { timeout: 60_000 }, () => {
         "--tool-filter",
         "+all",
         "--audit-log",
-        "stderr",
+        path.join(tempDir, "audit.jsonl"),
         "--audit-backup",
         "--log-level",
         "error",

@@ -18,6 +18,13 @@ import { hasAnyDirtyContainerInValue } from "../utils/type-guards.js";
 import { normalizeParams } from "./normalization/index.js";
 import { runInReadonlyContext } from "./readonly-context.js";
 
+// [INVARIANT] Exempt tools whose handlers intentionally inspect arbitrary JS values
+// or preserve tool-specific validation failure envelopes (`{ statementsExecuted: 0, results: [] }`).
+const PRE_HANDLER_DIRTY_GUARD_EXEMPT_TOOLS = new Set([
+  "sqlite_transaction_execute",
+  "sqlite_json_valid",
+]);
+
 function buildScopeDeniedError(
   toolName: string,
   includeSuggestion: boolean,
@@ -117,10 +124,10 @@ export function createBoundMethod(
 
       const normalizedParams =
         normalizeParams(invokedName, args, groupName) ?? {};
-      // [INVARIANT] `sqlite_transaction_execute` performs its own strict schema validation inside
-      // `tool.handler` and emits tool-specific `{ statementsExecuted: 0, results: [] }` error fields.
+      // [INVARIANT] Exempt tools (e.g., `sqlite_json_valid` validating arbitrary JS objects like Error/RegExp,
+      // and `sqlite_transaction_execute` emitting `{ statementsExecuted: 0, results: [] }`) handle inputs directly.
       if (
-        tool.name !== "sqlite_transaction_execute" &&
+        !PRE_HANDLER_DIRTY_GUARD_EXEMPT_TOOLS.has(tool.name) &&
         (args.some((arg) => hasAnyDirtyContainerInValue(arg)) ||
           hasAnyDirtyContainerInValue(normalizedParams))
       ) {
