@@ -193,13 +193,33 @@ function installSnakeCaseProxy(context: ivm.Context): void {
     (() => {
       const LocalProxy = globalThis.Proxy;
       const call = Function.prototype.call;
-      const strReplace = call.bind(String.prototype.replace);
-      const strToUpper = call.bind(String.prototype.toUpperCase);
+      const charCodeAt = call.bind(String.prototype.charCodeAt);
+      const strSlice = call.bind(String.prototype.slice);
+      const fromCharCode = String.fromCharCode;
       const reflectGet = Reflect.get;
+      const toCamel = (s) => {
+        let out = "";
+        let i = 0;
+        const len = s.length;
+        while (i < len) {
+          const ch = charCodeAt(s, i);
+          if (ch === 95 && i + 1 < len) {
+            const next = charCodeAt(s, i + 1);
+            if (next >= 97 && next <= 122) {
+              out += fromCharCode(next - 32);
+              i += 2;
+              continue;
+            }
+          }
+          out += strSlice(s, i, i + 1);
+          i++;
+        }
+        return out;
+      };
       const proxyHandler = {
         get(target, prop, receiver) {
           if (typeof prop === "string" && !(prop in target)) {
-            const camelProp = strReplace(prop, /_([a-z])/g, (_, letter) => strToUpper(letter));
+            const camelProp = toCamel(prop);
             if (camelProp in target) {
               return reflectGet(target, camelProp, receiver);
             }

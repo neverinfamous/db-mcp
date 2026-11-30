@@ -96,25 +96,92 @@ export function buildIsolateConsoleScriptBody(
       // Ignore non-configurable prototypes
     }
   }
+  try { Object.defineProperty(Error, 'prepareStackTrace', { value: undefined, writable: false, configurable: false }); } catch { /* ignore */ }
+  try { Object.defineProperty(Error, 'stackTraceLimit', { value: 10, writable: false, configurable: false }); } catch { /* ignore */ }
 `;
 }
 
-function buildRpcCollectionCloneSnippet(): string {
+function buildRpcPrimordialsSnippet(): string {
+  return `
+  const __rpcCall = Function.prototype.call;
+  const __rpcHasOwn = Object.hasOwn;
+  const __rpcObjKeys = Object.keys;
+  const __rpcDefineProp = Object.defineProperty;
+  const __rpcGetProto = Object.getPrototypeOf;
+  const __rpcGetOwnPropDesc = Object.getOwnPropertyDescriptor;
+  const __rpcIsArray = Array.isArray;
+  const __rpcMap = Map;
+  const __rpcMapHas = __rpcCall.bind(Map.prototype.has);
+  const __rpcMapGet = __rpcCall.bind(Map.prototype.get);
+  const __rpcMapSet = __rpcCall.bind(Map.prototype.set);
+  const __rpcMapForEach = __rpcCall.bind(Map.prototype.forEach);
+  const __rpcMapSize = __rpcCall.bind(__rpcGetOwnPropDesc(Map.prototype, 'size').get);
+  const __rpcSet = Set;
+  const __rpcSetHas = __rpcCall.bind(Set.prototype.has);
+  const __rpcSetAdd = __rpcCall.bind(Set.prototype.add);
+  const __rpcSetDelete = __rpcCall.bind(Set.prototype.delete);
+  const __rpcSetForEach = __rpcCall.bind(Set.prototype.forEach);
+  const __rpcSetSize = __rpcCall.bind(__rpcGetOwnPropDesc(Set.prototype, 'size').get);
+  const __rpcErrorCtor = Error;
+  const __rpcStrIncludes = __rpcCall.bind(String.prototype.includes);
+  const __rpcBigIntToStr = __rpcCall.bind(BigInt.prototype.toString);
+  const __rpcDateCtor = Date;
+  const __rpcDateGetTime = __rpcCall.bind(Date.prototype.getTime);
+  const __rpcRegExpCtor = RegExp;
+  const __rpcRegExpSrc = __rpcCall.bind(__rpcGetOwnPropDesc(RegExp.prototype, 'source').get);
+  const __rpcRegExpFlags = __rpcCall.bind(__rpcGetOwnPropDesc(RegExp.prototype, 'flags').get);
+  const __rpcIsView = typeof ArrayBuffer !== 'undefined' && typeof ArrayBuffer.isView === 'function' ? ArrayBuffer.isView : () => false;
+  const __rpcAbCtor = ArrayBuffer;
+  const __rpcU8Ctor = Uint8Array;
+  const __rpcDvCtor = DataView;
+  const __rpcAbByteLen = __rpcCall.bind(__rpcGetOwnPropDesc(ArrayBuffer.prototype, 'byteLength').get);
+  const __rpcTaProto = __rpcGetProto(Uint8Array.prototype);
+  const __rpcTaSet = __rpcCall.bind(__rpcTaProto.set);
+  const __rpcTaTag = __rpcCall.bind(__rpcGetOwnPropDesc(__rpcTaProto, Symbol.toStringTag).get);
+  const __rpcTaCtors = new __rpcMap([
+    ['Int8Array', Int8Array], ['Uint8Array', Uint8Array], ['Uint8ClampedArray', Uint8ClampedArray],
+    ['Int16Array', Int16Array], ['Uint16Array', Uint16Array], ['Int32Array', Int32Array],
+    ['Uint32Array', Uint32Array], ['Float32Array', Float32Array], ['Float64Array', Float64Array],
+    ['BigInt64Array', BigInt64Array], ['BigUint64Array', BigUint64Array],
+    ...(typeof Float16Array !== 'undefined' ? [['Float16Array', Float16Array]] : []),
+  ]);
+  const __rpcTaBuffer = __rpcCall.bind(__rpcGetOwnPropDesc(__rpcTaProto, 'buffer').get);
+  const __rpcTaByteOffset = __rpcCall.bind(__rpcGetOwnPropDesc(__rpcTaProto, 'byteOffset').get);
+  const __rpcTaByteLength = __rpcCall.bind(__rpcGetOwnPropDesc(__rpcTaProto, 'byteLength').get);
+  const __rpcDvBuffer = __rpcCall.bind(__rpcGetOwnPropDesc(DataView.prototype, 'buffer').get);
+  const __rpcDvByteOffset = __rpcCall.bind(__rpcGetOwnPropDesc(DataView.prototype, 'byteOffset').get);
+  const __rpcDvByteLength = __rpcCall.bind(__rpcGetOwnPropDesc(DataView.prototype, 'byteLength').get);
+  const __rpcSabByteLen = typeof SharedArrayBuffer !== 'undefined' ? __rpcCall.bind(__rpcGetOwnPropDesc(SharedArrayBuffer.prototype, 'byteLength').get) : null;
+  const __rpcCharge = (state, n) => {
+    state.bytes += n;
+    if (state.bytes > __MAX_RPC_ARG_BYTES) throw new __rpcErrorCtor("QuotaExceededError: RPC argument size limit exceeded.");
+  };`;
+}
+
+function buildRpcViewCloneSnippet(): string {
   return `
   const __rpcMeasureView = (val, seen, state) => {
-    let buf;
-    try { buf = __rpcTaBuffer(val); } catch { buf = __rpcDvBuffer(val); }
-    let bl;
-    try {
-      bl = __rpcAbByteLen(buf);
-    } catch {
-      if (__rpcSabByteLen) bl = __rpcSabByteLen(buf);
-      else throw new __rpcErrorCtor("QuotaExceededError: Unsupported buffer type.");
+    const tag = __rpcTaTag(val);
+    const isTyped = tag !== undefined;
+    const buf = isTyped ? __rpcTaBuffer(val) : __rpcDvBuffer(val);
+    let backingLen;
+    try { backingLen = __rpcAbByteLen(buf); } catch {
+      throw new __rpcErrorCtor("QuotaExceededError: Unsupported buffer type.");
     }
-    __rpcCharge(state, bl + 8);
-    __rpcMapSet(seen, val, val);
-    return val;
-  };
+    const byteOffset = isTyped ? __rpcTaByteOffset(val) : __rpcDvByteOffset(val);
+    const byteLen = isTyped ? __rpcTaByteLength(val) : __rpcDvByteLength(val);
+    __rpcCharge(state, (backingLen > byteLen ? backingLen : byteLen) + 8);
+    const copyBuf = new __rpcAbCtor(byteLen);
+    __rpcTaSet(new __rpcU8Ctor(copyBuf), new __rpcU8Ctor(buf, byteOffset, byteLen));
+    const ViewCtor = isTyped ? (__rpcMapGet(__rpcTaCtors, tag) ?? __rpcU8Ctor) : __rpcDvCtor;
+    const clonedView = new ViewCtor(copyBuf);
+    __rpcMapSet(seen, val, clonedView);
+    return clonedView;
+  };`;
+}
+
+function buildRpcCollectionCloneSnippet(): string {
+  return `${buildRpcViewCloneSnippet()}
   const __rpcCloneCollection = (val, seen, ancestors, state, depth) => {
     let isMap = false;
     try { __rpcMapSize(val); isMap = true; } catch { /* not Map */ }
@@ -150,6 +217,7 @@ function buildRpcCloneSnippet(): string {
   return `${buildRpcCollectionCloneSnippet()}
   const __rpcCloneAndMeasure = (val, seen, ancestors, state, depth) => {
     if (typeof val === 'string') { __rpcCharge(state, val.length); return val; }
+    if (typeof val === 'bigint') { __rpcCharge(state, ((__rpcBigIntToStr(val, 16).length + 1) >> 1) + 8); return val; }
     if (val === null || typeof val !== 'object') { __rpcCharge(state, 8); return val; }
     if (depth > 64) throw new __rpcErrorCtor("Maximum call stack size exceeded");
     if (__rpcSetHas(ancestors, val)) throw new __rpcErrorCtor("Converting circular structure to JSON");
@@ -159,14 +227,15 @@ function buildRpcCloneSnippet(): string {
     try { abLen = __rpcAbByteLen(val); } catch { /* not ArrayBuffer */ }
     if (abLen >= 0) {
       __rpcCharge(state, abLen + 8);
-      const abCopy = __rpcAbSlice(val, 0, abLen);
+      const abCopy = new __rpcAbCtor(abLen);
+      __rpcTaSet(new __rpcU8Ctor(abCopy), new __rpcU8Ctor(val, 0, abLen));
       __rpcMapSet(seen, val, abCopy);
       return abCopy;
     }
     if (__rpcSabByteLen) {
       let sabLen = -1;
       try { sabLen = __rpcSabByteLen(val); } catch { /* not SharedArrayBuffer */ }
-      if (sabLen >= 0) { __rpcCharge(state, sabLen + 8); __rpcMapSet(seen, val, val); return val; }
+      if (sabLen >= 0) throw new __rpcErrorCtor("QuotaExceededError: SharedArrayBuffer is not permitted in RPC arguments.");
     }
     if (__rpcIsView(val)) return __rpcMeasureView(val, seen, state);
     try { const ts = __rpcDateGetTime(val); __rpcCharge(state, 8); return new __rpcDateCtor(ts); } catch { /* not Date */ }
@@ -174,7 +243,9 @@ function buildRpcCloneSnippet(): string {
       const src = __rpcRegExpSrc(val);
       const fl = __rpcRegExpFlags(val);
       __rpcCharge(state, src.length + fl.length + 8);
-      return new __rpcRegExpCtor(src, fl);
+      const reCopy = new __rpcRegExpCtor(src, fl);
+      __rpcMapSet(seen, val, reCopy);
+      return reCopy;
     } catch { /* not RegExp */ }
     const col = __rpcCloneCollection(val, seen, ancestors, state, depth);
     if (col !== null) return col;
@@ -222,42 +293,7 @@ export function buildRpcPreambleSnippet(
   const __MAX_RPC_CALLS = ${String(maxCalls)};
   const __MAX_RPC_ARG_BYTES = ${String(maxArgBytes)};
   const __MAX_TOTAL_RPC_ARG_BYTES = ${String(maxTotalBytes)};
-  const __rpcCall = Function.prototype.call;
-  const __rpcHasOwn = Object.hasOwn;
-  const __rpcObjKeys = Object.keys;
-  const __rpcDefineProp = Object.defineProperty;
-  const __rpcGetProto = Object.getPrototypeOf;
-  const __rpcGetOwnPropDesc = Object.getOwnPropertyDescriptor;
-  const __rpcIsArray = Array.isArray;
-  const __rpcMap = Map;
-  const __rpcMapHas = __rpcCall.bind(Map.prototype.has);
-  const __rpcMapGet = __rpcCall.bind(Map.prototype.get);
-  const __rpcMapSet = __rpcCall.bind(Map.prototype.set);
-  const __rpcMapForEach = __rpcCall.bind(Map.prototype.forEach);
-  const __rpcMapSize = __rpcCall.bind(__rpcGetOwnPropDesc(Map.prototype, 'size').get);
-  const __rpcSet = Set;
-  const __rpcSetHas = __rpcCall.bind(Set.prototype.has);
-  const __rpcSetAdd = __rpcCall.bind(Set.prototype.add);
-  const __rpcSetDelete = __rpcCall.bind(Set.prototype.delete);
-  const __rpcSetForEach = __rpcCall.bind(Set.prototype.forEach);
-  const __rpcSetSize = __rpcCall.bind(__rpcGetOwnPropDesc(Set.prototype, 'size').get);
-  const __rpcErrorCtor = Error;
-  const __rpcStrIncludes = __rpcCall.bind(String.prototype.includes);
-  const __rpcDateCtor = Date;
-  const __rpcDateGetTime = __rpcCall.bind(Date.prototype.getTime);
-  const __rpcRegExpCtor = RegExp;
-  const __rpcRegExpSrc = __rpcCall.bind(__rpcGetOwnPropDesc(RegExp.prototype, 'source').get);
-  const __rpcRegExpFlags = __rpcCall.bind(__rpcGetOwnPropDesc(RegExp.prototype, 'flags').get);
-  const __rpcIsView = typeof ArrayBuffer !== 'undefined' && typeof ArrayBuffer.isView === 'function' ? ArrayBuffer.isView : () => false;
-  const __rpcAbByteLen = __rpcCall.bind(__rpcGetOwnPropDesc(ArrayBuffer.prototype, 'byteLength').get);
-  const __rpcAbSlice = __rpcCall.bind(ArrayBuffer.prototype.slice);
-  const __rpcTaBuffer = __rpcCall.bind(__rpcGetOwnPropDesc(__rpcGetProto(Uint8Array.prototype), 'buffer').get);
-  const __rpcDvBuffer = __rpcCall.bind(__rpcGetOwnPropDesc(DataView.prototype, 'buffer').get);
-  const __rpcSabByteLen = typeof SharedArrayBuffer !== 'undefined' ? __rpcCall.bind(__rpcGetOwnPropDesc(SharedArrayBuffer.prototype, 'byteLength').get) : null;
-  const __rpcCharge = (state, n) => {
-    state.bytes += n;
-    if (state.bytes > __MAX_RPC_ARG_BYTES) throw new __rpcErrorCtor("QuotaExceededError: RPC argument size limit exceeded.");
-  };
+  ${buildRpcPrimordialsSnippet()}
   ${buildRpcCloneSnippet()}
   Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: true, writable: false });
 `;
@@ -313,6 +349,34 @@ export function buildRpcWrapperSnippet(
   }\n`;
 }
 
+function buildBoundedErrorCatchSnippet(): string {
+  return `
+    } catch (__ivm_err) {
+      let __msg = "Unknown sandbox error";
+      try {
+        __msg = (typeof __ivm_err === "object" && __ivm_err !== null && "message" in __ivm_err)
+          ? __ivmString(__ivm_err.message)
+          : __ivmString(__ivm_err);
+      } catch {
+        __msg = "Unserializable sandbox error";
+      }
+      if (__msg.length > 16384) {
+        __msg = __ivmStrSlice(__msg, 0, 16384) + "... [TRUNCATED]";
+      }
+      const __wrappedErr = new __ivmError(__msg);
+      try {
+        __ivmDefineProp(__wrappedErr, "stack", { value: "", writable: false, enumerable: false, configurable: false });
+      } catch { /* ignore */ }
+      try {
+        const __errName = typeof __ivm_err === "object" && __ivm_err !== null ? __ivm_err.name : undefined;
+        if (typeof __errName === "string" && __errName.length <= 128) {
+          __ivmDefineProp(__wrappedErr, "name", { value: __errName, writable: true, enumerable: false, configurable: true });
+        }
+      } catch { /* ignore */ }
+      throw __wrappedErr;
+    }`;
+}
+
 export function buildWrappedSandboxCode(
   code: string,
   maxResultSize = 10 * 1024 * 1024,
@@ -326,59 +390,37 @@ export function buildWrappedSandboxCode(
     const __ivmJsonStringify = JSON.stringify;
     const __ivmJsonParse = JSON.parse;
     const __ivmStrSlice = Function.prototype.call.bind(String.prototype.slice);
+    const __ivmDefineProp = Object.defineProperty;
     const __ivmError = Error;
     const __ivmString = String;
-    let __ivm_res;
     try {
-      __ivm_res = await (async () => {\n${transformAutoReturn(code)}\n})();
-    } catch (__ivm_err) {
-      let __msg = "Unknown sandbox error";
+      let __ivm_res;
       try {
-        __msg = (typeof __ivm_err === "object" && __ivm_err !== null && "message" in __ivm_err)
-          ? __ivmString(__ivm_err.message)
-          : __ivmString(__ivm_err);
-      } catch {
-        __msg = "Unserializable sandbox error";
+        __ivm_res = await (async () => {\n${transformAutoReturn(code)}\n})();
+      } finally {
+        if (typeof __ivmSealRpc === "function") __ivmSealRpc();
+        if (typeof __ivmSealConsole === "function") __ivmSealConsole();
       }
-      if (__msg.length > 16384) {
-        __msg = __ivmStrSlice(__msg, 0, 16384) + "... [TRUNCATED]";
-      }
-      try { __ivmError.stackTraceLimit = 10; } catch { /* ignore */ }
-      const __wrappedErr = new __ivmError(__msg);
-      try {
-        if (typeof __ivm_err === "object" && __ivm_err !== null && typeof __ivm_err.name === "string" && __ivm_err.name.length <= 128) {
-          __wrappedErr.name = __ivm_err.name;
+      // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
+      if (__ivm_res === undefined) return undefined;
+      const __ivm_json = __ivmJsonStringify(__ivm_res, (_k, v) => {
+        if (typeof v === "bigint") return v.toString();
+        if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
+        if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
+          return "[Unresolved Promise — use await]";
         }
-      } catch { /* ignore */ }
-      throw __wrappedErr;
-    } finally {
-      if (typeof __ivmSealRpc === "function") {
-        __ivmSealRpc();
+        return v;
+      });
+      if (__ivm_json === undefined) return undefined;
+      if (__ivm_json.length > ${String(maxResultSize)}) {
+        const __previewLen = ${String(maxResultSize)} < 1000 ? ${String(maxResultSize)} : 1000;
+        return {
+          _truncated: true,
+          _originalSize: __ivm_json.length,
+          _maxSize: ${String(maxResultSize)},
+          preview: __ivmStrSlice(__ivm_json, 0, __previewLen) + "...",
+        };
       }
-      if (typeof __ivmSealConsole === "function") {
-        __ivmSealConsole();
-      }
-    }
-    // Sanitize the result to prevent isolated-vm structured clone crashes on Error objects
-    if (__ivm_res === undefined) return undefined;
-    const __ivm_json = __ivmJsonStringify(__ivm_res, (_k, v) => {
-      if (typeof v === "bigint") return v.toString();
-      if (v instanceof Error) return { name: v.name, message: v.message, stack: v.stack };
-      if (v !== null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function") {
-        return "[Unresolved Promise — use await]";
-      }
-      return v;
-    });
-    if (__ivm_json === undefined) return undefined;
-    if (__ivm_json.length > ${String(maxResultSize)}) {
-      const __previewLen = ${String(maxResultSize)} < 1000 ? ${String(maxResultSize)} : 1000;
-      return {
-        _truncated: true,
-        _originalSize: __ivm_json.length,
-        _maxSize: ${String(maxResultSize)},
-        preview: __ivmStrSlice(__ivm_json, 0, __previewLen) + "...",
-      };
-    }
-    return __ivmJsonParse(__ivm_json);
+      return __ivmJsonParse(__ivm_json);${buildBoundedErrorCatchSnippet()}
   })()`;
 }

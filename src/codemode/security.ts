@@ -251,7 +251,10 @@ export class CodeModeSecurityManager {
           if (++evicted >= 1000) break;
         }
       }
-      // Start new window
+      // Start new window and move refreshed entry to newest LRU position
+      if (existing) {
+        this.rateLimitMap.delete(clientId);
+      }
       this.rateLimitMap.set(clientId, {
         count: 1,
         resetTime: now + windowMs,
