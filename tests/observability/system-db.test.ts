@@ -141,11 +141,11 @@ describe("SystemDb", () => {
     });
 
     it("should apply escaped SQLCipher key pragma before schema pragmas when DB_ENCRYPTION_KEY is set", async () => {
-      process.env["DB_ENCRYPTION_KEY"] = 'test"key';
+      process.env["DB_ENCRYPTION_KEY"] = "test'\"key";
       systemDb = new SystemDb({ dbPath: "path/to/encrypted.sqlite" });
       await expect(systemDb.init()).resolves.not.toThrow();
       expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
-        'key = "test""key"',
+        "key = 'test''\"key'",
         "trusted_schema = OFF",
         "busy_timeout = 5000",
         "journal_mode = WAL",
