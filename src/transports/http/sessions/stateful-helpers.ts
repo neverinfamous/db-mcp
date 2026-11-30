@@ -276,6 +276,7 @@ export async function connectSessionTransport(
               () => reject(new Error("server.close timeout")),
               2000,
             );
+            closeTimer.unref();
           }),
         ]);
         logger.info("server.close() succeeded in /mcp");

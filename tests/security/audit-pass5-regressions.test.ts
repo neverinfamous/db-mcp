@@ -86,4 +86,45 @@ describe("Audit Pass 5 Regressions", () => {
       sb.dispose();
     }
   });
+
+  it("B6-H1 & B6-M1: rejects empty-string array bombs and throwing Error.name getters safely", async () => {
+    const sb = CodeModeSandbox.create();
+    const pingFn = vi.fn().mockResolvedValue({ ok: true });
+    try {
+      const bombRes = await sb.execute(
+        `
+        const leaf = new Array(50000).fill("");
+        const bomb = new Array(200).fill(leaf);
+        return await sqlite.core.ping(bomb);
+        `,
+        { core: { ping: pingFn } },
+      );
+      expect(bombRes.success).toBe(false);
+      expect(bombRes.error).toContain("QuotaExceededError");
+      expect(pingFn).not.toHaveBeenCalled();
+
+      const throwingNameRes = await sb.execute(
+        `
+        Error.prototype.name = "A".repeat(5000000);
+        throw { message: "x", get name() { throw new Error("boom"); } };
+        `,
+        {},
+      );
+      expect(throwingNameRes.success).toBe(false);
+      expect(throwingNameRes.error).toBe("x");
+    } finally {
+      sb.dispose();
+    }
+  });
+
+  it("B6-L1: bounds redactObject traversal on null-filled DAGs", () => {
+    let dag: unknown = new Array(100).fill(null);
+    for (let i = 0; i < 12; i++) {
+      dag = [dag, dag, dag, dag];
+    }
+    const start = performance.now();
+    const redacted = redactObject(dag);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(JSON.stringify(redacted)).toContain("[REDACTED_BUDGET]");
+  });
 });

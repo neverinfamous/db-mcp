@@ -281,7 +281,7 @@ function buildRpcCloneSnippet(): string {
     return null;
   };
   const __rpcCloneAndMeasure = (val, ancestors, state, depth) => {
-    if (typeof val === 'string') { __rpcCharge(state, val.length); return val; }
+    if (typeof val === 'string') { __rpcCharge(state, val.length + 8); return val; }
     if (typeof val === 'bigint') { __rpcCharge(state, ((__rpcBigIntToStr(val, 16).length + 1) >> 1) + 8); return val; }
     if (val === null || typeof val !== 'object') { __rpcCharge(state, 8); return val; }
     if (depth > 64) throw new __rpcErrorCtor("Maximum call stack size exceeded");
@@ -313,7 +313,7 @@ function buildRpcCloneSnippet(): string {
       if (keys.length > 50000) throw new __rpcErrorCtor("QuotaExceededError: RPC argument key limit exceeded.");
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
-        __rpcCharge(state, k.length);
+        __rpcCharge(state, k.length + 8);
         const rawVal = val[k];
         const clonedVal = __rpcCloneAndMeasure(rawVal, ancestors, state, depth + 1);
         __rpcDefineProp(out, k, { value: clonedVal, enumerable: true, writable: true, configurable: true });
@@ -409,9 +409,12 @@ function buildBoundedErrorCatchSnippet(): string {
       try {
         __ivmDefineProp(__wrappedErr, "stack", { value: "", writable: false, enumerable: false, configurable: false });
       } catch { /* ignore */ }
+      let __safeName = "Error";
       try {
         const __errName = typeof __ivm_err === "object" && __ivm_err !== null ? __ivm_err.name : undefined;
-        const __safeName = typeof __errName === "string" && __errName.length <= 128 ? __errName : "Error";
+        if (typeof __errName === "string" && __errName.length <= 128) __safeName = __errName;
+      } catch { /* fallback to Error */ }
+      try {
         __ivmDefineProp(__wrappedErr, "name", { value: __safeName, writable: true, enumerable: false, configurable: true });
       } catch { /* ignore */ }
       throw __wrappedErr;

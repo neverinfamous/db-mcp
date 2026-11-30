@@ -190,12 +190,12 @@ export function redactObject(
   seen = new WeakSet(),
   budget = { remaining: 50_000 },
 ): unknown {
-  if (obj === null || obj === undefined) {
-    return obj;
-  }
-
   if (--budget.remaining < 0) {
     return "[REDACTED_BUDGET]";
+  }
+
+  if (obj === null || obj === undefined) {
+    return obj;
   }
 
   if (depth > maxDepth) {
