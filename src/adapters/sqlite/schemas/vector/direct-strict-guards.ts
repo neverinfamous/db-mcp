@@ -32,7 +32,7 @@ import {
 } from "./helpers-strict.js";
 
 export const STRICT_NUMERIC_TOKEN_RE =
-  /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 export const STRICT_DECIMAL_INT_RE = /^[+-]?\d+$/;
 
 const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);

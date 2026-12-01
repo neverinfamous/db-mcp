@@ -156,7 +156,7 @@ function analyzeMigrationStatements(
     if (rawStmt === undefined || rawStmt.length === 0) continue;
 
     const cleanedStmt = rawStmt
-      .replace(/^(--[^\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/|\s)+/g, "")
+      .replace(/^(?:\s*(?:--[^\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/g, "")
       .trim();
     if (cleanedStmt.length === 0) continue;
 
@@ -165,7 +165,7 @@ function analyzeMigrationStatements(
 
     for (const stmtPart of parts) {
       const cleanedPart = stmtPart
-        .replace(/^(--[^\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/|\s)+/g, "")
+        .replace(/^(?:\s*(?:--[^\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/g, "")
         .trim();
       if (cleanedPart.length === 0) {
         totalStatements--;

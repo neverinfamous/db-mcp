@@ -52,7 +52,7 @@ export const coerceNumber = (rawVal: unknown): unknown => {
   if (typeof val === "string") {
     const trimmed = stripSurroundingQuotes(val);
     if (trimmed === "") return undefined;
-    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) return val;
     const num = Number(trimmed);
     if (!Number.isFinite(num)) return val;
     return Object.is(num, -0) ? 0 : num;

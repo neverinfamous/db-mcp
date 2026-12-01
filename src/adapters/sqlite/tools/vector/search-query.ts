@@ -164,7 +164,7 @@ interface VectorSearchScanPlan {
 
 interface VectorScanCursor {
   useKeyset: boolean;
-  lastRowid: number | bigint | undefined;
+  lastRowid: number | bigint | string | undefined;
   scannedSoFar: number;
 }
 
@@ -182,15 +182,51 @@ function buildVectorChunkSql(
   }
   if (cursor.lastRowid !== undefined) {
     const connector = whereClausePart !== "" ? " AND" : " WHERE";
+    const isStrOrBig =
+      typeof cursor.lastRowid === "bigint" ||
+      typeof cursor.lastRowid === "string";
+    const cmp = isStrOrBig ? "rowid > CAST(? AS INTEGER)" : "rowid > ?";
     return {
-      chunkSql: `${keysetBaseSql}${connector} rowid > ? ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
-      chunkParams: [...queryParams, cursor.lastRowid],
+      chunkSql: `${keysetBaseSql}${connector} ${cmp} ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+      chunkParams: [
+        ...queryParams,
+        isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid,
+      ],
     };
   }
   return {
     chunkSql: `${keysetBaseSql} ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
     chunkParams: queryParams,
   };
+}
+
+async function fetchVectorChunkRows(
+  adapter: SqliteAdapter,
+  plan: VectorSearchScanPlan,
+  keysetBaseSql: string,
+  cursor: VectorScanCursor,
+): Promise<Record<string, unknown>[]> {
+  const { chunkSql, chunkParams } = buildVectorChunkSql(
+    plan,
+    keysetBaseSql,
+    cursor,
+  );
+  try {
+    const result = await adapter.executeReadQuery(chunkSql, chunkParams);
+    return result.rows ?? [];
+  } catch (err: unknown) {
+    if (cursor.useKeyset && cursor.lastRowid === undefined) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : "";
+      if (
+        (msg.includes("no such column") || msg.includes("not found")) &&
+        (msg.includes("rowid") || msg.includes("oid"))
+      ) {
+        cursor.useKeyset = false;
+        return fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
+      }
+    }
+    throw err;
+  }
 }
 
 async function runNextVectorChunk(
@@ -202,29 +238,7 @@ async function runNextVectorChunk(
   cursor: VectorScanCursor,
 ): Promise<void> {
   const { vectorAlias, input } = plan;
-  const { chunkSql, chunkParams } = buildVectorChunkSql(
-    plan,
-    keysetBaseSql,
-    cursor,
-  );
-
-  let rawRows: Record<string, unknown>[];
-  try {
-    const result = await adapter.executeReadQuery(chunkSql, chunkParams);
-    rawRows = result.rows ?? [];
-  } catch (err: unknown) {
-    if (cursor.useKeyset && cursor.lastRowid === undefined) {
-      const msg = err instanceof Error ? err.message.toLowerCase() : "";
-      if (
-        (msg.includes("no such column") || msg.includes("not found")) &&
-        (msg.includes("rowid") || msg.includes("oid"))
-      ) {
-        cursor.useKeyset = false;
-        return runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, cursor);
-      }
-    }
-    throw err;
-  }
+  const rawRows = await fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
 
   if (rawRows.length === 0) {
     return;
@@ -271,7 +285,12 @@ async function runNextVectorChunk(
   if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) {
     return;
   }
-  if (cursor.useKeyset && (typeof nextRowid === "number" || typeof nextRowid === "bigint")) {
+  if (
+    cursor.useKeyset &&
+    (typeof nextRowid === "number" ||
+      typeof nextRowid === "bigint" ||
+      (typeof nextRowid === "string" && /^-?\d+$/.test(nextRowid)))
+  ) {
     cursor.lastRowid = nextRowid;
   } else {
     cursor.useKeyset = false;
@@ -289,7 +308,7 @@ async function executeChunkedVectorScan(
     skipped: 0,
   };
   const scoreFn = buildVectorScoreFn(input.metric);
-  const keysetBaseSql = `SELECT rowid AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`;
+  const keysetBaseSql = `SELECT CASE WHEN typeof(rowid) = 'integer' AND (rowid > 9007199254740991 OR rowid < -9007199254740991) THEN CAST(rowid AS TEXT) ELSE rowid END AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`;
   await runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, {
     useKeyset: true,
     lastRowid: undefined,
@@ -301,10 +320,10 @@ async function executeChunkedVectorScan(
 function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
   limited: (Record<string, unknown> & { _similarity: number; _distance?: number })[];
   scoredRowIndices: WeakMap<Record<string, unknown>, number>;
-  scoredRowIds: WeakMap<Record<string, unknown>, number | bigint>;
+  scoredRowIds: WeakMap<Record<string, unknown>, number | bigint | string>;
 } {
   const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
-  const scoredRowIds = new WeakMap<Record<string, unknown>, number | bigint>();
+  const scoredRowIds = new WeakMap<Record<string, unknown>, number | bigint | string>();
   const limited = topScored.map((entry) => {
     const scoredRow: Record<string, unknown> & {
       _similarity: number;

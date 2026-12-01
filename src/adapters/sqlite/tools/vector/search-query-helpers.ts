@@ -179,7 +179,7 @@ export async function resolveSearchReturnColumns(
 export interface ScoredSearchEntry {
   row: Record<string, unknown>;
   index: number;
-  rowid?: number | bigint;
+  rowid?: number | bigint | string;
   similarity: number;
   distance: number;
   rawSimilarity: number;
@@ -221,12 +221,16 @@ function scoreRowRange(
         continue;
       }
       const scanRowid = row["__mcp_scan_rowid__"];
+      const validRowid =
+        typeof scanRowid === "number" ||
+        typeof scanRowid === "bigint" ||
+        (typeof scanRowid === "string" && /^-?\d+$/.test(scanRowid))
+          ? scanRowid
+          : undefined;
       scored.push({
         row,
         index: i,
-        ...(typeof scanRowid === "number" || typeof scanRowid === "bigint"
-          ? { rowid: scanRowid }
-          : {}),
+        ...(validRowid !== undefined ? { rowid: validRowid } : {}),
         similarity: roundedSimilarity,
         distance: roundedDistance,
         rawSimilarity: similarity,

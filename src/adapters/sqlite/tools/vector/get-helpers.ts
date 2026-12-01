@@ -237,14 +237,18 @@ function applyRecoveredTextColumns(
 
 function applyRecoveredTextColumnsByRowid(
   unsafeRows: Record<string, unknown>[],
-  rowIds: WeakMap<Record<string, unknown>, number | bigint>,
+  rowIds: WeakMap<Record<string, unknown>, number | bigint | string>,
   textRows: Record<string, unknown>[],
   unsafeIntCols: string[],
 ): void {
   const byRowid = new Map<string, Record<string, unknown>>();
   for (const tr of textRows) {
     const rid = tr["__mcp_rec_rowid__"];
-    if (typeof rid === "number" || typeof rid === "bigint") {
+    if (
+      typeof rid === "number" ||
+      typeof rid === "bigint" ||
+      (typeof rid === "string" && /^-?\d+$/.test(rid))
+    ) {
       byRowid.set(String(rid), tr);
     }
   }
@@ -260,21 +264,30 @@ async function recoverUnsafeIntColumnsByRowids(
   table: string,
   selectTextCols: string,
   unsafeRows: Record<string, unknown>[],
-  rowIds: WeakMap<Record<string, unknown>, number | bigint>,
-  targetRowIds: (number | bigint)[],
+  rowIds: WeakMap<Record<string, unknown>, number | bigint | string>,
+  targetRowIds: (number | bigint | string)[],
   unsafeIntCols: string[],
 ): Promise<void> {
   const CHUNK_SIZE = 500;
-  const batches: (number | bigint)[][] = [];
+  const batches: (number | bigint | string)[][] = [];
   for (let i = 0; i < targetRowIds.length; i += CHUNK_SIZE) {
     batches.push(targetRowIds.slice(i, i + CHUNK_SIZE));
   }
   const results = await Promise.all(
     batches.map(async (batch) => {
-      const placeholders = batch.map(() => "?").join(", ");
+      const placeholders = batch
+        .map((rid) =>
+          typeof rid === "bigint" || typeof rid === "string"
+            ? "CAST(? AS INTEGER)"
+            : "?",
+        )
+        .join(", ");
+      const params = batch.map((rid) =>
+        typeof rid === "bigint" || typeof rid === "string" ? String(rid) : rid,
+      );
       const res = await adapter.executeReadQuery(
-        `SELECT rowid AS __mcp_rec_rowid__, ${selectTextCols} FROM ${table} WHERE rowid IN (${placeholders})`,
-        batch,
+        `SELECT CASE WHEN typeof(rowid) = 'integer' AND (rowid > 9007199254740991 OR rowid < -9007199254740991) THEN CAST(rowid AS TEXT) ELSE rowid END AS __mcp_rec_rowid__, ${selectTextCols} FROM ${table} WHERE rowid IN (${placeholders})`,
+        params,
       );
       return res.rows ?? [];
     }),
@@ -321,7 +334,7 @@ export async function recoverUnsafeIntTextColumns(
   vectorAlias: string,
   expectedVectorCol: string,
   baseSelectClause?: string,
-  rowIds?: WeakMap<Record<string, unknown>, number | bigint>,
+  rowIds?: WeakMap<Record<string, unknown>, number | bigint | string>,
 ): Promise<void> {
   const { unsafeIntColSet, unsafeRows } = collectUnsafeIntFields(
     rows,
@@ -340,7 +353,7 @@ export async function recoverUnsafeIntTextColumns(
       .join(", ");
 
     if (rowIds !== undefined) {
-      const targetRowIdSet = new Set<number | bigint>();
+      const targetRowIdSet = new Set<number | bigint | string>();
       let allHaveRowId = true;
       for (const row of unsafeRows) {
         const rid = rowIds.get(row);

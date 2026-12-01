@@ -9,7 +9,7 @@ export function isQualifiedDateColRef(s: string): boolean {
   const trimmed = s.trim();
   if (!trimmed.includes(".")) return false;
   if (trimmed.startsWith("'") && trimmed.endsWith("'")) return false;
-  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return false;
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) return false;
   if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return false;
   return true;
 }

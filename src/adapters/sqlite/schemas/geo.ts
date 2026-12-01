@@ -199,6 +199,7 @@ const geoNearbyPostFields = {
     .number()
     .int()
     .nonnegative()
+    .max(1000)
     .optional()
     .default(100)
     .describe("Maximum number of results to return"),
@@ -284,6 +285,7 @@ const geoBoundingBoxPostFields = {
     .number()
     .int()
     .nonnegative()
+    .max(1000)
     .optional()
     .default(100)
     .describe("Maximum number of results to return"),
@@ -376,6 +378,7 @@ const geoClusterPostFields = {
     .number()
     .int()
     .nonnegative()
+    .max(1000)
     .optional()
     .default(100)
     .describe("Maximum number of results to return"),

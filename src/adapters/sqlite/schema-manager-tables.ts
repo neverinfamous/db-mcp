@@ -34,7 +34,7 @@ export function collectShadowTablesFromMasterRows(
     const name = rowString(row, "name");
     const sql = rowString(row, "sql");
     const strippedSql = sql.replace(
-      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
+      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/,
       "",
     );
     if (!/^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql)) continue;
@@ -77,7 +77,7 @@ function buildInitialTableMap(rows: Record<string, unknown>[]): {
     const type = row["type"] === "view" ? "view" : "table";
     const sql = rowString(row, "sql");
     const strippedSql = sql.replace(
-      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/,
+      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/,
       "",
     );
     const isVirtual = /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql);

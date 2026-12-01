@@ -114,7 +114,7 @@ function resolveListViewsMapping(args: unknown[]): string[] | undefined {
 
 const looksLikeViewQuery = (v: unknown): boolean =>
   typeof v === "string" &&
-  /^(?:\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/))*\s*(?:SELECT|WITH|VALUES)\b/i.test(v);
+  /^(?:\s*(?:--[^\n]*\n|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*(?:SELECT|WITH|VALUES)\b/i.test(v);
 
 const isBuiltinSchemaName = (v: unknown): boolean => ["main", "temp"].includes(cleanIdStr(v));
 

@@ -52,7 +52,7 @@ const optionalDirectGeoNonNegNumber = z.preprocess(
 
 const optionalDirectGeoLimit = z.preprocess(
   coerceDirectOptionalGeoScalar,
-  z.number().int().nonnegative().optional(),
+  z.number().int().nonnegative().max(1000).optional(),
 );
 
 const optionalDirectGeoGridSize = z.preprocess(

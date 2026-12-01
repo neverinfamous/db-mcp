@@ -10,7 +10,7 @@ import { isRecord } from "../../../../utils/type-guards.js";
 import { DECIMAL_COORD_STR_REGEX, toGeoRecordOrNull } from "./distance.js";
 
 export const isGeoNumericLikeStr = (s: string): boolean =>
-  /^\s*[-+]?(?:(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
+  /^\s*[-+]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|0[xXbBoO][0-9a-fA-F]+|Infinity)\s*$/i.test(
     s,
   );
 

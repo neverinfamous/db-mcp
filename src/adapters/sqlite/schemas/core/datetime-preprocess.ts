@@ -70,7 +70,7 @@ const DATE_ADD_ALIAS_GROUPS: readonly AliasGroup[] = [
 ];
 
 const ISO_DATE_PREFIX_REGEX = /^\d{4}-\d{2}-\d{2}/;
-const NUMERIC_LITERAL_REGEX = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+const NUMERIC_LITERAL_REGEX = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 
 /** Infer omitted `table` from qualified `table.col` or `schema.table.col` references. */
 export const inferTableFromQualifiedColumns = (

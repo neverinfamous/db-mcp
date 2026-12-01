@@ -345,7 +345,7 @@ export function formatIndexColumn(
   }
 
   if (
-    /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(working) ||
+    /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i.test(working) ||
     /^0x[0-9a-f]+$/i.test(working)
   ) {
     throw new ValidationError(
@@ -395,7 +395,7 @@ export async function collectShadowTablesInSchema(
       const rawSql = row["sql"];
       if (typeof rawName !== "string" || typeof rawSql !== "string") continue;
       const stripped = rawSql
-        .replace(/^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/))*\s*/, "")
+        .replace(/^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/, "")
         .trim();
       if (!/^CREATE\s+VIRTUAL\s+TABLE\b/i.test(stripped)) continue;
       const baseLower = rawName.toLowerCase();

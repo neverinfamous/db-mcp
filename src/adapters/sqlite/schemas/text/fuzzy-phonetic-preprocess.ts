@@ -60,7 +60,7 @@ export function coerceSearchRegNumber(rawVal: unknown): unknown {
     if (trimmed === "") {
       return undefined;
     }
-    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
       return val;
     }
     const num = Number(trimmed);

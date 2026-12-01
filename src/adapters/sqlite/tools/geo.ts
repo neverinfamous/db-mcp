@@ -43,6 +43,7 @@ import {
   resolveGeoTableAndColumns,
   type ResolvedGeoTarget,
 } from "./geo-helpers.js";
+import { executeGeoNearbyBounded } from "./geo-nearby-helpers.js";
 
 /**
  * Get all geo tools
@@ -177,16 +178,38 @@ async function handleGeoNearby(
       input.returnColumns, true, extractGeoConditionColumns(input.conditions), isCodeMode,
     );
 
+    if (input.limit <= 0) {
+      return { success: true, rowCount: 0, results: [] };
+    }
+
     const latExpr = numericRangeExpr(target.safeLatCol, target.latIsNumeric);
     const lonExpr = numericRangeExpr(target.safeLonCol, target.lonIsNumeric);
     const lonCondition = computeNearbyBounds(centerLat, centerLon, radius, input.unit, lonExpr, queryParams);
     const extraWhere = buildGeoExtraWhere(input, target, queryParams);
-    const sql = `SELECT ${target.selectCols} FROM ${target.safeTable}
-                  WHERE ${latExpr} BETWEEN ? AND ?
+    const whereBody = `${latExpr} BETWEEN ? AND ?
                   AND ${lonCondition}
                   AND ${numericCoordSqlFilter(target.safeLatCol)}
                   AND ${numericCoordSqlFilter(target.safeLonCol)}${extraWhere}`;
 
+    if (target.unshadowedRowid !== undefined) {
+      const bounded = await executeGeoNearbyBounded({
+        adapter,
+        target,
+        ridCol: target.unshadowedRowid,
+        whereBody,
+        baseParams: queryParams,
+        centerLat,
+        centerLon,
+        radius,
+        unit: input.unit,
+        limit: input.limit,
+      });
+      if (bounded.supported) {
+        return { success: true, rowCount: bounded.results.length, results: bounded.results };
+      }
+    }
+
+    const sql = `SELECT ${target.selectCols} FROM ${target.safeTable} WHERE ${whereBody}`;
     const result = await adapter.executeReadQuery(sql, queryParams);
     const results = collectNearbyResults(result.rows ?? [], target, centerLat, centerLon, radius, input.unit, input.limit);
     return { success: true, rowCount: results.length, results };

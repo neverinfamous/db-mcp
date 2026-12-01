@@ -29,6 +29,7 @@ export interface ResolvedGeoTarget {
   selectCols: string;
   stripLat: boolean;
   stripLon: boolean;
+  unshadowedRowid?: string;
   resolveColumnSql: (colRef: string) => string;
 }
 
@@ -409,6 +410,9 @@ export async function resolveGeoTableAndColumns(
   for (const col of conditionColumns ?? []) resolveActualGeoColumn(col, ctx);
 
   const { selectCols, stripLat, stripLon } = resolveGeoSelectClause(returnColumns, visibleCols, actualLatKey, actualLonKey, ctx);
+  const unshadowedRowid = (["rowid", "_rowid_", "oid"] as const).find(
+    (alias) => !colMap.has(alias),
+  );
   return {
     safeTable,
     resolvedTableName: resolvedTable,
@@ -421,6 +425,7 @@ export async function resolveGeoTableAndColumns(
     selectCols,
     stripLat,
     stripLon,
+    ...(unshadowedRowid !== undefined ? { unshadowedRowid } : {}),
     resolveColumnSql: (colRef: string): string => quoteSingleIdentifier(resolveActualGeoColumn(colRef, ctx)),
   };
 }

@@ -49,7 +49,7 @@ function classifyCsvValue(trimmed: string): "int" | "float" | "text" {
     return "text";
   }
   if (
-    /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) &&
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) &&
     Number.isFinite(Number(trimmed))
   ) {
     return "float";

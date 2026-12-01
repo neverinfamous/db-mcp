@@ -129,7 +129,7 @@ function assignSearchTailArg(
     typeof arg === "bigint" ||
     (typeof arg === "string" &&
       unquoteTailStr(arg) !== "" &&
-      /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(unquoteTailStr(arg)))
+      /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(unquoteTailStr(arg)))
   ) {
     if (assignSearchNumericTailArg(mapping, arg, tailArgs.slice(idx + 1), hasPositiveIntTailArg, tailArgs.length)) {
       return;

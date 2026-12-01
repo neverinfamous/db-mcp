@@ -43,7 +43,7 @@ function getGeoClusterKeys(
     return (
       typeof v === "number" ||
       typeof v === "bigint" ||
-      (typeof v === "string" && /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(v))
+      (typeof v === "string" && /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/.test(v))
     );
   });
   return new Set([

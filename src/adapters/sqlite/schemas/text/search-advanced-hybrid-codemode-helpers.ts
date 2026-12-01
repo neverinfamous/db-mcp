@@ -82,7 +82,7 @@ const isVectorDataValue = (val: unknown): boolean =>
   (typeof val === "string" &&
     (/^\s*\[[\d\s,eE.+-]*\]\s*$/.test(val) ||
       (val.includes(",") &&
-        /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/.test(
+        /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/.test(
           val,
         ))));
 

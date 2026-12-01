@@ -376,7 +376,7 @@ export function isDateLiteral(val: string): boolean {
     if (inner.includes("\x00")) return false;
     if (!inner.replace(/''/g, "").includes("'")) return true;
   }
-  if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return true;
+  if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) return true;
   if (ISO_DATE_LITERAL_REGEX.test(trimmed)) return true;
   const upper = trimmed.toUpperCase();
   return (
@@ -395,7 +395,7 @@ export function formatDateOperand(
   const trimmed = val.trim();
   if (isDateLiteral(val)) {
     if (trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed;
-    if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return trimmed;
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) return trimmed;
     if (ISO_DATE_LITERAL_REGEX.test(trimmed)) return `'${trimmed}'`;
     const upper = trimmed.toUpperCase();
     if (

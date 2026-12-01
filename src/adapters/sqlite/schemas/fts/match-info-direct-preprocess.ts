@@ -98,7 +98,7 @@ export const FTS_MATCH_INFO_SNAKE_TO_CAMEL: Readonly<Record<string, string>> = {
 };
 
 const STRICT_NUMERIC_TOKEN_RE =
-  /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 function normalizeDirectBm25WeightsInput(rawWeights: unknown): unknown {
   if (Array.isArray(rawWeights)) {

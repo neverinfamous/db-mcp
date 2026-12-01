@@ -159,7 +159,7 @@ export function validateDdl(
  */
 export function qualifyMainDdl(sql: string): string {
   return sql.replace(
-    /^(\s*(?:(?:--[^\r\n]*|\/\*[\s\S]*?\*\/)\s*)*CREATE\s+(?:UNIQUE\s+)?(?:INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?)(?!(?:main|"main"|'main'|\[main\]|`main`)\s*\.)/i,
+    /^(\s*(?:(?:--[^\r\n]*|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/)\s*)*CREATE\s+(?:UNIQUE\s+)?(?:INDEX|VIEW|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?)(?!(?:main|"main"|'main'|\[main\]|`main`)\s*\.)/i,
     "$1main.",
   );
 }

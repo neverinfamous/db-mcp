@@ -9,7 +9,7 @@ import type { PositionalNormalizationState } from "../../types.js";
 
 const VEC_ARRAY_RE = /^\s*\[[\d\s,eE.+-]*\]\s*$/;
 const VEC_CSV_RE =
-  /^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/;
+  /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/;
 const METRIC_RE =
   /^(cosine|cos|cosine_similarity|cosinesimilarity|cosine_distance|cosinedistance|l2|l2_distance|l2distance|euclidean|euclidean_distance|euclideandistance|dot|dot_product|dotproduct|inner_product|innerproduct|ip|manhattan)$/i;
 const SQL_OP_RE =

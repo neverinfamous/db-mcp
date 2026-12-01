@@ -16,7 +16,7 @@ const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
 
 const looksLikeViewQuery = (v: unknown): boolean =>
   typeof v === "string" &&
-  /^(?:\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/))*\s*(?:SELECT|WITH|VALUES)\b/i.test(
+  /^(?:\s*(?:--[^\n]*\n|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*(?:SELECT|WITH|VALUES)\b/i.test(
     v,
   );
 
