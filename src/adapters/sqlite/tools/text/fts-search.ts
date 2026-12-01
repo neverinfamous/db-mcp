@@ -146,6 +146,34 @@ function buildFtsSearchSelectClause(
   return selectClause;
 }
 
+function buildFtsMatchExpr(
+  safeTableBaseName: string,
+  sanitizedQuery: string,
+  canonicalColumns: string[] | undefined,
+): string {
+  const queryEscaped = sanitizedQuery.replace(/'/g, "''");
+  if (!canonicalColumns || canonicalColumns.length === 0) {
+    return `${safeTableBaseName} MATCH '${queryEscaped}'`;
+  }
+  const colFilter = canonicalColumns
+    .map((c) => `${quoteSingleIdentifier(c).replace(/'/g, "''")}:(${queryEscaped})`)
+    .join(" OR ");
+  return `${safeTableBaseName} MATCH '${colFilter}'`;
+}
+
+function resolveFtsFacetColumns(
+  targetCtx: Awaited<ReturnType<typeof loadFtsTableTargetContext>>,
+  canonicalColumns: string[] | undefined,
+): { name: string; index: number }[] {
+  if (canonicalColumns && canonicalColumns.length > 0) {
+    const lowerInputCols = new Set(canonicalColumns.map((c) => c.toLowerCase()));
+    return targetCtx.allCols.filter((c) => lowerInputCols.has(c.name.toLowerCase()));
+  }
+  return targetCtx.allCols.filter(
+    (c) => c.name !== targetCtx.resolved.table && c.name !== "rank",
+  );
+}
+
 async function runFtsMatchSearchQuery(
   adapter: SqliteAdapter,
   input: FtsSearchParsed,
@@ -173,37 +201,21 @@ async function runFtsMatchSearchQuery(
       ...(emptyFacets ? { facets: emptyFacets } : {}),
     };
   }
-  const queryEscaped = sanitizedQuery.replace(/'/g, "''");
-  let matchExpr = `${targetCtx.safeTableBaseName} MATCH '${queryEscaped}'`;
-  if (canonicalColumns && canonicalColumns.length > 0) {
-    const sanitizedColumns = canonicalColumns.map((c) =>
-      quoteSingleIdentifier(c).replace(/'/g, "''"),
-    );
-    const colFilter = sanitizedColumns
-      .map((c) => `${c}:(${queryEscaped})`)
-      .join(" OR ");
-    matchExpr = `${targetCtx.safeTableBaseName} MATCH '${colFilter}'`;
-  }
+  const matchExpr = buildFtsMatchExpr(
+    targetCtx.safeTableBaseName,
+    sanitizedQuery,
+    canonicalColumns,
+  );
 
   const deferAuxiliary =
     (input.highlight || input.includeFacets) &&
     deferredSelectClause !== undefined;
   let effectiveSelect = deferAuxiliary ? deferredSelectClause : selectClause;
-  let columnsToFacet: { name: string; index: number }[] = [];
-  if (input.includeFacets) {
-    if (canonicalColumns && canonicalColumns.length > 0) {
-      const lowerInputCols = canonicalColumns.map((c) => c.toLowerCase());
-      columnsToFacet = targetCtx.allCols.filter((c) =>
-        lowerInputCols.includes(c.name.toLowerCase()),
-      );
-    } else {
-      columnsToFacet = targetCtx.allCols.filter(
-        (c) => c.name !== targetCtx.resolved.table && c.name !== "rank",
-      );
-    }
-    for (const col of columnsToFacet) {
-      effectiveSelect += `, highlight(${targetCtx.safeTableBaseName}, ${col.index}, '\x02', '\x03') as __mcp_facet_${col.index}__`;
-    }
+  const columnsToFacet = input.includeFacets
+    ? resolveFtsFacetColumns(targetCtx, canonicalColumns)
+    : [];
+  for (const col of columnsToFacet) {
+    effectiveSelect += `, highlight(${targetCtx.safeTableBaseName}, ${col.index}, '\x02', '\x03') as __mcp_facet_${col.index}__`;
   }
 
   const sql = deferAuxiliary
@@ -268,6 +280,45 @@ async function runFtsWildcardSearchQuery(
   };
 }
 
+async function dispatchFtsSearchQuery(
+  adapter: SqliteAdapter,
+  input: FtsSearchParsed,
+  targetCtx: Awaited<ReturnType<typeof loadFtsTableTargetContext>>,
+  canonicalColumns: string[] | undefined,
+  createSql: string,
+): Promise<Record<string, unknown>> {
+  const offset = parseFtsSearchCursorOffset(input.cursor, input.offset);
+  const selectClause = buildFtsSearchSelectClause(input, targetCtx, createSql);
+  if (input.query.trim() === "*") {
+    return await runFtsWildcardSearchQuery(
+      adapter,
+      input,
+      targetCtx,
+      selectClause,
+      canonicalColumns,
+      offset,
+    );
+  }
+  const deferredSelectClause =
+    input.highlight || input.includeFacets
+      ? buildFtsSearchSelectClause(
+          input,
+          targetCtx,
+          createSql,
+          targetCtx.safeTableBaseName,
+        )
+      : undefined;
+  return await runFtsMatchSearchQuery(
+    adapter,
+    input,
+    targetCtx,
+    selectClause,
+    canonicalColumns,
+    offset,
+    deferredSelectClause,
+  );
+}
+
 async function executeFtsSearch(
   adapter: SqliteAdapter,
   params: unknown,
@@ -323,40 +374,12 @@ async function executeFtsSearch(
     };
   }
 
-  const offset = parseFtsSearchCursorOffset(input.cursor, input.offset);
-  const selectClause = buildFtsSearchSelectClause(
-    input,
-    targetCtx,
-    errState.createSql,
-  );
-
-  if (input.query.trim() === "*") {
-    return await runFtsWildcardSearchQuery(
-      adapter,
-      input,
-      targetCtx,
-      selectClause,
-      canonicalColumns,
-      offset,
-    );
-  }
-  const deferredSelectClause =
-    input.highlight || input.includeFacets
-      ? buildFtsSearchSelectClause(
-          input,
-          targetCtx,
-          errState.createSql,
-          targetCtx.safeTableBaseName,
-        )
-      : undefined;
-  return await runFtsMatchSearchQuery(
+  return await dispatchFtsSearchQuery(
     adapter,
     input,
     targetCtx,
-    selectClause,
     canonicalColumns,
-    offset,
-    deferredSelectClause,
+    errState.createSql,
   );
 }
 

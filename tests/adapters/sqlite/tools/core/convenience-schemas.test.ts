@@ -95,6 +95,14 @@ describe("convenience-schemas", () => {
             return { rows: [{ name: "main" }, { name: "temp" }] };
           }
           if (sql.includes("pragma_table_list")) {
+            if (!params || params.length === 0) {
+              return {
+                rows: [
+                  { schema: "aux_db", name: "orders" },
+                  { schema: "aux_db", name: "dot.aux" },
+                ],
+              };
+            }
             const nameParam = String(params?.[0] ?? "").toLowerCase();
             const schemaParam = params?.[1] ? String(params[1]).toLowerCase() : undefined;
             if (nameParam === "test_orders" && (schemaParam === undefined || schemaParam === "main")) {
@@ -304,6 +312,14 @@ describe("convenience-schemas", () => {
             return { rows: [{ name: "main" }, { name: "aux_db" }] };
           }
           if (sql.includes("pragma_table_list")) {
+            if (!params || params.length === 0) {
+              return {
+                rows: [
+                  { schema: "aux_db", name: "orders" },
+                  { schema: "aux_db", name: "dot.aux" },
+                ],
+              };
+            }
             const nameParam = String(params?.[0] ?? "").toLowerCase();
             const schemaParam = params?.[1] ? String(params[1]).toLowerCase() : undefined;
             if (nameParam === "orders" && (schemaParam === undefined || schemaParam === "aux_db")) {

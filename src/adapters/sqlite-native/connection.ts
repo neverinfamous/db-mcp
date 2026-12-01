@@ -110,6 +110,49 @@ function runInitializationSql(
   );
 }
 
+function configureNativeDbOptions(
+  openedDb: BetterSqliteDb,
+  filePath: string,
+  options: SqliteOptions | undefined,
+  log: ModuleLogger,
+): void {
+  if (options?.busyTimeout !== undefined) {
+    applyCommonPragmas(
+      { runPragma: (pragma) => openedDb.pragma(pragma) },
+      { busyTimeout: options.busyTimeout },
+    );
+  }
+
+  autoEnableWal(
+    { runPragma: (pragma) => openedDb.pragma(pragma) },
+    filePath,
+    options,
+    log,
+  );
+
+  if (!options) return;
+
+  const remainingOptions: SqliteOptions = {
+    ...(options.walMode !== undefined ? { walMode: options.walMode } : {}),
+    ...(options.foreignKeys !== undefined
+      ? { foreignKeys: options.foreignKeys }
+      : {}),
+    ...(options.cacheSize !== undefined
+      ? { cacheSize: options.cacheSize }
+      : {}),
+  };
+  applyCommonPragmas(
+    { runPragma: (pragma) => openedDb.pragma(pragma) },
+    remainingOptions,
+  );
+  if (options.spatialite) {
+    loadSpatialite(openedDb, log);
+  }
+  if (options.csv) {
+    loadCsvExtension(openedDb, log);
+  }
+}
+
 export async function connectNativeDb(
   adapter: NativeSqliteAdapter,
   config: DatabaseConfig,
@@ -138,42 +181,7 @@ export async function connectNativeDb(
     db = openedDb;
     openedDb.pragma("trusted_schema = OFF");
 
-    const options = sqliteConfig.options;
-    if (options?.busyTimeout !== undefined) {
-      applyCommonPragmas(
-        { runPragma: (pragma) => openedDb.pragma(pragma) },
-        { busyTimeout: options.busyTimeout },
-      );
-    }
-
-    autoEnableWal(
-      { runPragma: (pragma) => openedDb.pragma(pragma) },
-      filePath,
-      options,
-      log,
-    );
-
-    if (options) {
-      const remainingOptions: SqliteOptions = {
-        ...(options.walMode !== undefined ? { walMode: options.walMode } : {}),
-        ...(options.foreignKeys !== undefined
-          ? { foreignKeys: options.foreignKeys }
-          : {}),
-        ...(options.cacheSize !== undefined
-          ? { cacheSize: options.cacheSize }
-          : {}),
-      };
-      applyCommonPragmas(
-        { runPragma: (pragma) => openedDb.pragma(pragma) },
-        remainingOptions,
-      );
-      if (options.spatialite) {
-        loadSpatialite(openedDb, log);
-      }
-      if (options.csv) {
-        loadCsvExtension(openedDb, log);
-      }
-    }
+    configureNativeDbOptions(openedDb, filePath, sqliteConfig.options, log);
 
     detectAndSetJsonbSupport(() => {
       const versionResult = openedDb

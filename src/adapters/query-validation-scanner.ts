@@ -93,6 +93,42 @@ function findQuotedTokenEnd(sql: string, start: number, closeCh: string): number
   return len;
 }
 
+interface SqlScanBuffers {
+  commentsOnlyChunks: string[];
+  stringsOnlyChunks: string[];
+  allChunks: string[];
+  copyStart: number;
+}
+
+function flushAllScanSlices(buf: SqlScanBuffers, sql: string, end: number): void {
+  flushSlice(buf.commentsOnlyChunks, sql, buf.copyStart, end);
+  flushSlice(buf.stringsOnlyChunks, sql, buf.copyStart, end);
+  flushSlice(buf.allChunks, sql, buf.copyStart, end);
+}
+
+function consumeQuotedSqlToken(
+  buf: SqlScanBuffers,
+  sql: string,
+  start: number,
+  ch: string,
+): number {
+  const closeCh = ch === "[" ? "]" : ch;
+  const isSingleQuote = closeCh === "'";
+  flushAllScanSlices(buf, sql, start);
+
+  const j = findQuotedTokenEnd(sql, start, closeCh);
+  const rawToken = sql.slice(start, j);
+  buf.commentsOnlyChunks.push(rawToken);
+  if (isSingleQuote) {
+    buf.allChunks.push("'", j > start + 1 && sql[j - 1] === "'" ? "'" : "");
+  } else {
+    buf.stringsOnlyChunks.push(rawToken);
+    buf.allChunks.push(ch, j > start + 1 && sql[j - 1] === closeCh ? closeCh : "");
+  }
+  buf.copyStart = j;
+  return j;
+}
+
 export function scanSqlCommentsAndLiterals(sql: string): ScannedSqlStrings {
   if (
     !sql.includes("'") &&
@@ -109,13 +145,12 @@ export function scanSqlCommentsAndLiterals(sql: string): ScannedSqlStrings {
     };
   }
 
-  const commentsOnlyChunks: string[] = [];
-  const stringsOnlyChunks: string[] = [];
-  const allChunks: string[] = [];
-  let commentsCopyStart = 0;
-  let stringsCopyStart = 0;
-  let allCopyStart = 0;
-
+  const buf: SqlScanBuffers = {
+    commentsOnlyChunks: [],
+    stringsOnlyChunks: [],
+    allChunks: [],
+    copyStart: 0,
+  };
   let i = 0;
   const len = sql.length;
 
@@ -124,64 +159,34 @@ export function scanSqlCommentsAndLiterals(sql: string): ScannedSqlStrings {
     const next = sql[i + 1] ?? "";
 
     if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
-      const closeCh = ch === "[" ? "]" : ch;
-      const isSingleQuote = closeCh === "'";
-      flushSlice(commentsOnlyChunks, sql, commentsCopyStart, i);
-      flushSlice(stringsOnlyChunks, sql, stringsCopyStart, i);
-      flushSlice(allChunks, sql, allCopyStart, i);
-
-      const j = findQuotedTokenEnd(sql, i, closeCh);
-      const rawToken = sql.slice(i, j);
-      commentsOnlyChunks.push(rawToken);
-      if (isSingleQuote) {
-        allChunks.push("'", j > i + 1 && sql[j - 1] === "'" ? "'" : "");
-      } else {
-        stringsOnlyChunks.push(rawToken);
-        allChunks.push(ch, j > i + 1 && sql[j - 1] === closeCh ? closeCh : "");
-      }
-      commentsCopyStart = j;
-      stringsCopyStart = j;
-      allCopyStart = j;
-      i = j;
+      i = consumeQuotedSqlToken(buf, sql, i, ch);
       continue;
     }
 
     if (ch === "-" && next === "-") {
-      flushSlice(commentsOnlyChunks, sql, commentsCopyStart, i);
-      flushSlice(stringsOnlyChunks, sql, stringsCopyStart, i);
-      flushSlice(allChunks, sql, allCopyStart, i);
+      flushAllScanSlices(buf, sql, i);
       const nlIdx = sql.indexOf("\n", i + 2);
       if (nlIdx === -1) {
-        commentsCopyStart = len;
-        stringsCopyStart = len;
-        allCopyStart = len;
+        buf.copyStart = len;
         break;
       }
       // Preserve '\n' on next uncopied slice
-      commentsCopyStart = nlIdx;
-      stringsCopyStart = nlIdx;
-      allCopyStart = nlIdx;
+      buf.copyStart = nlIdx;
       i = nlIdx + 1;
       continue;
     }
 
     if (ch === "/" && next === "*") {
-      flushSlice(commentsOnlyChunks, sql, commentsCopyStart, i);
-      flushSlice(stringsOnlyChunks, sql, stringsCopyStart, i);
-      flushSlice(allChunks, sql, allCopyStart, i);
+      flushAllScanSlices(buf, sql, i);
       const endIdx = sql.indexOf("*/", i + 2);
       if (endIdx === -1) {
-        commentsCopyStart = len;
-        stringsCopyStart = len;
-        allCopyStart = len;
+        buf.copyStart = len;
         break;
       }
-      commentsOnlyChunks.push(" ");
-      stringsOnlyChunks.push(" ");
-      allChunks.push(" ");
-      commentsCopyStart = endIdx + 2;
-      stringsCopyStart = endIdx + 2;
-      allCopyStart = endIdx + 2;
+      buf.commentsOnlyChunks.push(" ");
+      buf.stringsOnlyChunks.push(" ");
+      buf.allChunks.push(" ");
+      buf.copyStart = endIdx + 2;
       i = endIdx + 2;
       continue;
     }
@@ -189,13 +194,10 @@ export function scanSqlCommentsAndLiterals(sql: string): ScannedSqlStrings {
     i++;
   }
 
-  flushSlice(commentsOnlyChunks, sql, commentsCopyStart, len);
-  flushSlice(stringsOnlyChunks, sql, stringsCopyStart, len);
-  flushSlice(allChunks, sql, allCopyStart, len);
-
+  flushAllScanSlices(buf, sql, len);
   return {
-    strippedCommentsOnly: commentsOnlyChunks.join(""),
-    strippedStringsOnly: stringsOnlyChunks.join(""),
-    strippedAll: allChunks.join(""),
+    strippedCommentsOnly: buf.commentsOnlyChunks.join(""),
+    strippedStringsOnly: buf.stringsOnlyChunks.join(""),
+    strippedAll: buf.allChunks.join(""),
   };
 }

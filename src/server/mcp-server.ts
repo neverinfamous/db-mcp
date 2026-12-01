@@ -341,9 +341,13 @@ export class DbMcpServer {
     this.auditLogger = shutdownResources.auditLogger;
     this.systemDb = shutdownResources.systemDb;
     this.backupManager = shutdownResources.backupManager;
-    for (const hook of getCodeModeShutdownHooks()) {
-      await runCleanupStep(hook.name, hook.run);
-    }
+    await getCodeModeShutdownHooks().reduce<Promise<void>>(
+      async (chain, hook) => {
+        await chain;
+        await runCleanupStep(hook.name, hook.run);
+      },
+      Promise.resolve(),
+    );
     await runCleanupStep("server.close", () => this.server.close());
 
     if (firstError !== undefined) {
