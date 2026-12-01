@@ -262,6 +262,7 @@ function applyRecoveredTextColumnsByRowid(
 async function recoverUnsafeIntColumnsByRowids(
   adapter: SqliteAdapter,
   table: string,
+  ridCol: string,
   selectTextCols: string,
   unsafeRows: Record<string, unknown>[],
   rowIds: WeakMap<Record<string, unknown>, number | bigint | string>,
@@ -276,17 +277,13 @@ async function recoverUnsafeIntColumnsByRowids(
   const results = await Promise.all(
     batches.map(async (batch) => {
       const placeholders = batch
-        .map((rid) =>
-          typeof rid === "bigint" || typeof rid === "string"
-            ? "CAST(? AS INTEGER)"
-            : "?",
-        )
+        .map((rid) => (typeof rid === "bigint" || typeof rid === "string" ? "CAST(? AS INTEGER)" : "?"))
         .join(", ");
       const params = batch.map((rid) =>
         typeof rid === "bigint" || typeof rid === "string" ? String(rid) : rid,
       );
       const res = await adapter.executeReadQuery(
-        `SELECT CASE WHEN typeof(rowid) = 'integer' AND (rowid > 9007199254740991 OR rowid < -9007199254740991) THEN CAST(rowid AS TEXT) ELSE rowid END AS __mcp_rec_rowid__, ${selectTextCols} FROM ${table} WHERE rowid IN (${placeholders})`,
+        `SELECT CASE WHEN typeof(${ridCol}) = 'integer' AND (${ridCol} > 9007199254740991 OR ${ridCol} < -9007199254740991) THEN CAST(${ridCol} AS TEXT) ELSE ${ridCol} END AS __mcp_rec_rowid__, ${selectTextCols} FROM ${table} WHERE ${ridCol} IN (${placeholders})`,
         params,
       );
       return res.rows ?? [];
@@ -335,24 +332,20 @@ export async function recoverUnsafeIntTextColumns(
   expectedVectorCol: string,
   baseSelectClause?: string,
   rowIds?: WeakMap<Record<string, unknown>, number | bigint | string>,
+  ridCol?: string,
 ): Promise<void> {
   const { unsafeIntColSet, unsafeRows } = collectUnsafeIntFields(
-    rows,
-    vectorAlias,
-    expectedVectorCol,
+    rows, vectorAlias, expectedVectorCol,
   );
   if (unsafeIntColSet.size === 0) return;
 
   try {
     const unsafeIntCols = Array.from(unsafeIntColSet);
     const selectTextCols = unsafeIntCols
-      .map(
-        (col, idx) =>
-          `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`,
-      )
+      .map((col, idx) => `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`)
       .join(", ");
 
-    if (rowIds !== undefined) {
+    if (rowIds !== undefined && ridCol !== undefined) {
       const targetRowIdSet = new Set<number | bigint | string>();
       let allHaveRowId = true;
       for (const row of unsafeRows) {
@@ -365,13 +358,8 @@ export async function recoverUnsafeIntTextColumns(
       }
       if (allHaveRowId && targetRowIdSet.size > 0) {
         await recoverUnsafeIntColumnsByRowids(
-          adapter,
-          table,
-          selectTextCols,
-          unsafeRows,
-          rowIds,
-          Array.from(targetRowIdSet),
-          unsafeIntCols,
+          adapter, table, ridCol, selectTextCols, unsafeRows,
+          rowIds, Array.from(targetRowIdSet), unsafeIntCols,
         );
         return;
       }

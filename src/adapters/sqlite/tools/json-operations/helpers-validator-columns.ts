@@ -18,7 +18,11 @@ import {
 } from "../core/convenience.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { normalizeParams } from "../../../../codemode/normalization/index.js";
-import { isMapValue, isSetValue } from "../json-helpers/helpers.js";
+import {
+  extractFirstUnquotedCommaArg,
+  isMapValue,
+  isSetValue,
+} from "../json-helpers/helpers.js";
 
 export function unwrapJsonTupleOrMapParams(
   params: unknown,
@@ -129,42 +133,7 @@ export function isRowidAlias(
 }
 
 export function unwrapSinglePathParam(params: unknown): unknown {
-  if (!isRecord(params)) return params;
-  const rawPath = isSetValue(params["path"])
-    ? Array.from(params["path"])
-    : params["path"];
-  if (
-    Array.isArray(rawPath) &&
-    rawPath.length === 1 &&
-    typeof rawPath[0] === "string"
-  ) {
-    return {
-      ...params,
-      path: rawPath[0],
-    };
-  }
-  if (
-    typeof rawPath === "string" &&
-    rawPath.trim().startsWith("[") &&
-    rawPath.trim().endsWith("]")
-  ) {
-    try {
-      const parsed = JSON.parse(rawPath) as unknown;
-      if (
-        Array.isArray(parsed) &&
-        parsed.length === 1 &&
-        typeof parsed[0] === "string"
-      ) {
-        return {
-          ...params,
-          path: parsed[0],
-        };
-      }
-    } catch {
-      // fall through
-    }
-  }
-  return params;
+  return unwrapSingleStringFields(params, ["path"]);
 }
 
 export function unwrapSingleStringFields(
@@ -472,9 +441,7 @@ export async function resolveAndValidateAggregateExpression(
       innerArgs,
     );
   const colArg =
-    colWithSepMatch?.[1]?.trim() ??
-    innerArgs.split(/\s*,\s*(?=(?:[^']*'[^']*')*[^']*$)/)[0]?.trim() ??
-    "";
+    colWithSepMatch?.[1]?.trim() ?? extractFirstUnquotedCommaArg(innerArgs);
   const sepArg = colWithSepMatch?.[2]?.trim();
   const resolvedCol = await resolveAndValidateGroupColumn(
     adapter,

@@ -33,6 +33,10 @@ import {
   isNumericTypedArray,
 } from "./search-helpers.js";
 
+const VEC_ARRAY_RE = /^\s*\[[\d\s,eE.+-]*\]\s*$/;
+const VEC_CSV_RE =
+  /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,(?:\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/;
+
 const HYBRID_VECTOR_KEYS = new Set<string>([
   "queryVector", "query_vector", "embedding", "vec", "vector",
 ]);
@@ -80,11 +84,7 @@ const isVectorDataValue = (val: unknown): boolean =>
     (val.length === 0 || typeof val[0] !== "object" || val[0] === null)) ||
   isSetInstance(val) ||
   (typeof val === "string" &&
-    (/^\s*\[[\d\s,eE.+-]*\]\s*$/.test(val) ||
-      (val.includes(",") &&
-        /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?:\s*,\s*(?:[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)?)+\s*$/.test(
-          val,
-        ))));
+    (VEC_ARRAY_RE.test(val) || (val.includes(",") && VEC_CSV_RE.test(val))));
 
 const isHybridMetricString = (val: unknown): boolean =>
   typeof val === "string" &&

@@ -288,3 +288,20 @@ export function serializeJson(
     mapJsonSerializeError(error);
   }
 }
+
+/** Extract the first top-level comma-delimited SQL argument outside single quotes in O(N). */
+export function extractFirstUnquotedCommaArg(innerArgs: string): string {
+  let inSingleQuote = false;
+  for (let i = 0; i < innerArgs.length; i++) {
+    if (innerArgs[i] === "'") {
+      if (inSingleQuote && innerArgs[i + 1] === "'") {
+        i++;
+      } else {
+        inSingleQuote = !inSingleQuote;
+      }
+    } else if (!inSingleQuote && innerArgs[i] === ",") {
+      return innerArgs.slice(0, i).trim();
+    }
+  }
+  return innerArgs.trim();
+}

@@ -2,15 +2,17 @@ import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { DbMcpError, ErrorCategory } from "../../../../../utils/errors/index.js";
 import { chiSquarePValue } from "../math-helpers.js";
 
+const MAX_CHI_SQUARE_CELLS = 10_000;
+
 function aggregateChiSquareTable(rows: Record<string, unknown>[]): {
   rowTotals: Map<string, number>;
   colTotals: Map<string, number>;
-  observedMap: Map<string, number>;
+  observedByRow: Map<string, Map<string, number>>;
   grandTotal: number;
 } {
   const rowTotals = new Map<string, number>();
   const colTotals = new Map<string, number>();
-  const observedMap = new Map<string, number>();
+  const observedByRow = new Map<string, Map<string, number>>();
   let grandTotal = 0;
 
   for (const row of rows) {
@@ -22,31 +24,40 @@ function aggregateChiSquareTable(rows: Record<string, unknown>[]): {
 
     rowTotals.set(col1, (rowTotals.get(col1) ?? 0) + observed);
     colTotals.set(col2, (colTotals.get(col2) ?? 0) + observed);
-    const cellKey = JSON.stringify([col1, col2]);
-    observedMap.set(cellKey, (observedMap.get(cellKey) ?? 0) + observed);
+    let colMap = observedByRow.get(col1);
+    if (colMap === undefined) {
+      colMap = new Map<string, number>();
+      observedByRow.set(col1, colMap);
+    }
+    colMap.set(col2, (colMap.get(col2) ?? 0) + observed);
     grandTotal += observed;
   }
-  return { rowTotals, colTotals, observedMap, grandTotal };
+  return { rowTotals, colTotals, observedByRow, grandTotal };
 }
 
 function computeChiSquareStat(
   rowTotals: Map<string, number>,
   colTotals: Map<string, number>,
-  observedMap: Map<string, number>,
+  observedByRow: Map<string, Map<string, number>>,
   grandTotal: number,
 ): number {
-  let chiSquare = 0;
-  for (const col1 of rowTotals.keys()) {
-    for (const col2 of colTotals.keys()) {
-      const observed = observedMap.get(JSON.stringify([col1, col2])) ?? 0;
-      const expected =
-        ((rowTotals.get(col1) ?? 0) * (colTotals.get(col2) ?? 0)) / grandTotal;
+  if (grandTotal <= 0) {
+    return 0;
+  }
+  // Exact sparse algebraic identity: sum_{i,j} (O - E)^2 / E = sum_{O>0} O^2 / E - N
+  let sumSqOverExpected = 0;
+  for (const [col1, colMap] of observedByRow) {
+    const rowTotal = rowTotals.get(col1) ?? 0;
+    for (const [col2, observed] of colMap) {
+      if (observed <= 0) continue;
+      const expected = (rowTotal * (colTotals.get(col2) ?? 0)) / grandTotal;
       if (expected > 0) {
-        chiSquare += Math.pow(observed - expected, 2) / expected;
+        sumSqOverExpected += (observed * observed) / expected;
       }
     }
   }
-  return chiSquare;
+  const chiSquare = sumSqOverExpected - grandTotal;
+  return Number.isFinite(chiSquare) && chiSquare < 0 ? 0 : chiSquare;
 }
 
 export async function runChiSquareTest(
@@ -75,16 +86,25 @@ export async function runChiSquareTest(
             COUNT(*) as observed
      FROM ${safeTable}
      WHERE ${safeColumn} IS NOT NULL AND ${safeGroupColumn} IS NOT NULL${conditions}
-     GROUP BY typeof(${safeColumn}), ${safeColumn}, typeof(${safeGroupColumn}), ${safeGroupColumn}`,
+     GROUP BY typeof(${safeColumn}), ${safeColumn}, typeof(${safeGroupColumn}), ${safeGroupColumn}
+     LIMIT ${String(MAX_CHI_SQUARE_CELLS + 1)}`,
     [...whereParams],
   );
+  const rows = freqResult.rows ?? [];
+  if (rows.length > MAX_CHI_SQUARE_CELLS) {
+    throw new DbMcpError(
+      `Chi-square contingency table exceeds the maximum of ${String(MAX_CHI_SQUARE_CELLS)} distinct (column, groupColumn) combinations. Add a WHERE filter or use lower-cardinality columns.`,
+      "STATS_TOO_MANY_CATEGORIES",
+      ErrorCategory.VALIDATION,
+    );
+  }
 
-  const { rowTotals, colTotals, observedMap, grandTotal } =
-    aggregateChiSquareTable(freqResult.rows ?? []);
+  const { rowTotals, colTotals, observedByRow, grandTotal } =
+    aggregateChiSquareTable(rows);
   const chiSquare = computeChiSquareStat(
     rowTotals,
     colTotals,
-    observedMap,
+    observedByRow,
     grandTotal,
   );
   const df = (rowTotals.size - 1) * (colTotals.size - 1);

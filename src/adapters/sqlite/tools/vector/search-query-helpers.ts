@@ -375,3 +375,28 @@ export async function resolveSearchTargetAndDims(
 
   return { resolvedTable, table, vectorColumn, rawVectorCol, tableExists };
 }
+
+export async function resolveUnshadowedVectorRowid(
+  adapter: SqliteAdapter,
+  resolvedTable: { schema?: string; table: string },
+): Promise<string | undefined> {
+  try {
+    const sql =
+      resolvedTable.schema !== undefined
+        ? "SELECT name FROM pragma_table_xinfo(?, ?)"
+        : "SELECT name FROM pragma_table_xinfo(?)";
+    const params =
+      resolvedTable.schema !== undefined
+        ? [resolvedTable.table, resolvedTable.schema]
+        : [resolvedTable.table];
+    const res = await adapter.executeReadQuery(sql, params);
+    const cols = new Set<string>();
+    for (const row of res.rows ?? []) {
+      const name = row["name"];
+      if (typeof name === "string") cols.add(name.toLowerCase());
+    }
+    return (["rowid", "_rowid_", "oid"] as const).find((c) => !cols.has(c));
+  } catch {
+    return "rowid";
+  }
+}

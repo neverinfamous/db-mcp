@@ -16,11 +16,8 @@ import {
   projectSearchResultRow,
 } from "./get-helpers.js";
 import {
-  buildVectorScoreFn,
-  resolveSearchReturnColumns,
-  scoreVectorSearchRows,
-  resolveSearchTargetAndDims,
-  type ScoredSearchEntry,
+  buildVectorScoreFn, resolveSearchReturnColumns, scoreVectorSearchRows,
+  resolveSearchTargetAndDims, resolveUnshadowedVectorRowid, type ScoredSearchEntry,
 } from "./search-query-helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
@@ -160,6 +157,7 @@ interface VectorSearchScanPlan {
   queryParams: unknown[];
   vectorAlias: string;
   input: ReturnType<typeof VectorSearchValidationSchema.parse>;
+  ridCol: string | undefined;
 }
 
 interface VectorScanCursor {
@@ -173,8 +171,8 @@ function buildVectorChunkSql(
   keysetBaseSql: string,
   cursor: VectorScanCursor,
 ): { chunkSql: string; chunkParams: unknown[] } {
-  const { whereClausePart, baseSql, queryParams } = plan;
-  if (!cursor.useKeyset) {
+  const { whereClausePart, baseSql, queryParams, ridCol } = plan;
+  if (!cursor.useKeyset || ridCol === undefined) {
     return {
       chunkSql: `${baseSql} LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)} OFFSET ${String(cursor.scannedSoFar)}`,
       chunkParams: queryParams,
@@ -183,19 +181,15 @@ function buildVectorChunkSql(
   if (cursor.lastRowid !== undefined) {
     const connector = whereClausePart !== "" ? " AND" : " WHERE";
     const isStrOrBig =
-      typeof cursor.lastRowid === "bigint" ||
-      typeof cursor.lastRowid === "string";
-    const cmp = isStrOrBig ? "rowid > CAST(? AS INTEGER)" : "rowid > ?";
+      typeof cursor.lastRowid === "bigint" || typeof cursor.lastRowid === "string";
+    const cmp = isStrOrBig ? `${ridCol} > CAST(? AS INTEGER)` : `${ridCol} > ?`;
     return {
-      chunkSql: `${keysetBaseSql}${connector} ${cmp} ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
-      chunkParams: [
-        ...queryParams,
-        isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid,
-      ],
+      chunkSql: `${keysetBaseSql}${connector} ${cmp} ORDER BY ${ridCol} ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+      chunkParams: [...queryParams, isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid],
     };
   }
   return {
-    chunkSql: `${keysetBaseSql} ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+    chunkSql: `${keysetBaseSql} ORDER BY ${ridCol} ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
     chunkParams: queryParams,
   };
 }
@@ -302,15 +296,15 @@ async function executeChunkedVectorScan(
   adapter: SqliteAdapter,
   plan: VectorSearchScanPlan,
 ): Promise<VectorSearchChunkAcc> {
-  const { table, baseSelectClause, whereClausePart, input } = plan;
-  const acc: VectorSearchChunkAcc = {
-    topScored: [],
-    skipped: 0,
-  };
+  const { table, baseSelectClause, whereClausePart, input, ridCol } = plan;
+  const acc: VectorSearchChunkAcc = { topScored: [], skipped: 0 };
   const scoreFn = buildVectorScoreFn(input.metric);
-  const keysetBaseSql = `SELECT CASE WHEN typeof(rowid) = 'integer' AND (rowid > 9007199254740991 OR rowid < -9007199254740991) THEN CAST(rowid AS TEXT) ELSE rowid END AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`;
+  const keysetBaseSql =
+    ridCol !== undefined
+      ? `SELECT CASE WHEN typeof(${ridCol}) != 'integer' THEN NULL WHEN ${ridCol} > 9007199254740991 OR ${ridCol} < -9007199254740991 THEN CAST(${ridCol} AS TEXT) ELSE ${ridCol} END AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`
+      : "";
   await runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, {
-    useKeyset: true,
+    useKeyset: ridCol !== undefined,
     lastRowid: undefined,
     scannedSoFar: 0,
   });
@@ -350,68 +344,31 @@ async function executeVectorSearchQuery(
   const queryParams: unknown[] = [];
   const { resolvedTable, table, vectorColumn, rawVectorCol, tableExists } =
     await resolveSearchTargetAndDims(
-      adapter,
-      input.table,
-      input.vectorColumn,
-      input.queryVector,
-      input.metric,
-      isCodeMode,
+      adapter, input.table, input.vectorColumn, input.queryVector, input.metric, isCodeMode,
     );
-
   const { selectCols, resolvedReturnCols, explicitVectorInWildcard } =
-    await resolveSearchReturnColumns(
-      adapter,
-      resolvedTable,
-      input.returnColumns,
-      tableExists,
-      rawVectorCol,
-    );
+    await resolveSearchReturnColumns(adapter, resolvedTable, input.returnColumns, tableExists, rawVectorCol);
+  const ridCol = await resolveUnshadowedVectorRowid(adapter, resolvedTable);
 
   const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
   const baseSelectClause = `${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias}`;
   const whereClausePart = await buildVectorSearchWhereClause(
-    adapter,
-    resolvedTable,
-    tableExists,
-    input,
-    queryParams,
+    adapter, resolvedTable, tableExists, input, queryParams,
   );
   const baseSql = `SELECT ${baseSelectClause} FROM ${table}${whereClausePart}`;
   const acc = await executeChunkedVectorScan(adapter, {
-    table,
-    baseSelectClause,
-    whereClausePart,
-    baseSql,
-    queryParams,
-    vectorAlias,
-    input,
+    table, baseSelectClause, whereClausePart, baseSql, queryParams, vectorAlias, input, ridCol,
   });
-  const { limited, scoredRowIndices, scoredRowIds } = buildScoredLimitedRows(
-    acc.topScored,
-  );
+  const { limited, scoredRowIndices, scoredRowIds } = buildScoredLimitedRows(acc.topScored);
 
   await recoverUnsafeIntTextColumns(
-    adapter,
-    table,
-    whereClausePart,
-    queryParams,
-    limited,
-    scoredRowIndices,
-    vectorAlias,
-    rawVectorCol.toLowerCase(),
-    baseSelectClause,
-    scoredRowIds,
+    adapter, table, whereClausePart, queryParams, limited, scoredRowIndices,
+    vectorAlias, rawVectorCol.toLowerCase(), baseSelectClause, scoredRowIds, ridCol,
   );
 
   return formatVectorSearchResponse(
-    input.metric,
-    limited,
-    resolvedReturnCols,
-    input.includeVector,
-    explicitVectorInWildcard,
-    vectorAlias,
-    rawVectorCol,
-    acc.skipped,
+    input.metric, limited, resolvedReturnCols, input.includeVector,
+    explicitVectorInWildcard, vectorAlias, rawVectorCol, acc.skipped,
   );
 }
 
