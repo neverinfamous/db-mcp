@@ -23,8 +23,8 @@ RUN pnpm install --frozen-lockfile
 # (prevents stale/cross-arch cached binaries from pnpm install)
 RUN pnpm rebuild better-sqlite3
 
-# Remove protobufjs CLI entirely - not needed at runtime
-# Eliminates CVE-2019-10790 (taffydb), CVE-2025-54798 (tmp), CVE-2025-5889 (brace-expansion)
+# Defensively remove protobufjs CLI if present (historical mitigation for
+# CVE-2019-10790 taffydb, CVE-2025-54798 tmp, CVE-2025-5889 brace-expansion)
 RUN rm -rf node_modules/protobufjs/cli || true
 
 # Copy source code
@@ -52,9 +52,9 @@ RUN apk add --no-cache ca-certificates && \
 
 # Security Notes:
 # - npm and pnpm are removed at runtime to reduce attack surface (L-4)
-# - protobufjs/cli is removed to mitigate transitive CVEs (taffydb, tmp, brace-expansion)
-# - Transitive packages are patched via pnpm overrides (qs, js-yaml, hono, fast-uri, proxy-addr, ip-address, diff, @isaacs/brace-expansion, tar, minimatch, brace-expansion)
-# - Build/dev-only packages are patched via pnpm overrides and pruned before the runtime stage (esbuild, vite, @vitest/mocker)
+# - protobufjs/cli is removed defensively if present (historical CVE mitigation)
+# - Active runtime transitive packages are patched via pnpm overrides (qs, js-yaml, hono, proxy-addr, ip-address)
+# - Build/dev-only packages are patched via pnpm overrides and pruned before the runtime stage (esbuild, vite, @vitest/mocker, minimatch, brace-expansion; legacy override pins: diff, @isaacs/brace-expansion, tar, fast-uri)
 # - Alpine base packages (openssl, curl, zlib, musl, brotli-libs) are upgraded to edge for latest CVE fixes
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx && \
     rm -rf /root/.npm /app/.pnpm-store
