@@ -12,6 +12,10 @@ import { loadCsvExtension, loadSpatialite } from "./extensions.js";
 import { SchemaManager } from "../sqlite/schema-manager.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 import { redactString } from "../../utils/redaction.js";
+import {
+  buildSqlCipherKeyPragma,
+  redactEncryptionKeyInMessage,
+} from "../../utils/sqlcipher-key.js";
 
 interface SqliteVersionRow {
   "sqlite_version()": string;
@@ -37,14 +41,8 @@ function sanitizeNativeError(
   error: unknown,
   encryptionKey: string | undefined,
 ): string {
-  let rawMsg = error instanceof Error ? error.message : String(error);
-  if (encryptionKey !== undefined && encryptionKey !== "") {
-    const escapedKey = encryptionKey.replace(/"/g, '""');
-    rawMsg = rawMsg
-      .replaceAll(escapedKey, "[REDACTED]")
-      .replaceAll(encryptionKey, "[REDACTED]");
-  }
-  return redactString(rawMsg);
+  const rawMsg = error instanceof Error ? error.message : String(error);
+  return redactString(redactEncryptionKeyInMessage(rawMsg, encryptionKey));
 }
 
 async function openNativeDatabase(
@@ -75,9 +73,8 @@ async function openNativeDatabase(
     readonly: false,
     fileMustExist: false,
   });
-  const escapedKey = encryptionKey.replace(/"/g, '""');
   try {
-    db.pragma(`key = "${escapedKey}"`);
+    db.pragma(buildSqlCipherKeyPragma(encryptionKey, "double"));
   } catch (error: unknown) {
     closeNativeDbSafely(db);
     throw error;

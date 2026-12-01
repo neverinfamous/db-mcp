@@ -5,6 +5,10 @@ import { dirname } from "path";
 import { mkdir } from "node:fs/promises";
 import { InternalError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
+import {
+  buildSqlCipherKeyPragma,
+  redactEncryptionKeyInMessage,
+} from "../utils/sqlcipher-key.js";
 
 const SYSTEM_DB_SCHEMA_VERSION = 3;
 
@@ -44,8 +48,7 @@ export class SystemDb {
         this.config.dbPath !== ":memory:" &&
         this.config.dbPath !== ""
       ) {
-        const escapedKey = encryptionKey.replace(/'/g, "''");
-        this.db.pragma(`key = '${escapedKey}'`);
+        this.db.pragma(buildSqlCipherKeyPragma(encryptionKey, "single"));
       }
 
       // Initialize schema
@@ -56,14 +59,10 @@ export class SystemDb {
       });
     } catch (err) {
       this.closeOnInitFailure();
-      let rawMsg = err instanceof Error ? err.message : String(err);
-      if (encryptionKey !== undefined && encryptionKey !== "") {
-        const escapedKey = encryptionKey.replace(/'/g, "''");
-        rawMsg = rawMsg
-          .replaceAll(escapedKey, "[REDACTED]")
-          .replaceAll(encryptionKey, "[REDACTED]");
-      }
-      const safeErr = new Error(redactString(rawMsg));
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const safeErr = new Error(
+        redactString(redactEncryptionKeyInMessage(rawMsg, encryptionKey)),
+      );
       logger.error(
         "Failed to initialize SystemDb. better-sqlite3 may not be installed.",
         {

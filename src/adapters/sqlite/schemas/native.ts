@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 
 // =============================================================================
-// Transaction Tool Output Schemas (7 tools - Native only)
+// Transaction Tool Output Schemas (8 tools - Native only)
 // =============================================================================
 
 /**

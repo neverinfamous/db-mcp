@@ -397,7 +397,7 @@ export function createDetectSchemaRisksTool(
     description:
       "Scores tables by schema health risk using multiple factors: " +
       "missing indexes on foreign key columns, tables without primary keys, " +
-      "wide tables (>20 columns), and large unindexed tables. Returns " +
+      "wide tables (>=20 columns), and large unindexed tables. Returns " +
       "per-table risk scores (0-100) with actionable recommendations.",
     group: "performance",
     inputSchema: DetectSchemaRisksSchema,

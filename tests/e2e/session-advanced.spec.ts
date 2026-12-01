@@ -1,8 +1,8 @@
 /**
  * E2E Tests: Advanced Session Management
  *
- * Tests cross-protocol guard, sequential sessions, post-DELETE
- * session rejection, and invalid session ID handling.
+ * Tests sequential session isolation, invalid session ID handling,
+ * and post-DELETE session rejection.
  */
 
 import { test, expect } from "@playwright/test";

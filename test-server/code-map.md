@@ -574,7 +574,7 @@ catch (error) {
 | `oauth-discovery.spec.ts`                      | OAuth 2.1 and RFC 9728 metadata                                                                                                                            |
 | `health.spec.ts`                               | Health endpoint verification                                                                                                                               |
 | `security.spec.ts`                             | Security header assertions, HSTS                                                                                                                           |
-| `sessions.spec.ts`, `session-advanced.spec.ts` | Session management (cross-protocol, sequential isolation, post-DELETE)                                                                                     |
+| `sessions.spec.ts`, `session-advanced.spec.ts` | Session management (sequential isolation, invalid session ID, post-DELETE)                                                                                 |
 | `streaming.spec.ts`, `streamable-http.spec.ts`, `progress-notifications.spec.ts` | Streamable HTTP SSE streaming and progress notifications                                                 |
 | `rate-limiting.spec.ts`                        | 429 burst, Retry-After header, health exemption                                                                                                            |
 | `protocols.spec.ts`                            | Transport protocol tests                                                                                                                                   |

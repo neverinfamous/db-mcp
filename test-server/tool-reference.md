@@ -261,7 +261,7 @@ Sandboxed JavaScript execution that exposes all enabled domain tool groups throu
 | `sqlite_index_hit_rate` | `sqlite.performance.indexHitRate` | Retrieves index usage statistics (hit rates). Note: Requires SQLITE_ENABLE_STMT_SCANSTATUS or sqlite_stat1 table. If unsupported, returns a message. |
 | `sqlite_detect_query_anomalies` | `sqlite.performance.detectQueryAnomalies` | Detects data distribution anomalies in numeric columns using z-score analysis. Flags rows where values deviate beyond a configurable threshold from the column mean. Returns per-column anomaly counts, top deviations, and an overall risk level. |
 | `sqlite_detect_bloat_risk` | `sqlite.performance.detectBloatRisk` | Scores database and tables by fragmentation/bloat risk using multiple factors: free page ratio, per-table size, auto_vacuum status, and journal mode. Returns per-table risk scores (0-100), database-level metrics, and actionable recommendations. |
-| `sqlite_detect_schema_risks` | `sqlite.performance.detectSchemaRisks` | Scores tables by schema health risk using multiple factors: missing indexes on foreign key columns, tables without primary keys, wide tables (>20 columns), and large unindexed tables. Returns per-table risk scores (0-100) with actionable recommendations. |
+| `sqlite_detect_schema_risks` | `sqlite.performance.detectSchemaRisks` | Scores tables by schema health risk using multiple factors: missing indexes on foreign key columns, tables without primary keys, wide tables (>=20 columns), and large unindexed tables. Returns per-table risk scores (0-100) with actionable recommendations. |
 
 ---
 

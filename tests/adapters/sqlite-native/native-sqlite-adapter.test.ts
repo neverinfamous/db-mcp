@@ -5,6 +5,10 @@
  * Target: 49% → 70%+ coverage
  */
 
+import { randomUUID } from "node:crypto";
+import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NativeSqliteAdapter } from "../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import type { SqliteConfig } from "../../../src/adapters/sqlite/types.js";
@@ -140,6 +144,84 @@ describe("NativeSqliteAdapter", () => {
         await adapter.connect(config);
       } catch (err: any) {
         expect(err.message).toContain("Native SQLite connection failed");
+      }
+    });
+
+    it("should encrypt and decrypt file databases using PRAGMA hexkey for x'<64-hex>' keys", async () => {
+      const rawHex = "0123456789abcdef".repeat(4);
+      const hexLiteral = `x'${rawHex}'`;
+      const tempDir = join(tmpdir(), `db-mcp-hexkey-${randomUUID()}`);
+      mkdirSync(tempDir, { recursive: true });
+      const dbPath = join(tempDir, "encrypted.db");
+
+      const writer = new NativeSqliteAdapter();
+      const reader = new NativeSqliteAdapter();
+      const wrongKeyAdapter = new NativeSqliteAdapter();
+
+      try {
+        await writer.connect({
+          type: "sqlite",
+          filePath: dbPath,
+          options: { encryptionKey: hexLiteral },
+        });
+        await writer.executeWriteQuery(
+          "CREATE TABLE secrets (id INTEGER PRIMARY KEY, label TEXT)",
+        );
+        await writer.executeWriteQuery(
+          "INSERT INTO secrets (label) VALUES (?)",
+          ["classified"],
+        );
+        await writer.disconnect();
+
+        // Direct open with PRAGMA hexkey proves raw hex mode (not KDF passphrase)
+        const CipherDatabase = (
+          await import("better-sqlite3-multiple-ciphers")
+        ).default;
+        const directDb = new CipherDatabase(dbPath);
+        try {
+          directDb.pragma(`hexkey = '${rawHex}'`);
+          const directRow = directDb
+            .prepare("SELECT label FROM secrets WHERE id = 1")
+            .get();
+          expect(directRow).toEqual({ label: "classified" });
+        } finally {
+          directDb.close();
+        }
+
+        // Reopen with NativeSqliteAdapter using uppercase X'...' variant
+        await reader.connect({
+          type: "sqlite",
+          filePath: dbPath,
+          options: { encryptionKey: `X'${rawHex}'` },
+        });
+        const readResult = await reader.executeReadQuery(
+          "SELECT label FROM secrets WHERE id = 1",
+        );
+        expect(readResult.rows).toEqual([{ label: "classified" }]);
+        await reader.disconnect();
+
+        // Wrong raw hex key must fail to read the encrypted database
+        await wrongKeyAdapter.connect({
+          type: "sqlite",
+          filePath: dbPath,
+          options: { encryptionKey: `x'${"f".repeat(64)}'` },
+        });
+        await expect(
+          wrongKeyAdapter.executeReadQuery(
+            "SELECT label FROM secrets WHERE id = 1",
+          ),
+        ).rejects.toThrow();
+      } finally {
+        if (writer.isConnected()) {
+          await writer.disconnect();
+        }
+        if (reader.isConnected()) {
+          await reader.disconnect();
+        }
+        if (wrongKeyAdapter.isConnected()) {
+          await wrongKeyAdapter.disconnect();
+        }
+        rmSync(tempDir, { recursive: true, force: true });
       }
     });
   });

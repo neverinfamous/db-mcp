@@ -220,6 +220,38 @@ describe("SystemDb", () => {
       expect(redactString('encryption_key=myKey99')).toBe("[REDACTED]");
       expect(redactString('{"key": "hello"}')).toBe('{"key": "hello"}');
     });
+
+    it("should apply PRAGMA hexkey before schema pragmas when DB_ENCRYPTION_KEY uses x'<64-hex>' format", async () => {
+      const rawHex = "0123456789abcdef".repeat(4);
+      process.env["DB_ENCRYPTION_KEY"] = `x'${rawHex}'`;
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted-hex.sqlite" });
+      await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        `hexkey = '${rawHex}'`,
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "user_version",
+        "table_info(metrics_snapshots)",
+        "user_version = 3",
+        "optimize",
+      ]);
+    });
+
+    it("redacts both x'...' literal and bare 64-hex payload when PRAGMA hexkey fails", async () => {
+      const rawHex = "fedcba9876543210".repeat(4);
+      process.env["DB_ENCRYPTION_KEY"] = `X'${rawHex}'`;
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted-hex-err.sqlite" });
+      mockPragma.mockImplementationOnce(() => {
+        throw new Error(`hexkey failure for ${rawHex} and X'${rawHex}'`);
+      });
+
+      await expect(systemDb.init()).rejects.toSatisfy((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return !msg.includes(rawHex) && msg.includes("[REDACTED]");
+      });
+    });
   });
 
   describe("getDb", () => {
