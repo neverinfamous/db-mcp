@@ -17,7 +17,7 @@ function isWhereLikeString(s: string): boolean {
   return (
     (t.startsWith("[") && t.endsWith("]")) ||
     (t.startsWith("{") && t.endsWith("}")) ||
-    /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(t)
+    /(?:[=<>!]+|\s(?:is|not|in|like|glob|between|and|or)\s)/i.test(t)
   );
 }
 

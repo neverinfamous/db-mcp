@@ -20,7 +20,7 @@ function isConditionLikeString(str: string): boolean {
     str !== "" &&
     ((str.startsWith("{") && str.endsWith("}")) ||
       (str.startsWith("[") && str.endsWith("]")) ||
-      /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(str))
+      /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i.test(str))
   );
 }
 

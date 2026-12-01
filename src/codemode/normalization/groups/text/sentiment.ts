@@ -20,7 +20,7 @@ const SENTIMENT_BOOL_STR_RE = /^(?:true|false|1|0|yes|no|on|off)$/i;
 const SENTIMENT_WORD_BOOL_RE = /^(?:true|false|yes|no|on|off)$/i;
 const SENTIMENT_PREFIX_STOP_RE = /^(?:true|false|yes|no|on|off|-?\d+)$/i;
 const SENTIMENT_WHERE_RE =
-  /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i;
+  /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i;
 
 const SENTIMENT_BASE_OPT_KEYS = [
   "returnWords",

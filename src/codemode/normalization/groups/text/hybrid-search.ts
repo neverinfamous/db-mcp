@@ -13,7 +13,7 @@ const VEC_CSV_RE =
 const METRIC_RE =
   /^(cosine|cos|cosine_similarity|cosinesimilarity|cosine_distance|cosinedistance|l2|l2_distance|l2distance|euclidean|euclidean_distance|euclideandistance|dot|dot_product|dotproduct|inner_product|innerproduct|ip|manhattan)$/i;
 const SQL_OP_RE =
-  /(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i;
+  /(?:(?:^|[a-zA-Z0-9_"'\])])\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i;
 
 const HYBRID_REST_KEYS = [
   "vectorColumn", "query", "queryVector", "ftsTable", "metric",

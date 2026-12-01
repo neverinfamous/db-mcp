@@ -31,7 +31,7 @@ const isConditionStr = (val: string): boolean => {
   const t = val.trim();
   if (t.startsWith("{") && t.endsWith("}")) return true;
   if (isEntirelyQuotedStr(t)) return false;
-  return /[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)(?:\s+|\()|^not(?:\s+|\()/i.test(t);
+  return /[=<>!]|\s(?:is|in|like|glob|between|and|or|not)(?:\s|\()|^not(?:\s|\()/i.test(t);
 };
 
 const isNumStr = (val: string): boolean =>

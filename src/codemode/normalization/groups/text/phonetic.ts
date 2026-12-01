@@ -19,7 +19,7 @@ import {
 } from "./helpers.js";
 
 const PHONETIC_WHERE_RE =
-  /(?:[a-zA-Z0-9_"'\])\s]\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i;
+  /(?:(?:^|[a-zA-Z0-9_"'\])])\s*(?:!=|<>|<=|>=|=|<|>)\s*[a-zA-Z0-9_"'\s(?+-])|\b(?:is\s+(?:not\s+)?(?:null|true|false)\b|(?:not\s+)?in\s*\(|(?:not\s+)?between\s+\S+\s+and\s+\S|(?:not\s+)?(?:like|glob)\s+['"`?])/i;
 const PHONETIC_ALGO_RE = /^['"`]?\s*(?:soundex|metaphone)\s*['"`]?$/i;
 const PHONETIC_REST_KEYS = [
   "algorithm",

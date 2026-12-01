@@ -21,7 +21,7 @@ export const isConditionString = (v: unknown): boolean =>
   typeof v === "string" &&
   ((v.trim().startsWith("{") && v.trim().endsWith("}")) ||
     (v.trim().startsWith("[") && v.trim().endsWith("]")) ||
-    /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v));
+    /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i.test(v));
 
 export const isRowIdScalarArg = (v: unknown): boolean =>
   typeof v === "number" ||

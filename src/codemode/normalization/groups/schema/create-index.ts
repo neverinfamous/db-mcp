@@ -40,7 +40,7 @@ const isKnownSchemaStr = (s: string): boolean =>
   ["main", "temp"].includes(stripOuterQuotes(s).toLowerCase());
 
 const isWhereLikeStr = (s: string): boolean =>
-  /[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b|^where\b/i.test(s.trim());
+  /[=<>!]|\s(?:is|in|like|glob|between|and|or|not)\b|^where\b/i.test(s.trim());
 
 interface TrailingOptionFlags {
   hasSchemaKey: boolean;

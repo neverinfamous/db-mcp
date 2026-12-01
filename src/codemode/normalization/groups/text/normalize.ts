@@ -19,7 +19,7 @@ import {
 const NORMALIZE_MODE_RE =
   /^(?:nfc|nfd|nfkc|nfkd|strip[_-\s]?accents|remove[_-\s]?accents|no[_-\s]?accents|deaccent|unaccent|accents)$/i;
 const NORMALIZE_WHERE_RE =
-  /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i;
+  /(?:^|[a-zA-Z0-9_"'])\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i;
 const NORMALIZE_MODE_KEYS = [
   "mode",
   "form",

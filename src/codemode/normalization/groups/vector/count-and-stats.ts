@@ -32,7 +32,7 @@ function isWhereCountStatsString(v: unknown): boolean {
   ) {
     return true;
   }
-  return !/[;]|--|\/\*/.test(v) && /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(v);
+  return !/[;]|--|\/\*/.test(v) && /(?:[=<>!]+|\s(?:is|not|in|like|glob|between|and|or)\s)/i.test(v);
 }
 
 const isWhereVecCond = (v: unknown): boolean =>

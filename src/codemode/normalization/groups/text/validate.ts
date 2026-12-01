@@ -17,7 +17,7 @@ import {
 } from "./helpers.js";
 
 const VALIDATE_WHERE_RE =
-  /[a-zA-Z0-9_"'\s]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i;
+  /(?:^|[a-zA-Z0-9_"'])\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i;
 const VALIDATE_PATTERN_RE =
   /^(?:email|e[_-\s]?mail|mail|phone|tel|telephone|phone[_-\s]?number|phonenumber|url|uri|uuid|guid|ipv4|ip|ip[_-\s]?address|ipv4[_-\s]?address|custom|regex|regexp)$/i;
 const VALIDATE_CUSTOM_KW_RE = /^(?:custom|regex|regexp)$/i;

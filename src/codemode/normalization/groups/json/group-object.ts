@@ -34,7 +34,7 @@ const isSqlConditionStr = (val: unknown): boolean => {
   const unquoted = val
     .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " ")
     .replace(/->>?/g, " ");
-  return /[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|^\s*not\s+/i.test(
+  return /[=<>!;]|--|\/\*|\s(?:is|in|like|glob|between|and|or|not)\s|^\s*not\s/i.test(
     unquoted,
   );
 };

@@ -98,7 +98,7 @@ const canonicalizeExtractSchemaTable = (args: unknown[]): unknown[] => {
   }
   const rawCol = args[2].trim();
   const isWhereLikeCol =
-    /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(rawCol);
+    /[=<>!]|--|\/\*|;|\s(?:is|in|like|glob|between|and|or)\s/i.test(rawCol);
   const hasPathFourthArg = hasExtractPathFourthArg(args);
   const isSchemaPrefix =
     ["main", "temp"].includes(cleanArg0.toLowerCase()) ||

@@ -81,7 +81,7 @@ const canonicalizeSelectSchemaTable = (args: unknown[]): unknown[] => {
     const rawCol = args[2].trim();
     const cleanCol = stripJsonIdentifierQuotes(rawCol);
     const isWhereLikeCol =
-      /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(rawCol);
+      /[=<>!]|--|\/\*|;|\s(?:is|in|like|glob|between|and|or)\s/i.test(rawCol);
     const isSchemaPrefix =
       ["main", "temp"].includes(cleanArg0.toLowerCase()) ||
       ["main", "temp"].includes(cleanArg1.toLowerCase()) ||
@@ -218,7 +218,7 @@ const buildSelectDynamicMapping = (
       isPathsStringArg(args[1]) ||
       isFilterPathsStringArg(args[1]) ||
       /^-?\d+$/.test(args[1].trim()) ||
-      /[=<>!]|--|\/\*|;|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+      /[=<>!]|--|\/\*|;|\s(?:is|in|like|glob|between|and|or)\s/i.test(
         args[1].trim(),
       ));
   const dynamicMapping: string[] = isDottedTableColArg0

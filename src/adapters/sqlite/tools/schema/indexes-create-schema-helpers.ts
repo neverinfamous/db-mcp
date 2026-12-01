@@ -131,7 +131,7 @@ async function recoverCreateIndexConditionAsSchema(
 
   if (
     input.columns.length < 1 ||
-    /[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\b|^where\b/i.test(
+    /[=<>!]|\s(?:is|in|like|glob|between|and|or|not)\b|^where\b/i.test(
       rawInputCondition.trim(),
     )
   ) {

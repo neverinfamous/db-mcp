@@ -197,7 +197,7 @@ function preprocessDirectCountOrStatsParams(
       }
     } else if (
       trimmed !== "" &&
-      /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(
+      /(?:[=<>!]+|\s(?:is|not|in|like|glob|between|and|or)\s)/i.test(
         trimmed,
       ) &&
       out["whereClause"] === undefined

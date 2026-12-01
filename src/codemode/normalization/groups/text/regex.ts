@@ -19,7 +19,7 @@ import {
 } from "./helpers.js";
 
 const REGEX_WHERE_OP_RE =
-  /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i;
+  /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i;
 const REGEX_FLAGS_RE = /^[gimsuy]+$/;
 const REGEX_EXTRACT_REST_KEYS = [
   "groupIndex",

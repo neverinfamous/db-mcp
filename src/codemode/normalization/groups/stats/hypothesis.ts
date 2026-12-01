@@ -18,7 +18,7 @@ import {
 const isWhereStringHyp = (v: unknown): boolean =>
   typeof v === "string" &&
   !/[;]|--|\/\*/.test(v) &&
-  /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v);
+  /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i.test(v);
 
 const TTEST_ONE_NAMES = new Set([
   "ttest_one", "one_sample_ttest", "one_sample_t", "one_sample", "ttest_1",

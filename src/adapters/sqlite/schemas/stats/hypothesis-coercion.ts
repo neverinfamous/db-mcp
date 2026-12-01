@@ -179,7 +179,7 @@ function isHypWhereString(v: unknown): boolean {
   return (
     typeof v === "string" &&
     !/[;]|--|\/\*/.test(v) &&
-    /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v)
+    /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i.test(v)
   );
 }
 

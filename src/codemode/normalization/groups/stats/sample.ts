@@ -16,7 +16,7 @@ import {
 const isWhereSampleString = (v: unknown): boolean =>
   typeof v === "string" &&
   !/[;]|--|\/\*/.test(v) &&
-  /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v);
+  /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i.test(v);
 
 const isSamplingMethod = (v: unknown): boolean =>
   typeof v === "string" &&

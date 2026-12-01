@@ -27,7 +27,7 @@ const isNumericPct = (v: unknown): boolean =>
 const isWhereStringPct = (v: unknown): boolean =>
   typeof v === "string" &&
   !/^["'`[].*["'`\]]$/.test(v.trim()) &&
-  /[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|\bnull\b/i.test(v);
+  /[=<>!;]|--|\/\*|\s(?:is|in|like|glob|between|and|or|not)\s|\bnull\b/i.test(v);
 
 const isWhereCondArray = (v: unknown): boolean =>
   Array.isArray(v) && v.length > 0 && v.every((item) => isRecord(item));

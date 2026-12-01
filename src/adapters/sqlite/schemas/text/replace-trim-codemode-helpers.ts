@@ -128,7 +128,7 @@ export const isWhereStringLocal = (v: unknown): v is string => {
   }
   return (
     !/[;]|--|\/\*/.test(v) &&
-    /[=<>!]|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(v)
+    /[=<>!]|\s(?:is|in|like|glob|between|and|or)\s/i.test(v)
   );
 };
 

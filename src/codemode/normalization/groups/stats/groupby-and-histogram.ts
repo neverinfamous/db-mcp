@@ -15,7 +15,7 @@ import {
 const isWhereGroupByOrHist = (v: unknown): boolean =>
   typeof v === "string" &&
   !/[;]|--|\/\*/.test(v) &&
-  (/[=<>!]|\s+(?:is|in|like|glob|between|and|or|not)\s+|\s+null\b/i.test(v) ||
+  (/[=<>!]|\s(?:is|in|like|glob|between|and|or|not)\s|\snull\b/i.test(v) ||
     (v.trim().startsWith("{") && v.trim().endsWith("}")) ||
     (v.trim().startsWith("[") && v.trim().endsWith("]")));
 

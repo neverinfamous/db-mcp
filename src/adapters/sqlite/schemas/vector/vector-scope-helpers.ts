@@ -261,7 +261,7 @@ export const normalizeVectorWhereFields = (
     if (
       !isJsonCond &&
       trimmed !== "" &&
-      /(?:[=<>!]+|\s+(?:is|not|in|like|glob|between|and|or)\s+)/i.test(trimmed)
+      /(?:[=<>!]+|\s(?:is|not|in|like|glob|between|and|or)\s)/i.test(trimmed)
     ) {
       obj["whereClause"] = obj["conditions"];
       Reflect.deleteProperty(obj, "conditions");

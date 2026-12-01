@@ -157,7 +157,7 @@ export function classifyRawColPayload(
     !rawCol.trim().startsWith("$") &&
     !rawCol.trim().startsWith("[") &&
     !rawCol.trim().startsWith("{") &&
-    /[=<>!]|--|\/\*|;|^\s*not\s+|\s+(?:is|in|like|glob|between|and|or)\s+/i.test(
+    /[=<>!]|--|\/\*|;|^\s*not\s|\s(?:is|in|like|glob|between|and|or)\s/i.test(
       rawCol,
     );
 

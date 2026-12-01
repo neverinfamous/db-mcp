@@ -182,7 +182,8 @@ export async function runGroupedOrCrossAliasedTwoSampleTTest(
      FROM ${safeTable}
      WHERE ${safeGroupColumn} IS NOT NULL${conditions}
      GROUP BY typeof(${safeGroupColumn}), ${safeGroupColumn}
-     ORDER BY typeof(${safeGroupColumn}) ASC, ${safeGroupColumn} ASC`,
+     ORDER BY typeof(${safeGroupColumn}) ASC, ${safeGroupColumn} ASC
+     LIMIT 3`,
     [...whereParams],
   );
   const distinctGroups = groupRowsRes.rows ?? [];

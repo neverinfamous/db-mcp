@@ -31,7 +31,7 @@ const isWhereLikeGroupStr = (s: string): boolean => {
   const unquoted = trimmed
     .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " ")
     .replace(/->>?/g, " ");
-  return /[=<>!;]|--|\/\*|\s+(?:is|in|like|glob|between|and|or|not)\s+|^\s*not\s+/i.test(
+  return /[=<>!;]|--|\/\*|\s(?:is|in|like|glob|between|and|or|not)\s|^\s*not\s/i.test(
     unquoted,
   );
 };
