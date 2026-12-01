@@ -183,7 +183,7 @@ This exposes just `sqlite_execute_code` plus built-in tools. The agent writes Ja
 
 ---
 
-## 🎛️ Tool Filtering
+## Tool Filtering
 
 > [!IMPORTANT]
 > **AI-enabled IDEs like Cursor have tool limits.** With an extensive toolset in the native backend, you must use tool filtering to stay within limits. Use **shortcuts** or specify **groups** to enable only what you need.
@@ -528,9 +528,9 @@ Add to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 | **CSV extension**      | Add `"--csv"` before `"--tool-filter"` (native only)                                                                                 |
 | **SpatiaLite**         | Add `"--spatialite"` and set `env: { "SPATIALITE_PATH": "/path/to/mod_spatialite" }` (native only)                                   |
 | **Linux/macOS**        | Use forward-slash Unix paths (e.g., `/path/to/db-mcp/dist/cli.js`)                                                                   |
-| **Docker**             | Replace `"command": "node"` with `"command": "docker"` and wrap args in `run -i --rm -e FORCE_IN_MEMORY_RATE_LIMIT=true -v ./data:/app/data writenotenow/db-mcp:latest` |
+| **Docker**             | Replace `"command": "node"` with `"command": "docker"`, replace `"C:/path/to/db-mcp/dist/cli.js"` with `"run", "-i", "--rm", "-e", "FORCE_IN_MEMORY_RATE_LIMIT=true", "-v", "./data:/app/data", "writenotenow/db-mcp:latest"`, and change `"C:/path/to/your/database.db"` to `"/app/data/database.db"` |
 
-> See [Tool Filtering](#-tool-filtering) to customize which tools are exposed.
+> See [Tool Filtering](#tool-filtering) to customize which tools are exposed.
 
 ## 🌐 Streamable HTTP Transport (Remote Access)
 
@@ -663,13 +663,13 @@ You can provide the key via the `--encryption-key` CLI flag (target DB) or the `
 
 Performance benchmarks measure framework overhead on critical hot paths using [Vitest bench](https://vitest.dev/guide/features.html#benchmarking) (tinybench). The suite validates that framework plumbing stays negligible relative to actual database I/O:
 
-- **Tool dispatch:** ~10.3–10.6M ops/sec — Map-based lookup is effectively zero-cost (~0.1 µs)
-- **Auth scope checks:** ~7.6–9.3M ops/sec — OAuth scope evaluation adds no measurable latency (~0.1–0.2 µs)
-- **Identifier validation:** ~3.5–8.8M ops/sec — SQL identifier sanitization and quoting is near-instant (~0.1–0.3 µs)
-- **Schema cache hits:** ~4.8–6.0M ops/sec — metadata and schema cache lookups avoid redundant queries (~0.2 µs)
-- **Debug log (filtered):** ~10.1M ops/sec — disabled log levels are true no-ops (~0.1 µs)
-- **Code Mode security:** ~355K validations/sec for typical short code (~2.9 µs), with blocked patterns rejected in ~0.6 µs (~1.71M ops/sec)
-- **Sandbox execution:** ~208–413 executions/sec — trivial code round-trips through the isolated V8 sandbox (`isolated-vm`) in ~2.5–2.7 ms (~5.2 ms with full 13-group API bindings)
+- **Tool dispatch:** ~4.51–8.07M ops/sec for Map-based catalog lookup (~0.2–0.3 µs); ~6.78–8.16K ops/sec end-to-end with handler execution and audit bypass (~244–259 µs)
+- **Auth scope checks:** ~2.32–5.88M ops/sec — OAuth scope evaluation adds negligible latency (~0.2–1.1 µs)
+- **Identifier validation:** ~2.28–6.91M ops/sec — SQL identifier sanitization and quoting (~0.2–0.6 µs)
+- **Schema cache hits:** ~594–649K ops/sec (~2.5–5.5 µs) for `SchemaManager` cached metadata lookups vs ~4.53K ops/sec on cache miss
+- **Debug log (filtered):** ~3.08M ops/sec — disabled log levels are fast no-ops (~0.7 µs)
+- **Code Mode security:** ~98.1K validations/sec uncached (~14.8 µs), ~1.10–1.17M ops/sec on cached valid / early-rejected blocked code (~1.5–1.6 µs)
+- **Sandbox execution:** ~68–216 executions/sec — isolated V8 (`isolated-vm`) round-trips in ~10.3–13.7 ms (~15.7–17.3 ms with real `SqliteApi` bindings)
 
 ```bash
 pnpm run bench            # Run all benchmarks

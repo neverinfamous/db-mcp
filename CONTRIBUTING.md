@@ -46,7 +46,7 @@ pnpm run check   # Runs ESLint + TypeScript strict-mode type checking
 node dist/cli.js --transport stdio --sqlite-native ./data/test.db
 
 ### HTTP Server (requires an auth flag — use --no-auth-enforcement only for local dev)
-node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db --allowed-io-roots ./data --no-auth-enforcement
+node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db --allowed-io-roots $(pwd)/data --no-auth-enforcement
 ```
 
 > **Database path required.** The server requires a valid SQLite database path. For local testing, you can use a `.env` file or pass the string directly.

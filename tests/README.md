@@ -14,5 +14,5 @@ This directory contains comprehensive testing suites for the `db-mcp` project, s
 ## Running Tests
 
 - **Unit & Integration**: `pnpm test` (Uses Vitest across `tests/`, plus co-located `*.test.ts` suites in `src/`).
-- **E2E**: Executed via Playwright or designated Vitest config (`pnpm run test:e2e`).
+- **E2E**: Run `pnpm run test:e2e` to execute the Playwright suites in `e2e/` (`playwright.config.ts`). Vitest CLI/stdio E2E suites (`cli-e2e.test.ts`, `stdio-mcp-e2e.test.ts`) run with `pnpm test` (`vitest.config.ts`).
 - **Benchmarks**: Run `pnpm run bench` (or `pnpm run bench:verbose` for detailed timings) to execute the Vitest benchmark suites in `benchmarks/`.

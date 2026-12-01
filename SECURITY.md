@@ -59,7 +59,7 @@ Error codes are module-prefixed (e.g., `SQLITE_CONNECTION_FAILED`, `TABLE_NOT_FO
 - ✅ **Zod schemas** — all tool inputs validated at tool boundaries before database operations
 - ✅ **Parameterized queries** used throughout — never string interpolation
 - ✅ **Identifier sanitization** — table, column, schema, and index names validated against injection
-- ✅ **WHERE clause validation** — Core and stats tools enforce strict structured arrays (`WhereCondition[]`), completely eliminating SQL injection vectors present in legacy string-based WHERE properties. For raw query tools, a blocklist rejects dangerous patterns including `UNION SELECT`, stacked queries, comment injection, subqueries (`(SELECT ...`), `ATTACH DATABASE`, `load_extension`, `PRAGMA`, fileio functions, FTS tokenizer abuse, hex string injection, `GLOB` leading wildcards, and `RANDOMBLOB`/`ZEROBLOB` memory allocation DoS. Input is Unicode NFC-normalized with full-width Latin character (U+FF01–U+FF5E) to ASCII mapping before pattern matching to prevent homoglyph-based blocklist bypasses (CWE-20)
+- ✅ **WHERE clause validation** — Core and stats tools accept structured `WhereCondition[]` arrays (`conditions`) and also sanitize legacy string `whereClause` inputs via `sanitizeWhereClause()` and `DANGEROUS_PATTERNS` (rejecting `UNION SELECT`, stacked queries, comment injection, subqueries `(SELECT ...`, `ATTACH DATABASE`, `load_extension`, `PRAGMA`, file I/O functions, FTS tokenizer abuse, hex string literals, `GLOB`, and `RANDOMBLOB`/`ZEROBLOB` memory allocation DoS after Unicode NFC normalization and full-width Latin U+FF01–U+FF5E to ASCII mapping to prevent homoglyph-based blocklist bypasses, CWE-20). Raw query tools (`sqlite_read_query` / `sqlite_write_query`) validate SQL structure via `validateQuery()`, blocking stacked statements, disallowed PRAGMAs, and `UNSAFE_FUNCTIONS`.
 - ✅ **JSON path validation** — all JSON path parameters (e.g., `$.key[0].subkey`) are validated against a strict allowlist (summarized as `^\$(\.\w+|\[\d+\]|\[#\]|\[\*\])*$`; also permitting quoted/hyphenated/Unicode keys and `[#-N]` indexing) before SQL interpolation, preventing injection via malicious path values. See `VALID_JSON_PATH_PATTERN` in `src/utils/validate-json-path.ts`
 - ✅ **Aggregate function validation** — SQL aggregate functions (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`, `TOTAL`) are validated against a strict whitelist with column name sanitization, preventing arbitrary SQL execution via `aggregateFunction` parameters
 - ✅ **Path Traversal Prevention** — database exports, backups, dumps, and CSV imports enforce strict path boundaries preventing arbitrary file reads/writes (e.g. `sqlite_dump`, `sqlite_backup`, `sqlite_create_csv_table`). `getUnsafeWin32PathReason()` rejects Win32 device paths, UNC paths, alternate data streams, reserved Win32 device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), and percent-encoded separator/traversal smuggling (`%2e%2e`, `%2f`, `%5c`, `%00`), paired with symlink-aware `resolveRealpath` validation (`assertSafeIoPath`, `validateSameDirPath`). To prevent ambient filesystem authority, configuring `ALLOWED_IO_ROOTS` is a **hard requirement** when starting HTTP transport (stdio defaults to empty / disabled). _Note: In-memory databases (`:memory:`) disallow filesystem operations by design._
@@ -233,7 +233,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 
 ### **Log Injection Prevention**
 
-- ✅ **Control character sanitization** (ASCII 0x00-0x1F except tab/newline, 0x7F, C1 characters)
+- ✅ **Control character sanitization** — log messages replace ASCII `0x00–0x1F` and `0x7F` with spaces, while stack traces normalize `\r`/`\n` to ` → ` and strip remaining `0x00–0x1F`/`0x7F` control bytes except tab (`0x09`)
 - ✅ **Prevents log forging** and escape sequence attacks
 
 ## 🔄 **CI/CD Security**
@@ -339,7 +339,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Strict JWT clockTolerance defaults (30 seconds)
 - [x] CI/CD concurrent execution block safeguards
 - [x] Unauthenticated HTTP transport implicitly fails closed without `--no-auth-enforcement` flag
-- [x] Session ID format and length validation (UUIDv4) for stateful transport
+- [x] Session ID format and length validation (36-character hex/hyphen UUID format and length) for stateful transport
 - [x] Session idle timeout enforcement (30-minute default, 1-minute sweep)
 - [x] Session absolute TTL enforcement (24-hour hard cap)
 - [x] In-flight request protection during session expiry sweep

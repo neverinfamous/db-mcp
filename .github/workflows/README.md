@@ -41,6 +41,7 @@ flowchart LR
     end
 
     Push --> GK
+    Push -->|push to main| SS
     GK -->|workflow_call| LT
     GK -->|workflow_call| E2E
     GK -->|workflow_call| CQL
@@ -102,7 +103,7 @@ flowchart LR
 | File                                                     | Trigger                   | Purpose                                                                                             |
 | -------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------- |
 | [dockerfile-patch-drift.yml](dockerfile-patch-drift.yml) | schedule / PR / dispatch  | Checks `package.json` dependency overrides against npm registry and verifies Dockerfile npm cleanup |
-| [agentics-maintenance.yml](agentics-maintenance.yml)     | daily schedule / dispatch | Auto-generated `gh-aw` maintenance workflow for expiring safe outputs and agentic workflow upkeep   |
+| [agentics-maintenance.yml](agentics-maintenance.yml)     | daily schedule / dispatch / workflow_call | Auto-generated `gh-aw` maintenance workflow for expiring safe outputs and agentic workflow upkeep   |
 
 ### Agentic Workflows (GitHub Copilot)
 
