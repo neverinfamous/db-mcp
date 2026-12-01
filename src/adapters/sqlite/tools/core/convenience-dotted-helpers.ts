@@ -166,13 +166,17 @@ export function formatQualifiedTableCandidate(
     : `"${matchedSchema.replace(/"/g, '""')}"."${matchedTable.replace(/"/g, '""')}"`;
 }
 
-function collectDottedSplitCandidates(
-  s: string,
-): { table: string; column: string }[] {
-  const trimmed = s.trim();
+export const MAX_DOTTED_TABLE_PREFIX_LEN = 1030;
+
+/** Collect top-level unquoted `.` positions inside `trimmed`, optionally stopping after `maxPrefixLen`. */
+export function collectUnquotedDotIndices(
+  trimmed: string,
+  maxPrefixLen = MAX_DOTTED_TABLE_PREFIX_LEN,
+): number[] {
   let quoteChar: string | null = null;
   const dotIndices: number[] = [];
-  for (let i = 0; i < trimmed.length; i++) {
+  const limit = Math.min(trimmed.length, maxPrefixLen + 1);
+  for (let i = 0; i < limit; i++) {
     const ch = trimmed[i] ?? "";
     if (quoteChar === null) {
       if (ch === '"' || ch === "'" || ch === "`" || ch === "[") {
@@ -193,7 +197,14 @@ function collectDottedSplitCandidates(
       quoteChar = null;
     }
   }
+  return dotIndices;
+}
 
+function collectDottedSplitCandidates(
+  s: string,
+): { table: string; column: string }[] {
+  const trimmed = s.trim();
+  const dotIndices = collectUnquotedDotIndices(trimmed);
   const results: { table: string; column: string }[] = [];
   for (let j = dotIndices.length - 1; j >= 0; j--) {
     const idx = dotIndices[j];
@@ -256,7 +267,7 @@ async function findFirstSequential<S, R>(
   }, Promise.resolve(null));
 }
 
-interface ExistingTableCatalog {
+export interface ExistingTableCatalog {
   namesLower: Set<string>;
   pairsLower: Set<string>;
 }
@@ -267,7 +278,7 @@ function mapMasterAliasLower(nameLower: string): string {
   return nameLower;
 }
 
-async function loadExistingTableCatalog(
+export async function loadExistingTableCatalog(
   adapter: SqliteAdapter,
 ): Promise<ExistingTableCatalog> {
   const res = await adapter.executeReadQuery(
@@ -291,29 +302,29 @@ async function loadExistingTableCatalog(
 function parsedPairMatchesCatalog(
   parsed: { schema?: string | undefined; table: string },
   catalog: ExistingTableCatalog,
+  allowSwappedSchema: boolean,
 ): boolean {
   if (parsed.schema === undefined || parsed.schema.trim() === "") return false;
   const s = mapMasterAliasLower(parsed.schema.trim().toLowerCase());
   const t = mapMasterAliasLower(parsed.table.trim().toLowerCase());
-  return (
-    catalog.pairsLower.has(`${s}\0${t}`) ||
-    catalog.pairsLower.has(`${t}\0${s}`)
-  );
+  if (catalog.pairsLower.has(`${s}\0${t}`)) return true;
+  return allowSwappedSchema && catalog.pairsLower.has(`${t}\0${s}`);
 }
 
-function tableCandidateExistsInCatalog(
+export function tableCandidateExistsInCatalog(
   rawRef: string,
   catalog: ExistingTableCatalog,
+  allowSwappedSchema = true,
 ): boolean {
   const unquoted = unquoteIdentifier(rawRef).trim();
   if (catalog.namesLower.has(mapMasterAliasLower(unquoted.toLowerCase()))) {
     return true;
   }
-  if (parsedPairMatchesCatalog(parseTableReference(rawRef), catalog)) {
+  if (parsedPairMatchesCatalog(parseTableReference(rawRef), catalog, allowSwappedSchema)) {
     return true;
   }
   if (unquoted !== rawRef) {
-    return parsedPairMatchesCatalog(parseTableReference(unquoted), catalog);
+    return parsedPairMatchesCatalog(parseTableReference(unquoted), catalog, allowSwappedSchema);
   }
   return false;
 }

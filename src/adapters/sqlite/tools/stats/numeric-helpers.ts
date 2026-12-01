@@ -19,6 +19,11 @@ import {
   validateColumnExists,
   validateTableExists,
 } from "./helpers.js";
+import {
+  collectUnquotedDotIndices,
+  loadExistingTableCatalog,
+  tableCandidateExistsInCatalog,
+} from "../core/convenience-dotted-helpers.js";
 
 /**
  * Numeric column types for validation.
@@ -175,85 +180,9 @@ interface DottedTableMatch {
   column: string;
 }
 
-async function probeDottedBoundary(
-  adapter: SqliteAdapter,
-  currentTable: string,
-  accumulatedCol: string,
-  allowSwappedSchema: boolean,
-  firstTableMatch: DottedTableMatch | null,
-): Promise<{
-  exactMatch: DottedTableMatch | null;
+interface DottedStepAcc {
   firstTableMatch: DottedTableMatch | null;
-}> {
-  if (!currentTable.includes(".")) {
-    return { exactMatch: null, firstTableMatch };
-  }
-  const split = splitDottedTableColumn(currentTable);
-  if (split === null) {
-    return { exactMatch: null, firstTableMatch };
-  }
-  const nextCol =
-    accumulatedCol === ""
-      ? split.column
-      : `${split.column}.${accumulatedCol}`;
-  let updatedFirst = firstTableMatch;
-  try {
-    await validateTableExists(adapter, split.table, allowSwappedSchema);
-    updatedFirst ??= { table: split.table, column: nextCol };
-    try {
-      await validateColumnExists(
-        adapter,
-        split.table,
-        nextCol,
-        allowSwappedSchema,
-      );
-      return {
-        exactMatch: { table: split.table, column: nextCol },
-        firstTableMatch: updatedFirst,
-      };
-    } catch {
-      // Table exists, but column may include an earlier dot segment
-    }
-  } catch {
-    // Not a valid table at this dot boundary; continue splitting left
-  }
-  return probeDottedBoundary(
-    adapter,
-    split.table,
-    nextCol,
-    allowSwappedSchema,
-    updatedFirst,
-  );
-}
-
-async function searchDottedCandidates(
-  adapter: SqliteAdapter,
-  candidates: readonly string[],
-  allowSwappedSchema: boolean,
-  index = 0,
-  firstTableMatch: DottedTableMatch | null = null,
-): Promise<DottedTableMatch | null> {
-  const candidate = candidates[index];
-  if (candidate === undefined) {
-    return firstTableMatch;
-  }
-  const res = await probeDottedBoundary(
-    adapter,
-    candidate,
-    "",
-    allowSwappedSchema,
-    firstTableMatch,
-  );
-  if (res.exactMatch !== null) {
-    return res.exactMatch;
-  }
-  return searchDottedCandidates(
-    adapter,
-    candidates,
-    allowSwappedSchema,
-    index + 1,
-    res.firstTableMatch,
-  );
+  exactMatch: DottedTableMatch | null;
 }
 
 /**
@@ -266,12 +195,63 @@ export async function resolveDottedTableAndColumn(
   raw: string,
   allowSwappedSchema = false,
 ): Promise<{ table: string; column: string } | null> {
+  if (!raw.includes(".")) {
+    return null;
+  }
+  const catalog = await loadExistingTableCatalog(adapter);
   const candidates = [raw];
   const unquoted = unquoteIdentifier(raw);
   if (unquoted !== raw) {
     candidates.push(unquoted);
   }
-  return searchDottedCandidates(adapter, candidates, allowSwappedSchema);
+  const steps: DottedTableMatch[] = [];
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    const dotIndices = collectUnquotedDotIndices(trimmed);
+    for (let j = dotIndices.length - 1; j >= 0; j--) {
+      const idx = dotIndices[j];
+      if (idx === undefined || idx <= 0 || idx >= trimmed.length - 1) continue;
+      const splitTable = trimmed.slice(0, idx).trim();
+      const nextCol = trimmed.slice(idx + 1).trim();
+      if (
+        splitTable === "" ||
+        nextCol === "" ||
+        /^(?:""|''|``|\[\])$/.test(splitTable) ||
+        /^(?:""|''|``|\[\])$/.test(nextCol)
+      ) {
+        continue;
+      }
+      if (tableCandidateExistsInCatalog(splitTable, catalog, allowSwappedSchema)) {
+        steps.push({ table: splitTable, column: nextCol });
+      }
+    }
+  }
+
+  const resolved = await steps.reduce<Promise<DottedStepAcc>>(
+    async (accPromise, step) => {
+      const state = await accPromise;
+      if (state.exactMatch !== null) return state;
+      try {
+        await validateTableExists(adapter, step.table, allowSwappedSchema);
+        const firstTableMatch = state.firstTableMatch ?? step;
+        try {
+          await validateColumnExists(
+            adapter,
+            step.table,
+            step.column,
+            allowSwappedSchema,
+          );
+          return { firstTableMatch, exactMatch: step };
+        } catch {
+          return { firstTableMatch, exactMatch: null };
+        }
+      } catch {
+        return state;
+      }
+    },
+    Promise.resolve({ firstTableMatch: null, exactMatch: null }),
+  );
+  return resolved.exactMatch ?? resolved.firstTableMatch;
 }
 
 /**

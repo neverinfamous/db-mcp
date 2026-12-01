@@ -11,9 +11,13 @@ import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   parseTableReference,
   quoteSingleIdentifier,
-  splitDottedTableColumn,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
+import {
+  collectUnquotedDotIndices,
+  loadExistingTableCatalog,
+  tableCandidateExistsInCatalog,
+} from "../core/convenience-dotted-helpers.js";
 import {
   getAttachedDatabaseNames,
   validateAdminSchemaIdentifier,
@@ -97,6 +101,10 @@ export async function resolveDirectDottedColumn(
   cleanSchema?: string,
   allowImplicitRowid = true,
 ): Promise<{ table: string; column: string } | null> {
+  if (!rawDottedCol.includes(".")) {
+    return null;
+  }
+  const catalog = await loadExistingTableCatalog(adapter);
   const colValidator = allowImplicitRowid
     ? validateColumnExists
     : baseValidateColumnExists;
@@ -107,23 +115,25 @@ export async function resolveDirectDottedColumn(
   }
   const steps: { qualifiedTable: string; nextCol: string }[] = [];
   for (const candidate of candidates) {
-    let currentTable = candidate;
-    let accumulatedCol = "";
-    while (currentTable.includes(".")) {
-      const split = splitDottedTableColumn(currentTable);
-      if (split === null) {
-        break;
+    const trimmed = candidate.trim();
+    const dotIndices = collectUnquotedDotIndices(trimmed);
+    for (let j = dotIndices.length - 1; j >= 0; j--) {
+      const idx = dotIndices[j];
+      if (idx === undefined || idx <= 0 || idx >= trimmed.length - 1) continue;
+      const splitTable = trimmed.slice(0, idx).trim();
+      const nextCol = trimmed.slice(idx + 1).trim();
+      if (
+        splitTable === "" ||
+        nextCol === "" ||
+        /^(?:""|''|``|\[\])$/.test(splitTable) ||
+        /^(?:""|''|``|\[\])$/.test(nextCol)
+      ) {
+        continue;
       }
-      const nextCol =
-        accumulatedCol === ""
-          ? split.column
-          : `${split.column}.${accumulatedCol}`;
-      steps.push({
-        qualifiedTable: foldCandidateWithSchema(split.table, cleanSchema),
-        nextCol,
-      });
-      currentTable = split.table;
-      accumulatedCol = nextCol;
+      const qualifiedTable = foldCandidateWithSchema(splitTable, cleanSchema);
+      if (tableCandidateExistsInCatalog(qualifiedTable, catalog, false)) {
+        steps.push({ qualifiedTable, nextCol });
+      }
     }
   }
 

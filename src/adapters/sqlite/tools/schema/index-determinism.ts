@@ -41,156 +41,203 @@ const NON_DETERMINISTIC_DATE_ARGS = new Set([
   "'utc'",
 ]);
 
-function isTrimWs(s: string, idx: number): boolean {
-  const c = s.charCodeAt(idx);
-  return c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(s[idx] ?? ""));
+interface ExprFrame {
+  fnName: string | null;
+  argCount: number;
+  curArgTokenCount: number;
+  curArgLiteral: string | null;
+  firstArgStart: number;
 }
 
-function unwrapOuterParens(arg: string): string {
-  const s = arg.trim();
-  const candidates: [number, number][] = [];
-  let l = 0;
-  let r = s.length - 1;
-  while (l < r) {
-    while (l < r && isTrimWs(s, l)) l++;
-    while (r > l && isTrimWs(s, r)) r--;
-    if (s[l] === "(" && s[r] === ")") {
-      candidates.push([l, r]);
-      l++;
-      r--;
-    } else {
-      break;
-    }
-  }
-  const firstCandidate = candidates[0];
-  const lastCandidate = candidates[candidates.length - 1];
-  if (firstCandidate === undefined || lastCandidate === undefined) {
-    return s;
-  }
+const SQL_KEYWORD_CURRENT_RE = /^CURRENT_(?:TIMESTAMP|DATE|TIME)$/i;
 
-  const maxCandidateOpen = lastCandidate[0];
-  const matchedClose = new Int32Array(maxCandidateOpen + 1).fill(-1);
-  const stack: number[] = [];
-  for (let i = firstCandidate[0]; i <= firstCandidate[1]; i++) {
-    const ch = s[i];
-    if (ch === "(") {
-      stack.push(i);
-    } else if (ch === ")" && stack.length > 0) {
-      const openIdx = stack.pop();
-      if (openIdx !== undefined && openIdx <= maxCandidateOpen) {
-        matchedClose[openIdx] = i;
+function isWordStartChar(cc: number): boolean {
+  return (cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || cc === 95;
+}
+
+function isWordContChar(cc: number): boolean {
+  return isWordStartChar(cc) || (cc >= 48 && cc <= 57);
+}
+
+function skipQuotedIdentEnd(expr: string, start: number, openCh: string): number {
+  const closeCh = openCh === "[" ? "]" : openCh;
+  let i = start + 1;
+  while (i < expr.length) {
+    if (expr[i] === closeCh) {
+      if (closeCh !== "]" && expr[i + 1] === closeCh) {
+        i += 2;
+        continue;
       }
+      return i + 1;
     }
+    i++;
   }
-
-  let innerStart = 0;
-  let innerEnd = s.length;
-  for (const [openIdx, closeIdx] of candidates) {
-    if (matchedClose[openIdx] !== closeIdx) break;
-    innerStart = openIdx + 1;
-    innerEnd = closeIdx;
-  }
-  return innerStart === 0 && innerEnd === s.length
-    ? s
-    : s.slice(innerStart, innerEnd).trim();
+  return expr.length;
 }
 
-/**
- * Build two position-aligned views of the expression:
- * - `withStrings`: quoted identifiers blanked, single-quoted literals kept
- * - `bare`: both quoted identifiers and string literals blanked
- */
-function maskExpression(expr: string): { withStrings: string; bare: string } {
-  let withStrings = "";
-  let bare = "";
+function readSingleQuotedEnd(expr: string, start: number): number {
+  let i = start + 1;
+  while (i < expr.length) {
+    if (expr[i] === "'") {
+      if (expr[i + 1] === "'") {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i++;
+  }
+  return expr.length;
+}
+
+function maskSingleArgIdentifiers(exprSlice: string): string {
+  let out = "";
   let inQuote: string | null = null;
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr.charAt(i);
+  for (let i = 0; i < exprSlice.length; i++) {
+    const ch = exprSlice.charAt(i);
     if (inQuote !== null) {
       const closer = inQuote === "[" ? "]" : inQuote;
       if (ch === closer) {
-        if (inQuote !== "[" && expr.charAt(i + 1) === closer) {
-          // Escaped quote — keep both chars
-          withStrings += inQuote === "'" ? ch + ch : "  ";
-          bare += "  ";
+        if (inQuote !== "[" && exprSlice.charAt(i + 1) === closer) {
+          out += inQuote === "'" ? ch + ch : "  ";
           i++;
           continue;
         }
-        withStrings += inQuote === "'" ? ch : " ";
-        bare += " ";
+        out += inQuote === "'" ? ch : " ";
         inQuote = null;
         continue;
       }
-      withStrings += inQuote === "'" ? ch : " ";
-      bare += " ";
+      out += inQuote === "'" ? ch : " ";
       continue;
     }
     if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
       inQuote = ch;
-      withStrings += ch === "'" ? ch : " ";
-      bare += " ";
+      out += ch === "'" ? ch : " ";
       continue;
     }
-    withStrings += ch;
-    bare += ch;
+    out += ch;
   }
-  return { withStrings, bare };
+  return out.trim();
 }
 
-/** Split the argument list starting right after an opening paren. */
-function extractArgs(withStrings: string, bare: string, start: number): string[] {
-  const args: string[] = [];
-  let depth = 0;
-  let current = "";
-  for (let i = start; i < bare.length; i++) {
-    const ch = bare.charAt(i);
-    if (ch === "(") depth++;
-    if (ch === ")") {
-      if (depth === 0) break;
-      depth--;
+function evaluatePoppedFrame(
+  frame: ExprFrame,
+  parent: ExprFrame | undefined,
+  expr: string,
+  closeIdx: number,
+): string | null {
+  if (frame.fnName !== null) {
+    const totalArgs =
+      frame.argCount === 0 && frame.curArgTokenCount === 0 ? 0 : frame.argCount + 1;
+    if (totalArgs === 0 && ZERO_ARG_NOW_FUNCTIONS.has(frame.fnName)) {
+      return `${frame.fnName}()`;
     }
-    if (ch === "," && depth === 0) {
-      args.push(current.trim());
-      current = "";
-      continue;
+    if (frame.fnName === "strftime" && totalArgs === 1) {
+      return `strftime(${maskSingleArgIdentifiers(expr.slice(frame.firstArgStart, closeIdx))})`;
     }
-    current += withStrings.charAt(i);
+    if (frame.curArgLiteral !== null) {
+      return `${frame.fnName}(${frame.curArgLiteral})`;
+    }
+    if (parent !== undefined) {
+      parent.curArgTokenCount++;
+      parent.curArgLiteral = null;
+    }
+    return null;
   }
-  args.push(current.trim());
-  return args.length === 1 && args[0] === "" ? [] : args;
+  if (parent !== undefined) {
+    const isSingleWrappedLit =
+      parent.curArgTokenCount === 0 &&
+      frame.argCount === 0 &&
+      frame.curArgTokenCount === 1 &&
+      frame.curArgLiteral !== null;
+    parent.curArgTokenCount++;
+    parent.curArgLiteral = isSingleWrappedLit ? frame.curArgLiteral : null;
+  }
+  return null;
 }
 
 /**
  * Return a description of the first time-dependent construct found, or null.
+ * Single-pass O(N) stack evaluator avoiding O(N^2) rescanning on nested calls.
  */
 export function findTimeDependentUsage(expr: string): string | null {
-  const { withStrings, bare } = maskExpression(expr);
+  const stack: ExprFrame[] = [
+    { fnName: null, argCount: 0, curArgTokenCount: 0, curArgLiteral: null, firstArgStart: 0 },
+  ];
+  let pendingFnName: string | null = null;
+  let firstFnUsage: string | null = null;
+  let i = 0;
 
-  const keywordMatch = /\bcurrent_(?:timestamp|date|time)\b/i.exec(bare);
-  if (keywordMatch !== null) {
-    return keywordMatch[0].toUpperCase();
-  }
-
-  const fnPattern = /\b([A-Za-z_]+)\s*\(/g;
-  let match: RegExpExecArray | null;
-  while ((match = fnPattern.exec(bare)) !== null) {
-    const fnName = (match[1] ?? "").toLowerCase();
-    if (!DATE_TIME_FUNCTIONS.has(fnName)) continue;
-    const args = extractArgs(withStrings, bare, match.index + match[0].length);
-    if (args.length === 0 && ZERO_ARG_NOW_FUNCTIONS.has(fnName)) {
-      return `${fnName}()`;
+  while (i < expr.length) {
+    const cc = expr.charCodeAt(i);
+    if (cc === 32 || (cc >= 9 && cc <= 13)) { i++; continue; }
+    const ch = expr.charAt(i);
+    const top = stack[stack.length - 1];
+    if (ch === '"' || ch === "`" || ch === "[") {
+      pendingFnName = null;
+      i = skipQuotedIdentEnd(expr, i, ch);
+      continue;
     }
-    if (fnName === "strftime" && args.length === 1) {
-      return `strftime(${args[0]})`;
-    }
-    for (const rawArg of args) {
-      const unwrapped = unwrapOuterParens(rawArg).toLowerCase();
-      if (NON_DETERMINISTIC_DATE_ARGS.has(unwrapped)) {
-        return `${fnName}(${unwrapped})`;
+    if (ch === "'") {
+      pendingFnName = null;
+      const end = readSingleQuotedEnd(expr, i);
+      if (top !== undefined) {
+        const litLower = expr.slice(i, end).toLowerCase();
+        top.curArgTokenCount++;
+        top.curArgLiteral =
+          top.curArgTokenCount === 1 && NON_DETERMINISTIC_DATE_ARGS.has(litLower) ? litLower : null;
       }
+      i = end;
+      continue;
     }
+    if (isWordStartChar(cc)) {
+      let end = i + 1;
+      while (end < expr.length && isWordContChar(expr.charCodeAt(end))) end++;
+      const word = expr.slice(i, end);
+      if (SQL_KEYWORD_CURRENT_RE.test(word)) return word.toUpperCase();
+      pendingFnName = /^[A-Za-z_]+$/.test(word) ? word.toLowerCase() : null;
+      if (top !== undefined) {
+        top.curArgTokenCount++;
+        top.curArgLiteral = null;
+      }
+      i = end;
+      continue;
+    }
+    const fnForParen = pendingFnName;
+    pendingFnName = null;
+    if (ch === "(") {
+      stack.push({
+        fnName: fnForParen !== null && DATE_TIME_FUNCTIONS.has(fnForParen) ? fnForParen : null,
+        argCount: 0,
+        curArgTokenCount: 0,
+        curArgLiteral: null,
+        firstArgStart: i + 1,
+      });
+    } else if (ch === "," && top !== undefined && stack.length > 1) {
+      if (top.fnName !== null && top.curArgLiteral !== null && firstFnUsage === null) {
+        firstFnUsage = `${top.fnName}(${top.curArgLiteral})`;
+      }
+      top.argCount++;
+      top.curArgTokenCount = 0;
+      top.curArgLiteral = null;
+    } else if (ch === ")" && stack.length > 1) {
+      const popped = stack.pop();
+      if (popped !== undefined) {
+        const usage = evaluatePoppedFrame(popped, stack[stack.length - 1], expr, i);
+        if (usage !== null && firstFnUsage === null) firstFnUsage = usage;
+      }
+    } else if (top !== undefined) {
+      top.curArgTokenCount++;
+      top.curArgLiteral = null;
+    }
+    i++;
   }
-  return null;
+
+  for (let k = stack.length - 1; k >= 1 && firstFnUsage === null; k--) {
+    const frame = stack[k];
+    if (frame !== undefined) firstFnUsage = evaluatePoppedFrame(frame, stack[k - 1], expr, expr.length);
+  }
+  return firstFnUsage;
 }
 
 /**
