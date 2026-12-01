@@ -37,6 +37,7 @@ flowchart LR
 
     subgraph Maintenance["Maintenance"]
         DPD["dockerfile-patch-drift"]
+        AM["agentics-maintenance"]
     end
 
     Push --> GK
@@ -52,15 +53,21 @@ flowchart LR
     PR --> E2E
     PR --> CQL
     PR --> SS
+    PR --> SU
+    PR --> DPD
     PR --> DDD
     PR --> WDD
 
     Sched --> CQL
     Sched --> SU
     Sched --> DPD
+    Sched --> AM
 
+    Manual --> E2E
+    Manual --> CQL
     Manual --> SU
     Manual --> DPD
+    Manual --> AM
 ```
 
 ---
@@ -69,17 +76,17 @@ flowchart LR
 
 ### CI / Orchestration
 
-| File                                   | Trigger                        | Purpose                                                                                 |
-| -------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
-| [gatekeeper.yml](gatekeeper.yml)       | push to `main` / tag `v*`      | Orchestrates CI/CD: fans out lint + security scans, gates docker-publish on all passing |
-| [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call` | Lint, typecheck, build, unit tests (Node 24.x), pnpm audit, multi-arch `docker-smoke-test` (HTTP + Native SQLite) |
-| [e2e.yml](e2e.yml)                     | PR to `main` / `workflow_call` | End-to-end tests via Playwright                                                         |
+| File                                   | Trigger                                 | Purpose                                                                                                           |
+| -------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [gatekeeper.yml](gatekeeper.yml)       | push to `main` / tag `v*`               | Orchestrates CI/CD: fans out lint + security scans, gates docker-publish on all passing                           |
+| [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call`          | Lint, typecheck, build, unit tests (Node 24.x), pnpm audit, multi-arch `docker-smoke-test` (HTTP + Native SQLite) |
+| [e2e.yml](e2e.yml)                     | PR to `main` / manual / `workflow_call` | End-to-end tests via Playwright                                                                                   |
 
 ### Security
 
 | File                                         | Trigger                                    | Purpose                                                                                            |
 | -------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| [codeql.yml](codeql.yml)                     | PR / weekly / `workflow_call`              | CodeQL static analysis for `javascript-typescript` and `actions`                                   |
+| [codeql.yml](codeql.yml)                     | PR / weekly / manual / `workflow_call`     | CodeQL static analysis for `javascript-typescript` and `actions`                                   |
 | [secrets-scanning.yml](secrets-scanning.yml) | push to `main` / PR / `workflow_call`      | TruffleHog (verified secrets) + Gitleaks scanning                                                  |
 | [security-update.yml](security-update.yml)   | weekly / PR / manual / `workflow_call`     | Docker image Trivy scan (CRITICAL/HIGH/MEDIUM), SARIF upload, auto-creates GitHub issue on failure |
 
@@ -95,6 +102,7 @@ flowchart LR
 | File                                                     | Trigger                   | Purpose                                                                                             |
 | -------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------- |
 | [dockerfile-patch-drift.yml](dockerfile-patch-drift.yml) | schedule / PR / dispatch  | Checks `package.json` dependency overrides against npm registry and verifies Dockerfile npm cleanup |
+| [agentics-maintenance.yml](agentics-maintenance.yml)     | daily schedule / dispatch | Auto-generated `gh-aw` maintenance workflow for expiring safe outputs and agentic workflow upkeep   |
 
 ### Agentic Workflows (GitHub Copilot)
 

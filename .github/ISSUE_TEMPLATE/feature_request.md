@@ -54,7 +54,7 @@ Describe how this feature would be used in day-to-day development work:
 ```json
 // Example MCP tool usage
 {
-  "tool": "execute_query",
+  "tool": "sqlite_read_query",
   "arguments": {
     "query": "SELECT * FROM example"
   }

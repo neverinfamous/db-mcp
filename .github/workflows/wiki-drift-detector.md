@@ -46,7 +46,7 @@ You are auditing the GitHub Wiki documentation for the **db-mcp** project — a 
 
 The wiki is hosted in a separate Git repository. You must clone it to a temporary directory first.
 Run this command in your terminal:
-`git clone https://github.com/neverinfamous/db-mcp.wiki.git /tmp/wiki`
+`git clone https://github.com/neverinfamous/db-mcp.wiki.git /tmp/gh-aw/agent/wiki`
 
 ## Step 2: Understand Recent Changes
 
@@ -55,9 +55,9 @@ Run this command in your terminal:
 
 ## Step 3: Audit Core Wiki Pages
 
-Examine the files in `/tmp/wiki` against the PR diff and unreleased changes:
+Examine the files in `/tmp/gh-aw/agent/wiki` against the PR diff and unreleased changes:
 
-- **Configuration.md** / **Quick-Start.md** — CLI flags table and env var list must match `src/cli.ts` and `.env.example`.
+- **Configuration.md** / **Quick-Start.md** — CLI flags table and env var list must match `src/cli/commands/start.ts`, `src/cli/env.ts`, and `.env.example`.
 - **Home.md** — Module tree must match current `src/` directory structure or component layout.
 - **Code-Mode.md** — API groups table must match `src/filtering/tool-constants.ts` TOOL_GROUPS. Verify documentation of `sqlite.*` namespaces and runtime `.help()` discovery.
 - **Tool-Reference.md** — Tool parameters, counts, and type lists must match source schemas and code map.

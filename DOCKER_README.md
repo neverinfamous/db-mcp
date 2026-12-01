@@ -7,13 +7,9 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 [![npm](https://img.shields.io/npm/v/db-mcp)](https://www.npmjs.com/package/db-mcp)
 [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/db-mcp)](https://hub.docker.com/r/writenotenow/db-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-![Status](https://img.shields.io/badge/status-Production%2FStable-brightgreen)
 [![MCP](https://img.shields.io/badge/MCP-Registry-green.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/db-mcp)
-[![Security](https://img.shields.io/badge/Security-Enhanced-green.svg)](https://github.com/neverinfamous/db-mcp/blob/main/SECURITY.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
 ![E2E](https://img.shields.io/badge/E2E-1329%20passing%20%C2%B7%200%20skipped-blue.svg)
-[![Benchmarks](https://img.shields.io/badge/Benchmarks-126_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
 [![Coverage](https://img.shields.io/badge/Coverage-84.21%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[GitHub](https://github.com/neverinfamous/db-mcp)** • **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/db-mcp/blob/main/CHANGELOG.md)**
@@ -102,6 +98,32 @@ Add to your `~/.cursor/mcp.json` or Claude Desktop config:
 
 Restart Cursor or your MCP client and start querying SQLite databases!
 
+### 4. Docker Compose (`compose.yaml`)
+
+For HTTP deployments via `docker compose up -d`:
+
+```yaml
+services:
+  db-mcp:
+    image: writenotenow/db-mcp:latest # Pin vX.Y.Z or @sha256:... in production
+    ports:
+      - "3000:3000"
+    environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?Set MCP_AUTH_TOKEN}
+      FORCE_IN_MEMORY_RATE_LIMIT: "true" # Use REDIS_URL for multi-instance production
+      ALLOWED_IO_ROOTS: /app/data
+    volumes:
+      - ./data:/app/data
+    command: ["--transport", "http", "--port", "3000", "--server-host", "0.0.0.0", "--sqlite-native", "/app/data/database.db"]
+```
+
+For a hardened production template (`cap_drop: ALL`, `read_only: true`, `/tmp` tmpfs, healthchecks), see [docker-compose.prod.yml](https://github.com/neverinfamous/db-mcp/blob/main/docker-compose.prod.yml).
+
+### Volumes & Non-Root Permissions
+
+- **Mount path**: `/app/data` (created with `chmod 700` inside the image).
+- **Runtime user**: `appuser:appgroup` (`1001:1001`, non-root). When using host bind mounts (`-v ./data:/app/data`), run `mkdir -p ./data && chown -R 1001:1001 ./data` (or use a named Docker volume) to prevent `EACCES` errors on SQLite database, WAL/SHM, and audit files.
+
 ### Prerequisites
 
 - ✅ Docker installed and running
@@ -153,13 +175,13 @@ Specify exactly the groups you need:
 
 ## 🛡️ Supply Chain Security
 
-For enhanced security, use SHA-pinned multi-arch manifests (`docker pull writenotenow/db-mcp@sha256:<digest>`). Our images feature cryptographic build provenance, SBOMs, non-root execution, and zero critical/high CVEs (Docker Scout scanned). Find exact tags on [Docker Hub](https://hub.docker.com/r/writenotenow/db-mcp/tags).
+For enhanced security, use SHA-pinned multi-arch manifests (`docker pull writenotenow/db-mcp@sha256:<digest>`). Our images feature cryptographic build provenance, SBOMs, non-root execution (`1001:1001`), and zero fixable critical/high/medium/low CVEs (Docker Scout & Trivy scanned). This Docker Hub README is synced automatically via CI (`peter-evans/dockerhub-description`) on release tags. Find exact tags on [Docker Hub](https://hub.docker.com/r/writenotenow/db-mcp/tags).
 
-### 📁 Resources & Prompts
+## 📁 Resources & Prompts
 
 db-mcp exposes 25 resources (including dynamic `sqlite://help` documentation) and 10 AI-powered prompts (for schema exploration, query building, data analysis, optimization, and migration). See the [GitHub README](https://github.com/neverinfamous/db-mcp) for the complete list.
 
-### SQLite Extensions
+## SQLite Extensions
 
 The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable loadable extensions via CLI flags:
 
@@ -175,7 +197,7 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 | Variable                    | Default     | Description                                                                    |
 | --------------------------- | ----------- | ------------------------------------------------------------------------------ |
 | `MCP_HOST`                  | `127.0.0.1` | Host/IP to bind to (`0.0.0.0` in Docker) (`--server-host`)                     |
-| `SQLITE_DATABASE`           | —           | SQLite database path (`--sqlite` / `--sqlite-native`)                          |
+| `SQLITE_DATABASE`           | —           | SQLite database path — WASM backend by default (`--sqlite`; use `--sqlite-native` or config file for native) |
 | `DB_ENCRYPTION_KEY`         | —           | SQLCipher encryption key (Native only) (`--encryption-key`)                    |
 | `DB_MCP_TOOL_FILTER`        | —           | Tool filter string (`--tool-filter`)                                           |
 | `METRICS_EXPORT`            | —           | Export Prometheus `/metrics` on HTTP or stdio `--port` (`--metrics-export`)    |

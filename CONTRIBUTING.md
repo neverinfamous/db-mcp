@@ -221,7 +221,7 @@ db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`,
 
 When reporting bugs, please include:
 
-1. **Environment details** (OS, Node.js version, npm version)
+1. **Environment details** (OS, Node.js version, pnpm version)
 2. **Steps to reproduce** the issue
 3. **Expected vs actual behavior**
 4. **SQLite version** and relevant extensions enabled
@@ -299,13 +299,14 @@ src/
 ├── adapters/       # SQLite queries, handlers, Zod schemas, prompts, and resources
 ├── audit/          # JSONL audit trail with session token estimates, pre-mutation snapshots, interceptor
 ├── auth/           # Transport-agnostic OAuth 2.1, scopes, RFC 6750 enforcement
-├── cli.ts          # CLI argument parsing, server bootstrap, and entry point
+├── cli/            # CLI commands (start, init, doctor, auth, config), env & config loaders
+├── cli.ts          # CLI binary entrypoint
 ├── codemode/       # Sandboxed JavaScript execution (Code Mode — isolated-vm V8 Isolate)
 ├── constants/      # Help content generation and dynamic server instructions
 ├── filtering/      # Tool filter parsing, group resolution
 ├── observability/  # Prometheus metrics & SystemDb historical telemetry
 ├── server/         # MCP server setup, handler registration
-├── transports/     # Streamable HTTP and stdio transport layers
+├── transports/     # Streamable HTTP transport (stdio lives in server/transports.ts)
 ├── types/          # Core TypeScript types (errors, schema, mcp, oauth)
 ├── utils/          # Logging, sanitization, validation, errors helpers
 └── index.ts        # Public API exports

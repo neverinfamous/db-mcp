@@ -88,8 +88,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 ENTRYPOINT ["node", "dist/cli.js"]
 CMD ["--transport", "stdio", "--sqlite-native", "/app/data/database.db"]
 
-# Labels for Docker Hub
-LABEL maintainer="Adamic.tech"
-LABEL description="SQLite MCP Server with OAuth 2.1, Streamable HTTP transport, 188 MCP tools, and smart tool filtering"
+# OCI and MCP Registry metadata labels
+ARG VERSION=5.0.1
+LABEL org.opencontainers.image.authors="Adamic.tech"
+LABEL org.opencontainers.image.description="SQLite MCP Server with OAuth 2.1, Streamable HTTP transport, 188 MCP tools, and smart tool filtering"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/db-mcp"
+LABEL org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.version="${VERSION}"
 LABEL io.modelcontextprotocol.server.name="io.github.neverinfamous/db-mcp"

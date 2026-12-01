@@ -81,7 +81,7 @@ Code Mode executes user-provided JavaScript inside a **process-level `isolated-v
 - ✅ **Execution timeout** — 30s hard limit (configurable), enforced strictly by the isolate engine.
 - ✅ **Input limits** — 50KB code input, 10MB result output, 50 host RPC calls per execution (`MAX_RPC_CALLS`).
 - ✅ **Rate limiting** — 60 executions per minute per client for Code Mode (configurable via `MCP_CODEMODE_RATE_LIMIT`, backed by Redis in production or an LRU-bounded map capped at 10,000 active clients).
-- ✅ **Sandbox pooling** — Isolate instances are managed via a bounded pool (`maxInstances: 10`, max 4 idle instances retained) to prevent memory exhaustion and host starvation during concurrency bursts.
+- ✅ **Sandbox pooling** — Isolate instances are managed via a bounded pool (`maxInstances: 10`, `minInstances: 2`, max 2 idle instances retained) to prevent memory exhaustion and host starvation during concurrency bursts.
 - ✅ **Audit logging & DDL snapshots** — every Code Mode execution and inner write/admin tool call is audited via `AuditInterceptor` (including `BackupManager` pre-mutation DDL snapshots before destructive operations), with code previews truncated to 200 chars and credential patterns redacted.
 - ✅ **Forensic traceability** — each isolate script execution uses a unique `code-mode-<UUID>.js` filename for distinguishable stack traces.
 - ✅ **Tiered OAuth Scope Enforcement** — When OAuth is enabled, `read`-scoped tokens are automatically forced into `readonly: true` mode and restricted to `read`-scoped tools; `write`-scoped tokens can run read/write tools (with `admin` tools stubbed to return `INSUFFICIENT_SCOPE`); `admin`/`full` tokens have full Code Mode access.
@@ -303,7 +303,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Rate limiting (100 req/min per IP)
 - [x] Slowloris DoS timeouts (`120s` request, `65s` keep-alive, `66s` headers)
 - [x] DNS rebinding protection via strict `Host` header validation (`setupHostValidation`)
-- [x] Security headers (CSP, X-Content-Type-Options, X-Frame-Options, Cache-Control, Referrer-Policy, Permissions-Policy)
+- [x] Security headers (CSP, X-Content-Type-Options, X-Frame-Options, Cache-Control, Referrer-Policy, Permissions-Policy, X-Permitted-Cross-Domain-Policies)
 - [x] HSTS (opt-in)
 - [x] OAuth 2.1 with JWT/JWKS validation (RFC 9728, RFC 8414) + SSRF DNS/IP/redirect/size guards
 - [x] Stateful HTTP session cap (`MAX_SESSIONS_PER_PRINCIPAL = 50`) + `GET`/`HEAD` scoping on public bypass paths

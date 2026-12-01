@@ -66,7 +66,7 @@ The project has a robust testing framework located in `test-server/` (generated 
 <!-- BEGIN: REPO_TREE -->
 ```text
 db-mcp/
-├── .github/ (23 files)                    # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
+├── .github/ (24 files)                    # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
 ├── config/                                # Sample environment and OAuth identity templates
 │   ├── db-mcp.keycloak.example.json       # Example Keycloak OAuth 2.1 client configuration
 │   └── README.md                          # Configuration folder usage notes
@@ -88,18 +88,18 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (923 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
-│   ├── audit/ (11 files)                  # Structured audit logging and snapshot tracking
-│   ├── auth/ (30 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
-│   ├── cli/ (24 files)                    # CLI argument parsing and runtime option loaders
-│   ├── codemode/ (163 files)              # Sandboxed Code Mode runtime and SQLite API bridge
+│   ├── adapters/ (935 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
+│   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
+│   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
+│   ├── codemode/ (172 files)              # Sandboxed Code Mode runtime and SQLite API bridge
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
-│   ├── server/ (23 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── server/ (25 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
-│   ├── utils/ (37 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── utils/ (42 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
 │   ├── index.ts                           # Programmatic library and server entrypoint
 │   ├── README.md                          # Source code architecture overview
@@ -130,7 +130,7 @@ db-mcp/
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
-│   ├── security/ (9 files)                # SQL injection and prompt-sanitization security tests
+│   ├── security/ (14 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests

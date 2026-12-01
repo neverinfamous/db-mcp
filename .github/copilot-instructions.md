@@ -63,6 +63,7 @@ All tool handlers return structured error responses — never raw exceptions:
 
 ```
 src/
+├── cli/                        # CLI commands, env & config loaders
 ├── cli.ts                      # CLI entry point (Commander)
 ├── index.ts                    # Library entry point
 ├── version.ts                  # Centralized version constant
@@ -74,7 +75,7 @@ src/
 ├── filtering/                  # Tool filtering (groups, meta-groups)
 ├── observability/              # Logging, metrics, and health checks
 ├── server/                     # MCP server setup and registration
-├── transports/                 # Streamable HTTP and stdio transport layers
+├── transports/                 # Streamable HTTP transport (stdio in server/transports.ts)
 ├── types/                      # Type definitions + barrel exports
 └── utils/                      # Logger, error helpers, utilities
 ```

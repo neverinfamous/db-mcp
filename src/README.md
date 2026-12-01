@@ -9,10 +9,11 @@ This directory contains the primary TypeScript source code for the `db-mcp` serv
 - **`server/`**: The core MCP Server implementation, protocol definitions, and request handling.
 - **`cli/` / `cli.ts`**: Command-line interface entrypoints for running or managing the server.
 - **`codemode/`**: Logic for the Code Mode Sandbox Proxy, optimizing developer workflows and code evaluation.
-- **`filtering/`**: Advanced query filtering and parsing logic.
+- **`constants/`**: Server instructions, help markdown sources (`server-instructions/`), and SQLite PRAGMA allowlists (`sqlite-pragmas.ts`).
+- **`filtering/`**: Dynamic tool-group and meta-group filtering parser and registry (`TOOL_GROUPS`, `META_GROUPS`).
 - **`audit/`**: Audit logging and security compliance trails.
 - **`observability/`**: Telemetry, logging, and metrics integrations.
-- **`transports/`**: Communication transports (e.g., stdio, Streamable HTTP) bridging the MCP protocol.
+- **`transports/`**: Streamable HTTP transport (`http/`, session management, CORS, security headers, rate limiting); stdio transport wiring lives in `server/transports.ts`.
 - **`types/`**: Global TypeScript interfaces and type definitions.
 - **`utils/`**: Shared helper functions and utility libraries.
 

@@ -4,18 +4,13 @@
 
 **SQLite MCP Server** with a comprehensive suite of specialized tools, data resources, help resources, and prompts, audit logging with DDL backup snapshots, Streamable HTTP Transport, OAuth 2.1 authentication, tool filtering, granular access control, and structured error handling with categorized, actionable responses. Available in WASM and better-sqlite3 variants.
 
-[![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/db--mcp-blue?logo=github)](https://github.com/neverinfamous/db-mcp)
 ![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)
 [![npm](https://img.shields.io/npm/v/db-mcp)](https://www.npmjs.com/package/db-mcp)
 [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/db-mcp)](https://hub.docker.com/r/writenotenow/db-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-![Status](https://img.shields.io/badge/status-Production%2FStable-brightgreen)
 [![MCP](https://img.shields.io/badge/MCP-Registry-green.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/db-mcp)
-[![Security](https://img.shields.io/badge/Security-Enhanced-green.svg)](SECURITY.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/db-mcp)
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
 ![E2E](https://img.shields.io/badge/E2E-1329%20passing%20%C2%B7%200%20skipped-blue.svg)
-[![Benchmarks](https://img.shields.io/badge/Benchmarks-126_passed-brightgreen.svg)](https://github.com/neverinfamous/db-mcp/wiki/Performance-Tuning)
 [![Coverage](https://img.shields.io/badge/Coverage-84.21%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](CHANGELOG.md)**
@@ -42,9 +37,20 @@
 | **HTTP Streaming Transport**     | Streamable HTTP (`/mcp`) with security headers, rate limiting, health check, and stateless mode for serverless                                                                                                                                                                                                                                                                  |
 | **Production-Ready Security**    | SQL injection protection (parameterized queries + Unicode-normalized WHERE clause validation), sandboxed code execution (isolated V8 heaps, Acorn AST & 31 blocked-pattern validation, Proxy nullified, RPC allowlist), CORS deny-all default, fail-closed scope enforcement, JWT claims sanitization, 7 security headers, `maxBodyBytes` body limits (`HttpTransportConfig`), rate limiting with Retry-After, slowloris timeouts, `trustedProxyIps` (`HttpTransportConfig`), opt-in HSTS, non-root Docker, and build provenance |
 | **Encryption at Rest**           | Native SQLCipher support via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as an env var to also encrypt the sidecar `SystemDb` audit log). Dynamically loads `better-sqlite3-multiple-ciphers` to protect sensitive queries from leaking                                                                                                                                                                                                                                   |
-| **Strict TypeScript**            | 100% type-safe codebase with strict mode, no `any` types, automated Vitest unit/integration suites, and 1212+ Playwright E2E tests                                                                                                                                                                                                                                                                                                                               |
+| **Strict TypeScript**            | 100% type-safe codebase with strict mode, no `any` types, automated Vitest unit/integration suites, and a comprehensive Playwright E2E suite                                                                                                                                                                                                                                                                                                                               |
 | **Deterministic Error Handling** | Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses — no raw exceptions, no silent failures. Agents get enriched error context with actionable suggestions instead of cryptic SQLite codes                                                                                                                                                                                                                                         |
-| **MCP 2025-03-26 Compliant**     | Full protocol support with tool safety hints (`sensitiveHint`, `readOnlyHint`), resource priorities, and progress notifications                                                                                                                                                                                                                                                                                                                                                    |
+| **MCP 2025-11-25 Compliant**     | Full protocol support with tool safety hints (`sensitiveHint`, `readOnlyHint`), resource priorities, and progress notifications                                                                                                                                                                                                                                                                                                                                                    |
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    Client["MCP Client (stdio / Streamable HTTP)"] --> Auth["Auth & Security (OAuth 2.1 / Bearer / Headers)"]
+    Auth --> Filter["Tool Filtering & Code Mode (isolated-vm V8 Sandbox)"]
+    Filter --> Native["Native SQLite (better-sqlite3 + SQLCipher / FTS5 / SpatiaLite)"]
+    Filter --> WASM["WASM SQLite (sql.js, zero native deps)"]
+    Filter --> Sidecar["SystemDb Sidecar (Audit Log, Snapshots & Metrics)"]
+```
 
 ## 🚀 Quick Start
 
@@ -61,9 +67,9 @@ Run with volume mount:
 ```bash
 docker run -i --rm \
   -e FORCE_IN_MEMORY_RATE_LIMIT=true \
-  -v $(pwd):/workspace \
+  -v ./data:/app/data \
   writenotenow/db-mcp:latest \
-  --sqlite-native /workspace/database.db
+  --sqlite-native /app/data/database.db
 ```
 
 ### Option 2: Node.js Installation
@@ -295,7 +301,7 @@ If you start with a negative filter (e.g., `-vector,-geo`), it assumes you want 
 
 SQLite supports both **built-in** extensions (compiled into better-sqlite3) and **loadable** extensions (require separate binaries).
 
-#### Built-in Extensions (work out of box)
+### Built-in Extensions (work out of box)
 
 | Extension  | Purpose                             | Status           |
 | ---------- | ----------------------------------- | ---------------- |
@@ -303,14 +309,14 @@ SQLite supports both **built-in** extensions (compiled into better-sqlite3) and 
 | **JSON1**  | JSON functions (json_extract, etc.) | ✅ Always loaded |
 | **R-Tree** | Spatial indexing for bounding boxes | ✅ Loaded (Native only) |
 
-#### Loadable Extensions (require installation)
+### Loadable Extensions (require installation)
 
 | Extension      | Purpose                   | Tools | CLI Flag       |
 | -------------- | ------------------------- | ----- | -------------- |
 | **CSV**        | CSV virtual tables        | 2     | `--csv`        |
 | **SpatiaLite** | Advanced GIS capabilities | 7     | `--spatialite` |
 
-#### Installing Extensions
+### Installing Extensions
 
 **CSV Extension:**
 
@@ -427,7 +433,7 @@ MCP prompts provide AI-assisted database workflows:
 | Variable                    | Default     | Description                                                                    |
 | --------------------------- | ----------- | ------------------------------------------------------------------------------ |
 | `MCP_HOST`                  | `127.0.0.1` | Host/IP to bind to (`0.0.0.0` in Docker) (CLI: `--server-host`)                |
-| `SQLITE_DATABASE`           | —           | SQLite database path (CLI: `--sqlite` / `--sqlite-native`)                     |
+| `SQLITE_DATABASE`           | —           | SQLite database path — WASM backend by default (CLI: `--sqlite`; use `--sqlite-native` or config file for native) |
 | `DB_ENCRYPTION_KEY`         | —           | SQLCipher encryption key (Native only) (CLI: `--encryption-key`)               |
 | `DB_MCP_TOOL_FILTER`        | —           | Tool filter string (CLI: `--tool-filter`)                                      |
 | `METRICS_EXPORT`            | —           | Export Prometheus `/metrics` on HTTP or stdio `--port` (CLI: `--metrics-export`) |
@@ -624,13 +630,10 @@ This implementation follows:
 
 The server exposes metadata at `/.well-known/oauth-protected-resource`.
 
-> **Note for Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens. Reviewed against Keycloak 26.8.2; in dev mode on Keycloak 26.6+ set Keycloak's `http-host` option to `0.0.0.0` if running in a container.
+> **Note for Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens. Reviewed against Keycloak 26.x; in dev mode on Keycloak 26.6+ set Keycloak's `http-host` option to `0.0.0.0` if running in a container.
 
-> [!NOTE]
-> **Per-tool scope enforcement:** Scopes are enforced at the tool level — each tool group maps to a required scope (`read`, `write`, or `admin`). Unknown or unmapped tools default to `admin` (fail-closed). When OAuth is enabled, every tool invocation checks the calling token's scopes before execution; when `MCP_AUTH_TOKEN` is used without OAuth, authenticated requests receive `["admin"]` scope. When neither OAuth nor `MCP_AUTH_TOKEN` is configured (`--no-auth-enforcement`), scope checks are skipped.
-
-> [!TIP]
-> **Audit identity integration:** When OAuth is enabled alongside audit logging (`--audit-log`), audit entries for write/admin tools automatically capture the authenticated user (`claims.sub`) and granted scopes. This provides a complete forensic trail linking every mutation to a specific identity. Without OAuth, these fields are `null`/`[]`.
+- **Per-tool scope enforcement:** Scopes are enforced at the tool level — each tool group maps to a required scope (`read`, `write`, or `admin`). Unknown or unmapped tools default to `admin` (fail-closed). When OAuth is enabled, every tool invocation checks the calling token's scopes before execution; when `MCP_AUTH_TOKEN` is used without OAuth, authenticated requests receive `["admin"]` scope. When neither OAuth nor `MCP_AUTH_TOKEN` is configured (`--no-auth-enforcement`), scope checks are skipped.
+- **Audit identity integration:** When OAuth is enabled alongside audit logging (`--audit-log`), audit entries for write/admin tools automatically capture the authenticated user (`claims.sub`) and granted scopes. This provides a complete forensic trail linking every mutation to a specific identity. Without OAuth, these fields are `null`/`[]`.
 
 > [!WARNING]
 > **HTTP without authentication:** HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is configured. When `--no-auth-enforcement` is set without OAuth or `MCP_AUTH_TOKEN`, all clients have full unrestricted access. Always enable authentication for production HTTP deployments. See [SECURITY.md](SECURITY.md) for details.
