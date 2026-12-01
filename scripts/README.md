@@ -11,7 +11,7 @@ This directory contains internal tooling and utility scripts used for repository
 - **`generate-docs.ts`**: Generates `test-server/tool-reference.md` and updates tool-count taxonomy blocks in `test-server/code-map.md` from live adapter/server tool definitions (`pnpm run generate:docs`).
 - **`generate-server-instructions.ts`**: Compiles `src/constants/server-instructions/markdown/*.md` into TypeScript `INSTRUCTIONS` and `HELP_CONTENT` modules under `src/constants/server-instructions/` (`pnpm run generate:instructions`).
 - **`run-checks.ts`**: Runs ESLint (`lint`), `tsgo --noEmit` (`typecheck`), file-length checks (`checkFileLengths()`), and code-map updates.
-- **`update-badges.ts`**: Automates updating test/coverage/build status badges in `README.md` and `DOCKER_README.md` (assisted by `update-badges-commit.ts` and `update-badges-metrics.ts`).
+- **`update-badges.ts`**: Automates updating E2E test and coverage badges in `README.md` and `DOCKER_README.md` (assisted by `update-badges-commit.ts` and `update-badges-metrics.ts`).
 - **`update-code-map.ts`**: Regenerates the repository code map index.
 
 You can typically run these scripts via `pnpm exec tsx scripts/<script-name>.ts` or through designated `package.json` scripts (e.g., `pnpm run lint`, `pnpm run typecheck`, `pnpm run generate:docs`).

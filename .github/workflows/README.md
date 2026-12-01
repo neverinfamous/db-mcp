@@ -79,7 +79,7 @@ flowchart LR
 
 | File                                   | Trigger                                 | Purpose                                                                                                           |
 | -------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [gatekeeper.yml](gatekeeper.yml)       | push to `main` / tag `v*`               | Orchestrates CI/CD: fans out lint + security scans, gates docker-publish on all passing                           |
+| [gatekeeper.yml](gatekeeper.yml)       | push to `main` / tag `v*`               | Orchestrates CI/CD: fans out lint, e2e, and security scans, gates docker-publish on all passing                   |
 | [lint-and-test.yml](lint-and-test.yml) | PR to `main` / `workflow_call`          | Lint, typecheck, build, unit tests (Node 24.x), pnpm audit, multi-arch `docker-smoke-test` (HTTP + Native SQLite) |
 | [e2e.yml](e2e.yml)                     | PR to `main` / manual / `workflow_call` | End-to-end tests via Playwright                                                                                   |
 

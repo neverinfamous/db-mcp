@@ -75,7 +75,7 @@ Same checks as Step 2, plus:
 - **Directory tree** — does it match the actual `src/` directory structure?
 - **Error handling patterns** — do code examples match the current error hierarchy?
 - **Test instructions** — are test commands and patterns current?
-- **Module organization** — does it accurately describe the barrel export pattern?
+- **Adding or Modifying Tools & Coding Standards** — do the checklists and code examples match current repository patterns?
 
 ## Step 5: Cross-Document Consistency
 
@@ -85,7 +85,7 @@ Compare all documentation files for sections that should match:
 - Error handling descriptions
 - Environment variable documentation
 - Version numbers
-- Server instructions preamble vs actual server instructions
+- Tool filtering and backend comparison tables
 
 ## Step 6: Report Findings
 

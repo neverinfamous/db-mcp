@@ -51,11 +51,12 @@ All tool handlers return structured error responses — never raw exceptions:
 ```typescript
 {
   success: false,
-  error: string,        // Human-readable message
-  code: string,         // Module-prefixed code (e.g., "QUERY_ERROR")
-  category: string,     // Error category (validation, connection, query, etc.)
-  suggestion: string,   // Actionable fix for the agent
-  recoverable: boolean  // true = user can fix, false = server error
+  error: string,                              // Human-readable message
+  code: string,                               // Module-prefixed code (e.g., "QUERY_ERROR")
+  category: ErrorCategory,                    // Error category ("validation", "connection", "query", etc.)
+  suggestion: string | undefined,             // Actionable fix for the agent (when available)
+  recoverable: boolean,                       // true = user can fix, false = server error
+  details: Record<string, unknown> | undefined // Optional structured error metadata
 }
 ```
 

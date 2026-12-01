@@ -255,7 +255,7 @@ docker run --rm -p 3000:3000 \
 | `GET /health`  | Health check (always public)                      | Both     |
 | `GET /`        | Server info and available endpoints               | Both     |
 
-**Security:** 7 security headers, server timeouts (slowloris protection), rate limiting (100/min, 429 + Retry-After), CORS deny-all default (programmatic `corsOrigins` in `HttpTransportConfig`), trust proxy (programmatic `trustedProxyIps`), body size limit (programmatic `maxBodyBytes`, default 1MB), opt-in HSTS, cross-protocol session guard.
+**Security:** 7 security headers, server timeouts (slowloris protection), rate limiting (100/min, 429 + Retry-After), CORS deny-all default (programmatic `corsOrigins` in `HttpTransportConfig`), trust proxy (programmatic `trustedProxyIps`), body size limit (programmatic `maxBodyBytes`, default 1MB), opt-in HSTS, session ownership binding, 30m idle / 24h TTL session caps.
 
 ### 🔐 Authentication
 
