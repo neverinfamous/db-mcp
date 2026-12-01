@@ -68,7 +68,7 @@ We especially welcome contributions in these areas:
 ### 🎯 High Priority
 
 - **Bug fixes** and stability improvements
-- **Performance improvements** (faster tool dispatch, reduced overhead, connection pool tuning)
+- **Performance improvements** (faster tool dispatch, reduced overhead, query/schema cache tuning)
 - **New tools** that extend SQLite capabilities within existing groups
 - **Better error messages** with actionable remediation hints
 
@@ -189,13 +189,13 @@ Error logic should leverage the `DbMcpError` hierarchy (e.g., `ValidationError`,
 ### Input Validation
 
 - All parameters are validated via **Zod schemas** with explicit coercion controls (e.g., `z.preprocess(coerceNumber, z.number().optional())` instead of aggressive `z.coerce.number()`)
-- Output schemas are strictly defined to guarantee AI agents receive deterministic P154-compliant structures (with `openWorldHint: false` on database tools and `openWorldHint: true` on filesystem-touching tools and `sqlite_execute_code`)
+- Output schemas are strictly defined on adapter and server/audit tools to guarantee AI agents receive deterministic MCP output structures extending `ErrorFieldsMixin.shape` (`ErrorResponseFields`), with `openWorldHint: false` on database tools and `openWorldHint: true` on filesystem-touching tools and `sqlite_execute_code`
 - Invalid inputs must return structured errors, automatically handled by `formatHandlerError()` without raw Zod validation messages
 - SQL injection is prevented via **parameter binding** — never interpolate user input into SQL strings
 
 ### Logging
 
-Use the centralized logger with structured payloads. Include: `module`, `operation`, `entityId`, `context`, and `stack` (for errors). Severity levels: `error`, `warning`, `info`, `debug`.
+Use the centralized logger with structured payloads. Include: `module`, `operation`, `entityId`, `context`, and `stack` (for errors). Severity levels (RFC 5424): `emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `info`, `debug`.
 
 ### Docker Considerations
 
@@ -289,7 +289,7 @@ See **[`CHANGELOG.md`](CHANGELOG.md)** (which directs to git commit history and 
 
 - **Test with a real SQLite database** — behaviour varies across versions and extension states
 - **Check tool responses** — Ensure JSON responses are well-formed
-- **Output schemas** — All tools have Zod output schemas; error responses must pass validation
+- **Output schemas** — All adapter and server/audit tools define Zod output schemas; error responses must pass validation
 - **Dual-schema pattern** — Relaxed schemas for SDK validation, strict schemas inside handlers
 
 ### Architecture Overview
@@ -329,7 +329,7 @@ src/
 
 ### Benchmarks
 
-If your change touches a hot path (tool dispatch, schema parsing, auth, Code Mode, connection pool), run benchmarks to verify you haven't introduced a regression:
+If your change touches a hot path (tool dispatch, schema parsing, auth, Code Mode, database operations), run benchmarks to verify you haven't introduced a regression:
 
 ```bash
 pnpm run bench
