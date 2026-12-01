@@ -208,8 +208,8 @@ Use the centralized logger with structured payloads. Include: `module`, `operati
 
 db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`, `vector`, `admin`, `schema`, `transactions`, `geo`, `introspection`, `performance`, `monitoring`, `migration`, and `codemode`. When adding a new tool:
 
-1. **Define the tool input and output schemas** using Zod in the appropriate group under `src/adapters/sqlite/schemas/`
-2. **Implement the handler** in the corresponding adapter directory under `src/adapters/sqlite/tools/`
+1. **Define the tool input and output schemas** using Zod in the appropriate group under `src/adapters/sqlite/schemas/` (Native-only `transactions` and `spatialite` input schemas live in `src/adapters/sqlite-native/tools/`)
+2. **Implement the handler** in the corresponding adapter directory under `src/adapters/sqlite/tools/` (or `src/adapters/sqlite-native/tools/` for Native-only `transactions`, `spatialite/`, and `window/` tools)
 3. **Add structured error handling** by letting the handler return `formatHandlerError()` when exceptions are caught
 4. **Write meaningful Vitest tests** and update E2E spec files if making systemic changes
 5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/markdown/*.md`, then run `pnpm run generate:instructions`)

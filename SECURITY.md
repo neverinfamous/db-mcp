@@ -52,7 +52,7 @@ Every tool returns structured error responses — never raw exceptions or intern
 }
 ```
 
-Error codes are module-prefixed (e.g., `SQLITE_CONNECTION_FAILED`, `TABLE_NOT_FOUND`). Internal stack traces are logged server-side but never exposed to clients.
+Error codes use canonical uppercase identifiers (module-prefixed such as `DB_CONNECT_FAILED` and `AUTH_TOKEN_INVALID`, or refined domain codes such as `TABLE_NOT_FOUND`). Internal stack traces are logged server-side but never exposed to clients.
 
 ## 🔐 **Input Validation**
 
