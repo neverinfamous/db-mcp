@@ -281,7 +281,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] WHERE clause Unicode NFC normalization + full-width→ASCII mapping (homoglyph bypass prevention)
 - [x] Input validation via Zod schemas
 - [x] Strict DDL validation with boundary regexes
-- [x] Global AST pre-parsing rejection for mutating PRAGMAs (with multi-line comment stripping evasion protection)
+- [x] Global comment/literal-stripped lexing and regex pre-validation rejecting blocked/mutating PRAGMAs (with multi-line comment stripping evasion protection)
 - [x] Strict escaping for DDL identifiers (foreign keys, check constraints)
 - [x] JWT claims sanitization (prototype pollution and missing `exp` prevention)
 - [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with `"use strict";`, `Object.create(null)` namespaces, and C++ memory boundary)

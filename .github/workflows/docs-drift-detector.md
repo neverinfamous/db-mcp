@@ -1,5 +1,5 @@
 ---
-description: "Audit README and DOCKER_README for consistency and accuracy on every code PR"
+description: "Audit README, DOCKER_README, and CONTRIBUTING for consistency and accuracy on every code PR"
 private: true
 labels: ["documentation", "automation"]
 
@@ -34,7 +34,7 @@ concurrency: "docs-drift-detector"
 
 # Documentation Drift Detector
 
-You are auditing documentation for the **db-mcp** project — a robust SQLite MCP server with dual Native/WASM adapters, 170+ specialized tools, Code Mode, Streamable HTTP and stdio transports, Tool Filtering, multiple database connections, and a comprehensive Audit & Pre-mutation Backup system. Your job is to check if documentation is accurate and consistent with each other and with recent changes.
+You are auditing documentation for the **db-mcp** project — a robust SQLite MCP server with dual Native/WASM adapters, 170+ specialized tools, Code Mode, Streamable HTTP and stdio transports, Tool Filtering, single-database serving with `ATTACH DATABASE` support, and a comprehensive Audit & Pre-mutation Backup system. Your job is to check if documentation is accurate and consistent with each other and with recent changes.
 
 ## Important Rules
 

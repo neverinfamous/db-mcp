@@ -678,15 +678,15 @@ pnpm run bench:verbose    # Verbose mode with detailed timings
 
 | Benchmark             | What It Measures                                                        |
 | --------------------- | ----------------------------------------------------------------------- |
-| Handler Dispatch      | Tool lookup, error construction, progress notification overhead         |
+| Handler Dispatch      | Tool lookup, error construction, SQL validation, audit-intercepted dispatch |
 | Utilities             | Identifier sanitization, WHERE clause validation, SQL validation        |
 | Tool Filtering        | Filter parsing, group lookups, meta-group catalog generation            |
 | Schema Parsing        | Zod schema validation for simple/complex/large payloads + failure paths |
 | Logger & Sanitization | Log call overhead, message sanitization, sensitive data redaction       |
 | Transport & Auth      | Token extraction, scope checking, error formatting, rate limiting       |
 | Code Mode             | Sandbox creation, pool lifecycle, security validation, execution        |
-| Database Operations   | PRAGMA ops, table metadata, query result processing, schema caching     |
-| Resource & Prompts    | URI matching, content assembly, prompt generation, tool indexing        |
+| Database Operations   | Native vs WASM queries, JSON queries, table/index metadata, schema caching |
+| Resource & Prompts    | Resource handler YAML assembly, prompt generation, cached tool catalog  |
 
 ---
 
