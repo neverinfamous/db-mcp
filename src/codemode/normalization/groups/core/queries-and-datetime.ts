@@ -1,4 +1,5 @@
 import type { PositionalNormalizationState } from "../../types.js";
+import { stripSqlLiteralsAndComments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   isQualifiedDateColRef,
@@ -67,10 +68,7 @@ const normalizeReadQueryPositionals = (
     args = args.slice(1);
   }
   if (typeof args[0] === "string" && args.length >= 2) {
-    const unquotedSql = args[0].replace(
-      /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
-      " ",
-    );
+    const unquotedSql = stripSqlLiteralsAndComments(args[0]);
     const qCount = (unquotedSql.match(/\?/g) ?? []).length;
     const restArgs = args.slice(1);
     if (

@@ -11,6 +11,7 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { stripSqlLiteralsAndComments } from "../../../../utils/sql-comments.js";
 import {
   ResourceNotFoundError,
   ValidationError,
@@ -52,10 +53,7 @@ async function formatStringColumnDefault(
     return normalized.startsWith("(") ? trimmedDefault : `(${trimmedDefault})`;
   }
   if (normalized.startsWith("(") && normalized.endsWith(")")) {
-    const unquotedDefault = trimmedDefault.replace(
-      /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
-      " ",
-    );
+    const unquotedDefault = stripSqlLiteralsAndComments(trimmedDefault);
     if (/\bSELECT\b/i.test(unquotedDefault)) {
       throw new ValidationError(`Invalid defaultValue for column '${colName}': subqueries are not allowed in DEFAULT expressions`);
     }

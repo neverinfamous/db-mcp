@@ -12,7 +12,10 @@ import {
   UNSAFE_FUNCTIONS,
   UNSAFE_PREFIX_PATTERN,
 } from "../../../query-validation-constants.js";
-import { scanAndValidateMigrationSql } from "./sql-scanner.js";
+import {
+  scanAndValidateMigrationSql,
+  stripNestedCaseExpressions,
+} from "./sql-scanner.js";
 
 // =============================================================================
 // Constants
@@ -163,17 +166,7 @@ function stripCreateTriggerBlocks(upperSql: string): string {
 
 function assertNoDisallowedMigrationCommands(cleanSql: string): void {
   const upperSql = cleanSql.toUpperCase();
-  // Remove CASE ... END blocks so they don't interfere with BEGIN ... END trigger matching.
-  // Use a loop to correctly handle nested CASE statements, never crossing statement semicolons (;).
-  let sqlWithoutCase = upperSql;
-  let previous = "";
-  while (sqlWithoutCase !== previous) {
-    previous = sqlWithoutCase;
-    sqlWithoutCase = sqlWithoutCase.replace(
-      /\bCASE\b(?:(?!\bCASE\b|(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b)[^;])*?(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b/g,
-      " __MCP_TOKEN__ ",
-    );
-  }
+  const sqlWithoutCase = stripNestedCaseExpressions(upperSql);
   const sqlWithoutTriggers = stripCreateTriggerBlocks(sqlWithoutCase);
 
   if (

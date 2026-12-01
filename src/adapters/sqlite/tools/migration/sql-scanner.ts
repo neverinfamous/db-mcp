@@ -376,3 +376,95 @@ export function scanAndValidateMigrationSql(
   );
   return cleanSql;
 }
+
+const NON_CLOSING_END_PREDECESSORS = new Set([
+  "CASE", "WHEN", "THEN", "ELSE", "AND", "OR", "NOT", "IS", "IN", "LIKE",
+  "GLOB", "BETWEEN", ".", "(", ",", "=", "<", ">", "!", "+", "-", "*", "/",
+  "|", "%", "&", "~",
+]);
+
+function isRegexWordChar(c: number): boolean {
+  return (
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    (c >= 48 && c <= 57) ||
+    c === 95
+  );
+}
+
+function closeCaseExpression(
+  caseStack: number[],
+  closedSpans: [number, number][],
+  end: number,
+): void {
+  const openStart = caseStack.pop();
+  if (openStart === undefined) return;
+  while (
+    closedSpans.length > 0 &&
+    (closedSpans[closedSpans.length - 1]?.[0] ?? -1) > openStart
+  ) {
+    closedSpans.pop();
+  }
+  closedSpans.push([openStart, end]);
+}
+
+/**
+ * Remove balanced CASE ... END blocks (without crossing statement semicolons)
+ * in strict O(N) single-pass stack time rather than O(D^2) repeated regex passes.
+ */
+export function stripNestedCaseExpressions(upperSql: string): string {
+  if (!upperSql.includes("CASE")) return upperSql;
+  const caseStack: number[] = [];
+  const closedSpans: [number, number][] = [];
+  let prevSigToken = "";
+  let i = 0;
+
+  while (i < upperSql.length) {
+    const c = upperSql.charCodeAt(i);
+    if (c === 32 || c === 9 || c === 13 || c === 10 || c === 11 || c === 12) {
+      i++;
+      continue;
+    }
+    if (c === 59) {
+      caseStack.length = 0;
+      prevSigToken = ";";
+      i++;
+      continue;
+    }
+    if (isRegexWordChar(c)) {
+      let end = i + 1;
+      while (end < upperSql.length && isRegexWordChar(upperSql.charCodeAt(end))) {
+        end++;
+      }
+      const word = upperSql.slice(i, end);
+      if (word === "CASE") {
+        caseStack.push(i);
+        prevSigToken = "CASE";
+      } else if (
+        word === "END" &&
+        caseStack.length > 0 &&
+        !NON_CLOSING_END_PREDECESSORS.has(prevSigToken)
+      ) {
+        closeCaseExpression(caseStack, closedSpans, end);
+        prevSigToken = "__MCP_TOKEN__";
+      } else {
+        prevSigToken = word;
+      }
+      i = end;
+      continue;
+    }
+    prevSigToken = upperSql[i] ?? "";
+    i++;
+  }
+
+  if (closedSpans.length === 0) return upperSql;
+  const out: string[] = [];
+  let cursor = 0;
+  for (const [start, end] of closedSpans) {
+    if (start > cursor) out.push(upperSql.slice(cursor, start));
+    out.push(" __MCP_TOKEN__ ");
+    cursor = end;
+  }
+  if (cursor < upperSql.length) out.push(upperSql.slice(cursor));
+  return out.join("");
+}

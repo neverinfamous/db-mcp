@@ -2,6 +2,7 @@
  * db-mcp - Introspection Query Plan & Index Audit Positional Helpers
  */
 
+import { stripSqlLiteralsAndComments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import {
@@ -11,8 +12,6 @@ import {
   stripIntrospectionQuotes,
 } from "./analysis-helpers.js";
 
-const SQL_STRIP_LITERALS_AND_COMMENTS_RE =
-  /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g;
 const SQL_QMARK_RE = /\?(?:\d+)?/g;
 const PLACEHOLDER_REGEX_CACHE = new Map<string, RegExp>();
 const MAX_PLACEHOLDER_REGEX_CACHE = 256;
@@ -140,10 +139,7 @@ const isBindParamsForSql = (sqlStr: string, candidate: unknown): boolean => {
     if (keys.length === 0) return false;
     let matchesPlaceholder = false;
     if (sqlStr.includes(":") || sqlStr.includes("$") || sqlStr.includes("@")) {
-      const unquotedSql = sqlStr.replace(
-        SQL_STRIP_LITERALS_AND_COMMENTS_RE,
-        " ",
-      );
+      const unquotedSql = stripSqlLiteralsAndComments(sqlStr);
       matchesPlaceholder = keys.some((k) =>
         matchesSqlPlaceholder(unquotedSql, k),
       );
@@ -171,10 +167,7 @@ const pairSqlAndScalarArgs = (args: readonly unknown[]): unknown[] => {
       i++;
       continue;
     }
-    const unquotedCurr = curr.replace(
-      SQL_STRIP_LITERALS_AND_COMMENTS_RE,
-      " ",
-    );
+    const unquotedCurr = stripSqlLiteralsAndComments(curr);
     const qMarks = unquotedCurr.match(SQL_QMARK_RE);
     const qMarkCount = qMarks ? qMarks.length : 0;
     if (qMarkCount > 0 && isScalarQMarkArg(args[i + 1])) {

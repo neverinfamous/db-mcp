@@ -4,6 +4,7 @@
  * Extracted from normalizeArgs positional array mapping (L25549–25728).
  */
 
+import { stripSqlLiteralsAndComments } from "../../../utils/sql-comments.js";
 import { isRecord } from "../../../utils/type-guards.js";
 import { isMapLikeValue } from "../primitives.js";
 
@@ -58,9 +59,6 @@ type GetConditionOptionKeysFn = (
   arg: Record<string, unknown>,
   argKeys: string[],
 ) => ReadonlySet<string>;
-
-const SQL_STRIP_LITERALS_AND_COMMENTS_RE =
-  /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g;
 
 function isPlainSetOrTextMethod(
   methodName: string,
@@ -186,10 +184,7 @@ function isParamsOptionsObject(
     return false;
   }
   const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
-  const unquotedSqlStr = rawSqlStr.replace(
-    SQL_STRIP_LITERALS_AND_COMMENTS_RE,
-    " ",
-  );
+  const unquotedSqlStr = stripSqlLiteralsAndComments(rawSqlStr);
   const hasWrappedParams = WRAPPED_PARAM_KEYS.some((wk) =>
     isWrappedBindParam(arg, wk, unquotedSqlStr),
   );

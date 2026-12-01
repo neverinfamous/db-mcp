@@ -1,4 +1,5 @@
 import type { PositionalNormalizationState } from "../../types.js";
+import { stripSqlLiteralsAndComments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import { normalizeIndexAuditPositionals } from "./audit-and-plan-helpers.js";
@@ -68,10 +69,7 @@ const normalizeQueryPlanPositionals = (initialArgs: unknown[]): unknown[] => {
   if (args.length < 2 || typeof args[0] !== "string") {
     return args;
   }
-  const unquotedSql = args[0].replace(
-    /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
-    " ",
-  );
+  const unquotedSql = stripSqlLiteralsAndComments(args[0]);
   const qMarks = unquotedSql.match(/\?(?:\d+)?/g);
   const qMarkCount = qMarks ? qMarks.length : 0;
   const hasUnquotedQMark = qMarkCount > 0;
