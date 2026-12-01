@@ -626,7 +626,7 @@ This implementation follows:
 
 - **RFC 9728** — OAuth 2.1 Protected Resource Metadata
 - **RFC 8414** — OAuth 2.1 Authorization Server Metadata
-- **RFC 7591** — OAuth 2.1 Dynamic Client Registration
+- **RFC 7591** — Authorization server `registration_endpoint` metadata discovery and TypeScript types (no client registration endpoint or flow is implemented)
 
 The server exposes metadata at `/.well-known/oauth-protected-resource`.
 
