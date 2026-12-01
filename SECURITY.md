@@ -167,7 +167,7 @@ Full OAuth 2.1 for production multi-tenant deployments:
 - ✅ **Per-tool scope enforcement** via `AsyncLocalStorage` context threading
 - ✅ **Resource and Prompt authorization** — Scope enforcement middleware covers `resources/read` and `prompts/get`, requiring `admin` scope for audit resources and `read` scope for others
 - ✅ **Fail-closed scope default** — unknown or unmapped tools default to `admin` scope, preventing accidental privilege escalation when new tools are added
-- ✅ **Dynamic scope set derivation** — `ADMIN_TOOLS`, `READ_ONLY_TOOLS`, and `WRITE_TOOLS` are derived at module load from `TOOL_GROUPS × TOOL_GROUP_SCOPES`, preventing drift between tool registration and scope enforcement
+- ✅ **Dynamic scope registration & static fallbacks** — Per-tool `requiredScopes` register dynamically into `toolScopeMap` during adapter/server startup (`registerToolScopes()` / `registerToolScope()`), while `READ_SCOPE_GROUPS`/`WRITE_SCOPE_GROUPS`/`ADMIN_SCOPE_GROUPS` and group-level `ADMIN_TOOLS` derive from `TOOL_GROUP_SCOPES` × `TOOL_GROUPS` alongside static `READ_ONLY_TOOLS`, `WRITE_TOOLS`, and supplemental `ADMIN_TOOLS` fallback sets
 - ✅ **Generic error responses** — token validation errors return generic `"Token validation failed"` messages to clients, preventing leakage of internal auth infrastructure URLs (e.g., JWKS endpoint addresses). Detailed errors are logged server-side only
 - ✅ **WWW-Authenticate sanitization** — `error_description` attributes in `WWW-Authenticate` headers are sanitized (quotes stripped, truncated to 200 chars) to prevent header injection (CWE-113) and information disclosure (CWE-209)
 
