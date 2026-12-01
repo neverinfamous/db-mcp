@@ -23,6 +23,8 @@ describe("findTimeDependentUsage", () => {
     ["v < CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP"],
     ["x = current_date", "CURRENT_DATE"],
     ["date(date('now'))", "date('now')"],
+    ["strftime(strftime('%Y'))", "strftime('%Y')"],
+    ["strftime(strftime('%Y', '2025-01-01'))", "strftime(strftime('%Y', '2025-01-01'))"],
   ])("detects %s", (expr, expected) => {
     expect(findTimeDependentUsage(expr)).toBe(expected);
   });
@@ -36,6 +38,9 @@ describe("findTimeDependentUsage", () => {
     '"current_date" > 1',
     "[date] > 5",
     "strftime('%Y', created_at)",
+    'date("created_at")',
+    "date([created_at])",
+    "datetime(`ts`)",
     "x = 'date(''now'')'",
   ])("allows %s", (expr) => {
     expect(findTimeDependentUsage(expr)).toBeNull();

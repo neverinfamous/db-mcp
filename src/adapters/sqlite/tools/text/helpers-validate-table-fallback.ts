@@ -13,6 +13,11 @@ import {
 } from "../../../../utils/identifiers.js";
 import { splitUnquotedDots } from "./helpers-preprocess-core.js";
 import {
+  collectUnquotedDotIndices,
+  loadExistingTableCatalog,
+  tableCandidateExistsInCatalog,
+} from "../core/convenience-dotted-helpers.js";
+import {
   getTableColumnSet,
   validateColumnExists,
   validateTableExists,
@@ -379,8 +384,8 @@ async function tryDottedReverseColSplit(
   input: ValidateTableInput,
 ): Promise<ValidateTableCheck | undefined> {
   const rawTblUnquoted = unquoteIdentifier(input.table.trim());
-  const tblDotParts = splitUnquotedDots(rawTblUnquoted).filter((p) => p !== "");
-  if (tblDotParts.length < 2) {
+  const dotIndices = collectUnquotedDotIndices(rawTblUnquoted);
+  if (dotIndices.length === 0) {
     return undefined;
   }
   const cleanOrigCol = unquoteIdentifier(input.column.trim());
@@ -390,28 +395,33 @@ async function tryDottedReverseColSplit(
     ? unquoteIdentifier(cleanOrigCol.slice(rawTblUnquoted.length + 1))
     : cleanOrigCol;
 
-  const splitIndices = Array.from(
-    { length: tblDotParts.length - 1 },
-    (_, offset) => tblDotParts.length - 1 - offset,
-  );
-  return splitIndices.reduce<Promise<ValidateTableCheck | undefined>>(
-    async (prevPromise, idx) => {
+  const catalog = await loadExistingTableCatalog(adapter);
+  const candidates: { candidateTbl: string; candidateCol: string }[] = [];
+  for (let j = dotIndices.length - 1; j >= 0; j--) {
+    const idx = dotIndices[j];
+    if (idx === undefined || idx <= 0 || idx >= rawTblUnquoted.length - 1) continue;
+    const candidateTbl = rawTblUnquoted.slice(0, idx).trim();
+    if (candidateTbl === "" || !tableCandidateExistsInCatalog(candidateTbl, catalog, true)) {
+      continue;
+    }
+    const restParts = splitUnquotedDots(rawTblUnquoted.slice(idx + 1).trim())
+      .filter((p) => p !== "")
+      .map((p) => unquoteIdentifier(p));
+    if (restParts.length === 0) continue;
+    candidates.push({
+      candidateTbl,
+      candidateCol: `${restParts.join(".")}.${origColSuffix}`,
+    });
+  }
+
+  return candidates.reduce<Promise<ValidateTableCheck | undefined>>(
+    async (prevPromise, { candidateTbl, candidateCol }) => {
       const prev = await prevPromise;
-      if (prev !== undefined) {
-        return prev;
-      }
-      const candidateTbl = tblDotParts.slice(0, idx).join(".");
-      const colPrefix = tblDotParts
-        .slice(idx)
-        .map((p) => unquoteIdentifier(p))
-        .join(".");
-      const candidateCol = `${colPrefix}.${origColSuffix}`;
+      if (prev !== undefined) return prev;
       try {
         const tableCheck = await validateTableExists(adapter, candidateTbl);
         const cols = await getTableColumnSet(adapter, tableCheck);
-        if (!cols.has(candidateCol.toLowerCase())) {
-          return undefined;
-        }
+        if (!cols.has(candidateCol.toLowerCase())) return undefined;
         await validateColumnExists(adapter, candidateTbl, candidateCol);
         input.table = candidateTbl;
         input.column = quoteSingleIdentifier(candidateCol);

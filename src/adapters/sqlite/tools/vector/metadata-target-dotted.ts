@@ -7,6 +7,11 @@
 
 import { resolveVectorColumn } from "./storage.js";
 import {
+  loadExistingTableCatalog,
+  type ExistingTableCatalog,
+} from "../core/convenience-dotted-helpers.js";
+import {
+  catalogHasSchemaTable,
   getAttachedDatabaseNames,
   extractDottedCandidatePairs,
 } from "./metadata-target-unqualified.js";
@@ -53,6 +58,7 @@ async function stepMatchRightSchemaPair(
   state: MetadataTargetState,
   allPairs: readonly [string, string][],
   dbNames: readonly string[],
+  catalog: ExistingTableCatalog,
   vectorColumnInput: string,
   idx: number,
 ): Promise<boolean> {
@@ -63,7 +69,10 @@ async function stepMatchRightSchemaPair(
   const matchedSchema = dbNames.find(
     (n) => n.toLowerCase() === candRight.toLowerCase(),
   );
-  if (matchedSchema !== undefined) {
+  if (
+    matchedSchema !== undefined &&
+    catalogHasSchemaTable(catalog, matchedSchema, candTbl)
+  ) {
     const altPragma = await adapter.executeReadQuery(
       `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
     );
@@ -84,6 +93,7 @@ async function stepMatchRightSchemaPair(
     state,
     allPairs,
     dbNames,
+    catalog,
     vectorColumnInput,
     idx + 1,
   );
@@ -94,6 +104,7 @@ async function stepMatchFixedSchemaPairs(
   state: MetadataTargetState,
   schema: string,
   pairs: readonly [string, string][],
+  catalog: ExistingTableCatalog,
   resolveColInput: (candCol: string) => string,
   idx: number,
 ): Promise<boolean> {
@@ -101,25 +112,28 @@ async function stepMatchFixedSchemaPairs(
   const pair = pairs[idx];
   if (!pair) return false;
   const [candTbl, candCol] = pair;
-  const altPragma = await adapter.executeReadQuery(
-    `PRAGMA ${quoteSingleIdentifier(schema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
-  );
-  if (altPragma.rows && altPragma.rows.length > 0) {
-    await applyResolvedTableAndCol(
-      adapter,
-      state,
-      schema,
-      candTbl,
-      altPragma,
-      resolveColInput(candCol),
+  if (catalogHasSchemaTable(catalog, schema, candTbl)) {
+    const altPragma = await adapter.executeReadQuery(
+      `PRAGMA ${quoteSingleIdentifier(schema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
     );
-    return true;
+    if (altPragma.rows && altPragma.rows.length > 0) {
+      await applyResolvedTableAndCol(
+        adapter,
+        state,
+        schema,
+        candTbl,
+        altPragma,
+        resolveColInput(candCol),
+      );
+      return true;
+    }
   }
   return stepMatchFixedSchemaPairs(
     adapter,
     state,
     schema,
     pairs,
+    catalog,
     resolveColInput,
     idx + 1,
   );
@@ -174,6 +188,7 @@ async function stepUnqualifiedDottedChecks(
 function buildUnqualifiedSchemaChecks(
   allPairs: readonly [string, string][],
   dbNames: readonly string[],
+  catalog: ExistingTableCatalog,
 ): UnqualifiedDottedCheck[] {
   const searchSchemas = [
     "temp",
@@ -182,13 +197,13 @@ function buildUnqualifiedSchemaChecks(
       (n) => n.toLowerCase() !== "temp" && n.toLowerCase() !== "main",
     ),
   ];
+  const validDbs = searchSchemas
+    .map((s) => dbNames.find((n) => n.toLowerCase() === s.toLowerCase()))
+    .filter((n): n is string => n !== undefined);
   const checks: UnqualifiedDottedCheck[] = [];
   for (const [candTbl, candCol] of allPairs) {
-    for (const searchSchema of searchSchemas) {
-      const foundDb = dbNames.find(
-        (n) => n.toLowerCase() === searchSchema.toLowerCase(),
-      );
-      if (foundDb !== undefined) {
+    for (const foundDb of validDbs) {
+      if (catalogHasSchemaTable(catalog, foundDb, candTbl)) {
         checks.push({ candTbl, candCol, foundDb });
       }
     }
@@ -206,7 +221,10 @@ export async function resolveDottedSchemaMetadataFallback(
 ): Promise<void> {
   const fullDotted = `${originalSchema}.${originalTable}`;
   const allPairs = extractDottedCandidatePairs(fullDotted);
-  const dbNames = await getAttachedDatabaseNames(adapter);
+  const [dbNames, catalog] = await Promise.all([
+    getAttachedDatabaseNames(adapter),
+    loadExistingTableCatalog(adapter),
+  ]);
   const schemaFromResolved = dbNames.find(
     (n) => n.toLowerCase() === originalSchema.toLowerCase(),
   );
@@ -223,6 +241,7 @@ export async function resolveDottedSchemaMetadataFallback(
       state,
       allPairs,
       dbNames,
+      catalog,
       vectorColumnInput,
       0,
     )
@@ -236,6 +255,7 @@ export async function resolveDottedSchemaMetadataFallback(
       state,
       schemaFromVecCol,
       allPairs,
+      catalog,
       (candCol) => candCol,
       0,
     );
@@ -249,6 +269,7 @@ export async function resolveDottedSchemaMetadataFallback(
       state,
       schemaFromResolved,
       candidatePairs,
+      catalog,
       (candCol) =>
         defaultColWhenSwapped === undefined ||
         state.rawVectorCol?.toLowerCase() ===
@@ -264,7 +285,7 @@ export async function resolveDottedSchemaMetadataFallback(
     await stepUnqualifiedDottedChecks(
       adapter,
       state,
-      buildUnqualifiedSchemaChecks(allPairs, dbNames),
+      buildUnqualifiedSchemaChecks(allPairs, dbNames, catalog),
       vectorColumnInput,
       defaultColWhenSwapped,
       0,
@@ -279,11 +300,14 @@ export async function stepSwappedColDottedPairs(
   candidatePairs: readonly [string, string][],
   idx: number,
 ): Promise<boolean> {
+  if (idx >= candidatePairs.length) return false;
+  const catalog = await loadExistingTableCatalog(adapter);
   return stepMatchFixedSchemaPairs(
     adapter,
     state,
     matchedSchema,
     candidatePairs,
+    catalog,
     (candCol) => candCol,
     idx,
   );

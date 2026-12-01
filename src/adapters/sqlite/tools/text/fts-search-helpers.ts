@@ -6,7 +6,16 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { quoteSingleIdentifier } from "../../../../utils/index.js";
+import {
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import {
+  collectUnquotedDotIndices,
+  loadExistingTableCatalog,
+  tableCandidateExistsInCatalog,
+  type ExistingTableCatalog,
+} from "../core/convenience-dotted-helpers.js";
 import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import { isPositionalFtsSearchPayload } from "../../../../codemode/normalization/groups/text/fts-create-and-search.js";
 import { isPositionalFtsMatchOrHeadlinePayload } from "../../../../codemode/normalization/groups/text/fts-match-and-headline.js";
@@ -146,85 +155,85 @@ export function splitUnquotedDots(ref: string): string[] {
   return parts;
 }
 
-export function splitQualifiedTableColumnCandidates(
-  rawTable: string,
-): { candidateTable: string; candidateCol: string }[] {
-  const trimmedTbl = rawTable.trim();
-  let dotParts = splitUnquotedDots(trimmedTbl);
-  if (
-    dotParts.length === 1 &&
-    trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim() !== trimmedTbl
-  ) {
-    dotParts = splitUnquotedDots(
-      trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim(),
-    );
+interface FtsSplitCandidate {
+  candidateTable: string;
+  candidateCol: string;
+}
+
+interface FtsSplitMatch {
+  resolved: { schema: string; table: string; displayTable: string };
+  createSql: string;
+  derivedColumn?: string;
+}
+
+function buildFtsSplitCandidatesFromSource(s: string): FtsSplitCandidate[] {
+  if (s === "" || s.endsWith(".")) return [];
+  const dotIndices = collectUnquotedDotIndices(s);
+  if (dotIndices.length === 0 || dotIndices[0] === 0 || dotIndices[dotIndices.length - 1] === s.length - 1) {
+    return [];
   }
-  const candidates: { candidateTable: string; candidateCol: string }[] = [];
-  if (
-    dotParts.length >= 2 &&
-    dotParts.every((p) => p !== undefined && p !== "")
-  ) {
-    for (let k = dotParts.length - 1; k >= 1; k--) {
-      const candidateTable = dotParts.slice(0, k).join(".");
-      const candidateCol = dotParts.slice(k).join(".");
-      if (candidateTable !== "" && candidateCol !== "") {
-        candidates.push({ candidateTable, candidateCol });
-      }
+  for (let k = 1; k < dotIndices.length; k++) {
+    if (s.slice((dotIndices[k - 1] ?? 0) + 1, dotIndices[k] ?? 0).trim() === "") return [];
+  }
+  const candidates: FtsSplitCandidate[] = [];
+  for (let k = dotIndices.length - 1; k >= 0; k--) {
+    const idx = dotIndices[k];
+    if (idx === undefined) continue;
+    const candidateTable = s.slice(0, idx).trim();
+    const candidateCol = s.slice(idx + 1).trim();
+    if (candidateTable !== "" && candidateCol !== "") {
+      candidates.push({ candidateTable, candidateCol });
     }
   }
   return candidates;
 }
 
-export function splitQualifiedTableColumn(
-  rawTable: string,
-): { candidateTable: string; candidateCol: string } | undefined {
+export function splitQualifiedTableColumnCandidates(rawTable: string): FtsSplitCandidate[] {
+  const trimmedTbl = rawTable.trim();
+  const direct = buildFtsSplitCandidatesFromSource(trimmedTbl);
+  if (direct.length > 0) return direct;
+  const outerStripped = trimmedTbl.replace(/^["'`[]|["'`\]]$/g, "").trim();
+  return outerStripped !== trimmedTbl ? buildFtsSplitCandidatesFromSource(outerStripped) : [];
+}
+
+export function splitQualifiedTableColumn(rawTable: string): FtsSplitCandidate | undefined {
   return splitQualifiedTableColumnCandidates(rawTable)[0];
+}
+
+function ftsCandidateInCatalog(
+  candidateTable: string,
+  catalog: ExistingTableCatalog,
+  schemaRef: string | undefined,
+  allowSwappedPositional: boolean,
+): boolean {
+  if (tableCandidateExistsInCatalog(candidateTable, catalog, allowSwappedPositional)) return true;
+  if (schemaRef === undefined) return false;
+  const tblLower = unquoteIdentifier(candidateTable).toLowerCase();
+  const schemaLower = unquoteIdentifier(schemaRef.trim()).toLowerCase();
+  return (
+    catalog.pairsLower.has(`${schemaLower}\0${tblLower}`) ||
+    (allowSwappedPositional && catalog.pairsLower.has(`${tblLower}\0${schemaLower}`))
+  );
 }
 
 async function findFirstFtsSplitCandidate(
   adapter: SqliteAdapter,
-  candidates: { candidateTable: string; candidateCol: string }[],
+  candidates: FtsSplitCandidate[],
   schemaRef: string | undefined,
   allowSwappedPositional: boolean,
-): Promise<
-  | {
-      resolved: { schema: string; table: string; displayTable: string };
-      createSql: string;
-      derivedColumn?: string;
-    }
-  | undefined
-> {
-  return candidates.reduce<
-    Promise<
-      | {
-          resolved: { schema: string; table: string; displayTable: string };
-          createSql: string;
-          derivedColumn?: string;
-        }
-      | undefined
-    >
-  >(async (prevPromise, splitCandidate) => {
+  catalog: ExistingTableCatalog,
+): Promise<FtsSplitMatch | undefined> {
+  const eligible = candidates.filter(({ candidateTable }) =>
+    ftsCandidateInCatalog(candidateTable, catalog, schemaRef, allowSwappedPositional),
+  );
+  if (eligible.length === 0) return undefined;
+  return eligible.reduce<Promise<FtsSplitMatch | undefined>>(async (prevPromise, splitCandidate) => {
     const prev = await prevPromise;
-    if (prev !== undefined) {
-      return prev;
-    }
+    if (prev !== undefined) return prev;
     try {
-      const resolved = await resolveFtsTableTarget(
-        adapter,
-        splitCandidate.candidateTable,
-        schemaRef,
-        allowSwappedPositional,
-      );
-      const createSql = await verifyFts5Table(
-        adapter,
-        resolved.displayTable,
-        resolved,
-      );
-      return {
-        resolved,
-        createSql,
-        derivedColumn: splitCandidate.candidateCol,
-      };
+      const resolved = await resolveFtsTableTarget(adapter, splitCandidate.candidateTable, schemaRef, allowSwappedPositional);
+      const createSql = await verifyFts5Table(adapter, resolved.displayTable, resolved);
+      return { resolved, createSql, derivedColumn: splitCandidate.candidateCol };
     } catch {
       return undefined;
     }
@@ -236,47 +245,23 @@ export async function resolveFtsTableOrQualifiedColumn(
   rawTable: string,
   rawSchema: string | undefined,
   allowSwappedPositional = false,
-): Promise<{
-  resolved: { schema: string; table: string; displayTable: string };
-  createSql: string;
-  derivedColumn?: string;
-}> {
+): Promise<FtsSplitMatch> {
   try {
-    const resolved = await resolveFtsTableTarget(
-      adapter,
-      rawTable,
-      rawSchema,
-      allowSwappedPositional,
-    );
-    const createSql = await verifyFts5Table(
-      adapter,
-      resolved.displayTable,
-      resolved,
-    );
+    const resolved = await resolveFtsTableTarget(adapter, rawTable, rawSchema, allowSwappedPositional);
+    const createSql = await verifyFts5Table(adapter, resolved.displayTable, resolved);
     return { resolved, createSql };
   } catch (err: unknown) {
-    if (!(err instanceof ResourceNotFoundError)) {
-      throw err;
-    }
-    const directMatch = await findFirstFtsSplitCandidate(
-      adapter,
-      splitQualifiedTableColumnCandidates(rawTable),
-      rawSchema,
-      allowSwappedPositional,
-    );
-    if (directMatch !== undefined) {
-      return directMatch;
-    }
-    if (allowSwappedPositional && rawSchema !== undefined) {
-      const swappedMatch = await findFirstFtsSplitCandidate(
-        adapter,
-        splitQualifiedTableColumnCandidates(rawSchema),
-        rawTable,
-        true,
-      );
-      if (swappedMatch !== undefined) {
-        return swappedMatch;
-      }
+    if (!(err instanceof ResourceNotFoundError)) throw err;
+    const directCandidates = splitQualifiedTableColumnCandidates(rawTable);
+    const swappedCandidates =
+      allowSwappedPositional && rawSchema !== undefined ? splitQualifiedTableColumnCandidates(rawSchema) : [];
+    if (directCandidates.length === 0 && swappedCandidates.length === 0) throw err;
+    const catalog = await loadExistingTableCatalog(adapter);
+    const directMatch = await findFirstFtsSplitCandidate(adapter, directCandidates, rawSchema, allowSwappedPositional, catalog);
+    if (directMatch !== undefined) return directMatch;
+    if (swappedCandidates.length > 0 && rawSchema !== undefined) {
+      const swappedMatch = await findFirstFtsSplitCandidate(adapter, swappedCandidates, rawTable, true, catalog);
+      if (swappedMatch !== undefined) return swappedMatch;
     }
     throw err;
   }

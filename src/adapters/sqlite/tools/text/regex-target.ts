@@ -95,6 +95,25 @@ function foldCandidateWithSchema(
   return `${quoteSingleIdentifier(cleanSchema)}.${quoteSingleIdentifier(rawTable)}`;
 }
 
+function isDottedCandidateInCatalog(
+  splitTable: string,
+  catalog: Awaited<ReturnType<typeof loadExistingTableCatalog>>,
+  cleanSchema?: string,
+): boolean {
+  if (cleanSchema === undefined) {
+    return tableCandidateExistsInCatalog(splitTable, catalog, false);
+  }
+  const schemaLower = cleanSchema.toLowerCase();
+  const rawLower = unquoteIdentifier(splitTable).toLowerCase();
+  const parsed = parseTableReference(splitTable);
+  const sameSchemaPrefix =
+    parsed.schema?.toLowerCase() === schemaLower &&
+    catalog.pairsLower.has(`${schemaLower}\0${parsed.table.toLowerCase()}`);
+  return (
+    sameSchemaPrefix || catalog.pairsLower.has(`${schemaLower}\0${rawLower}`)
+  );
+}
+
 export async function resolveDirectDottedColumn(
   adapter: SqliteAdapter,
   rawDottedCol: string,
@@ -126,14 +145,15 @@ export async function resolveDirectDottedColumn(
         splitTable === "" ||
         nextCol === "" ||
         /^(?:""|''|``|\[\])$/.test(splitTable) ||
-        /^(?:""|''|``|\[\])$/.test(nextCol)
+        /^(?:""|''|``|\[\])$/.test(nextCol) ||
+        !isDottedCandidateInCatalog(splitTable, catalog, cleanSchema)
       ) {
         continue;
       }
-      const qualifiedTable = foldCandidateWithSchema(splitTable, cleanSchema);
-      if (tableCandidateExistsInCatalog(qualifiedTable, catalog, false)) {
-        steps.push({ qualifiedTable, nextCol });
-      }
+      steps.push({
+        qualifiedTable: foldCandidateWithSchema(splitTable, cleanSchema),
+        nextCol,
+      });
     }
   }
 

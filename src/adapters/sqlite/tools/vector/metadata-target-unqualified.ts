@@ -6,6 +6,11 @@
  */
 
 import { resolveVectorColumn } from "./storage.js";
+import {
+  collectUnquotedDotIndices,
+  loadExistingTableCatalog,
+  type ExistingTableCatalog,
+} from "../core/convenience-dotted-helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import {
   parseTableReference,
@@ -55,40 +60,88 @@ export function splitUnquotedDots(input: string): string[] {
   return parts.filter((p) => p !== "");
 }
 
+function buildDottedPairsFromIndices(
+  source: string,
+  dotIndices: number[],
+): [string, string][] {
+  const hasQuote =
+    source.includes('"') ||
+    source.includes("'") ||
+    source.includes("`") ||
+    source.includes("[");
+  const candidatePairs: [string, string][] = [];
+  const seen = new Set<string>();
+  const pushUnique = (left: string, right: string): void => {
+    const l = left.trim();
+    const r = right.trim();
+    if (l === "" || r === "") return;
+    const key = `${l}\0${r}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      candidatePairs.push([l, r]);
+    }
+  };
+  if (!hasQuote) {
+    for (let i = dotIndices.length - 1; i >= 0; i--) {
+      const idx = dotIndices[i];
+      if (idx === undefined || idx <= 0 || idx >= source.length - 1) continue;
+      pushUnique(source.slice(0, idx), source.slice(idx + 1));
+    }
+    return candidatePairs;
+  }
+  const segs: string[] = [];
+  let segStart = 0;
+  for (const dotIdx of dotIndices) {
+    const part = source.slice(segStart, dotIdx).trim();
+    if (part !== "") segs.push(unquoteIdentifier(part));
+    segStart = dotIdx + 1;
+  }
+  const tailRaw = source.slice(segStart).trim();
+  const tailParts = splitUnquotedDots(tailRaw).map((p) => unquoteIdentifier(p));
+  segs.push(...tailParts);
+  if (segs.length < 2) return [];
+  const prefixes: string[] = new Array<string>(segs.length - 1);
+  let curLeft = "";
+  for (let i = 0; i < segs.length - 1; i++) {
+    const s = segs[i] ?? "";
+    curLeft = curLeft === "" ? s : `${curLeft}.${s}`;
+    prefixes[i] = unquoteIdentifier(curLeft);
+  }
+  let curRight = segs[segs.length - 1] ?? "";
+  for (let i = segs.length - 2; i >= 0; i--) {
+    pushUnique(prefixes[i] ?? "", unquoteIdentifier(curRight));
+    curRight = `${segs[i] ?? ""}.${curRight}`;
+  }
+  return candidatePairs;
+}
+
 export function extractDottedCandidatePairs(
   dottedTarget: string,
 ): [string, string][] {
   const trimmed = dottedTarget.trim();
-  let segments = splitUnquotedDots(trimmed);
-  if (segments.length < 2) {
+  let dotIndices = collectUnquotedDotIndices(trimmed);
+  let source = trimmed;
+  if (dotIndices.length === 0) {
     const unquoted = unquoteIdentifier(trimmed).trim();
     if (unquoted !== trimmed && unquoted.includes(".")) {
-      segments = splitUnquotedDots(unquoted);
+      source = unquoted;
+      dotIndices = collectUnquotedDotIndices(unquoted);
     }
   }
-  if (segments.length < 2) {
+  if (dotIndices.length === 0) {
     return [];
   }
-  const joinSegments = (segs: string[]): string =>
-    unquoteIdentifier(segs.map((s) => unquoteIdentifier(s)).join("."));
-  const candidatePairs: [string, string][] = [];
-  const addPair = (left: string, right: string): void => {
-    if (
-      left.trim() !== "" &&
-      right.trim() !== "" &&
-      !candidatePairs.some(([l, r]) => l === left && r === right)
-    ) {
-      candidatePairs.push([left, right]);
-    }
-  };
-  // Prefer rightmost splits (longest table name first), then first-dot split
-  for (let i = segments.length - 1; i >= 1; i--) {
-    addPair(
-      joinSegments(segments.slice(0, i)),
-      joinSegments(segments.slice(i)),
-    );
-  }
-  return candidatePairs;
+  return buildDottedPairsFromIndices(source, dotIndices);
+}
+
+export function catalogHasSchemaTable(
+  catalog: ExistingTableCatalog,
+  schemaName: string,
+  tableName: string,
+): boolean {
+  return catalog.pairsLower.has(
+    `${schemaName.toLowerCase()}\0${tableName.toLowerCase()}`,
+  );
 }
 
 export interface VectorMetadataTargetTable {
@@ -136,19 +189,24 @@ async function findTrailingSchemaTableMatch(
   adapter: SqliteAdapter,
   allPairs: [string, string][],
   dbNames: string[],
+  catalog: ExistingTableCatalog,
 ): Promise<XinfoProbeMatch | null> {
-  return allPairs.reduce<Promise<XinfoProbeMatch | null>>(
-    async (accPromise, [candTbl, candRight]) => {
-      const found = await accPromise;
-      if (found !== null) {
-        return found;
-      }
+  const candidates = allPairs
+    .map(([candTbl, candRight]) => {
       const matchedSchema = dbNames.find(
         (n) => n.toLowerCase() === candRight.toLowerCase(),
       );
-      if (matchedSchema === undefined) {
-        return null;
-      }
+      return matchedSchema !== undefined &&
+        catalogHasSchemaTable(catalog, matchedSchema, candTbl)
+        ? { matchedSchema, candTbl }
+        : null;
+    })
+    .filter((item): item is { matchedSchema: string; candTbl: string } => item !== null);
+  if (candidates.length === 0) return null;
+  return candidates.reduce<Promise<XinfoProbeMatch | null>>(
+    async (accPromise, { matchedSchema, candTbl }) => {
+      const found = await accPromise;
+      if (found !== null) return found;
       return probeSchemaTableXinfo(adapter, matchedSchema, candTbl);
     },
     Promise.resolve(null),
@@ -159,18 +217,18 @@ async function findQualifiedDottedColumnMatch(
   adapter: SqliteAdapter,
   schemaName: string,
   originalTable: string,
+  catalog: ExistingTableCatalog,
 ): Promise<UnqualifiedVectorMetadataTarget | null> {
-  const candidatePairs = extractDottedCandidatePairs(originalTable);
+  const candidatePairs = extractDottedCandidatePairs(originalTable).filter(
+    ([candTbl]) => catalogHasSchemaTable(catalog, schemaName, candTbl),
+  );
+  if (candidatePairs.length === 0) return null;
   return candidatePairs.reduce<Promise<UnqualifiedVectorMetadataTarget | null>>(
     async (accPromise, [candTbl, candCol]) => {
       const found = await accPromise;
-      if (found !== null) {
-        return found;
-      }
+      if (found !== null) return found;
       const match = await probeSchemaTableXinfo(adapter, schemaName, candTbl);
-      if (match === null) {
-        return null;
-      }
+      if (match === null) return null;
       const extractedVc = await resolveVectorColumn(
         adapter,
         match.resolvedTable,
@@ -191,6 +249,7 @@ async function findCrossSchemaDottedMatch(
   adapter: SqliteAdapter,
   allPairs: [string, string][],
   dbNames: string[],
+  catalog: ExistingTableCatalog,
 ): Promise<UnqualifiedVectorMetadataTarget | null> {
   const searchSchemas = [
     "temp",
@@ -206,20 +265,19 @@ async function findCrossSchemaDottedMatch(
   const probes: { candTbl: string; candCol: string; foundDb: string }[] = [];
   for (const [candTbl, candCol] of allPairs) {
     for (const foundDb of validDbs) {
-      probes.push({ candTbl, candCol, foundDb });
+      if (catalogHasSchemaTable(catalog, foundDb, candTbl)) {
+        probes.push({ candTbl, candCol, foundDb });
+      }
     }
   }
+  if (probes.length === 0) return null;
 
   return probes.reduce<Promise<UnqualifiedVectorMetadataTarget | null>>(
     async (accPromise, { candTbl, candCol, foundDb }) => {
       const found = await accPromise;
-      if (found !== null) {
-        return found;
-      }
+      if (found !== null) return found;
       const match = await probeSchemaTableXinfo(adapter, foundDb, candTbl);
-      if (match === null) {
-        return null;
-      }
+      if (match === null) return null;
       const extractedVc = await resolveVectorColumn(
         adapter,
         match.resolvedTable,
@@ -268,7 +326,10 @@ async function resolveFallbackUnqualifiedDotted(
   try {
     const fullDotted = `${originalSchema}.${originalTable}`;
     const allPairs = extractDottedCandidatePairs(fullDotted);
-    const dbNames = await getAttachedDatabaseNames(adapter);
+    const [dbNames, catalog] = await Promise.all([
+      getAttachedDatabaseNames(adapter),
+      loadExistingTableCatalog(adapter),
+    ]);
     const schemaFromResolved = dbNames.find(
       (n) => n.toLowerCase() === originalSchema.toLowerCase(),
     );
@@ -277,6 +338,7 @@ async function resolveFallbackUnqualifiedDotted(
       adapter,
       allPairs,
       dbNames,
+      catalog,
     );
     if (trailingMatch !== null) {
       return {
@@ -292,6 +354,7 @@ async function resolveFallbackUnqualifiedDotted(
         adapter,
         schemaFromResolved,
         originalTable,
+        catalog,
       );
       if (qualifiedMatch !== null) {
         return qualifiedMatch;
@@ -299,7 +362,12 @@ async function resolveFallbackUnqualifiedDotted(
     }
 
     if (schemaFromResolved === undefined) {
-      return await findCrossSchemaDottedMatch(adapter, allPairs, dbNames);
+      return await findCrossSchemaDottedMatch(
+        adapter,
+        allPairs,
+        dbNames,
+        catalog,
+      );
     }
   } catch {
     // Fall through to let downstream query report TABLE_NOT_FOUND

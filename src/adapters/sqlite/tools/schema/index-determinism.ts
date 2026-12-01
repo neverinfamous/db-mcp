@@ -156,6 +156,24 @@ function evaluatePoppedFrame(
   return null;
 }
 
+function bumpArgToken(top: ExprFrame | undefined, lit: string | null): void {
+  if (top !== undefined) {
+    top.curArgTokenCount++;
+    top.curArgLiteral = lit;
+  }
+}
+
+function evaluateRemainingFrames(stack: ExprFrame[], expr: string): string | null {
+  for (let k = stack.length - 1; k >= 1; k--) {
+    const frame = stack[k];
+    if (frame !== undefined) {
+      const usage = evaluatePoppedFrame(frame, stack[k - 1], expr, expr.length);
+      if (usage !== null) return usage;
+    }
+  }
+  return null;
+}
+
 /**
  * Return a description of the first time-dependent construct found, or null.
  * Single-pass O(N) stack evaluator avoiding O(N^2) rescanning on nested calls.
@@ -165,7 +183,6 @@ export function findTimeDependentUsage(expr: string): string | null {
     { fnName: null, argCount: 0, curArgTokenCount: 0, curArgLiteral: null, firstArgStart: 0 },
   ];
   let pendingFnName: string | null = null;
-  let firstFnUsage: string | null = null;
   let i = 0;
 
   while (i < expr.length) {
@@ -175,18 +192,15 @@ export function findTimeDependentUsage(expr: string): string | null {
     const top = stack[stack.length - 1];
     if (ch === '"' || ch === "`" || ch === "[") {
       pendingFnName = null;
+      bumpArgToken(top, null);
       i = skipQuotedIdentEnd(expr, i, ch);
       continue;
     }
     if (ch === "'") {
       pendingFnName = null;
       const end = readSingleQuotedEnd(expr, i);
-      if (top !== undefined) {
-        const litLower = expr.slice(i, end).toLowerCase();
-        top.curArgTokenCount++;
-        top.curArgLiteral =
-          top.curArgTokenCount === 1 && NON_DETERMINISTIC_DATE_ARGS.has(litLower) ? litLower : null;
-      }
+      const litLower = expr.slice(i, end).toLowerCase();
+      bumpArgToken(top, top?.curArgTokenCount === 0 && NON_DETERMINISTIC_DATE_ARGS.has(litLower) ? litLower : null);
       i = end;
       continue;
     }
@@ -196,10 +210,7 @@ export function findTimeDependentUsage(expr: string): string | null {
       const word = expr.slice(i, end);
       if (SQL_KEYWORD_CURRENT_RE.test(word)) return word.toUpperCase();
       pendingFnName = /^[A-Za-z_]+$/.test(word) ? word.toLowerCase() : null;
-      if (top !== undefined) {
-        top.curArgTokenCount++;
-        top.curArgLiteral = null;
-      }
+      bumpArgToken(top, null);
       i = end;
       continue;
     }
@@ -214,9 +225,7 @@ export function findTimeDependentUsage(expr: string): string | null {
         firstArgStart: i + 1,
       });
     } else if (ch === "," && top !== undefined && stack.length > 1) {
-      if (top.fnName !== null && top.curArgLiteral !== null && firstFnUsage === null) {
-        firstFnUsage = `${top.fnName}(${top.curArgLiteral})`;
-      }
+      if (top.fnName !== null && top.curArgLiteral !== null) return `${top.fnName}(${top.curArgLiteral})`;
       top.argCount++;
       top.curArgTokenCount = 0;
       top.curArgLiteral = null;
@@ -224,20 +233,15 @@ export function findTimeDependentUsage(expr: string): string | null {
       const popped = stack.pop();
       if (popped !== undefined) {
         const usage = evaluatePoppedFrame(popped, stack[stack.length - 1], expr, i);
-        if (usage !== null && firstFnUsage === null) firstFnUsage = usage;
+        if (usage !== null) return usage;
       }
-    } else if (top !== undefined) {
-      top.curArgTokenCount++;
-      top.curArgLiteral = null;
+    } else {
+      bumpArgToken(top, null);
     }
     i++;
   }
 
-  for (let k = stack.length - 1; k >= 1 && firstFnUsage === null; k--) {
-    const frame = stack[k];
-    if (frame !== undefined) firstFnUsage = evaluatePoppedFrame(frame, stack[k - 1], expr, expr.length);
-  }
-  return firstFnUsage;
+  return evaluateRemainingFrames(stack, expr);
 }
 
 /**

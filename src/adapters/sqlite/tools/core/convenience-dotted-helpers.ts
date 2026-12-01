@@ -270,6 +270,7 @@ async function findFirstSequential<S, R>(
 export interface ExistingTableCatalog {
   namesLower: Set<string>;
   pairsLower: Set<string>;
+  schemasLower: Set<string>;
 }
 
 function mapMasterAliasLower(nameLower: string): string {
@@ -286,6 +287,7 @@ export async function loadExistingTableCatalog(
   );
   const namesLower = new Set<string>();
   const pairsLower = new Set<string>();
+  const schemasLower = new Set<string>();
   for (const row of res.rows ?? []) {
     const rawName = row["name"];
     const rawSchema = row["schema"];
@@ -293,10 +295,12 @@ export async function loadExistingTableCatalog(
     const nameLower = rawName.toLowerCase();
     namesLower.add(nameLower);
     if (typeof rawSchema === "string" && rawSchema !== "") {
-      pairsLower.add(`${rawSchema.toLowerCase()}\0${nameLower}`);
+      const schemaLower = rawSchema.toLowerCase();
+      schemasLower.add(schemaLower);
+      pairsLower.add(`${schemaLower}\0${nameLower}`);
     }
   }
-  return { namesLower, pairsLower };
+  return { namesLower, pairsLower, schemasLower };
 }
 
 function parsedPairMatchesCatalog(
@@ -421,6 +425,9 @@ export async function recoverDottedCountTarget<
   return findFirstSequential(splits, async (split) => {
     if (await isExistingTableAndColumn(adapter, catalog, split.table, split.column)) {
       return { ...input, table: split.table, column: split.column };
+    }
+    if (!catalog.schemasLower.has(unquoteIdentifier(split.table).toLowerCase())) {
+      return null;
     }
     return findFirstSequential(
       getDottedSplits(unquoteIdentifier(split.column)),
