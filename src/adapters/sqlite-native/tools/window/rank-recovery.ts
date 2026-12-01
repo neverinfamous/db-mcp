@@ -14,6 +14,7 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { splitTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-direct-preprocess.js";
 import { isUnsetIdent } from "../../../sqlite/schemas/stats/percentile-corr-coercion.js";
@@ -38,9 +39,6 @@ import {
   tryValidateWindowTable,
   validateOrderByColumns,
 } from "./helpers.js";
-
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
 /**
  * Prepare and validate Code Mode inputs for `sqlite_window_rank`.
@@ -72,11 +70,9 @@ export async function prepareCodeModeRankCandidate(
     rawVal: string,
   ): Promise<{ table: string; column: string } | null> => {
     const trimmed = rawVal.trim();
-    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-    const modSuffix = modMatch?.[1];
-    const baseRef = modMatch
-      ? trimmed.slice(0, modMatch.index).trim()
-      : trimmed;
+    const { base, modifier } = splitTrailingOrderByModifier(trimmed);
+    const modSuffix = modifier !== "" ? modifier.trim() : undefined;
+    const baseRef = base.trim();
     const dbSplit = await resolveDottedWithOptionalSchema(
       sqliteAdapter,
       baseRef,

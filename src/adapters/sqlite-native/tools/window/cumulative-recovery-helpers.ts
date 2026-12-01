@@ -14,6 +14,7 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { resolveExplicitStatsSchemaTarget } from "../../../sqlite/tools/stats/basic-count-target.js";
 import { splitDottedTableColumn } from "../../../sqlite/tools/stats/helpers.js";
 import {
@@ -40,9 +41,7 @@ export interface TableCheckResult {
   table: string;
 }
 
-const QUOTED_SEGMENT_RE =
-  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g;
-const ORDER_MODIFIER_TOKEN_RE = /\S+\s+(?:asc|desc|nulls)\b/i;
+const ORDER_MODIFIER_TOKEN_RE = /\S\s(?:asc|desc|nulls)\b/i;
 export const CUMULATIVE_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 /**
@@ -55,7 +54,7 @@ export async function applyNativeCumulativeSchemaShift(
   resolvedTableRef: string,
   rawSelectColumnsWasSingleString: boolean,
 ): Promise<void> {
-  const maskedOrder = input.orderBy.trim().replace(QUOTED_SEGMENT_RE, "col");
+  const maskedOrder = maskSqlQuotedSegments(input.orderBy.trim(), "col");
   const orderHasModifier = ORDER_MODIFIER_TOKEN_RE.test(maskedOrder);
   input.table = resolvedTableRef;
   if (orderHasModifier && input.partitionBy !== undefined) {
@@ -236,9 +235,9 @@ const applyDottedSplitColumnSwap = (
       input.selectColumns = extraSelect;
     }
   }
-  const maskedCol = input.column.trim().replace(QUOTED_SEGMENT_RE, "col");
+  const maskedCol = maskSqlQuotedSegments(input.column.trim(), "col");
   const colHasModifier = ORDER_MODIFIER_TOKEN_RE.test(maskedCol);
-  const maskedOrd = input.orderBy.trim().replace(QUOTED_SEGMENT_RE, "col");
+  const maskedOrd = maskSqlQuotedSegments(input.orderBy.trim(), "col");
   const ordHasModifier = ORDER_MODIFIER_TOKEN_RE.test(maskedOrd);
   input.table = resolvedSplitTable;
   if (!colHasModifier && ordHasModifier) {

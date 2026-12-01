@@ -10,6 +10,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
+import { splitTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-direct-preprocess.js";
 import {
@@ -67,14 +68,9 @@ export async function prepareCodeModeRowNumberCandidate(
 
   if (typeof rec["table"] === "string" && isOrderUnset) {
     const trimmedTbl = rec["table"].trim();
-    const modMatch =
-      /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-        trimmedTbl,
-      );
-    const modSuffix = modMatch?.[1];
-    const baseRef = modMatch
-      ? trimmedTbl.slice(0, modMatch.index).trim()
-      : trimmedTbl;
+    const { base, modifier } = splitTrailingOrderByModifier(trimmedTbl);
+    const modSuffix = modifier !== "" ? modifier.trim() : undefined;
+    const baseRef = base.trim();
     const dbSplit = await resolveDottedWithOptionalSchema(
       sqliteAdapter,
       baseRef,

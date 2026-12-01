@@ -7,6 +7,7 @@
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
+import { splitTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { preprocessWindowRowNumberDirectBase } from "../../../sqlite/schemas/stats/window-row-number-direct-preprocess.js";
 import type { WindowRowNumberInput } from "../../../sqlite/schemas/stats/window-row-number.js";
@@ -39,9 +40,6 @@ export interface ResolvedNativeRowNumberTarget {
   sanitizedPartition: string;
 }
 
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
-
 async function prepareDirectNativeRowNumberCandidate(
   adapter: NativeSqliteAdapter,
   params: unknown,
@@ -57,11 +55,9 @@ async function prepareDirectNativeRowNumberCandidate(
     !directPre["orderBy"].includes(",")
   ) {
     const trimmed = directPre["orderBy"].trim();
-    const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-    const modSuffix = modMatch?.[1];
-    const baseRef = modMatch
-      ? trimmed.slice(0, modMatch.index).trim()
-      : trimmed;
+    const { base, modifier } = splitTrailingOrderByModifier(trimmed);
+    const modSuffix = modifier !== "" ? modifier.trim() : undefined;
+    const baseRef = base.trim();
     const schemaHint =
       typeof directPre["schema"] === "string" &&
       directPre["schema"].trim() !== ""

@@ -6,6 +6,10 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import { asSqliteAdapter } from "../../adapter-capabilities.js";
 import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  maskSqlQuotedSegments,
+  splitTrailingOrderByModifier,
+} from "../../../../utils/sql-comments.js";
 import { isUnsetIdent } from "../../../sqlite/schemas/stats/percentile-corr-coercion.js";
 import type { WindowLagLeadInput } from "../../../sqlite/schemas/stats/window-lag-lead.js";
 import { splitRowNumberDottedRef } from "../../../sqlite/schemas/stats/window-row-number.js";
@@ -23,11 +27,7 @@ export interface LagLeadTableCheck {
 }
 
 export const LAG_LEAD_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
-const QUOTED_SEGMENT_RE =
-  /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g;
-const ORDER_TOKEN_RE = /\S+\s+(?:asc|desc|nulls)\b/i;
+const ORDER_TOKEN_RE = /\S\s(?:asc|desc|nulls)\b/i;
 
 /** Sequentially probe candidate table identifiers and return the first valid match. */
 export async function findFirstValidWindowTable(
@@ -65,11 +65,9 @@ const splitOrderRefWithDb = async (
   rawVal: string,
 ): Promise<{ table: string; column: string } | null> => {
   const trimmed = rawVal.trim();
-  const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-  const modSuffix = modMatch?.[1];
-  const baseRef = modMatch
-    ? trimmed.slice(0, modMatch.index).trim()
-    : trimmed;
+  const { base, modifier } = splitTrailingOrderByModifier(trimmed);
+  const modSuffix = modifier !== "" ? modifier.trim() : undefined;
+  const baseRef = base.trim();
   const dbSplit = await resolveDottedWithOptionalSchema(
     asSqliteAdapter(adapter),
     baseRef,
@@ -212,7 +210,7 @@ export async function tryRecoverDottedLagLeadTable(
   if (splitRes === undefined) {
     return undefined;
   }
-  const maskedOrder = input.orderBy.trim().replace(QUOTED_SEGMENT_RE, "col");
+  const maskedOrder = maskSqlQuotedSegments(input.orderBy.trim(), "col");
   if (ORDER_TOKEN_RE.test(maskedOrder)) {
     input.partitionBy ??= input.column;
   } else {

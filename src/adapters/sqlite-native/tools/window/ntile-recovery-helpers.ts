@@ -8,6 +8,7 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { splitTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import {
   splitNtileDottedRef,
   type WindowNtileInput,
@@ -28,8 +29,6 @@ export interface NtileTableCheck {
 }
 
 export const NTILE_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
 /** Sequentially probe candidate `{ table, ... }` entries and return the first valid table. */
 export async function findFirstValidNtileCandidate<T extends { table: string }>(
@@ -55,11 +54,9 @@ export async function splitNtileOrderRefWithDb(
   rawVal: string,
 ): Promise<{ table: string; column: string } | null> {
   const trimmed = rawVal.trim();
-  const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-  const modSuffix = modMatch?.[1];
-  const baseRef = modMatch
-    ? trimmed.slice(0, modMatch.index).trim()
-    : trimmed;
+  const { base, modifier } = splitTrailingOrderByModifier(trimmed);
+  const modSuffix = modifier !== "" ? modifier.trim() : undefined;
+  const baseRef = base.trim();
   const dbSplit = await resolveDottedWithOptionalSchema(
     asSqliteAdapter(adapter),
     baseRef,
