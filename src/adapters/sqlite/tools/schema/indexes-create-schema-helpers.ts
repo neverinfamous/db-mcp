@@ -151,7 +151,7 @@ async function recoverCreateIndexConditionAsSchema(
     const col0IsExpr =
       prevCol0 !== undefined &&
       !isEntirelyQuotedIdentifier(prevCol0.trim()) &&
-      /[(),]|\s+(?:ASC|DESC|COLLATE)\b/i.test(prevCol0.trim());
+      /[(),]|\s(?:ASC|DESC|COLLATE)\b/i.test(prevCol0.trim());
     const nextInput: CreateIndexInput =
       input.columns.length > 1 || col0IsExpr || prevCol0 === undefined
         ? { ...input, schema: tblAsSchema, table: input.indexName, indexName: rawInputCondition }

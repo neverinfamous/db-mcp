@@ -28,7 +28,7 @@ function isCaseWhereString(v: unknown): boolean {
   }
   return (
     !/[;]|--|\/\*/.test(v) &&
-    /[a-zA-Z0-9_"'\s)\]]\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
+    /(?:^|[a-zA-Z0-9_"')\]])\s*(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s*[a-zA-Z0-9_"'\s(]/i.test(
       v,
     )
   );

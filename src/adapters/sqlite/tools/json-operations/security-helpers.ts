@@ -30,10 +30,54 @@ const SQL_INJECTION_PATTERN =
   /\bSELECT\s+[\s\S]{1,500}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+[\s\S]{1,500}?\bSET\b|\bDELETE\s+FROM\b|\bDROP\s+(?:TABLE|DATABASE|INDEX|VIEW|TRIGGER)\b|\bUNION\s+(?:ALL\s+)?SELECT\b|--\s*$|;\s*(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|PRAGMA)\b|'\s*OR\s+(?:\d+\s*=\s*\d+|'[^']*'\s*=\s*(?:'[^']*'|'[^']+))/i;
 
 const XSS_PATTERN =
-  /<script|javascript:|on(?:click|load|error|mouseover)\s*=|<iframe|<object|<embed|<svg[^>]+on|<img[^>]+onerror/i;
+  /<script|javascript:|on(?:click|load|error|mouseover)\s*=|<iframe|<object|<embed/i;
 
 const CMD_INJECTION_PATTERN =
-  /\$\{[^}]*\}|(?:;|\|\||&&|\|)\s*(?:cat|ls|rm|wget|curl|sh|bash|nc|whoami|chmod|chown)\b/i;
+  /(?:;|\|\||&&|\|)\s*(?:cat|ls|rm|wget|curl|sh|bash|nc|whoami|chmod|chown)\b/i;
+
+function hasTagWithAttrMarker(
+  lower: string,
+  tagPrefix: string,
+  marker: string,
+): boolean {
+  let from = 0;
+  let gt = -2;
+  let hit = -2;
+  while (from < lower.length) {
+    const start = lower.indexOf(tagPrefix, from);
+    if (start === -1) return false;
+    const after = start + tagPrefix.length;
+    if (gt < after) {
+      gt = lower.indexOf(">", after);
+      if (gt === -1) return false;
+    }
+    if (hit < after) {
+      hit = lower.indexOf(marker, after);
+      if (hit === -1) return false;
+    }
+    if (hit < gt) return true;
+    from = after;
+  }
+  return false;
+}
+
+function hasXssPattern(s: string): boolean {
+  if (XSS_PATTERN.test(s)) return true;
+  if (!s.includes("<")) return false;
+  const lower = s.toLowerCase();
+  return (
+    hasTagWithAttrMarker(lower, "<svg", "on") ||
+    hasTagWithAttrMarker(lower, "<img", "onerror")
+  );
+}
+
+function hasCmdInjectionPattern(s: string): boolean {
+  const tmplIdx = s.indexOf("${");
+  if (tmplIdx !== -1 && s.includes("}", tmplIdx + 2)) {
+    return true;
+  }
+  return CMD_INJECTION_PATTERN.test(s);
+}
 
 function incrementSecurityIssue(
   issueMap: Map<string, SecurityIssueRecord>,
@@ -62,14 +106,14 @@ function checkSecurityString(
     incrementSecurityIssue(issueMap, "sql_injection_pattern", key);
   }
   if (
-    XSS_PATTERN.test(value) ||
-    (propKey !== undefined && XSS_PATTERN.test(propKey))
+    hasXssPattern(value) ||
+    (propKey !== undefined && hasXssPattern(propKey))
   ) {
     incrementSecurityIssue(issueMap, "xss_pattern", key);
   }
   if (
-    CMD_INJECTION_PATTERN.test(value) ||
-    (propKey !== undefined && CMD_INJECTION_PATTERN.test(propKey))
+    hasCmdInjectionPattern(value) ||
+    (propKey !== undefined && hasCmdInjectionPattern(propKey))
   ) {
     incrementSecurityIssue(issueMap, "cmd_injection_pattern", key);
   }

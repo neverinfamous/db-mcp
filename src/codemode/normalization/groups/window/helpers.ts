@@ -6,6 +6,7 @@
  * runningTotal, movingAvg, ntile).
  */
 
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetLikeValue } from "../../primitives.js";
 
@@ -72,21 +73,16 @@ export function canAppendWindowOrderDirection(
     .trim()
     .replace(/^["'`]|["'`]$/g, "")
     .trim();
-  const maskedOrder = orderArg
-    .trim()
-    .replace(
-      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-      "col",
-    );
+  const maskedOrder = maskSqlQuotedSegments(orderArg.trim(), "col");
   if (maskedOrder.includes(",")) return false;
   if (
-    /\S+\s+(?:asc|desc)\s*$/i.test(maskedOrder) &&
+    /\S\s(?:asc|desc)\s*$/i.test(maskedOrder) &&
     /^nulls\s+(?:first|last)$/i.test(cleanDir)
   ) {
     return true;
   }
   if (
-    /\S+\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder) &&
+    /\S\snulls\s+(?:first|last)\s*$/i.test(maskedOrder) &&
     /^(?:asc|desc)$/i.test(cleanDir)
   ) {
     return true;
@@ -97,13 +93,8 @@ export function canAppendWindowOrderDirection(
 export function hasWindowOrderModifier(v: unknown): boolean {
   if (typeof v !== "string") return false;
   if (isWindowDirectionWithNulls(v)) return false;
-  const masked = v
-    .trim()
-    .replace(
-      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-      "col",
-    );
-  return /\S+\s+(?:asc|desc|nulls)\b/i.test(masked);
+  const masked = maskSqlQuotedSegments(v.trim(), "col");
+  return /\S\s(?:asc|desc|nulls)\b/i.test(masked);
 }
 
 export function isWindowSingleColArg(v: unknown): boolean {

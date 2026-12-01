@@ -4,6 +4,7 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { write } from "../../../../../utils/annotations.js";
+import { stripSqlLiteralsAndComments } from "../../../../../utils/sql-comments.js";
 import {
   formatHandlerError,
   type ErrorCategory,
@@ -158,22 +159,7 @@ function resolveExecutableRollbackSql(
   }
 
   // Check if rollback SQL contains executable statements (not just comments/whitespace/semicolons)
-  const strippedSql = rollbackSql
-    .replace(
-      /('(?:[^']|'')*')|("(?:[^"]|"")*")|(`(?:[^`]|``)*`)|(\[[^\]]*\])|(\/\*[\s\S]*?\*\/|--.*$)/gm,
-      (
-        match: string,
-        s1: string | undefined,
-        s2: string | undefined,
-        s3: string | undefined,
-        s4: string | undefined,
-        comment: string | undefined,
-      ) => {
-        if (comment !== undefined) return " ";
-        if (s1 !== undefined || s2 !== undefined || s3 !== undefined || s4 !== undefined) return "";
-        return match;
-      },
-    )
+  const strippedSql = stripSqlLiteralsAndComments(rollbackSql)
     .replace(/;/g, "")
     .trim();
 

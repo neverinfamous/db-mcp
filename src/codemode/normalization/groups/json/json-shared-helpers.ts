@@ -2,6 +2,7 @@
  * db-mcp - Shared JSON Positional Normalization Helpers
  */
 
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 
 export const isJsonSetLike = (v: unknown): v is Iterable<unknown> =>
@@ -88,9 +89,7 @@ export const combineJsonGroupSchemaAndTable = (
 export function splitArg0UnquotedDots(arg0: unknown): string[] {
   if (typeof arg0 !== "string") return [];
   const trimmed = arg0.trim();
-  const topDots = trimmed
-    .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
-    .split(".");
+  const topDots = maskSqlQuotedSegments(trimmed, "x").split(".");
   if (topDots.length > 1) return topDots;
   if (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
@@ -99,9 +98,7 @@ export function splitArg0UnquotedDots(arg0: unknown): string[] {
     (trimmed.startsWith("[") && trimmed.endsWith("]"))
   ) {
     const inner = trimmed.slice(1, -1).trim();
-    const innerDots = inner
-      .replace(/"[^"]*"|'[^']*'|`[^`]*`|\[[^\]]*\]/g, "x")
-      .split(".");
+    const innerDots = maskSqlQuotedSegments(inner, "x").split(".");
     if (innerDots.length > 1) return innerDots;
   }
   return topDots;

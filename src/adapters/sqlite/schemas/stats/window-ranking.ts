@@ -3,6 +3,10 @@
  */
 
 import { unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  maskSqlQuotedSegments,
+  stripTrailingOrderByModifier,
+} from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isSetLike } from "../schema-container-guards.js";
 import {
@@ -62,10 +66,7 @@ export const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
     /^(?:main|temp)$/i.test(unquoteIdentifier(obj["table"].trim()));
   if ((isMissingTable || isSchemaOnlyTable) && typeof obj["orderBy"] === "string") {
     const rawOrder = obj["orderBy"].trim();
-    const maskedOrder = rawOrder.replace(
-      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-      (m) => "x".repeat(m.length),
-    );
+    const maskedOrder = maskSqlQuotedSegments(rawOrder, (m) => "x".repeat(m.length));
     const commaIdx = maskedOrder.indexOf(",");
     if (commaIdx === -1) {
       const splitOrder =
@@ -84,10 +85,7 @@ export const deriveTableFromOrderBy = (obj: Record<string, unknown>): void => {
       }
     } else {
       const firstClause = rawOrder.slice(0, commaIdx).trim();
-      const firstColOnly = firstClause.replace(
-        /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-        "",
-      );
+      const firstColOnly = stripTrailingOrderByModifier(firstClause);
       const splitFirst =
         splitLastUnquotedDot(firstColOnly) ??
         splitLastUnquotedDot(unquoteIdentifier(firstColOnly));

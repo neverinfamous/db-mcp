@@ -147,7 +147,7 @@ const isExtractSqlWhereString = (arg: unknown): boolean =>
     (arg.trim().startsWith("[") &&
       arg.trim().endsWith("]") &&
       !/^\[\s*["']/.test(arg.trim()))) ||
-    /(?:[=<>!]|(?:\s+(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s+))/i.test(arg));
+    /(?:[=<>!]|(?:\s(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s))/i.test(arg));
 
 const isExtractPathCandidate = (
   arg: unknown,

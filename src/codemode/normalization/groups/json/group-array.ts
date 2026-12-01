@@ -2,6 +2,7 @@
  * db-mcp - JSON groupArray Positional Normalizer
  */
 
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 import {
@@ -28,8 +29,7 @@ const isWhereLikeGroupStr = (s: string): boolean => {
   ) {
     return true;
   }
-  const unquoted = trimmed
-    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " ")
+  const unquoted = maskSqlQuotedSegments(trimmed, " ")
     .replace(/->>?/g, " ");
   return /[=<>!;]|--|\/\*|\s(?:is|in|like|glob|between|and|or|not)\s|^\s*not\s/i.test(
     unquoted,

@@ -14,6 +14,7 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
+import { splitTrailingOrderByModifier } from "../../../../../utils/sql-comments.js";
 import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
 import { isUnsetIdent } from "../../../schemas/stats/percentile-corr-coercion.js";
 import {
@@ -30,9 +31,6 @@ import {
   type WindowMovingAvgInput,
   type WindowRunningTotalInput,
 } from "../../../schemas/stats/advanced.js";
-
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
 export interface PreparedCumulativeCodeMode<TInput> {
   input: TInput;
@@ -60,11 +58,10 @@ async function splitCumulativeOrderRefWithDb(
   schemaHint: unknown,
 ): Promise<{ table: string; column: string } | null> {
   const trimmed = rawVal.trim();
-  const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-  const modSuffix = modMatch?.[1];
-  const baseRef = modMatch
-    ? trimmed.slice(0, modMatch.index).trim()
-    : trimmed;
+  const modSplit = splitTrailingOrderByModifier(trimmed);
+  const modSuffix =
+    modSplit.modifier !== "" ? modSplit.modifier.trimStart() : undefined;
+  const baseRef = modSuffix !== undefined ? modSplit.base.trim() : trimmed;
   const dbSplit = await resolveDottedWithOptionalSchema(
     adapter,
     baseRef,

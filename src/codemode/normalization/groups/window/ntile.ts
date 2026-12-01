@@ -2,6 +2,7 @@
  * db-mcp - Window Ntile Positional Normalizer
  */
 
+import { stripTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
@@ -76,10 +77,7 @@ function trySplitNtileArrayTarget(
   if (!isWindowStringArray(arrVal)) return null;
   const arr = extractWindowStringList(arrVal);
   const rawFirst = (arr[0] ?? "").trim();
-  const firstColOnly = rawFirst.replace(
-    /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-    "",
-  );
+  const firstColOnly = stripTrailingOrderByModifier(rawFirst);
   const splitArr =
     splitUnquotedDottedWindowTarget(firstColOnly, true) ??
     splitUnquotedDottedWindowTarget(rawFirst, true);

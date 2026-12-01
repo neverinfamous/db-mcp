@@ -192,3 +192,239 @@ export function stripSqlLiteralsAndComments(sql: string): string {
   }
   return st.parts.join("");
 }
+
+/**
+ * Replace closed SQL string/identifier segments ('...', "...", `...`, [...])
+ * in strict O(N) time with per-delimiter unclosed tracking.
+ */
+export function maskSqlQuotedSegments(
+  sql: string,
+  replacement: string | ((match: string) => string) = " ",
+): string {
+  if (!sql.includes("'") && !sql.includes('"') && !sql.includes("`") && !sql.includes("[")) {
+    return sql;
+  }
+  const parts: string[] = [];
+  let i = 0;
+  let rawStart = 0;
+  let noSingle = false;
+  let noDouble = false;
+  let noBacktick = false;
+  let noBracket = false;
+  while (i < sql.length) {
+    const ch = sql[i];
+    const tryDelim =
+      (ch === "'" && !noSingle) || (ch === '"' && !noDouble) ||
+      (ch === "`" && !noBacktick) || (ch === "[" && !noBracket);
+    if (!tryDelim) {
+      i++;
+      continue;
+    }
+    const delim = ch === "[" ? "]" : ch;
+    const close = findClosingSqlDelim(sql, i + 1, delim, ch !== "[");
+    if (close === -1) {
+      if (ch === "'") noSingle = true;
+      else if (ch === '"') noDouble = true;
+      else if (ch === "`") noBacktick = true;
+      else noBracket = true;
+      i++;
+      continue;
+    }
+    if (i > rawStart) parts.push(sql.slice(rawStart, i));
+    const end = close + 1;
+    parts.push(typeof replacement === "function" ? replacement(sql.slice(i, end)) : replacement);
+    i = end;
+    rawStart = end;
+  }
+  if (rawStart < sql.length) parts.push(sql.slice(rawStart));
+  return parts.join("");
+}
+
+/** Split SQL text on commas outside closed quoted/bracketed segments in O(N). */
+export function splitSqlByUnquotedComma(sql: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  let segStart = 0;
+  let noSingle = false;
+  let noDouble = false;
+  let noBacktick = false;
+  let noBracket = false;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === ",") {
+      if (i > segStart) out.push(sql.slice(segStart, i));
+      i++;
+      segStart = i;
+      continue;
+    }
+    const tryDelim =
+      (ch === "'" && !noSingle) || (ch === '"' && !noDouble) ||
+      (ch === "`" && !noBacktick) || (ch === "[" && !noBracket);
+    if (tryDelim) {
+      const delim = ch === "[" ? "]" : ch;
+      const close = findClosingSqlDelim(sql, i + 1, delim, ch !== "[");
+      if (close !== -1) {
+        i = close + 1;
+        continue;
+      }
+      if (ch === "'") noSingle = true;
+      else if (ch === '"') noDouble = true;
+      else if (ch === "`") noBacktick = true;
+      else noBracket = true;
+    }
+    i++;
+  }
+  if (segStart < sql.length) out.push(sql.slice(segStart));
+  return out;
+}
+
+function isAsciiOrNbspWs(sql: string, idx: number): boolean {
+  const c = sql.charCodeAt(idx);
+  return c === 32 || (c >= 9 && c <= 13) || c === 160;
+}
+
+/** Tokenize SQL text by unquoted whitespace while keeping quoted segments intact in O(N). */
+export function tokenizeSqlSpaceAware(sql: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  let tokStart = -1;
+  let noSingle = false;
+  let noDouble = false;
+  let noBacktick = false;
+  let noBracket = false;
+  while (i < sql.length) {
+    if (isAsciiOrNbspWs(sql, i)) {
+      if (tokStart !== -1) {
+        out.push(sql.slice(tokStart, i));
+        tokStart = -1;
+      }
+      i++;
+      continue;
+    }
+    if (tokStart === -1) tokStart = i;
+    const ch = sql[i];
+    const tryDelim =
+      (ch === "'" && !noSingle) || (ch === '"' && !noDouble) ||
+      (ch === "`" && !noBacktick) || (ch === "[" && !noBracket);
+    if (tryDelim) {
+      const delim = ch === "[" ? "]" : ch;
+      const close = findClosingSqlDelim(sql, i + 1, delim, ch !== "[");
+      if (close !== -1) {
+        i = close + 1;
+        continue;
+      }
+      if (ch === "'") noSingle = true;
+      else if (ch === '"') noDouble = true;
+      else if (ch === "`") noBacktick = true;
+      else noBracket = true;
+    }
+    i++;
+  }
+  if (tokStart !== -1) out.push(sql.slice(tokStart));
+  return out;
+}
+
+function readTrailingWordBounds(
+  trimmed: string,
+  endPos: number,
+): { upper: string; wordStart: number; wsStart: number } | null {
+  if (endPos <= 0) return null;
+  let wordStart = endPos;
+  while (wordStart > 0 && !isAsciiOrNbspWs(trimmed, wordStart - 1)) {
+    wordStart--;
+  }
+  if (wordStart === endPos) return null;
+  let wsStart = wordStart;
+  while (wsStart > 0 && isAsciiOrNbspWs(trimmed, wsStart - 1)) {
+    wsStart--;
+  }
+  if (wsStart === wordStart) return null;
+  return {
+    upper: trimmed.slice(wordStart, endPos).toUpperCase(),
+    wordStart,
+    wsStart,
+  };
+}
+
+/**
+ * Split trailing ORDER BY modifier (`ASC|DESC`, `NULLS FIRST|LAST`, or both)
+ * from a clause in O(N) without regex backtracking on whitespace runs.
+ */
+export function splitTrailingOrderByModifier(clause: string): {
+  base: string;
+  modifier: string;
+} {
+  const trimmed = clause.trimEnd();
+  const t1 = readTrailingWordBounds(trimmed, trimmed.length);
+  if (t1 === null) return { base: trimmed, modifier: "" };
+
+  let beforeWsStart = -1;
+  if (t1.upper === "ASC" || t1.upper === "DESC") {
+    beforeWsStart = t1.wsStart;
+  } else if (t1.upper === "FIRST" || t1.upper === "LAST") {
+    const t2 = readTrailingWordBounds(trimmed, t1.wsStart);
+    if (t2 !== null && t2.upper === "NULLS") {
+      beforeWsStart = t2.wsStart;
+      const t3 = readTrailingWordBounds(trimmed, t2.wsStart);
+      if (t3 !== null && (t3.upper === "ASC" || t3.upper === "DESC")) {
+        beforeWsStart = t3.wsStart;
+      }
+    }
+  }
+  if (beforeWsStart === -1) {
+    return { base: trimmed, modifier: "" };
+  }
+  return {
+    base: trimmed.slice(0, beforeWsStart),
+    modifier: trimmed.slice(beforeWsStart),
+  };
+}
+
+/** Strip trailing ORDER BY direction / NULLS modifiers without backtracking. */
+export function stripTrailingOrderByModifier(clause: string): string {
+  return splitTrailingOrderByModifier(clause).base.trimEnd();
+}
+
+const COLLATE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Extract trailing index column modifiers (`ASC|DESC` and `COLLATE <name>`)
+ * from a trimmed column definition in O(N) without regex backtracking.
+ */
+export function extractTrailingIndexModifiers(trimmed: string): {
+  working: string;
+  dirSuffix: string;
+  collateSuffix: string;
+} {
+  let working = trimmed;
+  let dirSuffix = "";
+  let collateSuffix = "";
+
+  const t1 = readTrailingWordBounds(working, working.length);
+  if (t1 !== null && (t1.upper === "ASC" || t1.upper === "DESC")) {
+    dirSuffix = ` ${t1.upper}`;
+    working = working.slice(0, t1.wsStart).trim();
+  }
+
+  const colNameTok = readTrailingWordBounds(working, working.length);
+  if (colNameTok !== null) {
+    const rawName = working.slice(colNameTok.wordStart);
+    if (COLLATE_NAME_RE.test(rawName)) {
+      const collateKwTok = readTrailingWordBounds(working, colNameTok.wsStart);
+      if (collateKwTok !== null && collateKwTok.upper === "COLLATE") {
+        collateSuffix = ` COLLATE ${rawName}`;
+        working = working.slice(0, collateKwTok.wsStart).trim();
+      }
+    }
+  }
+
+  if (dirSuffix === "") {
+    const t3 = readTrailingWordBounds(working, working.length);
+    if (t3 !== null && (t3.upper === "ASC" || t3.upper === "DESC")) {
+      dirSuffix = ` ${t3.upper}`;
+      working = working.slice(0, t3.wsStart).trim();
+    }
+  }
+
+  return { working, dirSuffix, collateSuffix };
+}

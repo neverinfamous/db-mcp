@@ -4,6 +4,7 @@
  */
 
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { splitTrailingOrderByModifier } from "../../../../../utils/sql-comments.js";
 
 /**
  * Pick a unique internal window alias that does not collide with projected table columns.
@@ -35,19 +36,12 @@ export async function tryResolveSingleOrderByColumn(
   try {
     return quoteSingleIdentifier(await validateCol(trimmed));
   } catch {
-    const match =
-      /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-        trimmed,
-      );
-    if (match === null || match.index === 0) return null;
-    const colPart = trimmed.slice(0, match.index).trim();
-    if (colPart === "") return null;
+    const splitMod = splitTrailingOrderByModifier(trimmed);
+    const colPart = splitMod.base.trim();
+    if (splitMod.modifier === "" || colPart === "") return null;
     try {
       const resolvedCol = await validateCol(colPart);
-      const mods = (match[1] ?? "")
-        .trim()
-        .replace(/\s+/g, " ")
-        .toUpperCase();
+      const mods = splitMod.modifier.trim().replace(/\s+/g, " ").toUpperCase();
       return `${quoteSingleIdentifier(resolvedCol)} ${mods}`;
     } catch {
       return null;

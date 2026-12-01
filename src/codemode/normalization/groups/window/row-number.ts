@@ -2,6 +2,7 @@
  * db-mcp - Window RowNumber Positional Normalizer
  */
 
+import { stripTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
@@ -39,9 +40,7 @@ function canSplitRowNumberTarget(nextArg: unknown, colPart: string, noNext: bool
 function preprocessRowNumberDotted(args: unknown[]): unknown[] {
   if (isWindowStringArray(args[0])) {
     const arr0 = extractWindowStringList(args[0]);
-    const firstColOnly = (arr0[0] ?? "")
-      .trim()
-      .replace(/\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i, "");
+    const firstColOnly = stripTrailingOrderByModifier(arr0[0] ?? "");
     const splitArr0 = splitUnquotedDottedWindowTarget(firstColOnly, true);
     if (splitArr0 !== null) {
       const cleanArg1 = typeof args[1] === "string" ? stripCleanToken(args[1]) : "";
@@ -53,9 +52,7 @@ function preprocessRowNumberDotted(args: unknown[]): unknown[] {
   }
   if (typeof args[0] === "string" && isBuiltinWindowSchema(args[0]) && isWindowStringArray(args[1])) {
     const arr1 = extractWindowStringList(args[1]);
-    const firstColOnly = (arr1[0] ?? "")
-      .trim()
-      .replace(/\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i, "");
+    const firstColOnly = stripTrailingOrderByModifier(arr1[0] ?? "");
     const splitArr1 = splitUnquotedDottedWindowTarget(firstColOnly, true);
     if (splitArr1 !== null) {
       return [`${stripCleanToken(args[0])}.${splitArr1.table}`, ...args.slice(1)];

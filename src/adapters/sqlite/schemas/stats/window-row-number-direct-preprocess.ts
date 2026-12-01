@@ -5,6 +5,11 @@
 
 import { z } from "zod";
 import { unquoteIdentifier } from "../../../../utils/index.js";
+import {
+  maskSqlQuotedSegments,
+  splitTrailingOrderByModifier,
+  stripTrailingOrderByModifier,
+} from "../../../../utils/sql-comments.js";
 import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
 import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 import {
@@ -148,9 +153,6 @@ const ROW_NUMBER_DIRECT_NULLABLE_FIELDS = [
   "whereClause",
 ] as const;
 
-export const ORDER_MODIFIER_SUFFIX_RE =
-  /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i;
-
 function stripBlankRowNumberAliases(obj: Record<string, unknown>): void {
   stripBlankGroup(obj, "table", ["tableName", "tbl", "name"]);
   stripBlankGroup(obj, "schema", ["database", "db", "alias"]);
@@ -184,36 +186,31 @@ export function deriveDirectRowNumberTableFromOrderBy(
   const rawOrder = obj["orderBy"].trim();
   if (rawOrder === "") return;
 
-  const maskedOrder = rawOrder.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    (m) => "x".repeat(m.length),
-  );
+  const maskedOrder = maskSqlQuotedSegments(rawOrder, (m) => "x".repeat(m.length));
   const commaIdx = maskedOrder.indexOf(",");
   if (commaIdx === -1) {
-    const colOnly = rawOrder.replace(ORDER_MODIFIER_SUFFIX_RE, "").trim();
-    const modMatch = ORDER_MODIFIER_SUFFIX_RE.exec(rawOrder);
+    const orderSplit = splitTrailingOrderByModifier(rawOrder);
+    const colOnly = orderSplit.base.trim();
     const splitCol =
       splitDottedRef(colOnly) ?? splitDottedRef(unquoteIdentifier(colOnly));
     if (splitCol !== null) {
       obj["table"] = splitCol.table;
-      obj["orderBy"] = `${splitCol.column}${modMatch?.[0] ?? ""}`;
+      obj["orderBy"] = `${splitCol.column}${orderSplit.modifier}`;
     }
     return;
   }
 
   const firstClause = rawOrder.slice(0, commaIdx).trim();
-  const firstColOnly = firstClause.replace(ORDER_MODIFIER_SUFFIX_RE, "").trim();
+  const firstColOnly = stripTrailingOrderByModifier(firstClause);
   const unquotedFirstClause = unquoteIdentifier(firstClause);
-  const unquotedFirstColOnly = unquotedFirstClause
-    .replace(ORDER_MODIFIER_SUFFIX_RE, "")
-    .trim();
+  const unquotedFirstColOnly = stripTrailingOrderByModifier(unquotedFirstClause);
   const splitFirst =
     splitDottedRef(firstColOnly) ?? splitDottedRef(unquotedFirstColOnly);
   if (splitFirst !== null) {
     obj["table"] = splitFirst.table;
     if (splitDottedRef(firstColOnly) === null) {
-      const modMatch = ORDER_MODIFIER_SUFFIX_RE.exec(unquotedFirstClause);
-      const rebuiltFirst = `${splitFirst.column}${modMatch?.[0] ?? ""}`;
+      const modSuffix = splitTrailingOrderByModifier(unquotedFirstClause).modifier;
+      const rebuiltFirst = `${splitFirst.column}${modSuffix}`;
       obj["orderBy"] = `${rebuiltFirst},${rawOrder.slice(commaIdx + 1)}`;
     }
   }

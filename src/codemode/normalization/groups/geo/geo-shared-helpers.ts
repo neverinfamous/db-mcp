@@ -6,6 +6,7 @@
  */
 
 import { splitQuotedCommaColumns } from "../../../../adapters/sqlite/schemas/geo.js";
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { DECIMAL_COORD_STR_REGEX, toGeoRecordOrNull } from "./distance.js";
 
@@ -167,10 +168,7 @@ export const isGeoSqlCondStr = (s: string): boolean => {
       // Fall through to unquoted SQL operator check
     }
   }
-  const unquoted = t.replace(
-    /"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]/g,
-    " ",
-  );
+  const unquoted = maskSqlQuotedSegments(t, " ");
   return /[=<>!()]|\b(?:is|in|like|glob|between|and|or|not)\b/i.test(unquoted);
 };
 

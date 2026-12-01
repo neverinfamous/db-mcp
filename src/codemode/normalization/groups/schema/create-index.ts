@@ -16,7 +16,7 @@ const isJsonArrayStr = (s: string): boolean => {
 };
 
 const isColumnListOrExpr = (s: string): boolean =>
-  /[(),]|\s+(?:ASC|DESC|COLLATE)\b/i.test(s.trim()) || isJsonArrayStr(s);
+  /[(),]|\s(?:ASC|DESC|COLLATE)\b/i.test(s.trim()) || isJsonArrayStr(s);
 
 const isColumnsArg = (v: unknown): boolean =>
   Array.isArray(v) || isSetOrMap(v) || (typeof v === "string" && isColumnListOrExpr(v));

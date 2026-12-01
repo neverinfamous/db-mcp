@@ -139,17 +139,179 @@ function maskLiteralsAndComments(sql: string): string {
   return out;
 }
 
-const PSEUDO_REF_REGEX =
-  /(?<![\p{L}\p{N}_$."'`\]])(NEW|OLD)\s*\.\s*(\*|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*)/giu;
+interface SqlPseudoToken {
+  kind: "word" | "quoted" | "punct" | "other";
+  text: string;
+  upper: string;
+  start: number;
+}
 
-/**
- * Table/CTE aliases named NEW/OLD (e.g. `FROM t AS new`, `JOIN t old`,
- * `FROM (SELECT 1) AS new`, or `WITH new AS (...)`) shadow the pseudo-row.
- * Plain `AS new` is NOT matched on its own so column aliases (`SELECT x AS new`)
- * and `CAST(x AS new)` cannot disable pseudo-row validation.
- */
-const PSEUDO_ALIAS_REGEX =
-  /(?:\b(?:FROM|JOIN)\s+(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s,()]+)(?:\s*\.\s*(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s,()]+))?\s+(?:AS\s+)?|\)\s*(?:AS\s+)?)(NEW|OLD)\b|\b(NEW|OLD)(?:\s*\([^)]*\))?\s+AS\s+(?:(?:NOT\s+)?MATERIALIZED\s+)?\(/giu;
+const PSEUDO_LOOKBEHIND_RE = /[\p{L}\p{N}_$."'`\]]/u;
+const PSEUDO_COL_WORD_RE = /^[\p{L}_][\p{L}\p{N}_$]*$/u;
+
+function isPseudoWordChar(ch: string): boolean {
+  const c = ch.charCodeAt(0);
+  if (
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    (c >= 48 && c <= 57) ||
+    c === 95 ||
+    c === 36
+  ) {
+    return true;
+  }
+  return c >= 128 && /[\p{L}\p{N}]/u.test(ch);
+}
+
+function findClosedPseudoDelim(
+  sql: string,
+  startIdx: number,
+  delim: string,
+  doubled: boolean,
+): number {
+  let j = startIdx;
+  while (j < sql.length) {
+    const idx = sql.indexOf(delim, j);
+    if (idx === -1) return -1;
+    if (doubled && sql[idx + 1] === delim) {
+      j = idx + 2;
+      continue;
+    }
+    return idx;
+  }
+  return -1;
+}
+
+function tokenizeMaskedPseudoSql(masked: string): SqlPseudoToken[] {
+  const tokens: SqlPseudoToken[] = [];
+  let i = 0;
+  let noDouble = false;
+  let noBacktick = false;
+  let noBracket = false;
+  while (i < masked.length) {
+    const ch = masked[i] ?? "";
+    const cc = masked.charCodeAt(i);
+    if (cc === 32 || (cc >= 9 && cc <= 13) || cc === 160) {
+      i++;
+      continue;
+    }
+    if ((ch === '"' && !noDouble) || (ch === "`" && !noBacktick) || (ch === "[" && !noBracket)) {
+      const close = findClosedPseudoDelim(masked, i + 1, ch === "[" ? "]" : ch, ch !== "[");
+      if (close !== -1) {
+        const text = masked.slice(i, close + 1);
+        tokens.push({ kind: "quoted", text, upper: text.toUpperCase(), start: i });
+        i = close + 1;
+        continue;
+      }
+      if (ch === '"') noDouble = true;
+      else if (ch === "`") noBacktick = true;
+      else noBracket = true;
+      tokens.push({ kind: "other", text: ch, upper: ch, start: i });
+      i++;
+      continue;
+    }
+    if (ch === "." || ch === "(" || ch === ")" || ch === "," || ch === "*") {
+      tokens.push({ kind: "punct", text: ch, upper: ch, start: i });
+      i++;
+      continue;
+    }
+    if (isPseudoWordChar(ch)) {
+      let end = i + 1;
+      while (end < masked.length && isPseudoWordChar(masked[end] ?? "")) end++;
+      const text = masked.slice(i, end);
+      tokens.push({ kind: "word", text, upper: text.toUpperCase(), start: i });
+      i = end;
+      continue;
+    }
+    tokens.push({ kind: "other", text: ch, upper: ch, start: i });
+    i++;
+  }
+  return tokens;
+}
+
+function skipNonWsIdentRun(tokens: SqlPseudoToken[], startIdx: number): number {
+  const first = tokens[startIdx];
+  if (first === undefined) return startIdx;
+  if (first.kind === "quoted") return startIdx + 1;
+  if (first.text === "," || first.text === "(" || first.text === ")" || first.text === ".") {
+    return startIdx;
+  }
+  let p = startIdx + 1;
+  while (p < tokens.length) {
+    const prev = tokens[p - 1];
+    const curr = tokens[p];
+    if (prev === undefined || curr === undefined) break;
+    const prevEnd = prev.start + prev.text.length;
+    if (curr.start !== prevEnd) break;
+    if (curr.text === "," || curr.text === "(" || curr.text === ")" || curr.text === ".") break;
+    p++;
+  }
+  return p;
+}
+
+function findNextCloseParenIdx(
+  tokens: SqlPseudoToken[],
+  fromIdx: number,
+  cursor: { nextClose: number },
+): number {
+  if (cursor.nextClose === -1) return -1;
+  if (cursor.nextClose >= fromIdx) return cursor.nextClose;
+  for (let j = fromIdx; j < tokens.length; j++) {
+    if (tokens[j]?.text === ")") {
+      cursor.nextClose = j;
+      return j;
+    }
+  }
+  cursor.nextClose = -1;
+  return -1;
+}
+
+function collectShadowedPseudoRows(tokens: SqlPseudoToken[]): Set<string> {
+  const shadowed = new Set<string>();
+  const parenCursor = { nextClose: -2 };
+  for (let k = 0; k < tokens.length; k++) {
+    const tok = tokens[k];
+    if (tok === undefined) continue;
+    if (tok.kind === "word" && (tok.upper === "FROM" || tok.upper === "JOIN")) {
+      let p = skipNonWsIdentRun(tokens, k + 1);
+      if (p === k + 1) continue;
+      if (tokens[p]?.text === ".") {
+        const p2 = skipNonWsIdentRun(tokens, p + 1);
+        if (p2 === p + 1) continue;
+        p = p2;
+      }
+      if (tokens[p]?.kind === "word" && tokens[p]?.upper === "AS") p++;
+      const aliasTok = tokens[p];
+      if (aliasTok?.kind === "word" && (aliasTok.upper === "NEW" || aliasTok.upper === "OLD")) {
+        shadowed.add(aliasTok.upper);
+      }
+      continue;
+    }
+    if (tok.text === ")") {
+      let p = k + 1;
+      if (tokens[p]?.kind === "word" && tokens[p]?.upper === "AS") p++;
+      const aliasTok = tokens[p];
+      if (aliasTok?.kind === "word" && (aliasTok.upper === "NEW" || aliasTok.upper === "OLD")) {
+        shadowed.add(aliasTok.upper);
+      }
+      continue;
+    }
+    if (tok.kind === "word" && (tok.upper === "NEW" || tok.upper === "OLD")) {
+      let p = k + 1;
+      if (tokens[p]?.text === "(") {
+        const closeIdx = findNextCloseParenIdx(tokens, p + 1, parenCursor);
+        if (closeIdx === -1) continue;
+        p = closeIdx + 1;
+      }
+      if (tokens[p]?.kind !== "word" || tokens[p]?.upper !== "AS") continue;
+      p++;
+      if (tokens[p]?.kind === "word" && tokens[p]?.upper === "NOT") p++;
+      if (tokens[p]?.kind === "word" && tokens[p]?.upper === "MATERIALIZED") p++;
+      if (tokens[p]?.text === "(") shadowed.add(tok.upper);
+    }
+  }
+  return shadowed;
+}
 
 /**
  * Extract `NEW.<col>` / `OLD.<col>` references from trigger SQL, ignoring
@@ -157,22 +319,23 @@ const PSEUDO_ALIAS_REGEX =
  */
 export function extractPseudoRowReferences(sql: string): PseudoRowReference[] {
   const masked = maskLiteralsAndComments(sql);
-  const shadowed = new Set<string>();
-  for (const m of masked.matchAll(PSEUDO_ALIAS_REGEX)) {
-    const alias = m[1] ?? m[2];
-    if (alias !== undefined) shadowed.add(alias.toUpperCase());
-  }
+  const tokens = tokenizeMaskedPseudoSql(masked);
+  const shadowed = collectShadowedPseudoRows(tokens);
   const refs: PseudoRowReference[] = [];
-  for (const m of masked.matchAll(PSEUDO_REF_REGEX)) {
-    const pseudoRaw = m[1];
-    const colRaw = m[2];
-    if (pseudoRaw === undefined || colRaw === undefined) continue;
-    const pseudo: PseudoRow = pseudoRaw.toUpperCase() === "NEW" ? "NEW" : "OLD";
+  for (let k = 0; k + 2 < tokens.length; k++) {
+    const t0 = tokens[k];
+    const t1 = tokens[k + 1];
+    const t2 = tokens[k + 2];
+    if (t0 === undefined || t1 === undefined || t2 === undefined) continue;
+    if (t0.kind !== "word" || (t0.upper !== "NEW" && t0.upper !== "OLD")) continue;
+    if (t0.start > 0 && PSEUDO_LOOKBEHIND_RE.test(masked[t0.start - 1] ?? "")) continue;
+    if (t1.text !== ".") continue;
+    const pseudo: PseudoRow = t0.upper === "NEW" ? "NEW" : "OLD";
     if (shadowed.has(pseudo)) continue;
-    if (colRaw === "*") {
+    if (t2.text === "*") {
       refs.push({ pseudo, column: "*", isWildcard: true });
-    } else {
-      refs.push({ pseudo, column: unquoteIdentifier(colRaw) });
+    } else if (t2.kind === "quoted" || (t2.kind === "word" && PSEUDO_COL_WORD_RE.test(t2.text))) {
+      refs.push({ pseudo, column: unquoteIdentifier(t2.text) });
     }
   }
   return refs;

@@ -11,6 +11,11 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
+import {
+  maskSqlQuotedSegments,
+  splitTrailingOrderByModifier,
+  stripTrailingOrderByModifier,
+} from "../../../../utils/sql-comments.js";
 import { statsNullToUndefined } from "./basic-count-preprocess.js";
 import { coerceStatsNumber, isUnsetIdent } from "./percentile-corr-coercion.js";
 import {
@@ -96,10 +101,7 @@ export function deriveWindowTableFromOrderBy(
     return;
   }
   const rawOrder = obj["orderBy"].trim();
-  const maskedOrder = rawOrder.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    (m) => "x".repeat(m.length),
-  );
+  const maskedOrder = maskSqlQuotedSegments(rawOrder, (m) => "x".repeat(m.length));
   const commaIdx = maskedOrder.indexOf(",");
   if (commaIdx === -1) {
     const splitOrder = splitRowNumberDottedRef(rawOrder);
@@ -120,15 +122,9 @@ export function deriveWindowTableFromOrderBy(
   }
 
   const firstClause = rawOrder.slice(0, commaIdx).trim();
-  const firstColOnly = firstClause.replace(
-    /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-    "",
-  );
+  const firstColOnly = stripTrailingOrderByModifier(firstClause);
   const unquotedFirstClause = unquoteIdentifier(firstClause);
-  const unquotedFirstColOnly = unquotedFirstClause.replace(
-    /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-    "",
-  );
+  const unquotedFirstColOnly = stripTrailingOrderByModifier(unquotedFirstClause);
   const splitFirst =
     splitRowNumberDottedRef(firstColOnly) ??
     splitRowNumberDottedRef(unquotedFirstColOnly);
@@ -144,11 +140,8 @@ export function deriveWindowTableFromOrderBy(
         ? qualifyBuiltinSchemaPrefix(rawTableStr, splitFirst.table)
         : splitFirst.table;
     if (splitRowNumberDottedRef(firstColOnly) === null) {
-      const modMatch =
-        /(\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i.exec(
-          unquotedFirstClause,
-        );
-      const rebuiltFirst = `${splitFirst.column}${modMatch?.[1] ?? ""}`;
+      const modSuffix = splitTrailingOrderByModifier(unquotedFirstClause).modifier;
+      const rebuiltFirst = `${splitFirst.column}${modSuffix}`;
       obj["orderBy"] = `${rebuiltFirst},${rawOrder.slice(commaIdx + 1)}`;
     }
   }

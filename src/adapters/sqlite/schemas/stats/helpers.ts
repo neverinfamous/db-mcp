@@ -7,6 +7,10 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import {
+  maskSqlQuotedSegments,
+  splitTrailingOrderByModifier,
+} from "../../../../utils/sql-comments.js";
 import { isSetLike } from "../schema-container-guards.js";
 
 export const unwrapTableAndSchemaTargets = (
@@ -155,29 +159,27 @@ export const appendOrderDirection = (orderBy: unknown, dir: unknown): unknown =>
   }
   const trimmedOrder = orderBy.trim();
   if (trimmedOrder === "") return orderBy;
-  const maskedOrder = trimmedOrder.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    "col",
-  );
+  const maskedOrder = maskSqlQuotedSegments(trimmedOrder, "col");
+  const { base: orderBase, modifier: orderMod } = splitTrailingOrderByModifier(maskedOrder);
+  const hasOrderMod = orderBase.length > 0 && orderMod !== "";
+  const modUpper = orderMod.trimStart().toUpperCase();
   if (
     maskedOrder.includes(",") ||
-    /\S+\s+(?:asc|desc)\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder)
+    (hasOrderMod && (modUpper.startsWith("ASC ") || modUpper.startsWith("DESC ")))
   ) {
     return orderBy;
   }
   const upperDir = cleanDir.replace(/\s+/g, " ").toUpperCase();
-  if (/\S+\s+(?:asc|desc)\s*$/i.test(maskedOrder)) {
+  if (hasOrderMod && (modUpper === "ASC" || modUpper === "DESC")) {
     if (/^NULLS\s+(?:FIRST|LAST)$/i.test(upperDir)) {
       return `${trimmedOrder} ${upperDir}`;
     }
     return orderBy;
   }
-  if (/\S+\s+nulls\s+(?:first|last)\s*$/i.test(maskedOrder)) {
-    if (/^(?:asc|desc)$/i.test(upperDir)) {
-      return trimmedOrder.replace(
-        /\s+(nulls\s+(?:first|last))\s*$/i,
-        ` ${upperDir} $1`,
-      );
+  if (hasOrderMod && modUpper.startsWith("NULLS")) {
+    if (/^(?:ASC|DESC)$/i.test(upperDir)) {
+      const rawSplit = splitTrailingOrderByModifier(trimmedOrder);
+      return `${rawSplit.base} ${upperDir} ${rawSplit.modifier.trimStart()}`;
     }
     return orderBy;
   }

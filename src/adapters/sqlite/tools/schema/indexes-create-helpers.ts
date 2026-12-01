@@ -43,7 +43,7 @@ export function isCandidateTableColumn(
   schemaName: string,
 ): boolean {
   const trimmedCand = rawCand.trim();
-  if (!isEntirelyQuotedIdentifier(trimmedCand) && /[(),]|\s+(?:ASC|DESC|COLLATE)\b/i.test(trimmedCand)) {
+  if (!isEntirelyQuotedIdentifier(trimmedCand) && /[(),]|\s(?:ASC|DESC|COLLATE)\b/i.test(trimmedCand)) {
     return true;
   }
   try {

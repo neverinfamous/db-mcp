@@ -10,6 +10,7 @@ import {
   unquoteIdentifier,
   validateSafeExpression,
 } from "../../../../utils/index.js";
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import {
   preprocessTableParams,
   validateConvenienceTableExists,
@@ -157,8 +158,7 @@ export function isWhereLikeSqlString(val: string): boolean {
   const trimmed = val.trim();
   if (/^\s*case\b[\s\S]*\bend\s*$/i.test(trimmed)) return false;
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) return true;
-  const unquoted = trimmed
-    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " ")
+  const unquoted = maskSqlQuotedSegments(trimmed, " ")
     .replace(/->>?/g, " ");
   return /[=<>!;]|--|\/\*|\s(?:is|in|like|glob|between|and|or|not)\s|^\s*not\s/i.test(
     unquoted,

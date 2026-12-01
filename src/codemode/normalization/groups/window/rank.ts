@@ -2,6 +2,7 @@
  * db-mcp - Window Rank Positional Normalizer
  */
 
+import { stripTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
@@ -58,10 +59,7 @@ function normalizeDottedListFirstCol(listArg: unknown): {
 } | null {
   const arr = extractWindowStringList(listArg);
   const rawFirst = (arr[0] ?? "").trim();
-  const firstColOnly = rawFirst.replace(
-    /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-    "",
-  );
+  const firstColOnly = stripTrailingOrderByModifier(rawFirst);
   const splitCol =
     splitUnquotedDottedWindowTarget(firstColOnly, true) ??
     splitUnquotedDottedWindowTarget(rawFirst, true);

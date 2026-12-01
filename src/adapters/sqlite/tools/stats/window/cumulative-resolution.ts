@@ -17,6 +17,7 @@ import {
 import { resolveValueColumnWindowTarget } from "./value-column-resolution.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
+import { splitTrailingOrderByModifier } from "../../../../../utils/sql-comments.js";
 import { isBlankIdentifierValue } from "../../../../../utils/zod-helpers.js";
 import {
   preprocessWindowMovingAvgDirectBase,
@@ -32,9 +33,6 @@ import {
   prepareCodeModeStatsCumulativeCandidate,
   recoverStatsCumulativeExplicitSchemaErr,
 } from "./cumulative-recovery.js";
-
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
 
 export interface PreparedCumulativePreSplit {
   unsplitTableCandidate: string | undefined;
@@ -110,11 +108,10 @@ export async function prepareDirectStatsCumulativeCandidate(
       !isBlankIdentifierValue(directPre["orderBy"])
     ) {
       const trimmed = directPre["orderBy"].trim();
-      const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-      const modSuffix = modMatch?.[1];
-      const baseRef = modMatch
-        ? trimmed.slice(0, modMatch.index).trim()
-        : trimmed;
+      const modSplit = splitTrailingOrderByModifier(trimmed);
+      const modSuffix =
+        modSplit.modifier !== "" ? modSplit.modifier.trimStart() : undefined;
+      const baseRef = modSuffix !== undefined ? modSplit.base.trim() : trimmed;
       const split = await resolveDottedWithOptionalSchema(
         adapter,
         baseRef,

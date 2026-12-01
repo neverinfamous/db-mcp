@@ -194,7 +194,7 @@ const isArrayAppendOmittedPath = (args: readonly unknown[]): boolean => {
       (args[3].trim().startsWith("[") &&
         args[3].trim().endsWith("]") &&
         args[3].includes("{"))) ||
-      /(?:[=<>!]|(?:\s+(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s+))/i.test(
+      /(?:[=<>!]|(?:\s(?:IS|IN|LIKE|GLOB|BETWEEN|AND|OR)\s))/i.test(
         args[3],
       ));
   const hasValidFifthArgForOmittedPath =

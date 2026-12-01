@@ -2,6 +2,7 @@
  * db-mcp - JSON groupObject Positional Normalizer
  */
 
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import type { PositionalNormalizationState } from "../../types.js";
 import {
@@ -31,8 +32,7 @@ const isSqlConditionStr = (val: unknown): boolean => {
   if (typeof val !== "string" || /^\s*case\b[\s\S]*\bend\s*$/i.test(val)) {
     return false;
   }
-  const unquoted = val
-    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, " ")
+  const unquoted = maskSqlQuotedSegments(val, " ")
     .replace(/->>?/g, " ");
   return /[=<>!;]|--|\/\*|\s(?:is|in|like|glob|between|and|or|not)\s|^\s*not\s/i.test(
     unquoted,

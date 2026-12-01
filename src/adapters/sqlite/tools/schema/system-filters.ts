@@ -5,6 +5,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
+import { extractTrailingIndexModifiers } from "../../../../utils/sql-comments.js";
 import { validateSafeExpression } from "../../../../utils/validate-json-path.js";
 import { extractVirtualTableModule } from "../virtual/helpers.js";
 import type { ReadAdapter } from "./schema-resolution.js";
@@ -217,33 +218,7 @@ function extractIndexColumnModifiers(trimmed: string): {
   dirSuffix: string;
   collateSuffix: string;
 } {
-  let working = trimmed;
-  let dirSuffix = "";
-  let collateSuffix = "";
-
-  const dirMatch = /^(.*?)\s+(ASC|DESC)$/i.exec(working);
-  if (dirMatch?.[1] !== undefined && dirMatch[2] !== undefined) {
-    working = dirMatch[1].trim();
-    dirSuffix = ` ${dirMatch[2].toUpperCase()}`;
-  }
-
-  const collateMatch = /^(.*?)\s+COLLATE\s+([A-Za-z_][A-Za-z0-9_]*)$/i.exec(
-    working,
-  );
-  if (collateMatch?.[1] !== undefined && collateMatch[2] !== undefined) {
-    working = collateMatch[1].trim();
-    collateSuffix = ` COLLATE ${collateMatch[2]}`;
-  }
-
-  if (dirSuffix === "") {
-    const dirMatch2 = /^(.*?)\s+(ASC|DESC)$/i.exec(working);
-    if (dirMatch2?.[1] !== undefined && dirMatch2[2] !== undefined) {
-      working = dirMatch2[1].trim();
-      dirSuffix = ` ${dirMatch2[2].toUpperCase()}`;
-    }
-  }
-
-  return { working, dirSuffix, collateSuffix };
+  return extractTrailingIndexModifiers(trimmed);
 }
 
 function resolveQuotedIndexColumn(

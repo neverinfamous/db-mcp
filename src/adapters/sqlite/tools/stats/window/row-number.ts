@@ -18,6 +18,7 @@ import type {
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { splitTrailingOrderByModifier } from "../../../../../utils/sql-comments.js";
 import {
   formatHandlerError,
   ResourceNotFoundError,
@@ -39,9 +40,6 @@ import {
 } from "../../../schemas/stats/advanced.js";
 import { WindowRowNumberOutputSchema } from "../../../schemas/native.js";
 
-const ORDER_MODIFIER_RE =
-  /\s+((?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST)))\s*$/i;
-
 async function splitRowNumberOrderRefWithDb(
   adapter: SqliteAdapter,
   rawVal: string,
@@ -49,11 +47,10 @@ async function splitRowNumberOrderRefWithDb(
   allowSwapped: boolean,
 ): Promise<{ table: string; column: string } | null> {
   const trimmed = rawVal.trim();
-  const modMatch = ORDER_MODIFIER_RE.exec(trimmed);
-  const modSuffix = modMatch?.[1];
-  const baseRef = modMatch
-    ? trimmed.slice(0, modMatch.index).trim()
-    : trimmed;
+  const modSplit = splitTrailingOrderByModifier(trimmed);
+  const modSuffix =
+    modSplit.modifier !== "" ? modSplit.modifier.trimStart() : undefined;
+  const baseRef = modSuffix !== undefined ? modSplit.base.trim() : trimmed;
   const dbSplit = await resolveDottedWithOptionalSchema(
     adapter,
     baseRef,
@@ -229,11 +226,10 @@ async function resolveRowNumberSchemaOrDotted(
     );
     if (!exists) {
       const rawOrder = input.orderBy.trim();
-      const modMatch = ORDER_MODIFIER_RE.exec(rawOrder);
-      const modSuffix = modMatch?.[1];
-      const baseOrder = modMatch
-        ? rawOrder.slice(0, modMatch.index).trim()
-        : rawOrder;
+      const modSplit = splitTrailingOrderByModifier(rawOrder);
+      const modSuffix =
+        modSplit.modifier !== "" ? modSplit.modifier.trimStart() : undefined;
+      const baseOrder = modSuffix !== undefined ? modSplit.base.trim() : rawOrder;
       const recomb = await resolveDottedTableAndColumn(
         adapter,
         `${input.table}.${baseOrder}`,

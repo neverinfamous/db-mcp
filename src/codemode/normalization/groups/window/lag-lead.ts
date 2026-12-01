@@ -2,6 +2,7 @@
  * db-mcp - Window Lag/Lead Positional Normalizer
  */
 
+import { stripTrailingOrderByModifier } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { isBinaryOrDateValue } from "../../primitives.js";
 import type { PositionalNormalizationState } from "../../types.js";
@@ -147,10 +148,7 @@ function preprocessLagLeadDottedArgs(initialArgs: unknown[]): {
   if (initialArgs.length >= 2 && isWindowStringArray(initialArgs[1])) {
     const arr1 = extractWindowStringList(initialArgs[1]);
     const rawFirst = (arr1[0] ?? "").trim();
-    const firstColOnly = rawFirst.replace(
-      /\s+(?:(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?|NULLS\s+(?:FIRST|LAST))\s*$/i,
-      "",
-    );
+    const firstColOnly = stripTrailingOrderByModifier(rawFirst);
     const splitArr1 =
       splitUnquotedDottedWindowTarget(firstColOnly, true) ??
       splitUnquotedDottedWindowTarget(rawFirst, true);

@@ -6,6 +6,11 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
+import {
+  maskSqlQuotedSegments,
+  splitSqlByUnquotedComma,
+  tokenizeSqlSpaceAware,
+} from "../../../../../utils/sql-comments.js";
 import { ValidationError } from "../../../../../utils/errors/index.js";
 import {
   pickSafeWindowAlias,
@@ -133,10 +138,7 @@ export async function sanitizePartitionBy(
     );
     if (directSingle !== null) return directSingle;
   }
-  const masked = partitionBy.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    "col",
-  );
+  const masked = maskSqlQuotedSegments(partitionBy, "col");
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -148,11 +150,7 @@ export async function sanitizePartitionBy(
     );
   }
 
-  const columns = (
-    partitionBy.match(
-      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
-    ) ?? []
-  )
+  const columns = splitSqlByUnquotedComma(partitionBy)
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -281,12 +279,7 @@ async function resolveOrderByPart(
   table?: string,
   allowSwappedSchema = false,
 ): Promise<string | typeof RETRY_QUOTED_SINGLE | null> {
-  const tokens =
-    part
-      .trim()
-      .match(
-        /(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|\S)+/g,
-      ) ?? [];
+  const tokens = tokenizeSqlSpaceAware(part.trim());
   const firstToken = tokens[0];
   if (!firstToken) return null;
 
@@ -398,10 +391,7 @@ export async function sanitizeOrderByExpr(
     );
     if (directSingle !== null) return directSingle;
   }
-  const masked = orderBy.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    "col",
-  );
+  const masked = maskSqlQuotedSegments(orderBy, "col");
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -413,10 +403,7 @@ export async function sanitizeOrderByExpr(
     );
   }
 
-  const parts =
-    orderBy.match(
-      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
-    ) ?? [];
+  const parts = splitSqlByUnquotedComma(orderBy);
   return stepOrderByParts(
     parts,
     0,
