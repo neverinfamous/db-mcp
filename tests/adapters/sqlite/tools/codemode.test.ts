@@ -14,7 +14,12 @@ import {
 import {
   type ExecutionAbortState,
   wrapBindingsWithExecutionAbort,
+  wrapSingleApiBinding,
 } from "../../../../src/adapters/sqlite/tools/codemode-execution-guard.js";
+import {
+  isTrustedRpcInvocation,
+  runWithTrustedRpcInvocation,
+} from "../../../../src/codemode/api-binding-helpers.js";
 import { createSqliteApi } from "../../../../src/codemode/api.js";
 import type { ToolDefinition } from "../../../../src/types/index.js";
 
@@ -660,5 +665,21 @@ describe("wrapBindingsWithExecutionAbort", () => {
     await expect(inFlightPromise).resolves.toEqual({ success: true, rows: [] });
     expect(abortState.inFlight).toBe(0);
     expect(drained).toBe(true);
+  });
+
+  it("preserves trusted RPC depth across wrapSingleApiBinding synchronous entry", async () => {
+    const abortState: ExecutionAbortState = { aborted: false, inFlight: 0 };
+    let trustedInsideSyncEntry = false;
+    const wrapped = wrapSingleApiBinding(() => {
+      trustedInsideSyncEntry = isTrustedRpcInvocation();
+      return Promise.resolve({ success: true });
+    }, abortState);
+
+    expect(isTrustedRpcInvocation()).toBe(false);
+    const out = await runWithTrustedRpcInvocation(() => wrapped({ query: "SELECT 1" }));
+    expect(trustedInsideSyncEntry).toBe(true);
+    expect(isTrustedRpcInvocation()).toBe(false);
+    expect(out).toEqual({ success: true });
+    expect(abortState.inFlight).toBe(0);
   });
 });

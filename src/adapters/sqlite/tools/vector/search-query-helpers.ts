@@ -179,6 +179,7 @@ export async function resolveSearchReturnColumns(
 export interface ScoredSearchEntry {
   row: Record<string, unknown>;
   index: number;
+  rowid?: number | bigint;
   similarity: number;
   distance: number;
   rawSimilarity: number;
@@ -219,9 +220,13 @@ function scoreRowRange(
       if (maxDistance !== undefined && roundedDistance > maxDistance) {
         continue;
       }
+      const scanRowid = row["__mcp_scan_rowid__"];
       scored.push({
         row,
         index: i,
+        ...(typeof scanRowid === "number" || typeof scanRowid === "bigint"
+          ? { rowid: scanRowid }
+          : {}),
         similarity: roundedSimilarity,
         distance: roundedDistance,
         rawSimilarity: similarity,

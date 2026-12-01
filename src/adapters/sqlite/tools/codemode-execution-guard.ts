@@ -72,9 +72,17 @@ export function wrapSingleApiBinding(
       );
     }
     abortState.inFlight++;
-    return Promise.resolve()
-      .then(() => origFn(...args))
-      .finally(() => {
+    // Invoke origFn synchronously so runWithTrustedRpcInvocation()'s stack depth
+    // stays active on entry, avoiding microtask bypass of hasForbiddenKeyFast.
+    let resultPromise: Promise<unknown>;
+    try {
+      resultPromise = Promise.resolve(origFn(...args));
+    } catch (err: unknown) {
+      resultPromise = Promise.reject(
+        err instanceof Error ? err : new Error(String(err)),
+      );
+    }
+    return resultPromise.finally(() => {
       abortState.inFlight--;
       if (abortState.aborted && abortState.inFlight === 0 && abortState.onDrain) {
         const cb = abortState.onDrain;

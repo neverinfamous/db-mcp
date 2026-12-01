@@ -202,6 +202,26 @@ export async function tryApplySwappedTarget(
   return true;
 }
 
+function applyRecoveredColumnsToRow(
+  row: Record<string, unknown>,
+  textRow: Record<string, unknown> | undefined,
+  unsafeIntCols: string[],
+): void {
+  if (!textRow) return;
+  for (let idx = 0; idx < unsafeIntCols.length; idx++) {
+    const colName = unsafeIntCols[idx];
+    const textVal = textRow[`__mcp_u_${String(idx)}`];
+    if (
+      colName !== undefined &&
+      typeof row[colName] === "number" &&
+      !Number.isSafeInteger(row[colName]) &&
+      typeof textVal === "string"
+    ) {
+      row[colName] = textVal;
+    }
+  }
+}
+
 function applyRecoveredTextColumns(
   rows: Record<string, unknown>[],
   rowIndices: WeakMap<Record<string, unknown>, number>,
@@ -211,20 +231,84 @@ function applyRecoveredTextColumns(
   for (const row of rows) {
     const rowIdx = rowIndices.get(row);
     const textRow = rowIdx !== undefined ? textRows[rowIdx] : undefined;
-    if (!textRow) continue;
-    for (let idx = 0; idx < unsafeIntCols.length; idx++) {
-      const colName = unsafeIntCols[idx];
-      const textVal = textRow[`__mcp_u_${String(idx)}`];
-      if (
-        colName !== undefined &&
-        typeof row[colName] === "number" &&
-        !Number.isSafeInteger(row[colName]) &&
-        typeof textVal === "string"
-      ) {
-        row[colName] = textVal;
-      }
+    applyRecoveredColumnsToRow(row, textRow, unsafeIntCols);
+  }
+}
+
+function applyRecoveredTextColumnsByRowid(
+  unsafeRows: Record<string, unknown>[],
+  rowIds: WeakMap<Record<string, unknown>, number | bigint>,
+  textRows: Record<string, unknown>[],
+  unsafeIntCols: string[],
+): void {
+  const byRowid = new Map<string, Record<string, unknown>>();
+  for (const tr of textRows) {
+    const rid = tr["__mcp_rec_rowid__"];
+    if (typeof rid === "number" || typeof rid === "bigint") {
+      byRowid.set(String(rid), tr);
     }
   }
+  for (const row of unsafeRows) {
+    const rid = rowIds.get(row);
+    const textRow = rid !== undefined ? byRowid.get(String(rid)) : undefined;
+    applyRecoveredColumnsToRow(row, textRow, unsafeIntCols);
+  }
+}
+
+async function recoverUnsafeIntColumnsByRowids(
+  adapter: SqliteAdapter,
+  table: string,
+  selectTextCols: string,
+  unsafeRows: Record<string, unknown>[],
+  rowIds: WeakMap<Record<string, unknown>, number | bigint>,
+  targetRowIds: (number | bigint)[],
+  unsafeIntCols: string[],
+): Promise<void> {
+  const CHUNK_SIZE = 500;
+  const batches: (number | bigint)[][] = [];
+  for (let i = 0; i < targetRowIds.length; i += CHUNK_SIZE) {
+    batches.push(targetRowIds.slice(i, i + CHUNK_SIZE));
+  }
+  const results = await Promise.all(
+    batches.map(async (batch) => {
+      const placeholders = batch.map(() => "?").join(", ");
+      const res = await adapter.executeReadQuery(
+        `SELECT rowid AS __mcp_rec_rowid__, ${selectTextCols} FROM ${table} WHERE rowid IN (${placeholders})`,
+        batch,
+      );
+      return res.rows ?? [];
+    }),
+  );
+  const allTextRows = results.flat();
+  applyRecoveredTextColumnsByRowid(unsafeRows, rowIds, allTextRows, unsafeIntCols);
+}
+
+function collectUnsafeIntFields(
+  rows: Record<string, unknown>[],
+  vectorAlias: string,
+  expectedVectorCol: string,
+): { unsafeIntColSet: Set<string>; unsafeRows: Record<string, unknown>[] } {
+  const unsafeIntColSet = new Set<string>();
+  const unsafeRows: Record<string, unknown>[] = [];
+  for (const row of rows) {
+    let rowHasUnsafe = false;
+    for (const [k, v] of Object.entries(row)) {
+      if (
+        k !== vectorAlias &&
+        k !== "_similarity" &&
+        k !== "_distance" &&
+        k.toLowerCase() !== expectedVectorCol &&
+        typeof v === "number" &&
+        Number.isInteger(v) &&
+        !Number.isSafeInteger(v)
+      ) {
+        unsafeIntColSet.add(k);
+        rowHasUnsafe = true;
+      }
+    }
+    if (rowHasUnsafe) unsafeRows.push(row);
+  }
+  return { unsafeIntColSet, unsafeRows };
 }
 
 export async function recoverUnsafeIntTextColumns(
@@ -237,23 +321,13 @@ export async function recoverUnsafeIntTextColumns(
   vectorAlias: string,
   expectedVectorCol: string,
   baseSelectClause?: string,
+  rowIds?: WeakMap<Record<string, unknown>, number | bigint>,
 ): Promise<void> {
-  const unsafeIntColSet = new Set<string>();
-  for (const row of rows) {
-    for (const [k, v] of Object.entries(row)) {
-      if (
-        k !== vectorAlias &&
-        k !== "_similarity" &&
-        k !== "_distance" &&
-        k.toLowerCase() !== expectedVectorCol &&
-        typeof v === "number" &&
-        Number.isInteger(v) &&
-        !Number.isSafeInteger(v)
-      ) {
-        unsafeIntColSet.add(k);
-      }
-    }
-  }
+  const { unsafeIntColSet, unsafeRows } = collectUnsafeIntFields(
+    rows,
+    vectorAlias,
+    expectedVectorCol,
+  );
   if (unsafeIntColSet.size === 0) return;
 
   try {
@@ -264,8 +338,34 @@ export async function recoverUnsafeIntTextColumns(
           `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`,
       )
       .join(", ");
-    // [INVARIANT] Match the main query's SELECT column footprint so SQLite
-    // cannot pick a covering index scan in a different row order.
+
+    if (rowIds !== undefined) {
+      const targetRowIdSet = new Set<number | bigint>();
+      let allHaveRowId = true;
+      for (const row of unsafeRows) {
+        const rid = rowIds.get(row);
+        if (rid === undefined) {
+          allHaveRowId = false;
+          break;
+        }
+        targetRowIdSet.add(rid);
+      }
+      if (allHaveRowId && targetRowIdSet.size > 0) {
+        await recoverUnsafeIntColumnsByRowids(
+          adapter,
+          table,
+          selectTextCols,
+          unsafeRows,
+          rowIds,
+          Array.from(targetRowIdSet),
+          unsafeIntCols,
+        );
+        return;
+      }
+    }
+
+    // [INVARIANT] Fallback for WITHOUT ROWID tables: match the main query's
+    // SELECT column footprint so SQLite uses a consistent scan order.
     const selectClause =
       baseSelectClause !== undefined
         ? `${baseSelectClause}, ${selectTextCols}`

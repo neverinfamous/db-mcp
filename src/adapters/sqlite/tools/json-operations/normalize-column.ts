@@ -16,8 +16,6 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
-import { logger } from "../../../../utils/logger/index.js";
-import { redactString } from "../../../../utils/redaction.js";
 import {
   formatHandlerError,
   ValidationError,
@@ -31,70 +29,23 @@ import {
 } from "../core/convenience-schemas.js";
 import {
   collectNormalizedRowUpdates,
+  ensureNormalizeTxnStarted,
   executeNormalizedColumnBatch,
+  finishNormalizeTxn,
   type BatchExecutionCounts,
+  type LazyNormalizeTxnState,
 } from "./normalize-column-batch.js";
 import {
+  NORMALIZE_READ_CHUNK_SIZE,
+  buildNormalizeChunkQuery,
   buildNormalizeSelectQuery,
+  extractLastNormalizeRowid,
   parseNormalizeColumnParams,
   resolveAndValidateNormalizeTarget,
   validateNormalizeOccVersion,
+  type NormalizeChunkCursor,
+  type NormalizeSelectQueryPlan,
 } from "./normalize-column-helpers.js";
-
-let normalizeSavepointCounter = 0;
-
-async function executeNormalizeUpdatesAtomically<T>(
-  adapter: SqliteAdapter,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const isTxnSupported = adapter.getCapabilities?.().transactions ?? false;
-  let inTxn = false;
-  let savepointName = "";
-  if (isTxnSupported) {
-    try {
-      await adapter.executeWriteQuery("BEGIN IMMEDIATE;");
-      inTxn = true;
-    } catch {
-      savepointName = `norm_col_${String(Date.now())}_${String(++normalizeSavepointCounter)}`;
-      await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-    }
-  } else {
-    savepointName = `norm_col_${String(Date.now())}_${String(++normalizeSavepointCounter)}`;
-    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-  }
-
-  try {
-    const out = await fn();
-    if (inTxn) {
-      await adapter.executeWriteQuery("COMMIT;");
-    } else {
-      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-    }
-    return out;
-  } catch (error: unknown) {
-    const logRollbackFailure =
-      (op: string) =>
-      (err: unknown): void => {
-        logger.warning(
-          `Failed ${op} during normalize-column cleanup: ${redactString(err instanceof Error ? err.message : String(err))}`,
-          { module: "SQLITE", operation: "normalizeColumn" },
-        );
-      };
-    if (inTxn) {
-      await adapter
-        .executeWriteQuery("ROLLBACK;")
-        .catch(logRollbackFailure("ROLLBACK"));
-    } else {
-      await adapter
-        .executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`)
-        .catch(logRollbackFailure(`ROLLBACK TO SAVEPOINT ${savepointName}`));
-      await adapter
-        .executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`)
-        .catch(logRollbackFailure(`RELEASE SAVEPOINT ${savepointName}`));
-    }
-    throw error;
-  }
-}
 
 async function runNormalizeBatchPair(
   adapter: SqliteAdapter,
@@ -154,86 +105,169 @@ async function runNormalizeBatchPair(
   return { jsonbBatchRes, textBatchRes, firstError };
 }
 
-async function executeNormalizeBatches(
-  adapter: SqliteAdapter,
-  input: JsonNormalizeColumnInput,
-  resolvedTarget: { safeTable: string },
-  target: { safeColumn: string; isStrictBlob: boolean },
-  rows: Record<string, unknown>[],
-  idColumns: string[],
-  unshadowedRowid: string | undefined,
-): Promise<Record<string, unknown>> {
-  const collected = collectNormalizedRowUpdates({
-    rows,
-    idColumns,
-    outputFormat: input.outputFormat,
-    isStrictBlob: target.isStrictBlob,
-  });
-
-  const hasUpdates =
-    collected.updatesJsonb.length > 0 || collected.updatesText.length > 0;
-  const runPair = (): Promise<{
-    jsonbBatchRes: BatchExecutionCounts;
-    textBatchRes: BatchExecutionCounts;
-    firstError: string | undefined;
-  }> =>
-    runNormalizeBatchPair(
-      adapter,
-      input,
-      resolvedTarget,
-      target,
-      idColumns,
-      unshadowedRowid,
-      collected,
-    );
-
-  const { jsonbBatchRes, textBatchRes, firstError } = hasUpdates
-    ? await executeNormalizeUpdatesAtomically(adapter, runPair)
-    : await runPair();
-
-  const normalizedCount =
-    jsonbBatchRes.normalizedDelta + textBatchRes.normalizedDelta;
-  const errorCount =
-    collected.errorCount + jsonbBatchRes.errorDelta + textBatchRes.errorDelta;
-
-  const result: Record<string, unknown> = {
-    success: true,
-    message: `Normalized ${normalizedCount} rows`,
-    normalized: normalizedCount,
-    unchanged: collected.unchangedCount,
-    errors: errorCount,
-    total: rows.length,
-    outputFormat: input.outputFormat ?? "preserve",
-  };
-  if (firstError !== undefined) {
-    result["firstErrorDetail"] = firstError;
-  }
-  return result;
+interface NormalizeAccumulator {
+  normalizedCount: number;
+  unchangedCount: number;
+  errorCount: number;
+  totalCount: number;
+  firstError: string | undefined;
 }
 
-function checkNormalizeRowsVersion(
+function createNormalizeOccConflict(expectedVersion: number): ConflictError {
+  return new ConflictError(
+    `Version conflict or row not found. expectedVersion ${expectedVersion} was provided but matching rows are missing or have a different _version.`,
+    "CONFLICT_ERROR",
+    {
+      conflictType: "version_mismatch_or_not_found",
+      suggestion: "Verify all matching rows exist and their version matches.",
+    },
+  );
+}
+
+function assertNormalizeChunkVersion(
   rows: Record<string, unknown>[],
+  totalSoFar: number,
   expectedVersion: number | undefined,
-): ErrorResponse | null {
-  if (expectedVersion === undefined) return null;
-  const hasMismatch =
-    rows.length === 0 ||
+): void {
+  if (expectedVersion === undefined) return;
+  if (rows.length === 0) {
+    if (totalSoFar === 0) throw createNormalizeOccConflict(expectedVersion);
+    return;
+  }
+  if (
     rows.some(
       (row) =>
         row["_mcp_version_type_"] !== "integer" ||
         Number(row["_mcp_version_"]) !== expectedVersion,
-    );
-  if (!hasMismatch) return null;
-  return formatHandlerError(
-    new ConflictError(
-      `Version conflict or row not found. expectedVersion ${expectedVersion} was provided but matching rows are missing or have a different _version.`,
-      "CONFLICT_ERROR",
-      {
-        conflictType: "version_mismatch_or_not_found",
-        suggestion: "Verify all matching rows exist and their version matches.",
-      },
-    ),
+    )
+  ) {
+    throw createNormalizeOccConflict(expectedVersion);
+  }
+}
+
+async function processNextNormalizeChunk(
+  adapter: SqliteAdapter,
+  input: JsonNormalizeColumnInput,
+  resolvedTarget: { safeTable: string },
+  target: { safeColumn: string; isStrictBlob: boolean },
+  plan: NormalizeSelectQueryPlan,
+  txnState: LazyNormalizeTxnState,
+  acc: NormalizeAccumulator,
+  cursor: NormalizeChunkCursor,
+): Promise<void> {
+  const { chunkSql, chunkParams } = buildNormalizeChunkQuery(
+    resolvedTarget.safeTable,
+    plan.selectColsClause,
+    plan.whereClauseSql,
+    plan.queryParams,
+    plan.unshadowedRowid,
+    cursor,
   );
+  const selectResult = await adapter.executeReadQuery(chunkSql, chunkParams);
+  const rows = selectResult.rows ?? [];
+  assertNormalizeChunkVersion(rows, acc.totalCount, input.expectedVersion);
+  if (rows.length === 0) return;
+
+  acc.totalCount += rows.length;
+  const collected = collectNormalizedRowUpdates({
+    rows,
+    idColumns: plan.idColumns,
+    outputFormat: input.outputFormat,
+    isStrictBlob: target.isStrictBlob,
+  });
+
+  acc.unchangedCount += collected.unchangedCount;
+  if (collected.updatesJsonb.length > 0 || collected.updatesText.length > 0) {
+    await ensureNormalizeTxnStarted(adapter, txnState);
+    const { jsonbBatchRes, textBatchRes, firstError } = await runNormalizeBatchPair(
+      adapter,
+      input,
+      resolvedTarget,
+      target,
+      plan.idColumns,
+      plan.unshadowedRowid,
+      collected,
+    );
+    acc.normalizedCount +=
+      jsonbBatchRes.normalizedDelta + textBatchRes.normalizedDelta;
+    acc.errorCount +=
+      collected.errorCount + jsonbBatchRes.errorDelta + textBatchRes.errorDelta;
+    acc.firstError ??= firstError;
+  } else {
+    acc.errorCount += collected.errorCount;
+    acc.firstError ??= collected.firstError;
+  }
+
+  if (rows.length < NORMALIZE_READ_CHUNK_SIZE) return;
+  if (plan.unshadowedRowid !== undefined) {
+    cursor.lastRowid = extractLastNormalizeRowid(
+      rows[rows.length - 1],
+      plan.useRowId,
+    );
+  } else {
+    cursor.offset += rows.length;
+  }
+  return processNextNormalizeChunk(
+    adapter,
+    input,
+    resolvedTarget,
+    target,
+    plan,
+    txnState,
+    acc,
+    cursor,
+  );
+}
+
+async function runChunkedNormalizeExecution(
+  adapter: SqliteAdapter,
+  input: JsonNormalizeColumnInput,
+  resolvedTarget: { safeTable: string },
+  target: { safeColumn: string; isStrictBlob: boolean },
+  plan: NormalizeSelectQueryPlan,
+): Promise<Record<string, unknown>> {
+  const txnState: LazyNormalizeTxnState = {
+    active: false,
+    inTxn: false,
+    savepointName: "",
+  };
+  const acc: NormalizeAccumulator = {
+    normalizedCount: 0,
+    unchangedCount: 0,
+    errorCount: 0,
+    totalCount: 0,
+    firstError: undefined,
+  };
+  try {
+    await processNextNormalizeChunk(
+      adapter,
+      input,
+      resolvedTarget,
+      target,
+      plan,
+      txnState,
+      acc,
+      { lastRowid: undefined, offset: 0 },
+    );
+    await finishNormalizeTxn(adapter, txnState, true);
+  } catch (err: unknown) {
+    await finishNormalizeTxn(adapter, txnState, false);
+    throw err;
+  }
+
+  const result: Record<string, unknown> = {
+    success: true,
+    message: `Normalized ${acc.normalizedCount} rows`,
+    normalized: acc.normalizedCount,
+    unchanged: acc.unchangedCount,
+    errors: acc.errorCount,
+    total: acc.totalCount,
+    outputFormat: input.outputFormat ?? "preserve",
+  };
+  if (acc.firstError !== undefined) {
+    result["firstErrorDetail"] = acc.firstError;
+  }
+  return result;
 }
 
 async function handleJsonNormalizeColumn(
@@ -284,22 +318,19 @@ async function handleJsonNormalizeColumn(
     );
     if (occError) return occError;
 
-    const { selectSql, queryParams, idColumns, unshadowedRowid } =
-      await buildNormalizeSelectQuery(adapter, input, resolvedTarget, target);
-    const selectResult = await adapter.executeReadQuery(selectSql, queryParams);
-
-    const rows = selectResult.rows ?? [];
-    const occConflict = checkNormalizeRowsVersion(rows, input.expectedVersion);
-    if (occConflict) return occConflict;
-
-    return await executeNormalizeBatches(
+    const plan = await buildNormalizeSelectQuery(
       adapter,
       input,
       resolvedTarget,
       target,
-      rows,
-      idColumns,
-      unshadowedRowid,
+    );
+
+    return await runChunkedNormalizeExecution(
+      adapter,
+      input,
+      resolvedTarget,
+      target,
+      plan,
     );
   } catch (error: unknown) {
     return formatHandlerError(error);

@@ -232,13 +232,6 @@ async function runNextVectorChunk(
 
   const lastRow = rawRows[rawRows.length - 1];
   const nextRowid = lastRow?.["__mcp_scan_rowid__"];
-  if (cursor.useKeyset) {
-    for (const row of rawRows) {
-      if ("__mcp_scan_rowid__" in row) {
-        Reflect.deleteProperty(row, "__mcp_scan_rowid__");
-      }
-    }
-  }
 
   const kthBest =
     acc.topScored.length >= input.limit
@@ -257,6 +250,13 @@ async function runNextVectorChunk(
     effectiveMinSim,
     input.maxDistance,
   );
+  if (cursor.useKeyset) {
+    for (const row of rawRows) {
+      if ("__mcp_scan_rowid__" in row) {
+        Reflect.deleteProperty(row, "__mcp_scan_rowid__");
+      }
+    }
+  }
   acc.skipped += chunkResult.skipped;
   for (const item of chunkResult.scored) {
     item.index = cursor.scannedSoFar + item.index;
@@ -296,6 +296,31 @@ async function executeChunkedVectorScan(
     scannedSoFar: 0,
   });
   return acc;
+}
+
+function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
+  limited: (Record<string, unknown> & { _similarity: number; _distance?: number })[];
+  scoredRowIndices: WeakMap<Record<string, unknown>, number>;
+  scoredRowIds: WeakMap<Record<string, unknown>, number | bigint>;
+} {
+  const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
+  const scoredRowIds = new WeakMap<Record<string, unknown>, number | bigint>();
+  const limited = topScored.map((entry) => {
+    const scoredRow: Record<string, unknown> & {
+      _similarity: number;
+      _distance?: number;
+    } = {
+      ...entry.row,
+      _similarity: entry.similarity,
+      _distance: entry.distance,
+    };
+    scoredRowIndices.set(scoredRow, entry.index);
+    if (entry.rowid !== undefined) {
+      scoredRowIds.set(scoredRow, entry.rowid);
+    }
+    return scoredRow;
+  });
+  return { limited, scoredRowIndices, scoredRowIds };
 }
 
 async function executeVectorSearchQuery(
@@ -342,19 +367,9 @@ async function executeVectorSearchQuery(
     vectorAlias,
     input,
   });
-  const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
-  const limited = acc.topScored.map((entry) => {
-    const scoredRow: Record<string, unknown> & {
-      _similarity: number;
-      _distance?: number;
-    } = {
-      ...entry.row,
-      _similarity: entry.similarity,
-      _distance: entry.distance,
-    };
-    scoredRowIndices.set(scoredRow, entry.index);
-    return scoredRow;
-  });
+  const { limited, scoredRowIndices, scoredRowIds } = buildScoredLimitedRows(
+    acc.topScored,
+  );
 
   await recoverUnsafeIntTextColumns(
     adapter,
@@ -366,6 +381,7 @@ async function executeVectorSearchQuery(
     vectorAlias,
     rawVectorCol.toLowerCase(),
     baseSelectClause,
+    scoredRowIds,
   );
 
   return formatVectorSearchResponse(

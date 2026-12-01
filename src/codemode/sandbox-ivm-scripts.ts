@@ -1,4 +1,5 @@
 import { transformAutoReturn } from "./auto-return.js";
+import { buildLazySqliteProxySnippet } from "./sandbox-ivm-console.js";
 
 function buildRpcPrimordialsSnippet(): string {
   return `
@@ -274,17 +275,30 @@ export function buildRpcBindHelperSnippet(
   ${buildRpcCloneSnippet()}
   Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: true, writable: false });
   ${buildMakeRpcSnippet()}
+  ${buildLazySqliteProxySnippet()}
   Object.defineProperty(globalThis, '__ivmBindSqlite', {
     value: (__dispatchRef, metaJson) => {
       delete globalThis.__ivmBindSqlite;
       const __meta = __rpcJsonParse(metaJson);
-      const __sqliteObj = Object.create(null);
       const __topNames = __meta.t;
+      const __groups = __meta.g;
+
+      if (typeof __localProxy === "function") {
+        globalThis.sqlite = __createLazySqliteProxy(
+          __dispatchRef,
+          __topNames,
+          __groups,
+          __makeRpc,
+          __rpcHasOwn,
+        );
+        return;
+      }
+
+      const __sqliteObj = Object.create(null);
       for (let __ti = 0; __ti < __topNames.length; __ti++) {
         const __tName = __topNames[__ti];
         __sqliteObj[__tName] = __makeRpc(__dispatchRef, __tName, false);
       }
-      const __groups = __meta.g;
       for (let __gi = 0; __gi < __groups.length; __gi++) {
         const __g = __groups[__gi];
         const __gObj = Object.create(null);

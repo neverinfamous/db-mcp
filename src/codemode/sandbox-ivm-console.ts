@@ -95,6 +95,119 @@ function buildSnakeCaseProxyHelpersSnippet(): string {
 `;
 }
 
+function buildLazyGroupProxySnippet(): string {
+  return `
+    const __getGroupProxy = (__dispatchRef, __spec, __makeRpcFn, __hasOwnFn) => {
+      if (__spec.proxy !== null) return __spec.proxy;
+      const __known = Object.create(null);
+      const __names = __spec.names;
+      for (let __mi = 0; __mi < __names.length; __mi++) {
+        __known[__names[__mi]] = true;
+      }
+      const __cache = __spec.cache;
+      const __getMethod = (__key) => {
+        let __fn = __cache[__key];
+        if (__fn === undefined) {
+          __fn = __makeRpcFn(__dispatchRef, __spec.prefix + __key, __spec.isJson && __key === "valid");
+          __cache[__key] = __fn;
+        }
+        return __fn;
+      };
+      __spec.proxy = new __localProxy(Object.create(null), {
+        get(_t, prop) {
+          if (typeof prop !== "string") return undefined;
+          const __k = __hasOwnFn(__known, prop) ? prop : (prop.indexOf("_") !== -1 ? __toCamel(prop) : prop);
+          return __hasOwnFn(__known, __k) ? __getMethod(__k) : undefined;
+        },
+        has(_t, prop) {
+          if (typeof prop !== "string") return false;
+          if (__hasOwnFn(__known, prop)) return true;
+          return prop.indexOf("_") !== -1 && __hasOwnFn(__known, __toCamel(prop));
+        },
+        ownKeys() {
+          return __names.slice();
+        },
+        getOwnPropertyDescriptor(_t, prop) {
+          if (typeof prop === "string" && __hasOwnFn(__known, prop)) {
+            return { value: __getMethod(prop), writable: true, enumerable: true, configurable: true };
+          }
+          return undefined;
+        },
+      });
+      return __spec.proxy;
+    };`;
+}
+
+/**
+ * Emit lazy isolate Proxy builders so `__ivmBindSqlite` avoids instantiating
+ * hundreds of unused `__makeRpc` closures per execution while keeping
+ * `Object.create(null)` isolation and snake_case property lookup.
+ */
+export function buildLazySqliteProxySnippet(): string {
+  return `
+  const __createLazySqliteProxy = (__dispatchRef, __topNames, __groups, __makeRpcFn, __hasOwnFn) => {
+    const __topKnown = Object.create(null);
+    for (let __ti = 0; __ti < __topNames.length; __ti++) {
+      __topKnown[__topNames[__ti]] = true;
+    }
+    const __groupSpecs = Object.create(null);
+    const __groupNames = [];
+    for (let __gi = 0; __gi < __groups.length; __gi++) {
+      const __g = __groups[__gi];
+      __groupNames.push(__g.groupName);
+      __groupSpecs[__g.groupName] = {
+        prefix: __g.groupName + ".",
+        isJson: __g.groupName === "json",
+        names: __g.methodNames,
+        cache: Object.create(null),
+        proxy: null,
+      };
+    }
+    ${buildLazyGroupProxySnippet()}
+    const __topCache = Object.create(null);
+    const __getTop = (__key) => {
+      let __fn = __topCache[__key];
+      if (__fn === undefined) {
+        __fn = __makeRpcFn(__dispatchRef, __key, false);
+        __topCache[__key] = __fn;
+      }
+      return __fn;
+    };
+    const __rootOwnKeys = __topNames.concat(__groupNames);
+    return new __localProxy(Object.create(null), {
+      get(_t, prop) {
+        if (typeof prop !== "string") return undefined;
+        const __k = __hasOwnFn(__topKnown, prop) || __hasOwnFn(__groupSpecs, prop)
+          ? prop
+          : (prop.indexOf("_") !== -1 ? __toCamel(prop) : prop);
+        if (__hasOwnFn(__groupSpecs, __k)) return __getGroupProxy(__dispatchRef, __groupSpecs[__k], __makeRpcFn, __hasOwnFn);
+        if (__hasOwnFn(__topKnown, __k)) return __getTop(__k);
+        return undefined;
+      },
+      has(_t, prop) {
+        if (typeof prop !== "string") return false;
+        if (__hasOwnFn(__topKnown, prop) || __hasOwnFn(__groupSpecs, prop)) return true;
+        if (prop.indexOf("_") === -1) return false;
+        const __c = __toCamel(prop);
+        return __hasOwnFn(__topKnown, __c) || __hasOwnFn(__groupSpecs, __c);
+      },
+      ownKeys() {
+        return __rootOwnKeys.slice();
+      },
+      getOwnPropertyDescriptor(_t, prop) {
+        if (typeof prop !== "string") return undefined;
+        if (__hasOwnFn(__groupSpecs, prop)) {
+          return { value: __getGroupProxy(__dispatchRef, __groupSpecs[prop], __makeRpcFn, __hasOwnFn), writable: true, enumerable: true, configurable: true };
+        }
+        if (__hasOwnFn(__topKnown, prop)) {
+          return { value: __getTop(prop), writable: true, enumerable: true, configurable: true };
+        }
+        return undefined;
+      },
+    });
+  };`;
+}
+
 export function buildIsolateConsoleScriptBody(
   maxLogs: number,
   maxLogLength = 1024,

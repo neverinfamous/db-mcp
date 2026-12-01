@@ -50,7 +50,7 @@ interface RpcState {
 
 function createDispatchReference(
   ivmLib: typeof ivm,
-  dispatchMap: Map<string, ApiBindingFn>,
+  lookup: (rpcId: string) => ApiBindingFn | undefined,
   rpcState: RpcState,
 ): ivm.Reference<unknown> {
   return new ivmLib.Reference(async (rpcId: string, args: unknown[]) => {
@@ -65,7 +65,7 @@ function createDispatchReference(
         __ivmError: `QuotaExceededError: Maximum number of host tool calls (${String(MAX_RPC_CALLS)}) exceeded (attempted call ${String(rpcState.rpcCount)}).`,
       };
     }
-    const fn = dispatchMap.get(rpcId);
+    const fn = lookup(rpcId);
     if (fn === undefined) {
       return {
         __ivmError: `RPC_EXECUTION_ERROR: Unknown RPC method: ${rpcId}`,
@@ -92,12 +92,49 @@ function createDispatchReference(
 }
 
 const rpcMetaJsonCache = new WeakMap<ApiBindings, string>();
+const lazyRpcResolverCache = new WeakMap<
+  ApiBindings,
+  (rpcId: string) => ApiBindingFn | undefined
+>();
 
 export function attachPreparedRpcMetaJson(
   bindings: ApiBindings,
   metaJson: string,
 ): void {
   rpcMetaJsonCache.set(bindings, metaJson);
+}
+
+/**
+ * Attach pre-serialized isolate binding metadata and a lazy per-RPC resolver so
+ * injectApiBindings skips iterating and allocating unused method closures.
+ */
+export function attachPreparedRpcDispatcher(
+  bindings: ApiBindings,
+  metaJson: string,
+  resolver: (rpcId: string) => ApiBindingFn | undefined,
+): void {
+  rpcMetaJsonCache.set(bindings, metaJson);
+  lazyRpcResolverCache.set(bindings, resolver);
+}
+
+function bindDispatchToIsolate(
+  context: ivm.Context,
+  supportsEvalClosure: boolean,
+  dispatchRef: ivm.Reference<unknown>,
+  metaJson: string,
+): void {
+  if (supportsEvalClosure) {
+    context.evalClosureSync("globalThis.__ivmBindSqlite($0, $1);", [
+      dispatchRef,
+      metaJson,
+    ]);
+    return;
+  }
+  context.global.setSync("__ivm_dispatchRef", dispatchRef);
+  context.global.setSync("__ivm_bindMeta", metaJson);
+  context.evalSync(
+    "globalThis.__ivmBindSqlite(globalThis.__ivm_dispatchRef, globalThis.__ivm_bindMeta); delete globalThis.__ivm_dispatchRef; delete globalThis.__ivm_bindMeta;",
+  );
 }
 
 function injectApiBindings(
@@ -108,8 +145,26 @@ function injectApiBindings(
   refCleanup: ivm.Reference<unknown>[],
   rpcState: RpcState,
 ): void {
+  const preparedResolver = lazyRpcResolverCache.get(apiBindings);
+  const preparedMetaJson = rpcMetaJsonCache.get(apiBindings);
+  if (preparedResolver !== undefined && preparedMetaJson !== undefined) {
+    const dispatchRef = createDispatchReference(
+      ivmLib,
+      preparedResolver,
+      rpcState,
+    );
+    refCleanup.push(dispatchRef);
+    bindDispatchToIsolate(
+      context,
+      supportsEvalClosure,
+      dispatchRef,
+      preparedMetaJson,
+    );
+    return;
+  }
+
   const dispatchMap = new Map<string, ApiBindingFn>();
-  let metaJson = rpcMetaJsonCache.get(apiBindings);
+  let metaJson = preparedMetaJson;
   const topLevelNames: string[] | null = metaJson === undefined ? [] : null;
   const groupEntries: RpcGroupEntry[] | null = metaJson === undefined ? [] : null;
 
@@ -143,21 +198,13 @@ function injectApiBindings(
     rpcMetaJsonCache.set(apiBindings, metaJson);
   }
 
-  const dispatchRef = createDispatchReference(ivmLib, dispatchMap, rpcState);
-  refCleanup.push(dispatchRef);
-
-  if (supportsEvalClosure) {
-    context.evalClosureSync("globalThis.__ivmBindSqlite($0, $1);", [
-      dispatchRef,
-      metaJson,
-    ]);
-    return;
-  }
-  context.global.setSync("__ivm_dispatchRef", dispatchRef);
-  context.global.setSync("__ivm_bindMeta", metaJson);
-  context.evalSync(
-    "globalThis.__ivmBindSqlite(globalThis.__ivm_dispatchRef, globalThis.__ivm_bindMeta); delete globalThis.__ivm_dispatchRef; delete globalThis.__ivm_bindMeta;",
+  const dispatchRef = createDispatchReference(
+    ivmLib,
+    (id) => dispatchMap.get(id),
+    rpcState,
   );
+  refCleanup.push(dispatchRef);
+  bindDispatchToIsolate(context, supportsEvalClosure, dispatchRef, metaJson);
 }
 
 function waitForPendingRpcs(

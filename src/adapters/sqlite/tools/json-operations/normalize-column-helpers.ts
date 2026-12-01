@@ -246,9 +246,12 @@ export async function validateNormalizeOccVersion(
 }
 
 export interface NormalizeSelectQueryPlan {
+  selectColsClause: string;
+  whereClauseSql: string | undefined;
   selectSql: string;
   queryParams: unknown[];
   idColumns: string[];
+  useRowId: boolean;
   unshadowedRowid: string | undefined;
 }
 
@@ -276,6 +279,32 @@ async function resolveNormalizeValidExprs(
     isValidExpr: `typeof(${column}) IN ('text', 'blob') AND json_valid(${column}) != 0`,
     isJsonbExpr: "0",
   };
+}
+
+function buildNormalizeSelectColsClause(
+  idColumns: string[],
+  useRowId: boolean,
+  unshadowedRowid: string | undefined,
+  expectedVersion: number | undefined,
+  column: string,
+  isValidExpr: string,
+  isJsonbExpr: string,
+): string {
+  const selectCols = idColumns
+    .map(
+      (c, i) =>
+        `CASE WHEN typeof(${c}) = 'integer' AND (${c} > 9007199254740991 OR ${c} < -9007199254740991) THEN CAST(${c} AS TEXT) ELSE ${c} END AS _id_${i}_, CASE WHEN typeof(${c}) = 'integer' AND (${c} > 9007199254740991 OR ${c} < -9007199254740991) THEN 1 ELSE 0 END AS _id_bigint_${i}_`,
+    )
+    .join(", ");
+  const rowidFallbackSelect =
+    !useRowId && unshadowedRowid !== undefined
+      ? `, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN CAST(${unshadowedRowid} AS TEXT) ELSE ${unshadowedRowid} END AS _mcp_rowid_, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN 1 ELSE 0 END AS _mcp_rowid_bigint_`
+      : "";
+  const versionSelect =
+    expectedVersion !== undefined
+      ? ", typeof(_version) as _mcp_version_type_, _version as _mcp_version_"
+      : "";
+  return `${selectCols}${rowidFallbackSelect}${versionSelect}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb`;
 }
 
 export async function buildNormalizeSelectQuery(
@@ -319,22 +348,17 @@ export async function buildNormalizeSelectQuery(
   const idColumns = useRowId
     ? [unshadowedRowid ?? "_rowid_"]
     : pkColumns.map((c) => quoteSingleIdentifier(c));
-  const selectCols = idColumns
-    .map(
-      (c, i) =>
-        `CASE WHEN typeof(${c}) = 'integer' AND (${c} > 9007199254740991 OR ${c} < -9007199254740991) THEN CAST(${c} AS TEXT) ELSE ${c} END AS _id_${i}_, CASE WHEN typeof(${c}) = 'integer' AND (${c} > 9007199254740991 OR ${c} < -9007199254740991) THEN 1 ELSE 0 END AS _id_bigint_${i}_`,
-    )
-    .join(", ");
-  const rowidFallbackSelect =
-    !useRowId && unshadowedRowid !== undefined
-      ? `, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN CAST(${unshadowedRowid} AS TEXT) ELSE ${unshadowedRowid} END AS _mcp_rowid_, CASE WHEN typeof(${unshadowedRowid}) = 'integer' AND (${unshadowedRowid} > 9007199254740991 OR ${unshadowedRowid} < -9007199254740991) THEN 1 ELSE 0 END AS _mcp_rowid_bigint_`
-      : "";
 
-  const versionSelect =
-    input.expectedVersion !== undefined
-      ? ", typeof(_version) as _mcp_version_type_, _version as _mcp_version_"
-      : "";
-  let selectSql = `SELECT ${selectCols}${rowidFallbackSelect}${versionSelect}, ${column} as raw_data, typeof(${column}) as raw_type, CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, CASE WHEN ${isJsonbExpr} THEN 1 ELSE 0 END as is_jsonb FROM ${resolvedTarget.safeTable}`;
+  const selectColsClause = buildNormalizeSelectColsClause(
+    idColumns,
+    useRowId,
+    unshadowedRowid,
+    input.expectedVersion,
+    column,
+    isValidExpr,
+    isJsonbExpr,
+  );
+  let selectSql = `SELECT ${selectColsClause} FROM ${resolvedTarget.safeTable}`;
   const queryParams: unknown[] = [];
   const whereClauses: string[] = [];
   if (normalizedConditions || input.whereClause) {
@@ -347,9 +371,81 @@ export async function buildNormalizeSelectQuery(
       queryParams.push(...whereParams);
     }
   }
-  if (whereClauses.length > 0) {
-    selectSql += ` WHERE ${whereClauses.join(" AND ")}`;
+  const whereClauseSql =
+    whereClauses.length > 0 ? whereClauses.join(" AND ") : undefined;
+  if (whereClauseSql !== undefined) {
+    selectSql += ` WHERE ${whereClauseSql}`;
   }
 
-  return { selectSql, queryParams, idColumns, unshadowedRowid };
+  return {
+    selectColsClause,
+    whereClauseSql,
+    selectSql,
+    queryParams,
+    idColumns,
+    useRowId,
+    unshadowedRowid,
+  };
+}
+
+export const NORMALIZE_READ_CHUNK_SIZE = 500;
+
+export interface NormalizeChunkCursor {
+  lastRowid: number | bigint | string | undefined;
+  offset: number;
+}
+
+export function extractLastNormalizeRowid(
+  row: Record<string, unknown> | undefined,
+  useRowId: boolean,
+): number | bigint | string | undefined {
+  if (!row) return undefined;
+  const val = useRowId ? row["_id_0_"] : row["_mcp_rowid_"];
+  const isBigint =
+    Number(useRowId ? row["_id_bigint_0_"] : row["_mcp_rowid_bigint_"]) === 1;
+  if (typeof val === "bigint") return val;
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "string" && (isBigint || /^-?\d+$/.test(val))) return val;
+  return undefined;
+}
+
+export function buildNormalizeChunkQuery(
+  safeTable: string,
+  selectColsClause: string,
+  whereClauseSql: string | undefined,
+  queryParams: unknown[],
+  unshadowedRowid: string | undefined,
+  cursor: NormalizeChunkCursor,
+): { chunkSql: string; chunkParams: unknown[] } {
+  const baseWhere = whereClauseSql !== undefined ? `(${whereClauseSql})` : "";
+  if (unshadowedRowid !== undefined) {
+    if (cursor.lastRowid !== undefined) {
+      const isStrOrBig =
+        typeof cursor.lastRowid === "bigint" ||
+        typeof cursor.lastRowid === "string";
+      const cmp = isStrOrBig
+        ? `${unshadowedRowid} > CAST(? AS INTEGER)`
+        : `${unshadowedRowid} > ?`;
+      const wherePart =
+        baseWhere !== "" ? ` WHERE ${baseWhere} AND ${cmp}` : ` WHERE ${cmp}`;
+      return {
+        chunkSql: `SELECT ${selectColsClause} FROM ${safeTable}${wherePart} ORDER BY ${unshadowedRowid} ASC LIMIT ${String(NORMALIZE_READ_CHUNK_SIZE)}`,
+        chunkParams: [
+          ...queryParams,
+          isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid,
+        ],
+      };
+    }
+    const wherePart = baseWhere !== "" ? ` WHERE ${baseWhere}` : "";
+    return {
+      chunkSql: `SELECT ${selectColsClause} FROM ${safeTable}${wherePart} ORDER BY ${unshadowedRowid} ASC LIMIT ${String(NORMALIZE_READ_CHUNK_SIZE)}`,
+      chunkParams: queryParams,
+    };
+  }
+
+  const wherePart = baseWhere !== "" ? ` WHERE ${baseWhere}` : "";
+  return {
+    chunkSql: `SELECT ${selectColsClause} FROM ${safeTable}${wherePart} LIMIT ${String(NORMALIZE_READ_CHUNK_SIZE)} OFFSET ${String(cursor.offset)}`,
+    chunkParams: queryParams,
+  };
 }

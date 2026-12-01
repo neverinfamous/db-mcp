@@ -9,7 +9,75 @@ import {
   normalizeJson,
   detectJsonStorageFormat,
 } from "../../json-utils.js";
+import { logger } from "../../../../utils/logger/index.js";
+import { redactString } from "../../../../utils/redaction.js";
 import { Buffer } from "node:buffer";
+
+let normalizeSavepointCounter = 0;
+
+export interface LazyNormalizeTxnState {
+  active: boolean;
+  inTxn: boolean;
+  savepointName: string;
+}
+
+export async function ensureNormalizeTxnStarted(
+  adapter: SqliteAdapter,
+  state: LazyNormalizeTxnState,
+): Promise<void> {
+  if (state.active) return;
+  const isTxnSupported = adapter.getCapabilities?.().transactions ?? false;
+  if (isTxnSupported) {
+    try {
+      await adapter.executeWriteQuery("BEGIN IMMEDIATE;");
+      state.inTxn = true;
+      state.active = true;
+      return;
+    } catch {
+      // Fall through to savepoint when already inside an active transaction
+    }
+  }
+  state.savepointName = `norm_col_${String(Date.now())}_${String(++normalizeSavepointCounter)}`;
+  await adapter.executeWriteQuery(`SAVEPOINT ${state.savepointName}`);
+  state.inTxn = false;
+  state.active = true;
+}
+
+export async function finishNormalizeTxn(
+  adapter: SqliteAdapter,
+  state: LazyNormalizeTxnState,
+  commit: boolean,
+): Promise<void> {
+  if (!state.active) return;
+  const logRollbackFailure =
+    (op: string) =>
+    (err: unknown): void => {
+      logger.warning(
+        `Failed ${op} during normalize-column cleanup: ${redactString(err instanceof Error ? err.message : String(err))}`,
+        { module: "SQLITE", operation: "normalizeColumn" },
+      );
+    };
+  if (commit) {
+    if (state.inTxn) {
+      await adapter.executeWriteQuery("COMMIT;");
+    } else {
+      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${state.savepointName}`);
+    }
+    return;
+  }
+  if (state.inTxn) {
+    await adapter
+      .executeWriteQuery("ROLLBACK;")
+      .catch(logRollbackFailure("ROLLBACK"));
+  } else {
+    await adapter
+      .executeWriteQuery(`ROLLBACK TO SAVEPOINT ${state.savepointName}`)
+      .catch(logRollbackFailure(`ROLLBACK TO SAVEPOINT ${state.savepointName}`));
+    await adapter
+      .executeWriteQuery(`RELEASE SAVEPOINT ${state.savepointName}`)
+      .catch(logRollbackFailure(`RELEASE SAVEPOINT ${state.savepointName}`));
+  }
+}
 
 export interface RowUpdateItem {
   idValues: unknown[];

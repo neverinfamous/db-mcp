@@ -19,7 +19,7 @@ import {
   invokeScopeDeniedWithContext,
   type CompiledSlotDescriptor,
 } from "../../../codemode/api-binding-helpers.js";
-import { attachPreparedRpcMetaJson } from "../../../codemode/sandbox-ivm.js";
+import { attachPreparedRpcDispatcher } from "../../../codemode/sandbox-ivm.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 import { buildProgressContext, sendProgress } from "../../../utils/progress-utils.js";
 import {
@@ -47,20 +47,16 @@ type CompiledMethodTemplate =
       readonly inner: CompiledSlotDescriptor | undefined;
     };
 
-interface CompiledGroupTemplate {
-  readonly groupName: string;
-  readonly methods: readonly { readonly name: string; readonly tmpl: CompiledMethodTemplate }[];
-}
-
 interface CachedBindingsTemplate {
   readonly lastBaseTools: ToolDefinition[];
   readonly toolsSignature: string;
   readonly auditInterceptor: AuditInterceptor | null;
-  readonly topLevelMethods: readonly {
-    readonly name: string;
-    readonly tmpl: CompiledMethodTemplate;
-  }[];
-  readonly groups: readonly CompiledGroupTemplate[];
+  readonly topLevelKeys: readonly string[];
+  readonly groupKeys: readonly string[];
+  readonly topLevelNames: ReadonlySet<string>;
+  readonly groupMethodSets: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly groupMethodLists: ReadonlyMap<string, readonly string[]>;
+  readonly methodsByRpcId: ReadonlyMap<string, CompiledMethodTemplate>;
   readonly metaJson: string;
 }
 
@@ -146,25 +142,33 @@ function buildBindingsTemplate(
     wrapReadonlyGuards(api, allTools, rawBindings, adapter);
   }
 
-  const topLevelMethods: { name: string; tmpl: CompiledMethodTemplate }[] = [];
-  const groups: CompiledGroupTemplate[] = [];
-  const topLevelNames: string[] = [];
+  const topLevelNamesList: string[] = [];
+  const groupKeys: string[] = [];
+  const topLevelNames = new Set<string>();
+  const groupMethodSets = new Map<string, Set<string>>();
+  const groupMethodLists = new Map<string, readonly string[]>();
+  const methodsByRpcId = new Map<string, CompiledMethodTemplate>();
   const groupEntries: { groupName: string; methodNames: string[] }[] = [];
 
   for (const [key, val] of Object.entries(rawBindings)) {
     if (typeof val === "function") {
-      topLevelNames.push(key);
-      topLevelMethods.push({ name: key, tmpl: classifyBindingFunction(key, val) });
+      topLevelNamesList.push(key);
+      topLevelNames.add(key);
+      methodsByRpcId.set(key, classifyBindingFunction(key, val));
       continue;
     }
-    const methods: { name: string; tmpl: CompiledMethodTemplate }[] = [];
     const methodNames: string[] = [];
+    const methodSet = new Set<string>();
+    const prefix = `${key}.`;
     for (const [mKey, mFn] of Object.entries(val)) {
       if (typeof mFn !== "function") continue;
       methodNames.push(mKey);
-      methods.push({ name: mKey, tmpl: classifyBindingFunction(mKey, mFn) });
+      methodSet.add(mKey);
+      methodsByRpcId.set(`${prefix}${mKey}`, classifyBindingFunction(mKey, mFn));
     }
-    groups.push({ groupName: key, methods });
+    groupKeys.push(key);
+    groupMethodSets.set(key, methodSet);
+    groupMethodLists.set(key, methodNames);
     groupEntries.push({ groupName: key, methodNames });
   }
 
@@ -172,9 +176,13 @@ function buildBindingsTemplate(
     lastBaseTools: baseTools,
     toolsSignature,
     auditInterceptor,
-    topLevelMethods,
-    groups,
-    metaJson: JSON.stringify({ t: topLevelNames, g: groupEntries }),
+    topLevelKeys: topLevelNamesList,
+    groupKeys,
+    topLevelNames,
+    groupMethodSets,
+    groupMethodLists,
+    methodsByRpcId,
+    metaJson: JSON.stringify({ t: topLevelNamesList, g: groupEntries }),
   };
 }
 
@@ -274,6 +282,91 @@ function instantiateMethod(
   return wrapSingleApiBinding(rawFn, abortState);
 }
 
+function createLazyGroupProxy(
+  groupName: string,
+  methodSet: ReadonlySet<string>,
+  methodList: readonly string[],
+  resolveRpc: (rpcId: string) => ApiBindingFn | undefined,
+): Record<string, ApiBindingFn> {
+  const prefix = `${groupName}.`;
+  const target: Record<string, ApiBindingFn> = {};
+  return new Proxy(target, {
+    get(_t, prop) {
+      if (typeof prop !== "string" || !methodSet.has(prop)) return undefined;
+      return resolveRpc(`${prefix}${prop}`);
+    },
+    has(_t, prop) {
+      return typeof prop === "string" && methodSet.has(prop);
+    },
+    ownKeys() {
+      return [...methodList];
+    },
+    getOwnPropertyDescriptor(_t, prop) {
+      if (typeof prop !== "string" || !methodSet.has(prop)) return undefined;
+      return {
+        value: resolveRpc(`${prefix}${prop}`),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      };
+    },
+  });
+}
+
+function createLazyBindingsProxy(
+  template: CachedBindingsTemplate,
+  resolveRpc: (rpcId: string) => ApiBindingFn | undefined,
+): ApiBindings {
+  const resolvedGroups = new Map<string, Record<string, ApiBindingFn>>();
+  const getGroup = (groupName: string): Record<string, ApiBindingFn> | undefined => {
+    const cached = resolvedGroups.get(groupName);
+    if (cached !== undefined) return cached;
+    const methodSet = template.groupMethodSets.get(groupName);
+    const methodList = template.groupMethodLists.get(groupName);
+    if (methodSet === undefined || methodList === undefined) return undefined;
+    const proxy = createLazyGroupProxy(groupName, methodSet, methodList, resolveRpc);
+    resolvedGroups.set(groupName, proxy);
+    return proxy;
+  };
+  const rootTarget: ApiBindings = {};
+  return new Proxy(rootTarget, {
+    get(_t, prop) {
+      if (typeof prop !== "string") return undefined;
+      if (template.topLevelNames.has(prop)) return resolveRpc(prop);
+      return getGroup(prop);
+    },
+    has(_t, prop) {
+      return (
+        typeof prop === "string" &&
+        (template.topLevelNames.has(prop) || template.groupMethodSets.has(prop))
+      );
+    },
+    ownKeys() {
+      return [...template.topLevelKeys, ...template.groupKeys];
+    },
+    getOwnPropertyDescriptor(_t, prop) {
+      if (typeof prop !== "string") return undefined;
+      if (template.topLevelNames.has(prop)) {
+        return {
+          value: resolveRpc(prop),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        };
+      }
+      if (template.groupMethodSets.has(prop)) {
+        return {
+          value: getGroup(prop),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        };
+      }
+      return undefined;
+    },
+  });
+}
+
 export function buildCachedExecutionBindings(
   adapter: SqliteAdapter,
   context: RequestContext,
@@ -332,18 +425,19 @@ export function buildCachedExecutionBindings(
     adapterMap.set(cacheKey, template);
   }
 
-  const out: ApiBindings = {};
-  for (const { name, tmpl } of template.topLevelMethods) {
-    out[name] = instantiateMethod(tmpl, adapter, context, abortState);
-  }
-  for (const group of template.groups) {
-    const groupObj: Record<string, ApiBindingFn> = {};
-    for (const { name, tmpl } of group.methods) {
-      groupObj[name] = instantiateMethod(tmpl, adapter, context, abortState);
-    }
-    out[group.groupName] = groupObj;
-  }
+  const activeTemplate = template;
+  const resolvedRpcs = new Map<string, ApiBindingFn>();
+  const resolveRpc = (rpcId: string): ApiBindingFn | undefined => {
+    const cached = resolvedRpcs.get(rpcId);
+    if (cached !== undefined) return cached;
+    const tmpl = activeTemplate.methodsByRpcId.get(rpcId);
+    if (tmpl === undefined) return undefined;
+    const fn = instantiateMethod(tmpl, adapter, context, abortState);
+    resolvedRpcs.set(rpcId, fn);
+    return fn;
+  };
 
-  attachPreparedRpcMetaJson(out, template.metaJson);
+  const out = createLazyBindingsProxy(activeTemplate, resolveRpc);
+  attachPreparedRpcDispatcher(out, activeTemplate.metaJson, resolveRpc);
   return out;
 }
