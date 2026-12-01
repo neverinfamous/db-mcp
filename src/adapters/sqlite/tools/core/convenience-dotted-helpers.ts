@@ -318,7 +318,7 @@ function parsedPairMatchesCatalog(
 export function tableCandidateExistsInCatalog(
   rawRef: string,
   catalog: ExistingTableCatalog,
-  allowSwappedSchema = true,
+  allowSwappedSchema = false,
 ): boolean {
   const unquoted = unquoteIdentifier(rawRef).trim();
   if (catalog.namesLower.has(mapMasterAliasLower(unquoted.toLowerCase()))) {
@@ -339,7 +339,7 @@ async function isExistingTableAndColumn(
   tableRef: string,
   colRef: string,
 ): Promise<boolean> {
-  if (!tableCandidateExistsInCatalog(tableRef, catalog)) return false;
+  if (!tableCandidateExistsInCatalog(tableRef, catalog, true)) return false;
   if ((await validateConvenienceTableExists(adapter, tableRef, true)) !== null) {
     return false;
   }
