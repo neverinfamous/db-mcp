@@ -16,7 +16,7 @@ SQLite provides lightweight, serverless SQL, but its defaults prioritize backwar
 SQLite allows one writer at a time. To prevent `SQLITE_BUSY` errors and enable concurrent reads during writes:
 
 - **Enable WAL Mode**: Execute `PRAGMA journal_mode=WAL;` on file-backed DBs (`sqlite_wal({ action: "enable" })`). Keep `-wal` and `-shm` sidecar files together with the `.db` file.
-- **Checkpoints**: Prevent unbounded WAL growth via `PRAGMA wal_checkpoint(TRUNCATE);` (`sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" })`), failing closed on restore/migration paths unless `busy === 0`.
+- **Checkpoints**: Prevent unbounded WAL growth via `PRAGMA wal_checkpoint(TRUNCATE);` (`sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" })`), verifying `busy === 0` (or `busy === false` from `sqlite_wal`) before running restore/migration steps.
 - **Configure Timeouts**: Set `PRAGMA busy_timeout=5000;` so writers wait before failing.
 - **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` (`sqlite_transaction_begin({ mode: "immediate" })`) to avoid write-lock upgrade deadlocks.
 - **Synchronization**: `PRAGMA synchronous=NORMAL;` balances durability and throughput under WAL mode.
@@ -39,7 +39,7 @@ SQLite uses flexible type affinity and disables foreign keys by default.
 - **Read Before Guessing**: Read `sqlite://help` (gotchas + Code Mode) and `sqlite://help/{group}` for group references (`core`, `json`, `text`, `stats`, `vector`, `geo`, `admin`, `transactions`, `introspection`, `migration`, `schema`, `performance`, `monitoring`).
 - **WASM vs. Native**: Check `server_info` before relying on Native-only features. FTS5 (`sqlite_fts_*`), transactions (`sqlite_transaction_*`), SpatiaLite (`sqlite_spatialite_*`), native backups (`sqlite_backup`, `sqlite_restore`, `sqlite_vacuum_into`, `sqlite_dump`, `sqlite_verify_backup`), external-file `sqlite_attach_database` (WASM allows `':memory:'` and `''`), R-Tree, CSV virtual tables, and SQLCipher require Native `better-sqlite3` (`sqlite_hybrid_search` degrades to vector-only on WASM, and WASM `sql.js` returns structured `wasmLimitation: true` or omits unsupported tools). Window functions work on both backends (`sqlite_window_*` on Native; SQLite `OVER (...)` `sqlite_stats_window*` on WASM — both map to `sqlite.stats.window*` in Code Mode).
 - **Code Mode Efficiency**: Prefer `sqlite_execute_code` with `sqlite.<group>.<method>()` for multi-step workflows, and pass `readonly: true` when no writes are intended.
-- **Structured Output & Validation**: Expect structured `{ success, ... }` / `{ success: false, error, code, category, suggestion, recoverable }` JSON envelopes and `<database_output>` / `<untrusted_remote_content>` safety boundaries when handling untrusted table data.
+- **Structured Output & Validation**: Expect structured `{ success, ... }` / `{ success: false, error, code, category, suggestion, recoverable }` JSON envelopes and `<database_output>` safety boundaries when handling untrusted table data (`sanitizePromptInjection()` also escapes incoming delimiter tags such as `<system>` and `<untrusted_remote_content>`).
 
 ## Security & Safety Gates
 

@@ -297,7 +297,7 @@ See **[`CHANGELOG.md`](CHANGELOG.md)** (which directs to git commit history and 
 ```
 src/
 ├── adapters/       # SQLite queries, handlers, Zod schemas, prompts, and resources
-├── audit/          # JSONL audit trail with session token estimates, pre-mutation snapshots, interceptor
+├── audit/          # SQLite SystemDb / stderr JSONL audit trail with session token estimates, pre-mutation snapshots, interceptor
 ├── auth/           # Transport-agnostic OAuth 2.1, scopes, RFC 6750 enforcement
 ├── cli/            # CLI commands (start, init, doctor, auth, config), env & config loaders
 ├── cli.ts          # CLI binary entrypoint

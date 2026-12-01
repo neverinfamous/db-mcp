@@ -123,7 +123,7 @@ Expected output:
 ```
 [<timestamp>] [INFO] [SERVER] MCP Server initialized
 ...
-[<timestamp>] [INFO] [SERVER] Registered adapter: Native SQLite Adapter (better-sqlite3) (sqlite:default)
+[<timestamp>] [INFO] [SERVER] Registered adapter: Native SQLite Adapter (better-sqlite3) (sqlite::memory:)
 [<timestamp>] [INFO] [SERVER] db-mcp server started (stdio transport)
 ```
 

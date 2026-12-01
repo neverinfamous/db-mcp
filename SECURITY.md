@@ -220,7 +220,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 
 ### **Audit Subsystem**
 
-- ✅ **Full JSONL Audit Trails** — comprehensive logging array capturing mutations, Code Mode executions, and system events
+- ✅ **Structured Audit Trails** — persisted to the `SystemDb` SQLite database (`audit_logs` table) or streamed as JSONL to `stderr`, capturing mutations, Code Mode executions, and system events
 - ✅ **Session Token Estimates** — robust burn-rate tracking appended to log entries
 - ✅ **Pre-Mutation Snapshots** — interceptor captures table states before destructive administration operations
 
