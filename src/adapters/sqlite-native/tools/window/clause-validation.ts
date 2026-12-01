@@ -3,6 +3,11 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import {
+  maskSqlQuotedSegments,
+  splitSqlByUnquotedComma,
+  tokenizeSqlSpaceAware,
+} from "../../../../utils/sql-comments.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
   tryResolveSingleOrderByColumn,
@@ -92,12 +97,7 @@ async function sanitizeSingleOrderByPart(
   allowSwappedSchema: boolean,
   resolvedMeta?: WindowTableMetadata,
 ): Promise<string | null> {
-  const tokens =
-    part
-      .trim()
-      .match(
-        /(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|\S)+/g,
-      ) ?? [];
+  const tokens = tokenizeSqlSpaceAware(part.trim());
   const firstToken = tokens[0];
   if (!firstToken) return null;
 
@@ -194,10 +194,7 @@ export async function validateOrderByColumns(
   );
   if (directSingle !== null) return directSingle;
 
-  const masked = orderBy.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    "col",
-  );
+  const masked = maskSqlQuotedSegments(orderBy, "col");
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -210,35 +207,18 @@ export async function validateOrderByColumns(
   }
 
   const trimmedOrderBy = orderBy.trim();
-  const parts =
-    orderBy.match(
-      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
-    ) ?? [];
+  const parts = splitSqlByUnquotedComma(orderBy);
   if (depth === 0 && parts.length === 1 && hasMatchingOuterDelimiters(trimmedOrderBy)) {
     const unquotedWhole = unquoteIdentifier(trimmedOrderBy).trim();
     if (
       unquotedWhole !== "" &&
       unquotedWhole !== trimmedOrderBy &&
-      (unquotedWhole.includes(",") ||
-        /\S+\s+(?:asc|desc|nulls)\b/i.test(unquotedWhole))
+      (unquotedWhole.includes(",") || /\S\s+(?:asc|desc|nulls)\b/i.test(unquotedWhole))
     ) {
       try {
-        await validateColumnInTable(
-          adapter,
-          table,
-          trimmedOrderBy,
-          allowSwappedSchema,
-          tableMeta,
-        );
+        await validateColumnInTable(adapter, table, trimmedOrderBy, allowSwappedSchema, tableMeta);
       } catch {
-        return validateOrderByColumns(
-          adapter,
-          table,
-          unquotedWhole,
-          allowSwappedSchema,
-          depth + 1,
-          tableMeta,
-        );
+        return validateOrderByColumns(adapter, table, unquotedWhole, allowSwappedSchema, depth + 1, tableMeta);
       }
     }
   }
@@ -353,10 +333,7 @@ export async function validatePartitionByColumns(
   );
   if (directSingle !== null) return directSingle;
 
-  const masked = partitionBy.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    "col",
-  );
+  const masked = maskSqlQuotedSegments(partitionBy, "col");
   if (
     masked.trim().startsWith(",") ||
     masked.trim().endsWith(",") ||
@@ -369,11 +346,7 @@ export async function validatePartitionByColumns(
   }
 
   const trimmedPartitionBy = partitionBy.trim();
-  const columns = (
-    partitionBy.match(
-      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
-    ) ?? []
-  )
+  const columns = splitSqlByUnquotedComma(partitionBy)
     .map((c) => c.trim())
     .filter(Boolean);
 

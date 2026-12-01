@@ -10,6 +10,7 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/identifiers.js";
+import { collapseSpacesAroundDots } from "../../../../utils/sql-comments.js";
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
   getKnownSchemas,
@@ -34,10 +35,10 @@ export { resolveFallbackRowIdExpr } from "./fallback-rowid-helpers.js";
 function splitQualifiedColumnRef(
   rawCol: string,
 ): { table: string; column: string } | null {
-  let trimmed = rawCol.trim().replace(/\s*\.\s*/g, ".");
+  let trimmed = collapseSpacesAroundDots(rawCol.trim());
   const outer = unquoteIdentifier(trimmed);
   if (outer !== trimmed && outer.trim() !== "") {
-    trimmed = outer.trim().replace(/\s*\.\s*/g, ".");
+    trimmed = collapseSpacesAroundDots(outer.trim());
   }
   const ref1 = parseTableReference(trimmed);
   if (ref1.schema !== undefined && ref1.table.trim() !== "") {

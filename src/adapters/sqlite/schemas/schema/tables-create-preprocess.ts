@@ -141,6 +141,42 @@ export const normalizeFkAction = (val: unknown): unknown => {
   return val;
 };
 
+function tryExpandFkReferencesShorthand(
+  rawRec: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (
+    rawRec["targetTable"] !== undefined ||
+    rawRec["referencesTable"] !== undefined ||
+    rawRec["references_table"] !== undefined ||
+    rawRec["target_table"] !== undefined ||
+    rawRec["table"] !== undefined ||
+    typeof rawRec["references"] !== "string"
+  ) {
+    return undefined;
+  }
+  const rawRef = rawRec["references"].trim();
+  const openIdx = rawRef.indexOf("(");
+  if (openIdx <= 0 || !rawRef.endsWith(")")) return undefined;
+  const beforeOpen = rawRef.slice(0, openIdx).trimEnd();
+  const inside = rawRef.slice(openIdx + 1, -1);
+  const trimmedInside = inside.trim();
+  if (
+    beforeOpen.length === 0 ||
+    /\s/.test(beforeOpen) ||
+    trimmedInside.length === 0 ||
+    inside.includes(")")
+  ) {
+    return undefined;
+  }
+  const expanded: Record<string, unknown> = {
+    ...rawRec,
+    targetTable: beforeOpen,
+    targetColumn: rawRec["targetColumn"] ?? trimmedInside,
+  };
+  Reflect.deleteProperty(expanded, "references");
+  return expanded;
+}
+
 export const preprocessCreateForeignKey = (val: unknown): unknown => {
   if (
     isNonPlainObject(val) ||
@@ -154,27 +190,9 @@ export const preprocessCreateForeignKey = (val: unknown): unknown => {
     normalizedVal !== null &&
     !Array.isArray(normalizedVal)
   ) {
-    const rawRec = normalizedVal;
-    if (
-      rawRec["targetTable"] === undefined &&
-      rawRec["referencesTable"] === undefined &&
-      rawRec["references_table"] === undefined &&
-      rawRec["target_table"] === undefined &&
-      rawRec["table"] === undefined &&
-      typeof rawRec["references"] === "string"
-    ) {
-      const refMatch = /^([^\s(]+)\s*\(\s*([^)]+)\s*\)$/.exec(
-        rawRec["references"].trim(),
-      );
-      if (refMatch?.[1] !== undefined && refMatch[2] !== undefined) {
-        const expanded: Record<string, unknown> = {
-          ...rawRec,
-          targetTable: refMatch[1],
-          targetColumn: rawRec["targetColumn"] ?? refMatch[2].trim(),
-        };
-        Reflect.deleteProperty(expanded, "references");
-        return preprocessCreateForeignKey(expanded);
-      }
+    const expanded = tryExpandFkReferencesShorthand(normalizedVal);
+    if (expanded !== undefined) {
+      return preprocessCreateForeignKey(expanded);
     }
   }
   const resolved = resolveAliasesMoved(normalizedVal, FK_ALIAS_MAP);

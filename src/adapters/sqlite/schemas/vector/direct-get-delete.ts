@@ -172,18 +172,76 @@ export const VectorGetDirectValidationSchema = buildValidatedPreprocessSchema(
   VectorGetDirectPostPreprocessSchema,
 );
 
+function isJsonNumPreDelim(ch: string | undefined): boolean {
+  return (
+    ch === "[" || ch === "," || ch === ":" ||
+    ch === " " || ch === "\t" || ch === "\r" || ch === "\n"
+  );
+}
+
+function isJsonNumPostDelim(ch: string | undefined): boolean {
+  return (
+    ch === "," || ch === "]" ||
+    ch === " " || ch === "\t" || ch === "\r" || ch === "\n"
+  );
+}
+
+function quoteUnsafeJsonIntsLinear(trimmed: string): string {
+  const parts: string[] = [];
+  let i = 0;
+  let rawStart = 0;
+  const len = trimmed.length;
+  while (i < len) {
+    const ch = trimmed[i];
+    if (ch === '"') {
+      let j = i + 1;
+      let closed = false;
+      while (j < len) {
+        if (trimmed[j] === "\\") {
+          j += 2;
+        } else if (trimmed[j] === '"') {
+          closed = true;
+          break;
+        } else {
+          j++;
+        }
+      }
+      if (!closed) return trimmed;
+      i = j + 1;
+      continue;
+    }
+    const isSign = ch === "+" || ch === "-";
+    const digitStart = isSign ? i + 1 : i;
+    const cc = trimmed.charCodeAt(digitStart);
+    if (cc >= 48 && cc <= 57 && isJsonNumPreDelim(trimmed[i - 1])) {
+      let end = digitStart + 1;
+      while (end < len) {
+        const dc = trimmed.charCodeAt(end);
+        if (dc < 48 || dc > 57) break;
+        end++;
+      }
+      if (end - digitStart >= 16 && isJsonNumPostDelim(trimmed[end])) {
+        const tok = trimmed.slice(i, end);
+        if (!Number.isSafeInteger(Number(tok))) {
+          parts.push(trimmed.slice(rawStart, i), `"${tok}"`);
+          rawStart = end;
+        }
+      }
+      i = end;
+      continue;
+    }
+    i++;
+  }
+  if (rawStart === 0) return trimmed;
+  if (rawStart < len) parts.push(trimmed.slice(rawStart));
+  return parts.join("");
+}
+
 function parseDirectJsonIdArray(trimmed: string): unknown {
   if (!(trimmed.startsWith("[") && trimmed.endsWith("]"))) {
     return INVALID_VECTOR_INPUT;
   }
-  const safeJson = trimmed.replace(
-    /"(?:\\.|[^"\\])*"|(?<=[[,:\s])([+-]?\d{16,})(?=[,\s\]])/g,
-    (full, numTok: string | undefined) => {
-      if (numTok === undefined) return full;
-      const n = Number(numTok);
-      return Number.isSafeInteger(n) ? full : `"${numTok}"`;
-    },
-  );
+  const safeJson = quoteUnsafeJsonIntsLinear(trimmed);
   try {
     const parsed: unknown = JSON.parse(safeJson);
     if (!Array.isArray(parsed)) {

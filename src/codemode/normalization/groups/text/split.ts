@@ -17,7 +17,7 @@ import {
 } from "./helpers.js";
 
 const SPLIT_WHERE_RE =
-  /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)\s*(?:(?:[=<>!]+)\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i;
+  /^\s*(?:"[^"]+"|[a-zA-Z_][a-zA-Z0-9_.]*)(?:\s*[=<>!]+\s*(?:'[^']*'|"[^"]*"|-?\d+(?:\.\d+)?\b)|\s+(?:[=<>!]+|\b(?:is|in|like|glob|between|and|or)\b)\s+(?:'[^']*'|"[^"]*"|[a-zA-Z0-9_(+-]))/i;
 const SPLIT_REST_KEYS = [
   "conditions",
   "limit",

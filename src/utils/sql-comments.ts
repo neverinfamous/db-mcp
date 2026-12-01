@@ -428,3 +428,32 @@ export function extractTrailingIndexModifiers(trimmed: string): {
 
   return { working, dirSuffix, collateSuffix };
 }
+
+/** Collapse ASCII/Unicode whitespace around `.` delimiters in O(N) without regex backtracking. */
+export function collapseSpacesAroundDots(str: string): string {
+  if (!str.includes(".")) return str;
+  const parts = str.split(".");
+  const lastIdx = parts.length - 1;
+  for (let i = 0; i < parts.length; i++) {
+    let part = parts[i] ?? "";
+    if (i > 0) part = part.trimStart();
+    if (i < lastIdx) part = part.trimEnd();
+    parts[i] = part;
+  }
+  return parts.join(".");
+}
+
+function isTrimWsOrSemicolon(str: string, idx: number): boolean {
+  const c = str.charCodeAt(idx);
+  if (c === 59 || c === 32 || (c >= 9 && c <= 13) || c === 160) return true;
+  return c > 127 && /\s/.test(str[idx] ?? "");
+}
+
+/** Trim leading and trailing whitespace and semicolons in O(N). */
+export function trimSpacesAndSemicolons(str: string): string {
+  let start = 0;
+  let end = str.length;
+  while (start < end && isTrimWsOrSemicolon(str, start)) start++;
+  while (end > start && isTrimWsOrSemicolon(str, end - 1)) end--;
+  return start === 0 && end === str.length ? str : str.slice(start, end);
+}

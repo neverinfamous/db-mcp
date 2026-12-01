@@ -6,6 +6,7 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { collapseSpacesAroundDots } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 export {
   verifyExistingSpatialTable,
@@ -20,10 +21,10 @@ export const RESERVED_SPATIAL_COLUMNS = new Set([
 ]);
 
 export function normalizeSpatialTableName(raw: string): string {
-  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  let trimmed = collapseSpacesAroundDots(raw.trim());
   const outerUnquoted = unquoteIdentifier(trimmed);
   if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
-    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+    trimmed = collapseSpacesAroundDots(outerUnquoted.trim());
   }
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema !== undefined) {
@@ -87,10 +88,10 @@ function resolveDottedParts(
   isTblSchemaPrefix: boolean,
   rawTblSchema: string,
 ): { tableName: string; colName: string } | null {
-  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  let trimmed = collapseSpacesAroundDots(raw.trim());
   const outerUnquoted = unquoteIdentifier(trimmed);
   if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
-    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+    trimmed = collapseSpacesAroundDots(outerUnquoted.trim());
   }
   const dotParts = splitTopLevelUnquotedDots(trimmed).filter((p) => p !== "");
   if (dotParts.length === 3) {
@@ -238,10 +239,10 @@ export function normalizeSpatialColumnName(
   raw: string,
   tableName: string,
 ): string {
-  let trimmed = raw.trim().replace(/\s*\.\s*/g, ".");
+  let trimmed = collapseSpacesAroundDots(raw.trim());
   const outerUnquoted = unquoteIdentifier(trimmed);
   if (outerUnquoted !== trimmed && outerUnquoted.trim() !== "") {
-    trimmed = outerUnquoted.trim().replace(/\s*\.\s*/g, ".");
+    trimmed = collapseSpacesAroundDots(outerUnquoted.trim());
   }
   const parsedRef = parseTableReference(trimmed);
   if (parsedRef.schema !== undefined) {

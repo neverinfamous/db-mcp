@@ -5,6 +5,10 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import {
+  splitSqlByUnquotedComma,
+  tokenizeSqlSpaceAware,
+} from "../../../../utils/sql-comments.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
 import {
@@ -80,11 +84,7 @@ export function sanitizePartitionBy(
   partitionBy: string,
   resolvedTableName?: string,
 ): string {
-  const columns = (
-    partitionBy.match(
-      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
-    ) ?? []
-  )
+  const columns = splitSqlByUnquotedComma(partitionBy)
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -122,18 +122,10 @@ export function sanitizeOrderByExpr(
   orderBy: string,
   resolvedTableName?: string,
 ): string {
-  const parts =
-    orderBy.match(
-      /(?:[^,`"'[]|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\])+/g,
-    ) ?? [];
+  const parts = splitSqlByUnquotedComma(orderBy);
   const sanitized: string[] = [];
   for (const part of parts) {
-    const tokens =
-      part
-        .trim()
-        .match(
-          /(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|\S)+/g,
-        ) ?? [];
+    const tokens = tokenizeSqlSpaceAware(part.trim());
     const colToken = tokens[0];
     if (!colToken) continue;
 

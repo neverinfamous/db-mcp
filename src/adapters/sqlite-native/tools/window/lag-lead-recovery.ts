@@ -13,6 +13,7 @@ import {
   parseTableReference,
   unquoteIdentifier,
 } from "../../../../utils/index.js";
+import { maskSqlQuotedSegments } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import { INVALID_STATS_INPUT } from "../../../sqlite/schemas/stats/basic-count-direct-preprocess.js";
 import {
@@ -96,13 +97,8 @@ export async function applyNativeLagLeadSchemaShift(
   resolvedTableRef: string,
   rawSelectColumnsWasSingleString: boolean,
 ): Promise<void> {
-  const maskedOrder = input.orderBy
-    .trim()
-    .replace(
-      /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-      "col",
-    );
-  const orderHasModifier = /\S+\s+(?:asc|desc|nulls)\b/i.test(maskedOrder);
+  const maskedOrder = maskSqlQuotedSegments(input.orderBy.trim(), "col");
+  const orderHasModifier = /\S\s+(?:asc|desc|nulls)\b/i.test(maskedOrder);
   input.table = resolvedTableRef;
   if (orderHasModifier && input.partitionBy !== undefined) {
     input.column = input.partitionBy;

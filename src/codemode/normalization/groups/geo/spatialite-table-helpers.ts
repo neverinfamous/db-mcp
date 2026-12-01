@@ -2,6 +2,7 @@
  * db-mcp - Geo SpatiaLite CreateTable Positional Helpers
  */
 
+import { collapseSpacesAroundDots } from "../../../../utils/sql-comments.js";
 import { isRecord } from "../../../../utils/type-guards.js";
 import {
   isGeoMapLike,
@@ -180,7 +181,7 @@ export const isAddColsString = (s: string): boolean => {
   ) {
     return true;
   }
-  const dotNorm = trimmed.replace(/\s*\.\s*/g, ".");
+  const dotNorm = collapseSpacesAroundDots(trimmed);
   return /^[a-zA-Z_][a-zA-Z0-9_.]*\s+(?:text|integer|int|real|blob|numeric|float|double(?:\s+precision)?|nvarchar|varchar|char|character(?:\s+varying)?|boolean|bool|date|datetime|timestamp|bigint|smallint|tinyint|decimal|number|clob|jsonb|json|uuid|any)\b/i.test(
     dotNorm,
   );

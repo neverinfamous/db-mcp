@@ -20,6 +20,7 @@ import {
   ValidationError,
 } from "../../../../utils/errors/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
+import { trimSpacesAndSemicolons } from "../../../../utils/sql-comments.js";
 import {
   SpatialQueryCodeModeValidationSchema,
   SpatialQuerySchema,
@@ -85,7 +86,7 @@ function prepareSpatialReadSql(rawQuery: string, limit: number): {
   finalQuery: string;
   isLimitable: boolean;
 } {
-  let finalQuery = stripSqlComments(rawQuery).replace(/^[\s;]+|[\s;]+$/g, "");
+  let finalQuery = trimSpacesAndSemicolons(stripSqlComments(rawQuery));
   if (finalQuery.length === 0) {
     throw new ValidationError(
       "Query cannot be empty. Provide a valid SELECT query.",

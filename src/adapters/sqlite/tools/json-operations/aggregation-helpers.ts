@@ -22,43 +22,10 @@ import {
   resolveAndValidateGroupColumn,
 } from "./helpers.js";
 
-export { resolveGroupArrayTableAndColumns } from "./group-array-resolution.js";
+import { normalizeExpressionTableReferences } from "./expression-table-norm.js";
 
-export function normalizeExpressionTableReferences(
-  expr: string,
-  resolvedTableName: string,
-  resolvedSchema?: string | null,
-): string {
-  if (
-    resolvedSchema === undefined ||
-    resolvedSchema === null ||
-    resolvedSchema === ""
-  ) {
-    return expr;
-  }
-  const parts = expr.split(/('(?:[^']|'')*')/g);
-  const threePartRegex =
-    /((?:[a-zA-Z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]))\.((?:[a-zA-Z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]))\.((?:[a-zA-Z_]\w*|"(?:[^"]|"")+"|`(?:[^`]|``)+`|\[[^\]]+\]))/g;
-  return parts
-    .map((part, idx) => {
-      if (idx % 2 === 1) return part;
-      return part.replace(
-        threePartRegex,
-        (full, schemaTok: string, tableTok: string, colTok: string) => {
-          if (
-            unquoteIdentifier(schemaTok).toLowerCase() ===
-              resolvedSchema.toLowerCase() &&
-            unquoteIdentifier(tableTok).toLowerCase() ===
-              resolvedTableName.toLowerCase()
-          ) {
-            return `${quoteSingleIdentifier(resolvedTableName)}.${colTok}`;
-          }
-          return full;
-        },
-      );
-    })
-    .join("");
-}
+export { resolveGroupArrayTableAndColumns } from "./group-array-resolution.js";
+export { normalizeExpressionTableReferences };
 
 export async function resolveColumnOrExpression(
   adapter: SqliteAdapter,
