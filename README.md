@@ -645,16 +645,11 @@ db-mcp supports transparent database encryption using SQLCipher via the `better-
 **Important WASM Limitation**: The WASM backend (`sql.js`) **does not** support SQLCipher encryption. Passing `--encryption-key` or setting the `DB_ENCRYPTION_KEY` environment variable when configuring a WASM (`--sqlite`) database **fails startup (`FATAL`)**. In dual-backend setups (running both Native and WASM instances), keep `DB_ENCRYPTION_KEY` unset for the WASM instance and assign a separate audit log (e.g., `--audit-log mcp-audit-wasm.db`) so it never reads a SQLCipher-encrypted audit database written by the Native instance.
 
 **Configuring the Key**:
-You can provide the key via the `--encryption-key` CLI flag (target DB) or the `DB_ENCRYPTION_KEY` environment variable (target DB and sidecar `SystemDb`):
+Provide a strong passphrase via the `--encryption-key` CLI flag (target DB only) or the `DB_ENCRYPTION_KEY` environment variable (target DB and sidecar `SystemDb`). `better-sqlite3-multiple-ciphers` derives the encryption key via KDF:
 
-1. **Strong Passphrase**: A standard string. SQLCipher will automatically use PBKDF2 key derivation.
-   ```bash
-   DB_ENCRYPTION_KEY="your-strong-passphrase-here"
-   ```
-2. **Raw Hex Key (Best Performance)**: To skip PBKDF2 derivation overhead, provide an exact 256-bit raw hex key prefixed with `x` and wrapped in single quotes:
-   ```bash
-   DB_ENCRYPTION_KEY="x'2DD29CA851E7B56E4697B0E1F08507293D761A05CE4D1B628663F411A8086D99'"
-   ```
+```bash
+DB_ENCRYPTION_KEY="your-strong-passphrase-here"
+```
 
 > [!WARNING]
 > **Audit Log Compatibility**: The `DB_ENCRYPTION_KEY` environment variable applies globally and will cause the internal `SystemDb` to attempt to decrypt your audit log (`--audit-log`). If you have an existing unencrypted audit log, the server will fail to start with `file is not a database`. To encrypt ONLY your target database (leaving the audit log unencrypted), use the `--encryption-key` CLI flag instead of the global environment variable.

@@ -365,7 +365,6 @@ When contributing code, follow these security practices:
 Contributors are recognized in:
 
 - **Release notes** — Major contributions highlighted
-- **README** — Contributor acknowledgments
 - **Git history** — Your commits are permanent record
 
 Thank you for helping make db-mcp better for the developer community! 🚀

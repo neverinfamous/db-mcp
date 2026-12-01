@@ -280,7 +280,7 @@ docker run --rm -p 3000:3000 \
 
 db-mcp supports transparent database encryption using SQLCipher via the `--encryption-key` CLI flag or `DB_ENCRYPTION_KEY` environment variable.
 
-For raw hex keys vs passphrases and dual-backend audit log rules, see [Encryption at Rest](https://github.com/neverinfamous/db-mcp#-encryption-at-rest-native-only) and the [Security Policy](https://github.com/neverinfamous/db-mcp/blob/main/SECURITY.md); for migration and key-rotation steps, see the [Database Encryption Wiki](https://github.com/neverinfamous/db-mcp/wiki/Database-Encryption).
+For passphrase formatting and dual-backend audit log rules, see [Encryption at Rest](https://github.com/neverinfamous/db-mcp#-encryption-at-rest-native-only) and the [Security Policy](https://github.com/neverinfamous/db-mcp/blob/main/SECURITY.md); for migration and key-rotation steps, see the [Database Encryption Wiki](https://github.com/neverinfamous/db-mcp/wiki/Database-Encryption).
 
 ## 📦 Image Details
 
