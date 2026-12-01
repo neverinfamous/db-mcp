@@ -66,7 +66,7 @@ export async function buildDdl(
       `[AUDIT-BACKUP] DDL capture failed for ${sanitizeStderrLabel(objectName)}: ${msg}\n`,
     );
   }
-  const safeName = objectName.replace(/[\r\n]+/g, " ");
+  const safeName = sanitizeStderrLabel(objectName);
   return {
     ddl: `-- Object "${safeName}" does not exist or cannot be described`,
   };

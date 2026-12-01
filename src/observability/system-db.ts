@@ -132,10 +132,13 @@ export class SystemDb {
         );
 
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
-        CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens);
       `);
 
     this.migrateMetricsSnapshotsSchema(db);
+    // [INVARIANT] Create covering index after migrateMetricsSnapshotsSchema() so legacy audit DBs lacking inputTokens/outputTokens upgrade without failing.
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens);",
+    );
     db.pragma(`user_version = ${String(SYSTEM_DB_SCHEMA_VERSION)}`);
     db.pragma("optimize");
   }

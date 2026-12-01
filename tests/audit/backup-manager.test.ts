@@ -702,7 +702,7 @@ describe("BackupManager", () => {
     expect(seenSql.some((s) => s.includes("type = 'table'"))).toBe(true);
   });
 
-  it("strips newlines from non-existent objectName in buildDdl() fallback comment", async () => {
+  it("strips newlines and redacts secrets from non-existent objectName in buildDdl() fallback comment", async () => {
     const manager = new BackupManager(
       { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
       auditLogPath,
@@ -718,13 +718,15 @@ describe("BackupManager", () => {
 
     await manager.createSnapshot(
       "sqlite_drop_table",
-      { table: "foo\nCREATE TABLE injected(x INT); --" },
+      { table: 'foo\ntoken="superSecret99"\nCREATE TABLE injected(x INT); --' },
       "req-nl-breakout",
       mockAdapter,
     );
 
     const parsed = JSON.parse(writtenContent) as { ddl: string };
     expect(parsed.ddl).not.toContain("\nCREATE TABLE injected");
+    expect(parsed.ddl).not.toContain("superSecret99");
+    expect(parsed.ddl).toContain("[REDACTED]");
     expect(parsed.ddl.startsWith("-- Object ")).toBe(true);
   });
 

@@ -108,7 +108,11 @@ describe("SystemDb", () => {
       ]);
     });
 
-    it("migrates legacy metrics_snapshots tables missing inputTokens/outputTokens inside an immediate transaction", async () => {
+    it("migrates legacy metrics_snapshots tables missing inputTokens/outputTokens inside an immediate transaction before creating covering index", async () => {
+      const execCalls: string[] = [];
+      mockExec.mockImplementation((sql: string) => {
+        execCalls.push(sql);
+      });
       mockPragma.mockImplementation((sql: string) => {
         if (sql === "table_info(metrics_snapshots)") {
           return [{ name: "id" }, { name: "tool" }, { name: "tokens" }];
@@ -118,12 +122,21 @@ describe("SystemDb", () => {
       await expect(systemDb.init()).resolves.not.toThrow();
       expect(mockTransaction).toHaveBeenCalledTimes(1);
       expect(mockImmediate).toHaveBeenCalledTimes(1);
-      expect(mockExec).toHaveBeenCalledWith(
+
+      const addInputIdx = execCalls.indexOf(
         "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
       );
-      expect(mockExec).toHaveBeenCalledWith(
+      const addOutputIdx = execCalls.indexOf(
         "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
       );
+      const coveringIdxPos = execCalls.findIndex((sql) =>
+        sql.includes("idx_metrics_snapshots_tool_cov"),
+      );
+
+      expect(addInputIdx).toBeGreaterThan(-1);
+      expect(addOutputIdx).toBeGreaterThan(-1);
+      expect(coveringIdxPos).toBeGreaterThan(addInputIdx);
+      expect(coveringIdxPos).toBeGreaterThan(addOutputIdx);
     });
 
     it("checks table_info inside the immediate transaction to prevent cold-start races", async () => {
