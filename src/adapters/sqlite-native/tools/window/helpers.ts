@@ -10,8 +10,10 @@ import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
 import {
   coerceEnumValues,
   coerceNumber,
+  loadWindowTableMetadataForCheck,
   validateColumnInTable,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./table-column-validation.js";
 import {
   hasMatchingOuterDelimiters,
@@ -35,6 +37,7 @@ export {
   coerceEnumValues,
   formatWindowResultRows,
   isNumericType,
+  loadWindowTableMetadataForCheck,
   NUMERIC_TYPES,
   preParseLagLeadTargetSplit,
   splitWindowTargetWithOuterUnwrap,
@@ -44,7 +47,30 @@ export {
   validateOrderByColumns,
   validatePartitionByColumns,
   resolveSelectColumns,
+  type WindowTableMetadata,
 };
+
+export function finalizeWindowSql(
+  innerSql: string,
+  projectedColumns: string[] | undefined,
+  internalAlias: string,
+  outAlias: string,
+): string {
+  const qInternal = quoteSingleIdentifier(internalAlias);
+  const qOut = quoteSingleIdentifier(outAlias);
+  const cols = projectedColumns ?? [];
+  const outLower = outAlias.toLowerCase();
+  if (!cols.some((col) => col.toLowerCase() === outLower)) {
+    return innerSql.replace(`as ${qInternal}`, `as ${qOut}`);
+  }
+  const uniqueProjectedCols = [
+    ...new Set(cols.filter((col) => col.toLowerCase() !== outLower)),
+  ];
+  return `SELECT ${uniqueProjectedCols
+    .map((col) => quoteSingleIdentifier(col))
+    .concat([`${qInternal} AS ${qOut}`])
+    .join(", ")} FROM (${innerSql})`;
+}
 
 /**
  * Sanitize a PARTITION BY expression by validating each column reference.

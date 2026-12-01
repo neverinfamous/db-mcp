@@ -11,6 +11,7 @@ import { WindowMovingAvgOutputSchema } from "../../../sqlite/schemas/index.js";
 import { MovingAverageSchema } from "./schemas.js";
 import {
   buildNormalizedWindowWhere,
+  finalizeWindowSql,
   formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
@@ -41,27 +42,26 @@ function resolveMovingAvgFrameClause(
 function buildMovingAvgSql(opts: {
   columns: string;
   avgExpr: string;
-  qInternalAlias: string;
+  internalAlias: string;
   safeTable: string;
   whereFragment: string;
   outerOrderBy: string;
   limit: number;
   offset: number | undefined;
   projectedColumns: string[] | undefined;
-  uniqueProjectedCols: string[];
 }): string {
   const {
     columns,
     avgExpr,
-    qInternalAlias,
+    internalAlias,
     safeTable,
     whereFragment,
     outerOrderBy,
     limit,
     offset,
     projectedColumns,
-    uniqueProjectedCols,
   } = opts;
+  const qInternalAlias = quoteSingleIdentifier(internalAlias);
   let innerSql = `
                 SELECT ${columns},
                     ${avgExpr} as ${qInternalAlias}
@@ -69,17 +69,12 @@ function buildMovingAvgSql(opts: {
   if (offset !== undefined && offset > 0) {
     innerSql += ` OFFSET ${offset}`;
   }
-  if ((projectedColumns ?? []).length > 0) {
-    const outerCols = uniqueProjectedCols
-      .map((col) => {
-        const qc = quoteSingleIdentifier(col);
-        return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-      })
-      .concat([`${qInternalAlias} AS "moving_avg"`])
-      .join(", ");
-    return `SELECT ${outerCols} FROM (${innerSql})`;
-  }
-  return innerSql.replace(`as ${qInternalAlias}`, "as moving_avg");
+  return finalizeWindowSql(
+    innerSql,
+    projectedColumns,
+    internalAlias,
+    "moving_avg",
+  );
 }
 
 function buildWindowFiniteExpr(safeCol: string): string {
@@ -126,26 +121,21 @@ function createMovingAvgQueryBuilder(
   const outerOrderBy = sanitizedPartition
     ? `ORDER BY ${sanitizedPartition}, ${orderByExpr}`
     : `ORDER BY ${orderByExpr}`;
-  const uniqueProjectedCols = [
-    ...new Set(
-      (projectedColumns ?? []).filter((col) => col.toLowerCase() !== "moving_avg"),
-    ),
-  ];
-  const qInternalAlias = quoteSingleIdentifier(
-    pickSafeWindowAlias("_mcp_moving_avg_", projectedColumns),
+  const internalAlias = pickSafeWindowAlias(
+    "_mcp_moving_avg_",
+    projectedColumns,
   );
   return (avgExpr: string): string =>
     buildMovingAvgSql({
       columns,
       avgExpr,
-      qInternalAlias,
+      internalAlias,
       safeTable,
       whereFragment,
       outerOrderBy,
       limit,
       offset,
       projectedColumns,
-      uniqueProjectedCols,
     });
 }
 
@@ -168,13 +158,14 @@ async function prepareMovingAvgQueryContext(
   makeQuery: (avgExpr: string) => string;
 }> {
   const queryParams: unknown[] = [];
-  const { input, tableCheck, resolvedCol, orderByExpr, sanitizedPartition } =
+  const { input, tableCheck, tableMeta, resolvedCol, orderByExpr, sanitizedPartition } =
     await resolveNativeMovingAvgTarget(adapter, params, isCodeMode);
 
   const { columnList: columns, hint, projectedColumns } =
     await resolveSelectColumns(adapter, input.table, input.selectColumns, resolvedCol, {
       includeProjectedColumns: true,
       allowSwappedSchema: isCodeMode,
+      ...(tableMeta !== undefined ? { resolvedMeta: tableMeta } : {}),
     });
   const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
   const frameClause = resolveMovingAvgFrameClause(
@@ -194,6 +185,7 @@ async function prepareMovingAvgQueryContext(
     input.table,
     input,
     isCodeMode,
+    tableMeta,
   );
   queryParams.push(...whereParams);
   const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ${frameClause})`;

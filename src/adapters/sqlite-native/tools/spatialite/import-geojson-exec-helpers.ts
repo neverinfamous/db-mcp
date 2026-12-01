@@ -23,12 +23,12 @@ export interface GeoJsonImportMutableState {
   totalRowsAffected: number;
 }
 
-function buildGeoJsonInsertStatement(
+function buildGeoJsonInsertRowParts(
   input: SpatialImportInput,
   state: GeoJsonImportMutableState,
   featItem: GeoJsonFeatureToImport,
   isNullGeom: boolean,
-): { sql: string; insertParams: unknown[] } {
+): { columns: string[]; placeholders: string[]; insertParams: unknown[] } {
   const columns = [state.geomColInfo.sqlIdent];
   const placeholders = [
     isNullGeom ? `?` : `SetSRID(GeomFromGeoJSON(?), CAST(? AS INTEGER))`,
@@ -51,8 +51,149 @@ function buildGeoJsonInsertStatement(
       throw new Error(addResult.error);
     }
   }
+  return { columns, placeholders, insertParams };
+}
+
+function buildGeoJsonInsertStatement(
+  input: SpatialImportInput,
+  state: GeoJsonImportMutableState,
+  featItem: GeoJsonFeatureToImport,
+  isNullGeom: boolean,
+): { sql: string; insertParams: unknown[] } {
+  const { columns, placeholders, insertParams } = buildGeoJsonInsertRowParts(
+    input,
+    state,
+    featItem,
+    isNullGeom,
+  );
   const sql = `INSERT INTO ${state.tableInfo.sqlExpr} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
   return { sql, insertParams };
+}
+
+const GEOJSON_INSERT_MAX_PARAMS = 900;
+const GEOJSON_INSERT_MAX_ROWS = 200;
+
+async function flushGeoJsonInsertChunk(
+  adapter: NativeSqliteAdapter,
+  state: GeoJsonImportMutableState,
+  columns: readonly string[],
+  valueTuples: readonly string[],
+  params: readonly unknown[],
+): Promise<void> {
+  if (valueTuples.length === 0) return;
+  const sql = `INSERT INTO ${state.tableInfo.sqlExpr} (${columns.join(", ")}) VALUES ${valueTuples.join(", ")}`;
+  const res = await adapter.executeWriteQuery(sql, [...params]);
+  const affected = res.rowsAffected;
+  state.totalRowsAffected +=
+    typeof affected === "number" && affected >= valueTuples.length
+      ? affected
+      : valueTuples.length;
+}
+
+async function validateRemainingGeoJsonGeometries(
+  adapter: NativeSqliteAdapter,
+  features: readonly GeoJsonFeatureToImport[],
+): Promise<void> {
+  await features.reduce<Promise<void>>(
+    (prev, feat) =>
+      prev.then(async () => {
+        if (feat.geomStr === "null") return;
+        const check = await adapter.executeReadQuery(
+          `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
+          [feat.geomStr],
+        );
+        if (check.rows?.[0]?.["valid"] !== 1) {
+          throw new Error(
+            "Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)",
+          );
+        }
+      }),
+    Promise.resolve(),
+  );
+}
+
+interface GeoJsonInsertChunk {
+  columns: string[];
+  valueTuples: string[];
+  params: unknown[];
+}
+
+function buildGeoJsonInsertChunks(
+  input: SpatialImportInput,
+  state: GeoJsonImportMutableState,
+  features: readonly GeoJsonFeatureToImport[],
+): GeoJsonInsertChunk[] {
+  let currentColKey = "";
+  let currentColumns: string[] = [];
+  let valueTuples: string[] = [];
+  let chunkParams: unknown[] = [];
+  const chunks: GeoJsonInsertChunk[] = [];
+
+  for (const feat of features) {
+    const parts = buildGeoJsonInsertRowParts(
+      input,
+      state,
+      feat,
+      feat.geomStr === "null",
+    );
+    const colKey = parts.columns.join("\0");
+    if (
+      valueTuples.length > 0 &&
+      (colKey !== currentColKey ||
+        valueTuples.length >= GEOJSON_INSERT_MAX_ROWS ||
+        chunkParams.length + parts.insertParams.length >
+          GEOJSON_INSERT_MAX_PARAMS)
+    ) {
+      chunks.push({
+        columns: currentColumns,
+        valueTuples,
+        params: chunkParams,
+      });
+      valueTuples = [];
+      chunkParams = [];
+    }
+    if (valueTuples.length === 0) {
+      currentColKey = colKey;
+      currentColumns = parts.columns;
+    }
+    valueTuples.push(`(${parts.placeholders.join(", ")})`);
+    chunkParams.push(...parts.insertParams);
+  }
+  if (valueTuples.length > 0) {
+    chunks.push({
+      columns: currentColumns,
+      valueTuples,
+      params: chunkParams,
+    });
+  }
+  return chunks;
+}
+
+export async function insertGeoJsonFeaturesBatch(
+  adapter: NativeSqliteAdapter,
+  input: SpatialImportInput,
+  state: GeoJsonImportMutableState,
+  features: readonly GeoJsonFeatureToImport[],
+  skipGeomValidation: boolean,
+): Promise<void> {
+  if (features.length === 0) return;
+  if (!skipGeomValidation) {
+    await validateRemainingGeoJsonGeometries(adapter, features);
+  }
+  const chunks = buildGeoJsonInsertChunks(input, state, features);
+  await chunks.reduce<Promise<void>>(
+    (prev, chunk) =>
+      prev.then(() =>
+        flushGeoJsonInsertChunk(
+          adapter,
+          state,
+          chunk.columns,
+          chunk.valueTuples,
+          chunk.params,
+        ),
+      ),
+    Promise.resolve(),
+  );
 }
 
 const GEOJSON_VALIDATION_BATCH_SIZE = 50;

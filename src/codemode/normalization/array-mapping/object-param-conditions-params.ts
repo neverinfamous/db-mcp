@@ -57,7 +57,10 @@ type GetConditionOptionKeysFn = (
   result: Record<string, unknown>,
   arg: Record<string, unknown>,
   argKeys: string[],
-) => Set<string>;
+) => ReadonlySet<string>;
+
+const SQL_STRIP_LITERALS_AND_COMMENTS_RE =
+  /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g;
 
 function isPlainSetOrTextMethod(
   methodName: string,
@@ -184,7 +187,7 @@ function isParamsOptionsObject(
   }
   const rawSqlStr = typeof args[0] === "string" ? args[0] : "";
   const unquotedSqlStr = rawSqlStr.replace(
-    /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+    SQL_STRIP_LITERALS_AND_COMMENTS_RE,
     " ",
   );
   const hasWrappedParams = WRAPPED_PARAM_KEYS.some((wk) =>

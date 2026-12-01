@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { lstat, readFile, readdir, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -202,27 +203,44 @@ export async function listSnapshotFiles(
   offset = 0,
 ): Promise<{ snapshots: SnapshotMetadata[]; total: number }> {
   try {
-    await ensureDirectory(snapshotDir);
-    const files = await readdir(snapshotDir);
-
-    const snapshotFiles = files.filter(
-      (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-    );
-    // Sort newest first by parsing timestamp from filename, but lexicographical works for ISO timestamps
-    snapshotFiles.sort((a, b) => b.localeCompare(a));
-
-    const statResults = await Promise.allSettled(
-      snapshotFiles.map(async (file) => {
-        const st = await lstat(join(snapshotDir, file));
-        return !st.isSymbolicLink() && st.isFile() ? file : null;
-      }),
-    );
+    const entries: readonly (Dirent | string)[] = await readdir(snapshotDir, {
+      withFileTypes: true,
+    });
     const regularFiles: string[] = [];
-    for (const res of statResults) {
-      if (res.status === "fulfilled" && res.value !== null) {
-        regularFiles.push(res.value);
+    const fallbackStringNames: string[] = [];
+
+    for (const entry of entries) {
+      if (typeof entry === "string") {
+        if (entry.endsWith(SNAPSHOT_EXT) || entry.endsWith(SNAPSHOT_EXT_LEGACY)) {
+          fallbackStringNames.push(entry);
+        }
+        continue;
+      }
+      if (
+        !entry.isSymbolicLink() &&
+        entry.isFile() &&
+        (entry.name.endsWith(SNAPSHOT_EXT) || entry.name.endsWith(SNAPSHOT_EXT_LEGACY))
+      ) {
+        regularFiles.push(entry.name);
       }
     }
+
+    if (fallbackStringNames.length > 0) {
+      const statResults = await Promise.allSettled(
+        fallbackStringNames.map(async (file) => {
+          const st = await lstat(join(snapshotDir, file));
+          return !st.isSymbolicLink() && st.isFile() ? file : null;
+        }),
+      );
+      for (const res of statResults) {
+        if (res.status === "fulfilled" && res.value !== null) {
+          regularFiles.push(res.value);
+        }
+      }
+    }
+
+    // Sort newest first; lexicographical works for ISO timestamps in filename
+    regularFiles.sort((a, b) => b.localeCompare(a));
 
     const total = regularFiles.length;
     const targetFiles = regularFiles.slice(offset, offset + limit);

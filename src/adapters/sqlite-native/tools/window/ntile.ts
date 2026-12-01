@@ -11,34 +11,12 @@ import { NtileSchema } from "./schemas.js";
 import { resolveNativeNtileTarget } from "./ntile-resolution.js";
 import {
   buildNormalizedWindowWhere,
+  finalizeWindowSql,
   formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
 } from "./helpers.js";
 import { formatStatTable } from "../../../sqlite/tools/stats/helpers.js";
-
-function buildNtileFinalSql(
-  sql: string,
-  projectedColumns: string[] | undefined,
-  internalAlias: string,
-): string {
-  const qInternal = quoteSingleIdentifier(internalAlias);
-  if ((projectedColumns ?? []).length === 0) {
-    return sql.replace(`as ${qInternal}`, 'as "ntile"');
-  }
-  const uniqueProjectedCols = [
-    ...new Set(
-      (projectedColumns ?? []).filter((col) => col.toLowerCase() !== "ntile"),
-    ),
-  ];
-  return `SELECT ${uniqueProjectedCols
-    .map((col) => {
-      const qc = quoteSingleIdentifier(col);
-      return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-    })
-    .concat([`${qInternal} AS "ntile"`])
-    .join(", ")} FROM (${sql})`;
-}
 
 async function executeNtileWindow(
   adapter: NativeSqliteAdapter,
@@ -46,13 +24,14 @@ async function executeNtileWindow(
   isCodeMode: boolean,
 ): Promise<Record<string, unknown>> {
   const queryParams: unknown[] = [];
-  const { input, tableCheck, orderByExpr, sanitizedPartition } =
+  const { input, tableCheck, tableMeta, orderByExpr, sanitizedPartition } =
     await resolveNativeNtileTarget(adapter, params, isCodeMode);
 
   const { columnList: columns, hint, projectedColumns } =
     await resolveSelectColumns(adapter, input.table, input.selectColumns, "ntile", {
       includeProjectedColumns: true,
       allowSwappedSchema: isCodeMode,
+      ...(tableMeta !== undefined ? { resolvedMeta: tableMeta } : {}),
     });
   const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
   const safeTable = formatStatTable(input.table, {
@@ -72,6 +51,7 @@ async function executeNtileWindow(
     input.table,
     input,
     isCodeMode,
+    tableMeta,
   );
   if (whereSql !== "") {
     sql += ` WHERE ${whereSql}`;
@@ -85,7 +65,12 @@ async function executeNtileWindow(
     sql += ` OFFSET ${input.offset}`;
   }
 
-  const finalSql = buildNtileFinalSql(sql, projectedColumns, internalAlias);
+  const finalSql = finalizeWindowSql(
+    sql,
+    projectedColumns,
+    internalAlias,
+    "ntile",
+  );
   const result = await adapter.executeReadQuery(finalSql, queryParams);
 
   const response: Record<string, unknown> = {

@@ -17,6 +17,7 @@ import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sql
 import { validateAdapterQuery } from "../../src/adapters/query-validation.js";
 import { SystemDb } from "../../src/observability/system-db.js";
 import { AuditLogger, createAuditInterceptor } from "../../src/audit/index.js";
+import { registerToolScope, clearToolScopeMap } from "../../src/auth/scope-map.js";
 import { ValidationError } from "../../src/utils/errors/classes.js";
 import { formatHandlerError } from "../../src/utils/errors/format.js";
 import type { RequestContext, ToolDefinition } from "../../src/types/index.js";
@@ -130,6 +131,8 @@ test("Real Tool Registry Lookup & Error Formatting", async ({ bench }) => {
 test("End-to-End Handler Dispatch Pipeline", async ({ bench }) => {
   const fixture = await setupDispatchFixture();
   try {
+    registerToolScope("sqlite_read_query", "read");
+    registerToolScope("sqlite_list_tables", "read");
     const readTool = fixture.toolMap.get("sqlite_read_query");
     const listTool = fixture.toolMap.get("sqlite_list_tables");
     if (!readTool || !listTool) {
@@ -176,6 +179,7 @@ test("End-to-End Handler Dispatch Pipeline", async ({ bench }) => {
       { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
     );
   } finally {
+    clearToolScopeMap();
     await fixture.auditLogger.close();
     fixture.sysDb.close();
     await fixture.adapter.disconnect();

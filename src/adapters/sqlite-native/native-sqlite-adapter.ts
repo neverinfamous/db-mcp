@@ -51,6 +51,7 @@ import {
 } from "../../codemode/readonly-context.js";
 import {
   clearNativeStatementCache,
+  ensureNativeWriteMode,
   isNativeReadQuery,
   nativeExecuteRead,
   nativeExecuteWrite,
@@ -191,6 +192,12 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       allowDryRunOptimize: true,
     });
     if (isRead) {
+      if (
+        Reflect.get(this, "executeReadQuery") !==
+        Reflect.get(NativeSqliteAdapter.prototype, "executeReadQuery")
+      ) {
+        return this.executeReadQuery(sql, params);
+      }
       return nativeExecuteRead(this.ensureDb(), sql, params, log);
     }
     return this.runValidatedWrite(this.ensureDb(), sql, params);
@@ -250,6 +257,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       this.ensureConnected();
       assertWriteAllowedInContext("SQL script execution");
       const db = this.ensureDb();
+      ensureNativeWriteMode(db);
       db.exec(sql);
       clearNativeStatementCache(db);
       this.hasDdlInTransaction = false;
@@ -371,7 +379,9 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
 
   /** Get the raw database instance (for tools). */
   getDatabase(): BetterSqliteDb {
-    return this.ensureDb();
+    const db = this.ensureDb();
+    ensureNativeWriteMode(db);
+    return db;
   }
 
   /** Execute raw SQL and return results (for tools). */
@@ -389,7 +399,9 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /** Begin a transaction. */
   beginTransaction(mode?: string): void {
     assertWriteAllowedInContext("transaction management");
-    txnBegin(this.ensureDb(), mode);
+    const db = this.ensureDb();
+    ensureNativeWriteMode(db);
+    txnBegin(db, mode);
   }
 
   private notifySchemaChanged(): void {
@@ -399,10 +411,11 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
 
   private runTransactionBoundary(op: (db: BetterSqliteDb) => void): void {
     assertWriteAllowedInContext("transaction management");
+    const db = this.ensureDb();
+    ensureNativeWriteMode(db);
     executeNativeTransactionBoundary(
-      this.ensureDb(),
+      db,
       op,
-      this.hasDdlInTransaction,
       () => this.notifySchemaChanged(),
       () => {
         this.hasDdlInTransaction = false;
@@ -423,21 +436,27 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /** Create a savepoint. */
   savepoint(name: string): void {
     assertWriteAllowedInContext("transaction management");
-    txnSavepoint(this.ensureDb(), name);
+    const db = this.ensureDb();
+    ensureNativeWriteMode(db);
+    txnSavepoint(db, name);
   }
 
   /** Release a savepoint. */
   releaseSavepoint(name: string): void {
     assertWriteAllowedInContext("transaction management");
-    txnRelease(this.ensureDb(), name);
-    if (this.hasDdlInTransaction) this.notifySchemaChanged();
+    const db = this.ensureDb();
+    ensureNativeWriteMode(db);
+    txnRelease(db, name);
+    this.notifySchemaChanged();
   }
 
   /** Rollback to a savepoint. */
   rollbackToSavepoint(name: string): void {
     assertWriteAllowedInContext("transaction management");
-    txnRollbackTo(this.ensureDb(), name);
-    if (this.hasDdlInTransaction) this.notifySchemaChanged();
+    const db = this.ensureDb();
+    ensureNativeWriteMode(db);
+    txnRollbackTo(db, name);
+    this.notifySchemaChanged();
   }
 }
 

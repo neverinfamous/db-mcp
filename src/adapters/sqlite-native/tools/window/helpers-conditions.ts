@@ -19,6 +19,7 @@ import {
 import {
   validateColumnInTable,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./table-column-validation.js";
 
 /**
@@ -134,12 +135,20 @@ export async function validateNumericColumn(
   tableNameRef: string,
   columnName: string,
   allowSwappedSchema = false,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<void> {
-  const tableCheck = await validateWindowTableExists(
-    adapter,
-    tableNameRef,
-    allowSwappedSchema,
-  );
+  const tableCheck = resolvedMeta
+    ? {
+        table: resolvedMeta.table,
+        ...(resolvedMeta.schema !== null
+          ? { schema: resolvedMeta.schema }
+          : {}),
+      }
+    : await validateWindowTableExists(
+        adapter,
+        tableNameRef,
+        allowSwappedSchema,
+      );
   let resolvedColName: string | undefined;
   try {
     resolvedColName = await validateColumnInTable(
@@ -147,16 +156,16 @@ export async function validateNumericColumn(
       tableNameRef,
       columnName,
       allowSwappedSchema,
+      resolvedMeta,
     );
   } catch {
     resolvedColName = undefined;
   }
 
-  const columnMap = await loadNumericColumnTypeMap(
-    adapter,
-    tableNameRef,
-    tableCheck,
-  );
+  const columnMap =
+    resolvedMeta?.columnTypesByLower && resolvedMeta.columnTypesByLower.size > 0
+      ? resolvedMeta.columnTypesByLower
+      : await loadNumericColumnTypeMap(adapter, tableNameRef, tableCheck);
   const colParsed = parseTableReference(columnName);
   const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
   const prefix = `${tableCheck.table.toLowerCase()}.`;
@@ -272,6 +281,7 @@ function normalizeWindowConditions(
   table: string,
   conditions: WhereCondition[] | undefined,
   isCodeMode: boolean,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<WhereCondition[] | undefined> {
   if (!conditions || conditions.length === 0) {
     return Promise.resolve(undefined);
@@ -288,6 +298,7 @@ function normalizeWindowConditions(
           table,
           cond.column,
           isCodeMode,
+          resolvedMeta,
         );
         acc.push(
           /^(rowid|_rowid_|oid)$/i.test(resolvedCondCol)
@@ -315,6 +326,7 @@ export async function buildNormalizedWindowWhere(
     whereClause?: string | undefined;
   },
   isCodeMode: boolean,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<{ whereSql: string; whereParams: unknown[] }> {
   const hasWhereClause =
     "whereClause" in input && Boolean(input.whereClause);
@@ -326,6 +338,7 @@ export async function buildNormalizedWindowWhere(
     table,
     input.conditions,
     isCodeMode,
+    resolvedMeta,
   );
   const { sql, params } = buildWhereClause(
     normalizedConditions,

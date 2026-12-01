@@ -9,103 +9,16 @@ import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 import {
   coerceEnumValues,
   coerceNumber,
-  resolveWindowTableViaPragmaList,
   ROWID_ALIASES,
+  validateWindowTableExists,
 } from "./table-coercion-helpers.js";
 
-export { coerceEnumValues, coerceNumber, ROWID_ALIASES };
-
-function normalizeSchemaSystemTable(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower === "sqlite_master") return "sqlite_schema";
-  if (lower === "sqlite_temp_master") return "sqlite_temp_schema";
-  return name;
-}
-
-/**
- * Validate table exists in database (format + existence check)
- */
-export async function validateWindowTableExists(
-  adapter: NativeSqliteAdapter,
-  table: string,
-  allowSwappedSchema = false,
-): Promise<{ schema?: string; table: string }> {
-  const unquoted = unquoteIdentifier(table);
-  const parsed = parseTableReference(table);
-  const explicitSchema =
-    parsed.schema !== undefined && parsed.schema !== ""
-      ? parsed.schema
-      : undefined;
-  const candidateTable = parsed.schema === "" ? unquoted : parsed.table;
-  const mappedTable = normalizeSchemaSystemTable(candidateTable);
-
-  const pragmaMatch = await resolveWindowTableViaPragmaList(
-    adapter,
-    unquoted,
-    candidateTable,
-    mappedTable,
-    explicitSchema,
-    allowSwappedSchema,
-  );
-  if (pragmaMatch !== null) {
-    return pragmaMatch;
-  }
-
-  const { schema, table: tableName } = parsed;
-  quoteSingleIdentifier(tableName);
-  if (schema) quoteSingleIdentifier(schema);
-
-  let result: { rows?: unknown[] } | undefined;
-  try {
-    result = await adapter.executeReadQuery(
-      `SELECT 1 FROM pragma_table_xinfo(?, ?) LIMIT 1`,
-      [tableName, schema ?? null],
-    );
-  } catch {
-    // Schema may not exist
-  }
-  if (result?.rows && result.rows.length > 0) {
-    return schema ? { schema, table: tableName } : { table: tableName };
-  }
-
-  try {
-    result = await adapter.executeReadQuery(
-      `SELECT 1 FROM pragma_table_xinfo(?) LIMIT 1`,
-      [unquoted],
-    );
-    if (result?.rows && result.rows.length > 0) {
-      return { table: unquoted };
-    }
-  } catch {
-    // Ignore error
-  }
-
-  const checkMaster =
-    explicitSchema !== undefined && explicitSchema.toLowerCase() !== "main"
-      ? await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?) LIMIT 1`,
-          [unquoted],
-        )
-      : await adapter.executeReadQuery(
-          `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)) LIMIT 1`,
-          [tableName, unquoted],
-        );
-  const firstRow = checkMaster.rows?.[0];
-  if (firstRow) {
-    return { table: String(firstRow["name"]) };
-  }
-
-  throw new ResourceNotFoundError(
-    `Table '${table}' does not exist`,
-    "TABLE_NOT_FOUND",
-    {
-      suggestion:
-        "Table not found. Run sqlite_list_tables to see available tables.",
-      resourceType: "table",
-      resourceName: table,
-    },
-  );
-}
+export {
+  coerceEnumValues,
+  coerceNumber,
+  ROWID_ALIASES,
+  validateWindowTableExists,
+};
 
 function detectThreePartQualifiedCol(
   colParsed: { schema?: string; table: string },
@@ -220,6 +133,38 @@ function parseQualifiedWindowColumn(
   };
 }
 
+async function queryPragmaColumnRows(
+  adapter: NativeSqliteAdapter,
+  selectCols: string,
+  fallbackCols: string,
+  resolvedTable: string,
+  resolvedSchema: string | null,
+  whereClause = "",
+  extraParams: readonly unknown[] = [],
+): Promise<Record<string, unknown>[]> {
+  const params = [resolvedTable, resolvedSchema, ...extraParams];
+  let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
+  try {
+    tableInfo = await adapter.executeReadQuery(
+      `SELECT ${selectCols} FROM pragma_table_xinfo(?, ?)${whereClause}`,
+      params,
+    );
+  } catch {
+    // Fallback below
+  }
+  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
+    try {
+      tableInfo = await adapter.executeReadQuery(
+        `SELECT ${fallbackCols} FROM pragma_table_info(?, ?)${whereClause}`,
+        params,
+      );
+    } catch {
+      // Ignore
+    }
+  }
+  return tableInfo?.rows ?? [];
+}
+
 async function queryMatchedColumnName(
   adapter: NativeSqliteAdapter,
   resolvedTable: string,
@@ -228,33 +173,23 @@ async function queryMatchedColumnName(
   bareCol: string,
   colParsed: { schema?: string; table: string },
 ): Promise<string | null> {
-  let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
-  try {
-    tableInfo = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_table_xinfo(?, ?) WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)`,
-      [resolvedTable, resolvedSchema, unquotedCol, bareCol],
-    );
-  } catch {
-    // Fallback to pragma_table_info if pragma_table_xinfo is unavailable
-  }
-  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
-    try {
-      tableInfo = await adapter.executeReadQuery(
-        `SELECT name FROM pragma_table_info(?, ?) WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)`,
-        [resolvedTable, resolvedSchema, unquotedCol, bareCol],
-      );
-    } catch {
-      // Ignore
-    }
-  }
-  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
+  const rows = await queryPragmaColumnRows(
+    adapter,
+    "name",
+    "name",
+    resolvedTable,
+    resolvedSchema,
+    " WHERE LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)",
+    [unquotedCol, bareCol],
+  );
+  if (rows.length === 0) {
     return null;
   }
 
-  const exactMatch = tableInfo.rows.find(
+  const exactMatch = rows.find(
     (r) => rowString(r, "name").toLowerCase() === unquotedCol.toLowerCase(),
   );
-  const bareMatch = tableInfo.rows.find(
+  const bareMatch = rows.find(
     (r) => rowString(r, "name").toLowerCase() === bareCol.toLowerCase(),
   );
   if (colParsed.schema === undefined || colParsed.schema === "") {
@@ -264,14 +199,74 @@ async function queryMatchedColumnName(
     if (bareMatch) return rowString(bareMatch, "name");
     if (exactMatch) return rowString(exactMatch, "name");
   }
-  const firstName = rowString(tableInfo.rows[0] ?? {}, "name");
+  const firstName = rowString(rows[0] ?? {}, "name");
   return firstName !== "" ? firstName : bareCol;
+}
+
+export interface WindowColumnMeta {
+  readonly name: string;
+  readonly type: string;
+  readonly hidden: number;
 }
 
 export interface WindowTableMetadata {
   readonly table: string;
   readonly schema: string | null;
   readonly columnsByLower: Map<string, string> | null;
+  readonly columns?: readonly WindowColumnMeta[];
+  readonly columnTypesByLower?: ReadonlyMap<string, string>;
+}
+
+/**
+ * Fetch column metadata (`name`, `type`, `hidden`) once from a verified `tableCheck`.
+ */
+export async function loadWindowTableMetadataForCheck(
+  adapter: NativeSqliteAdapter,
+  tableCheck: { schema?: string; table: string },
+): Promise<WindowTableMetadata> {
+  const resolvedTable = tableCheck.table;
+  const resolvedSchema = tableCheck.schema ?? null;
+  const rows = await queryPragmaColumnRows(
+    adapter,
+    "name, type, hidden",
+    "name, type, 0 AS hidden",
+    resolvedTable,
+    resolvedSchema,
+  );
+
+  let columnsByLower: Map<string, string> | null = null;
+  let columns: WindowColumnMeta[] | undefined;
+  let columnTypesByLower: Map<string, string> | undefined;
+  if (rows.length > 0) {
+    columnsByLower = new Map<string, string>();
+    columns = [];
+    columnTypesByLower = new Map<string, string>();
+    for (const r of rows) {
+      const colName = rowString(r, "name");
+      if (colName !== "") {
+        const lower = colName.toLowerCase();
+        const colType = rowString(r, "type");
+        const rawHidden = r["hidden"];
+        const hidden =
+          typeof rawHidden === "number" ? rawHidden : Number(rawHidden ?? 0);
+        columnsByLower.set(lower, colName);
+        columnTypesByLower.set(lower, colType.toLowerCase());
+        columns.push({
+          name: colName,
+          type: colType,
+          hidden: Number.isFinite(hidden) ? hidden : 0,
+        });
+      }
+    }
+  }
+
+  return {
+    table: resolvedTable,
+    schema: resolvedSchema,
+    columnsByLower,
+    ...(columns !== undefined ? { columns } : {}),
+    ...(columnTypesByLower !== undefined ? { columnTypesByLower } : {}),
+  };
 }
 
 /**
@@ -288,41 +283,7 @@ export async function resolveWindowTableMetadata(
     table,
     allowSwappedSchema,
   );
-  const resolvedTable = tableCheck.table;
-  const resolvedSchema = tableCheck.schema ?? null;
-
-  let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
-  try {
-    tableInfo = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_table_xinfo(?, ?)`,
-      [resolvedTable, resolvedSchema],
-    );
-  } catch {
-    // Fallback to pragma_table_info if pragma_table_xinfo is unavailable
-  }
-  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
-    try {
-      tableInfo = await adapter.executeReadQuery(
-        `SELECT name FROM pragma_table_info(?, ?)`,
-        [resolvedTable, resolvedSchema],
-      );
-    } catch {
-      // Ignore
-    }
-  }
-
-  let columnsByLower: Map<string, string> | null = null;
-  if (tableInfo?.rows && tableInfo.rows.length > 0) {
-    columnsByLower = new Map<string, string>();
-    for (const r of tableInfo.rows) {
-      const colName = rowString(r, "name");
-      if (colName !== "") {
-        columnsByLower.set(colName.toLowerCase(), colName);
-      }
-    }
-  }
-
-  return { table: resolvedTable, schema: resolvedSchema, columnsByLower };
+  return loadWindowTableMetadataForCheck(adapter, tableCheck);
 }
 
 function matchColumnFromMap(

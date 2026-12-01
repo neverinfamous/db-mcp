@@ -43,16 +43,16 @@ async function queryDescribePragma(
   executor: QueryExecutor,
   target: DescribeTarget,
 ): Promise<QueryResult> {
-  const tbl = quoteSingleIdentifier(target.table);
   const xinfoSql = target.schema
-    ? `PRAGMA ${quoteSingleIdentifier(target.schema)}.table_xinfo(${tbl})`
-    : `PRAGMA table_xinfo(${tbl})`;
-  let res = await executor.executeReadQuery(xinfoSql);
+    ? 'SELECT name, type, "notnull", pk, dflt_value, hidden FROM pragma_table_xinfo(?, ?)'
+    : 'SELECT name, type, "notnull", pk, dflt_value, hidden FROM pragma_table_xinfo(?)';
+  const params = target.schema ? [target.table, target.schema] : [target.table];
+  let res = await executor.executeReadQuery(xinfoSql, params);
   if (!res.rows || res.rows.length === 0) {
     const infoSql = target.schema
-      ? `PRAGMA ${quoteSingleIdentifier(target.schema)}.table_info(${tbl})`
-      : `PRAGMA table_info(${tbl})`;
-    res = await executor.executeReadQuery(infoSql);
+      ? 'SELECT name, type, "notnull", pk, dflt_value, 0 AS hidden FROM pragma_table_info(?, ?)'
+      : 'SELECT name, type, "notnull", pk, dflt_value, 0 AS hidden FROM pragma_table_info(?)';
+    res = await executor.executeReadQuery(infoSql, params);
   }
   return res;
 }
@@ -243,21 +243,25 @@ function extractDescribeColumns(rows: Record<string, unknown>[]): ColumnInfo[] {
 async function readDescribeTableOptions(
   executor: QueryExecutor,
   parsed: DescribeTarget,
-  safeTable: string,
 ): Promise<{ strict: boolean; withoutRowid: boolean }> {
   try {
-    const listQuery = parsed.schema
-      ? `PRAGMA ${quoteSingleIdentifier(parsed.schema)}.table_list(${safeTable})`
-      : `PRAGMA table_list(${safeTable})`;
-    const listResult = await executor.executeReadQuery(listQuery);
+    const listResult = await executor.executeReadQuery(
+      "SELECT schema, strict, wr FROM pragma_table_list(?)",
+      [parsed.table],
+    );
     if (listResult.rows && listResult.rows.length > 0) {
       const targetSchema = parsed.schema?.toLowerCase() ?? "temp";
-      const matchingRow =
-        listResult.rows.find(
-          (r) =>
-            typeof r["schema"] === "string" &&
-            r["schema"].toLowerCase() === targetSchema,
-        ) ?? listResult.rows[0];
+      const matchingRow = parsed.schema
+        ? listResult.rows.find(
+            (r) =>
+              typeof r["schema"] === "string" &&
+              r["schema"].toLowerCase() === targetSchema,
+          )
+        : (listResult.rows.find(
+            (r) =>
+              typeof r["schema"] === "string" &&
+              r["schema"].toLowerCase() === "temp",
+          ) ?? listResult.rows[0]);
       return {
         strict: matchingRow?.["strict"] === 1,
         withoutRowid: matchingRow?.["wr"] === 1,
@@ -308,11 +312,9 @@ export async function describeTableMetadata(
   }
 
   const columns = extractDescribeColumns(result.rows ?? []);
-  const safeTable = quoteSingleIdentifier(parsed.table);
   const { strict, withoutRowid } = await readDescribeTableOptions(
     executor,
     parsed,
-    safeTable,
   );
 
   return {

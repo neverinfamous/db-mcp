@@ -166,6 +166,20 @@ function isMergeDataOptions(arg: Record<string, unknown>): boolean {
   return deepOk && versionOk && condOk;
 }
 
+const VALUE_OPTION_KEYS_BASE = new Set([
+  "column", "columnName", "column_name", "col", "field",
+  "jsonColumn", "json_column", "dataColumn", "data_column",
+  "value", "newValue", "new_value", "data", "item", "element",
+  "conditions", "condition", "filter", "where", "whereClause", "where_clause",
+  "expectedVersion", "expected_version", "version",
+  "schema", "database", "db", "alias",
+]);
+
+const VALUE_OPTION_KEYS_WITH_PATH = new Set([
+  ...VALUE_OPTION_KEYS_BASE,
+  "sets", "updates", "entries", "path", "jsonPath", "arrayPath", "targetPath", "objectPath", "paths",
+]);
+
 function isValueOptions(
   arg: Record<string, unknown>,
   methodName: string,
@@ -185,17 +199,9 @@ function isValueOptions(
     }
   }
   const hasPathAlready = result["path"] !== undefined;
-  const allowedKeys = new Set([
-    "column", "columnName", "column_name", "col", "field",
-    "jsonColumn", "json_column", "dataColumn", "data_column",
-    "value", "newValue", "new_value", "data", "item", "element",
-    "conditions", "condition", "filter", "where", "whereClause", "where_clause",
-    "expectedVersion", "expected_version", "version",
-    "schema", "database", "db", "alias",
-    ...(hasPathAlready
-      ? []
-      : ["sets", "updates", "entries", "path", "jsonPath", "arrayPath", "targetPath", "objectPath", "paths"]),
-  ]);
+  const allowedKeys = hasPathAlready
+    ? VALUE_OPTION_KEYS_BASE
+    : VALUE_OPTION_KEYS_WITH_PATH;
   const argKeys = Object.keys(arg);
   if (argKeys.length === 0 || !argKeys.every((k) => allowedKeys.has(k))) {
     return false;

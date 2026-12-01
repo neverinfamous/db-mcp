@@ -247,22 +247,34 @@ async function preloadImplicitRowids(
   ctx: GeoColumnCtx,
   implicitRowidMap: Map<string, boolean>,
 ): Promise<void> {
-  await allColRefs.reduce<Promise<void>>(async (prev, ref) => {
-    await prev;
-    if (ctx.colMap.has(unquoteIdentifier(ref).toLowerCase())) return;
+  const candidatesToProbe = new Set<string>();
+  for (const ref of allColRefs) {
+    if (ctx.colMap.has(unquoteIdentifier(ref).toLowerCase())) continue;
     const { candidate, validQualifier } = extractGeoCandidate(ref, ctx);
     const trimmedCand = candidate.trim();
     const lower = trimmedCand.toLowerCase();
-    if (!validQualifier || ctx.colMap.has(candidate.toLowerCase()) || !/^(rowid|_rowid_|oid)$/i.test(trimmedCand) || implicitRowidMap.has(lower)) {
-      return;
+    if (
+      !validQualifier ||
+      ctx.colMap.has(lower) ||
+      !/^(rowid|_rowid_|oid)$/i.test(trimmedCand) ||
+      implicitRowidMap.has(lower)
+    ) {
+      continue;
     }
-    try {
-      await adapter.executeReadQuery(`SELECT ${lower} FROM ${safeTable} LIMIT 0`);
-      implicitRowidMap.set(lower, true);
-    } catch {
-      implicitRowidMap.set(lower, false);
-    }
-  }, Promise.resolve());
+    candidatesToProbe.add(lower);
+  }
+  if (candidatesToProbe.size === 0) return;
+
+  await Promise.all(
+    Array.from(candidatesToProbe, async (lower) => {
+      try {
+        await adapter.executeReadQuery(`SELECT ${lower} FROM ${safeTable} LIMIT 0`);
+        implicitRowidMap.set(lower, true);
+      } catch {
+        implicitRowidMap.set(lower, false);
+      }
+    }),
+  );
 }
 
 function formatSafeSelectCol(col: string): string {

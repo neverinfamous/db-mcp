@@ -42,9 +42,8 @@ vi.mock("better-sqlite3-multiple-ciphers", () => {
   };
 });
 
-vi.mock("fs", () => ({
-  default: { mkdirSync: vi.fn() },
-  mkdirSync: vi.fn(),
+vi.mock("node:fs/promises", () => ({
+  mkdir: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("SystemDb", () => {
@@ -73,7 +72,7 @@ describe("SystemDb", () => {
         "synchronous = NORMAL",
         "user_version",
         "table_info(metrics_snapshots)",
-        "user_version = 2",
+        "user_version = 3",
         "optimize",
       ]);
       expect(db.exec).toHaveBeenCalledWith(
@@ -90,10 +89,10 @@ describe("SystemDb", () => {
       );
     });
 
-    it("skips DDL and column migration on warm opens when user_version is already 2", async () => {
+    it("skips DDL and column migration on warm opens when user_version is already 3", async () => {
       mockPragma.mockImplementation((sql: string) => {
         if (sql === "user_version") {
-          return 2;
+          return 3;
         }
         return undefined;
       });
@@ -177,7 +176,7 @@ describe("SystemDb", () => {
         "synchronous = NORMAL",
         "user_version",
         "table_info(metrics_snapshots)",
-        "user_version = 2",
+        "user_version = 3",
         "optimize",
       ]);
     });

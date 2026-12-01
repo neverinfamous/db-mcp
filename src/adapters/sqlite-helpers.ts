@@ -153,16 +153,28 @@ function normalizeSingleParamValue(p: unknown): unknown {
  * Used to auto-invalidate schema cache on structure changes.
  */
 export function isDDL(sql: string): boolean {
-  const normalized = stripSqlComments(sql)
-    .replace(/^[;\s]+/, "")
-    .trim()
-    .toUpperCase();
+  const sample = sql.length > 512 && !sql.includes("/*") && !sql.includes("--")
+    ? sql.slice(0, 64)
+    : sql;
+  const cleaned =
+    sample.includes("/*") || sample.includes("--")
+      ? stripSqlComments(sql)
+      : sample;
+  let start = 0;
+  while (start < cleaned.length) {
+    const ch = cleaned[start];
+    if (ch !== " " && ch !== "\t" && ch !== "\n" && ch !== "\r" && ch !== ";") {
+      break;
+    }
+    start++;
+  }
+  const head = cleaned.slice(start, start + 8).toUpperCase();
   return (
-    normalized.startsWith("CREATE") ||
-    normalized.startsWith("ALTER") ||
-    normalized.startsWith("DROP") ||
-    normalized.startsWith("ATTACH") ||
-    normalized.startsWith("DETACH")
+    head.startsWith("CREATE") ||
+    head.startsWith("ALTER") ||
+    head.startsWith("DROP") ||
+    head.startsWith("ATTACH") ||
+    head.startsWith("DETACH")
   );
 }
 

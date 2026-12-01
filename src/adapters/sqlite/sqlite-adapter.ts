@@ -181,21 +181,35 @@ export class SqliteAdapter extends DatabaseAdapter {
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
-    validateAdapterQuery(sql, "general", {
+    const isRead = validateAdapterQuery(sql, "general", {
       readonlyContextActive: isReadonlyContextActive(),
       onWriteBlocked: () => assertWriteAllowedInContext("write query"),
       allowDryRunOptimize: true,
     });
 
-    const release = await this.rwLock.acquireWrite();
+    if (
+      isRead &&
+      Reflect.get(this, "executeReadQuery") !==
+        Reflect.get(SqliteAdapter.prototype, "executeReadQuery")
+    ) {
+      return this.executeReadQuery(sql, params);
+    }
+
+    const release = isRead
+      ? await this.rwLock.acquireRead()
+      : await this.rwLock.acquireWrite();
     let result;
     try {
-      result = await executeGeneral(this.ensureDb(), sql, params);
+      result = isRead
+        ? await executeRead(this.ensureDb(), sql, params)
+        : await executeGeneral(this.ensureDb(), sql, params);
     } finally {
       release();
     }
 
-    this.invalidateCacheIfDdl(sql);
+    if (!isRead) {
+      this.invalidateCacheIfDdl(sql);
+    }
 
     return result;
   }

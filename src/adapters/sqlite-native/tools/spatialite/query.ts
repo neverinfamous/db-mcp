@@ -35,7 +35,6 @@ import { stripSqlComments } from "../../../sqlite-helpers.js";
 import {
   hasBalancedParentheses,
   validateQuery,
-  validateReadOnlySpatialFunctions,
 } from "../../../query-validation.js";
 
 function coerceSpatialBindParam(value: unknown): unknown {
@@ -96,8 +95,8 @@ function prepareSpatialReadSql(rawQuery: string, limit: number): {
 
   // Pre-validate unwrapped query so CTE writes (WITH ... DELETE/INSERT/UPDATE),
   // stacked statements, mutating PRAGMAs, and mutating SpatiaLite functions are caught before subquery wrapping.
+  // validateQuery(finalQuery, true) enforces validateReadOnlySpatialFunctions in the same scan.
   validateQuery(finalQuery, true);
-  validateReadOnlySpatialFunctions(finalQuery);
 
   if (!hasBalancedParentheses(finalQuery)) {
     throw new ValidationError(

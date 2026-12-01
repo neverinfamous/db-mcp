@@ -45,11 +45,15 @@ const SPATIALITE_PATHS = getSpatialitePaths();
 /** Exported for use by tool schemas */
 export { SPATIALITE_PATHS };
 
-// Track loaded/unloaded state per database to avoid redundant extension probes
+// Track loaded/unloaded state and metadata initialization per database to avoid redundant probes
 const loadedDatabases = new WeakSet<BetterSqliteDb>();
 const unloadedDatabases = new WeakSet<BetterSqliteDb>();
+const metadataInitializedDatabases = new WeakSet<BetterSqliteDb>();
 
 function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
+  if (metadataInitializedDatabases.has(db)) {
+    return true;
+  }
   try {
     const row: unknown = db
       .prepare(
@@ -60,7 +64,11 @@ function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
       return false;
     }
     const cnt: unknown = Reflect.get(row, "cnt");
-    return typeof cnt === "number" && cnt >= 2;
+    if (typeof cnt === "number" && cnt >= 2) {
+      metadataInitializedDatabases.add(db);
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

@@ -365,30 +365,32 @@ export async function collectShadowTablesInSchema(
   schemaName: string,
 ): Promise<Set<string>> {
   const shadowTablesLower = new Set<string>();
-  try {
-    const shadowRes = await adapter.executeReadQuery(
+  const masterTable =
+    schemaName.toLowerCase() === "temp"
+      ? "sqlite_temp_master"
+      : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
+
+  const [shadowOutcome, masterOutcome] = await Promise.allSettled([
+    adapter.executeReadQuery(
       `SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND type = 'shadow'`,
       [schemaName],
-    );
-    for (const row of shadowRes.rows ?? []) {
+    ),
+    adapter.executeReadQuery(
+      `SELECT name, sql FROM ${masterTable} WHERE type = 'table' AND sql LIKE '%VIRTUAL%'`,
+    ),
+  ]);
+
+  if (shadowOutcome.status === "fulfilled") {
+    for (const row of shadowOutcome.value.rows ?? []) {
       const name = row["name"];
       if (typeof name === "string" && name !== "") {
         shadowTablesLower.add(name.toLowerCase());
       }
     }
-  } catch {
-    // Fallback below when pragma_table_list is unavailable
   }
 
-  try {
-    const masterTable =
-      schemaName.toLowerCase() === "temp"
-        ? "sqlite_temp_master"
-        : `${quoteSingleIdentifier(schemaName)}.sqlite_master`;
-    const sqlResult = await adapter.executeReadQuery(
-      `SELECT name, sql FROM ${masterTable} WHERE type = 'table'`,
-    );
-    for (const row of sqlResult.rows ?? []) {
+  if (masterOutcome.status === "fulfilled") {
+    for (const row of masterOutcome.value.rows ?? []) {
       const rawName = row["name"];
       const rawSql = row["sql"];
       if (typeof rawName !== "string" || typeof rawSql !== "string") continue;
@@ -421,8 +423,6 @@ export async function collectShadowTablesInSchema(
         }
       }
     }
-  } catch {
-    // Ignore errors on inaccessible schemas
   }
 
   return shadowTablesLower;

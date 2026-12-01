@@ -109,6 +109,60 @@ const canonicalizeDiffSchemaTable = (args: unknown[]): unknown[] => {
   return args;
 };
 
+const diffStringPathsCache = new Map<string, readonly [string, string] | null>();
+const MAX_DIFF_PATHS_CACHE = 64;
+
+function parseJsonDiffStringPair(
+  raw: string,
+  requireDollarOnComma: boolean,
+): readonly [string, string] | undefined {
+  const trimmed = raw.trim();
+  const cacheKey = `${requireDollarOnComma ? "1" : "0"}:${trimmed}`;
+  if (trimmed.length <= 512) {
+    const cached = diffStringPathsCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached ?? undefined;
+    }
+  }
+  let resolved: readonly [string, string] | null = null;
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        typeof parsed[0] === "string" &&
+        typeof parsed[1] === "string"
+      ) {
+        resolved = [parsed[0], parsed[1]];
+      }
+    } catch {
+      resolved = null;
+    }
+  } else if (trimmed.includes(",")) {
+    const parts = splitTopLevelCommaPaths(trimmed).filter(
+      (s) => s.length > 0,
+    );
+    if (
+      parts.length === 2 &&
+      parts[0] !== undefined &&
+      parts[1] !== undefined &&
+      (!requireDollarOnComma ||
+        (parts[0].startsWith("$") && parts[1].startsWith("$")))
+    ) {
+      resolved = [parts[0], parts[1]];
+    }
+  }
+  if (trimmed.length <= 512) {
+    if (diffStringPathsCache.size >= MAX_DIFF_PATHS_CACHE) {
+      const oldest = diffStringPathsCache.keys().next().value;
+      if (oldest !== undefined) diffStringPathsCache.delete(oldest);
+    }
+    diffStringPathsCache.set(cacheKey, resolved);
+  }
+  return resolved ?? undefined;
+}
+
 const isDiffPathsTupleCandidate = (val: unknown): boolean => {
   const candidate = toJsonSetArray(val) ?? val;
   if (
@@ -119,27 +173,8 @@ const isDiffPathsTupleCandidate = (val: unknown): boolean => {
   ) {
     return true;
   }
-  if (typeof val === "string" && val.trim().startsWith("[")) {
-    try {
-      const parsedPaths: unknown = JSON.parse(val);
-      if (
-        Array.isArray(parsedPaths) &&
-        parsedPaths.length === 2 &&
-        typeof parsedPaths[0] === "string" &&
-        typeof parsedPaths[1] === "string"
-      ) {
-        return true;
-      }
-    } catch {
-      // Ignore parse failures and fall back to path1/path2
-    }
-  } else if (typeof val === "string" && val.includes(",")) {
-    const parts = splitTopLevelCommaPaths(val.trim()).filter(
-      (s) => s.length > 0,
-    );
-    if (parts.length === 2 && parts.every((p) => p.startsWith("$"))) {
-      return true;
-    }
+  if (typeof val === "string") {
+    return parseJsonDiffStringPair(val, true) !== undefined;
   }
   return false;
 };
@@ -305,19 +340,14 @@ export function applyJsonDiffPostMappingPaths(
     pathsArr = setArr;
   }
   if (typeof pathsArr === "string") {
-    const trimmedPaths = pathsArr.trim();
-    if (trimmedPaths.startsWith("[")) {
+    const parsedPair = parseJsonDiffStringPair(pathsArr, false);
+    if (parsedPair !== undefined) {
+      pathsArr = [parsedPair[0], parsedPair[1]];
+    } else if (pathsArr.trim().startsWith("[")) {
       try {
-        pathsArr = JSON.parse(trimmedPaths);
+        pathsArr = JSON.parse(pathsArr.trim());
       } catch {
         // Leave as-is for Zod validation to report
-      }
-    } else if (trimmedPaths.includes(",")) {
-      const parts = splitTopLevelCommaPaths(trimmedPaths).filter(
-        (s) => s.length > 0,
-      );
-      if (parts.length === 2) {
-        pathsArr = parts;
       }
     }
   }

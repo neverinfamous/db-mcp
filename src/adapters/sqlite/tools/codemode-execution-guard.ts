@@ -59,7 +59,7 @@ export interface ExecutionAbortState {
   onDrain?: (() => void) | undefined;
 }
 
-function wrapSingleApiBinding(
+export function wrapSingleApiBinding(
   origFn: ApiBindingFn,
   abortState: ExecutionAbortState,
 ): ApiBindingFn {
@@ -131,12 +131,7 @@ export function formatExecuteCodeOutcome(
   return {
     success: result.success,
     result: sanitizedResult,
-    error: result.error
-      ? (() => {
-          const s = sec.sanitizeResult(result.error);
-          return typeof s === "string" ? s : JSON.stringify(s);
-        })()
-      : undefined,
+    error: result.error ? sec.sanitizeErrorText(result.error) : undefined,
     ...(result.success
       ? {}
       : {
@@ -151,10 +146,7 @@ export function formatExecuteCodeOutcome(
         ? undefined
         : result.logs.length === 0
           ? []
-          : (() => {
-              const s = sec.sanitizeResult(result.logs);
-              return Array.isArray(s) ? s.map(String) : [JSON.stringify(s)];
-            })(),
+          : sec.sanitizeLogList(result.logs),
     metrics: {
       ...result.metrics,
       tokenEstimate,

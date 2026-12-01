@@ -43,6 +43,14 @@ const SENTIMENT_BASE_OPT_KEYS = [
   "db",
   "alias",
 ] as const;
+const SENTIMENT_OPT_KEYS = new Set<string>(SENTIMENT_BASE_OPT_KEYS);
+const SENTIMENT_OPT_KEYS_WITH_COL = new Set<string>([
+  ...SENTIMENT_BASE_OPT_KEYS,
+  "column",
+  "columnName",
+  "col",
+  "field",
+]);
 
 interface SentimentTablePrefix {
   result: Record<string, unknown>;
@@ -424,12 +432,9 @@ export function normalizeTextSentiment(
     (typeof args[1] === "string" || isQualifiedSentimentTableCol(args[0]))
   ) {
     const prefix = buildSentimentTablePrefix(args, args[0]);
-    const optionKeys = new Set<string>([
-      ...SENTIMENT_BASE_OPT_KEYS,
-      ...(prefix.hasSchemaTableOptionsOnly
-        ? ["column", "columnName", "col", "field"]
-        : []),
-    ]);
+    const optionKeys = prefix.hasSchemaTableOptionsOnly
+      ? SENTIMENT_OPT_KEYS_WITH_COL
+      : SENTIMENT_OPT_KEYS;
     for (let i = prefix.startIdx; i < args.length; i++) {
       assignSentimentTailArg(
         prefix.result,

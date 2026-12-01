@@ -16,8 +16,6 @@ import {
   normalizeVectorStoreId,
 } from "./store-resolution.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
-import { logger } from "../../../../utils/logger/index.js";
-import { redactString } from "../../../../utils/redaction.js";
 import {
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -27,6 +25,8 @@ import {
   ResourceNotFoundError,
 } from "../../../../utils/errors/index.js";
 import { normalizeBindValue } from "../core/bind-values.js";
+
+export { writeBatchGroupsTransactional } from "./batch-store-write.js";
 
 export interface BatchStoreItemInput {
   id: string | number;
@@ -158,24 +158,18 @@ export async function verifyEmptyBatchTarget(
   }
 }
 
-async function parseItemMetadataColumns(
-  adapter: SqliteAdapter,
-  resolvedTable: { safeTable: string; schema?: string; table: string },
+function parseItemMetadataColumnsSync(
   metadataEntries: [string, unknown][],
   coreCols: Set<string>,
-  resolvedMetaColCache: Map<string, string>,
-): Promise<{ lowerKey: string; quotedKey: string; bindVal: unknown }[]> {
+  resolvedMetaColCache: ReadonlyMap<string, string>,
+): { lowerKey: string; quotedKey: string; bindVal: unknown }[] {
   const seenMetaCols = new Set<string>();
   const parsedMeta: { lowerKey: string; quotedKey: string; bindVal: unknown }[] =
     [];
 
-  await metadataEntries.reduce<Promise<void>>(async (prev, [key, rawVal]) => {
-    await prev;
-    let quotedKey = resolvedMetaColCache.get(key);
-    if (quotedKey === undefined) {
-      quotedKey = await resolveVectorColumn(adapter, resolvedTable, key);
-      resolvedMetaColCache.set(key, quotedKey);
-    }
+  for (const [key, rawVal] of metadataEntries) {
+    const quotedKey =
+      resolvedMetaColCache.get(key) ?? quoteSingleIdentifier(key);
     const lowerKey = unquoteIdentifier(quotedKey).toLowerCase();
 
     if (lowerKey === "_version") {
@@ -215,9 +209,33 @@ async function parseItemMetadataColumns(
       quotedKey,
       bindVal: normalizeBindValue(rawVal),
     });
-  }, Promise.resolve());
+  }
 
   return parsedMeta;
+}
+
+async function resolveBatchMetadataColumns(
+  adapter: SqliteAdapter,
+  resolvedTable: BatchStoreTargetInfo["resolvedTable"],
+  items: BatchStoreItemInput[],
+): Promise<Map<string, string>> {
+  const uniqueMetaKeys = new Set<string>();
+  for (const item of items) {
+    if (!item.metadata) continue;
+    for (const [k, v] of Object.entries(item.metadata)) {
+      if (v !== undefined) uniqueMetaKeys.add(k);
+    }
+  }
+  const resolvedMetaColCache = new Map<string, string>();
+  if (uniqueMetaKeys.size > 0) {
+    await Promise.all(
+      Array.from(uniqueMetaKeys, async (key) => {
+        const quoted = await resolveVectorColumn(adapter, resolvedTable, key);
+        resolvedMetaColCache.set(key, quoted);
+      }),
+    );
+  }
+  return resolvedMetaColCache;
 }
 
 export async function groupBatchStoreItems(
@@ -237,22 +255,24 @@ export async function groupBatchStoreItems(
     target.rawVectorCol.toLowerCase(),
   ]);
 
+  const resolvedMetaColCache = await resolveBatchMetadataColumns(
+    adapter,
+    target.resolvedTable,
+    items,
+  );
+
   const groups: NormalizedBatchGroup[] = [];
   const groupIndexByKey = new Map<string, number>();
   const lastGroupIndexById = new Map<string, number>();
-  const resolvedMetaColCache = new Map<string, string>();
 
-  await items.reduce<Promise<void>>(async (prev, item) => {
-    await prev;
+  for (const item of items) {
     if (typeof item.id === "number" && !Number.isFinite(item.id)) {
       throw new ValidationError("id must be a finite number", "VALIDATION_ERROR");
     }
     const metadataEntries = item.metadata
       ? Object.entries(item.metadata).filter(([, v]) => v !== undefined)
       : [];
-    const parsedMeta = await parseItemMetadataColumns(
-      adapter,
-      target.resolvedTable,
+    const parsedMeta = parseItemMetadataColumnsSync(
       metadataEntries,
       coreCols,
       resolvedMetaColCache,
@@ -287,7 +307,7 @@ export async function groupBatchStoreItems(
       dims: item.vector.length,
       metaVals: parsedMeta.map((m) => m.bindVal),
     });
-  }, Promise.resolve());
+  }
 
   if (resolvedMetaColCache.size > 0) {
     await verifyVectorColumnsExist(
@@ -299,183 +319,4 @@ export async function groupBatchStoreItems(
     );
   }
   return groups;
-}
-
-async function writeChunkFallbackRows(
-  adapter: SqliteAdapter,
-  chunk: NormalizedBatchRow[],
-  target: BatchStoreTargetInfo,
-  hasDimsColumn: boolean,
-  quotedCols: string[],
-  metadataCols: string,
-): Promise<void> {
-  await verifyVectorColumnsExist(adapter, target.resolvedTable, [
-    { rawCol: target.rawIdCol, allowRowid: true },
-    { rawCol: target.rawVectorCol },
-  ]);
-  const fallbackMetaSet =
-    quotedCols.length > 0
-      ? ", " + quotedCols.map((qCol) => `${qCol} = ?`).join(", ")
-      : "";
-  const fallbackMetaVals =
-    quotedCols.length > 0
-      ? ", " + quotedCols.map(() => "?").join(", ")
-      : "";
-
-  await chunk.reduce<Promise<void>>(async (prev, row) => {
-    await prev;
-    const idExpr = row.useIntCast ? "CAST(? AS INTEGER)" : "?";
-    const updateSql = hasDimsColumn
-      ? `UPDATE ${target.table} SET ${target.vectorColumn} = ?, dimensions = ?${fallbackMetaSet} WHERE ${target.idColumn} = ${idExpr}`
-      : `UPDATE ${target.table} SET ${target.vectorColumn} = ?${fallbackMetaSet} WHERE ${target.idColumn} = ${idExpr}`;
-    const insertSql = hasDimsColumn
-      ? `INSERT INTO ${target.table} (${target.idColumn}, ${target.vectorColumn}, dimensions${metadataCols}) VALUES (${idExpr}, ?, ?${fallbackMetaVals})`
-      : `INSERT INTO ${target.table} (${target.idColumn}, ${target.vectorColumn}${metadataCols}) VALUES (${idExpr}, ?${fallbackMetaVals})`;
-    const updateParams = hasDimsColumn
-      ? [row.vectorJson, row.dims, ...row.metaVals, row.id]
-      : [row.vectorJson, ...row.metaVals, row.id];
-    const updateRes = await adapter.executeWriteQuery(updateSql, updateParams);
-    if ((updateRes.rowsAffected ?? 0) === 0) {
-      const insertParams = hasDimsColumn
-        ? [row.id, row.vectorJson, row.dims, ...row.metaVals]
-        : [row.id, row.vectorJson, ...row.metaVals];
-      await adapter.executeWriteQuery(insertSql, insertParams);
-    }
-  }, Promise.resolve());
-}
-
-async function writeBatchGroup(
-  adapter: SqliteAdapter,
-  group: NormalizedBatchGroup,
-  target: BatchStoreTargetInfo,
-  hasDimsColumn: boolean,
-): Promise<number> {
-  const { quotedCols, rows } = group;
-  const metadataCols = quotedCols.length > 0 ? ", " + quotedCols.join(", ") : "";
-  const metadataUpdates =
-    quotedCols.length > 0
-      ? ", " + quotedCols.map((qCol) => `${qCol} = excluded.${qCol}`).join(", ")
-      : "";
-  const colsPerRow = (hasDimsColumn ? 3 : 2) + quotedCols.length;
-  const maxRowsPerChunk = Math.max(1, Math.floor(900 / colsPerRow));
-  const restPlaceholders = Array.from(
-    { length: colsPerRow - 1 },
-    () => "?",
-  ).join(", ");
-
-  const chunks: NormalizedBatchRow[][] = [];
-  for (let offset = 0; offset < rows.length; offset += maxRowsPerChunk) {
-    chunks.push(rows.slice(offset, offset + maxRowsPerChunk));
-  }
-
-  let stored = 0;
-  await chunks.reduce<Promise<void>>(async (prev, chunk) => {
-    await prev;
-    const placeholders = chunk
-      .map(
-        (r) =>
-          `(${r.useIntCast ? "CAST(? AS INTEGER)" : "?"}, ${restPlaceholders})`,
-      )
-      .join(", ");
-    const chunkParams: unknown[] = [];
-    for (const row of chunk) {
-      chunkParams.push(row.id, row.vectorJson);
-      if (hasDimsColumn) chunkParams.push(row.dims);
-      chunkParams.push(...row.metaVals);
-    }
-
-    const sql = hasDimsColumn
-      ? `INSERT INTO ${target.table} (${target.idColumn}, ${target.vectorColumn}, dimensions${metadataCols}) VALUES ${placeholders} ON CONFLICT(${target.idColumn}) DO UPDATE SET ${target.vectorColumn} = excluded.${target.vectorColumn}, dimensions = excluded.dimensions${metadataUpdates}`
-      : `INSERT INTO ${target.table} (${target.idColumn}, ${target.vectorColumn}${metadataCols}) VALUES ${placeholders} ON CONFLICT(${target.idColumn}) DO UPDATE SET ${target.vectorColumn} = excluded.${target.vectorColumn}${metadataUpdates}`;
-
-    try {
-      await adapter.executeWriteQuery(sql, chunkParams);
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      if (
-        !errMsg.includes(
-          "ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint",
-        )
-      ) {
-        throw err;
-      }
-      await writeChunkFallbackRows(adapter, chunk, target, hasDimsColumn, quotedCols, metadataCols);
-    }
-    stored += chunk.length;
-  }, Promise.resolve());
-
-  return stored;
-}
-
-let vectorBatchSavepointCounter = 0;
-
-async function rollbackVectorBatchSafely(
-  adapter: SqliteAdapter,
-  inTxn: boolean,
-  savepointName: string,
-): Promise<void> {
-  if (inTxn) {
-    try {
-      await adapter.executeWriteQuery("ROLLBACK;");
-    } catch (rollbackErr: unknown) {
-      logger.warning(
-        `Failed to rollback vector batch transaction: ${redactString(rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr))}`,
-        { module: "SQLITE", operation: "batchStore" },
-      );
-    }
-    return;
-  }
-  if (savepointName !== "") {
-    try {
-      await adapter.executeWriteQuery(`ROLLBACK TO SAVEPOINT ${savepointName}`);
-      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-    } catch (savepointErr: unknown) {
-      logger.warning(
-        `Failed to rollback vector batch savepoint '${savepointName}': ${redactString(savepointErr instanceof Error ? savepointErr.message : String(savepointErr))}`,
-        { module: "SQLITE", operation: "batchStore" },
-      );
-    }
-  }
-}
-
-export async function writeBatchGroupsTransactional(
-  adapter: SqliteAdapter,
-  groups: NormalizedBatchGroup[],
-  target: BatchStoreTargetInfo,
-  hasDimsColumn: boolean,
-): Promise<number> {
-  const isTxnSupported = adapter.getCapabilities().transactions;
-  let inTxn = false;
-  let savepointName = "";
-  if (isTxnSupported) {
-    try {
-      await adapter.executeWriteQuery("BEGIN IMMEDIATE;");
-      inTxn = true;
-    } catch {
-      // Already in an outer transaction — fall back to a SAVEPOINT for atomic rollback
-      savepointName = `vec_batch_${String(Date.now())}_${String(++vectorBatchSavepointCounter)}`;
-      await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-    }
-  } else {
-    savepointName = `vec_batch_${String(Date.now())}_${String(++vectorBatchSavepointCounter)}`;
-    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-  }
-
-  let stored = 0;
-  try {
-    await groups.reduce<Promise<void>>(async (prev, group) => {
-      await prev;
-      stored += await writeBatchGroup(adapter, group, target, hasDimsColumn);
-    }, Promise.resolve());
-
-    if (inTxn) {
-      await adapter.executeWriteQuery("COMMIT;");
-    } else if (savepointName !== "") {
-      await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
-    }
-    return stored;
-  } catch (error: unknown) {
-    await rollbackVectorBatchSafely(adapter, inTxn, savepointName);
-    throw error;
-  }
 }

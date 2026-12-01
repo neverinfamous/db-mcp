@@ -11,36 +11,12 @@ import { RowNumberSchema } from "./schemas.js";
 import { resolveNativeRowNumberTarget } from "./row-number-resolution.js";
 import {
   buildNormalizedWindowWhere,
+  finalizeWindowSql,
   formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
 } from "./helpers.js";
 import { formatStatTable } from "../../../sqlite/tools/stats/helpers.js";
-
-function buildRowNumberFinalSql(
-  sql: string,
-  projectedColumns: string[] | undefined,
-  internalAlias: string,
-): string {
-  const qInternalAlias = quoteSingleIdentifier(internalAlias);
-  if ((projectedColumns ?? []).length === 0) {
-    return sql.replace(`as ${qInternalAlias}`, "as row_number");
-  }
-  const uniqueProjectedCols = [
-    ...new Set(
-      (projectedColumns ?? []).filter(
-        (col) => col.toLowerCase() !== "row_number",
-      ),
-    ),
-  ];
-  return `SELECT ${uniqueProjectedCols
-    .map((col) => {
-      const qc = quoteSingleIdentifier(col);
-      return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-    })
-    .concat([`${qInternalAlias} AS "row_number"`])
-    .join(", ")} FROM (${sql})`;
-}
 
 async function executeRowNumberWindow(
   adapter: NativeSqliteAdapter,
@@ -48,7 +24,7 @@ async function executeRowNumberWindow(
   isCodeMode: boolean,
 ): Promise<Record<string, unknown>> {
   const queryParams: unknown[] = [];
-  const { input, effectiveTable, tableCheck, orderByExpr, sanitizedPartition } =
+  const { input, effectiveTable, tableCheck, tableMeta, orderByExpr, sanitizedPartition } =
     await resolveNativeRowNumberTarget(adapter, params, isCodeMode);
   input.table = effectiveTable;
 
@@ -58,7 +34,11 @@ async function executeRowNumberWindow(
       input.table,
       input.selectColumns,
       undefined,
-      { includeProjectedColumns: true, allowSwappedSchema: isCodeMode },
+      {
+        includeProjectedColumns: true,
+        allowSwappedSchema: isCodeMode,
+        ...(tableMeta !== undefined ? { resolvedMeta: tableMeta } : {}),
+      },
     );
   const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
   const safeTable = formatStatTable(input.table, {
@@ -79,6 +59,7 @@ async function executeRowNumberWindow(
     input.table,
     input,
     isCodeMode,
+    tableMeta,
   );
   if (whereSql !== "") {
     sql += ` WHERE ${whereSql}`;
@@ -93,7 +74,12 @@ async function executeRowNumberWindow(
     sql += ` OFFSET ${input.offset}`;
   }
 
-  const finalSql = buildRowNumberFinalSql(sql, projectedColumns, internalAlias);
+  const finalSql = finalizeWindowSql(
+    sql,
+    projectedColumns,
+    internalAlias,
+    "row_number",
+  );
   const result = await adapter.executeReadQuery(finalSql, queryParams);
 
   const response: Record<string, unknown> = {

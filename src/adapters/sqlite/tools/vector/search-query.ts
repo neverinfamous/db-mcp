@@ -20,6 +20,7 @@ import {
   resolveSearchReturnColumns,
   scoreVectorSearchRows,
   resolveSearchTargetAndDims,
+  type ScoredSearchEntry,
 } from "./search-query-helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
@@ -136,40 +137,19 @@ function formatVectorSearchResponse(
 
 const VECTOR_SEARCH_CHUNK_SIZE = 1000;
 
-type ScoredSearchRow = Record<string, unknown> & {
-  _similarity: number;
-  _distance?: number;
-};
-
 interface VectorSearchChunkAcc {
-  topScored: ScoredSearchRow[];
-  scoredRowIndices: WeakMap<Record<string, unknown>, number>;
-  scoredRawMetrics: WeakMap<
-    Record<string, unknown>,
-    { similarity: number; distance: number }
-  >;
+  topScored: ScoredSearchEntry[];
   skipped: number;
 }
 
-function compareScoredRows(
-  a: ScoredSearchRow,
-  b: ScoredSearchRow,
-  rawMetrics: WeakMap<
-    Record<string, unknown>,
-    { similarity: number; distance: number }
-  >,
-): number {
-  const simA = rawMetrics.get(a)?.similarity ?? a._similarity;
-  const simB = rawMetrics.get(b)?.similarity ?? b._similarity;
-  if (simB !== simA) {
-    return simB - simA;
+function compareScoredEntries(a: ScoredSearchEntry, b: ScoredSearchEntry): number {
+  if (b.rawSimilarity !== a.rawSimilarity) {
+    return b.rawSimilarity - a.rawSimilarity;
   }
-  const distA = rawMetrics.get(a)?.distance ?? a._distance ?? 0;
-  const distB = rawMetrics.get(b)?.distance ?? b._distance ?? 0;
-  if (distA !== distB) {
-    return distA - distB;
+  if (a.rawDistance !== b.rawDistance) {
+    return a.rawDistance - b.rawDistance;
   }
-  return b._similarity - a._similarity;
+  return b.similarity - a.similarity;
 }
 
 interface VectorSearchScanPlan {
@@ -182,123 +162,139 @@ interface VectorSearchScanPlan {
   input: ReturnType<typeof VectorSearchValidationSchema.parse>;
 }
 
+interface VectorScanCursor {
+  useKeyset: boolean;
+  lastRowid: number | bigint | undefined;
+  scannedSoFar: number;
+}
+
+function buildVectorChunkSql(
+  plan: VectorSearchScanPlan,
+  keysetBaseSql: string,
+  cursor: VectorScanCursor,
+): { chunkSql: string; chunkParams: unknown[] } {
+  const { whereClausePart, baseSql, queryParams } = plan;
+  if (!cursor.useKeyset) {
+    return {
+      chunkSql: `${baseSql} LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)} OFFSET ${String(cursor.scannedSoFar)}`,
+      chunkParams: queryParams,
+    };
+  }
+  if (cursor.lastRowid !== undefined) {
+    const connector = whereClausePart !== "" ? " AND" : " WHERE";
+    return {
+      chunkSql: `${keysetBaseSql}${connector} rowid > ? ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+      chunkParams: [...queryParams, cursor.lastRowid],
+    };
+  }
+  return {
+    chunkSql: `${keysetBaseSql} ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+    chunkParams: queryParams,
+  };
+}
+
+async function runNextVectorChunk(
+  adapter: SqliteAdapter,
+  plan: VectorSearchScanPlan,
+  scoreFn: ReturnType<typeof buildVectorScoreFn>,
+  keysetBaseSql: string,
+  acc: VectorSearchChunkAcc,
+  cursor: VectorScanCursor,
+): Promise<void> {
+  const { vectorAlias, input } = plan;
+  const { chunkSql, chunkParams } = buildVectorChunkSql(
+    plan,
+    keysetBaseSql,
+    cursor,
+  );
+
+  let rawRows: Record<string, unknown>[];
+  try {
+    const result = await adapter.executeReadQuery(chunkSql, chunkParams);
+    rawRows = result.rows ?? [];
+  } catch (err: unknown) {
+    if (cursor.useKeyset && cursor.lastRowid === undefined) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : "";
+      if (
+        (msg.includes("no such column") || msg.includes("not found")) &&
+        (msg.includes("rowid") || msg.includes("oid"))
+      ) {
+        cursor.useKeyset = false;
+        return runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, cursor);
+      }
+    }
+    throw err;
+  }
+
+  if (rawRows.length === 0) {
+    return;
+  }
+
+  const lastRow = rawRows[rawRows.length - 1];
+  const nextRowid = lastRow?.["__mcp_scan_rowid__"];
+  if (cursor.useKeyset) {
+    for (const row of rawRows) {
+      if ("__mcp_scan_rowid__" in row) {
+        Reflect.deleteProperty(row, "__mcp_scan_rowid__");
+      }
+    }
+  }
+
+  const kthBest =
+    acc.topScored.length >= input.limit
+      ? acc.topScored[input.limit - 1]
+      : undefined;
+  const effectiveMinSim =
+    kthBest !== undefined
+      ? Math.max(input.minSimilarity ?? -Infinity, kthBest.similarity)
+      : input.minSimilarity;
+
+  const chunkResult = await scoreVectorSearchRows(
+    rawRows,
+    vectorAlias,
+    input.queryVector,
+    scoreFn,
+    effectiveMinSim,
+    input.maxDistance,
+  );
+  acc.skipped += chunkResult.skipped;
+  for (const item of chunkResult.scored) {
+    item.index = cursor.scannedSoFar + item.index;
+    acc.topScored.push(item);
+  }
+  acc.topScored.sort(compareScoredEntries);
+  if (acc.topScored.length > input.limit) {
+    acc.topScored.length = input.limit;
+  }
+
+  cursor.scannedSoFar += rawRows.length;
+  if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) {
+    return;
+  }
+  if (cursor.useKeyset && (typeof nextRowid === "number" || typeof nextRowid === "bigint")) {
+    cursor.lastRowid = nextRowid;
+  } else {
+    cursor.useKeyset = false;
+  }
+  return runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, cursor);
+}
+
 async function executeChunkedVectorScan(
   adapter: SqliteAdapter,
   plan: VectorSearchScanPlan,
 ): Promise<VectorSearchChunkAcc> {
-  const { table, baseSelectClause, whereClausePart, baseSql, queryParams, vectorAlias, input } = plan;
+  const { table, baseSelectClause, whereClausePart, input } = plan;
   const acc: VectorSearchChunkAcc = {
     topScored: [],
-    scoredRowIndices: new WeakMap(),
-    scoredRawMetrics: new WeakMap(),
     skipped: 0,
   };
   const scoreFn = buildVectorScoreFn(input.metric);
   const keysetBaseSql = `SELECT rowid AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`;
-  const hasWhere = whereClausePart !== "";
-
-  let useKeyset = true;
-  let lastRowid: number | bigint | undefined;
-  let scannedSoFar = 0;
-
-  while (true) {
-    let chunkSql: string;
-    let chunkParams: unknown[];
-    if (useKeyset) {
-      if (lastRowid !== undefined) {
-        const connector = hasWhere ? " AND" : " WHERE";
-        chunkSql = `${keysetBaseSql}${connector} rowid > ? ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`;
-        chunkParams = [...queryParams, lastRowid];
-      } else {
-        chunkSql = `${keysetBaseSql} ORDER BY rowid ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`;
-        chunkParams = queryParams;
-      }
-    } else {
-      chunkSql = `${baseSql} LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)} OFFSET ${String(scannedSoFar)}`;
-      chunkParams = queryParams;
-    }
-
-    let rawRows: Record<string, unknown>[];
-    try {
-      const result = await adapter.executeReadQuery(chunkSql, chunkParams);
-      rawRows = result.rows ?? [];
-    } catch (err: unknown) {
-      if (useKeyset && lastRowid === undefined) {
-        const msg = err instanceof Error ? err.message.toLowerCase() : "";
-        if (
-          (msg.includes("no such column") || msg.includes("not found")) &&
-          (msg.includes("rowid") || msg.includes("oid"))
-        ) {
-          useKeyset = false;
-          continue;
-        }
-      }
-      throw err;
-    }
-
-    if (rawRows.length === 0) {
-      break;
-    }
-
-    const lastRow = rawRows[rawRows.length - 1];
-    const nextRowid = lastRow?.["__mcp_scan_rowid__"];
-    if (useKeyset) {
-      for (const row of rawRows) {
-        if ("__mcp_scan_rowid__" in row) {
-          Reflect.deleteProperty(row, "__mcp_scan_rowid__");
-        }
-      }
-    }
-
-    const kthBest =
-      acc.topScored.length >= input.limit
-        ? acc.topScored[input.limit - 1]
-        : undefined;
-    const effectiveMinSim =
-      kthBest !== undefined
-        ? Math.max(input.minSimilarity ?? -Infinity, kthBest._similarity)
-        : input.minSimilarity;
-
-    const chunkResult = await scoreVectorSearchRows(
-      rawRows,
-      vectorAlias,
-      input.queryVector,
-      scoreFn,
-      effectiveMinSim,
-      input.maxDistance,
-    );
-    acc.skipped += chunkResult.skipped;
-    for (const item of chunkResult.scored) {
-      const localIdx = chunkResult.scoredRowIndices.get(item);
-      if (localIdx !== undefined) {
-        acc.scoredRowIndices.set(item, scannedSoFar + localIdx);
-      }
-      const rawMetrics = chunkResult.scoredRawMetrics.get(item);
-      if (rawMetrics !== undefined) {
-        acc.scoredRawMetrics.set(item, rawMetrics);
-      }
-      acc.topScored.push(item);
-    }
-    acc.topScored.sort((a, b) => compareScoredRows(a, b, acc.scoredRawMetrics));
-    if (acc.topScored.length > input.limit) {
-      const dropped = acc.topScored.splice(input.limit);
-      for (const d of dropped) {
-        acc.scoredRowIndices.delete(d);
-        acc.scoredRawMetrics.delete(d);
-      }
-    }
-
-    scannedSoFar += rawRows.length;
-    if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) {
-      break;
-    }
-    if (useKeyset && (typeof nextRowid === "number" || typeof nextRowid === "bigint")) {
-      lastRowid = nextRowid;
-    } else {
-      useKeyset = false;
-    }
-  }
-
+  await runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, {
+    useKeyset: true,
+    lastRowid: undefined,
+    scannedSoFar: 0,
+  });
   return acc;
 }
 
@@ -346,7 +342,19 @@ async function executeVectorSearchQuery(
     vectorAlias,
     input,
   });
-  const limited = acc.topScored;
+  const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
+  const limited = acc.topScored.map((entry) => {
+    const scoredRow: Record<string, unknown> & {
+      _similarity: number;
+      _distance?: number;
+    } = {
+      ...entry.row,
+      _similarity: entry.similarity,
+      _distance: entry.distance,
+    };
+    scoredRowIndices.set(scoredRow, entry.index);
+    return scoredRow;
+  });
 
   await recoverUnsafeIntTextColumns(
     adapter,
@@ -354,7 +362,7 @@ async function executeVectorSearchQuery(
     whereClausePart,
     queryParams,
     limited,
-    acc.scoredRowIndices,
+    scoredRowIndices,
     vectorAlias,
     rawVectorCol.toLowerCase(),
     baseSelectClause,

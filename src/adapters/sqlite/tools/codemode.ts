@@ -10,7 +10,6 @@
  */
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
-import { createSqliteApi } from "../../../codemode/api.js";
 import { runInReadonlyContext } from "../../../codemode/readonly-context.js";
 import { CodeModeSecurityManager } from "../../../codemode/security.js";
 import {
@@ -19,7 +18,6 @@ import {
   type ISandboxPool,
   type SandboxMode,
 } from "../../../codemode/sandbox-factory.js";
-import type { ApiBindings } from "../../../codemode/types.js";
 import { logger } from "../../../utils/logger/index.js";
 import {
   formatHandlerError,
@@ -34,7 +32,6 @@ import {
   ExecuteCodeOutputSchema,
 } from "../schemas/codemode.js";
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
-import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 import { redactString } from "../../../utils/redaction.js";
 import { registerCodeModeShutdownHook } from "../../../codemode/shutdown-registry.js";
 import {
@@ -43,10 +40,9 @@ import {
   rollbackLeakedTransaction,
   scheduleLateDrainRollback,
   tryGetTransactionState,
-  wrapBindingsWithExecutionAbort,
   type ExecutionAbortState,
 } from "./codemode-execution-guard.js";
-import { wrapReadonlyGuards } from "./codemode-readonly-guards.js";
+import { buildCachedExecutionBindings } from "./codemode-bindings-cache.js";
 
 // =============================================================================
 // Module State
@@ -100,50 +96,6 @@ function createCodeModeValidationResponse(
     recoverable: false,
     metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
   };
-}
-
-function buildGuardedSandboxBindings(
-  adapter: SqliteAdapter,
-  context: RequestContext,
-  isReadonly: boolean,
-): ApiBindings {
-  // Use capability-filtered tools if available to accurately reflect runtime
-  const baseTools =
-    "getAvailableToolDefinitions" in adapter &&
-    typeof adapter.getAvailableToolDefinitions === "function"
-      ? adapter.getAvailableToolDefinitions()
-      : adapter.getToolDefinitions();
-
-  // Enforce user scope matching so write/read users can't execute higher-scoped tools via Code Mode
-  const effectiveScopes =
-    context.auth !== undefined ? (context.auth.scopes ?? []) : ["admin"];
-  const accessibleToolNames = new Set(getAccessibleTools(effectiveScopes));
-
-  const allTools = baseTools.filter((t) => {
-    const bareName = t.name.startsWith("sqlite_") ? t.name.slice(7) : t.name;
-    return accessibleToolNames.has(bareName) || accessibleToolNames.has(t.name);
-  });
-
-  const auditInterceptor =
-    "getAuditInterceptor" in adapter &&
-    typeof adapter.getAuditInterceptor === "function"
-      ? adapter.getAuditInterceptor()
-      : null;
-
-  const apiContext: RequestContext = isReadonly
-    ? { ...context, readonly: true }
-    : context;
-  const api = createSqliteApi(allTools, apiContext, {
-    readonly: isReadonly,
-    auditInterceptor,
-    allCandidateTools: context.auth !== undefined ? baseTools : undefined,
-  });
-
-  const bindings = api.createSandboxBindings();
-  if (isReadonly) {
-    wrapReadonlyGuards(api, allTools, bindings, adapter);
-  }
-  return bindings;
 }
 
 function handleExecuteCodeFailure(
@@ -274,8 +226,12 @@ async function handleExecuteCode(
       initializePool();
     }
     wasInTransaction = tryGetTransactionState(adapter);
-    const rawBindings = buildGuardedSandboxBindings(adapter, context, isReadonly);
-    const bindings = wrapBindingsWithExecutionAbort(rawBindings, abortState);
+    const bindings = buildCachedExecutionBindings(
+      adapter,
+      context,
+      isReadonly,
+      abortState,
+    );
     if (!pool) {
       throw new DbMcpError(
         "Sandbox pool not initialized",

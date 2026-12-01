@@ -105,6 +105,8 @@ function attachDeniedToolStubs(
       denied.name,
       baseContext,
       auditInterceptor,
+      denied,
+      groupName,
     );
     for (const [aliasName, canonicalName] of aliasEntries) {
       if (canonicalName === deniedMethod) {
@@ -112,6 +114,8 @@ function attachDeniedToolStubs(
           denied.name,
           baseContext,
           auditInterceptor,
+          denied,
+          groupName,
         );
       }
     }
@@ -164,16 +168,12 @@ function createGroupApi(
     auditInterceptor,
   );
 
-  api["help"] = (): Promise<{
-    group: string;
-    methods: string[];
-    examples: string[];
-  }> =>
-    Promise.resolve({
-      group: groupName,
-      methods: [...discoverableMethods].sort(),
-      examples: GROUP_EXAMPLES[groupName] ?? [],
-    });
+  const helpPayload = {
+    group: groupName,
+    methods: [...discoverableMethods].sort(),
+    examples: GROUP_EXAMPLES[groupName] ?? [],
+  };
+  api["help"] = () => Promise.resolve(helpPayload);
 
   return { api, discoverableMethods };
 }
@@ -334,23 +334,18 @@ export class SqliteApi {
       );
     };
 
-    bindings["help"] = (): Promise<{
-      groups: string[];
-      totalMethods: number;
-      usage: string;
-    }> => {
-      const groups = this.getGroups();
-      const totalMethods = groups.reduce(
-        (sum, group) => sum + this.getGroupMethods(group).length,
-        0,
-      );
-      return Promise.resolve({
-        groups,
-        totalMethods,
-        usage:
-          "Use sqlite.<group>.help() for group details. Example: sqlite.core.help()",
-      });
+    const helpGroups = this.getGroups();
+    const helpTotalMethods = helpGroups.reduce(
+      (sum, group) => sum + this.getGroupMethods(group).length,
+      0,
+    );
+    const helpPayload = {
+      groups: helpGroups,
+      totalMethods: helpTotalMethods,
+      usage:
+        "Use sqlite.<group>.help() for group details. Example: sqlite.core.help()",
     };
+    bindings["help"] = () => Promise.resolve(helpPayload);
 
     return bindings;
   }

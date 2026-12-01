@@ -4,6 +4,7 @@ import { tryResolveShiftedSchemaTable } from "./import-fallback.js";
 import { parseGeoJsonFeatures } from "./import-helpers.js";
 import {
   insertGeoJsonFeatureItem,
+  insertGeoJsonFeaturesBatch,
   throwNormalizedGeoJsonError,
   validateEmptyGeoJsonImport,
   validateGeoJsonGeometriesBatch,
@@ -67,23 +68,15 @@ async function runGeoJsonTransaction(
         skipGeomValidation,
       );
     }
-    await state.featuresToImport.slice(1).reduce<Promise<void>>(
-      (prev, featItem) =>
-        prev.then(() =>
-          insertGeoJsonFeatureItem(
-            adapter,
-            input,
-            state,
-            featItem,
-            false,
-            rawDataRecord,
-            rawGeometryColumnProvided,
-            isCodeMode,
-            skipGeomValidation,
-          ),
-        ),
-      Promise.resolve(),
-    );
+    if (state.featuresToImport.length > 1) {
+      await insertGeoJsonFeaturesBatch(
+        adapter,
+        input,
+        state,
+        state.featuresToImport.slice(1),
+        skipGeomValidation,
+      );
+    }
     if (!wasInTransaction) {
       adapter.commitTransaction();
     } else {

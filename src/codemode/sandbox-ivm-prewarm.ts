@@ -1,5 +1,6 @@
 import type ivm from "isolated-vm";
 import { buildIsolateConsoleScriptBody } from "./sandbox-ivm-console.js";
+import { buildRpcBindHelperSnippet } from "./sandbox-ivm-scripts.js";
 
 export interface PrewarmedIsolate {
   isolate: ivm.Isolate;
@@ -38,6 +39,9 @@ export function createPreparedIsolate(
   memoryLimitMb: number,
   maxLogs: number,
   maxLogLength: number,
+  maxRpcCalls = 50,
+  maxRpcArgBytes = 2 * 1024 * 1024,
+  maxTotalRpcArgBytes = 10 * 1024 * 1024,
 ): PrewarmedIsolate {
   const isolate = new ivmLib.Isolate({ memoryLimit: memoryLimitMb });
   let context: ivm.Context | undefined;
@@ -71,7 +75,13 @@ export function createPreparedIsolate(
       logs.push(level === "LOG" ? truncatedMsg : `[${level}] ${truncatedMsg}`);
     });
 
-    const preambleBody = buildIsolateConsoleScriptBody(maxLogs, maxLogLength);
+    const preambleBody =
+      buildIsolateConsoleScriptBody(maxLogs, maxLogLength) +
+      buildRpcBindHelperSnippet(
+        maxRpcCalls,
+        maxRpcArgBytes,
+        maxTotalRpcArgBytes,
+      );
 
     if (supportsEvalClosure) {
       context.evalClosureSync(`const __logRef = $0;\n${preambleBody}`, [logRef]);

@@ -108,6 +108,10 @@ export class Logger {
     this.includeStacks = include;
   }
 
+  isLevelEnabled(level: LogLevel): boolean {
+    return this.shouldLog(level);
+  }
+
   private shouldLog(level: LogLevel): boolean {
     return LEVEL_PRIORITY[level] <= LEVEL_PRIORITY[this.minLevel];
   }

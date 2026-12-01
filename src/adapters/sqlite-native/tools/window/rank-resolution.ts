@@ -11,9 +11,11 @@ import type { WindowRankInput } from "../../../sqlite/schemas/stats/window-rank.
 import { resolveExplicitStatsSchemaTarget } from "../../../sqlite/tools/stats/basic-count-target.js";
 import { prepareDirectStatsRankCandidate } from "../../../sqlite/tools/stats/window/resolution.js";
 import {
+  loadWindowTableMetadataForCheck,
   validateOrderByColumns,
   validatePartitionByColumns,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./helpers.js";
 import {
   prepareCodeModeRankCandidate,
@@ -26,6 +28,7 @@ import {
 export interface ResolvedNativeRankTarget {
   input: WindowRankInput;
   tableCheck: { schema?: string; table: string };
+  tableMeta?: WindowTableMetadata;
   orderByExpr: string;
   sanitizedPartition: string;
 }
@@ -89,6 +92,54 @@ async function resolveRankTableCheck(
   }
 }
 
+async function resolveRankPartitionClause(
+  adapter: NativeSqliteAdapter,
+  input: WindowRankInput,
+  tableCheck: { schema?: string; table: string },
+  tableMeta: WindowTableMetadata,
+  orderByExpr: string,
+  isCodeMode: boolean,
+): Promise<{
+  tableCheck: { schema?: string; table: string };
+  tableMeta: WindowTableMetadata;
+  orderByExpr: string;
+  sanitizedPartition: string;
+}> {
+  if (input.partitionBy === undefined || input.partitionBy === "") {
+    return { tableCheck, tableMeta, orderByExpr, sanitizedPartition: "" };
+  }
+  try {
+    const sanitizedPartition = await validatePartitionByColumns(
+      adapter,
+      input.table,
+      input.partitionBy,
+      isCodeMode,
+      0,
+      tableMeta,
+    );
+    return { tableCheck, tableMeta, orderByExpr, sanitizedPartition };
+  } catch (partErr: unknown) {
+    if (!isCodeMode) {
+      throw partErr;
+    }
+    const recovered = await recoverNativeRankPartitionErr(
+      adapter,
+      input,
+      partErr,
+    );
+    const nextMeta = await loadWindowTableMetadataForCheck(
+      adapter,
+      recovered.tableCheck,
+    );
+    return {
+      tableCheck: recovered.tableCheck,
+      tableMeta: nextMeta,
+      orderByExpr: recovered.orderByExpr,
+      sanitizedPartition: "",
+    };
+  }
+}
+
 export async function resolveNativeRankTarget(
   adapter: NativeSqliteAdapter,
   params: unknown,
@@ -116,6 +167,7 @@ export async function resolveNativeRankTarget(
     return tableOutcome.resolved;
   }
   let { tableCheck } = tableOutcome;
+  let tableMeta = await loadWindowTableMetadataForCheck(adapter, tableCheck);
 
   let orderByExpr: string;
   try {
@@ -124,6 +176,8 @@ export async function resolveNativeRankTarget(
       input.table,
       input.orderBy,
       isCodeMode,
+      0,
+      tableMeta,
     );
   } catch (orderErr: unknown) {
     if (!isCodeMode) {
@@ -132,38 +186,25 @@ export async function resolveNativeRankTarget(
     const recovered = await recoverNativeRankOrderByErr(adapter, input, orderErr);
     if (recovered.tableCheck !== undefined) {
       tableCheck = recovered.tableCheck;
+      tableMeta = await loadWindowTableMetadataForCheck(adapter, tableCheck);
     }
     orderByExpr = recovered.orderByExpr;
   }
 
-  let sanitizedPartition = "";
-  if (input.partitionBy !== undefined && input.partitionBy !== "") {
-    try {
-      sanitizedPartition = await validatePartitionByColumns(
-        adapter,
-        input.table,
-        input.partitionBy,
-        isCodeMode,
-      );
-    } catch (partErr: unknown) {
-      if (!isCodeMode) {
-        throw partErr;
-      }
-      const recovered = await recoverNativeRankPartitionErr(
-        adapter,
-        input,
-        partErr,
-      );
-      tableCheck = recovered.tableCheck;
-      orderByExpr = recovered.orderByExpr;
-      sanitizedPartition = "";
-    }
-  }
+  const resolvedPart = await resolveRankPartitionClause(
+    adapter,
+    input,
+    tableCheck,
+    tableMeta,
+    orderByExpr,
+    isCodeMode,
+  );
 
   return {
     input,
-    tableCheck,
-    orderByExpr,
-    sanitizedPartition,
+    tableCheck: resolvedPart.tableCheck,
+    tableMeta: resolvedPart.tableMeta,
+    orderByExpr: resolvedPart.orderByExpr,
+    sanitizedPartition: resolvedPart.sanitizedPartition,
   };
 }

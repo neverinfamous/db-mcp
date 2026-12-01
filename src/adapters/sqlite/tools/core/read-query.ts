@@ -16,7 +16,6 @@ import {
   extractMainStatementAfterWith,
   hasBalancedParentheses,
   validateQuery,
-  validateReadOnlySpatialFunctions,
 } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
 
@@ -234,25 +233,27 @@ function parseReadQueryCursor(cursor: string): number {
   });
 }
 
-function prepareValidatedReadQuery(rawQuery: string): string {
-  // Normalize: strip comments safely, then strip trailing whitespace and semicolons
-  let finalQuery = stripSqlComments(rawQuery)
-    .replace(/^[;\s]+/, "")
-    .trim();
-  while (
-    finalQuery.endsWith(";") ||
-    finalQuery.endsWith(" ") ||
-    finalQuery.endsWith("\n") ||
-    finalQuery.endsWith("\r") ||
-    finalQuery.endsWith("\t")
-  ) {
-    finalQuery = finalQuery.replace(/[\s;]+$/, "");
+function trimTrailingSemicolons(sql: string): string {
+  let end = sql.length;
+  while (end > 0) {
+    const ch = sql[end - 1];
+    if (ch === ";" || (ch !== undefined && /\s/.test(ch))) {
+      end--;
+    } else {
+      break;
+    }
   }
+  return end === sql.length ? sql : sql.slice(0, end);
+}
+
+function prepareValidatedReadQuery(sqlWithoutComments: string): string {
+  // Normalize: trailing whitespace and semicolons (comments & leading ';' already stripped)
+  const finalQuery = trimTrailingSemicolons(sqlWithoutComments);
 
   // Pre-validate the unwrapped query so stacked statements (e.g., SELECT 1; VALUES (2))
   // and mutating SpatiaLite functions are caught before subquery wrapping.
+  // validateQuery(finalQuery, true) enforces validateReadOnlySpatialFunctions in the same scan.
   validateQuery(finalQuery, true);
-  validateReadOnlySpatialFunctions(finalQuery);
 
   if (!hasBalancedParentheses(finalQuery)) {
     throw new ValidationError(
@@ -267,11 +268,12 @@ function prepareValidatedReadQuery(rawQuery: string): string {
 async function executeValidatedReadQuery(
   adapter: SqliteAdapter,
   input: ReadQueryInput,
+  sqlWithoutComments: string,
   isCodeMode: boolean,
   cleanUpper: string,
   context: RequestContext,
 ): Promise<unknown> {
-  let finalQuery = prepareValidatedReadQuery(input.query);
+  let finalQuery = prepareValidatedReadQuery(sqlWithoutComments);
 
   const offset = input.cursor ? parseReadQueryCursor(input.cursor) : 0;
 
@@ -380,6 +382,7 @@ async function handleReadQuery(
     return await executeValidatedReadQuery(
       adapter,
       input,
+      sqlWithoutComments,
       isCodeMode,
       cleanUpper,
       context,

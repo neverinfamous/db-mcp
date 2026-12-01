@@ -92,17 +92,26 @@ function collectConnectedTables(
   targetTable: string,
   edges: GraphEdge[],
 ): Set<string> {
+  const undirected = new Map<string, string[]>();
+  const addNeighbor = (a: string, b: string): void => {
+    let list = undirected.get(a);
+    if (list === undefined) {
+      list = [];
+      undirected.set(a, list);
+    }
+    list.push(b);
+  };
+  for (const e of edges) {
+    addNeighbor(e.from, e.to);
+    addNeighbor(e.to, e.from);
+  }
   const connected = new Set<string>([targetTable]);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const e of edges) {
-      if (connected.has(e.from) && !connected.has(e.to)) {
-        connected.add(e.to);
-        added = true;
-      } else if (connected.has(e.to) && !connected.has(e.from)) {
-        connected.add(e.from);
-        added = true;
+  const queue: string[] = [targetTable];
+  for (const curr of queue) {
+    for (const next of undirected.get(curr) ?? []) {
+      if (!connected.has(next)) {
+        connected.add(next);
+        queue.push(next);
       }
     }
   }

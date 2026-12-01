@@ -209,37 +209,14 @@ function buildRpcCloneSnippet(): string {
   };`;
 }
 
-export function buildRpcPreambleSnippet(
-  maxCalls: number,
-  maxArgBytes: number,
-  maxTotalBytes: number,
-): string {
-  return `
-  let __rpcSealed = false;
-  let __rpcCallCount = 0;
-  let __rpcTotalArgBytes = 0;
-  const __MAX_RPC_CALLS = ${String(maxCalls)};
-  const __MAX_RPC_ARG_BYTES = ${String(maxArgBytes)};
-  const __MAX_TOTAL_RPC_ARG_BYTES = ${String(maxTotalBytes)};
-  ${buildRpcPrimordialsSnippet()}
-  ${buildRpcCloneSnippet()}
-  Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: true, writable: false });
-`;
-}
-
 export interface RpcGroupEntry {
   readonly groupName: string;
   readonly methodNames: readonly string[];
 }
 
-export function buildRpcBindAllSnippet(
-  topLevelNames: readonly string[],
-  groupEntries: readonly RpcGroupEntry[],
-  dispatchRefAccessor: string,
-): string {
+function buildMakeRpcSnippet(): string {
   return `
-  const __dispatchRef = ${dispatchRefAccessor};
-  const __makeRpc = (rpcId, isJsonValid) => async (...args) => {
+  const __makeRpc = (__dispatchRef, rpcId, isJsonValid) => async (...args) => {
     if (__rpcSealed) {
       throw new __rpcErrorCtor("Sandbox execution has ended; RPC calls are disabled during result serialization");
     }
@@ -277,25 +254,55 @@ export function buildRpcBindAllSnippet(
       }
       throw e;
     }
-  };
-  const __sqliteObj = Object.create(null);
-  const __topNames = ${JSON.stringify(topLevelNames)};
-  for (let __ti = 0; __ti < __topNames.length; __ti++) {
-    const __tName = __topNames[__ti];
-    __sqliteObj[__tName] = __makeRpc(__tName, false);
-  }
-  const __groups = ${JSON.stringify(groupEntries)};
-  for (let __gi = 0; __gi < __groups.length; __gi++) {
-    const __g = __groups[__gi];
-    const __gObj = Object.create(null);
-    const __methods = __g.methodNames;
-    for (let __mi = 0; __mi < __methods.length; __mi++) {
-      const __m = __methods[__mi];
-      __gObj[__m] = __makeRpc(__g.groupName + "." + __m, __g.groupName === "json" && __m === "valid");
-    }
-    __sqliteObj[__g.groupName] = __gObj;
-  }
-  globalThis.sqlite = __sqliteObj;
+  };`;
+}
+
+export function buildRpcBindHelperSnippet(
+  maxCalls: number,
+  maxArgBytes: number,
+  maxTotalBytes: number,
+): string {
+  return `
+  let __rpcSealed = false;
+  let __rpcCallCount = 0;
+  let __rpcTotalArgBytes = 0;
+  const __MAX_RPC_CALLS = ${String(maxCalls)};
+  const __MAX_RPC_ARG_BYTES = ${String(maxArgBytes)};
+  const __MAX_TOTAL_RPC_ARG_BYTES = ${String(maxTotalBytes)};
+  ${buildRpcPrimordialsSnippet()}
+  const __rpcJsonParse = JSON.parse;
+  ${buildRpcCloneSnippet()}
+  Object.defineProperty(globalThis, '__ivmSealRpc', { value: () => { __rpcSealed = true; }, enumerable: false, configurable: true, writable: false });
+  ${buildMakeRpcSnippet()}
+  Object.defineProperty(globalThis, '__ivmBindSqlite', {
+    value: (__dispatchRef, metaJson) => {
+      delete globalThis.__ivmBindSqlite;
+      const __meta = __rpcJsonParse(metaJson);
+      const __sqliteObj = Object.create(null);
+      const __topNames = __meta.t;
+      for (let __ti = 0; __ti < __topNames.length; __ti++) {
+        const __tName = __topNames[__ti];
+        __sqliteObj[__tName] = __makeRpc(__dispatchRef, __tName, false);
+      }
+      const __groups = __meta.g;
+      for (let __gi = 0; __gi < __groups.length; __gi++) {
+        const __g = __groups[__gi];
+        const __gObj = Object.create(null);
+        const __methods = __g.methodNames;
+        const __prefix = __g.groupName + ".";
+        const __isJsonGroup = __g.groupName === "json";
+        for (let __mi = 0; __mi < __methods.length; __mi++) {
+          const __m = __methods[__mi];
+          __gObj[__m] = __makeRpc(__dispatchRef, __prefix + __m, __isJsonGroup && __m === "valid");
+        }
+        __sqliteObj[__g.groupName] = __gObj;
+      }
+      globalThis.sqlite = __wrapSnakeCaseProxies(__sqliteObj);
+    },
+    enumerable: false,
+    configurable: true,
+    writable: false,
+  });
 `;
 }
 
@@ -341,6 +348,7 @@ export function buildWrappedSandboxCode(
     const __ivmSealConsole = globalThis.__ivmSealConsole;
     delete globalThis.__ivmSealRpc;
     delete globalThis.__ivmSealConsole;
+    delete globalThis.__ivmBindSqlite;
     const __ivmJsonStringify = JSON.stringify;
     const __ivmStrSlice = Function.prototype.call.bind(String.prototype.slice);
     const __ivmStrCodeAt = Function.prototype.call.bind(String.prototype.charCodeAt);

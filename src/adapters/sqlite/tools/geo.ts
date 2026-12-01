@@ -30,7 +30,6 @@ import {
   GeoBoundingBoxOutputSchema,
   GeoClusterOutputSchema,
 } from "../schemas/geo.js";
-import { rowNumber } from "../../../utils/row-accessors.js";
 import {
   buildGeoExtraWhere,
   haversineDistance,
@@ -126,20 +125,22 @@ function collectNearbyResults(
     }
   }
 
-  const nearby: Record<string, unknown>[] = [];
+  const nearby: { row: Record<string, unknown>; dist: number }[] = [];
   for (const row of rows) {
     const lat = parseCoordinateValue(actualLatKey !== undefined ? row[actualLatKey] : undefined, -90, 90);
     const lon = parseCoordinateValue(actualLonKey !== undefined ? row[actualLonKey] : undefined, -180, 180);
     if (lat === null || lon === null) continue;
     const distance = haversineDistance(centerLat, centerLon, lat, lon, unit);
     if (distance <= radius) {
-      row["distance"] = Math.round(distance * 1000) / 1000;
-      nearby.push(row);
+      nearby.push({ row, dist: Math.round(distance * 1000) / 1000 });
     }
   }
 
-  nearby.sort((a, b) => rowNumber(a, "distance") - rowNumber(b, "distance"));
-  const limited = nearby.slice(0, limit);
+  nearby.sort((a, b) => a.dist - b.dist);
+  const limited = nearby.slice(0, limit).map(({ row, dist }) => {
+    row["distance"] = dist;
+    return row;
+  });
   if (!target.stripLat && !target.stripLon) return limited;
 
   return limited.map((row) => {

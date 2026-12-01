@@ -11,10 +11,12 @@ import type { WindowLagLeadInput } from "../../../sqlite/schemas/stats/window-la
 import { resolveExplicitStatsSchemaTarget } from "../../../sqlite/tools/stats/basic-count-target.js";
 import { prepareDirectStatsLagLeadCandidate } from "../../../sqlite/tools/stats/window/lag-lead-resolution.js";
 import {
+  loadWindowTableMetadataForCheck,
   validateColumnInTable,
   validateOrderByColumns,
   validatePartitionByColumns,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./helpers.js";
 import {
   prepareCodeModeLagLeadCandidate,
@@ -27,6 +29,7 @@ export interface ResolvedNativeLagLeadTarget {
   input: WindowLagLeadInput;
   normalizedDirection: string;
   tableCheck: { schema?: string; table: string };
+  tableMeta?: WindowTableMetadata;
   resolvedCol: string;
   orderByExpr: string;
   sanitizedPartition: string;
@@ -106,6 +109,7 @@ async function resolveLagLeadTableAndColumn(
   | {
       kind: "resolved";
       tableCheck: { schema?: string; table: string };
+      tableMeta: WindowTableMetadata;
       resolvedCol: string;
     }
 > {
@@ -121,6 +125,7 @@ async function resolveLagLeadTableAndColumn(
     return tableOutcome;
   }
   let { tableCheck } = tableOutcome;
+  let tableMeta = await loadWindowTableMetadataForCheck(adapter, tableCheck);
 
   let resolvedCol: string;
   try {
@@ -129,6 +134,7 @@ async function resolveLagLeadTableAndColumn(
       input.table,
       input.column,
       isCodeMode,
+      tableMeta,
     );
   } catch (colErr: unknown) {
     if (!isCodeMode) {
@@ -141,10 +147,11 @@ async function resolveLagLeadTableAndColumn(
       colErr,
     );
     tableCheck = recovered.tableCheck;
+    tableMeta = await loadWindowTableMetadataForCheck(adapter, tableCheck);
     resolvedCol = recovered.resolvedCol;
   }
 
-  return { kind: "resolved", tableCheck, resolvedCol };
+  return { kind: "resolved", tableCheck, tableMeta, resolvedCol };
 }
 
 export async function resolveNativeLagLeadTarget(
@@ -186,6 +193,8 @@ export async function resolveNativeLagLeadTarget(
     input.table,
     input.orderBy,
     isCodeMode,
+    0,
+    targetOutcome.tableMeta,
   );
   const sanitizedPartition =
     input.partitionBy !== undefined && input.partitionBy !== ""
@@ -194,6 +203,8 @@ export async function resolveNativeLagLeadTarget(
           input.table,
           input.partitionBy,
           isCodeMode,
+          0,
+          targetOutcome.tableMeta,
         )
       : "";
 
@@ -201,6 +212,7 @@ export async function resolveNativeLagLeadTarget(
     input,
     normalizedDirection,
     tableCheck: targetOutcome.tableCheck,
+    tableMeta: targetOutcome.tableMeta,
     resolvedCol: targetOutcome.resolvedCol,
     orderByExpr,
     sanitizedPartition,

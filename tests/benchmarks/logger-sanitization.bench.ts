@@ -28,6 +28,7 @@ import { sanitizePromptInjection } from "../../src/utils/prompt-injection.js";
 import { redactRecord } from "../../src/utils/redaction.js";
 import { SystemDb } from "../../src/observability/system-db.js";
 import { AuditLogger, createAuditInterceptor } from "../../src/audit/index.js";
+import { registerToolScope, clearToolScopeMap } from "../../src/auth/scope-map.js";
 
 // ---------------------------------------------------------------------------
 // Test data
@@ -252,10 +253,13 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
     seedTx();
     db.exec("ANALYZE");
 
+    registerToolScope("sqlite_read_query", "read");
+    registerToolScope("sqlite_write_query", "write");
     const interceptor = createAuditInterceptor(auditLogger);
     const recentRes = await auditLogger.recent(25);
     const searchRes = await auditLogger.search({ tool: "sqlite_write_query", limit: 25 });
-    if (recentRes.length === 0 || searchRes.totalCount === 0) {
+    const reqSearchRes = await auditLogger.search({ requestId: "req-1", limit: 25 });
+    if (recentRes.length === 0 || searchRes.totalCount === 0 || reqSearchRes.totalCount === 0) {
       throw new Error("Pre-flight SystemDb audit log check failed");
     }
 
@@ -265,10 +269,11 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
           Promise.resolve({ success: true, rows: [{ x: 1 }] }),
         );
       }),
-      bench("AuditInterceptor.around(write log)", async () => {
+      bench("AuditInterceptor.around(write log + flush)", async () => {
         await interceptor.around("sqlite_write_query", { query: "INSERT INTO t VALUES (1)" }, "req-w", () =>
           Promise.resolve({ success: true, rowsAffected: 1 }),
         );
+        await auditLogger?.flush();
       }),
       bench("AuditLogger.recent(25)", async () => {
         if (!auditLogger) return;
@@ -278,9 +283,14 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
         if (!auditLogger) return;
         await auditLogger.search({ tool: "sqlite_write_query", limit: 25 });
       }),
+      bench("AuditLogger.search(requestId index, 25)", async () => {
+        if (!auditLogger) return;
+        await auditLogger.search({ requestId: "req-1", limit: 25 });
+      }),
       { iterations: 100, warmupIterations: 10, time: 100, warmupTime: 20 },
     );
   } finally {
+    clearToolScopeMap();
     if (auditLogger) await auditLogger.close();
     sysDb.close();
     fs.rmSync(tempDir, { recursive: true, force: true });

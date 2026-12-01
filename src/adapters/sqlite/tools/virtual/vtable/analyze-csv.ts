@@ -176,6 +176,7 @@ async function queryTempCsvStats(
   adapter: SqliteAdapter,
   input: AnalyzeCsvSchemaInput,
   tempName: string,
+  fileSize: number,
 ): Promise<{ columns: CsvColumnStats[]; rowCount?: number }> {
   const colResult = await runAnalyzeCsvRead(
     adapter,
@@ -200,11 +201,10 @@ async function queryTempCsvStats(
   }
 
   const columns = inferCsvColumnStats(columnNames, sampleResult.rows ?? []);
-  const stats = fs.statSync(input.filePath);
   const MAX_SIZE_FOR_COUNT = 50 * 1024 * 1024; // 50MB
   let rowCount: number | undefined;
 
-  if (stats.size <= MAX_SIZE_FOR_COUNT) {
+  if (fileSize <= MAX_SIZE_FOR_COUNT) {
     let countResult: { rows?: Record<string, unknown>[] };
     try {
       countResult = await runAnalyzeCsvRead(
@@ -257,7 +257,10 @@ async function handleAnalyzeCsvSchema(
       });
     }
 
-    if (!fs.statSync(input.filePath, { throwIfNoEntry: false })?.isFile()) {
+    // [INVARIANT] Single-shot pre-flight stat keeps sync `fs.statSync` so
+    // `vtable.test.ts` `node:fs` mocks remain compatible without `fs.promises.stat`.
+    const fileStats = fs.statSync(input.filePath, { throwIfNoEntry: false });
+    if (!fileStats?.isFile()) {
       throw new ResourceNotFoundError(
         `File not found or is a directory: ${input.filePath}`,
         "FILE_NOT_FOUND",
@@ -276,6 +279,7 @@ async function handleAnalyzeCsvSchema(
       adapter,
       input,
       tempName,
+      fileStats.size,
     );
 
     return {

@@ -179,8 +179,38 @@ async function loadScopedSchemaTables(
     }
   }
 
-  return Promise.all(
-    nonShadowRows.map(async ({ rName, rType }) => {
+  const colsByTable = new Map<string, { name: string; type: string }[]>();
+  const names = nonShadowRows.map((r) => r.rName);
+  const batches: string[][] = [];
+  for (let i = 0; i < names.length; i += 200) {
+    batches.push(names.slice(i, i + 200));
+  }
+  await batches.reduce<Promise<void>>(async (prev, batch) => {
+    await prev;
+    const placeholders = batch.map(() => "?").join(", ");
+    try {
+      const res = await adapter.executeReadQuery(
+        `SELECT m.name AS tableName, p.name, p.type, p.hidden FROM ${masterTable} m LEFT JOIN pragma_table_xinfo(m.name, ?) p ON p.hidden != 1 WHERE m.type IN ('table', 'view') AND m.name IN (${placeholders}) ORDER BY m.name, p.cid`,
+        [explicitSchema, ...batch],
+      );
+      for (const t of batch) colsByTable.set(t, []);
+      for (const row of res.rows ?? []) {
+        const tName = rowString(row, "tableName");
+        if (tName === "") continue;
+        if (typeof row["name"] === "string" && rowNumber(row, "hidden") !== 1) {
+          const list = colsByTable.get(tName) ?? [];
+          list.push({ name: row["name"], type: rowString(row, "type", "UNKNOWN") });
+          colsByTable.set(tName, list);
+        }
+      }
+    } catch {
+      // Fallback per-table below if join fails
+    }
+  }, Promise.resolve());
+
+  const uncovered = nonShadowRows.filter((r) => !colsByTable.has(r.rName));
+  await Promise.all(
+    uncovered.map(async ({ rName }) => {
       const cols: { name: string; type: string }[] = [];
       try {
         const xinfo = await adapter.executeReadQuery(
@@ -196,9 +226,15 @@ async function loadScopedSchemaTables(
       } catch {
         // ignore broken view/virtual table column lookup
       }
-      return { name: rName, type: rType, columns: cols };
+      colsByTable.set(rName, cols);
     }),
   );
+
+  return nonShadowRows.map(({ rName, rType }) => ({
+    name: rName,
+    type: rType,
+    columns: colsByTable.get(rName) ?? [],
+  }));
 }
 
 function filterTablesBySearch(

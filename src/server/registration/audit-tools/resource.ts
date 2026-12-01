@@ -10,7 +10,6 @@ import { hasAdminScope } from "../../../auth/scopes/validation.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
 import { sanitizeErrorMessage } from "../../../utils/errors/format.js";
 import { redactString } from "../../../utils/redaction.js";
-import { isRecord } from "../../../utils/type-guards.js";
 import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
 import * as yaml from "yaml";
 
@@ -58,11 +57,11 @@ export function registerAuditResource(
         const sanitizedPayload = sanitizePromptInjection(redactedPayload);
         const yamlStr = yaml.stringify(sanitizedPayload);
         const tokenEstimate = Math.ceil(yamlStr.length / 3);
-        if (isRecord(sanitizedPayload)) {
-          sanitizedPayload["_meta"] = { tokenEstimate };
-        }
-
-        const finalYamlStr = yaml.stringify(sanitizedPayload);
+        const trimmed = yamlStr.trimEnd();
+        const finalYamlStr =
+          trimmed === "{}" || trimmed === ""
+            ? `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`
+            : `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
 
         return {
           contents: [

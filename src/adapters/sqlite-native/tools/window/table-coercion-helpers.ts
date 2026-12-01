@@ -4,7 +4,12 @@
  */
 
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { parseTableReference } from "../../../../utils/index.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+} from "../../../../utils/index.js";
+import { ResourceNotFoundError } from "../../../../utils/errors/index.js";
 
 export const ROWID_ALIASES = new Set(["rowid", "_rowid_", "oid"]);
 
@@ -168,4 +173,89 @@ export async function resolveWindowTableViaPragmaList(
     // pragma_table_list may not exist on older SQLite versions
   }
   return null;
+}
+
+/**
+ * Validate table exists in database (format + existence check).
+ */
+export async function validateWindowTableExists(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  allowSwappedSchema = false,
+): Promise<{ schema?: string; table: string }> {
+  const unquoted = unquoteIdentifier(table);
+  const parsed = parseTableReference(table);
+  const explicitSchema =
+    parsed.schema !== undefined && parsed.schema !== ""
+      ? parsed.schema
+      : undefined;
+  const candidateTable = parsed.schema === "" ? unquoted : parsed.table;
+  const mappedTable = normalizeSchemaSystemTable(candidateTable);
+
+  const pragmaMatch = await resolveWindowTableViaPragmaList(
+    adapter,
+    unquoted,
+    candidateTable,
+    mappedTable,
+    explicitSchema,
+    allowSwappedSchema,
+  );
+  if (pragmaMatch !== null) {
+    return pragmaMatch;
+  }
+
+  const { schema, table: tableName } = parsed;
+  quoteSingleIdentifier(tableName);
+  if (schema) quoteSingleIdentifier(schema);
+
+  let result: { rows?: unknown[] } | undefined;
+  try {
+    result = await adapter.executeReadQuery(
+      `SELECT 1 FROM pragma_table_xinfo(?, ?) LIMIT 1`,
+      [tableName, schema ?? null],
+    );
+  } catch {
+    // Schema may not exist
+  }
+  if (result?.rows && result.rows.length > 0) {
+    return schema ? { schema, table: tableName } : { table: tableName };
+  }
+
+  try {
+    result = await adapter.executeReadQuery(
+      `SELECT 1 FROM pragma_table_xinfo(?) LIMIT 1`,
+      [unquoted],
+    );
+    if (result?.rows && result.rows.length > 0) {
+      return { table: unquoted };
+    }
+  } catch {
+    // Ignore error
+  }
+
+  const checkMaster =
+    explicitSchema !== undefined && explicitSchema.toLowerCase() !== "main"
+      ? await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND LOWER(name) = LOWER(?) LIMIT 1`,
+          [unquoted],
+        )
+      : await adapter.executeReadQuery(
+          `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND (LOWER(name) = LOWER(?) OR LOWER(name) = LOWER(?)) LIMIT 1`,
+          [tableName, unquoted],
+        );
+  const firstRow = checkMaster.rows?.[0];
+  if (firstRow) {
+    return { table: String(firstRow["name"]) };
+  }
+
+  throw new ResourceNotFoundError(
+    `Table '${table}' does not exist`,
+    "TABLE_NOT_FOUND",
+    {
+      suggestion:
+        "Table not found. Run sqlite_list_tables to see available tables.",
+      resourceType: "table",
+      resourceName: table,
+    },
+  );
 }

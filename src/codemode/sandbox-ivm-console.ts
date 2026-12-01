@@ -37,6 +37,64 @@ function buildIsolateLogFormatterSnippet(): string {
   };`;
 }
 
+function buildSnakeCaseProxyHelpersSnippet(): string {
+  return `
+  const __localProxy = globalThis.Proxy;
+  try {
+    globalThis.Proxy = undefined;
+  } catch {
+    // ignore
+  }
+  const __proxyStrCall = Function.prototype.call;
+  const __proxyCharCodeAt = __proxyStrCall.bind(String.prototype.charCodeAt);
+  const __proxyStrSlice = __proxyStrCall.bind(String.prototype.slice);
+  const __proxyFromCharCode = String.fromCharCode;
+  const __proxyReflectGet = Reflect.get;
+  const __toCamel = (s) => {
+    let out = "";
+    let i = 0;
+    const len = s.length;
+    while (i < len) {
+      const ch = __proxyCharCodeAt(s, i);
+      if (ch === 95 && i + 1 < len) {
+        const next = __proxyCharCodeAt(s, i + 1);
+        if (next >= 97 && next <= 122) {
+          out += __proxyFromCharCode(next - 32);
+          i += 2;
+          continue;
+        }
+      }
+      out += __proxyStrSlice(s, i, i + 1);
+      i++;
+    }
+    return out;
+  };
+  const __proxyHandler = {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && !(prop in target)) {
+        const camelProp = __toCamel(prop);
+        if (camelProp in target) {
+          return __proxyReflectGet(target, camelProp, receiver);
+        }
+      }
+      return __proxyReflectGet(target, prop, receiver);
+    }
+  };
+  const __wrapSnakeCaseProxies = (sqliteObj) => {
+    if (typeof __localProxy !== "function") return sqliteObj;
+    const __keys = Object.keys(sqliteObj);
+    for (let __ki = 0; __ki < __keys.length; __ki++) {
+      const __k = __keys[__ki];
+      const __v = sqliteObj[__k];
+      if (typeof __v === "object" && __v !== null) {
+        sqliteObj[__k] = new __localProxy(__v, __proxyHandler);
+      }
+    }
+    return new __localProxy(sqliteObj, __proxyHandler);
+  };
+`;
+}
+
 export function buildIsolateConsoleScriptBody(
   maxLogs: number,
   maxLogLength = 1024,
@@ -109,63 +167,6 @@ export function buildIsolateConsoleScriptBody(
   } catch { /* ignore */ }
   try { Object.defineProperty(Object, 'setPrototypeOf', { value: () => { throw new TypeError('setPrototypeOf is disabled in sandbox'); }, writable: false, configurable: false }); } catch { /* ignore */ }
   try { Object.defineProperty(Reflect, 'setPrototypeOf', { value: () => false, writable: false, configurable: false }); } catch { /* ignore */ }
-`;
-}
-
-export function buildSnakeCaseProxySnippet(): string {
-  return `
-  const __localProxy = globalThis.Proxy;
-  const __proxyStrCall = Function.prototype.call;
-  const __proxyCharCodeAt = __proxyStrCall.bind(String.prototype.charCodeAt);
-  const __proxyStrSlice = __proxyStrCall.bind(String.prototype.slice);
-  const __proxyFromCharCode = String.fromCharCode;
-  const __proxyReflectGet = Reflect.get;
-  const __toCamel = (s) => {
-    let out = "";
-    let i = 0;
-    const len = s.length;
-    while (i < len) {
-      const ch = __proxyCharCodeAt(s, i);
-      if (ch === 95 && i + 1 < len) {
-        const next = __proxyCharCodeAt(s, i + 1);
-        if (next >= 97 && next <= 122) {
-          out += __proxyFromCharCode(next - 32);
-          i += 2;
-          continue;
-        }
-      }
-      out += __proxyStrSlice(s, i, i + 1);
-      i++;
-    }
-    return out;
-  };
-  const __proxyHandler = {
-    get(target, prop, receiver) {
-      if (typeof prop === "string" && !(prop in target)) {
-        const camelProp = __toCamel(prop);
-        if (camelProp in target) {
-          return __proxyReflectGet(target, camelProp, receiver);
-        }
-      }
-      return __proxyReflectGet(target, prop, receiver);
-    }
-  };
-  if (typeof __localProxy === "function") {
-    const __rawSqlite = globalThis.sqlite;
-    const __keys = Object.keys(__rawSqlite);
-    for (let __ki = 0; __ki < __keys.length; __ki++) {
-      const __k = __keys[__ki];
-      const __v = __rawSqlite[__k];
-      if (typeof __v === "object" && __v !== null) {
-        __rawSqlite[__k] = new __localProxy(__v, __proxyHandler);
-      }
-    }
-    globalThis.sqlite = new __localProxy(__rawSqlite, __proxyHandler);
-    try {
-      globalThis.Proxy = undefined;
-    } catch {
-      // ignore
-    }
-  }
+  ${buildSnakeCaseProxyHelpersSnippet()}
 `;
 }

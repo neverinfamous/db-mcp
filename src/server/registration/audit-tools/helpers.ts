@@ -13,6 +13,10 @@ import {
   SENSITIVE_KEY_REGEX,
 } from "../../../utils/redaction.js";
 import { sanitizePromptInjection, unquoteIdentifier } from "../../../utils/index.js";
+import {
+  estimateTokens,
+  recordPrecomputedTokenEstimate,
+} from "../../../utils/tokens.js";
 import { injectSecurityWarning } from "../../../utils/security-warning.js";
 
 export { redactSqlLiterals };
@@ -60,17 +64,20 @@ export function formatAuditToolSuccess(
   payload: Record<string, unknown>,
   textOverride?: string,
 ): AuditToolJsonResponse {
-  return {
+  const finalText = injectSecurityWarning(
+    textOverride ?? JSON.stringify(payload, null, 2),
+  );
+  const response: AuditToolJsonResponse = {
     content: [
       {
         type: "text",
-        text: injectSecurityWarning(
-          textOverride ?? JSON.stringify(payload, null, 2),
-        ),
+        text: finalText,
       },
     ],
     structuredContent: payload,
   };
+  recordPrecomputedTokenEstimate(response, estimateTokens(finalText, "json"));
+  return response;
 }
 
 const SQL_PAYLOAD_KEYS = new Set([

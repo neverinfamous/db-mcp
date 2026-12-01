@@ -294,14 +294,16 @@ function hasUnsafeOrBlockedSyntax(
   cleanSql: string,
   strippedStringsOnly: string,
 ): boolean {
-  PRAGMA_MATCH_PATTERN.lastIndex = 0;
-  let pragmaMatch: RegExpExecArray | null;
-  while ((pragmaMatch = PRAGMA_MATCH_PATTERN.exec(cleanSql)) !== null) {
-    if (
-      pragmaMatch[1] !== undefined &&
-      BLOCKED_PRAGMAS.has(pragmaMatch[1].toLowerCase())
-    ) {
-      return true;
+  if (/pragma/i.test(cleanSql)) {
+    PRAGMA_MATCH_PATTERN.lastIndex = 0;
+    let pragmaMatch: RegExpExecArray | null;
+    while ((pragmaMatch = PRAGMA_MATCH_PATTERN.exec(cleanSql)) !== null) {
+      if (
+        pragmaMatch[1] !== undefined &&
+        BLOCKED_PRAGMAS.has(pragmaMatch[1].toLowerCase())
+      ) {
+        return true;
+      }
     }
   }
   return (

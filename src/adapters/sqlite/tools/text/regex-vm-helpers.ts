@@ -47,29 +47,10 @@ export function resolveEffectiveRegexFlags(
   return effectiveFlags;
 }
 
-export function buildRegexVmCode(operation: "match" | "extract"): string {
-  if (operation === "match") {
-    return `
-      const regex = new RegExp(pattern, flags);
-      let count = 0;
-      for (let i = 0; i < values.length; i++) {
-        if (values[i] === null) {
-          results.push(false);
-          continue;
-        }
-        regex.lastIndex = 0;
-        const isMatch = regex.test(values[i]);
-        const finalMatch = invertMatch ? !isMatch : isMatch;
-        results.push(finalMatch);
-        if (finalMatch) {
-          count++;
-          if (count >= matchLimit) break;
-        }
-      }
-    `;
-  }
-  return `
-      const regex = new RegExp(pattern, flags);
+export function buildRegexCompileCode(operation: "match" | "extract"): string {
+  const groupCheck =
+    operation === "extract"
+      ? `
       if (groupIndex > 0) {
         const countRegex = new RegExp("(?:|" + pattern + ")", flags);
         const countMatch = countRegex.exec("");
@@ -77,15 +58,45 @@ export function buildRegexVmCode(operation: "match" | "extract"): string {
         if (groupIndex > maxGroupIndex) {
           throw new Error("INVALID_GROUP_INDEX:" + String(maxGroupIndex));
         }
+      }`
+      : "";
+  return `
+    const __compiledRegex = new RegExp(pattern, flags);${groupCheck}
+  `;
+}
+
+export function buildRegexEvalCode(operation: "match" | "extract"): string {
+  if (operation === "match") {
+    return `
+      const results = [];
+      let count = 0;
+      for (let i = 0; i < values.length; i++) {
+        if (values[i] === null) {
+          results.push(false);
+          continue;
+        }
+        __compiledRegex.lastIndex = 0;
+        const isMatch = __compiledRegex.test(values[i]);
+        const finalMatch = invertMatch ? !isMatch : isMatch;
+        results.push(finalMatch);
+        if (finalMatch) {
+          count++;
+          if (count >= matchLimit) break;
+        }
       }
+      results;
+    `;
+  }
+  return `
+      const results = [];
       let count = 0;
       for (let i = 0; i < values.length; i++) {
         if (values[i] === null) {
           results.push(undefined);
           continue;
         }
-        regex.lastIndex = 0;
-        const match = regex.exec(values[i]);
+        __compiledRegex.lastIndex = 0;
+        const match = __compiledRegex.exec(values[i]);
         if (match) {
           results.push(match[groupIndex] !== undefined ? match[groupIndex] : null);
           count++;
@@ -94,18 +105,35 @@ export function buildRegexVmCode(operation: "match" | "extract"): string {
           results.push(undefined);
         }
       }
+      results;
     `;
 }
 
-const REGEX_MATCH_SCRIPT = new vm.Script(buildRegexVmCode("match"), {
-  filename: "regex-match-vm.js",
-});
-const REGEX_EXTRACT_SCRIPT = new vm.Script(buildRegexVmCode("extract"), {
-  filename: "regex-extract-vm.js",
-});
+const REGEX_COMPILE_SCRIPTS = {
+  match: new vm.Script(buildRegexCompileCode("match"), {
+    filename: "regex-compile-match-vm.js",
+  }),
+  extract: new vm.Script(buildRegexCompileCode("extract"), {
+    filename: "regex-compile-extract-vm.js",
+  }),
+} as const;
 
-export function getRegexVmScript(operation: "match" | "extract"): vm.Script {
-  return operation === "match" ? REGEX_MATCH_SCRIPT : REGEX_EXTRACT_SCRIPT;
+const REGEX_EVAL_SCRIPTS = {
+  match: new vm.Script(buildRegexEvalCode("match"), {
+    filename: "regex-eval-match-vm.js",
+  }),
+  extract: new vm.Script(buildRegexEvalCode("extract"), {
+    filename: "regex-eval-extract-vm.js",
+  }),
+} as const;
+
+export interface RegexVmSession {
+  evaluateChunk(
+    values: (string | null)[],
+    matchLimit?: number,
+    invertMatch?: boolean,
+    timeoutMs?: number,
+  ): (boolean | string | null | undefined)[];
 }
 
 export function translateRegexVmError(
@@ -164,6 +192,80 @@ export function translateRegexVmError(
   throw err instanceof Error ? err : new Error(errorMsg);
 }
 
+function normalizeVmRegexResults(
+  raw: unknown,
+): (boolean | string | null | undefined)[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const items: unknown[] = raw;
+  const out: (boolean | string | null | undefined)[] = [];
+  for (const item of items) {
+    if (
+      typeof item === "boolean" ||
+      typeof item === "string" ||
+      item === null ||
+      item === undefined
+    ) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/**
+ * Compile a regex once inside an isolated V8 VM context for reuse across table scan chunks.
+ */
+export function createRegexVmSession(
+  pattern: string,
+  operation: "match" | "extract",
+  groupIndex = 0,
+  flags = "",
+  compileTimeoutMs = 1000,
+): RegexVmSession {
+  const effectiveFlags = resolveEffectiveRegexFlags(pattern, flags);
+  const context = vm.createContext({
+    pattern,
+    flags: effectiveFlags,
+    groupIndex,
+    values: [] as (string | null)[],
+    matchLimit: 100,
+    invertMatch: false,
+  });
+
+  try {
+    REGEX_COMPILE_SCRIPTS[operation].runInContext(context, {
+      timeout: compileTimeoutMs,
+    });
+  } catch (err: unknown) {
+    translateRegexVmError(err, pattern, groupIndex, compileTimeoutMs);
+  }
+
+  const evalScript = REGEX_EVAL_SCRIPTS[operation];
+  return {
+    evaluateChunk(
+      values: (string | null)[],
+      matchLimit = 100,
+      invertMatch = false,
+      timeoutMs = 1000,
+    ): (boolean | string | null | undefined)[] {
+      context["values"] = values;
+      context["matchLimit"] = matchLimit;
+      context["invertMatch"] = invertMatch;
+      try {
+        const res: unknown = evalScript.runInContext(context, {
+          timeout: timeoutMs,
+        });
+        return normalizeVmRegexResults(res);
+      } catch (err: unknown) {
+        translateRegexVmError(err, pattern, groupIndex, timeoutMs);
+      } finally {
+        context["values"] = [];
+      }
+    },
+  };
+}
+
 /**
  * Compile and evaluate a regular expression inside a bounded V8 VM context.
  */
@@ -177,23 +279,12 @@ export function executeRegexSafely(
   invertMatch = false,
   timeoutMs = 1000,
 ): (boolean | string | null | undefined)[] {
-  const effectiveFlags = resolveEffectiveRegexFlags(pattern, flags);
-  const results: (boolean | string | null | undefined)[] = [];
-  const context = vm.createContext({
+  const session = createRegexVmSession(
     pattern,
-    flags: effectiveFlags,
-    values,
+    operation,
     groupIndex,
-    matchLimit,
-    invertMatch,
-    results,
-  });
-
-  const script = getRegexVmScript(operation);
-  try {
-    script.runInContext(context, { timeout: timeoutMs });
-    return results;
-  } catch (err: unknown) {
-    translateRegexVmError(err, pattern, groupIndex, timeoutMs);
-  }
+    flags,
+    timeoutMs,
+  );
+  return session.evaluateChunk(values, matchLimit, invertMatch, timeoutMs);
 }

@@ -60,32 +60,11 @@ export function isNumericType(typeStr: string): boolean {
   );
 }
 
-/**
- * Validate that a column is a numeric type.
- * Returns a structured error object if not numeric, or null if validation passes.
- */
-export async function validateNumericColumn(
+async function loadNumericColumnTypeMap(
   adapter: SqliteAdapter,
   tableName: string,
-  columnName: string,
-  allowSwappedSchema = false,
-): Promise<void> {
-  const resolved = await validateTableExists(
-    adapter,
-    tableName,
-    allowSwappedSchema,
-  );
-  let resolvedColName: string | undefined;
-  try {
-    resolvedColName = await validateColumnExists(
-      adapter,
-      tableName,
-      columnName,
-      allowSwappedSchema,
-    );
-  } catch {
-    resolvedColName = undefined;
-  }
+  resolved: { table: string; schema: string | undefined },
+): Promise<Map<string, string>> {
   const pragmaQuery = resolved.schema
     ? "SELECT name, type FROM pragma_table_xinfo(?, ?)"
     : "SELECT name, type FROM pragma_table_xinfo(?)";
@@ -114,6 +93,31 @@ export async function validateNumericColumn(
       columnMap.set(c.name.toLowerCase(), (c.type ?? "").toLowerCase());
     }
   }
+  return columnMap;
+}
+
+/**
+ * Validate that a column is a numeric type.
+ * Returns a structured error object if not numeric, or null if validation passes.
+ */
+export async function validateNumericColumn(
+  adapter: SqliteAdapter,
+  tableName: string,
+  columnName: string,
+  allowSwappedSchema = false,
+): Promise<void> {
+  const resolved = await validateTableExists(
+    adapter,
+    tableName,
+    allowSwappedSchema,
+  );
+  const columnMap = await loadNumericColumnTypeMap(adapter, tableName, resolved);
+
+  const trimmedCol = columnName.trim();
+  const isOuterQuoted =
+    (trimmedCol.startsWith('"') && trimmedCol.endsWith('"')) ||
+    (trimmedCol.startsWith("`") && trimmedCol.endsWith("`")) ||
+    (trimmedCol.startsWith("[") && trimmedCol.endsWith("]"));
 
   const colParsed = parseTableReference(columnName);
   const unquotedCol = unquoteIdentifier(columnName).toLowerCase();
@@ -122,15 +126,32 @@ export async function validateNumericColumn(
     resolved.table,
     resolved.schema,
   ).toLowerCase();
-  const colType =
-    (resolvedColName !== undefined
-      ? columnMap.get(resolvedColName.toLowerCase())
-      : undefined) ??
-    (colParsed.schema === "" ? columnMap.get(unquotedCol) : undefined) ??
-    columnMap.get(parsedCol) ??
-    columnMap.get(unquotedCol) ??
-    columnMap.get(columnName.toLowerCase()) ??
-    "";
+
+  let colType = isOuterQuoted || colParsed.schema === ""
+    ? (columnMap.get(unquotedCol) ??
+      columnMap.get(parsedCol) ??
+      columnMap.get(columnName.toLowerCase()))
+    : (columnMap.get(parsedCol) ??
+      columnMap.get(unquotedCol) ??
+      columnMap.get(columnName.toLowerCase()));
+
+  if (colType === undefined) {
+    let resolvedColName: string | undefined;
+    try {
+      resolvedColName = await validateColumnExists(
+        adapter,
+        tableName,
+        columnName,
+        allowSwappedSchema,
+      );
+    } catch {
+      resolvedColName = undefined;
+    }
+    colType =
+      (resolvedColName !== undefined
+        ? columnMap.get(resolvedColName.toLowerCase())
+        : undefined) ?? "";
+  }
 
   if (!isNumericType(colType)) {
     throw new ValidationError(

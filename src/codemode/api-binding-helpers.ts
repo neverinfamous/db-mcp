@@ -14,9 +14,88 @@ import {
   AuthorizationError,
   ValidationError,
 } from "../utils/errors/index.js";
-import { hasAnyDirtyContainerInValue } from "../utils/type-guards.js";
+import { hasAnyDirtyContainerInValue, hasForbiddenOwnKey } from "../utils/type-guards.js";
 import { normalizeParams } from "./normalization/index.js";
+import {
+  PreNormalizedInvocation,
+  attachPreResolvedPragmaIntent,
+} from "./pre-normalized.js";
 import { runInReadonlyContext } from "./readonly-context.js";
+
+let trustedRpcDepth = 0;
+
+export function runWithTrustedRpcInvocation<T>(fn: () => T): T {
+  trustedRpcDepth++;
+  try {
+    return fn();
+  } finally {
+    trustedRpcDepth--;
+  }
+}
+
+export function isTrustedRpcInvocation(): boolean {
+  return trustedRpcDepth > 0;
+}
+
+export function hasForbiddenKeyFast(
+  val: unknown,
+  seen?: Set<object>,
+): boolean {
+  if (val === null || typeof val !== "object") {
+    return false;
+  }
+  if (hasForbiddenOwnKey(val)) {
+    return true;
+  }
+  if (seen !== undefined) {
+    if (seen.has(val)) return false;
+    seen.add(val);
+  }
+  if (Array.isArray(val)) {
+    let nextSeen = seen;
+    for (const item of val) {
+      if (item !== null && typeof item === "object") {
+        nextSeen ??= new Set<object>([val]);
+        if (hasForbiddenKeyFast(item, nextSeen)) return true;
+      }
+    }
+    return false;
+  }
+  if (val instanceof Map) {
+    let nextSeen = seen;
+    for (const [k, v] of val) {
+      if (
+        typeof k === "string" &&
+        (k === "__proto__" || k === "constructor" || k === "prototype")
+      ) {
+        return true;
+      }
+      if (v !== null && typeof v === "object") {
+        nextSeen ??= new Set<object>([val]);
+        if (hasForbiddenKeyFast(v, nextSeen)) return true;
+      }
+    }
+    return false;
+  }
+  if (
+    ArrayBuffer.isView(val) ||
+    val instanceof ArrayBuffer ||
+    val instanceof Date ||
+    val instanceof RegExp ||
+    val instanceof Set
+  ) {
+    return false;
+  }
+  let nextSeen = seen;
+  for (const key of Object.keys(val)) {
+    const v: unknown = Reflect.get(val, key);
+    if (v !== null && typeof v === "object") {
+      nextSeen ??= new Set<object>([val]);
+      if (hasForbiddenKeyFast(v, nextSeen)) return true;
+    }
+  }
+  return false;
+}
 
 // [INVARIANT] Exempt tools whose handlers intentionally inspect arbitrary JS values
 // or preserve tool-specific validation failure envelopes (`{ statementsExecuted: 0, results: [] }`).
@@ -69,13 +148,58 @@ async function executeScopeDeniedCall(
   return await executeWithToolMetrics(toolName, argsPayload, denyFn);
 }
 
+export interface CompiledSlotDescriptor {
+  readonly kind: "bound" | "denied";
+  readonly groupName: string;
+  readonly invokedName: string;
+  readonly tool: ToolDefinition;
+  readonly isReadonly: boolean;
+  readonly auditInterceptor: AuditInterceptor | null;
+}
+
+const slotDescriptorByFn = new WeakMap<ApiBindingFn, CompiledSlotDescriptor>();
+
+export function getCompiledSlotDescriptor(
+  fn: ApiBindingFn,
+): CompiledSlotDescriptor | undefined {
+  return slotDescriptorByFn.get(fn);
+}
+
 export function createScopeDeniedStub(
   toolName: string,
   baseContext: RequestContext | undefined,
   auditInterceptor: AuditInterceptor | null,
+  tool?: ToolDefinition,
+  groupName = "",
 ): ApiBindingFn {
-  return (...args: unknown[]) =>
+  const fn: ApiBindingFn = (...args: unknown[]) =>
     executeScopeDeniedCall(toolName, args, baseContext, auditInterceptor, true);
+  if (tool !== undefined) {
+    slotDescriptorByFn.set(fn, {
+      kind: "denied",
+      groupName,
+      invokedName: toolName,
+      tool,
+      isReadonly: false,
+      auditInterceptor,
+    });
+  }
+  return fn;
+}
+
+export function invokeScopeDeniedWithContext(
+  toolName: string,
+  args: unknown[],
+  context: RequestContext,
+  auditInterceptor: AuditInterceptor | null,
+): Promise<unknown> {
+  return executeScopeDeniedCall(
+    toolName,
+    args,
+    context,
+    auditInterceptor,
+    true,
+  );
 }
 
 function buildInvocationContext(
@@ -99,6 +223,117 @@ function buildInvocationContext(
   return context;
 }
 
+function assertCleanToolInput(
+  toolName: string,
+  args: unknown[],
+  normalizedParams: unknown,
+  hasPreNormalized: boolean,
+  isRpcTrusted: boolean,
+): void {
+  // [INVARIANT] Exempt tools (e.g., `sqlite_json_valid` validating arbitrary JS objects like Error/RegExp,
+  // and `sqlite_transaction_execute` emitting `{ statementsExecuted: 0, results: [] }`) handle inputs directly.
+  if (PRE_HANDLER_DIRTY_GUARD_EXEMPT_TOOLS.has(toolName)) {
+    return;
+  }
+  if (isRpcTrusted) {
+    const isForbidden = hasPreNormalized
+      ? hasForbiddenKeyFast(normalizedParams)
+      : args.some((arg) => hasForbiddenKeyFast(arg));
+    if (isForbidden) {
+      throw new ValidationError(
+        "Invalid input: unsupported prototype, Symbol, or container properties detected",
+      );
+    }
+    return;
+  }
+  const dirtySeen = new Set<object>();
+  const hasDirty = hasPreNormalized
+    ? hasAnyDirtyContainerInValue(normalizedParams, dirtySeen)
+    : args.some((arg) => hasAnyDirtyContainerInValue(arg, dirtySeen)) ||
+      hasAnyDirtyContainerInValue(normalizedParams, dirtySeen);
+  if (hasDirty) {
+    throw new ValidationError(
+      "Invalid input: unsupported prototype, Symbol, or container properties detected",
+    );
+  }
+}
+
+export async function invokeBoundSlot(
+  groupName: string,
+  invokedName: string,
+  tool: ToolDefinition,
+  baseContext: RequestContext | undefined,
+  isReadonly: boolean,
+  auditInterceptor: AuditInterceptor | null,
+  args: unknown[],
+): Promise<unknown> {
+  try {
+    const firstArg: unknown = args.length === 1 ? args[0] : undefined;
+    const preNormalized =
+      firstArg instanceof PreNormalizedInvocation ? firstArg : undefined;
+    const hasPreNormalized = preNormalized !== undefined;
+    const isRpcTrusted =
+      preNormalized !== undefined
+        ? preNormalized.isRpcTrusted
+        : isTrustedRpcInvocation();
+
+    if (
+      baseContext?.auth !== undefined &&
+      !scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)
+    ) {
+      return await executeScopeDeniedCall(
+        tool.name,
+        preNormalized !== undefined ? [preNormalized.normalizedParams] : args,
+        baseContext,
+        auditInterceptor,
+        false,
+      );
+    }
+
+    const normalizedParams =
+      preNormalized !== undefined
+        ? preNormalized.normalizedParams
+        : (normalizeParams(invokedName, args, groupName) ?? {});
+    if (preNormalized?.pragmaIntent !== undefined) {
+      attachPreResolvedPragmaIntent(
+        normalizedParams,
+        preNormalized.pragmaIntent,
+      );
+    }
+
+    assertCleanToolInput(
+      tool.name,
+      args,
+      normalizedParams,
+      hasPreNormalized,
+      isRpcTrusted,
+    );
+
+    const context = buildInvocationContext(baseContext, isReadonly);
+    const invokeHandler = (): Promise<unknown> =>
+      isReadonly
+        ? runInReadonlyContext(() => tool.handler(normalizedParams, context))
+        : tool.handler(normalizedParams, context);
+
+    if (auditInterceptor !== null) {
+      return await auditInterceptor.around(
+        tool.name,
+        normalizedParams,
+        context.requestId,
+        invokeHandler,
+      );
+    }
+
+    return await executeWithToolMetrics(
+      tool.name,
+      normalizedParams,
+      invokeHandler,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
 export function createBoundMethod(
   groupName: string,
   invokedName: string,
@@ -107,58 +342,23 @@ export function createBoundMethod(
   isReadonly: boolean,
   auditInterceptor: AuditInterceptor | null,
 ): ApiBindingFn {
-  return async (...args: unknown[]) => {
-    try {
-      if (
-        baseContext?.auth !== undefined &&
-        !scopesGrantToolAccess(baseContext.auth.scopes ?? [], tool.name)
-      ) {
-        return await executeScopeDeniedCall(
-          tool.name,
-          args,
-          baseContext,
-          auditInterceptor,
-          false,
-        );
-      }
-
-      const normalizedParams =
-        normalizeParams(invokedName, args, groupName) ?? {};
-      // [INVARIANT] Exempt tools (e.g., `sqlite_json_valid` validating arbitrary JS objects like Error/RegExp,
-      // and `sqlite_transaction_execute` emitting `{ statementsExecuted: 0, results: [] }`) handle inputs directly.
-      if (!PRE_HANDLER_DIRTY_GUARD_EXEMPT_TOOLS.has(tool.name)) {
-        const dirtySeen = new Set<object>();
-        if (
-          args.some((arg) => hasAnyDirtyContainerInValue(arg, dirtySeen)) ||
-          hasAnyDirtyContainerInValue(normalizedParams, dirtySeen)
-        ) {
-          throw new ValidationError(
-            "Invalid input: unsupported prototype, Symbol, or container properties detected",
-          );
-        }
-      }
-      const context = buildInvocationContext(baseContext, isReadonly);
-      const invokeHandler = (): Promise<unknown> =>
-        isReadonly
-          ? runInReadonlyContext(() => tool.handler(normalizedParams, context))
-          : tool.handler(normalizedParams, context);
-
-      if (auditInterceptor !== null) {
-        return await auditInterceptor.around(
-          tool.name,
-          normalizedParams,
-          context.requestId,
-          invokeHandler,
-        );
-      }
-
-      return await executeWithToolMetrics(
-        tool.name,
-        normalizedParams,
-        invokeHandler,
-      );
-    } catch (error: unknown) {
-      return formatHandlerError(error);
-    }
-  };
+  const fn: ApiBindingFn = (...args: unknown[]) =>
+    invokeBoundSlot(
+      groupName,
+      invokedName,
+      tool,
+      baseContext,
+      isReadonly,
+      auditInterceptor,
+      args,
+    );
+  slotDescriptorByFn.set(fn, {
+    kind: "bound",
+    groupName,
+    invokedName,
+    tool,
+    isReadonly,
+    auditInterceptor,
+  });
+  return fn;
 }

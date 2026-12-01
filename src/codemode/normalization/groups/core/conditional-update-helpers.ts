@@ -28,27 +28,28 @@ export const isRowIdScalarArg = (v: unknown): boolean =>
   typeof v === "bigint" ||
   (typeof v === "string" && v.trim() !== "" && !isConditionString(v));
 
+const COND_OPT_KEYS = new Set([
+  "conditions",
+  "condition",
+  "filter",
+  "where",
+  "whereClause",
+  "where_clause",
+  "rowId",
+  "row_id",
+  "idColumn",
+  "id_column",
+  "pk",
+  "primaryKey",
+  "expectedVersion",
+  "expected_version",
+  "version",
+]);
+
 export const isCondOptionRecord = (v: unknown): boolean => {
   if (!isRecord(v)) return false;
   const keys = Object.keys(v);
-  const condOptKeys = new Set([
-    "conditions",
-    "condition",
-    "filter",
-    "where",
-    "whereClause",
-    "where_clause",
-    "rowId",
-    "row_id",
-    "idColumn",
-    "id_column",
-    "pk",
-    "primaryKey",
-    "expectedVersion",
-    "expected_version",
-    "version",
-  ]);
-  return keys.length > 0 && keys.every((k) => condOptKeys.has(k));
+  return keys.length > 0 && keys.every((k) => COND_OPT_KEYS.has(k));
 };
 
 export const hasExpectedVersionKey = (v: unknown): boolean =>

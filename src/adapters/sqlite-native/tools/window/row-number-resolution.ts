@@ -16,9 +16,11 @@ import {
 } from "../../../sqlite/tools/stats/basic-count-target.js";
 import { RowNumberValidationSchema } from "./schemas.js";
 import {
+  loadWindowTableMetadataForCheck,
   validateOrderByColumns,
   validatePartitionByColumns,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./helpers.js";
 import {
   prepareCodeModeRowNumberCandidate,
@@ -32,6 +34,7 @@ export interface ResolvedNativeRowNumberTarget {
   input: WindowRowNumberInput;
   effectiveTable: string;
   tableCheck: { schema?: string; table: string };
+  tableMeta?: WindowTableMetadata;
   orderByExpr: string;
   sanitizedPartition: string;
 }
@@ -176,27 +179,39 @@ async function resolveRowNumberOrderClause(
   effectiveOrderBy: string;
   effectivePartitionBy: string | undefined;
   tableCheck: { schema?: string; table: string };
+  tableMeta?: WindowTableMetadata;
   orderByExpr: string;
 }> {
+  const initialMeta = await loadWindowTableMetadataForCheck(
+    adapter,
+    state.tableCheck,
+  );
   try {
     const orderByExpr = await validateOrderByColumns(
       adapter,
       state.effectiveTable,
       state.effectiveOrderBy,
       isCodeMode,
+      0,
+      initialMeta,
     );
-    return { ...state, orderByExpr };
+    return { ...state, tableMeta: initialMeta, orderByExpr };
   } catch (orderErr: unknown) {
     if (!isCodeMode) {
       throw orderErr;
     }
-    return recoverNativeRowNumberOrderByErr(
+    const recovered = await recoverNativeRowNumberOrderByErr(
       adapter,
       state.effectiveTable,
       state.effectiveOrderBy,
       state.effectivePartitionBy,
       orderErr,
     );
+    const recoveredMeta = await loadWindowTableMetadataForCheck(
+      adapter,
+      recovered.tableCheck,
+    );
+    return { ...recovered, tableMeta: recoveredMeta };
   }
 }
 
@@ -231,7 +246,7 @@ export async function resolveNativeRowNumberTarget(
     tableOutcome,
     isCodeMode,
   );
-  let { effectiveTable, tableCheck, orderByExpr } = ordered;
+  let { effectiveTable, tableCheck, tableMeta, orderByExpr } = ordered;
   const { effectiveOrderBy, effectivePartitionBy } = ordered;
 
   let sanitizedPartition = "";
@@ -242,6 +257,8 @@ export async function resolveNativeRowNumberTarget(
         effectiveTable,
         effectivePartitionBy,
         isCodeMode,
+        0,
+        tableMeta,
       );
     } catch (partErr: unknown) {
       if (!isCodeMode) {
@@ -256,6 +273,7 @@ export async function resolveNativeRowNumberTarget(
       );
       effectiveTable = recovered.effectiveTable;
       tableCheck = recovered.tableCheck;
+      tableMeta = await loadWindowTableMetadataForCheck(adapter, tableCheck);
       orderByExpr = recovered.orderByExpr;
       sanitizedPartition = recovered.sanitizedPartition;
     }
@@ -265,6 +283,7 @@ export async function resolveNativeRowNumberTarget(
     input,
     effectiveTable,
     tableCheck,
+    ...(tableMeta !== undefined ? { tableMeta } : {}),
     orderByExpr,
     sanitizedPartition,
   };

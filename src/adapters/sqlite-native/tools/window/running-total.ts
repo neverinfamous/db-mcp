@@ -11,6 +11,7 @@ import { WindowRunningTotalOutputSchema } from "../../../sqlite/schemas/index.js
 import { RunningTotalSchema } from "./schemas.js";
 import {
   buildNormalizedWindowWhere,
+  finalizeWindowSql,
   formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
@@ -22,27 +23,26 @@ import { resolveNativeRunningTotalTarget } from "./cumulative-target-resolver.js
 function buildRunningTotalSql(opts: {
   columns: string;
   sumExpr: string;
-  qInternalAlias: string;
+  internalAlias: string;
   safeTable: string;
   whereFragment: string;
   outerOrderBy: string;
   limit: number;
   offset: number | undefined;
   projectedColumns: string[] | undefined;
-  uniqueProjectedCols: string[];
 }): string {
   const {
     columns,
     sumExpr,
-    qInternalAlias,
+    internalAlias,
     safeTable,
     whereFragment,
     outerOrderBy,
     limit,
     offset,
     projectedColumns,
-    uniqueProjectedCols,
   } = opts;
+  const qInternalAlias = quoteSingleIdentifier(internalAlias);
   let innerSql = `
                 SELECT ${columns},
                     ${sumExpr} as ${qInternalAlias}
@@ -50,19 +50,12 @@ function buildRunningTotalSql(opts: {
   if (offset !== undefined && offset > 0) {
     innerSql += ` OFFSET ${offset}`;
   }
-  if ((projectedColumns ?? []).length > 0) {
-    const outerCols = uniqueProjectedCols
-      .map((col) => {
-        const qc = quoteSingleIdentifier(col);
-        return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-      })
-      .concat([
-        `CASE WHEN typeof(${qInternalAlias}) = 'integer' AND (${qInternalAlias} > 9007199254740991 OR ${qInternalAlias} < -9007199254740991) THEN CAST(${qInternalAlias} AS TEXT) ELSE ${qInternalAlias} END AS "running_total"`,
-      ])
-      .join(", ");
-    return `SELECT ${outerCols} FROM (${innerSql})`;
-  }
-  return innerSql.replace(`as ${qInternalAlias}`, "as running_total");
+  return finalizeWindowSql(
+    innerSql,
+    projectedColumns,
+    internalAlias,
+    "running_total",
+  );
 }
 
 async function queryRunningTotalWithOverflowFallback(
@@ -127,13 +120,14 @@ async function prepareRunningTotalQueryContext(
   makeQuery: (sumExpr: string) => string;
 }> {
   const queryParams: unknown[] = [];
-  const { input, tableCheck, resolvedCol, orderByExpr, sanitizedPartition } =
+  const { input, tableCheck, tableMeta, resolvedCol, orderByExpr, sanitizedPartition } =
     await resolveNativeRunningTotalTarget(adapter, params, isCodeMode);
 
   const { columnList: columns, hint, projectedColumns } =
     await resolveSelectColumns(adapter, input.table, input.selectColumns, resolvedCol, {
       includeProjectedColumns: true,
       allowSwappedSchema: isCodeMode,
+      ...(tableMeta !== undefined ? { resolvedMeta: tableMeta } : {}),
     });
   const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
   const safeCol = quoteSingleIdentifier(resolvedCol);
@@ -147,33 +141,29 @@ async function prepareRunningTotalQueryContext(
     input.table,
     input,
     isCodeMode,
+    tableMeta,
   );
   queryParams.push(...whereParams);
   const whereFragment = whereSqlRaw !== "" ? ` WHERE ${whereSqlRaw}` : "";
   const outerOrderBy = sanitizedPartition
     ? `ORDER BY ${sanitizedPartition}, ${orderByExpr}`
     : `ORDER BY ${orderByExpr}`;
-  const uniqueProjectedCols = [
-    ...new Set(
-      (projectedColumns ?? []).filter((col) => col.toLowerCase() !== "running_total"),
-    ),
-  ];
-  const qInternalAlias = quoteSingleIdentifier(
-    pickSafeWindowAlias("_mcp_running_total_", projectedColumns),
+  const internalAlias = pickSafeWindowAlias(
+    "_mcp_running_total_",
+    projectedColumns,
   );
   const windowClause = `OVER (${partition} ORDER BY ${orderByExpr} ROWS UNBOUNDED PRECEDING)`;
   const makeQuery = (sumExpr: string): string =>
     buildRunningTotalSql({
       columns,
       sumExpr,
-      qInternalAlias,
+      internalAlias,
       safeTable,
       whereFragment,
       outerOrderBy,
       limit: input.limit,
       offset: input.offset,
       projectedColumns,
-      uniqueProjectedCols,
     });
   return {
     input,

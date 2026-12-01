@@ -176,6 +176,64 @@ export async function resolveSearchReturnColumns(
   };
 }
 
+export interface ScoredSearchEntry {
+  row: Record<string, unknown>;
+  index: number;
+  similarity: number;
+  distance: number;
+  rawSimilarity: number;
+  rawDistance: number;
+}
+
+const round4 = (n: number): number => {
+  const r = Math.round(n * 10000) / 10000;
+  return !Number.isFinite(r) ? n : Object.is(r, -0) ? 0 : r;
+};
+
+function scoreRowRange(
+  rows: Record<string, unknown>[],
+  start: number,
+  end: number,
+  vectorAlias: string,
+  queryVector: number[],
+  scoreFn: VectorScoreFn,
+  minSimilarity: number | undefined,
+  maxDistance: number | undefined,
+  scored: ScoredSearchEntry[],
+): number {
+  let skipped = 0;
+  for (let i = start; i < end; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    try {
+      const storedVector = parseVector(row[vectorAlias]);
+      const { similarity, distance } = scoreFn(queryVector, storedVector);
+      if (!Number.isFinite(similarity) || !Number.isFinite(distance)) {
+        throw new Error("Score is not finite");
+      }
+      const roundedSimilarity = round4(similarity);
+      const roundedDistance = round4(distance);
+      if (minSimilarity !== undefined && roundedSimilarity < minSimilarity) {
+        continue;
+      }
+      if (maxDistance !== undefined && roundedDistance > maxDistance) {
+        continue;
+      }
+      scored.push({
+        row,
+        index: i,
+        similarity: roundedSimilarity,
+        distance: roundedDistance,
+        rawSimilarity: similarity,
+        rawDistance: distance,
+      });
+    } catch {
+      skipped++;
+    }
+  }
+  return skipped;
+}
+
 export async function scoreVectorSearchRows(
   rows: Record<string, unknown>[],
   vectorAlias: string,
@@ -184,30 +242,26 @@ export async function scoreVectorSearchRows(
   minSimilarity: number | undefined,
   maxDistance: number | undefined,
 ): Promise<{
-  scored: (Record<string, unknown> & { _similarity: number; _distance?: number })[];
-  scoredRowIndices: WeakMap<Record<string, unknown>, number>;
-  scoredRawMetrics: WeakMap<
-    Record<string, unknown>,
-    { similarity: number; distance: number }
-  >;
+  scored: ScoredSearchEntry[];
   skipped: number;
 }> {
-  const scored: (Record<string, unknown> & {
-    _similarity: number;
-    _distance?: number;
-  })[] = [];
-  const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
-  const scoredRawMetrics = new WeakMap<
-    Record<string, unknown>,
-    { similarity: number; distance: number }
-  >();
+  const scored: ScoredSearchEntry[] = [];
+  if (rows.length <= 500) {
+    const skipped = scoreRowRange(
+      rows,
+      0,
+      rows.length,
+      vectorAlias,
+      queryVector,
+      scoreFn,
+      minSimilarity,
+      maxDistance,
+      scored,
+    );
+    return { scored, skipped };
+  }
+
   let skipped = 0;
-
-  const round4 = (n: number): number => {
-    const r = Math.round(n * 10000) / 10000;
-    return !Number.isFinite(r) ? n : Object.is(r, -0) ? 0 : r;
-  };
-
   const chunkStarts: number[] = [];
   for (let start = 0; start < rows.length; start += 500) {
     chunkStarts.push(start);
@@ -218,38 +272,20 @@ export async function scoreVectorSearchRows(
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
     const end = Math.min(chunkStart + 500, rows.length);
-    for (let i = chunkStart; i < end; i++) {
-      const row = rows[i];
-      if (!row) continue;
-      try {
-        const storedVector = parseVector(row[vectorAlias]);
-        const { similarity, distance } = scoreFn(queryVector, storedVector);
-        if (!Number.isFinite(similarity) || !Number.isFinite(distance)) {
-          throw new Error("Score is not finite");
-        }
-        const roundedSimilarity = round4(similarity);
-        const roundedDistance = round4(distance);
-        if (minSimilarity !== undefined && roundedSimilarity < minSimilarity) {
-          continue;
-        }
-        if (maxDistance !== undefined && roundedDistance > maxDistance) {
-          continue;
-        }
-        const scoredItem = {
-          ...row,
-          _similarity: roundedSimilarity,
-          _distance: roundedDistance,
-        };
-        scoredRowIndices.set(scoredItem, i);
-        scoredRawMetrics.set(scoredItem, { similarity, distance });
-        scored.push(scoredItem);
-      } catch {
-        skipped++;
-      }
-    }
+    skipped += scoreRowRange(
+      rows,
+      chunkStart,
+      end,
+      vectorAlias,
+      queryVector,
+      scoreFn,
+      minSimilarity,
+      maxDistance,
+      scored,
+    );
   }, Promise.resolve());
 
-  return { scored, scoredRowIndices, scoredRawMetrics, skipped };
+  return { scored, skipped };
 }
 
 export async function resolveSearchTargetAndDims(

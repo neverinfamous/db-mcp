@@ -72,35 +72,36 @@ export async function appendAutoIndexes(
     tableNameStr,
   );
 
-  const addedAutoIndex = await candidateTables.reduce<Promise<boolean>>(
-    async (addedPromise, { schema: sch, table: tbl }) => {
-      let added = await addedPromise;
+  const results = await Promise.all(
+    candidateTables.map(async ({ schema: sch, table: tbl }) => {
       try {
-        const escapedTable = tbl.replace(/'/g, "''");
-        const escapedSch = sch.replace(/'/g, "''");
         const listRes = await adapter.executeQuery(
-          `SELECT name FROM pragma_index_list('${escapedTable}', '${escapedSch}')`,
+          "SELECT name FROM pragma_index_list(?, ?)",
+          [tbl, sch],
         );
-        for (const lRow of listRes.rows ?? []) {
-          const idxName = rowString(lRow, "name");
-          if (idxName && !existingKeys.has(toIndexKey(sch, idxName))) {
-            existingKeys.add(toIndexKey(sch, idxName));
-            rawIndexes.push({
-              schema: sch,
-              name: idxName,
-              table: tbl,
-              sql: null,
-            });
-            added = true;
-          }
-        }
+        return { sch, tbl, rows: listRes.rows ?? [] };
       } catch {
-        // Ignore when pragma_index_list is unavailable
+        return { sch, tbl, rows: [] as Record<string, unknown>[] };
       }
-      return added;
-    },
-    Promise.resolve(false),
+    }),
   );
+
+  let addedAutoIndex = false;
+  for (const { sch, tbl, rows } of results) {
+    for (const lRow of rows) {
+      const idxName = rowString(lRow, "name");
+      if (idxName && !existingKeys.has(toIndexKey(sch, idxName))) {
+        existingKeys.add(toIndexKey(sch, idxName));
+        rawIndexes.push({
+          schema: sch,
+          name: idxName,
+          table: tbl,
+          sql: null,
+        });
+        addedAutoIndex = true;
+      }
+    }
+  }
 
   if (addedAutoIndex && tableNameStr === undefined) {
     rawIndexes.sort(

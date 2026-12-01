@@ -2,11 +2,11 @@ import type { Database } from "better-sqlite3";
 import { z } from "zod";
 import { logger } from "../utils/logger/index.js";
 import { dirname } from "path";
-import { mkdirSync } from "fs";
+import { mkdir } from "node:fs/promises";
 import { InternalError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
 
-const SYSTEM_DB_SCHEMA_VERSION = 2;
+const SYSTEM_DB_SCHEMA_VERSION = 3;
 
 const TableInfoColsSchema = z.array(z.object({ name: z.string() }));
 
@@ -34,7 +34,7 @@ export class SystemDb {
       }
 
       if (this.config.dbPath !== ":memory:") {
-        mkdirSync(dirname(this.config.dbPath), { recursive: true });
+        await mkdir(dirname(this.config.dbPath), { recursive: true });
       }
 
       this.db = new BetterSqlite3(this.config.dbPath);
@@ -108,9 +108,11 @@ export class SystemDb {
         DROP INDEX IF EXISTS idx_audit_logs_tool;
         DROP INDEX IF EXISTS idx_audit_logs_category;
         DROP INDEX IF EXISTS idx_audit_logs_success;
+        DROP INDEX IF EXISTS idx_audit_logs_request_id;
+        DROP INDEX IF EXISTS idx_metrics_snapshots_tool;
 
         CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp_id ON audit_logs(timestamp DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_request_id ON audit_logs(requestId);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_request_id_ts ON audit_logs(requestId, timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_tool_ts ON audit_logs(tool, timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_category_ts ON audit_logs(category, timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_success_ts ON audit_logs(success, timestamp DESC, id DESC);
@@ -130,7 +132,7 @@ export class SystemDb {
         );
 
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
-        CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool ON metrics_snapshots(tool, timestamp DESC);
+        CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens);
       `);
 
     this.migrateMetricsSnapshotsSchema(db);

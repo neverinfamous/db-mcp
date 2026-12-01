@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../../types/index.js";
@@ -85,13 +86,15 @@ async function validateDumpSchema(
   return { ok: true, targetSchema: cleanSchema };
 }
 
-function checkDumpTargetPathAvailable(
+async function checkDumpTargetPathAvailable(
   resolvedPath: string,
   outputPath: string,
-): Record<string, unknown> | undefined {
+): Promise<Record<string, unknown> | undefined> {
   const dir = nodePath.dirname(resolvedPath);
   try {
-    if (!fs.statSync(dir).isDirectory()) throw new Error("Parent is not a directory");
+    if (!(await fsPromises.stat(dir)).isDirectory()) {
+      throw new Error("Parent is not a directory");
+    }
   } catch {
     return dumpValidationError(
       "Target parent directory does not exist",
@@ -100,8 +103,12 @@ function checkDumpTargetPathAvailable(
       "Create the target directory before initiating SQL dump.",
     );
   }
-  const targetStats = fs.statSync(resolvedPath, { throwIfNoEntry: false });
-  if (targetStats === undefined) return undefined;
+  let targetStats: fs.Stats | undefined;
+  try {
+    targetStats = await fsPromises.stat(resolvedPath);
+  } catch {
+    return undefined;
+  }
   if (targetStats.isDirectory()) {
     return dumpValidationError(
       "Output path is a directory. SQL Dump requires a file path.",
@@ -154,7 +161,7 @@ async function validateDumpTarget(
       ),
     };
   }
-  const targetErr = checkDumpTargetPathAvailable(resolvedPath, outputPath);
+  const targetErr = await checkDumpTargetPathAvailable(resolvedPath, outputPath);
   if (targetErr !== undefined) return { ok: false, errorResponse: targetErr };
 
   const schemaCheck = await validateDumpSchema(adapter, outputPath, schema);
@@ -225,7 +232,7 @@ async function cleanupFailedDump(
   });
   if (!unlinkCreatedFile) return;
   try {
-    if (fs.existsSync(resolvedPath)) fs.unlinkSync(resolvedPath);
+    await fsPromises.unlink(resolvedPath);
   } catch {
     // Ignore cleanup errors
   }

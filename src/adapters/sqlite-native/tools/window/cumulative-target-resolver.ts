@@ -25,17 +25,20 @@ import {
   type CumulativeWindowTargetInput,
 } from "./cumulative-recovery.js";
 import {
+  loadWindowTableMetadataForCheck,
   validateColumnInTable,
   validateOrderByColumns,
   validatePartitionByColumns,
   validateNumericColumn,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./helpers.js";
 
 export type { CumulativeWindowTargetInput } from "./cumulative-recovery.js";
 
 export interface ResolvedCumulativeWindowTarget {
   tableCheck: { schema?: string; table: string };
+  tableMeta?: WindowTableMetadata;
   resolvedCol: string;
   orderByExpr: string;
   sanitizedPartition: string;
@@ -193,6 +196,7 @@ async function resolveCumulativeTableAndColumn(
   isCodeMode: boolean,
 ): Promise<{
   tableCheck: { schema?: string; table: string };
+  tableMeta: WindowTableMetadata;
   resolvedCol: string;
 }> {
   const tableCheck = await resolveCumulativeTableCheck(
@@ -201,14 +205,16 @@ async function resolveCumulativeTableAndColumn(
     preprocessed,
     isCodeMode,
   );
+  const tableMeta = await loadWindowTableMetadataForCheck(adapter, tableCheck);
   try {
     const resolvedCol = await validateColumnInTable(
       adapter,
       input.table,
       input.column,
       isCodeMode,
+      tableMeta,
     );
-    return { tableCheck, resolvedCol };
+    return { tableCheck, tableMeta, resolvedCol };
   } catch (colErr: unknown) {
     if (!isCodeMode) {
       throw colErr;
@@ -220,8 +226,14 @@ async function resolveCumulativeTableAndColumn(
       tableCheck,
       colErr,
     );
+    const nextCheck = colRecovered.tableCheck ?? tableCheck;
+    const nextMeta =
+      colRecovered.tableCheck !== undefined
+        ? await loadWindowTableMetadataForCheck(adapter, nextCheck)
+        : tableMeta;
     return {
-      tableCheck: colRecovered.tableCheck ?? tableCheck,
+      tableCheck: nextCheck,
+      tableMeta: nextMeta,
       resolvedCol: colRecovered.resolvedCol,
     };
   }
@@ -242,19 +254,28 @@ export async function resolveCumulativeWindowTarget(
   >,
   isCodeMode = false,
 ): Promise<ResolvedCumulativeWindowTarget> {
-  const { tableCheck, resolvedCol } = await resolveCumulativeTableAndColumn(
-    adapter,
-    input,
-    preprocessed,
-    isCodeMode,
-  );
+  const { tableCheck, tableMeta, resolvedCol } =
+    await resolveCumulativeTableAndColumn(
+      adapter,
+      input,
+      preprocessed,
+      isCodeMode,
+    );
 
-  await validateNumericColumn(adapter, input.table, resolvedCol, isCodeMode);
+  await validateNumericColumn(
+    adapter,
+    input.table,
+    resolvedCol,
+    isCodeMode,
+    tableMeta,
+  );
   const orderByExpr = await validateOrderByColumns(
     adapter,
     input.table,
     input.orderBy,
     isCodeMode,
+    0,
+    tableMeta,
   );
   const sanitizedPartition = input.partitionBy
     ? await validatePartitionByColumns(
@@ -262,11 +283,14 @@ export async function resolveCumulativeWindowTarget(
         input.table,
         input.partitionBy,
         isCodeMode,
+        0,
+        tableMeta,
       )
     : "";
 
   return {
     tableCheck,
+    tableMeta,
     resolvedCol,
     orderByExpr,
     sanitizedPartition,

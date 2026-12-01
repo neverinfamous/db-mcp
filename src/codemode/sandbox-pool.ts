@@ -2,7 +2,11 @@ import type ivm from "isolated-vm";
 import { DEFAULT_POOL_OPTIONS, DEFAULT_SANDBOX_OPTIONS } from "./types.js";
 import type { SandboxOptions, PoolOptions, SandboxResult, ApiBindings } from "./types.js";
 import { InternalError } from "../utils/errors/classes.js";
-import { CodeModeSandbox } from "./sandbox.js";
+import {
+  CodeModeSandbox,
+  validateAndTransformSandboxCode,
+  validateGroupNames,
+} from "./sandbox.js";
 import {
   getPendingIsolateDisposalCount,
   prewarmIsolatedVmSlot,
@@ -108,6 +112,24 @@ export class SandboxPool {
     }
 
     async execute(code: string, apiBindings: ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
+        const groupError = validateGroupNames(apiBindings);
+        if (groupError !== undefined) {
+          return {
+            success: false,
+            error: groupError,
+            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+          };
+        }
+
+        const validation = validateAndTransformSandboxCode(code);
+        if (validation.error !== undefined || validation.transformedCode === undefined) {
+          return {
+            success: false,
+            error: validation.error ?? "Code validation failed",
+            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+          };
+        }
+
         if (!SandboxPool.cachedIvmLib) {
           await SandboxPool.initialize();
         }
@@ -130,7 +152,13 @@ export class SandboxPool {
         const prewarmed = this.takePrewarmed();
 
         try {
-          return await sandbox.execute(code, apiBindings, timeoutMs, prewarmed);
+          return await sandbox.execute(
+            validation.transformedCode,
+            apiBindings,
+            timeoutMs,
+            prewarmed,
+            true,
+          );
         } finally {
           this.inUseCount--;
           sandbox.clearConsoleOutput();

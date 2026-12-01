@@ -276,7 +276,7 @@ export class DbMcpServer {
     this.transportHandle = await startServerTransport(
       this.config,
       this.server,
-      () => this.createSessionServer(),
+      this.config.statelessHttp ? undefined : () => this.createSessionServer(),
     );
   }
 

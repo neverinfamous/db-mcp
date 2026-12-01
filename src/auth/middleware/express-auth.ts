@@ -109,7 +109,7 @@ export function createAuthMiddleware(
       (method === "GET" || method === "HEAD") &&
       isPublicPath(req.path, publicPaths)
     ) {
-      logger.info(`Public path accessed: ${req.path}`, {
+      logger.debug(`Public path accessed: ${req.path}`, {
         code: "AUTH_PUBLIC_PATH",
         requestId,
         path: req.path,
@@ -145,7 +145,7 @@ export function createAuthMiddleware(
     req.auth = claims;
     req.accessToken = token;
 
-    logger.info(`Request authenticated: ${claims.sub}`, {
+    logger.debug(`Request authenticated: ${claims.sub}`, {
       code: "AUTH_SUCCESS",
       requestId,
       sub: claims.sub,

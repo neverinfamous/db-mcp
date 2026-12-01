@@ -48,6 +48,10 @@ const CONDITION_OPTION_KEY_HELPERS = [
   getTextSplitConcatConditionOptionKeys,
 ] as const;
 
+type ConditionOptionHelper = (typeof CONDITION_OPTION_KEY_HELPERS)[number];
+const conditionHelperCache = new Map<string, ConditionOptionHelper | null>();
+const MAX_CONDITION_HELPER_CACHE = 512;
+
 export function getConditionOptionKeys(
   methodName: string,
   scopedKey: string | undefined,
@@ -55,7 +59,19 @@ export function getConditionOptionKeys(
   result: Record<string, unknown>,
   arg: Record<string, unknown> | object,
   argKeys: string[],
-): Set<string> {
+): ReadonlySet<string> {
+  const cacheKey = `${groupName ?? ""}\0${scopedKey ?? ""}\0${methodName}`;
+  const cachedHelper = conditionHelperCache.get(cacheKey);
+  if (cachedHelper !== undefined) {
+    if (cachedHelper === null) {
+      return DEFAULT_CONDITION_OPTION_KEY_SET;
+    }
+    return (
+      cachedHelper(methodName, scopedKey, groupName, result, arg, argKeys) ??
+      DEFAULT_CONDITION_OPTION_KEY_SET
+    );
+  }
+
   for (const helper of CONDITION_OPTION_KEY_HELPERS) {
     const matched = helper(
       methodName,
@@ -66,10 +82,16 @@ export function getConditionOptionKeys(
       argKeys,
     );
     if (matched !== undefined) {
+      if (conditionHelperCache.size < MAX_CONDITION_HELPER_CACHE) {
+        conditionHelperCache.set(cacheKey, helper);
+      }
       return matched;
     }
   }
-  return new Set(DEFAULT_CONDITION_OPTION_KEYS);
+  if (conditionHelperCache.size < MAX_CONDITION_HELPER_CACHE) {
+    conditionHelperCache.set(cacheKey, null);
+  }
+  return DEFAULT_CONDITION_OPTION_KEY_SET;
 }
 
 const DEFAULT_CONDITION_OPTION_KEYS: readonly string[] = [
@@ -359,3 +381,7 @@ const DEFAULT_CONDITION_OPTION_KEYS: readonly string[] = [
     "vector",
     "includeVector",
 ];
+
+const DEFAULT_CONDITION_OPTION_KEY_SET: ReadonlySet<string> = new Set(
+  DEFAULT_CONDITION_OPTION_KEYS,
+);

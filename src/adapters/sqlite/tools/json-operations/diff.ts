@@ -95,37 +95,46 @@ async function fetchDiffBatchesLoop(
   input: JsonDiffInput,
   effectiveLimit: number,
 ): Promise<void> {
-  while (
-    state.diffs.length < effectiveLimit &&
-    state.hasMore &&
-    state.iterations < MAX_ITERATIONS
+  if (
+    state.diffs.length >= effectiveLimit ||
+    !state.hasMore ||
+    state.iterations >= MAX_ITERATIONS
   ) {
-    state.iterations++;
-    const rows = await executeDiffBatchWithFallback(
-      adapter,
-      state,
-      queryParams,
-      batchSize,
-    );
-    if (rows.length < batchSize) {
-      state.hasMore = false;
-    }
-    state.offset += rows.length;
-    const lastRow = rows[rows.length - 1];
-    if (
-      state.unshadowedRowid !== undefined &&
-      lastRow &&
-      typeof lastRow["__mcp_rowid__"] === "number" &&
-      Number.isSafeInteger(lastRow["__mcp_rowid__"])
-    ) {
-      state.lastRowid = lastRow["__mcp_rowid__"];
-    } else if (state.unshadowedRowid !== undefined && rows.length >= batchSize) {
-      // Fallback to OFFSET pagination if rowid exceeded JS safe int range or wasn't numeric
-      state.unshadowedRowid = undefined;
-      state.lastRowid = null;
-    }
-    appendDiffBatchRows(rows, state, input, effectiveLimit);
+    return;
   }
+  state.iterations++;
+  const rows = await executeDiffBatchWithFallback(
+    adapter,
+    state,
+    queryParams,
+    batchSize,
+  );
+  if (rows.length < batchSize) {
+    state.hasMore = false;
+  }
+  state.offset += rows.length;
+  const lastRow = rows[rows.length - 1];
+  if (
+    state.unshadowedRowid !== undefined &&
+    lastRow &&
+    typeof lastRow["__mcp_rowid__"] === "number" &&
+    Number.isSafeInteger(lastRow["__mcp_rowid__"])
+  ) {
+    state.lastRowid = lastRow["__mcp_rowid__"];
+  } else if (state.unshadowedRowid !== undefined && rows.length >= batchSize) {
+    // Fallback to OFFSET pagination if rowid exceeded JS safe int range or wasn't numeric
+    state.unshadowedRowid = undefined;
+    state.lastRowid = null;
+  }
+  appendDiffBatchRows(rows, state, input, effectiveLimit);
+  return fetchDiffBatchesLoop(
+    adapter,
+    state,
+    queryParams,
+    batchSize,
+    input,
+    effectiveLimit,
+  );
 }
 
 async function handleJsonDiff(
@@ -174,10 +183,7 @@ async function handleJsonDiff(
       normalizedConditions,
     );
     const batchSize = input.onlyDifferences
-      ? Math.min(
-          Number.MAX_SAFE_INTEGER,
-          Math.max(50, (effectiveLimit + input.offset) * 2),
-        )
+      ? Math.min(1000, Math.max(50, (effectiveLimit + input.offset) * 2))
       : Math.max(50, effectiveLimit);
     const state: DiffBatchState = {
       baseSql: plan.baseSql,

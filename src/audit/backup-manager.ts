@@ -269,17 +269,11 @@ export class BackupManager {
     }
 
     const { ddl, objectType } = await buildDdl(target, adapter);
-    const { rowCount } = await captureVolumeMetadata(
-      target,
-      adapter,
-      objectType,
-    );
-    const { data, dataSkipped, dataSkippedReason } = await captureTableData(
-      target,
-      adapter,
-      this.config,
-      objectType,
-    );
+    const [{ rowCount }, { data, dataSkipped, dataSkippedReason }] =
+      await Promise.all([
+        captureVolumeMetadata(target, adapter, objectType),
+        captureTableData(target, adapter, this.config, objectType),
+      ]);
 
     return this.writeSnapshot(toolName, target, requestId, ddl, data, {
       ...(rowCount !== undefined && { rowCount }),

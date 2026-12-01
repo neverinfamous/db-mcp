@@ -38,6 +38,9 @@ export {
 } from "./query-validation-lexing.js";
 
 function assertNoBlockedPragmas(strippedCommentsOnly: string): void {
+  if (!/pragma/i.test(strippedCommentsOnly)) {
+    return;
+  }
   for (const match of strippedCommentsOnly.matchAll(PRAGMA_MATCH_PATTERN)) {
     if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
       throw new ValidationError(

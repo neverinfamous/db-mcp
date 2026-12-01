@@ -89,6 +89,10 @@ export class AuditLogger {
   private insertStmt: Statement | null = null;
   private insertTx: ((logs: AuditEntry[]) => void) | null = null;
   private recentStmt: Statement | null = null;
+  private searchStmtCache = new Map<
+    string,
+    { countStmt: Statement; dataStmt: Statement }
+  >();
 
   constructor(config: AuditConfig, systemDb: SystemDb | null = null) {
     this.config = config;
@@ -150,6 +154,7 @@ export class AuditLogger {
       this.insertStmt = null;
       this.insertTx = null;
       this.recentStmt = null;
+      this.searchStmtCache.clear();
     }
   }
 
@@ -273,6 +278,7 @@ export class AuditLogger {
     this.insertStmt = null;
     this.insertTx = null;
     this.recentStmt = null;
+    this.searchStmtCache.clear();
   }
 
   /**
@@ -327,6 +333,7 @@ export class AuditLogger {
 
     try {
       const db = this.systemDb.getDb();
+      this.invalidateStatementCacheIfDbChanged(db);
       let sql = `SELECT ${AUDIT_LOG_SELECT_COLUMNS} FROM audit_logs WHERE 1=1`;
       let countSql = "SELECT COUNT(*) as c FROM audit_logs WHERE 1=1";
       const params: unknown[] = [];
@@ -362,17 +369,27 @@ export class AuditLogger {
         params.push(filters.toTimestamp);
       }
 
-      const countRow = db.prepare(countSql).get(...params);
+      sql += " ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?";
+
+      let stmts = this.searchStmtCache.get(sql);
+      if (stmts === undefined) {
+        stmts = {
+          countStmt: db.prepare(countSql),
+          dataStmt: db.prepare(sql),
+        };
+        this.searchStmtCache.set(sql, stmts);
+      }
+
+      const countRow = stmts.countStmt.get(...params);
       const totalCount =
         countRow !== null && countRow !== undefined && typeof countRow === "object" && "c" in countRow
           ? Number(countRow.c)
           : 0;
 
-      sql += " ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?";
       params.push(filters.limit ?? 50);
       params.push(filters.offset ?? 0);
 
-      const rawRows = db.prepare(sql).all(...params);
+      const rawRows = stmts.dataStmt.all(...params);
       const entries = parseAuditEntries(rawRows);
 
       return { entries, totalCount };

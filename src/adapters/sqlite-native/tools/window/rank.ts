@@ -11,37 +11,12 @@ import { RankSchema } from "./schemas.js";
 import { resolveNativeRankTarget } from "./rank-resolution.js";
 import {
   buildNormalizedWindowWhere,
+  finalizeWindowSql,
   formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
 } from "./helpers.js";
 import { formatStatTable } from "../../../sqlite/tools/stats/helpers.js";
-
-function buildRankFinalSql(
-  sql: string,
-  projectedColumns: string[] | undefined,
-  internalAlias: string,
-  rankType: string,
-): string {
-  const qInternalAlias = quoteSingleIdentifier(internalAlias);
-  if ((projectedColumns ?? []).length === 0) {
-    return sql.replace(`as ${qInternalAlias}`, `as ${rankType}`);
-  }
-  const uniqueProjectedCols = [
-    ...new Set(
-      (projectedColumns ?? []).filter(
-        (col) => col.toLowerCase() !== rankType.toLowerCase(),
-      ),
-    ),
-  ];
-  return `SELECT ${uniqueProjectedCols
-    .map((col) => {
-      const qc = quoteSingleIdentifier(col);
-      return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-    })
-    .concat([`${qInternalAlias} AS ${quoteSingleIdentifier(rankType)}`])
-    .join(", ")} FROM (${sql})`;
-}
 
 async function executeRankWindow(
   adapter: NativeSqliteAdapter,
@@ -49,7 +24,7 @@ async function executeRankWindow(
   isCodeMode: boolean,
 ): Promise<Record<string, unknown>> {
   const queryParams: unknown[] = [];
-  const { input, tableCheck, orderByExpr, sanitizedPartition } =
+  const { input, tableCheck, tableMeta, orderByExpr, sanitizedPartition } =
     await resolveNativeRankTarget(adapter, params, isCodeMode);
 
   const { columnList: columns, hint, projectedColumns } =
@@ -58,7 +33,11 @@ async function executeRankWindow(
       input.table,
       input.selectColumns,
       undefined,
-      { includeProjectedColumns: true, allowSwappedSchema: isCodeMode },
+      {
+        includeProjectedColumns: true,
+        allowSwappedSchema: isCodeMode,
+        ...(tableMeta !== undefined ? { resolvedMeta: tableMeta } : {}),
+      },
     );
   const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
   const rankFunc = input.rankType.toUpperCase();
@@ -83,6 +62,7 @@ async function executeRankWindow(
     input.table,
     input,
     isCodeMode,
+    tableMeta,
   );
   if (whereSql !== "") {
     sql += ` WHERE ${whereSql}`;
@@ -96,7 +76,7 @@ async function executeRankWindow(
     sql += ` OFFSET ${input.offset}`;
   }
 
-  const finalSql = buildRankFinalSql(
+  const finalSql = finalizeWindowSql(
     sql,
     projectedColumns,
     internalAlias,

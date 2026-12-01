@@ -42,7 +42,7 @@ function parseJsonFailureFromText(text: string): ToolFailureResult | undefined {
       jsonCandidate = trimmed;
     }
   }
-  if (jsonCandidate === undefined) {
+  if (!jsonCandidate?.includes('"success"')) {
     return undefined;
   }
   try {

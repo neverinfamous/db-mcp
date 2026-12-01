@@ -14,6 +14,8 @@ import {
 } from "../../../codemode/api.js";
 import { METHOD_ALIASES } from "../../../codemode/api-constants.js";
 import { normalizeParams } from "../../../codemode/normalization/index.js";
+import { isTrustedRpcInvocation } from "../../../codemode/api-binding-helpers.js";
+import { PreNormalizedInvocation } from "../../../codemode/pre-normalized.js";
 import { createReadonlyViolationResponse } from "../../../codemode/readonly-context.js";
 import { logger } from "../../../utils/logger/index.js";
 import { PragmaOptimizeCodeModeValidationSchema } from "../schemas/admin.js";
@@ -46,10 +48,38 @@ for (const [groupName, groupAliases] of Object.entries(METHOD_ALIASES)) {
 
 type AsyncMethodFn = (...args: unknown[]) => Promise<unknown>;
 
-const wrappedReadonlyGuards = new WeakSet<AsyncMethodFn>();
+export type HybridReadonlyGuardKind =
+  | "pragma_settings"
+  | "pragma_optimize"
+  | "wal"
+  | "spatialite_index"
+  | "migration_rollback";
 
-function registerReadonlyGuard(guard: AsyncMethodFn): AsyncMethodFn {
+export interface ReadonlyGuardDescriptor {
+  readonly kind: HybridReadonlyGuardKind | "blocked";
+  readonly invokedName: string;
+  readonly groupName: string;
+  readonly originalMethod?: AsyncMethodFn | undefined;
+}
+
+const wrappedReadonlyGuards = new WeakSet<AsyncMethodFn>();
+const readonlyDescriptorByFn = new WeakMap<
+  AsyncMethodFn,
+  ReadonlyGuardDescriptor
+>();
+
+export function getReadonlyGuardDescriptor(
+  fn: AsyncMethodFn,
+): ReadonlyGuardDescriptor | undefined {
+  return readonlyDescriptorByFn.get(fn);
+}
+
+function registerReadonlyGuard(
+  guard: AsyncMethodFn,
+  descriptor: ReadonlyGuardDescriptor,
+): AsyncMethodFn {
   wrappedReadonlyGuards.add(guard);
+  readonlyDescriptorByFn.set(guard, descriptor);
   return guard;
 }
 
@@ -85,6 +115,7 @@ function createPragmaSettingsReadonlyGuard(
   groupName = "admin",
 ): AsyncMethodFn {
   return async (...rawArgs: unknown[]) => {
+    const isRpcTrusted = isTrustedRpcInvocation();
     let normalizedParams: unknown;
     try {
       normalizedParams = normalizeParams(invokedName, rawArgs, groupName) ?? {};
@@ -92,25 +123,26 @@ function createPragmaSettingsReadonlyGuard(
       return createReadonlyViolationResponse(invokedName);
     }
 
-    let isMutating: boolean;
+    let intent;
     try {
-      const intent = await resolvePragmaSettingsIntent(
+      intent = await resolvePragmaSettingsIntent(
         normalizedParams,
         adapter,
         true,
       );
-      isMutating = intent.isMutating;
     } catch {
       // Fail-closed when input fails validation or disambiguation in readonly mode
-      isMutating = true;
+      return createReadonlyViolationResponse(invokedName);
     }
 
-    if (isMutating) {
+    if (intent.isMutating) {
       return createReadonlyViolationResponse(invokedName);
     }
 
     if (originalMethod !== undefined) {
-      return originalMethod(...rawArgs);
+      return originalMethod(
+        new PreNormalizedInvocation(normalizedParams, isRpcTrusted, intent),
+      );
     }
     return createReadonlyViolationResponse(invokedName);
   };
@@ -122,6 +154,7 @@ function createPragmaOptimizeReadonlyGuard(
   groupName = "admin",
 ): AsyncMethodFn {
   return (...rawArgs: unknown[]) => {
+    const isRpcTrusted = isTrustedRpcInvocation();
     let normalizedParams: unknown;
     try {
       normalizedParams = normalizeParams(invokedName, rawArgs, groupName) ?? {};
@@ -153,7 +186,9 @@ function createPragmaOptimizeReadonlyGuard(
     }
 
     if (originalMethod !== undefined) {
-      return originalMethod(...rawArgs);
+      return originalMethod(
+        new PreNormalizedInvocation(normalizedParams, isRpcTrusted),
+      );
     }
     return Promise.resolve(
       createReadonlyViolationResponse(
@@ -162,6 +197,52 @@ function createPragmaOptimizeReadonlyGuard(
       ),
     );
   };
+}
+
+export function createHybridReadonlyGuardFromKind(
+  kind: HybridReadonlyGuardKind,
+  invokedName: string,
+  groupName: string,
+  originalMethod: AsyncMethodFn | undefined,
+  adapter: SqliteAdapter | undefined,
+  fallback: AsyncMethodFn,
+): AsyncMethodFn {
+  switch (kind) {
+    case "pragma_settings":
+      return createPragmaSettingsReadonlyGuard(
+        invokedName,
+        originalMethod,
+        adapter,
+        groupName,
+      );
+    case "pragma_optimize":
+      return createPragmaOptimizeReadonlyGuard(
+        invokedName,
+        originalMethod,
+        groupName,
+      );
+    case "wal":
+      return createWalReadonlyGuard(
+        invokedName,
+        originalMethod,
+        fallback,
+        groupName,
+      );
+    case "spatialite_index":
+      return createSpatialiteIndexReadonlyGuard(
+        invokedName,
+        originalMethod,
+        fallback,
+        groupName,
+      );
+    case "migration_rollback":
+      return createMigrationRollbackReadonlyGuard(
+        invokedName,
+        originalMethod,
+        fallback,
+        groupName,
+      );
+  }
 }
 
 function buildReadonlyGuardForTool(
@@ -174,54 +255,37 @@ function buildReadonlyGuardForTool(
     return originalMethod;
   }
   const fallback = createReadonlyGuard(invokedName);
-  switch (tool.name) {
-    case "sqlite_pragma_settings":
-      return registerReadonlyGuard(
-        createPragmaSettingsReadonlyGuard(
-          invokedName,
-          originalMethod,
-          adapter,
-          tool.group,
-        ),
-      );
-    case "sqlite_pragma_optimize":
-      return registerReadonlyGuard(
-        createPragmaOptimizeReadonlyGuard(
-          invokedName,
-          originalMethod,
-          tool.group,
-        ),
-      );
-    case "sqlite_wal":
-      return registerReadonlyGuard(
-        createWalReadonlyGuard(
-          invokedName,
-          originalMethod,
-          fallback,
-          tool.group,
-        ),
-      );
-    case "sqlite_spatialite_index":
-      return registerReadonlyGuard(
-        createSpatialiteIndexReadonlyGuard(
-          invokedName,
-          originalMethod,
-          fallback,
-          tool.group,
-        ),
-      );
-    case "sqlite_migration_rollback":
-      return registerReadonlyGuard(
-        createMigrationRollbackReadonlyGuard(
-          invokedName,
-          originalMethod,
-          fallback,
-          tool.group,
-        ),
-      );
-    default:
-      return registerReadonlyGuard(fallback);
+  const kindByTool: Record<string, HybridReadonlyGuardKind> = {
+    sqlite_pragma_settings: "pragma_settings",
+    sqlite_pragma_optimize: "pragma_optimize",
+    sqlite_wal: "wal",
+    sqlite_spatialite_index: "spatialite_index",
+    sqlite_migration_rollback: "migration_rollback",
+  };
+  const kind = kindByTool[tool.name];
+  if (kind !== undefined) {
+    return registerReadonlyGuard(
+      createHybridReadonlyGuardFromKind(
+        kind,
+        invokedName,
+        tool.group,
+        originalMethod,
+        adapter,
+        fallback,
+      ),
+      {
+        kind,
+        invokedName,
+        groupName: tool.group,
+        originalMethod,
+      },
+    );
   }
+  return registerReadonlyGuard(fallback, {
+    kind: "blocked",
+    invokedName,
+    groupName: tool.group,
+  });
 }
 
 function wrapGroupAliases(

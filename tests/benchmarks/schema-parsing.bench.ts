@@ -16,12 +16,14 @@ import {
   ReadQueryCodeModeValidationSchema,
   WriteQuerySchema,
   WriteQueryValidationSchema,
+  WriteQueryCodeModeValidationSchema,
   ListTablesValidationSchema,
   DescribeTableValidationSchema,
   CreateTableSchema,
   CreateTableValidationSchema,
   CreateIndexValidationSchema,
   BatchInsertValidationSchema,
+  BatchInsertCodeModeValidationSchema,
   FtsSearchValidationSchema,
   VectorSearchValidationSchema,
   GeoNearbyValidationSchema,
@@ -121,6 +123,9 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
     bench("WriteQueryValidationSchema.parse(simple)", () => {
       WriteQueryValidationSchema.parse(simpleWritePayload);
     }),
+    bench("WriteQueryCodeModeValidationSchema.parse(simple)", () => {
+      WriteQueryCodeModeValidationSchema.parse(simpleWritePayload);
+    }),
     bench("ListTablesValidationSchema.parse({})", () => {
       ListTablesValidationSchema.parse({});
     }),
@@ -172,13 +177,22 @@ test("Complex Domain Schema Parsing (Real)", async ({ bench }) => {
 // 3. Large Payload Parsing (Batch Insert 100 Rows)
 // ---------------------------------------------------------------------------
 test("Large Payload Parsing (Real)", async ({ bench }) => {
-  if (!BatchInsertValidationSchema.safeParse(batchRowsPayload).success) {
+  if (
+    !BatchInsertValidationSchema.safeParse(batchRowsPayload).success ||
+    !BatchInsertCodeModeValidationSchema.safeParse(batchRowsPayload).success
+  ) {
     throw new Error("Pre-flight batch insert schema parse failed");
   }
 
-  await bench("BatchInsertValidationSchema.parse(100 rows)", () => {
-    BatchInsertValidationSchema.parse(batchRowsPayload);
-  }).run({ iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 });
+  await bench.compare(
+    bench("BatchInsertValidationSchema.parse(100 rows)", () => {
+      BatchInsertValidationSchema.parse(batchRowsPayload);
+    }),
+    bench("BatchInsertCodeModeValidationSchema.parse(100 rows)", () => {
+      BatchInsertCodeModeValidationSchema.parse(batchRowsPayload);
+    }),
+    { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
+  );
 });
 
 // ---------------------------------------------------------------------------

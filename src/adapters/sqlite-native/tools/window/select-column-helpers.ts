@@ -83,31 +83,48 @@ async function collectWildcardProjectedColumns(
   }
 }
 
+async function resolveExplicitTableMeta(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  selectColumns: readonly string[],
+  allowSwapped: boolean,
+  resolvedMeta?: WindowTableMetadata,
+): Promise<WindowTableMetadata> {
+  if (resolvedMeta !== undefined) {
+    return resolvedMeta;
+  }
+  if (selectColumns.some((c) => c.trim() !== "*")) {
+    return resolveWindowTableMetadata(adapter, table, allowSwapped);
+  }
+  const tableCheck = await validateWindowTableExists(
+    adapter,
+    table,
+    allowSwapped,
+  );
+  return {
+    table: tableCheck.table,
+    schema: tableCheck.schema ?? null,
+    columnsByLower: null,
+  };
+}
+
 async function resolveExplicitSelectColumns(
   adapter: NativeSqliteAdapter,
   table: string,
   selectColumns: string[],
   allowSwapped: boolean,
   includeProjectedColumns: boolean | undefined,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
-  const hasExplicitNonWildcard = selectColumns.some((c) => c.trim() !== "*");
-  const tableMeta: WindowTableMetadata = hasExplicitNonWildcard
-    ? await resolveWindowTableMetadata(adapter, table, allowSwapped)
-    : await (async () => {
-        const tableCheck = await validateWindowTableExists(
-          adapter,
-          table,
-          allowSwapped,
-        );
-        return {
-          table: tableCheck.table,
-          schema: tableCheck.schema ?? null,
-          columnsByLower: null,
-        };
-      })();
+  const tableMeta = await resolveExplicitTableMeta(
+    adapter,
+    table,
+    selectColumns,
+    allowSwapped,
+    resolvedMeta,
+  );
   const resolvedTable = tableMeta.table;
   const resolvedSchema = tableMeta.schema;
-
   const sanitizedCols: string[] = [];
   const projectedCols: string[] = [];
   const seenCols = new Set<string>();
@@ -127,11 +144,7 @@ async function resolveExplicitSelectColumns(
         const isWildcard =
           trimmed === "*" ||
           (!/["'`\]]\s*$/.test(trimmed) &&
-            extractBareColumnName(
-              trimmed,
-              resolvedTable,
-              resolvedSchema ?? undefined,
-            ) === "*");
+            extractBareColumnName(trimmed, resolvedTable, resolvedSchema ?? undefined) === "*");
         if (isWildcard) {
           if (!hasWildcard) {
             hasWildcard = true;
@@ -139,34 +152,27 @@ async function resolveExplicitSelectColumns(
           }
           return;
         }
-        const resolvedCol = await validateColumnInTable(
-          adapter,
-          table,
-          trimmed,
-          allowSwapped,
-          tableMeta,
-        );
+        const resolvedCol = await validateColumnInTable(adapter, table, trimmed, allowSwapped, tableMeta);
         const lowerCol = resolvedCol.toLowerCase();
         if (seenCols.has(lowerCol)) return;
         addProjectedCol(resolvedCol);
-        if (ROWID_ALIASES.has(lowerCol)) {
-          sanitizedCols.push(
-            `${quoteSingleIdentifier(resolvedCol)} AS ${quoteSingleIdentifier(resolvedCol)}`,
-          );
-        } else {
-          sanitizedCols.push(quoteSingleIdentifier(resolvedCol));
-        }
+        sanitizedCols.push(
+          ROWID_ALIASES.has(lowerCol)
+            ? `${quoteSingleIdentifier(resolvedCol)} AS ${quoteSingleIdentifier(resolvedCol)}`
+            : quoteSingleIdentifier(resolvedCol),
+        );
       }),
     Promise.resolve(),
   );
 
   if (includeProjectedColumns && hasWildcard) {
-    await collectWildcardProjectedColumns(
-      adapter,
-      resolvedTable,
-      resolvedSchema,
-      addProjectedCol,
-    );
+    if (tableMeta.columns !== undefined) {
+      for (const col of tableMeta.columns) {
+        if (col.hidden !== 1) addProjectedCol(col.name);
+      }
+    } else {
+      await collectWildcardProjectedColumns(adapter, resolvedTable, resolvedSchema, addProjectedCol);
+    }
   }
   return {
     columnList: sanitizedCols.join(", "),
@@ -203,19 +209,11 @@ async function fetchVisibleTableColumns(
   return tableInfo?.rows ?? [];
 }
 
-async function resolveDefaultFilteredColumns(
-  adapter: NativeSqliteAdapter,
-  table: string,
+function partitionVisibleColumns(
+  columnRows: readonly { name: string; type: string }[],
   resolvedTable: string,
-  resolvedSchema: string | null,
   rankCol: string | undefined,
-  includeProjectedColumns: boolean | undefined,
-): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
-  const rows = await fetchVisibleTableColumns(
-    adapter,
-    resolvedTable,
-    resolvedSchema,
-  );
+): { included: string[]; excluded: string[] } {
   const excluded: string[] = [];
   const included: string[] = [];
   const unquotedRankCol = rankCol ? unquoteIdentifier(rankCol).toLowerCase() : undefined;
@@ -223,9 +221,9 @@ async function resolveDefaultFilteredColumns(
     ? unquoteIdentifier(quoteTableColumn(rankCol, resolvedTable)).toLowerCase()
     : undefined;
 
-  for (const c of rows) {
-    const colName = rowString(c, "name");
-    const colType = rowString(c, "type").toLowerCase();
+  for (const c of columnRows) {
+    const colName = c.name;
+    const colType = c.type.toLowerCase();
     const nameLower = colName.toLowerCase();
     const isText = [...TEXT_TYPES].some(
       (t) => colType === t || colType.startsWith(t),
@@ -249,6 +247,36 @@ async function resolveDefaultFilteredColumns(
       included.push(colName);
     }
   }
+  return { included, excluded };
+}
+
+async function resolveDefaultFilteredColumns(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  resolvedTable: string,
+  resolvedSchema: string | null,
+  rankCol: string | undefined,
+  includeProjectedColumns: boolean | undefined,
+  resolvedMeta?: WindowTableMetadata,
+): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
+  const columnRows: readonly { name: string; type: string }[] =
+    resolvedMeta?.columns !== undefined
+      ? resolvedMeta.columns.filter((c) => c.hidden !== 1)
+      : (
+          await fetchVisibleTableColumns(
+            adapter,
+            resolvedTable,
+            resolvedSchema,
+          )
+        ).map((c) => ({
+          name: rowString(c, "name"),
+          type: rowString(c, "type"),
+        }));
+  const { included, excluded } = partitionVisibleColumns(
+    columnRows,
+    resolvedTable,
+    rankCol,
+  );
 
   if (included.length > 10) {
     throw new ValidationError(
@@ -285,7 +313,11 @@ export async function resolveSelectColumns(
   table: string,
   selectColumns: string[] | undefined,
   rankCol?: string,
-  options?: { includeProjectedColumns?: boolean; allowSwappedSchema?: boolean },
+  options?: {
+    includeProjectedColumns?: boolean;
+    allowSwappedSchema?: boolean;
+    resolvedMeta?: WindowTableMetadata;
+  },
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
   const allowSwapped = options?.allowSwappedSchema ?? false;
   if (selectColumns && selectColumns.length > 0) {
@@ -295,13 +327,17 @@ export async function resolveSelectColumns(
       selectColumns,
       allowSwapped,
       options?.includeProjectedColumns,
+      options?.resolvedMeta,
     );
   }
-  const tableCheck = await validateWindowTableExists(
-    adapter,
-    table,
-    allowSwapped,
-  );
+  const tableCheck = options?.resolvedMeta
+    ? {
+        table: options.resolvedMeta.table,
+        ...(options.resolvedMeta.schema !== null
+          ? { schema: options.resolvedMeta.schema }
+          : {}),
+      }
+    : await validateWindowTableExists(adapter, table, allowSwapped);
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
   return resolveDefaultFilteredColumns(
@@ -311,5 +347,6 @@ export async function resolveSelectColumns(
     resolvedSchema,
     rankCol,
     options?.includeProjectedColumns,
+    options?.resolvedMeta,
   );
 }

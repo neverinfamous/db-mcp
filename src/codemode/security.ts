@@ -12,10 +12,13 @@ import {
   type ExecutionRecord,
   type SandboxResult,
 } from "./types.js";
-import { redactObject, redactString } from "../utils/redaction.js";
-import { InternalError } from "../utils/errors/classes.js";
-import { sanitizePromptInjection } from "../utils/index.js";
+import { redactString } from "../utils/redaction.js";
 import { stripJsComments } from "./comment-stripper.js";
+import {
+  sanitizeCodeModeErrorText,
+  sanitizeCodeModeLogList,
+  sanitizeCodeModeResultCore,
+} from "./security-sanitize.js";
 import {
   checkRedisRateLimitCount,
   connectCodeModeRedisClient,
@@ -30,6 +33,8 @@ export class CodeModeSecurityManager {
   private readonly config: SecurityConfig;
   private readonly redisUrl: string | undefined;
   private readonly rateLimitMap = new Map<string, { count: number; resetTime: number }>();
+  private readonly validationCache = new Map<string, ValidationResult>();
+  private static readonly MAX_VALIDATION_CACHE_SIZE = 256;
   private redisClient?: LazyRedisClient | undefined;
   private redisInitPromise?: Promise<void> | undefined;
   private lastRedisRetryAt = 0;
@@ -119,13 +124,22 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
+    const cached = this.validationCache.get(code);
+    if (cached !== undefined) {
+      this.validationCache.delete(code);
+      this.validationCache.set(code, cached);
+      return { valid: cached.valid, errors: [...cached.errors] };
+    }
+
     if (code.includes("\\")) {
       // Check for Unicode escape sequences which could bypass pattern matching
       const hasUnicodeEscapes =
         /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
       if (hasUnicodeEscapes) {
         errors.push("Unicode escape sequences in identifiers are not allowed");
-        return { valid: false, errors };
+        const denied: ValidationResult = { valid: false, errors };
+        this.cacheValidationResult(code, denied);
+        return { valid: false, errors: [...errors] };
       }
     }
 
@@ -142,10 +156,22 @@ export class CodeModeSecurityManager {
       }
     }
 
-    return {
+    const result: ValidationResult = {
       valid: errors.length === 0,
       errors,
     };
+    this.cacheValidationResult(code, result);
+    return { valid: result.valid, errors: [...errors] };
+  }
+
+  private cacheValidationResult(code: string, result: ValidationResult): void {
+    if (this.validationCache.size >= CodeModeSecurityManager.MAX_VALIDATION_CACHE_SIZE) {
+      const oldestKey = this.validationCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.validationCache.delete(oldestKey);
+      }
+    }
+    this.validationCache.set(code, result);
   }
 
   /**
@@ -245,57 +271,34 @@ export class CodeModeSecurityManager {
     result: unknown,
     skipPreStringify = false,
   ): { result: unknown; serializedBytes?: number } {
-    if (result === undefined) {
-      return { result: undefined };
-    }
+    return sanitizeCodeModeResultCore(
+      result,
+      this.config.maxResultSize,
+      skipPreStringify,
+      true,
+    );
+  }
 
-    try {
-      // Fail closed on circular or non-JSON-serializable values unless caller guarantees JSON-parsed input
-      if (!skipPreStringify && JSON.stringify(result) === undefined) {
-        throw new InternalError("Not serializable");
-      }
-      const redactedResult = redactObject(result, 0, 15);
-      const sanitizedResult = sanitizePromptInjection(redactedResult);
-      const serialized = JSON.stringify(sanitizedResult);
+  /** Fast string sanitizer for sandbox error envelopes without JSON re-serialization. */
+  sanitizeErrorText(error: string): string {
+    return sanitizeCodeModeErrorText(error, this.config.maxResultSize);
+  }
 
-      if (serialized === undefined) {
-        throw new InternalError("Not serializable");
-      }
-
-      if (serialized.length > this.config.maxResultSize) {
-        const truncated = {
-          _truncated: true,
-          _originalSize: serialized.length,
-          _maxSize: this.config.maxResultSize,
-          preview: serialized.substring(0, 1000) + "...",
-        };
-        return {
-          result: truncated,
-          serializedBytes: Buffer.byteLength(JSON.stringify(truncated), "utf8"),
-        };
-      }
-
-      return {
-        result: sanitizedResult,
-        serializedBytes: Buffer.byteLength(serialized, "utf8"),
-      };
-    } catch {
-      const errorObj = {
-        _error: "Result could not be serialized",
-        _type: typeof result,
-      };
-      return {
-        result: errorObj,
-        serializedBytes: Buffer.byteLength(JSON.stringify(errorObj), "utf8"),
-      };
-    }
+  /** Fast log array sanitizer avoiding JSON stringify/byte-length when well under maxResultSize. */
+  sanitizeLogList(logs: readonly string[]): string[] {
+    return sanitizeCodeModeLogList(logs, this.config.maxResultSize);
   }
 
   /**
    * Sanitize and truncate result if too large
    */
   sanitizeResult(result: unknown): unknown {
-    return this.sanitizeResultWithMeta(result).result;
+    return sanitizeCodeModeResultCore(
+      result,
+      this.config.maxResultSize,
+      false,
+      false,
+    ).result;
   }
 
   /**
@@ -344,14 +347,18 @@ export class CodeModeSecurityManager {
     readonly: boolean,
     clientId?: string,
   ): ExecutionRecord {
-    const redactedCode = redactString(code);
+    const previewSlice = code.length > 512 ? code.slice(0, 512) : code;
+    const redactedCode = redactString(previewSlice);
     return {
       id: crypto.randomUUID(),
       clientId,
       timestamp: new Date(),
-      codePreview: redactedCode.length > 200
-        ? redactedCode.substring(0, 200) + "..."
-        : redactedCode,
+      codePreview:
+        redactedCode.length > 200
+          ? redactedCode.substring(0, 200) + "..."
+          : code.length > 512
+            ? redactedCode + "..."
+            : redactedCode,
       result,
       readonly,
     };

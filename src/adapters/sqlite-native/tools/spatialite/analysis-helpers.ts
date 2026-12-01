@@ -18,6 +18,10 @@ import {
   type ResolvedSpatialTable,
 } from "./identifiers.js";
 import { hasShadowedRowid } from "./fallback-rowid.js";
+import {
+  buildSpatialAnalysisQuery,
+  type AnalysisQuerySpec,
+} from "./analysis-sql-helpers.js";
 
 function validateExplicitSchema(rawSchemaVal: unknown): void {
   if (typeof rawSchemaVal !== "string") return;
@@ -146,98 +150,10 @@ export async function reconcileUnqualifiedTempKey(
   }
 }
 
-export interface AnalysisQuerySpec {
-  analysisType: string;
-  srcTable: string;
-  tgtTable: string;
-  geomCol: string;
-  tgtGeomCol: string;
-  sameTable: boolean;
-  excludeSelf: boolean;
-  includeGeometry: boolean;
-  limit: number;
-}
-
-export function buildSpatialAnalysisQuery(
-  spec: AnalysisQuerySpec,
-  srcIdExprFn: (alias: string) => string,
-  tgtIdExprFn: (alias: string) => string,
-): string {
-  const {
-    analysisType,
-    srcTable,
-    tgtTable,
-    geomCol,
-    tgtGeomCol,
-    sameTable,
-    excludeSelf,
-    includeGeometry,
-    limit,
-  } = spec;
-  switch (analysisType) {
-    case "spatial_extent":
-      return `SELECT
-              MbrMinX(Extent(${geomCol})) as min_x,
-              MbrMinY(Extent(${geomCol})) as min_y,
-              MbrMaxX(Extent(${geomCol})) as max_x,
-              MbrMaxY(Extent(${geomCol})) as max_y,
-              COUNT(MbrMinX(${geomCol})) as feature_count
-            FROM ${srcTable}`;
-
-    case "nearest_neighbor": {
-      const sId = srcIdExprFn("s");
-      const tId = tgtIdExprFn("t");
-      const selfFilter = sameTable && excludeSelf ? `WHERE ${sId} != ${tId}` : "";
-      const geomColumns = includeGeometry
-        ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${tgtGeomCol}) as target_geom`
-        : "";
-      const baseFilter = `ST_Distance(s.${geomCol}, t.${tgtGeomCol}) IS NOT NULL`;
-      const combinedFilter = selfFilter
-        ? `${selfFilter} AND ${baseFilter}`
-        : `WHERE ${baseFilter}`;
-      return `SELECT
-              ${sId} as source_id, ${tId} as target_id,
-              ST_Distance(s.${geomCol}, t.${tgtGeomCol}) as distance${geomColumns}
-            FROM ${srcTable} s, ${tgtTable} t
-            ${combinedFilter}
-            ORDER BY distance, source_id, target_id LIMIT ${limit}`;
-    }
-
-    case "point_in_polygon": {
-      const sId = srcIdExprFn("s");
-      const tId = tgtIdExprFn("t");
-      const geomCols = includeGeometry
-        ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${tgtGeomCol}) as target_geom`
-        : "";
-      return `SELECT
-              ${sId} as source_id, ${tId} as target_id${geomCols}
-            FROM ${srcTable} s, ${tgtTable} t
-            WHERE ST_Within(s.${geomCol}, t.${tgtGeomCol}) = 1
-            ORDER BY source_id, target_id LIMIT ${limit}`;
-    }
-
-    case "distance_matrix": {
-      const aId = srcIdExprFn("a");
-      const bId = tgtIdExprFn("b");
-      const dmFilter = sameTable && excludeSelf ? `WHERE ${aId} != ${bId}` : "";
-      const geomCols = includeGeometry
-        ? `, AsText(a.${geomCol}) as source_geom, AsText(b.${tgtGeomCol}) as target_geom`
-        : "";
-      const baseDmFilter = `ST_Distance(a.${geomCol}, b.${tgtGeomCol}) IS NOT NULL`;
-      const combinedDmFilter = dmFilter
-        ? `${dmFilter} AND ${baseDmFilter}`
-        : `WHERE ${baseDmFilter}`;
-      return `SELECT ${aId} as id1, ${bId} as id2,
-              ST_Distance(a.${geomCol}, b.${tgtGeomCol}) as distance${geomCols}
-            FROM ${srcTable} a, ${tgtTable} b
-            ${combinedDmFilter}
-            ORDER BY distance, id1, id2 LIMIT ${limit}`;
-    }
-
-    default:
-      return "SELECT 1";
-  }
-}
+export {
+  buildSpatialAnalysisQuery,
+  type AnalysisQuerySpec,
+};
 
 export async function resolveInitialAnalysisIdFns(
   adapter: NativeSqliteAdapter,

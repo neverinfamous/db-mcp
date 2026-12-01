@@ -15,7 +15,10 @@ import {
 } from "./auto-return.js";
 import type { PrewarmedIsolate } from "./sandbox-ivm-prewarm.js";
 import { SandboxPool } from "./sandbox-pool.js";
-import { executeIsolatedVm } from "./sandbox-ivm.js";
+import {
+  disposePrewarmedIsolate,
+  executeIsolatedVm,
+} from "./sandbox-ivm.js";
 
 export { SandboxPool };
 
@@ -230,8 +233,9 @@ function validateAst(
   ) {
     throw new ValidationError(`Access to '${node.name}' is forbidden.`);
   }
-  for (const [key, value] of Object.entries(node)) {
+  for (const key of Object.keys(node)) {
     if (key === "loc" || key === "start" || key === "end") continue;
+    const value: unknown = Reflect.get(node, key);
     if (Array.isArray(value)) {
       for (const item of value) validateAst(item, nodeType, key, isComputed);
     } else {
@@ -240,7 +244,7 @@ function validateAst(
   }
 }
 
-function validateGroupNames(apiBindings: ApiBindings): string | undefined {
+export function validateGroupNames(apiBindings: ApiBindings): string | undefined {
   for (const groupName of Object.keys(apiBindings)) {
     if (
       !GROUP_NAME_REGEX.test(groupName) ||
@@ -254,7 +258,7 @@ function validateGroupNames(apiBindings: ApiBindings): string | undefined {
   return undefined;
 }
 
-function validateAndTransformSandboxCode(
+export function validateAndTransformSandboxCode(
   code: string,
 ): { error?: string; transformedCode?: string } {
   const cached = astCache.get(code);
@@ -320,8 +324,10 @@ export class CodeModeSandbox {
     apiBindings: ApiBindings,
     timeoutMs?: number,
     prewarmed?: PrewarmedIsolate,
+    preTransformed = false,
   ): Promise<SandboxResult> {
     if (this.disposed) {
+      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
       return {
         success: false,
         error: "Sandbox has been disposed",
@@ -331,6 +337,7 @@ export class CodeModeSandbox {
 
     const groupError = validateGroupNames(apiBindings);
     if (groupError !== undefined) {
+      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
       return {
         success: false,
         error: groupError,
@@ -338,19 +345,26 @@ export class CodeModeSandbox {
       };
     }
 
-    const { error: validationError, transformedCode } =
-      validateAndTransformSandboxCode(code);
-    if (validationError !== undefined || transformedCode === undefined) {
-      return {
-        success: false,
-        error: validationError ?? "Code validation failed",
-        metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
-      };
+    let transformedCode: string | undefined;
+    if (preTransformed) {
+      transformedCode = code;
+    } else {
+      const validation = validateAndTransformSandboxCode(code);
+      if (validation.error !== undefined || validation.transformedCode === undefined) {
+        if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
+        return {
+          success: false,
+          error: validation.error ?? "Code validation failed",
+          metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+        };
+      }
+      transformedCode = validation.transformedCode;
     }
 
     const effectiveTimeout = timeoutMs ?? this.options.timeoutMs;
     const ivmLib = await loadIvmLibrary();
     if (ivmLib === null) {
+      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
       return {
         success: false,
         error:

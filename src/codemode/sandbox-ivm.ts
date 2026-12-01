@@ -1,16 +1,14 @@
 import type ivm from "isolated-vm";
-import { buildSnakeCaseProxySnippet } from "./sandbox-ivm-console.js";
 import {
   createPreparedIsolate,
   disposePrewarmedIsolate,
   type PrewarmedIsolate,
 } from "./sandbox-ivm-prewarm.js";
 import {
-  buildRpcBindAllSnippet,
-  buildRpcPreambleSnippet,
   buildWrappedSandboxCode,
   type RpcGroupEntry,
 } from "./sandbox-ivm-scripts.js";
+import { runWithTrustedRpcInvocation } from "./api-binding-helpers.js";
 import type { SandboxResult, ApiBindings, ApiBindingFn } from "./types.js";
 
 const MAX_LOGS = 1000;
@@ -32,7 +30,15 @@ export function prewarmIsolatedVmSlot(
   ivmLib: typeof ivm,
   memoryLimitMb: number,
 ): PrewarmedIsolate {
-  return createPreparedIsolate(ivmLib, memoryLimitMb, MAX_LOGS, MAX_LOG_LENGTH);
+  return createPreparedIsolate(
+    ivmLib,
+    memoryLimitMb,
+    MAX_LOGS,
+    MAX_LOG_LENGTH,
+    MAX_RPC_CALLS,
+    MAX_RPC_ARG_BYTES,
+    MAX_TOTAL_RPC_ARG_BYTES,
+  );
 }
 
 interface RpcState {
@@ -68,7 +74,7 @@ function createDispatchReference(
     rpcState.activeRpcCount++;
     try {
       const safeArgs = Array.isArray(args) ? args : [];
-      return await fn(...safeArgs);
+      return await runWithTrustedRpcInvocation(() => fn(...safeArgs));
     } catch (e) {
       await new Promise((r) => setTimeout(r, 0));
       return {
@@ -85,6 +91,15 @@ function createDispatchReference(
   });
 }
 
+const rpcMetaJsonCache = new WeakMap<ApiBindings, string>();
+
+export function attachPreparedRpcMetaJson(
+  bindings: ApiBindings,
+  metaJson: string,
+): void {
+  rpcMetaJsonCache.set(bindings, metaJson);
+}
+
 function injectApiBindings(
   ivmLib: typeof ivm,
   context: ivm.Context,
@@ -94,51 +109,55 @@ function injectApiBindings(
   rpcState: RpcState,
 ): void {
   const dispatchMap = new Map<string, ApiBindingFn>();
-  const topLevelNames: string[] = [];
-  const groupEntries: RpcGroupEntry[] = [];
+  let metaJson = rpcMetaJsonCache.get(apiBindings);
+  const topLevelNames: string[] | null = metaJson === undefined ? [] : null;
+  const groupEntries: RpcGroupEntry[] | null = metaJson === undefined ? [] : null;
 
   for (const [groupName, groupValue] of Object.entries(apiBindings)) {
     if (typeof groupValue === "function") {
       dispatchMap.set(groupName, groupValue);
-      topLevelNames.push(groupName);
+      topLevelNames?.push(groupName);
       continue;
     }
     if (typeof groupValue !== "object" || groupValue === null) continue;
-    const methodNames: string[] = [];
+    const methodNames: string[] | null = groupEntries !== null ? [] : null;
     for (const [methodName, methodFn] of Object.entries(groupValue)) {
       if (typeof methodFn !== "function") continue;
       dispatchMap.set(`${groupName}.${methodName}`, methodFn);
-      methodNames.push(methodName);
+      methodNames?.push(methodName);
     }
-    groupEntries.push({ groupName, methodNames });
+    if (groupEntries !== null && methodNames !== null) {
+      groupEntries.push({ groupName, methodNames });
+    }
+  }
+
+  if (dispatchMap.size === 0) {
+    return;
+  }
+
+  if (metaJson === undefined) {
+    metaJson = JSON.stringify({
+      t: topLevelNames ?? [],
+      g: groupEntries ?? [],
+    });
+    rpcMetaJsonCache.set(apiBindings, metaJson);
   }
 
   const dispatchRef = createDispatchReference(ivmLib, dispatchMap, rpcState);
   refCleanup.push(dispatchRef);
 
-  const preamble = buildRpcPreambleSnippet(
-    MAX_RPC_CALLS,
-    MAX_RPC_ARG_BYTES,
-    MAX_TOTAL_RPC_ARG_BYTES,
-  );
-  const refAccessor = supportsEvalClosure ? "$0" : "__ivmDispatch";
-  const bindScript =
-    preamble +
-    buildRpcBindAllSnippet(topLevelNames, groupEntries, refAccessor) +
-    buildSnakeCaseProxySnippet();
-
   if (supportsEvalClosure) {
-    context.evalClosureSync(bindScript, [dispatchRef]);
+    context.evalClosureSync("globalThis.__ivmBindSqlite($0, $1);", [
+      dispatchRef,
+      metaJson,
+    ]);
     return;
   }
   context.global.setSync("__ivm_dispatchRef", dispatchRef);
-  context.evalSync(`
-    (() => {
-      const __ivmDispatch = globalThis.__ivm_dispatchRef;
-      delete globalThis.__ivm_dispatchRef;
-      ${bindScript}
-    })();
-  `);
+  context.global.setSync("__ivm_bindMeta", metaJson);
+  context.evalSync(
+    "globalThis.__ivmBindSqlite(globalThis.__ivm_dispatchRef, globalThis.__ivm_bindMeta); delete globalThis.__ivm_dispatchRef; delete globalThis.__ivm_bindMeta;",
+  );
 }
 
 function waitForPendingRpcs(
@@ -289,6 +308,34 @@ function parseIsolateResult(rawResult: unknown): unknown {
   return parsed;
 }
 
+async function finalizeIsolatedVmExecution(
+  prepared: PrewarmedIsolate | undefined,
+  script: ivm.Script | undefined,
+  refCleanup: ivm.Reference<unknown>[],
+  rpcState: RpcState,
+  wallTimedOut: boolean,
+): Promise<number> {
+  rpcState.ended = true;
+  if (prepared !== undefined) {
+    prepared.logSink.logs = null;
+  }
+  await waitForPendingRpcs(rpcState, wallTimedOut ? 50 : 5_000);
+  if (prepared === undefined) {
+    return 0;
+  }
+  const memoryUsedMb = measureIsolateMemoryMb(prepared.isolate);
+  scheduleIsolateDisposal(
+    rpcState,
+    wallTimedOut,
+    refCleanup,
+    prepared.logRef,
+    script,
+    prepared.context,
+    prepared.isolate,
+  );
+  return memoryUsedMb;
+}
+
 export async function executeIsolatedVm(
   ivmLib: typeof ivm,
   code: string,
@@ -316,12 +363,20 @@ export async function executeIsolatedVm(
   let success = true;
   let errorMsg: string | undefined;
   let wallTimedOut = false;
-  let memoryUsedMb = 0;
+  let memoryUsedMb: number;
 
   try {
     prepared =
       options?.prewarmed ??
-      createPreparedIsolate(ivmLib, memoryLimitMb, MAX_LOGS, MAX_LOG_LENGTH);
+      createPreparedIsolate(
+        ivmLib,
+        memoryLimitMb,
+        MAX_LOGS,
+        MAX_LOG_LENGTH,
+        MAX_RPC_CALLS,
+        MAX_RPC_ARG_BYTES,
+        MAX_TOTAL_RPC_ARG_BYTES,
+      );
     prepared.logSink.logs = logs;
     injectApiBindings(
       ivmLib,
@@ -338,9 +393,7 @@ export async function executeIsolatedVm(
         undefined,
         options?.preTransformed ?? false,
       ),
-      {
-        filename: `code-mode-${crypto.randomUUID()}.js`,
-      },
+      { filename: `code-mode-${crypto.randomUUID()}.js` },
     );
     result = parseIsolateResult(
       await runScriptWithWallTimeout(script, prepared.context, effectiveTimeout),
@@ -350,34 +403,20 @@ export async function executeIsolatedVm(
     errorMsg = formatSandboxError(error);
     wallTimedOut = errorMsg.includes("wall-clock limit");
   } finally {
-    rpcState.ended = true;
-    if (prepared !== undefined) {
-      prepared.logSink.logs = null;
-    }
-    await waitForPendingRpcs(rpcState, wallTimedOut ? 50 : 5_000);
-    if (prepared !== undefined) {
-      memoryUsedMb = measureIsolateMemoryMb(prepared.isolate);
-      scheduleIsolateDisposal(
-        rpcState,
-        wallTimedOut,
-        refCleanup,
-        prepared.logRef,
-        script,
-        prepared.context,
-        prepared.isolate,
-      );
-    }
+    memoryUsedMb = await finalizeIsolatedVmExecution(
+      prepared,
+      script,
+      refCleanup,
+      rpcState,
+      wallTimedOut,
+    );
   }
 
-  const endTime = performance.now();
+  const wallTimeMs = Math.round(performance.now() - startTime);
   return {
     success,
     ...(success ? { result } : { error: errorMsg }),
     logs,
-    metrics: {
-      wallTimeMs: Math.round(endTime - startTime),
-      cpuTimeMs: Math.round(endTime - startTime),
-      memoryUsedMb,
-    },
+    metrics: { wallTimeMs, cpuTimeMs: wallTimeMs, memoryUsedMb },
   };
 }

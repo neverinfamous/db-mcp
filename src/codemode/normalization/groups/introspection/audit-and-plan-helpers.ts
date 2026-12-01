@@ -11,6 +11,26 @@ import {
   stripIntrospectionQuotes,
 } from "./analysis-helpers.js";
 
+const SQL_STRIP_LITERALS_AND_COMMENTS_RE =
+  /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g;
+const SQL_QMARK_RE = /\?(?:\d+)?/g;
+const PLACEHOLDER_REGEX_CACHE = new Map<string, RegExp>();
+const MAX_PLACEHOLDER_REGEX_CACHE = 256;
+
+function matchesSqlPlaceholder(unquotedSql: string, rawKey: string): boolean {
+  const bare = rawKey.replace(/^[:$@]/, "");
+  let re = PLACEHOLDER_REGEX_CACHE.get(bare);
+  if (re === undefined) {
+    re = new RegExp(`[:$@]${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    if (PLACEHOLDER_REGEX_CACHE.size >= MAX_PLACEHOLDER_REGEX_CACHE) {
+      const oldest = PLACEHOLDER_REGEX_CACHE.keys().next().value;
+      if (oldest !== undefined) PLACEHOLDER_REGEX_CACHE.delete(oldest);
+    }
+    PLACEHOLDER_REGEX_CACHE.set(bare, re);
+  }
+  return re.test(unquotedSql);
+}
+
 const INDEX_AUDIT_OPT_KEYS = new Set([
   "table",
   "tableName",
@@ -121,13 +141,11 @@ const isBindParamsForSql = (sqlStr: string, candidate: unknown): boolean => {
     let matchesPlaceholder = false;
     if (sqlStr.includes(":") || sqlStr.includes("$") || sqlStr.includes("@")) {
       const unquotedSql = sqlStr.replace(
-        /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+        SQL_STRIP_LITERALS_AND_COMMENTS_RE,
         " ",
       );
       matchesPlaceholder = keys.some((k) =>
-        new RegExp(
-          `[:$@]${k.replace(/^[:$@]/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
-        ).test(unquotedSql),
+        matchesSqlPlaceholder(unquotedSql, k),
       );
     }
     const allOptKeys = keys.every((k) => INDEX_AUDIT_OPT_KEYS.has(k));
@@ -154,10 +172,10 @@ const pairSqlAndScalarArgs = (args: readonly unknown[]): unknown[] => {
       continue;
     }
     const unquotedCurr = curr.replace(
-      /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+      SQL_STRIP_LITERALS_AND_COMMENTS_RE,
       " ",
     );
-    const qMarks = unquotedCurr.match(/\?(?:\d+)?/g);
+    const qMarks = unquotedCurr.match(SQL_QMARK_RE);
     const qMarkCount = qMarks ? qMarks.length : 0;
     if (qMarkCount > 0 && isScalarQMarkArg(args[i + 1])) {
       const scalarParams: unknown[] = [];

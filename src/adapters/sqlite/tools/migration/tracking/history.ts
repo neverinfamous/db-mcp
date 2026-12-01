@@ -105,14 +105,14 @@ async function handleMigrationHistory(
     const { baseWhere, queryParams } = buildHistoryWhereClause(input);
 
     const countQuery = `SELECT COUNT(*) as cnt FROM "main"."${MIGRATIONS_TABLE}"${baseWhere}`;
-    const countResult = await adapter.executeReadQuery(countQuery, queryParams);
+    const query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "main"."${MIGRATIONS_TABLE}"${baseWhere} ORDER BY id DESC LIMIT ? OFFSET ?`;
+    const [countResult, result] = await Promise.all([
+      adapter.executeReadQuery(countQuery, queryParams),
+      adapter.executeReadQuery(query, [...queryParams, limit, offset]),
+    ]);
     const rawCount = countResult.rows?.[0]?.["cnt"];
     const total =
       rawCount !== undefined && rawCount !== null ? Number(rawCount) : 0;
-
-    const query = `SELECT id, version, description, applied_at, applied_by, migration_hash, source_system, status, rolled_back_at FROM "main"."${MIGRATIONS_TABLE}"${baseWhere} ORDER BY id DESC LIMIT ? OFFSET ?`;
-    queryParams.push(limit, offset);
-    const result = await adapter.executeReadQuery(query, queryParams);
 
     return {
       success: true,

@@ -11,40 +11,12 @@ import { LagLeadSchema } from "./schemas.js";
 import { resolveNativeLagLeadTarget } from "./lag-lead-resolution.js";
 import {
   buildNormalizedWindowWhere,
+  finalizeWindowSql,
   formatWindowResultRows,
   resolveSelectColumns,
   pickSafeWindowAlias,
 } from "./helpers.js";
 import { formatStatTable } from "../../../sqlite/tools/stats/helpers.js";
-
-function buildLagLeadFinalSql(
-  innerSql: string,
-  projectedColumns: string[] | undefined,
-  internalAlias: string,
-  outAlias: string,
-): string {
-  const qInternal = quoteSingleIdentifier(internalAlias);
-  if ((projectedColumns ?? []).length === 0) {
-    return innerSql.replace(`as ${qInternal}`, `as ${outAlias}`);
-  }
-  const uniqueProjectedCols = [
-    ...new Set(
-      (projectedColumns ?? []).filter(
-        (col) => col.toLowerCase() !== outAlias.toLowerCase(),
-      ),
-    ),
-  ];
-  const qOut = quoteSingleIdentifier(outAlias);
-  return `SELECT ${uniqueProjectedCols
-    .map((col) => {
-      const qc = quoteSingleIdentifier(col);
-      return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
-    })
-    .concat([
-      `CASE WHEN typeof(${qInternal}) = 'integer' AND (${qInternal} > 9007199254740991 OR ${qInternal} < -9007199254740991) THEN CAST(${qInternal} AS TEXT) ELSE ${qInternal} END AS ${qOut}`,
-    ])
-    .join(", ")} FROM (${innerSql})`;
-}
 
 async function executeLagLeadWindow(
   adapter: NativeSqliteAdapter,
@@ -56,6 +28,7 @@ async function executeLagLeadWindow(
     input,
     normalizedDirection,
     tableCheck,
+    tableMeta,
     resolvedCol,
     orderByExpr,
     sanitizedPartition,
@@ -65,6 +38,7 @@ async function executeLagLeadWindow(
     await resolveSelectColumns(adapter, input.table, input.selectColumns, resolvedCol, {
       includeProjectedColumns: true,
       allowSwappedSchema: isCodeMode,
+      ...(tableMeta !== undefined ? { resolvedMeta: tableMeta } : {}),
     });
   const partition = sanitizedPartition ? `PARTITION BY ${sanitizedPartition}` : "";
   const func = normalizedDirection.toUpperCase();
@@ -93,6 +67,7 @@ async function executeLagLeadWindow(
     input.table,
     input,
     isCodeMode,
+    tableMeta,
   );
   if (whereSql !== "") {
     sql += ` WHERE ${whereSql}`;
@@ -106,7 +81,7 @@ async function executeLagLeadWindow(
     sql += ` OFFSET ${input.pageOffset}`;
   }
 
-  const finalSql = buildLagLeadFinalSql(
+  const finalSql = finalizeWindowSql(
     sql,
     projectedColumns,
     internalAlias,

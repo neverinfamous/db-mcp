@@ -66,10 +66,12 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
   const nativePath = path.join(tempDir, `native-${crypto.randomUUID()}.db`);
   const wasmPath = path.join(tempDir, `wasm-${crypto.randomUUID()}.db`);
   let nativeAdapter: NativeSqliteAdapter | undefined;
+  let memoryAdapter: NativeSqliteAdapter | undefined;
   let wasmAdapter: SqliteAdapter | undefined;
 
   try {
     nativeAdapter = await setupNativeAdapter(nativePath);
+    memoryAdapter = await setupNativeAdapter(":memory:");
     wasmAdapter = new SqliteAdapter();
     await wasmAdapter.connect({ type: "sqlite", connectionString: wasmPath });
     for (const sql of createSeedSql()) {
@@ -80,12 +82,17 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
       "SELECT id, name, email FROM users WHERE id = ?",
       [42],
     );
+    const preMemory = await memoryAdapter.executeReadQuery(
+      "SELECT id, name, email FROM users WHERE id = ?",
+      [42],
+    );
     const preWasm = await wasmAdapter.executeReadQuery(
       "SELECT id, name, email FROM users WHERE id = ?",
       [42],
     );
     if (
       (preNative.rows?.length ?? 0) !== 1 ||
+      (preMemory.rows?.length ?? 0) !== 1 ||
       (preWasm.rows?.length ?? 0) !== 1
     ) {
       throw new Error("Pre-flight database read check failed");
@@ -97,6 +104,14 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
       bench("native: parameterized point read (cached stmt)", async () => {
         if (!nativeAdapter) return;
         const res = await nativeAdapter.executeReadQuery(
+          "SELECT id, name, email FROM users WHERE id = ?",
+          [42],
+        );
+        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+      }),
+      bench("native (:memory:): parameterized point read (cached stmt)", async () => {
+        if (!memoryAdapter) return;
+        const res = await memoryAdapter.executeReadQuery(
           "SELECT id, name, email FROM users WHERE id = ?",
           [42],
         );
@@ -129,6 +144,7 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
     );
   } finally {
     if (nativeAdapter) await nativeAdapter.disconnect();
+    if (memoryAdapter) await memoryAdapter.disconnect();
     if (wasmAdapter) await wasmAdapter.disconnect();
     fs.rmSync(tempDir, { recursive: true, force: true });
     logger.setLevel("info");

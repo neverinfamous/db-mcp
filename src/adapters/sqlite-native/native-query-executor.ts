@@ -6,7 +6,7 @@
  */
 
 import type { Database as BetterSqliteDb, Statement } from "better-sqlite3";
-import type { QueryResult } from "../../types/index.js";
+import type { ColumnInfo, QueryResult } from "../../types/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
 import { normalizeSqliteParams } from "../sqlite-helpers.js";
 import { isReadOnlySqlStatement } from "../query-validation.js";
@@ -18,33 +18,53 @@ const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MAX_STATEMENT_CACHE_SIZE = 128;
 
-type CachedStatement = Statement;
+interface CachedStatementEntry {
+  readonly stmt: Statement;
+  columns?: ColumnInfo[];
+}
+
 interface DbStatementCacheEntry {
   prepareFn: unknown;
-  stmts: Map<string, CachedStatement>;
+  stmts: Map<string, CachedStatementEntry>;
+  lastKey: string | undefined;
+  pragmaOnStmt?: Statement | undefined;
+  pragmaOffStmt?: Statement | undefined;
 }
 
 const statementCacheByDb = new WeakMap<BetterSqliteDb, DbStatementCacheEntry>();
-const knownQueryOnlyOffByDb = new WeakSet<BetterSqliteDb>();
+const knownQueryOnlyOnByDb = new WeakSet<BetterSqliteDb>();
 
 export function clearNativeStatementCache(db: BetterSqliteDb): void {
   statementCacheByDb.delete(db);
 }
 
-function getCachedStatement(db: BetterSqliteDb, sql: string): CachedStatement {
+function getOrCreateDbCacheEntry(db: BetterSqliteDb): DbStatementCacheEntry {
   const currentPrepareFn: unknown = Reflect.get(db, "prepare");
   const cached = statementCacheByDb.get(db);
-  const entry: DbStatementCacheEntry =
-    cached !== undefined && cached.prepareFn === currentPrepareFn
-      ? cached
-      : { prepareFn: currentPrepareFn, stmts: new Map() };
-  if (entry !== cached) {
-    statementCacheByDb.set(db, entry);
+  if (cached !== undefined && cached.prepareFn === currentPrepareFn) {
+    return cached;
   }
+  const fresh: DbStatementCacheEntry = {
+    prepareFn: currentPrepareFn,
+    stmts: new Map(),
+    lastKey: undefined,
+  };
+  statementCacheByDb.set(db, fresh);
+  return fresh;
+}
+
+function getCachedStatementEntry(
+  db: BetterSqliteDb,
+  sql: string,
+): CachedStatementEntry {
+  const entry = getOrCreateDbCacheEntry(db);
   const existing = entry.stmts.get(sql);
   if (existing !== undefined) {
-    entry.stmts.delete(sql);
-    entry.stmts.set(sql, existing);
+    if (entry.lastKey !== sql) {
+      entry.stmts.delete(sql);
+      entry.stmts.set(sql, existing);
+      entry.lastKey = sql;
+    }
     return existing;
   }
   const stmt = db.prepare(sql);
@@ -57,26 +77,57 @@ function getCachedStatement(db: BetterSqliteDb, sql: string): CachedStatement {
       entry.stmts.delete(oldest.value);
     }
   }
-  entry.stmts.set(sql, stmt);
-  return stmt;
+  const created: CachedStatementEntry = { stmt };
+  entry.stmts.set(sql, created);
+  entry.lastKey = sql;
+  return created;
 }
 
-function normalizeSafeIntegerRow(
-  row: Record<string, unknown>,
-): Record<string, unknown> {
-  let normalized: Record<string, unknown> | undefined;
+function setQueryOnlyFlag(db: BetterSqliteDb, enable: boolean): void {
+  const entry = getOrCreateDbCacheEntry(db);
+  if (typeof db.prepare === "function") {
+    try {
+      const pragmaStmt = enable
+        ? (entry.pragmaOnStmt ??= db.prepare("PRAGMA query_only = ON"))
+        : (entry.pragmaOffStmt ??= db.prepare("PRAGMA query_only = OFF"));
+      pragmaStmt.run();
+      return;
+    } catch {
+      // Fallback for mocked db instances without PRAGMA prepare().run()
+    }
+  }
+  if (typeof db.pragma === "function") {
+    db.pragma(enable ? "query_only = ON" : "query_only = OFF");
+  }
+}
+
+/**
+ * Restore writable state when this executor previously enabled sticky `query_only = ON`.
+ * Must be invoked before write queries, transaction boundaries, or raw `getDatabase()` use.
+ */
+export function ensureNativeWriteMode(db: BetterSqliteDb): void {
+  if (!knownQueryOnlyOnByDb.has(db)) {
+    return;
+  }
+  knownQueryOnlyOnByDb.delete(db);
+  try {
+    setQueryOnlyFlag(db, false);
+  } catch {
+    // Ignore errors when connection is already closed/mocked
+  }
+}
+
+function normalizeSafeIntegerRowInPlace(row: Record<string, unknown>): void {
   for (const key in row) {
     if (!Object.hasOwn(row, key)) continue;
-    const value: unknown = Reflect.get(row, key);
+    const value: unknown = row[key];
     if (typeof value === "bigint") {
-      normalized ??= { ...row };
-      normalized[key] =
+      row[key] =
         value >= MIN_SAFE_BIGINT && value <= MAX_SAFE_BIGINT
           ? Number(value)
           : value.toString();
     }
   }
-  return normalized ?? row;
 }
 
 /**
@@ -101,22 +152,19 @@ export function nativeExecuteRead(
 ): Promise<QueryResult> {
   const start = Date.now();
   const supportsPragma = typeof db.pragma === "function";
-  let shouldToggleQueryOnly = false;
-  if (supportsPragma) {
-    if (knownQueryOnlyOffByDb.has(db)) {
-      shouldToggleQueryOnly = true;
-      db.pragma("query_only = ON");
-    } else {
-      const prevQueryOnly = db.pragma("query_only", { simple: true });
-      if (prevQueryOnly === 0 || prevQueryOnly === "0") {
-        shouldToggleQueryOnly = true;
-        db.pragma("query_only = ON");
-      }
+  if (sql.toLowerCase().includes("query_only")) {
+    ensureNativeWriteMode(db);
+  } else if (supportsPragma && !knownQueryOnlyOnByDb.has(db)) {
+    const prevQueryOnly = db.pragma("query_only", { simple: true });
+    if (prevQueryOnly === 0 || prevQueryOnly === "0") {
+      setQueryOnlyFlag(db, true);
+      knownQueryOnlyOnByDb.add(db);
     }
   }
 
   try {
-    const stmt = getCachedStatement(db, sql);
+    const cachedEntry = getCachedStatementEntry(db, sql);
+    const { stmt } = cachedEntry;
     const normalizedParams = normalizeSqliteParams(params);
 
     // Some PRAGMAs might not return data (reader is false). Executing them in a read context is a violation.
@@ -140,29 +188,27 @@ export function nativeExecuteRead(
     if (Array.isArray(rawRows)) {
       for (const rawRow of rawRows) {
         if (isRecord(rawRow)) {
-          rows.push(normalizeSafeIntegerRow(rawRow));
+          normalizeSafeIntegerRowInPlace(rawRow);
+          rows.push(rawRow);
         }
       }
     }
 
+    let columns = cachedEntry.columns;
+    if (columns === undefined) {
+      columns = stmt
+        .columns()
+        .map((c) => ({ name: c.name, type: c.type ?? "unknown" }));
+      cachedEntry.columns = columns;
+    }
+
     return Promise.resolve({
       rows,
-      columns: stmt
-        .columns()
-        .map((c) => ({ name: c.name, type: c.type ?? "unknown" })),
+      columns: columns.slice(),
       executionTimeMs: Date.now() - start,
     });
   } catch (error: unknown) {
     return translateSqliteError(error, sql, "Query execution", log);
-  } finally {
-    if (supportsPragma && shouldToggleQueryOnly) {
-      try {
-        db.pragma("query_only = OFF");
-        knownQueryOnlyOffByDb.add(db);
-      } catch {
-        knownQueryOnlyOffByDb.delete(db);
-      }
-    }
   }
 }
 
@@ -179,11 +225,13 @@ export function nativeExecuteWrite(
 ): Promise<QueryResult> {
   const start = Date.now();
   if (sql.toLowerCase().includes("query_only")) {
-    knownQueryOnlyOffByDb.delete(db);
+    knownQueryOnlyOnByDb.delete(db);
+  } else {
+    ensureNativeWriteMode(db);
   }
 
   try {
-    const stmt = getCachedStatement(db, sql);
+    const { stmt } = getCachedStatementEntry(db, sql);
     const normalizedParams = normalizeSqliteParams(params);
 
     if (stmt.reader) {
@@ -200,7 +248,8 @@ export function nativeExecuteWrite(
       let rowsAffected = 0;
       for (const row of iterator) {
         if (rowsAffected < 50 && isRecord(row)) {
-          rows.push(normalizeSafeIntegerRow(row));
+          normalizeSafeIntegerRowInPlace(row);
+          rows.push(row);
         }
         rowsAffected++;
       }

@@ -57,6 +57,7 @@ const SENSITIVE_KEYS = new Set([
  */
 const SENSITIVE_KEY_SUBSTRING_RE = new RegExp(
   [...SENSITIVE_KEYS].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+  "i",
 );
 const MAX_CONTEXT_DEPTH = 10;
 
@@ -107,7 +108,8 @@ function setSafeOwnProperty(
 
 function sanitizeContextValue(
   value: unknown,
-  seen: WeakSet<object>,
+  seen: { set?: WeakSet<object> },
+  root: object,
   depth: number,
 ): unknown {
   if (value === null || value === undefined) return value;
@@ -124,21 +126,24 @@ function sanitizeContextValue(
     };
   }
   if (depth >= MAX_CONTEXT_DEPTH) return "[MaxDepth]";
-  if (seen.has(value)) return "[Circular]";
-  seen.add(value);
+  if (value === root) return "[Circular]";
+  seen.set ??= new WeakSet([root]);
+  if (seen.set.has(value)) return "[Circular]";
+  seen.set.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => sanitizeContextValue(item, seen, depth + 1));
+      return value.map((item) => sanitizeContextValue(item, seen, root, depth + 1));
     }
-    return sanitizeContextRecord(value, seen, depth + 1, false);
+    return sanitizeContextRecord(value, seen, root, depth + 1, false);
   } finally {
-    seen.delete(value);
+    seen.set.delete(value);
   }
 }
 
 function sanitizeContextRecord(
   context: object,
-  seen: WeakSet<object>,
+  seen: { set?: WeakSet<object> },
+  root: object,
   depth: number,
   excludeTopLevelFormatKeys: boolean,
   excludedKeys?: ReadonlySet<string>,
@@ -150,14 +155,17 @@ function sanitizeContextRecord(
 
     result ??= {};
     const value: unknown = Reflect.get(context, key);
-    const lowerKey = key.toLowerCase();
     const isSensitive =
-      SENSITIVE_KEYS.has(lowerKey) || SENSITIVE_KEY_SUBSTRING_RE.test(lowerKey);
+      SENSITIVE_KEYS.has(key) || SENSITIVE_KEY_SUBSTRING_RE.test(key);
 
     if (isSensitive && value !== undefined && value !== null) {
       setSafeOwnProperty(result, key, "[REDACTED]");
     } else {
-      setSafeOwnProperty(result, key, sanitizeContextValue(value, seen, depth));
+      setSafeOwnProperty(
+        result,
+        key,
+        sanitizeContextValue(value, seen, root, depth),
+      );
     }
   }
   return result;
@@ -171,17 +179,12 @@ export function sanitizeContext(
   excludeTopLevelFormatKeys = false,
   excludedKeys?: ReadonlySet<string>,
 ): LogContext | undefined {
-  const seen = new WeakSet();
-  seen.add(context);
-  try {
-    return sanitizeContextRecord(
-      context,
-      seen,
-      0,
-      excludeTopLevelFormatKeys,
-      excludedKeys,
-    );
-  } finally {
-    seen.delete(context);
-  }
+  return sanitizeContextRecord(
+    context,
+    {},
+    context,
+    0,
+    excludeTopLevelFormatKeys,
+    excludedKeys,
+  );
 }

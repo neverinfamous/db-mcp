@@ -77,6 +77,10 @@ test("Real Resource Handlers (sqlite://schema, tables, indexes, meta)", async ({
       bench("sqlite://schema handler (cached schema + YAML)", async () => {
         await schemaRes.handler(schemaRes.uri, ctx);
       }),
+      bench("sqlite://schema handler (cold cache + YAML)", async () => {
+        adapter.clearSchemaCache();
+        await schemaRes.handler(schemaRes.uri, ctx);
+      }),
       bench("sqlite://tables handler (YAML)", async () => {
         await tablesRes.handler(tablesRes.uri, ctx);
       }),

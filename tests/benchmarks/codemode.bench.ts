@@ -11,6 +11,7 @@ import { test } from "vitest";
 import { CodeModeSandbox, SandboxPool } from "../../src/codemode/sandbox.js";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
 import { createSqliteApi } from "../../src/codemode/api.js";
+import { buildCachedExecutionBindings } from "../../src/adapters/sqlite/tools/codemode-bindings-cache.js";
 import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { logger } from "../../src/utils/logger/index.js";
 
@@ -162,11 +163,34 @@ test("Sandbox Execution — API Bindings", async ({ bench }) => {
       throw new Error(`Pre-flight SqliteApi execute failed: ${String(pre.error)}`);
     }
 
-    await bench("execution with real SqliteApi bindings", async () => {
-      if (!sandbox) throw new Error("Sandbox uninitialized");
-      const res = await sandbox.execute(code, apiBindings);
-      if (!res.success) throw new Error("SqliteApi sandbox execution failed");
-    }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
+    await bench.compare(
+      bench("execution with real SqliteApi bindings", async () => {
+        if (!sandbox) throw new Error("Sandbox uninitialized");
+        const res = await sandbox.execute(code, apiBindings);
+        if (!res.success) throw new Error("SqliteApi sandbox execution failed");
+      }),
+      bench("cached guarded execution bindings + positional args (readonly)", async () => {
+        if (!sandbox || !adapter) throw new Error("Setup incomplete");
+        const abortState = { aborted: false, inFlight: 0 };
+        const bindings = buildCachedExecutionBindings(
+          adapter,
+          {
+            timestamp: new Date(),
+            requestId: "bench-cached-exec",
+            isCodeMode: true,
+          },
+          true,
+          abortState,
+        );
+        const res = await sandbox.execute(
+          'return await sqlite.core.readQuery("SELECT id, name FROM items ORDER BY id");',
+          bindings,
+        );
+        abortState.aborted = true;
+        if (!res.success) throw new Error("Cached guarded execution failed");
+      }),
+      { iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 },
+    );
   } finally {
     sandbox?.dispose();
     if (adapter) await adapter.disconnect();
@@ -211,36 +235,45 @@ test("Sandbox Execution — Console Capture", async ({ bench }) => {
 // ---------------------------------------------------------------------------
 test("Code Validation", async ({ bench }) => {
   const security = new CodeModeSecurityManager();
-
-  const largeCodeLines: string[] = [];
-  for (let i = 0; i < 200; i++) {
-    largeCodeLines.push(
-      `const result${String(i)} = await sqlite.core.readQuery("SELECT * FROM table${String(i)} LIMIT 10");`,
-    );
-  }
-  const largeCode = largeCodeLines.join("\n");
-
-  if (
-    !security.validateCode('const r = await sqlite.core.readQuery("SELECT 1");')
-      .valid
-  ) {
-    throw new Error("Pre-flight validateCode failed");
-  }
-
-  await bench.compare(
-    bench("validateCode() safe short code (50 chars)", () => {
-      security.validateCode(
-        'const result = await sqlite.core.readQuery("SELECT 1");',
+  try {
+    const largeCodeLines: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      largeCodeLines.push(
+        `const result${String(i)} = await sqlite.core.readQuery("SELECT * FROM table${String(i)} LIMIT 10");`,
       );
-    }),
-    bench("validateCode() safe large code (10KB)", () => {
-      security.validateCode(largeCode);
-    }),
-    bench("validateCode() blocked code (early rejection)", () => {
-      security.validateCode('require("fs").readFileSync("/etc/passwd")');
-    }),
-    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
-  );
+    }
+    const largeCode = largeCodeLines.join("\n");
+
+    if (
+      !security.validateCode('const r = await sqlite.core.readQuery("SELECT 1");')
+        .valid
+    ) {
+      throw new Error("Pre-flight validateCode failed");
+    }
+
+    let uncachedSeq = 0;
+    await bench.compare(
+      bench("validateCode() safe short code (cached hit)", () => {
+        security.validateCode(
+          'const result = await sqlite.core.readQuery("SELECT 1");',
+        );
+      }),
+      bench("validateCode() uncached unique short code", () => {
+        security.validateCode(
+          `const r${String(uncachedSeq++)} = await sqlite.core.readQuery("SELECT 1");`,
+        );
+      }),
+      bench("validateCode() safe large code (10KB, cached)", () => {
+        security.validateCode(largeCode);
+      }),
+      bench("validateCode() blocked code (early rejection)", () => {
+        security.validateCode('require("fs").readFileSync("/etc/passwd")');
+      }),
+      { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    await security.close();
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -251,39 +284,44 @@ test("Runtime Security", async ({ bench }) => {
   const rateLimitSecurity = new CodeModeSecurityManager({
     maxExecutionsPerMinute: 1_000_000,
   });
-  const smallPayload = { users: [{ id: 1, name: "test" }] };
-  const mediumPayload = {
-    data: Array.from({ length: 100 }, (_, i) => ({
-      id: i,
-      name: `user_${String(i)}`,
-      email: `user${String(i)}@example.com`,
-    })),
-  };
+  try {
+    const smallPayload = { users: [{ id: 1, name: "test" }] };
+    const mediumPayload = {
+      data: Array.from({ length: 100 }, (_, i) => ({
+        id: i,
+        name: `user_${String(i)}`,
+        email: `user${String(i)}@example.com`,
+      })),
+    };
 
-  if (!(await rateLimitSecurity.checkRateLimit("client-preflight"))) {
-    throw new Error("Pre-flight checkRateLimit failed");
+    if (!(await rateLimitSecurity.checkRateLimit("client-preflight"))) {
+      throw new Error("Pre-flight checkRateLimit failed");
+    }
+
+    await bench.compare(
+      bench("checkRateLimit() awaited throughput", async () => {
+        const allowed = await rateLimitSecurity.checkRateLimit("client-1");
+        if (!allowed) throw new Error("Unexpected rate limit denial");
+      }),
+      bench("sanitizeResult() small payload", () => {
+        security.sanitizeResult(smallPayload);
+      }),
+      bench("sanitizeResult() medium payload (100 rows)", () => {
+        security.sanitizeResult(mediumPayload);
+      }),
+      bench("sanitizeResultWithMeta() medium payload (skipPreStringify)", () => {
+        const { serializedBytes } = security.sanitizeResultWithMeta(
+          mediumPayload,
+          true,
+        );
+        if (serializedBytes === undefined) {
+          throw new Error("Expected serializedBytes");
+        }
+      }),
+      { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    await security.close();
+    await rateLimitSecurity.close();
   }
-
-  await bench.compare(
-    bench("checkRateLimit() awaited throughput", async () => {
-      const allowed = await rateLimitSecurity.checkRateLimit("client-1");
-      if (!allowed) throw new Error("Unexpected rate limit denial");
-    }),
-    bench("sanitizeResult() small payload", () => {
-      security.sanitizeResult(smallPayload);
-    }),
-    bench("sanitizeResult() medium payload (100 rows)", () => {
-      security.sanitizeResult(mediumPayload);
-    }),
-    bench("sanitizeResultWithMeta() medium payload (skipPreStringify)", () => {
-      const { serializedBytes } = security.sanitizeResultWithMeta(
-        mediumPayload,
-        true,
-      );
-      if (serializedBytes === undefined) {
-        throw new Error("Expected serializedBytes");
-      }
-    }),
-    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
-  );
 });

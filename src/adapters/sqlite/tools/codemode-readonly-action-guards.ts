@@ -13,6 +13,8 @@
  */
 
 import { normalizeParams } from "../../../codemode/normalization/index.js";
+import { isTrustedRpcInvocation } from "../../../codemode/api-binding-helpers.js";
+import { PreNormalizedInvocation } from "../../../codemode/pre-normalized.js";
 import { createReadonlyViolationResponse } from "../../../codemode/readonly-context.js";
 import { unquoteIdentifier } from "../../../utils/identifiers.js";
 import { isRecord } from "../../../utils/type-guards.js";
@@ -32,6 +34,7 @@ export function createWalReadonlyGuard(
   groupName = "admin",
 ): (...args: unknown[]) => Promise<unknown> {
   return (...rawArgs: unknown[]) => {
+    const isRpcTrusted = isTrustedRpcInvocation();
     let normalizedParams: unknown;
     try {
       normalizedParams = normalizeParams(methodName, rawArgs, groupName) ?? {};
@@ -53,7 +56,9 @@ export function createWalReadonlyGuard(
     }
 
     if (originalMethod !== undefined) {
-      return originalMethod(...rawArgs);
+      return originalMethod(
+        new PreNormalizedInvocation(normalizedParams, isRpcTrusted),
+      );
     }
     return Promise.resolve(fallbackGuard(...rawArgs));
   };
@@ -66,6 +71,7 @@ export function createSpatialiteIndexReadonlyGuard(
   groupName = "geo",
 ): (...args: unknown[]) => Promise<unknown> {
   return (...rawArgs: unknown[]) => {
+    const isRpcTrusted = isTrustedRpcInvocation();
     let normalizedParams: unknown;
     try {
       normalizedParams = normalizeParams(methodName, rawArgs, groupName) ?? {};
@@ -87,7 +93,9 @@ export function createSpatialiteIndexReadonlyGuard(
     }
 
     if (originalMethod !== undefined) {
-      return originalMethod(...rawArgs);
+      return originalMethod(
+        new PreNormalizedInvocation(normalizedParams, isRpcTrusted),
+      );
     }
     return Promise.resolve(fallbackGuard(...rawArgs));
   };
@@ -100,6 +108,7 @@ export function createMigrationRollbackReadonlyGuard(
   groupName = "migration",
 ): (...args: unknown[]) => Promise<unknown> {
   return (...rawArgs: unknown[]) => {
+    const isRpcTrusted = isTrustedRpcInvocation();
     let normalizedParams: unknown;
     try {
       normalizedParams = normalizeParams(methodName, rawArgs, groupName) ?? {};
@@ -114,7 +123,9 @@ export function createMigrationRollbackReadonlyGuard(
     }
 
     if (originalMethod !== undefined) {
-      return originalMethod(...rawArgs);
+      return originalMethod(
+        new PreNormalizedInvocation(normalizedParams, isRpcTrusted),
+      );
     }
     return Promise.resolve(fallbackGuard(...rawArgs));
   };

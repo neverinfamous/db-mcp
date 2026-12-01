@@ -60,6 +60,7 @@ interface CacheEntry {
 export class SchemaManager {
   private metadataCache = new Map<string, CacheEntry>();
   private cacheTtlMs: number;
+  private lastCacheKey: string | undefined = undefined;
 
   constructor(private executor: QueryExecutor) {
     this.cacheTtlMs = parseCacheTtlMs(process.env["METADATA_CACHE_TTL_MS"]);
@@ -79,14 +80,20 @@ export class SchemaManager {
       Date.now() - entry.timestamp >= this.cacheTtlMs
     ) {
       this.metadataCache.delete(key);
+      if (this.lastCacheKey === key) {
+        this.lastCacheKey = undefined;
+      }
       metrics.recordCacheEviction();
       metrics.recordCacheMiss();
       metrics.setCacheItems(this.metadataCache.size);
       return undefined;
     }
-    // Refresh LRU order on hit
-    this.metadataCache.delete(key);
-    this.metadataCache.set(key, entry);
+    // Refresh LRU order on hit only when not already most-recent
+    if (this.lastCacheKey !== key) {
+      this.metadataCache.delete(key);
+      this.metadataCache.set(key, entry);
+      this.lastCacheKey = key;
+    }
     metrics.recordCacheHit();
     return entry.value;
   }
@@ -101,10 +108,14 @@ export class SchemaManager {
       const oldest = this.metadataCache.keys().next();
       if (!oldest.done) {
         this.metadataCache.delete(oldest.value);
+        if (this.lastCacheKey === oldest.value) {
+          this.lastCacheKey = undefined;
+        }
         metrics.recordCacheEviction();
       }
     }
     this.metadataCache.set(key, { value, timestamp: Date.now() });
+    this.lastCacheKey = key;
     metrics.setCacheItems(this.metadataCache.size);
   }
 
@@ -114,6 +125,7 @@ export class SchemaManager {
   clearCache(): void {
     const evicted = this.metadataCache.size;
     this.metadataCache.clear();
+    this.lastCacheKey = undefined;
     if (evicted > 0) {
       metrics.recordCacheEviction(evicted);
       metrics.setCacheItems(0);
@@ -150,6 +162,7 @@ export class SchemaManager {
     this.metadataCache.delete("schema");
     this.metadataCache.delete("raw_tables");
     this.metadataCache.delete("all_indexes");
+    this.lastCacheKey = undefined;
 
     const evicted = sizeBefore - this.metadataCache.size;
     if (evicted > 0) {

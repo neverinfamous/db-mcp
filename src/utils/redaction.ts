@@ -66,7 +66,19 @@ export function scanSqlStringLiterals(
   masked: string;
   hasUnterminatedQuote: boolean;
 } {
+  if (
+    !text.includes("'") &&
+    !text.includes('"') &&
+    !text.includes("`") &&
+    !text.includes("[") &&
+    !text.includes("--") &&
+    !text.includes("/*")
+  ) {
+    return { masked: text, hasUnterminatedQuote: false };
+  }
+
   let out = "";
+  let segmentStart = 0;
   let i = 0;
   let hasUnterminatedQuote = false;
 
@@ -76,9 +88,7 @@ export function scanSqlStringLiterals(
 
     if (ch === "-" && next === "-") {
       const nl = text.indexOf("\n", i + 2);
-      const end = nl === -1 ? text.length : nl + 1;
-      out += text.slice(i, end);
-      i = end;
+      i = nl === -1 ? text.length : nl + 1;
       continue;
     }
 
@@ -86,22 +96,26 @@ export function scanSqlStringLiterals(
       const close = text.indexOf("*/", i + 2);
       if (close === -1) {
         hasUnterminatedQuote = true;
-        out += text.slice(i);
         break;
       }
-      out += text.slice(i, close + 2);
       i = close + 2;
       continue;
     }
 
-    if (ch === '"' || ch === "`" || ch === "'") {
+    if (ch === "'" || ch === '"' || ch === "`") {
       const closeIdx = findClosingDoubledQuote(text, i, ch);
       if (closeIdx === -1) {
         hasUnterminatedQuote = true;
-        out += ch === "'" && maskUnterminated ? "'***'" : text.slice(i);
+        if (ch === "'" && maskUnterminated) {
+          out += text.slice(segmentStart, i) + "'***'";
+          segmentStart = text.length;
+        }
         break;
       }
-      out += ch === "'" ? "'***'" : text.slice(i, closeIdx + 1);
+      if (ch === "'") {
+        out += text.slice(segmentStart, i) + "'***'";
+        segmentStart = closeIdx + 1;
+      }
       i = closeIdx + 1;
       continue;
     }
@@ -110,18 +124,21 @@ export function scanSqlStringLiterals(
       const close = text.indexOf("]", i + 1);
       if (close === -1) {
         hasUnterminatedQuote = true;
-        out += text.slice(i);
         break;
       }
-      out += text.slice(i, close + 1);
       i = close + 1;
       continue;
     }
 
-    out += ch ?? "";
     i++;
   }
 
+  if (segmentStart === 0) {
+    return { masked: text, hasUnterminatedQuote };
+  }
+  if (segmentStart < text.length) {
+    out += text.slice(segmentStart);
+  }
   return { masked: out, hasUnterminatedQuote };
 }
 

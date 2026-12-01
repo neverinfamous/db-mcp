@@ -116,6 +116,118 @@ function sanitizeStringValue(value: string): string {
   return sanitized;
 }
 
+function sanitizeKey(key: string): string {
+  return key.includes("<") || key.includes("[") ? sanitizeStringValue(key) : key;
+}
+
+function setSanitizedProp(
+  target: Record<string, unknown>,
+  key: string,
+  val: unknown,
+): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, "__proto__", {
+      value: val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    target[key] = val;
+  }
+}
+
+function sanitizeArrayValue(
+  arr: unknown[],
+  seen: WeakSet<object>,
+  depth: number,
+  budget: { remaining: number },
+): unknown {
+  if (seen.has(arr)) {
+    return "[Circular]";
+  }
+  seen.add(arr);
+  try {
+    let copy: unknown[] | undefined;
+    for (let i = 0; i < arr.length; i++) {
+      const origItem: unknown = arr[i];
+      const sanitizedItem = sanitizePromptInjectionInner(
+        origItem,
+        seen,
+        depth + 1,
+        budget,
+      );
+      if (copy !== undefined) {
+        copy.push(sanitizedItem);
+      } else if (!Object.is(sanitizedItem, origItem)) {
+        copy = arr.slice(0, i);
+        copy.push(sanitizedItem);
+      }
+    }
+    return copy ?? arr;
+  } finally {
+    seen.delete(arr);
+  }
+}
+
+function copyUnchangedPrefix(
+  obj: object,
+  keys: readonly string[],
+  count: number,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (let j = 0; j < count; j++) {
+    const prevKey = keys[j];
+    if (prevKey !== undefined) {
+      setSanitizedProp(result, prevKey, Reflect.get(obj, prevKey));
+    }
+  }
+  return result;
+}
+
+function sanitizeRecordValue(
+  obj: object,
+  seen: WeakSet<object>,
+  depth: number,
+  budget: { remaining: number },
+): unknown {
+  if (seen.has(obj)) {
+    return "[Circular]";
+  }
+  seen.add(obj);
+  try {
+    const keys = Object.keys(obj);
+    let result: Record<string, unknown> | undefined;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === undefined) continue;
+      const origVal: unknown = Reflect.get(obj, key);
+      const finalKey = sanitizeKey(key);
+      const sanitizedVal = sanitizePromptInjectionInner(
+        origVal,
+        seen,
+        depth + 1,
+        budget,
+      );
+      if (result === undefined && finalKey === key && Object.is(sanitizedVal, origVal)) {
+        continue;
+      }
+      result ??= copyUnchangedPrefix(obj, keys, i);
+      setSanitizedProp(result, finalKey, sanitizedVal);
+    }
+    if (result === undefined) {
+      return obj;
+    }
+    const proto: unknown = Object.getPrototypeOf(obj);
+    if (proto !== Object.prototype && typeof proto === "object") {
+      Object.setPrototypeOf(result, proto);
+    }
+    return result;
+  } finally {
+    seen.delete(obj);
+  }
+}
+
 function sanitizePromptInjectionInner(
   value: unknown,
   seen: WeakSet<object>,
@@ -132,20 +244,9 @@ function sanitizePromptInjectionInner(
     return sanitizeStringValue(value);
   }
   if (Array.isArray(value)) {
-    if (seen.has(value)) {
-      return "[Circular]";
-    }
-    seen.add(value);
-    try {
-      return value.map((item) =>
-        sanitizePromptInjectionInner(item, seen, depth + 1, budget),
-      );
-    } finally {
-      seen.delete(value);
-    }
+    return sanitizeArrayValue(value, seen, depth, budget);
   }
   if (value !== null && typeof value === "object") {
-    // Skip binary data and dates
     if (
       value instanceof Date ||
       value instanceof Uint8Array ||
@@ -154,47 +255,7 @@ function sanitizePromptInjectionInner(
     ) {
       return value;
     }
-
-    if (seen.has(value)) {
-      return "[Circular]";
-    }
-    seen.add(value);
-    try {
-      const result: Record<string, unknown> = {};
-      for (const key of Object.keys(value)) {
-        const sanitizedKey = sanitizePromptInjectionInner(
-          key,
-          seen,
-          depth + 1,
-          budget,
-        );
-        const finalKey = typeof sanitizedKey === "string" ? sanitizedKey : key;
-        const sanitizedVal = sanitizePromptInjectionInner(
-          Reflect.get(value, key),
-          seen,
-          depth + 1,
-          budget,
-        );
-        if (finalKey === "__proto__") {
-          Object.defineProperty(result, "__proto__", {
-            value: sanitizedVal,
-            enumerable: true,
-            writable: true,
-            configurable: true,
-          });
-        } else {
-          result[finalKey] = sanitizedVal;
-        }
-      }
-      // Preserve non-Object.prototype prototypes (class instances, null-proto maps) without deoptimizing plain POJOs
-      const proto: unknown = Object.getPrototypeOf(value);
-      if (proto !== Object.prototype && typeof proto === "object") {
-        Object.setPrototypeOf(result, proto);
-      }
-      return result;
-    } finally {
-      seen.delete(value);
-    }
+    return sanitizeRecordValue(value, seen, depth, budget);
   }
   return value;
 }

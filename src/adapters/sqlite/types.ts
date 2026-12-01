@@ -6,7 +6,6 @@
  */
 
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
-import { isRecord } from "../../utils/type-guards.js";
 import { setSafeOwnProp } from "../sqlite-helpers.js";
 
 // =============================================================================
@@ -184,25 +183,43 @@ function shouldOverrideAlias(
   );
 }
 
-export function resolveAliases(
-  params: unknown,
-  aliasMap: Record<string, string> = {},
-): unknown {
-  if (typeof params !== "object" || params === null || Array.isArray(params)) {
-    return params;
+function applyExplicitAliases(
+  obj: Record<string, unknown>,
+  aliasMap: Record<string, string>,
+  moveAliases: boolean,
+): void {
+  const presentPairs: [string, string][] = [];
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (shouldOverrideAlias(obj, alias, canonical)) {
+      obj[canonical] = obj[alias];
+    }
+    if (
+      moveAliases &&
+      alias !== canonical &&
+      !FORBIDDEN_ALIAS_KEYS.has(alias) &&
+      !FORBIDDEN_ALIAS_KEYS.has(canonical) &&
+      Object.hasOwn(obj, alias) &&
+      obj[alias] !== undefined
+    ) {
+      presentPairs.push([alias, canonical]);
+    }
   }
-  if (
-    params instanceof Set ||
-    Object.prototype.toString.call(params) === "[object Set]" ||
-    ArrayBuffer.isView(params) ||
-    params instanceof ArrayBuffer
-  ) {
-    return params;
+  for (const [alias, canonical] of presentPairs) {
+    const canonicalVal = Object.hasOwn(obj, canonical)
+      ? obj[canonical]
+      : undefined;
+    if (
+      Object.is(obj[alias], canonicalVal) ||
+      (obj[alias] === null &&
+        canonicalVal !== undefined &&
+        canonicalVal !== null)
+    ) {
+      Reflect.deleteProperty(obj, alias);
+    }
   }
+}
 
-  const obj = copyAliasRecord(params);
-
-  // 1. Universal explicit alias: snake_case to camelCase
+function normalizeSnakeCaseKeys(obj: Record<string, unknown>): void {
   for (const key of Object.keys(obj)) {
     if (!key.includes("_")) continue;
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
@@ -218,52 +235,47 @@ export function resolveAliases(
       obj[camelKey] = obj[key];
     }
   }
+}
 
-  // 2. Explicit aliasMap (legacy support)
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (shouldOverrideAlias(obj, alias, canonical)) {
-      obj[canonical] = obj[alias];
-    }
+function resolveAliasesInternal(
+  params: unknown,
+  aliasMap: Record<string, string>,
+  moveAliases: boolean,
+): unknown {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    return params;
   }
+  if (
+    params instanceof Set ||
+    Object.prototype.toString.call(params) === "[object Set]" ||
+    ArrayBuffer.isView(params) ||
+    params instanceof ArrayBuffer
+  ) {
+    return params;
+  }
+
+  const obj = copyAliasRecord(params);
+  normalizeSnakeCaseKeys(obj);
+  applyExplicitAliases(obj, aliasMap, moveAliases);
   return obj;
+}
+
+export function resolveAliases(
+  params: unknown,
+  aliasMap: Record<string, string> = {},
+): unknown {
+  return resolveAliasesInternal(params, aliasMap, false);
 }
 
 /**
  * Like {@link resolveAliases}, but *moves* (rather than copies) each alias
- * onto its canonical key: once the canonical field holds the alias value,
- * the alias key is removed. This prevents Zod from reporting the same
- * invalid value twice (e.g. `viewName: …; view: …` for `{ view: 42 }`).
- *
- * Alias keys whose value differs from the canonical field are kept so that
- * explicitly conflicting/invalid alias input still surfaces in validation.
+ * onto its canonical key in a single object pass without a second clone.
  */
 export function resolveAliasesMoved(
   params: unknown,
   aliasMap: Record<string, string> = {},
 ): unknown {
-  const resolved = resolveAliases(params, aliasMap);
-  if (!isRecord(resolved)) {
-    return resolved;
-  }
-  const obj: Record<string, unknown> = { ...resolved };
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (FORBIDDEN_ALIAS_KEYS.has(alias) || FORBIDDEN_ALIAS_KEYS.has(canonical)) {
-      continue;
-    }
-    if (
-      alias !== canonical &&
-      Object.hasOwn(obj, alias) &&
-      obj[alias] !== undefined &&
-      (Object.is(obj[alias], Object.hasOwn(obj, canonical) ? obj[canonical] : undefined) ||
-        (obj[alias] === null &&
-          Object.hasOwn(obj, canonical) &&
-          obj[canonical] !== undefined &&
-          obj[canonical] !== null))
-    ) {
-      Reflect.deleteProperty(obj, alias);
-    }
-  }
-  return obj;
+  return resolveAliasesInternal(params, aliasMap, true);
 }
 
 // Core Tool Schemas

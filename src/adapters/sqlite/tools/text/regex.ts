@@ -38,7 +38,11 @@ import {
   parseRegexMatchInput,
   resolveRegexTarget,
 } from "./regex-target.js";
-import { executeRegexSafely } from "./regex-vm-helpers.js";
+import {
+  createRegexVmSession,
+  executeRegexSafely,
+  type RegexVmSession,
+} from "./regex-vm-helpers.js";
 
 export { createTextSplitTool } from "./split.js";
 export { executeRegexSafely };
@@ -69,6 +73,7 @@ interface RegexChunkQueryConfig {
   hasWhere: boolean;
   rowidCol: string | null;
   rowidAlias: string;
+  vmSession: RegexVmSession;
 }
 
 interface RegexChunkState {
@@ -143,14 +148,11 @@ async function prepareRegexChunkConfig(
   input.column = resolved.column;
   const { tableCheck, resolvedCol } = resolved;
 
-  executeRegexSafely(
+  const vmSession = createRegexVmSession(
     input.pattern,
-    [],
     operation,
     input.groupIndex ?? 0,
-    1,
     input.flags ?? "",
-    input.invertMatch ?? false,
   );
 
   const table = formatRegexTable(input.table, tableCheck);
@@ -210,7 +212,129 @@ async function prepareRegexChunkConfig(
     hasWhere,
     rowidCol,
     rowidAlias,
+    vmSession,
   };
+}
+
+interface RegexChunkCursor {
+  useKeyset: boolean;
+  lastRowid: number | undefined;
+  currentSqlOffset: number;
+}
+
+function collectMatchedRegexRows(
+  cfg: RegexChunkQueryConfig,
+  state: RegexChunkState,
+  rawRows: Record<string, unknown>[],
+): void {
+  const values = extractCellStringValues(
+    rawRows,
+    cfg.colName,
+    cfg.regexColAlias,
+  );
+  const remainingNeeded = state.totalMatchesNeeded - state.matchesFound;
+  const evalResults = cfg.vmSession.evaluateChunk(
+    values,
+    remainingNeeded,
+    cfg.input.invertMatch ?? false,
+    Math.min(1000, Math.max(10, state.deadlineMs - Date.now())),
+  );
+
+  for (let i = 0; i < rawRows.length; i++) {
+    if (state.matchesFound >= state.totalMatchesNeeded) break;
+    const evalItem = evalResults[i];
+    const row = rawRows[i];
+    const isHit =
+      cfg.operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
+    if (!isHit || !row) continue;
+
+    state.matchesFound++;
+    if (state.matchesFound > state.targetOffset) {
+      state.matches.push(
+        cleanMatchedRegexRow(
+          row,
+          evalItem,
+          cfg.colName,
+          cfg.regexColAlias,
+          cfg.existingColumns,
+          cfg.operation,
+        ),
+      );
+    }
+  }
+}
+
+async function executeNextRegexChunk(
+  adapter: SqliteAdapter,
+  cfg: RegexChunkQueryConfig,
+  state: RegexChunkState,
+  cursor: RegexChunkCursor,
+): Promise<void> {
+  if (state.matchesFound >= state.totalMatchesNeeded) {
+    return;
+  }
+  if (state.deadlineMs - Date.now() <= 0) {
+    throw new TimeoutError(
+      "Regex operation exceeded 5000ms cumulative time budget",
+      "REGEX_TIMEOUT",
+    );
+  }
+
+  let chunkSql: string;
+  let chunkParams: unknown[];
+  if (cursor.useKeyset && cfg.rowidCol !== null) {
+    if (cursor.lastRowid !== undefined) {
+      const connector = cfg.hasWhere ? " AND" : " WHERE";
+      chunkSql = `${cfg.sql}${connector} ${cfg.rowidCol} > ? ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+      chunkParams = [...cfg.queryParams, cursor.lastRowid];
+    } else {
+      chunkSql = `${cfg.sql} ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+      chunkParams = cfg.queryParams;
+    }
+  } else {
+    chunkSql = `${cfg.sql} LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(cursor.currentSqlOffset)}`;
+    chunkParams = cfg.queryParams;
+  }
+
+  let rawRows: Record<string, unknown>[];
+  try {
+    const result = await adapter.executeReadQuery(chunkSql, chunkParams);
+    rawRows = result.rows ?? [];
+  } catch (err: unknown) {
+    if (
+      cursor.useKeyset &&
+      cursor.lastRowid === undefined &&
+      cfg.rowidCol !== null &&
+      isMissingRowidError(err, cfg.rowidCol)
+    ) {
+      cursor.useKeyset = false;
+      return executeNextRegexChunk(adapter, cfg, state, cursor);
+    }
+    throw err;
+  }
+
+  if (rawRows.length === 0) {
+    return;
+  }
+
+  const lastRow = rawRows[rawRows.length - 1];
+  const nextRowidVal = lastRow?.[cfg.rowidAlias];
+  collectMatchedRegexRows(cfg, state, rawRows);
+
+  if (rawRows.length < REGEX_CHUNK_SIZE) {
+    return;
+  }
+  cursor.currentSqlOffset += rawRows.length;
+  if (
+    cursor.useKeyset &&
+    typeof nextRowidVal === "number" &&
+    Number.isSafeInteger(nextRowidVal)
+  ) {
+    cursor.lastRowid = nextRowidVal;
+  } else {
+    cursor.useKeyset = false;
+  }
+  return executeNextRegexChunk(adapter, cfg, state, cursor);
 }
 
 async function runChunkedRegexOperation(
@@ -242,113 +366,11 @@ async function runChunkedRegexOperation(
     deadlineMs: Date.now() + 5_000,
   };
 
-  let useKeyset = cfg.rowidCol !== null;
-  let lastRowid: number | undefined;
-  let currentSqlOffset = 0;
-
-  while (state.matchesFound < state.totalMatchesNeeded) {
-    const remainingBudgetMs = state.deadlineMs - Date.now();
-    if (remainingBudgetMs <= 0) {
-      throw new TimeoutError(
-        "Regex operation exceeded 5000ms cumulative time budget",
-        "REGEX_TIMEOUT",
-      );
-    }
-
-    let chunkSql: string;
-    let chunkParams: unknown[];
-    if (useKeyset && cfg.rowidCol !== null) {
-      if (lastRowid !== undefined) {
-        const connector = cfg.hasWhere ? " AND" : " WHERE";
-        chunkSql = `${cfg.sql}${connector} ${cfg.rowidCol} > ? ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
-        chunkParams = [...cfg.queryParams, lastRowid];
-      } else {
-        chunkSql = `${cfg.sql} ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
-        chunkParams = cfg.queryParams;
-      }
-    } else {
-      chunkSql = `${cfg.sql} LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(currentSqlOffset)}`;
-      chunkParams = cfg.queryParams;
-    }
-
-    let rawRows: Record<string, unknown>[];
-    try {
-      const result = await adapter.executeReadQuery(chunkSql, chunkParams);
-      rawRows = result.rows ?? [];
-    } catch (err: unknown) {
-      if (
-        useKeyset &&
-        lastRowid === undefined &&
-        cfg.rowidCol !== null &&
-        isMissingRowidError(err, cfg.rowidCol)
-      ) {
-        useKeyset = false;
-        continue;
-      }
-      throw err;
-    }
-
-    if (rawRows.length === 0) {
-      break;
-    }
-
-    const lastRow = rawRows[rawRows.length - 1];
-    const nextRowidVal = lastRow?.[cfg.rowidAlias];
-
-    const values = extractCellStringValues(
-      rawRows,
-      cfg.colName,
-      cfg.regexColAlias,
-    );
-    const remainingNeeded = state.totalMatchesNeeded - state.matchesFound;
-    const evalResults = executeRegexSafely(
-      cfg.input.pattern,
-      values,
-      cfg.operation,
-      cfg.input.groupIndex ?? 0,
-      remainingNeeded,
-      cfg.input.flags ?? "",
-      cfg.input.invertMatch ?? false,
-      Math.min(1000, Math.max(10, state.deadlineMs - Date.now())),
-    );
-
-    for (let i = 0; i < rawRows.length; i++) {
-      if (state.matchesFound >= state.totalMatchesNeeded) break;
-      const evalItem = evalResults[i];
-      const row = rawRows[i];
-      const isHit =
-        cfg.operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
-      if (!isHit || !row) continue;
-
-      state.matchesFound++;
-      if (state.matchesFound > state.targetOffset) {
-        state.matches.push(
-          cleanMatchedRegexRow(
-            row,
-            evalItem,
-            cfg.colName,
-            cfg.regexColAlias,
-            cfg.existingColumns,
-            cfg.operation,
-          ),
-        );
-      }
-    }
-
-    if (rawRows.length < REGEX_CHUNK_SIZE) {
-      break;
-    }
-    currentSqlOffset += rawRows.length;
-    if (
-      useKeyset &&
-      typeof nextRowidVal === "number" &&
-      Number.isSafeInteger(nextRowidVal)
-    ) {
-      lastRowid = nextRowidVal;
-    } else {
-      useKeyset = false;
-    }
-  }
+  await executeNextRegexChunk(adapter, cfg, state, {
+    useKeyset: cfg.rowidCol !== null,
+    lastRowid: undefined,
+    currentSqlOffset: 0,
+  });
 
   return {
     success: true,

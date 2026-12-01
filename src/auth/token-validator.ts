@@ -115,7 +115,7 @@ export class TokenValidator {
       // Extract and normalize claims
       const claims = this.extractClaims(payload);
 
-      logger.info(`Token validated for subject: ${claims.sub}`, {
+      logger.debug(`Token validated for subject: ${claims.sub}`, {
         code: "AUTH_TOKEN_VALID",
         sub: claims.sub,
         scopes: claims.scopes.length,

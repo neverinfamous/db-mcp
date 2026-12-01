@@ -17,6 +17,7 @@ import {
   PermissionError,
 } from "../../../../utils/errors/index.js";
 import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
+import { consumePreResolvedPragmaIntent } from "../../../../codemode/pre-normalized.js";
 import {
   PragmaSettingsOutputSchema,
   PragmaSettingsSchema,
@@ -193,11 +194,13 @@ async function handlePragmaSettings(
 ): Promise<unknown> {
   let resolvedCanonicalPragma: string | undefined;
   try {
-    const intent = await resolvePragmaSettingsIntent(
-      params,
-      adapter,
-      context.isCodeMode === true,
-    );
+    const intent =
+      consumePreResolvedPragmaIntent(params) ??
+      (await resolvePragmaSettingsIntent(
+        params,
+        adapter,
+        context.isCodeMode === true,
+      ));
     resolvedCanonicalPragma = intent.canonicalPragma;
 
     if (context.readonly === true && intent.isMutating) {

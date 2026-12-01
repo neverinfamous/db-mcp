@@ -53,6 +53,19 @@ function validateVerifyFileStats(
   resolvedPath: string,
   backupPath: string,
 ): { ok: true; fileStat: fs.Stats | undefined } | { ok: false; errorResponse: Record<string, unknown> } {
+  // [INVARIANT] Single-shot pre-flight checks keep sync `node:fs` (`existsSync`/`statSync`)
+  // because `verify.test.ts` mocks `fs.existsSync`/`fs.statSync` directly.
+  if (!fs.existsSync(resolvedPath)) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(`Backup file not found: ${backupPath}`, "FILE_NOT_FOUND"),
+        ),
+        backupPath,
+      },
+    };
+  }
   const fileStat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
   if (!fileStat) {
     return {
@@ -132,8 +145,11 @@ function resolveVerifyAllowedPath(
       },
     };
   }
+  // [INVARIANT] Live `fs.lstatSync` is contractually asserted by restore-verify hardening tests.
   const rawLstats = fs.lstatSync(unresolvedTarget, { throwIfNoEntry: false });
-  const realLstats = fs.lstatSync(pathCheck.resolvedPath, { throwIfNoEntry: false });
+  const realLstats = fs.lstatSync(pathCheck.resolvedPath, {
+    throwIfNoEntry: false,
+  });
   if (rawLstats?.isSymbolicLink() || realLstats?.isSymbolicLink()) {
     return {
       ok: false,
