@@ -125,6 +125,7 @@ export function normalizeExpressionTableReferences(
     const t3 = tokens[k + 3];
     const t4 = tokens[k + 4];
     if (
+      tokens[k - 1]?.text !== "." &&
       t0?.isIdent === true &&
       t1?.text === "." &&
       t2?.isIdent === true &&

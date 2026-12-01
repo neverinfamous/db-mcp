@@ -7,6 +7,7 @@
 
 import { ValidationError } from "../utils/errors/index.js";
 import { getAuthContext } from "../auth/auth-context.js";
+import { trimSpacesAndSemicolons } from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
 import {
   scanSqlCommentsAndLiterals,
@@ -51,14 +52,31 @@ function assertNoBlockedPragmas(strippedCommentsOnly: string): void {
   }
 }
 
+const MAX_STACKED_PEG_LEN = 2048;
+
 function checkStackedStatements(rootStmt: string): boolean {
   // [INVARIANT]: `strippedAll` has already removed all string literals, quoted
   // identifiers, and SQL comments, and `rootStmt` stripped leading semicolons.
   // SQLite statements cannot be stacked without an internal `;` token, so skip
-  // the expensive PEG `sqliteParser` pass when no internal semicolon exists.
-  const hasInternalSemicolon = rootStmt.replace(/[;\s]+$/, "").includes(";");
+  // stacked checks when no internal semicolon exists.
+  const hasInternalSemicolon = trimSpacesAndSemicolons(rootStmt).includes(";");
   if (!hasInternalSemicolon) {
     return false;
+  }
+
+  if (isSingleCreateTriggerStatement(rootStmt)) {
+    return false;
+  }
+
+  if (MULTIPLE_STMT_PATTERN.test(rootStmt)) {
+    throw new ValidationError(
+      "Multiple stacked statements are not allowed.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+
+  if (rootStmt.length > MAX_STACKED_PEG_LEN) {
+    return true;
   }
 
   let ast: unknown = null;
@@ -79,16 +97,6 @@ function checkStackedStatements(rootStmt: string): boolean {
     return false;
   }
 
-  if (
-    parseError &&
-    !isSingleCreateTriggerStatement(rootStmt) &&
-    MULTIPLE_STMT_PATTERN.test(rootStmt)
-  ) {
-    throw new ValidationError(
-      "Multiple stacked statements are not allowed.",
-      "DB_DANGEROUS_PATTERN",
-    );
-  }
   return parseError;
 }
 

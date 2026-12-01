@@ -57,6 +57,8 @@ export function parseLeadingStatement(sql: string): LeadingStatement | undefined
     return { variant: kwMatch[1].toLowerCase() };
   }
 
+  if (sql.length > 2048) return undefined;
+
   const ast = SqlAstSchema.safeParse(sqliteParser(sql));
   if (!ast.success) return undefined;
   const first = LeadingStatementSchema.safeParse(ast.data.statement?.[0]);

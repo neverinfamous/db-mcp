@@ -122,35 +122,57 @@ function stepOutsideScanState(
   return { handled: true, advance: 1, out: ch };
 }
 
-function flushStatementAtSemicolon(
-  sql: string,
-  stmtStart: number,
-  semicolonIdx: number,
-  statements: string[],
-): number {
-  const currentAnalyzed = stripCommentsAndLiterals(
-    sql.substring(stmtStart, semicolonIdx),
-  ).trim();
-  const isTriggerBody =
-    /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(currentAnalyzed) &&
-    /\bBEGIN\b/i.test(currentAnalyzed);
+interface SplitScanMeta {
+  parenDepth: number;
+  blockDepth: number;
+  headerWords: string[];
+  sawTriggerEnd: boolean;
+}
 
-  if (isTriggerBody) {
-    if (!/(?:;|\bBEGIN)\s*END$/i.test(currentAnalyzed)) {
-      return stmtStart;
-    }
-    const trimmed = sql.substring(stmtStart, semicolonIdx + 1).trim();
-    if (trimmed.length > 0) {
-      statements.push(trimmed);
-    }
-    return semicolonIdx + 1;
-  }
+function createSplitScanMeta(): SplitScanMeta {
+  return {
+    parenDepth: 0,
+    blockDepth: 0,
+    headerWords: [],
+    sawTriggerEnd: false,
+  };
+}
 
-  const trimmed = sql.substring(stmtStart, semicolonIdx).trim();
-  if (trimmed.length > 0) {
-    statements.push(trimmed);
+function isRiskIdentChar(cc: number): boolean {
+  return (
+    (cc >= 65 && cc <= 90) ||
+    (cc >= 97 && cc <= 122) ||
+    (cc >= 48 && cc <= 57) ||
+    cc === 95
+  );
+}
+
+function isRiskTriggerHeader(words: readonly string[]): boolean {
+  return (
+    words[0] === "CREATE" &&
+    (words[1] === "TRIGGER" ||
+      ((words[1] === "TEMP" || words[1] === "TEMPORARY") &&
+        words[2] === "TRIGGER"))
+  );
+}
+
+function applyRiskSplitWord(meta: SplitScanMeta, word: string): void {
+  if (meta.headerWords.length < 3 && meta.parenDepth === 0) {
+    meta.headerWords.push(word);
   }
-  return semicolonIdx + 1;
+  if (!isRiskTriggerHeader(meta.headerWords) || meta.parenDepth > 0) {
+    return;
+  }
+  if (word === "BEGIN") {
+    meta.blockDepth++;
+  } else if (word === "CASE" && meta.blockDepth > 0) {
+    meta.blockDepth++;
+  } else if (word === "END" && meta.blockDepth > 0) {
+    meta.blockDepth--;
+    if (meta.blockDepth === 0) {
+      meta.sawTriggerEnd = true;
+    }
+  }
 }
 
 // =============================================================================
@@ -160,7 +182,8 @@ function flushStatementAtSemicolon(
 export function splitSqlStatements(sql: string): string[] {
   const statements: string[] = [];
   let stmtStart = 0;
-  const state = createSqlScanState();
+  let state = createSqlScanState();
+  let meta = createSplitScanMeta();
 
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i] ?? "";
@@ -170,9 +193,31 @@ export function splitSqlStatements(sql: string): string[] {
       i += inside.advance - 1;
       continue;
     }
-    if (ch === ";") {
-      stmtStart = flushStatementAtSemicolon(sql, stmtStart, i, statements);
+    if (ch === ";" && meta.blockDepth === 0) {
+      const endIdx = meta.sawTriggerEnd ? i + 1 : i;
+      const trimmed = sql.substring(stmtStart, endIdx).trim();
+      if (trimmed.length > 0) {
+        statements.push(trimmed);
+      }
+      stmtStart = i + 1;
+      state = createSqlScanState();
+      meta = createSplitScanMeta();
       continue;
+    }
+    const cc = ch.charCodeAt(0);
+    if (isRiskIdentChar(cc)) {
+      let end = i + 1;
+      while (end < sql.length && isRiskIdentChar(sql.charCodeAt(end))) {
+        end++;
+      }
+      applyRiskSplitWord(meta, sql.slice(i, end).toUpperCase());
+      i = end - 1;
+      continue;
+    }
+    if (ch === "(") {
+      meta.parenDepth++;
+    } else if (ch === ")" && meta.parenDepth > 0) {
+      meta.parenDepth--;
     }
     const outside = stepOutsideScanState(ch, nextCh, state);
     i += outside.advance - 1;

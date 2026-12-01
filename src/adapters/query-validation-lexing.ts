@@ -41,6 +41,62 @@ export {
   UNSAFE_PATTERN,
 };
 
+const COLUMN_END_PREDECESSOR_WORDS = new Set([
+  "CASE", "WHEN", "THEN", "ELSE", "AND", "OR", "NOT", "IS", "IN", "LIKE", "GLOB", "BETWEEN",
+]);
+
+function isTriggerIdentChar(cc: number): boolean {
+  return (cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || (cc >= 48 && cc <= 57) || cc === 95;
+}
+
+function hasSingleBalancedTriggerBody(rootStmt: string): boolean {
+  let parenDepth = 0;
+  let inTriggerBody = false;
+  let caseDepth = 0;
+  let sawTriggerEnd = false;
+  let sawSemiOrBeginBeforeEnd = false;
+  let prevAllowsColumnEnd = false;
+  const len = rootStmt.length;
+  for (let i = 0; i < len; ) {
+    const cc = rootStmt.charCodeAt(i);
+    if (cc === 32 || (cc >= 9 && cc <= 13)) { i++; continue; }
+    const ch = rootStmt[i] ?? "";
+    if (sawTriggerEnd) { if (ch !== ";") return false; i++; continue; }
+    if (isTriggerIdentChar(cc)) {
+      let end = i + 1;
+      while (end < len && isTriggerIdentChar(rootStmt.charCodeAt(end))) end++;
+      const word = rootStmt.slice(i, end).toUpperCase();
+      if (!inTriggerBody && parenDepth === 0 && word === "BEGIN") {
+        inTriggerBody = true;
+        sawSemiOrBeginBeforeEnd = true;
+      } else if (inTriggerBody && word === "CASE") {
+        caseDepth++;
+        sawSemiOrBeginBeforeEnd = false;
+      } else if (inTriggerBody && word === "END" && !prevAllowsColumnEnd && caseDepth > 0) {
+        caseDepth--;
+        sawSemiOrBeginBeforeEnd = false;
+      } else if (inTriggerBody && word === "END" && !prevAllowsColumnEnd) {
+        if (!sawSemiOrBeginBeforeEnd) return false;
+        inTriggerBody = false;
+        sawTriggerEnd = true;
+        sawSemiOrBeginBeforeEnd = false;
+      } else if (inTriggerBody) {
+        sawSemiOrBeginBeforeEnd = false;
+      }
+      prevAllowsColumnEnd = COLUMN_END_PREDECESSOR_WORDS.has(word);
+      i = end;
+      continue;
+    }
+    if (caseDepth > 0 && ch === ";") return false;
+    if (ch === "(") parenDepth++;
+    else if (ch === ")" && parenDepth > 0) parenDepth--;
+    if (inTriggerBody) sawSemiOrBeginBeforeEnd = ch === ";" && caseDepth === 0;
+    prevAllowsColumnEnd = ".(,=<>!+-*/|%&~".includes(ch);
+    i++;
+  }
+  return sawTriggerEnd && caseDepth === 0;
+}
+
 export function isSingleCreateTriggerStatement(rootStmt: string): boolean {
   if (!/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i.test(rootStmt)) {
     return false;
@@ -52,20 +108,7 @@ export function isSingleCreateTriggerStatement(rootStmt: string): boolean {
   ) {
     return false;
   }
-  let sqlWithoutCase = rootStmt.toUpperCase();
-  let previous = "";
-  while (sqlWithoutCase !== previous) {
-    previous = sqlWithoutCase;
-    sqlWithoutCase = sqlWithoutCase.replace(
-      /\bCASE\b(?:(?!\bCASE\b|(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b)[^;])*?(?<!(?:\b(?:CASE|WHEN|THEN|ELSE|AND|OR|NOT|IS|IN|LIKE|GLOB|BETWEEN)|[.(,=<>!+\-*/|%&~])\s*)\bEND\b/g,
-      " __MCP_CASE__ ",
-    );
-  }
-  const strippedTrigger = sqlWithoutCase.replace(
-    /^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b[\s\S]+?\bBEGIN\b[\s\S]+?(?:;|\bBEGIN)\s*END\b/,
-    "",
-  );
-  return strippedTrigger !== sqlWithoutCase && /^[;\s]*$/.test(strippedTrigger);
+  return hasSingleBalancedTriggerBody(rootStmt);
 }
 
 function skipSqlWhitespace(sql: string, idx: number): number {

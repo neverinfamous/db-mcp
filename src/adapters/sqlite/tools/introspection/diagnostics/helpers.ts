@@ -11,23 +11,25 @@
 import { stripSqlComments } from "../../../../sqlite-helpers.js";
 import { extractMainStatementAfterWith } from "../../../../query-validation.js";
 import { unquoteIdentifier } from "../../../../../utils/index.js";
+import {
+  SYNTHETIC_TABLES,
+  IDENT_RE,
+  maskSqlLiterals,
+  hasQuotedIdentifierInSql,
+  readIdentAt,
+  skipParensAt,
+  resolveTableAliasFromSql,
+} from "./sql-alias-helpers.js";
 
 export * from "./target-helpers.js";
-
-export const SYNTHETIC_TABLES = new Set([
-  "CONSTANT", "CONSTANT ROW", "SUBQUERY", "LIST", "MATERIALIZED",
-]);
-
-const CLAUSE_STOP_KEYWORDS = new Set([
-  "SELECT", "FROM", "WHERE", "JOIN", "LEFT", "RIGHT", "FULL", "INNER",
-  "OUTER", "CROSS", "NATURAL", "ON", "USING", "SET", "VALUES", "GROUP",
-  "HAVING", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT", "WINDOW",
-  "AS", "INDEXED", "NOT", "AND", "OR", "UPDATE", "DELETE", "INSERT",
-  "INTO", "WITH",
-]);
-
-export const IDENT_RE =
-  /^(?:"((?:[^"]|"")+)"|`((?:[^`]|``)+)`|\[([^\]]+)\]|([A-Za-z0-9_$\u0080-\uFFFF]+))/;
+export {
+  SYNTHETIC_TABLES,
+  IDENT_RE,
+  maskSqlLiterals,
+  readIdentAt,
+  skipParensAt,
+  resolveTableAliasFromSql,
+};
 
 export function stripLeadingComments(sql: string): string {
   let s = sql.trim();
@@ -73,46 +75,6 @@ export function isExplainableQuery(safeQuery: string): boolean {
     return /^(?:SELECT|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(afterWith);
   }
   return true;
-}
-
-/**
- * Strip SQL comments and mask single-quoted string literals (and optionally quoted identifiers).
- */
-export function maskSqlLiterals(sql: string, maskIdentifiers: boolean): string {
-  const withoutComments = stripSqlComments(sql);
-  let out = "";
-  let i = 0;
-  let inQuote = false;
-  let quoteClose = "";
-  let maskCurrent = false;
-
-  while (i < withoutComments.length) {
-    const ch = withoutComments[i] ?? "";
-    const nextCh = withoutComments[i + 1] ?? "";
-    if (inQuote) {
-      if (ch === quoteClose) {
-        if (quoteClose !== "]" && nextCh === quoteClose) {
-          out += maskCurrent ? "  " : `${ch}${nextCh}`;
-          i += 2;
-          continue;
-        }
-        inQuote = false;
-        out += ch;
-      } else {
-        out += maskCurrent ? " " : ch;
-      }
-      i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
-      inQuote = true;
-      quoteClose = ch === "[" ? "]" : ch;
-      maskCurrent = ch === "'" || maskIdentifiers;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
 }
 
 export function isSyntheticPlanTarget(
@@ -165,52 +127,6 @@ export function collectLocalSyntheticTables(
     }
   }
   return localSyntheticTables;
-}
-
-function skipSingleQuotedLiteral(sql: string, start: number): number {
-  let i = start + 1;
-  while (i < sql.length) {
-    if (sql[i] !== "'") {
-      i++;
-      continue;
-    }
-    if (sql[i + 1] === "'") {
-      i += 2;
-      continue;
-    }
-    return i + 1;
-  }
-  return i;
-}
-
-function hasQuotedIdentifierInSql(candidate: string, sql: string | undefined): boolean {
-  if (sql === undefined || sql === "" || candidate === "") return false;
-  const targetLower = candidate.trim().toLowerCase();
-  const withoutComments = stripSqlComments(sql);
-  let i = 0;
-  while (i < withoutComments.length) {
-    const ch = withoutComments[i] ?? "";
-    if (ch === "'") {
-      i = skipSingleQuotedLiteral(withoutComments, i);
-      continue;
-    }
-    if (ch === '"' || ch === "`" || ch === "[") {
-      const m = IDENT_RE.exec(withoutComments.slice(i));
-      if (m !== null) {
-        const val =
-          m[1] !== undefined
-            ? m[1].replace(/""/g, '"')
-            : m[2] !== undefined
-              ? m[2].replace(/``/g, "`")
-              : (m[3] ?? "");
-        if (val.trim().toLowerCase() === targetLower) return true;
-        i += m[0].length;
-        continue;
-      }
-    }
-    i++;
-  }
-  return false;
 }
 
 function stripExplainTablePrefix(body: string, sql: string | undefined): string {
@@ -307,148 +223,4 @@ export function extractExplainTargetAndIndex(
   const rawIndex = indexMatch?.[1]?.trim();
   const indexName = rawIndex !== undefined && rawIndex !== "" ? rawIndex : rawTable;
   return { rawTable, indexName, usingClause, isVirtualTableScan };
-}
-
-function skipWsAt(s: string, pos: number): number {
-  let p = pos;
-  while (p < s.length && /\s/.test(s[p] ?? "")) p++;
-  return p;
-}
-
-export function readIdentAt(s: string, pos: number): { value: string; quoted: boolean; end: number } | null {
-  const start = skipWsAt(s, pos);
-  const m = IDENT_RE.exec(s.slice(start));
-  if (m === null) return null;
-  const value =
-    m[1] !== undefined ? m[1].replace(/""/g, '"') : m[2] !== undefined ? m[2].replace(/``/g, "`") : (m[3] ?? m[4] ?? "");
-  return { value, quoted: m[4] === undefined, end: start + m[0].length };
-}
-
-export function skipParensAt(s: string, pos: number): number {
-  let p = skipWsAt(s, pos);
-  if (s[p] !== "(") return p;
-  let depth = 0;
-  while (p < s.length) {
-    const m = IDENT_RE.exec(s.slice(p));
-    if (m !== null) {
-      p += m[0].length;
-      continue;
-    }
-    if (s[p] === "(") depth++;
-    else if (s[p] === ")" && --depth === 0) return p + 1;
-    p++;
-  }
-  return p;
-}
-
-const INDEXED_SUFFIX_RE =
-  /^\s+(?:INDEXED\s+BY\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z0-9_]+)|NOT\s+INDEXED)\b/i;
-
-function skipParenthesizedSubquery(cleaned: string, pos: number): number {
-  const cursor = skipParensAt(cleaned, pos);
-  const maybeAs = readIdentAt(cleaned, cursor);
-  if (maybeAs === null) return cursor;
-  if (!maybeAs.quoted && maybeAs.value.toUpperCase() === "AS") {
-    const subAlias = readIdentAt(cleaned, maybeAs.end);
-    return subAlias !== null ? subAlias.end : maybeAs.end;
-  }
-  if (maybeAs.quoted || !CLAUSE_STOP_KEYWORDS.has(maybeAs.value.toUpperCase())) {
-    return maybeAs.end;
-  }
-  return cursor;
-}
-
-function readOptionalTableAlias(
-  cleaned: string,
-  pos: number,
-): { aliasToken: { value: string; quoted: boolean; end: number } | null; cursor: number } {
-  const nextIdent = readIdentAt(cleaned, pos);
-  if (nextIdent === null) return { aliasToken: null, cursor: pos };
-  if (!nextIdent.quoted && nextIdent.value.toUpperCase() === "AS") {
-    const aliasToken = readIdentAt(cleaned, nextIdent.end);
-    return { aliasToken, cursor: aliasToken !== null ? aliasToken.end : pos };
-  }
-  if (nextIdent.quoted || !CLAUSE_STOP_KEYWORDS.has(nextIdent.value.toUpperCase())) {
-    return { aliasToken: nextIdent, cursor: nextIdent.end };
-  }
-  return { aliasToken: null, cursor: pos };
-}
-
-/**
- * Resolve a table alias from `FROM`, `JOIN`, `UPDATE`, or `INTO` clauses (including comma-joins)
- * without matching column aliases in `SELECT` lists or tokens inside string literals.
- */
-export function resolveTableAliasFromSql(
-  tableOrAlias: string,
-  sql: string,
-  localSyntheticTables: Set<string>,
-): string {
-  const upper = tableOrAlias.toUpperCase();
-  const isValuesOrSubqPattern =
-    /^(?:[0-9]+-ROW\s+VALUES\s+CLAUSE|[0-9]+\s+CONSTANT\s+ROWS?|SUBQUERY\s+\d+|\(SUBQUERY-\d+\))$/i.test(
-      upper,
-    );
-  if (
-    tableOrAlias === "" ||
-    tableOrAlias === "unknown" ||
-    (localSyntheticTables.has(upper) &&
-      !SYNTHETIC_TABLES.has(upper) &&
-      !isValuesOrSubqPattern)
-  ) {
-    return tableOrAlias;
-  }
-  const cleaned = maskSqlLiterals(sql, false);
-  const len = cleaned.length;
-  const clauseRegex = /\b(FROM|JOIN|UPDATE|INTO)\b/gi;
-  let clauseMatch: RegExpExecArray | null;
-
-  while ((clauseMatch = clauseRegex.exec(cleaned)) !== null) {
-    const kw = (clauseMatch[1] ?? "").toUpperCase();
-    let cursor = clauseMatch.index + (clauseMatch[0]?.length ?? 0);
-    if (kw === "UPDATE") {
-      const orMatch = /^\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\b/i.exec(cleaned.slice(cursor));
-      if (orMatch !== null) cursor += orMatch[0].length;
-    }
-
-    while (cursor < len) {
-      cursor = skipWsAt(cleaned, cursor);
-      if (cursor >= len) break;
-      if (cleaned[cursor] === "(") {
-        cursor = skipWsAt(cleaned, skipParenthesizedSubquery(cleaned, cursor));
-        if (kw === "FROM" && cleaned[cursor] === ",") { cursor++; continue; }
-        break;
-      }
-
-      const firstIdent = readIdentAt(cleaned, cursor);
-      if (firstIdent === null || (!firstIdent.quoted && CLAUSE_STOP_KEYWORDS.has(firstIdent.value.toUpperCase()))) break;
-      let tableName = firstIdent.value;
-      let schemaQualifiedName: string | undefined;
-      cursor = firstIdent.end;
-      const dotCheck = skipWsAt(cleaned, cursor);
-      if (cleaned[dotCheck] === ".") {
-        const secondIdent = readIdentAt(cleaned, dotCheck + 1);
-        if (secondIdent !== null) {
-          schemaQualifiedName = `${firstIdent.value}.${secondIdent.value}`;
-          tableName = secondIdent.value;
-          cursor = secondIdent.end;
-        }
-      }
-
-      const indexedMatchBefore = INDEXED_SUFFIX_RE.exec(cleaned.slice(cursor));
-      if (indexedMatchBefore !== null) cursor += indexedMatchBefore[0].length;
-      const afterTableWs = skipWsAt(cleaned, cursor);
-      if (cleaned[afterTableWs] === "(") cursor = skipParensAt(cleaned, afterTableWs);
-
-      const { aliasToken, cursor: afterAliasCursor } = readOptionalTableAlias(cleaned, cursor);
-      cursor = afterAliasCursor;
-      const indexedMatchAfter = INDEXED_SUFFIX_RE.exec(cleaned.slice(cursor));
-      if (indexedMatchAfter !== null) cursor += indexedMatchAfter[0].length;
-      if (aliasToken !== null && aliasToken.value.toLowerCase() === tableOrAlias.toLowerCase()) return tableName;
-      if (aliasToken === null && schemaQualifiedName?.toLowerCase() === tableOrAlias.toLowerCase()) return tableName;
-      cursor = skipWsAt(cleaned, cursor);
-      if (kw === "FROM" && cleaned[cursor] === ",") { cursor++; continue; }
-      break;
-    }
-  }
-  return tableOrAlias;
 }
