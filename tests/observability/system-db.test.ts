@@ -71,10 +71,16 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "user_version",
         "table_info(metrics_snapshots)",
+        "user_version = 2",
+        "optimize",
       ]);
       expect(db.exec).toHaveBeenCalledWith(
         expect.stringContaining("idx_audit_logs_request_id"),
+      );
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("idx_audit_logs_tool_ts"),
       );
       expect(db.exec).toHaveBeenCalledWith(
         expect.stringContaining("idx_metrics_snapshots_tool"),
@@ -82,6 +88,25 @@ describe("SystemDb", () => {
       expect(db.exec).toHaveBeenCalledWith(
         expect.stringContaining("inputTokens INTEGER"),
       );
+    });
+
+    it("skips DDL and column migration on warm opens when user_version is already 2", async () => {
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "user_version") {
+          return 2;
+        }
+        return undefined;
+      });
+      await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockExec).not.toHaveBeenCalled();
+      expect(mockTransaction).not.toHaveBeenCalled();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "user_version",
+      ]);
     });
 
     it("migrates legacy metrics_snapshots tables missing inputTokens/outputTokens inside an immediate transaction", async () => {
@@ -150,7 +175,10 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "user_version",
         "table_info(metrics_snapshots)",
+        "user_version = 2",
+        "optimize",
       ]);
     });
 

@@ -19,6 +19,9 @@ export const READONLY_SUGGESTION =
  * Run a synchronous or asynchronous callback inside an active readonly barrier.
  */
 export function runInReadonlyContext<T>(fn: () => T): T {
+  if (readonlyContextStorage.getStore() === true) {
+    return fn();
+  }
   return readonlyContextStorage.run(true, fn);
 }
 

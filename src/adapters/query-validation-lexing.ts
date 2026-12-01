@@ -3,7 +3,10 @@
  */
 
 import { ValidationError } from "../utils/errors/index.js";
-import { stripSqlComments } from "./sqlite-helpers.js";
+import {
+  scanSqlCommentsAndLiterals,
+  type ScannedSqlStrings,
+} from "./query-validation-scanner.js";
 
 /**
  * Functions that are generally dangerous in untrusted queries
@@ -243,60 +246,19 @@ export function hasBalancedParentheses(sql: string): boolean {
   return depth === 0 && !inQuote;
 }
 
-function stripForSpatialFnScan(sql: string): string {
-  let stripped = "";
-  let quoteMode: "'" | '"' | "`" | "[" | null = null;
-  let inBlockComment = false;
-  let inLineComment = false;
-
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i] ?? "";
-    const next = sql[i + 1] ?? "";
-    if (inBlockComment) {
-      if (c === "*" && next === "/") {
-        inBlockComment = false;
-        stripped += " ";
-        i++;
-      }
-      continue;
-    }
-    if (inLineComment) {
-      if (c === "\n") {
-        inLineComment = false;
-        stripped += "\n";
-      }
-      continue;
-    }
-    if (quoteMode !== null) {
-      const closeCh = quoteMode === "[" ? "]" : quoteMode;
-      if (c === closeCh) {
-        if (closeCh !== "]" && next === closeCh) {
-          i++;
-        } else {
-          quoteMode = null;
-        }
-      } else if (quoteMode !== "'") {
-        stripped += c;
-      }
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      quoteMode = c;
-      continue;
-    }
-    if (c === "-" && next === "-") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    stripped += c;
+/**
+ * Validate already-stripped SQL (`strippedStringsOnly`) for mutating SpatiaLite functions.
+ */
+export function validateReadOnlySpatialFunctionsOnStripped(
+  strippedStringsOnly: string,
+): void {
+  const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(strippedStringsOnly);
+  if (fnMatch?.[1] !== undefined) {
+    throw new ValidationError(
+      `Read-only mode: mutating SpatiaLite function '${fnMatch[1]}' is not allowed in read-only queries`,
+      "DB_READ_ONLY_VIOLATION",
+    );
   }
-  return stripped;
 }
 
 /**
@@ -307,15 +269,8 @@ export function validateReadOnlySpatialFunctions(sql: string): void {
   if (!sql || sql.trim() === "") {
     return;
   }
-
-  const stripped = stripForSpatialFnScan(sql);
-  const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(stripped);
-  if (fnMatch?.[1] !== undefined) {
-    throw new ValidationError(
-      `Read-only mode: mutating SpatiaLite function '${fnMatch[1]}' is not allowed in read-only queries`,
-      "DB_READ_ONLY_VIOLATION",
-    );
-  }
+  const { strippedStringsOnly } = scanSqlCommentsAndLiterals(sql);
+  validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
 }
 
 const PRAGMA_PREFIX_WITH_OPT_SCHEMA = `^\\s*PRAGMA(?:\\s+|(?=["'\`[]))${QUOTED_OR_UNQUOTED_SCHEMA}?`;
@@ -335,37 +290,10 @@ export const MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN = new RegExp(
   "i",
 );
 
-function hasTopLevelStackedSemicolon(cleanSql: string): boolean {
-  let quoteMode: "'" | '"' | "`" | "[" | null = null;
-  let seenSemicolon = false;
-  for (let i = 0; i < cleanSql.length; i++) {
-    const c = cleanSql[i] ?? "";
-    const next = cleanSql[i + 1] ?? "";
-    if (quoteMode !== null) {
-      const closeCh = quoteMode === "[" ? "]" : quoteMode;
-      if (c === closeCh) {
-        if (closeCh !== "]" && next === closeCh) i++;
-        else quoteMode = null;
-      }
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      if (seenSemicolon) return true;
-      quoteMode = c;
-      continue;
-    }
-    if (c === ";") {
-      seenSemicolon = true;
-      continue;
-    }
-    if (seenSemicolon && !/\s/.test(c)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function hasUnsafeOrBlockedSyntax(cleanSql: string): boolean {
+function hasUnsafeOrBlockedSyntax(
+  cleanSql: string,
+  strippedStringsOnly: string,
+): boolean {
   PRAGMA_MATCH_PATTERN.lastIndex = 0;
   let pragmaMatch: RegExpExecArray | null;
   while ((pragmaMatch = PRAGMA_MATCH_PATTERN.exec(cleanSql)) !== null) {
@@ -376,8 +304,10 @@ function hasUnsafeOrBlockedSyntax(cleanSql: string): boolean {
       return true;
     }
   }
-  const stripped = stripForSpatialFnScan(cleanSql);
-  return UNSAFE_PATTERN.test(stripped) || UNSAFE_PREFIX_PATTERN.test(stripped);
+  return (
+    UNSAFE_PATTERN.test(strippedStringsOnly) ||
+    UNSAFE_PREFIX_PATTERN.test(strippedStringsOnly)
+  );
 }
 
 function isReadOnlyPragmaStatement(
@@ -406,30 +336,29 @@ function isReadOnlyPragmaStatement(
 }
 
 /**
- * Determine whether a SQL statement is strictly read-only (`SELECT`, `EXPLAIN`,
- * `VALUES`, `WITH ... SELECT/EXPLAIN/VALUES`, read-only `PRAGMA`, or optionally
- * dry-run `PRAGMA optimize(mask)` with bit `0x01` set) and contains no mutating
- * SpatiaLite calls, unsafe functions, blocked pragmas, or stacked statements.
+ * Determine whether a pre-scanned SQL statement is strictly read-only.
  */
-export function isReadOnlySqlStatement(
-  sql: string,
+export function isReadOnlyFromScan(
+  scan: ScannedSqlStrings,
   options?: { allowDryRunOptimize?: boolean },
 ): boolean {
-  const cleanSql = stripSqlComments(sql).replace(/^[;\s]+/, "").trim();
+  const cleanSql = scan.strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
   if (cleanSql === "") {
     return true;
   }
-  if (hasTopLevelStackedSemicolon(cleanSql)) {
+  const strippedSemis = scan.strippedAll.replace(/^[;\s]+/, "").trim();
+  const semiIdx = strippedSemis.indexOf(";");
+  if (semiIdx !== -1 && !/^[;\s]*$/.test(strippedSemis.slice(semiIdx + 1))) {
     return false;
   }
 
   try {
-    validateReadOnlySpatialFunctions(cleanSql);
+    validateReadOnlySpatialFunctionsOnStripped(scan.strippedStringsOnly);
   } catch {
     return false;
   }
 
-  if (hasUnsafeOrBlockedSyntax(cleanSql)) {
+  if (hasUnsafeOrBlockedSyntax(cleanSql, scan.strippedStringsOnly)) {
     return false;
   }
 
@@ -469,4 +398,17 @@ export function isReadOnlySqlStatement(
   }
 
   return false;
+}
+
+/**
+ * Determine whether a SQL statement is strictly read-only (`SELECT`, `EXPLAIN`,
+ * `VALUES`, `WITH ... SELECT/EXPLAIN/VALUES`, read-only `PRAGMA`, or optionally
+ * dry-run `PRAGMA optimize(mask)` with bit `0x01` set) and contains no mutating
+ * SpatiaLite calls, unsafe functions, blocked pragmas, or stacked statements.
+ */
+export function isReadOnlySqlStatement(
+  sql: string,
+  options?: { allowDryRunOptimize?: boolean },
+): boolean {
+  return isReadOnlyFromScan(scanSqlCommentsAndLiterals(sql), options);
 }

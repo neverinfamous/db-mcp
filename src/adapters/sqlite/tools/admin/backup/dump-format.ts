@@ -2,7 +2,45 @@
  * SQL Value and Identifier Formatting Helpers for Dump
  */
 
+import type fs from "node:fs";
 import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+
+export async function writeToStream(
+  stream: fs.WriteStream,
+  chunk: string,
+  getStreamError: () => Error | null,
+): Promise<void> {
+  if (stream.write(chunk)) return;
+  await new Promise<void>((resolve, reject): void => {
+    const err = getStreamError();
+    if (err) {
+      reject(err);
+      return;
+    }
+    const cleanup = (): void => {
+      stream.removeListener("drain", onDrain);
+      stream.removeListener("error", onError);
+    };
+    const onDrain = (): void => {
+      cleanup();
+      resolve();
+    };
+    const onError = (e: Error): void => {
+      cleanup();
+      reject(e);
+    };
+    stream.once("drain", onDrain);
+    stream.once("error", onError);
+  });
+}
+
+export function hasTrailingLineComment(sql: string): boolean {
+  const withoutLiteralsAndBlocks = sql.replace(
+    /'(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  return /--[^\r\n]*$/.test(withoutLiteralsAndBlocks);
+}
 
 export function quoteColumnIdentifier(name: string): string {
   if (name === "") return '""';

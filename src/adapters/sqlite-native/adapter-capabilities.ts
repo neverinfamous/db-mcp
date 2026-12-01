@@ -76,7 +76,6 @@ export function getNativeAdapterHealth(
 
   const start = Date.now();
   try {
-    db.prepare("SELECT 1").get();
     const versionResult: unknown = db
       .prepare("SELECT sqlite_version() as v")
       .get();

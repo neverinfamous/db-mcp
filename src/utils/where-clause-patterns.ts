@@ -210,6 +210,16 @@ export const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
   },
 ];
 
+/**
+ * Single combined pre-screen regex across all `DANGEROUS_PATTERNS`.
+ * Valid WHERE clauses pay 1 scan instead of 39; matches still walk
+ * `DANGEROUS_PATTERNS` to preserve the exact `UnsafeWhereClauseError` reason.
+ */
+export const COMBINED_DANGEROUS_PATTERN = new RegExp(
+  DANGEROUS_PATTERNS.map((p) => `(?:${p.pattern.source})`).join("|"),
+  "i",
+);
+
 // =============================================================================
 // Unicode Normalization
 // =============================================================================
@@ -222,6 +232,7 @@ export const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
 const FULLWIDTH_START = 0xff01;
 const FULLWIDTH_END = 0xff5e;
 const FULLWIDTH_ASCII_OFFSET = 0xfee0; // fullwidth - offset = ASCII equivalent
+const NON_ASCII_RE = /[\u0080-\uffff]/;
 
 /**
  * Normalize a WHERE clause string for pattern matching.
@@ -233,6 +244,10 @@ const FULLWIDTH_ASCII_OFFSET = 0xfee0; // fullwidth - offset = ASCII equivalent
  * The original input is NOT modified; this returns a copy for blocklist matching.
  */
 export function normalizeForPatternMatching(input: string): string {
+  if (!NON_ASCII_RE.test(input)) {
+    return input;
+  }
+
   let normalized = input.normalize("NFC");
 
   let hasFullwidth = false;

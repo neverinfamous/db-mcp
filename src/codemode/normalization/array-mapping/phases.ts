@@ -123,118 +123,104 @@ import { normalizeVectorDelete } from "../groups/vector/delete.js";
 import { normalizeVectorCountAndStats } from "../groups/vector/count-and-stats.js";
 import { normalizeVectorDimensionsAndNormalize } from "../groups/vector/dimensions-and-normalize.js";
 
-function buildPreSplitSteps(
-  isListTables: boolean,
-  isCreateIndex: boolean,
-): PositionalNormalizerFn[] {
-  return [
-    (s, m, k, g) =>
-      normalizeSchemaListTablesIndexesTriggers(s, m, k, g, isListTables),
-    normalizeAdminIndexStats,
-    (s, m, k, g) => normalizeSchemaCreateIndex(s, m, k, g, isCreateIndex),
-    normalizeSchemaTriggerAndAlter,
-    normalizeJsonGroupObject,
-    normalizeAdminDbstatAndReindex,
-    normalizeIntrospectionAnalysis,
-    normalizeIntrospectionAuditAndPlan,
-    normalizeIntrospectionCascade,
-    normalizeAdminCsvAndAttach,
-    normalizeAdminAnalyzeAndPragma,
-    normalizeAdminCheckAndWal,
-    normalizeTextFtsCreateAndSearch,
-    normalizeTextFtsMatchAndHeadline,
-    normalizeTextRegex,
-  ];
-}
+const PRE_SPLIT_STEPS: readonly PositionalNormalizerFn[] = [
+  (s, m, k, g) =>
+    normalizeSchemaListTablesIndexesTriggers(s, m, k, g, s.isListTables === true),
+  normalizeAdminIndexStats,
+  (s, m, k, g) => normalizeSchemaCreateIndex(s, m, k, g, s.isCreateIndex === true),
+  normalizeSchemaTriggerAndAlter,
+  normalizeJsonGroupObject,
+  normalizeAdminDbstatAndReindex,
+  normalizeIntrospectionAnalysis,
+  normalizeIntrospectionAuditAndPlan,
+  normalizeIntrospectionCascade,
+  normalizeAdminCsvAndAttach,
+  normalizeAdminAnalyzeAndPragma,
+  normalizeAdminCheckAndWal,
+  normalizeTextFtsCreateAndSearch,
+  normalizeTextFtsMatchAndHeadline,
+  normalizeTextRegex,
+];
 
-function buildPostSplitTextStatsSteps(): PositionalNormalizerFn[] {
-  return [
-    normalizeTextReplace,
-    normalizeTextTrim,
-    normalizeTextCase,
-    normalizeTextSubstring,
-    normalizeTextFuzzy,
-    normalizeTextPhonetic,
-    normalizeTextNormalize,
-    normalizeTextValidate,
-    normalizeAdminMigration,
-    normalizeGeoSpatialiteTransformAndIndex,
-    normalizeWindowRank,
-    normalizeWindowLagLead,
-    (s, m) => {
-      normalizeWindowNtilePrePass(s, m);
-      return undefined;
-    },
-    normalizeTextAdvancedSearch,
-    normalizeTextHybridSearch,
-    normalizeCoreQueries,
-    normalizeStatsBasicAndCount,
-    normalizeStatsGroupByAndHistogram,
-    normalizeStatsPercentile,
-    normalizeStatsCorrelation,
-    normalizeStatsTopN,
-    normalizeStatsDistinctAndSummary,
-    normalizeStatsOutliers,
-    normalizeStatsRegression,
-    normalizeStatsHypothesis,
-    normalizeWindowRowNumber,
-    normalizeWindowRunningTotal,
-    normalizeWindowMovingAvg,
-    normalizeWindowNtile,
-    normalizeStatsSample,
-  ];
-}
-
-function buildPostSplitDomainSteps(
-  isListViews: boolean,
-  isListVirtualTables: boolean,
-): PositionalNormalizerFn[] {
-  return [
-    normalizeCoreExistsAndDateTime,
-    normalizeCoreVersioning,
-    normalizeGeoDistance,
-    normalizeGeoNearby,
-    normalizeGeoBoundingBox,
-    normalizeGeoCluster,
-    normalizeGeoSpatialiteCreateTable,
-    normalizeGeoSpatialiteAnalyze,
-    normalizeGeoSpatialiteImport,
-    normalizeJsonSelectAndQuery,
-    normalizeJsonExtractAndInspect,
-    normalizeJsonGroupArray,
-    normalizeJsonArrayAppend,
-    normalizeJsonInsertAndMerge,
-    normalizeJsonSetAndUpdate,
-    normalizeJsonRemove,
-    normalizeJsonStorageAndSecurity,
-    normalizeJsonNormalizeColumn,
-    normalizeJsonbConvert,
-    normalizeJsonSchemaAndCollection,
-    normalizeJsonDiff,
-    normalizeStatsAnomalies,
-    (s, m, k, g) => normalizeSchemaViewsAndCreateTable(s, m, k, g, isListViews),
-    normalizeSchemaDropIndexAndTrigger,
-    normalizeSchemaDescribeAndDropTable,
-    normalizeCoreTruncate,
-    normalizeVectorTableAndStore,
-    normalizeVectorBatchStore,
-    normalizeVectorSearch,
-    normalizeVectorGet,
-    normalizeVectorDelete,
-    normalizeVectorCountAndStats,
-    normalizeVectorDimensionsAndNormalize,
-    normalizeAdminRestore,
-    (s, m, k, g) =>
-      normalizeAdminVirtualTables(s, m, k, g, isListVirtualTables),
-    normalizeAdminRtreeTable,
-    normalizeAdminSeriesTable,
-    normalizeCoreBatchInsertAndUpsert,
-    normalizeIntrospectionGraph,
-  ];
-}
+const POST_SPLIT_STEPS: readonly PositionalNormalizerFn[] = [
+  normalizeTextReplace,
+  normalizeTextTrim,
+  normalizeTextCase,
+  normalizeTextSubstring,
+  normalizeTextFuzzy,
+  normalizeTextPhonetic,
+  normalizeTextNormalize,
+  normalizeTextValidate,
+  normalizeAdminMigration,
+  normalizeGeoSpatialiteTransformAndIndex,
+  normalizeWindowRank,
+  normalizeWindowLagLead,
+  (s, m) => {
+    normalizeWindowNtilePrePass(s, m);
+    return undefined;
+  },
+  normalizeTextAdvancedSearch,
+  normalizeTextHybridSearch,
+  normalizeCoreQueries,
+  normalizeStatsBasicAndCount,
+  normalizeStatsGroupByAndHistogram,
+  normalizeStatsPercentile,
+  normalizeStatsCorrelation,
+  normalizeStatsTopN,
+  normalizeStatsDistinctAndSummary,
+  normalizeStatsOutliers,
+  normalizeStatsRegression,
+  normalizeStatsHypothesis,
+  normalizeWindowRowNumber,
+  normalizeWindowRunningTotal,
+  normalizeWindowMovingAvg,
+  normalizeWindowNtile,
+  normalizeStatsSample,
+  normalizeCoreExistsAndDateTime,
+  normalizeCoreVersioning,
+  normalizeGeoDistance,
+  normalizeGeoNearby,
+  normalizeGeoBoundingBox,
+  normalizeGeoCluster,
+  normalizeGeoSpatialiteCreateTable,
+  normalizeGeoSpatialiteAnalyze,
+  normalizeGeoSpatialiteImport,
+  normalizeJsonSelectAndQuery,
+  normalizeJsonExtractAndInspect,
+  normalizeJsonGroupArray,
+  normalizeJsonArrayAppend,
+  normalizeJsonInsertAndMerge,
+  normalizeJsonSetAndUpdate,
+  normalizeJsonRemove,
+  normalizeJsonStorageAndSecurity,
+  normalizeJsonNormalizeColumn,
+  normalizeJsonbConvert,
+  normalizeJsonSchemaAndCollection,
+  normalizeJsonDiff,
+  normalizeStatsAnomalies,
+  (s, m, k, g) =>
+    normalizeSchemaViewsAndCreateTable(s, m, k, g, s.isListViews === true),
+  normalizeSchemaDropIndexAndTrigger,
+  normalizeSchemaDescribeAndDropTable,
+  normalizeCoreTruncate,
+  normalizeVectorTableAndStore,
+  normalizeVectorBatchStore,
+  normalizeVectorSearch,
+  normalizeVectorGet,
+  normalizeVectorDelete,
+  normalizeVectorCountAndStats,
+  normalizeVectorDimensionsAndNormalize,
+  normalizeAdminRestore,
+  (s, m, k, g) =>
+    normalizeAdminVirtualTables(s, m, k, g, s.isListVirtualTables === true),
+  normalizeAdminRtreeTable,
+  normalizeAdminSeriesTable,
+  normalizeCoreBatchInsertAndUpsert,
+  normalizeIntrospectionGraph,
+];
 
 function runSteps(
-  steps: PositionalNormalizerFn[],
+  steps: readonly PositionalNormalizerFn[],
   posState: PositionalNormalizationState,
   methodName: string,
   scopedKey: string | undefined,
@@ -257,8 +243,13 @@ export function runPositionalNormalizationPhases(
   isListViews: boolean,
   isListVirtualTables: boolean,
 ): Record<string, unknown> | undefined {
+  posState.isListTables = isListTables;
+  posState.isCreateIndex = isCreateIndex;
+  posState.isListViews = isListViews;
+  posState.isListVirtualTables = isListVirtualTables;
+
   const preEarly = runSteps(
-    buildPreSplitSteps(isListTables, isCreateIndex),
+    PRE_SPLIT_STEPS,
     posState,
     methodName,
     scopedKey,
@@ -276,10 +267,7 @@ export function runPositionalNormalizationPhases(
   posState.effectiveParamMapping = splitConcatMapped.effectiveParamMapping;
 
   return runSteps(
-    [
-      ...buildPostSplitTextStatsSteps(),
-      ...buildPostSplitDomainSteps(isListViews, isListVirtualTables),
-    ],
+    POST_SPLIT_STEPS,
     posState,
     methodName,
     scopedKey,

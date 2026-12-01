@@ -7,7 +7,6 @@ import {
   applyConditionPolymorphism,
   applyMethodAliasDefaults,
   hasAnyDirtyContainerInValue,
-  hasDirtyObjectContainer,
   isUnknownArray,
 } from "../primitives.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
@@ -101,7 +100,7 @@ export function handleObjectSingleArg(
   groupName: string | undefined,
   preserveFilter: boolean,
 ): unknown {
-  if (hasDirtyObjectContainer(arg) || hasAnyDirtyContainerInValue(arg)) {
+  if (hasAnyDirtyContainerInValue(arg)) {
     return arg;
   }
   const preserveSnake = isPreserveSnakeConflictMethod(methodName, scopedKey, groupName);

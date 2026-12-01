@@ -9,81 +9,11 @@
  * propagate to tool callers.
  */
 
+import type { Database, Statement } from "better-sqlite3";
 import type { AuditConfig, AuditEntry } from "./types.js";
 import { redactRecord, redactString } from "../utils/redaction.js";
 import type { SystemDb } from "../observability/system-db.js";
-import { z } from "zod";
-
-/** Shape of a row in the `audit_logs` SystemDb table */
-const AuditLogRowSchema = z.object({
-  timestamp: z.string(),
-  requestId: z.string(),
-  tool: z.string(),
-  category: z.enum(["read", "write", "admin", "auth", "error"]),
-  scope: z.string(),
-  user: z.string().nullable(),
-  scopesJson: z.string().nullable(),
-  durationMs: z.number(),
-  success: z.number(),
-  tokenEstimate: z.number().nullable(),
-  error: z.string().nullable(),
-  argsJson: z.string().nullable(),
-  backupPath: z.string().nullable(),
-});
-
-type AuditLogRow = z.infer<typeof AuditLogRowSchema>;
-
-/**
- * Validate raw SystemDb rows, silently skipping any malformed rows so a single
- * corrupt entry cannot hide the rest of the audit trail.
- */
-function parseAuditRows(rawRows: unknown[]): AuditLogRow[] {
-  const rows: AuditLogRow[] = [];
-  for (const raw of rawRows) {
-    const parsed = AuditLogRowSchema.safeParse(raw);
-    if (parsed.success) rows.push(parsed.data);
-  }
-  return rows;
-}
-
-const ScopesJsonSchema = z.array(z.string());
-const ArgsJsonSchema = z.record(z.string(), z.unknown());
-
-/**
- * Parse and validate a JSON TEXT column. Returns undefined for NULL/empty,
- * malformed JSON, or JSON that does not match the expected shape.
- */
-function parseJsonColumn<T>(
-  json: string | null,
-  schema: z.ZodType<T>,
-): T | undefined {
-  if (json === null || json === "") return undefined;
-  try {
-    const parsed = schema.safeParse(JSON.parse(json));
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Map a validated `audit_logs` row to an {@link AuditEntry}. */
-function rowToAuditEntry(row: AuditLogRow): AuditEntry {
-  return {
-    timestamp: row.timestamp,
-    requestId: row.requestId,
-    tool: row.tool,
-    category: row.category,
-    scope: row.scope,
-    user: row.user,
-    scopes: parseJsonColumn(row.scopesJson, ScopesJsonSchema) ?? [],
-    durationMs: row.durationMs,
-    success: row.success === 1,
-    tokenEstimate: row.tokenEstimate ?? undefined,
-    error: row.error ?? undefined,
-    args: parseJsonColumn(row.argsJson, ArgsJsonSchema),
-    backup: row.backupPath ?? undefined,
-  };
-}
+import { parseAuditEntries } from "./logger-rows.js";
 
 /** Maximum nesting depth redacted inside audit `args` */
 const AUDIT_REDACT_MAX_DEPTH = 5;
@@ -92,7 +22,23 @@ const AUDIT_REDACT_MAX_DEPTH = 5;
  * Redact credentials from every string-bearing field of an audit entry while
  * preserving its type. `args` keys/values are redacted recursively.
  */
-function redactAuditEntry(entry: AuditEntry): AuditEntry {
+function redactAuditEntry(entry: AuditEntry, preRedacted = false): AuditEntry {
+  if (preRedacted) {
+    const hasUser = typeof entry.user === "string";
+    const hasScopes = entry.scopes !== undefined && entry.scopes.length > 0;
+    const hasBackup = entry.backup !== undefined;
+    if (!hasUser && !hasScopes && !hasBackup) {
+      return entry;
+    }
+    const safe: AuditEntry = { ...entry };
+    if (typeof entry.user === "string") safe.user = redactString(entry.user);
+    if (hasScopes && entry.scopes !== undefined) {
+      safe.scopes = entry.scopes.map(redactString);
+    }
+    if (entry.backup !== undefined) safe.backup = redactString(entry.backup);
+    return safe;
+  }
+
   const safe: AuditEntry = {
     ...entry,
     timestamp: redactString(entry.timestamp),
@@ -131,19 +77,23 @@ const STDERR_SENTINEL = "stderr";
 
 export class AuditLogger {
   readonly config: AuditConfig;
+  readonly isStderrMode: boolean;
 
   private buffer: AuditEntry[] = [];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private activeFlush: Promise<boolean> | null = null;
   private closed = false;
-  private readonly stderrMode: boolean;
   private systemDb: SystemDb | null;
   private beforeExitHandler: (() => void) | null = null;
+  private cachedDb: Database | null = null;
+  private insertStmt: Statement | null = null;
+  private insertTx: ((logs: AuditEntry[]) => void) | null = null;
+  private recentStmt: Statement | null = null;
 
   constructor(config: AuditConfig, systemDb: SystemDb | null = null) {
     this.config = config;
     this.systemDb = systemDb;
-    this.stderrMode = config.logPath.trim().toLowerCase() === STDERR_SENTINEL;
+    this.isStderrMode = config.logPath.trim().toLowerCase() === STDERR_SENTINEL;
 
     if (config.enabled) {
       // Use unref() so the timer doesn't keep the process alive
@@ -172,7 +122,7 @@ export class AuditLogger {
    * Initialization is handled externally by SystemDb.
    */
   init(): Promise<void> {
-    if (this.stderrMode || !this.config.enabled) return Promise.resolve();
+    if (this.isStderrMode || !this.config.enabled) return Promise.resolve();
     return Promise.resolve();
   }
 
@@ -181,11 +131,11 @@ export class AuditLogger {
    * Non-blocking — the entry is queued; the
    * actual DB write happens on the next flush cycle.
    */
-  log(entry: AuditEntry): void {
+  log(entry: AuditEntry, options?: { preRedacted?: boolean }): void {
     if (this.closed || !this.config.enabled) return;
 
-    // Defense-in-depth: explicitly redact any credentials before persisting
-    const safeEntry = redactAuditEntry(entry);
+    // Defense-in-depth: redact direct callers; interceptor entries already redacted args/error
+    const safeEntry = redactAuditEntry(entry, options?.preRedacted === true);
     this.buffer.push(safeEntry);
 
     // Eagerly flush when the buffer is full (avoid queuing thousands of waiters)
@@ -194,8 +144,17 @@ export class AuditLogger {
     }
   }
 
+  private invalidateStatementCacheIfDbChanged(db: Database): void {
+    if (this.cachedDb !== db) {
+      this.cachedDb = db;
+      this.insertStmt = null;
+      this.insertTx = null;
+      this.recentStmt = null;
+    }
+  }
+
   private writeEntries(entries: AuditEntry[]): void {
-    if (this.stderrMode) {
+    if (this.isStderrMode) {
       const lines = entries.map((e) => JSON.stringify(e));
       process.stderr.write(lines.join("\n") + "\n");
       return;
@@ -203,32 +162,39 @@ export class AuditLogger {
     if (!this.systemDb) return;
 
     const db = this.systemDb.getDb();
-    const stmt = db.prepare(`
-      INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, user, scopesJson, durationMs, success, tokenEstimate, error, argsJson, backupPath)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    this.invalidateStatementCacheIfDbChanged(db);
 
-    const transaction = db.transaction((logs: AuditEntry[]) => {
-      for (const log of logs) {
-        stmt.run(
-          log.timestamp,
-          log.requestId,
-          log.tool,
-          log.category,
-          log.scope,
-          log.user ?? null,
-          log.scopes !== undefined ? JSON.stringify(log.scopes) : null,
-          log.durationMs,
-          log.success ? 1 : 0,
-          log.tokenEstimate ?? null,
-          log.error ?? null,
-          log.args ? JSON.stringify(log.args) : null,
-          log.backup ?? null,
-        );
-      }
-    });
+    if (this.insertStmt === null || this.insertTx === null) {
+      const stmt = db.prepare(`
+        INSERT INTO audit_logs (timestamp, requestId, tool, category, scope, user, scopesJson, durationMs, success, tokenEstimate, error, argsJson, backupPath)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      this.insertStmt = stmt;
+      const insertTx = db.transaction((logs: AuditEntry[]) => {
+        for (const log of logs) {
+          stmt.run(
+            log.timestamp,
+            log.requestId,
+            log.tool,
+            log.category,
+            log.scope,
+            log.user ?? null,
+            log.scopes !== undefined ? JSON.stringify(log.scopes) : null,
+            log.durationMs,
+            log.success ? 1 : 0,
+            log.tokenEstimate ?? null,
+            log.error ?? null,
+            log.args ? JSON.stringify(log.args) : null,
+            log.backup ?? null,
+          );
+        }
+      });
+      this.insertTx = (logs: AuditEntry[]): void => {
+        insertTx.immediate(logs);
+      };
+    }
 
-    transaction.immediate(entries);
+    this.insertTx(entries);
   }
 
   private requeueEntries(entries: AuditEntry[]): void {
@@ -303,6 +269,10 @@ export class AuditLogger {
     }
 
     await this.flush();
+    this.cachedDb = null;
+    this.insertStmt = null;
+    this.insertTx = null;
+    this.recentStmt = null;
   }
 
   /**
@@ -310,7 +280,7 @@ export class AuditLogger {
    * Retrieve recent entries directly from the SystemDb.
    */
   async recent(limit: number = DEFAULT_RECENT_COUNT): Promise<AuditEntry[]> {
-    if (this.stderrMode || !this.systemDb) {
+    if (this.isStderrMode || !this.systemDb) {
       return [];
     }
 
@@ -318,19 +288,15 @@ export class AuditLogger {
 
     try {
       const db = this.systemDb.getDb();
-      const rawRows = db
-        .prepare(
-          `
+      this.invalidateStatementCacheIfDbChanged(db);
+      this.recentStmt ??= db.prepare(`
         SELECT ${AUDIT_LOG_SELECT_COLUMNS} FROM audit_logs
         ORDER BY timestamp DESC, id DESC
         LIMIT ?
-      `,
-        )
-        .all(limit);
+      `);
+      const rawRows = this.recentStmt.all(limit);
 
-      const rows = parseAuditRows(rawRows);
-
-      return rows.map(rowToAuditEntry);
+      return parseAuditEntries(rawRows);
     } catch (err: unknown) {
       const message = redactString(
         err instanceof Error ? err.message : String(err),
@@ -353,7 +319,7 @@ export class AuditLogger {
     limit?: number | undefined;
     offset?: number | undefined;
   }): Promise<{ entries: AuditEntry[]; totalCount: number }> {
-    if (this.stderrMode || !this.systemDb) {
+    if (this.isStderrMode || !this.systemDb) {
       return { entries: [], totalCount: 0 };
     }
 
@@ -407,9 +373,7 @@ export class AuditLogger {
       params.push(filters.offset ?? 0);
 
       const rawRows = db.prepare(sql).all(...params);
-      const rows = parseAuditRows(rawRows);
-
-      const entries = rows.map(rowToAuditEntry);
+      const entries = parseAuditEntries(rawRows);
 
       return { entries, totalCount };
     } catch (err: unknown) {

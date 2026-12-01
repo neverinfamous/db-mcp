@@ -1,6 +1,6 @@
 import { isUint8Array } from "node:util/types";
 import { ValidationError } from "../../../utils/errors/classes.js";
-import { stripSqlComments } from "../../../adapters/sqlite-helpers.js";
+import { stripSqlComments } from "../../../utils/sql-comments.js";
 import { getAuthContext } from "../../../auth/auth-context.js";
 import { scopesGrantToolAccess } from "../../../auth/scopes/enforcement.js";
 import { InsufficientScopeError } from "../../../auth/errors.js";
@@ -13,7 +13,7 @@ import {
   SENSITIVE_KEY_REGEX,
 } from "../../../utils/redaction.js";
 import { sanitizePromptInjection, unquoteIdentifier } from "../../../utils/index.js";
-import { injectSecurityWarning } from "../../../adapters/registration/tools.js";
+import { injectSecurityWarning } from "../../../utils/security-warning.js";
 
 export { redactSqlLiterals };
 
@@ -420,15 +420,13 @@ export function validateDdl(sql: string): void {
     .replace(/"((?:""|[^"])*)"/g, (_m, inner: string) => ` ${inner.replace(/""/g, '"')} `)
     .replace(/`((?:``|[^`])*)`/g, (_m, inner: string) => ` ${inner.replace(/``/g, "`")} `)
     .replace(/\[([^\]]*)\]/g, (_m, inner: string) => ` ${inner} `);
-  if (
+  const isUnauthorized =
     !ALLOWED_DDL_START_RE.test(maskedSql) ||
     FORBIDDEN_DDL_COMMAND_RE.test(maskedSql) ||
     FORBIDDEN_DDL_FUNCTION_RE.test(maskedSql) ||
-    FORBIDDEN_DDL_FUNCTION_RE.test(unquotedFnSql)
-  ) {
-    throw new ValidationError(
-      `DDL validation failed: unauthorized command or function call`,
-    );
+    FORBIDDEN_DDL_FUNCTION_RE.test(unquotedFnSql);
+  if (isUnauthorized) {
+    throw new ValidationError("DDL validation failed: unauthorized command or function call");
   }
 
   validateVirtualTableDdlModule(maskedSql, cleanSql);

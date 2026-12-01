@@ -9,6 +9,10 @@ export interface PositionalNormalizationState {
   args: unknown[];
   effectiveParamMapping: string[];
   result: Record<string, unknown>;
+  isListTables?: boolean;
+  isCreateIndex?: boolean;
+  isListViews?: boolean;
+  isListVirtualTables?: boolean;
 }
 
 export type PositionalNormalizerFn = (

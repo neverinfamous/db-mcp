@@ -20,6 +20,8 @@ import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
 import { isToolEnabled } from "../filtering/tool-filter.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { applyErrorPatch, applyScopePatches } from "./patches.js";
+import { registerToolScopes } from "../auth/scopes/enforcement.js";
+import { registerToolScope } from "../auth/scope-map.js";
 import {
   registerBuiltInTools,
   registerHelpResources,
@@ -31,6 +33,57 @@ import {
   registerAuditBackupTools,
   registerAuditSearchTool,
 } from "./registration/audit-tools/index.js";
+
+export function registerAdapterToolScopes(
+  adapter: DatabaseAdapter,
+): ReturnType<DatabaseAdapter["getToolDefinitions"]> {
+  const toolDefs = adapter.getToolDefinitions();
+  const scopesMap = new Map<string, string[]>();
+  for (const tool of toolDefs) {
+    if (tool.requiredScopes) {
+      const bareName = tool.name.replace(/^sqlite_/, "");
+      scopesMap.set(tool.name, tool.requiredScopes);
+      if (bareName !== tool.name) {
+        scopesMap.set(bareName, tool.requiredScopes);
+      }
+    }
+    registerToolScope(tool.name, tool.requiredScopes?.[0] ?? "admin");
+  }
+  registerToolScopes(scopesMap);
+  return toolDefs;
+}
+
+export function wireAdapterRuntimeIntegrations(
+  adapter: DatabaseAdapter,
+  allowedIoRoots: string[] | undefined,
+  auditInterceptor: AuditInterceptor | null,
+  backupManager: BackupManager | null,
+): void {
+  if (
+    "setAllowedIoRoots" in adapter &&
+    typeof adapter.setAllowedIoRoots === "function"
+  ) {
+    adapter.setAllowedIoRoots(allowedIoRoots);
+  }
+  if (
+    auditInterceptor &&
+    "setAuditInterceptor" in adapter &&
+    typeof adapter.setAuditInterceptor === "function"
+  ) {
+    adapter.setAuditInterceptor(auditInterceptor);
+    auditInterceptor.setQueryAdapter({
+      executeQuery: (sql: string, params: unknown[]) =>
+        adapter.executeReadQuery(sql, params),
+    });
+  }
+  if (
+    backupManager &&
+    "setBackupManager" in adapter &&
+    typeof adapter.setBackupManager === "function"
+  ) {
+    adapter.setBackupManager(backupManager);
+  }
+}
 
 export interface McpServerInstanceDeps {
   config: McpServerConfig;

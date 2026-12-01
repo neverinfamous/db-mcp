@@ -41,6 +41,7 @@ import {
   savepoint as txnSavepoint,
   releaseSavepoint as txnRelease,
   rollbackToSavepoint as txnRollbackTo,
+  executeNativeTransactionBoundary,
 } from "./transaction-methods.js";
 import { isDDL } from "../sqlite-helpers.js";
 import { isReadOnlySqlStatement } from "../query-validation.js";
@@ -49,10 +50,13 @@ import {
   isReadonlyContextActive,
 } from "../../codemode/readonly-context.js";
 import {
+  clearNativeStatementCache,
   isNativeReadQuery,
   nativeExecuteRead,
   nativeExecuteWrite,
 } from "./native-query-executor.js";
+import { validateAdapterQuery } from "../query-validation.js";
+import { extractDdlTargetTable } from "../query-validation-scanner.js";
 import {
   getSchema,
   listTables,
@@ -95,6 +99,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   private db: BetterSqliteDb | null = null;
   private schemaManager: SchemaManager | null = null;
   private cachedToolDefinitions: ToolDefinition[] | null = null;
+  private hasDdlInTransaction = false;
 
   /**
    * Connect to a SQLite database using better-sqlite3
@@ -104,6 +109,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     this.config = sqliteConfig;
     this.db = db;
     this.schemaManager = schemaManager;
+    this.hasDdlInTransaction = false;
     this.connected = true;
   }
 
@@ -114,6 +120,14 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     if (this.db) {
       const db = this.db;
       try {
+        try {
+          if (typeof db.pragma === "function") {
+            db.pragma("optimize");
+          }
+        } catch {
+          // Best-effort query-planner statistics update on shutdown
+        }
+        clearNativeStatementCache(db);
         db.close();
         log.info("Disconnected from native SQLite database", {
           code: "SQLITE_DISCONNECT",
@@ -121,6 +135,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       } finally {
         this.db = null;
         this.schemaManager = null;
+        this.hasDdlInTransaction = false;
         this.connected = false;
       }
     }
@@ -142,10 +157,10 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
-    if (isReadonlyContextActive() && !isNativeReadQuery(sql)) {
-      assertWriteAllowedInContext("write query");
-    }
-    this.validateQuery(sql, true);
+    validateAdapterQuery(sql, "read", {
+      readonlyContextActive: isReadonlyContextActive(),
+      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+    });
     return nativeExecuteRead(this.ensureDb(), sql, params, log);
   }
 
@@ -157,24 +172,43 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
-    if (!isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
-      assertWriteAllowedInContext("write query");
+    validateAdapterQuery(sql, "write", {
+      readonlyContextActive: isReadonlyContextActive(),
+      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+      allowDryRunOptimize: true,
+    });
+    return this.runValidatedWrite(this.ensureDb(), sql, params);
+  }
+
+  /**
+   * Execute any query
+   */
+  override async executeQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
+    this.ensureConnected();
+    const isRead = validateAdapterQuery(sql, "native_general", {
+      readonlyContextActive: isReadonlyContextActive(),
+      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+      allowDryRunOptimize: true,
+    });
+    if (isRead) {
+      return nativeExecuteRead(this.ensureDb(), sql, params, log);
     }
-    this.validateQuery(sql, false);
-    const db = this.ensureDb();
+    return this.runValidatedWrite(this.ensureDb(), sql, params);
+  }
+
+  private async runValidatedWrite(
+    db: BetterSqliteDb,
+    sql: string,
+    params?: unknown[] | Record<string, unknown>,
+  ): Promise<QueryResult> {
     const wasInTransaction = db.inTransaction;
     try {
       const result = await nativeExecuteWrite(db, sql, params, log);
-
-      // Auto-invalidate schema cache on DDL operations or automatic transaction rollback
-      if (isDDL(sql) || (wasInTransaction && !db.inTransaction)) {
-        this.clearSchemaCache();
-        this.emit("schemaChanged");
-      }
-
+      this.handleWriteSchemaInvalidation(db, sql, wasInTransaction);
       return result;
     } catch (error: unknown) {
       if (wasInTransaction && !db.inTransaction) {
+        this.hasDdlInTransaction = false;
         this.clearSchemaCache();
         this.emit("schemaChanged");
       }
@@ -182,14 +216,32 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     }
   }
 
-  /**
-   * Execute any query
-   */
-  override async executeQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
-    if (isNativeReadQuery(sql)) {
-      return this.executeReadQuery(sql, params);
+  private handleWriteSchemaInvalidation(
+    db: BetterSqliteDb,
+    sql: string,
+    wasInTransaction: boolean,
+  ): void {
+    const ddlDetected = isDDL(sql);
+    if (ddlDetected) {
+      clearNativeStatementCache(db);
+      if (db.inTransaction) {
+        this.hasDdlInTransaction = true;
+      }
+      const targetTable = extractDdlTargetTable(sql);
+      if (targetTable !== null && this.schemaManager !== null) {
+        this.schemaManager.clearTableCache(targetTable);
+        this.emit("schemaChanged");
+      } else {
+        this.notifySchemaChanged();
+      }
+      return;
     }
-    return this.executeWriteQuery(sql, params);
+    if (wasInTransaction && !db.inTransaction) {
+      if (this.hasDdlInTransaction) {
+        this.notifySchemaChanged();
+      }
+      this.hasDdlInTransaction = false;
+    }
   }
 
   /** Execute a SQL script containing multiple statements */
@@ -197,9 +249,11 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     try {
       this.ensureConnected();
       assertWriteAllowedInContext("SQL script execution");
-      this.ensureDb().exec(sql);
-      this.clearSchemaCache();
-      this.emit("schemaChanged");
+      const db = this.ensureDb();
+      db.exec(sql);
+      clearNativeStatementCache(db);
+      this.hasDdlInTransaction = false;
+      this.notifySchemaChanged();
       return Promise.resolve();
     } catch (error: unknown) {
       return Promise.reject(error instanceof Error ? error : new Error(String(error)));
@@ -237,16 +291,12 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     return describeTable(this, tableName);
   }
 
-  /**
-   * List schemas (SQLite only has one)
-   */
+  /** List schemas (SQLite only has one) */
   override listSchemas(): Promise<string[]> {
     return Promise.resolve(["main"]);
   }
 
-  /**
-   * Get indexes, optionally for a specific table (cached via SchemaManager)
-   */
+  /** Get indexes, optionally for a specific table (cached via SchemaManager) */
   async getIndexes(table?: string): Promise<IndexInfo[]> {
     this.ensureConnected();
     return getIndexes(this, table);
@@ -261,33 +311,24 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     return getAllIndexes(this);
   }
 
-  /**
-   * Clear the schema metadata cache.
-   * Called automatically after DDL operations.
-   */
+  /** Clear the schema metadata cache (called automatically after DDL operations). */
   clearSchemaCache(): void {
     if (this.schemaManager) {
       this.schemaManager.clearCache();
     }
   }
 
-  /**
-   * Get capabilities
-   */
+  /** Get capabilities. */
   override getCapabilities(): AdapterCapabilities {
     return { ...NATIVE_ADAPTER_CAPABILITIES };
   }
 
-  /**
-   * Get supported tool groups
-   */
+  /** Get supported tool groups. */
   override getSupportedToolGroups(): ToolGroup[] {
     return [...NATIVE_SUPPORTED_TOOL_GROUPS];
   }
 
-  /**
-   * Get all tool definitions (cached — immutable per adapter instance)
-   */
+  /** Get all tool definitions (cached per adapter instance). */
   override getToolDefinitions(): ToolDefinition[] {
     if (this.cachedToolDefinitions) return this.cachedToolDefinitions;
 
@@ -295,23 +336,17 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     return this.cachedToolDefinitions;
   }
 
-  /**
-   * Get resource definitions
-   */
+  /** Get resource definitions. */
   override getResourceDefinitions(): ResourceDefinition[] {
     return getResourceDefinitions(asSqliteAdapter(this));
   }
 
-  /**
-   * Get prompt definitions
-   */
+  /** Get prompt definitions. */
   override getPromptDefinitions(): PromptDefinition[] {
     return getPromptDefinitions(asSqliteAdapter(this));
   }
 
-  /**
-   * Ensure database is connected
-   */
+  /** Ensure database is connected. */
   protected override ensureConnected(): void {
     super.ensureConnected();
     if (!this.db) {
@@ -322,9 +357,6 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     }
   }
 
-  /**
-   * Ensure database is connected and return database instance
-   */
   private ensureDb(): BetterSqliteDb {
     this.ensureConnected();
     const db = this.db;
@@ -337,16 +369,12 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     return db;
   }
 
-  /**
-   * Get the raw database instance (for tools)
-   */
+  /** Get the raw database instance (for tools). */
   getDatabase(): BetterSqliteDb {
     return this.ensureDb();
   }
 
-  /**
-   * Execute raw SQL and return results (for tools)
-   */
+  /** Execute raw SQL and return results (for tools). */
   async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const db = this.ensureDb();
     if (isNativeReadQuery(sql)) {
@@ -355,89 +383,61 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     if (!isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
       assertWriteAllowedInContext("write query");
     }
-    const wasInTransaction = db.inTransaction;
-    try {
-      const result = await nativeExecuteWrite(db, sql, params, log);
-      if (isDDL(sql) || (wasInTransaction && !db.inTransaction)) {
-        this.clearSchemaCache();
-        this.emit("schemaChanged");
-      }
-      return result;
-    } catch (error: unknown) {
-      if (wasInTransaction && !db.inTransaction) {
-        this.clearSchemaCache();
-        this.emit("schemaChanged");
-      }
-      throw error;
-    }
+    return this.runValidatedWrite(db, sql, params);
   }
 
-  /**
-   * Begin a transaction
-   */
+  /** Begin a transaction. */
   beginTransaction(mode?: string): void {
     assertWriteAllowedInContext("transaction management");
     txnBegin(this.ensureDb(), mode);
   }
 
-  /** Execute a transaction commit/rollback boundary, invalidating schema cache only if transaction state ended. */
-  private runTransactionBoundary(op: (db: BetterSqliteDb) => void): void {
-    assertWriteAllowedInContext("transaction management");
-    const db = this.ensureDb();
-    const wasInTransaction = db.inTransaction;
-    try {
-      op(db);
-      this.clearSchemaCache();
-      this.emit("schemaChanged");
-    } catch (error: unknown) {
-      if (wasInTransaction && !db.inTransaction) {
-        this.clearSchemaCache();
-        this.emit("schemaChanged");
-      }
-      throw error;
-    }
+  private notifySchemaChanged(): void {
+    this.clearSchemaCache();
+    this.emit("schemaChanged");
   }
 
-  /**
-   * Commit a transaction
-   */
+  private runTransactionBoundary(op: (db: BetterSqliteDb) => void): void {
+    assertWriteAllowedInContext("transaction management");
+    executeNativeTransactionBoundary(
+      this.ensureDb(),
+      op,
+      this.hasDdlInTransaction,
+      () => this.notifySchemaChanged(),
+      () => {
+        this.hasDdlInTransaction = false;
+      },
+    );
+  }
+
+  /** Commit a transaction. */
   commitTransaction(): void {
     this.runTransactionBoundary(txnCommit);
   }
 
-  /**
-   * Rollback a transaction
-   */
+  /** Rollback a transaction. */
   rollbackTransaction(): void {
     this.runTransactionBoundary(txnRollback);
   }
 
-  /**
-   * Create a savepoint
-   */
+  /** Create a savepoint. */
   savepoint(name: string): void {
     assertWriteAllowedInContext("transaction management");
     txnSavepoint(this.ensureDb(), name);
   }
 
-  /**
-   * Release a savepoint
-   */
+  /** Release a savepoint. */
   releaseSavepoint(name: string): void {
     assertWriteAllowedInContext("transaction management");
     txnRelease(this.ensureDb(), name);
-    this.clearSchemaCache();
-    this.emit("schemaChanged");
+    if (this.hasDdlInTransaction) this.notifySchemaChanged();
   }
 
-  /**
-   * Rollback to a savepoint
-   */
+  /** Rollback to a savepoint. */
   rollbackToSavepoint(name: string): void {
     assertWriteAllowedInContext("transaction management");
     txnRollbackTo(this.ensureDb(), name);
-    this.clearSchemaCache();
-    this.emit("schemaChanged");
+    if (this.hasDdlInTransaction) this.notifySchemaChanged();
   }
 }
 

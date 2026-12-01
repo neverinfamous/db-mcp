@@ -16,25 +16,12 @@ import { redactObject, redactString } from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { sanitizePromptInjection } from "../utils/index.js";
 import { stripJsComments } from "./comment-stripper.js";
-
-interface LazyRedisClient {
-  readonly isOpen: boolean;
-  on(event: "error", listener: (err: unknown) => void): unknown;
-  incr(key: string): Promise<number>;
-  pExpire(key: string, milliseconds: number): Promise<number | boolean>;
-  pTTL?: (key: string) => Promise<number>;
-  eval?: (
-    script: string,
-    options?: { keys?: string[]; arguments?: string[] },
-  ) => Promise<unknown>;
-  get(key: string): Promise<string | null>;
-  quit(): Promise<unknown>;
-  disconnect?: () => unknown;
-}
-
-function toRedactedError(err: unknown): Error {
-  return new Error(redactString(err instanceof Error ? err.message : String(err)));
-}
+import {
+  checkRedisRateLimitCount,
+  connectCodeModeRedisClient,
+  toRedactedError,
+  type LazyRedisClient,
+} from "./security-redis.js";
 
 /**
  * Security manager for Code Mode executions
@@ -82,47 +69,15 @@ export class CodeModeSecurityManager {
       return;
     }
     this.lastRedisRetryAt = Date.now();
-    const redisUrl = this.redisUrl;
-    this.redisInitPromise = import("redis")
-      .then(async ({ createClient }) => {
-        if (this.closed) return;
-        const client = createClient({
-          url: redisUrl,
-          socket: {
-            connectTimeout: 5000,
-            reconnectStrategy: (retries: number) =>
-              retries >= 3 ? false : Math.min(retries * 200, 1000),
-          },
-        });
-        client.on("error", (err: unknown) => {
-          logger.error("Redis client error in CodeModeSecurityManager", {
-            module: "CODEMODE",
-            error: toRedactedError(err),
-          });
-        });
+    this.redisInitPromise = connectCodeModeRedisClient(
+      this.redisUrl,
+      () => this.closed,
+      (client) => {
         this.redisClient = client;
-        try {
-          await client.connect();
-        } catch (connectErr: unknown) {
-          this.redisClient = undefined;
-          await Promise.resolve(client.disconnect?.()).catch(() => undefined);
-          throw connectErr;
-        }
-        if (this.closed) {
-          this.redisClient = undefined;
-          await client.quit().catch(() => client.disconnect?.());
-        }
-      })
-      .catch((err: unknown) => {
-        this.redisClient = undefined;
-        logger.error("Redis connection failed in CodeModeSecurityManager", {
-          module: "CODEMODE",
-          error: toRedactedError(err),
-        });
-      })
-      .finally(() => {
-        this.redisInitPromise = undefined;
-      });
+      },
+    ).finally(() => {
+      this.redisInitPromise = undefined;
+    });
   }
 
   private maybeRetryRedis(): void {
@@ -164,16 +119,21 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    // Check for Unicode escape sequences which could bypass pattern matching
-    const hasUnicodeEscapes =
-      /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
-    if (hasUnicodeEscapes) {
-      errors.push("Unicode escape sequences in identifiers are not allowed");
-      return { valid: false, errors };
+    if (code.includes("\\")) {
+      // Check for Unicode escape sequences which could bypass pattern matching
+      const hasUnicodeEscapes =
+        /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
+      if (hasUnicodeEscapes) {
+        errors.push("Unicode escape sequences in identifiers are not allowed");
+        return { valid: false, errors };
+      }
     }
 
-    // Normalize and strip comments before testing blocked patterns
-    const strippedCode = stripJsComments(code.normalize("NFKC"));
+    // Normalize non-ASCII and strip comments before testing blocked patterns
+    const normalizedCode = /[\u0080-\uffff]/.test(code)
+      ? code.normalize("NFKC")
+      : code;
+    const strippedCode = stripJsComments(normalizedCode);
 
     for (const pattern of this.config.blockedPatterns) {
       if (pattern.test(strippedCode)) {
@@ -188,38 +148,6 @@ export class CodeModeSecurityManager {
     };
   }
 
-  private async checkRedisRateLimit(
-    client: LazyRedisClient,
-    clientId: string,
-  ): Promise<boolean> {
-    const windowMs = 60000;
-    const key = `codemode:rl:${clientId}`;
-    if (typeof client.eval === "function") {
-      const rawCount = await client.eval(
-        "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return c",
-        { keys: [key], arguments: [String(windowMs)] },
-      );
-      const parsedCount =
-        typeof rawCount === "number" ? rawCount : Number(rawCount);
-      if (!Number.isSafeInteger(parsedCount) || parsedCount < 1) {
-        throw new Error(
-          `Invalid Redis rate-limit counter reply: ${String(rawCount)}`,
-        );
-      }
-      return parsedCount <= this.config.maxExecutionsPerMinute;
-    }
-    const current = await client.incr(key);
-    if (current === 1) {
-      await client.pExpire(key, windowMs);
-    } else if (typeof client.pTTL === "function") {
-      const ttl = await client.pTTL(key);
-      if (ttl < 0) {
-        await client.pExpire(key, windowMs);
-      }
-    }
-    return current <= this.config.maxExecutionsPerMinute;
-  }
-
   /**
    * Check rate limit for a client
    * @returns true if within limits, false if rate limited
@@ -228,7 +156,11 @@ export class CodeModeSecurityManager {
     this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
-        return await this.checkRedisRateLimit(this.redisClient, clientId);
+        return await checkRedisRateLimitCount(
+          this.redisClient,
+          clientId,
+          this.config.maxExecutionsPerMinute,
+        );
       } catch (err: unknown) {
         logger.error("Redis rate limit error, falling back to memory", {
           module: "CODEMODE",
@@ -306,16 +238,20 @@ export class CodeModeSecurityManager {
   }
 
   /**
-   * Sanitize and truncate result if too large
+   * Sanitize and truncate result if too large, returning exact serialized
+   * byte count when computed so downstream token estimation avoids re-stringifying.
    */
-  sanitizeResult(result: unknown): unknown {
+  sanitizeResultWithMeta(
+    result: unknown,
+    skipPreStringify = false,
+  ): { result: unknown; serializedBytes?: number } {
     if (result === undefined) {
-      return undefined;
+      return { result: undefined };
     }
 
     try {
-      // Fail closed on circular or non-JSON-serializable values before bounded-depth sanitization
-      if (JSON.stringify(result) === undefined) {
+      // Fail closed on circular or non-JSON-serializable values unless caller guarantees JSON-parsed input
+      if (!skipPreStringify && JSON.stringify(result) === undefined) {
         throw new InternalError("Not serializable");
       }
       const redactedResult = redactObject(result, 0, 15);
@@ -327,21 +263,39 @@ export class CodeModeSecurityManager {
       }
 
       if (serialized.length > this.config.maxResultSize) {
-        return {
+        const truncated = {
           _truncated: true,
           _originalSize: serialized.length,
           _maxSize: this.config.maxResultSize,
           preview: serialized.substring(0, 1000) + "...",
         };
+        return {
+          result: truncated,
+          serializedBytes: Buffer.byteLength(JSON.stringify(truncated), "utf8"),
+        };
       }
-      
-      return sanitizedResult;
-    } catch {
+
       return {
+        result: sanitizedResult,
+        serializedBytes: Buffer.byteLength(serialized, "utf8"),
+      };
+    } catch {
+      const errorObj = {
         _error: "Result could not be serialized",
         _type: typeof result,
       };
+      return {
+        result: errorObj,
+        serializedBytes: Buffer.byteLength(JSON.stringify(errorObj), "utf8"),
+      };
     }
+  }
+
+  /**
+   * Sanitize and truncate result if too large
+   */
+  sanitizeResult(result: unknown): unknown {
+    return this.sanitizeResultWithMeta(result).result;
   }
 
   /**

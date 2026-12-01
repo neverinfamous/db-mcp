@@ -240,9 +240,8 @@ export class MetricsRegistry {
     if (!this.systemDb) return;
     const changed: { name: string; summary: MetricSummary }[] = [];
     for (const [name, metric] of this.tools.entries()) {
-      const summary = metric.getSummary();
-      if (summary.calls > 0 && this.lastFlushedCalls.get(name) !== summary.calls) {
-        changed.push({ name, summary });
+      if (metric.calls > 0 && this.lastFlushedCalls.get(name) !== metric.calls) {
+        changed.push({ name, summary: metric.getSummary() });
       }
     }
     if (changed.length === 0) return;
@@ -358,8 +357,8 @@ export class MetricsRegistry {
     this.cache.recordMiss();
   }
 
-  recordCacheEviction(): void {
-    this.cache.recordEviction();
+  recordCacheEviction(count = 1): void {
+    this.cache.recordEviction(count);
   }
 
   setCacheItems(count: number): void {

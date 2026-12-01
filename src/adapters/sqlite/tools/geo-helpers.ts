@@ -14,6 +14,9 @@ export {
   parseCoordinateValue,
   numericCoordSqlFilter,
   validateGeoIdentifierSyntax,
+  numericRangeExpr,
+  computeNearbyBounds,
+  mapGeoClusterRows,
 } from "./geo-math.js";
 export {
   type ResolvedGeoTarget,

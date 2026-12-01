@@ -6,7 +6,7 @@ import {
   AuditGetBackupOutputSchema,
   AuditGetBackupSchema,
   AuditGetBackupValidationSchema,
-} from "../../../../adapters/sqlite/schemas/admin.js";
+} from "../../../schemas/audit-admin.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,

@@ -1,119 +1,5 @@
 import { transformAutoReturn } from "./auto-return.js";
 
-function buildIsolateLogFormatterSnippet(): string {
-  return `
-  const __call = Function.prototype.call;
-  const __strSlice = __call.bind(String.prototype.slice);
-  const __objToStr = __call.bind(Object.prototype.toString);
-  const __jsonStringify = JSON.stringify;
-  const __String = String;
-  const __formatLogArg = (a, maxChars) => {
-    let str;
-    if (typeof a === 'string') {
-      str = a;
-    } else if (typeof a === 'function') {
-      str = '[Function]';
-    } else if (typeof a === 'symbol') {
-      str = __String(a);
-    } else if (typeof a === 'bigint') {
-      str = __String(a) + 'n';
-    } else if (typeof a === 'object' && a !== null) {
-      try {
-        str = __jsonStringify(a);
-        if (str === undefined) str = __objToStr(a);
-      } catch {
-        try {
-          str = __objToStr(a);
-        } catch {
-          str = '[Unserializable]';
-        }
-      }
-    } else {
-      try {
-        str = __String(a);
-      } catch {
-        str = '[Unserializable]';
-      }
-    }
-    return str.length > maxChars ? __strSlice(str, 0, maxChars) : str;
-  };`;
-}
-
-export function buildIsolateConsoleScriptBody(
-  maxLogs: number,
-  maxLogLength = 1024,
-): string {
-  return `
-  let __consoleSealed = false;
-  let __logCount = 0;
-  Object.defineProperty(globalThis, '__ivmSealConsole', { value: () => { __consoleSealed = true; }, enumerable: false, configurable: true, writable: false });
-  const __MAX_LOG_ARGS = 32;
-  const __MAX_LOG_LEN = ${String(maxLogLength)};
-  const __TRUNC_SUFFIX = '... [TRUNCATED]';
-  ${buildIsolateLogFormatterSnippet()}
-  const __emitLog = (level, args) => {
-    if (__consoleSealed || __logCount >= ${String(maxLogs)}) return;
-    __logCount++;
-    const argCap = args.length < __MAX_LOG_ARGS ? args.length : __MAX_LOG_ARGS;
-    let out = '';
-    let truncated = args.length > __MAX_LOG_ARGS;
-    for (let i = 0; i < argCap; i++) {
-      const remaining = __MAX_LOG_LEN - out.length;
-      if (remaining <= 0) { truncated = true; break; }
-      const sep = i === 0 ? '' : ' ';
-      if (remaining <= sep.length) { truncated = true; break; }
-      out += sep + __formatLogArg(args[i], remaining - sep.length + 1);
-      if (out.length > __MAX_LOG_LEN) {
-        out = __strSlice(out, 0, __MAX_LOG_LEN);
-        truncated = true;
-        break;
-      }
-    }
-    if (truncated) out += __TRUNC_SUFFIX;
-    __logRef.applyIgnored(undefined, [level, out], { arguments: { copy: true } });
-  };
-  globalThis.console = {
-    log: (...args) => __emitLog('LOG', args),
-    error: (...args) => __emitLog('ERROR', args),
-    warn: (...args) => __emitLog('WARN', args),
-    info: (...args) => __emitLog('INFO', args),
-    debug: (...args) => __emitLog('DEBUG', args)
-  };
-  globalThis.sqlite = Object.create(null);
-  for (const __proto of [
-    Function.prototype,
-    Object.getPrototypeOf(async function () {}),
-    Object.getPrototypeOf(function* () {}),
-    Object.getPrototypeOf(async function* () {}),
-  ]) {
-    try {
-      Object.defineProperty(__proto, 'constructor', {
-        value: undefined,
-        writable: false,
-        configurable: false,
-      });
-    } catch {
-      // Ignore non-configurable prototypes
-    }
-  }
-  try { Object.defineProperty(Error, 'prepareStackTrace', { value: undefined, writable: false, configurable: false }); } catch { /* ignore */ }
-  try { Object.defineProperty(Error, 'stackTraceLimit', { value: 10, writable: false, configurable: false }); } catch { /* ignore */ }
-  try {
-    const __protoDesc = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__');
-    if (__protoDesc && typeof __protoDesc.get === 'function') {
-      Object.defineProperty(Object.prototype, '__proto__', {
-        get: __protoDesc.get,
-        set: () => { throw new TypeError('__proto__ mutation is disabled in sandbox'); },
-        enumerable: false,
-        configurable: false,
-      });
-    }
-  } catch { /* ignore */ }
-  try { Object.defineProperty(Object, 'setPrototypeOf', { value: () => { throw new TypeError('setPrototypeOf is disabled in sandbox'); }, writable: false, configurable: false }); } catch { /* ignore */ }
-  try { Object.defineProperty(Reflect, 'setPrototypeOf', { value: () => false, writable: false, configurable: false }); } catch { /* ignore */ }
-`;
-}
-
 function buildRpcPrimordialsSnippet(): string {
   return `
   const __rpcCall = Function.prototype.call;
@@ -341,54 +227,76 @@ export function buildRpcPreambleSnippet(
 `;
 }
 
-export function buildRpcWrapperSnippet(
-  targetExpr: string,
-  refAccessor: string,
-  isJsonValidMethod: boolean,
+export interface RpcGroupEntry {
+  readonly groupName: string;
+  readonly methodNames: readonly string[];
+}
+
+export function buildRpcBindAllSnippet(
+  topLevelNames: readonly string[],
+  groupEntries: readonly RpcGroupEntry[],
+  dispatchRefAccessor: string,
 ): string {
-  const jsonValidFallback = isJsonValidMethod
-    ? `return { success: true, valid: false, message: "Invalid JSON: " + e.message };`
-    : "";
-  return `{
-    const __fnRef = ${refAccessor};
-    ${targetExpr} = async (...args) => {
-      if (__rpcSealed) {
-        throw new __rpcErrorCtor("Sandbox execution has ended; RPC calls are disabled during result serialization");
+  return `
+  const __dispatchRef = ${dispatchRefAccessor};
+  const __makeRpc = (rpcId, isJsonValid) => async (...args) => {
+    if (__rpcSealed) {
+      throw new __rpcErrorCtor("Sandbox execution has ended; RPC calls are disabled during result serialization");
+    }
+    __rpcCallCount++;
+    if (__rpcCallCount > __MAX_RPC_CALLS) {
+      throw new __rpcErrorCtor("QuotaExceededError: Maximum number of host tool calls (" + __MAX_RPC_CALLS + ") exceeded (attempted call " + __rpcCallCount + ").");
+    }
+    const __argState = { bytes: 0, nodes: 0 };
+    try {
+      const __safeArgs = __rpcCloneAndMeasure(args, new __rpcSet(), __argState, 0);
+      if ((__rpcTotalArgBytes + __argState.bytes) > __MAX_TOTAL_RPC_ARG_BYTES) {
+        throw new __rpcErrorCtor("QuotaExceededError: RPC argument size limit exceeded.");
       }
-      __rpcCallCount++;
-      if (__rpcCallCount > __MAX_RPC_CALLS) {
-        throw new __rpcErrorCtor("QuotaExceededError: Maximum number of host tool calls (" + __MAX_RPC_CALLS + ") exceeded (attempted call " + __rpcCallCount + ").");
-      }
-      const __argState = { bytes: 0, nodes: 0 };
-      try {
-        const __safeArgs = __rpcCloneAndMeasure(args, new __rpcSet(), __argState, 0);
-        if ((__rpcTotalArgBytes + __argState.bytes) > __MAX_TOTAL_RPC_ARG_BYTES) {
-          throw new __rpcErrorCtor("QuotaExceededError: RPC argument size limit exceeded.");
+      __rpcTotalArgBytes += __argState.bytes;
+      const res = await __dispatchRef.apply(undefined, [rpcId, __safeArgs], { arguments: { copy: true }, result: { promise: true, copy: true } });
+      if (res && typeof res === 'object' && __rpcHasOwn(res, '__ivmError')) throw new __rpcErrorCtor(res.__ivmError);
+      return res;
+    } catch(e) {
+      if (e && typeof e.message === 'string' && (__rpcStrIncludes(e.message, 'Maximum call stack') || __rpcStrIncludes(e.message, 'circular structure') || __rpcStrIncludes(e.message, 'could not be cloned'))) {
+        if (isJsonValid) {
+          return { success: true, valid: false, message: "Invalid JSON: " + e.message };
         }
-        __rpcTotalArgBytes += __argState.bytes;
-        const res = await __fnRef.apply(undefined, __safeArgs, { arguments: { copy: true }, result: { promise: true, copy: true } });
-        if (res && typeof res === 'object' && __rpcHasOwn(res, '__ivmError')) throw new __rpcErrorCtor(res.__ivmError);
-        return res;
-      } catch(e) {
-        if (e && typeof e.message === 'string' && (__rpcStrIncludes(e.message, 'Maximum call stack') || __rpcStrIncludes(e.message, 'circular structure') || __rpcStrIncludes(e.message, 'could not be cloned'))) {
-          ${jsonValidFallback}
-          return {
-            success: false,
-            error: __rpcStrIncludes(e.message, 'could not be cloned')
-              ? "Invalid JSON: " + e.message
-              : "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
-            code: "MALFORMED_JSON",
-            category: "validation",
-            suggestion: __rpcStrIncludes(e.message, 'could not be cloned')
-              ? "Ensure all input values are valid JSON-serializable types."
-              : "Reduce the nesting depth or remove circular references.",
-            recoverable: false
-          };
-        }
-        throw e;
+        return {
+          success: false,
+          error: __rpcStrIncludes(e.message, 'could not be cloned')
+            ? "Invalid JSON: " + e.message
+            : "The JSON data provided is malformed, circular, or too deeply nested. Ensure the input is valid JSON and not excessively deep.",
+          code: "MALFORMED_JSON",
+          category: "validation",
+          suggestion: __rpcStrIncludes(e.message, 'could not be cloned')
+            ? "Ensure all input values are valid JSON-serializable types."
+            : "Reduce the nesting depth or remove circular references.",
+          recoverable: false
+        };
       }
-    };
-  }\n`;
+      throw e;
+    }
+  };
+  const __sqliteObj = Object.create(null);
+  const __topNames = ${JSON.stringify(topLevelNames)};
+  for (let __ti = 0; __ti < __topNames.length; __ti++) {
+    const __tName = __topNames[__ti];
+    __sqliteObj[__tName] = __makeRpc(__tName, false);
+  }
+  const __groups = ${JSON.stringify(groupEntries)};
+  for (let __gi = 0; __gi < __groups.length; __gi++) {
+    const __g = __groups[__gi];
+    const __gObj = Object.create(null);
+    const __methods = __g.methodNames;
+    for (let __mi = 0; __mi < __methods.length; __mi++) {
+      const __m = __methods[__mi];
+      __gObj[__m] = __makeRpc(__g.groupName + "." + __m, __g.groupName === "json" && __m === "valid");
+    }
+    __sqliteObj[__g.groupName] = __gObj;
+  }
+  globalThis.sqlite = __sqliteObj;
+`;
 }
 
 function buildBoundedErrorCatchSnippet(): string {
@@ -424,7 +332,9 @@ function buildBoundedErrorCatchSnippet(): string {
 export function buildWrappedSandboxCode(
   code: string,
   maxResultSize = 10 * 1024 * 1024,
+  preTransformed = false,
 ): string {
+  const transformedCode = preTransformed ? code : transformAutoReturn(code);
   return `"use strict";
 (async () => {
     const __ivmSealRpc = globalThis.__ivmSealRpc;
@@ -459,7 +369,7 @@ export function buildWrappedSandboxCode(
     try {
       let __ivm_res;
       try {
-        __ivm_res = await (async () => {\n${transformAutoReturn(code)}\n})();
+        __ivm_res = await (async () => {\n${transformedCode}\n})();
       } finally {
         if (typeof __ivmSealRpc === "function") __ivmSealRpc();
         if (typeof __ivmSealConsole === "function") __ivmSealConsole();

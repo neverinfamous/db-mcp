@@ -9,10 +9,12 @@ import {
   AuditSearchSchema,
   AuditSearchValidationSchema,
   AuditSearchOutputSchema,
-} from "../../../adapters/sqlite/schemas/admin.js";
+} from "../../schemas/audit-admin.js";
 import { toSDK } from "../../../utils/annotations.js";
 import {
   estimateTokens,
+  recordPrecomputedTokenEstimate,
+  replaceTrailingTokenEstimate,
   sanitizePromptInjection,
 } from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
@@ -43,22 +45,25 @@ async function executeAuditSearch(
     const redactedResult = redactPayloadStrings(result);
     const sanitizedResult = sanitizePromptInjection(redactedResult);
 
-    const tokenEstimate = estimateTokens(
-      JSON.stringify(sanitizedResult),
-      "json",
-    );
-
     const structuredPayload =
       typeof sanitizedResult === "object" && sanitizedResult !== null
         ? { ...sanitizedResult }
         : {};
-    const textPayload = JSON.stringify(
-      { ...structuredPayload, _meta: { tokenEstimate } },
+    const withMeta = JSON.stringify(
+      { ...structuredPayload, _meta: { tokenEstimate: 0 } },
       null,
       2,
     );
+    const tokenEstimate = estimateTokens(withMeta, "json");
+    const textPayload = replaceTrailingTokenEstimate(
+      withMeta,
+      '"tokenEstimate": 0',
+      `"tokenEstimate": ${String(tokenEstimate)}`,
+    );
 
-    return formatAuditToolSuccess(structuredPayload, textPayload);
+    const response = formatAuditToolSuccess(structuredPayload, textPayload);
+    recordPrecomputedTokenEstimate(response, tokenEstimate);
+    return response;
   } catch (error: unknown) {
     const structured = formatHandlerError(error);
     return formatAuditToolError({ ...structured });

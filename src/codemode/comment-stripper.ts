@@ -228,6 +228,9 @@ function stripJsCommentsFallback(code: string): string {
 }
 
 export function stripJsComments(code: string): string {
+  if (!code.includes("//") && !code.includes("/*")) {
+    return code;
+  }
   try {
     const comments: acorn.Comment[] = [];
     const tokenizer = acorn.tokenizer(code, {

@@ -6,6 +6,7 @@ import {
   insertGeoJsonFeatureItem,
   throwNormalizedGeoJsonError,
   validateEmptyGeoJsonImport,
+  validateGeoJsonGeometriesBatch,
   type GeoJsonImportMutableState,
 } from "./import-geojson-exec-helpers.js";
 
@@ -40,6 +41,18 @@ async function runGeoJsonTransaction(
     }
   }
   try {
+    let nonNullCount = 0;
+    for (const f of state.featuresToImport) {
+      if (f.geomStr !== "null") {
+        nonNullCount++;
+        if (nonNullCount > 1) break;
+      }
+    }
+    const skipGeomValidation = nonNullCount > 1;
+    if (skipGeomValidation) {
+      await validateGeoJsonGeometriesBatch(adapter, state.featuresToImport);
+    }
+
     const firstFeature = state.featuresToImport[0];
     if (firstFeature !== undefined) {
       await insertGeoJsonFeatureItem(
@@ -51,6 +64,7 @@ async function runGeoJsonTransaction(
         rawDataRecord,
         rawGeometryColumnProvided,
         isCodeMode,
+        skipGeomValidation,
       );
     }
     await state.featuresToImport.slice(1).reduce<Promise<void>>(
@@ -65,6 +79,7 @@ async function runGeoJsonTransaction(
             rawDataRecord,
             rawGeometryColumnProvided,
             isCodeMode,
+            skipGeomValidation,
           ),
         ),
       Promise.resolve(),

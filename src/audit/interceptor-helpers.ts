@@ -9,7 +9,10 @@ import { performance } from "node:perf_hooks";
 import { isUint8Array } from "node:util/types";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
-import { estimateTokens } from "../utils/index.js";
+import {
+  estimateTokens,
+  getPrecomputedTokenEstimate,
+} from "../utils/index.js";
 import { isRecord } from "../utils/type-guards.js";
 import {
   redactBytes,
@@ -17,7 +20,7 @@ import {
   redactString,
   SENSITIVE_KEY_REGEX,
 } from "../utils/redaction.js";
-import { stripSqlComments } from "../adapters/sqlite-helpers.js";
+import { stripSqlComments } from "../utils/sql-comments.js";
 
 /** Result of inspecting a tool return value for graceful/wrapped failures. */
 export interface ToolFailureResult {
@@ -30,12 +33,15 @@ function parseJsonFailureFromText(text: string): ToolFailureResult | undefined {
   const closeTag = "</database_output>";
   const startIdx = text.indexOf(openTag);
   const endIdx = text.lastIndexOf(closeTag);
-  const jsonCandidate =
-    startIdx !== -1 && endIdx > startIdx + openTag.length
-      ? text.slice(startIdx + openTag.length, endIdx).trim()
-      : text.trim().startsWith("{")
-        ? text.trim()
-        : undefined;
+  let jsonCandidate: string | undefined;
+  if (startIdx !== -1 && endIdx > startIdx + openTag.length) {
+    jsonCandidate = text.slice(startIdx + openTag.length, endIdx).trim();
+  } else {
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{")) {
+      jsonCandidate = trimmed;
+    }
+  }
   if (jsonCandidate === undefined) {
     return undefined;
   }
@@ -156,6 +162,11 @@ export function estimateToolOutputTokens(result: unknown): number | undefined {
 
   if (!isRecord(result)) {
     return undefined;
+  }
+
+  const cached = getPrecomputedTokenEstimate(result);
+  if (cached !== undefined) {
+    return cached;
   }
 
   try {
@@ -297,7 +308,8 @@ export function redactSensitiveKeys(
     }
 
     const result: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value)) {
+    for (const key of Object.keys(value)) {
+      const val: unknown = Reflect.get(value, key);
       let safeValue: unknown;
       if (SENSITIVE_KEY_REGEX.test(key)) {
         safeValue = "[REDACTED]";
@@ -314,12 +326,16 @@ export function redactSensitiveKeys(
       } else {
         safeValue = val;
       }
-      Object.defineProperty(result, key, {
-        value: safeValue,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      if (key === "__proto__") {
+        Object.defineProperty(result, key, {
+          value: safeValue,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        result[key] = safeValue;
+      }
     }
     return result;
   } finally {

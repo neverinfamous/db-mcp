@@ -6,10 +6,12 @@ import {
   AuditListBackupsSchema,
   AuditListBackupsValidationSchema,
   AuditListBackupsOutputSchema,
-} from "../../../../adapters/sqlite/schemas/admin.js";
+} from "../../../schemas/audit-admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import {
   estimateTokens,
+  recordPrecomputedTokenEstimate,
+  replaceTrailingTokenEstimate,
   sanitizePromptInjection,
 } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
@@ -51,11 +53,22 @@ async function executeListBackups(
       typeof sanitizedResult === "object" && sanitizedResult !== null
         ? { ...sanitizedResult }
         : {};
-    const tokenEstimate = estimateTokens(JSON.stringify(payload), "json");
-    return formatAuditToolSuccess(
-      payload,
-      JSON.stringify({ ...payload, _meta: { tokenEstimate } }, null, 2),
+    const withMeta = JSON.stringify(
+      { ...payload, _meta: { tokenEstimate: 0 } },
+      null,
+      2,
     );
+    const tokenEstimate = estimateTokens(withMeta, "json");
+    const response = formatAuditToolSuccess(
+      payload,
+      replaceTrailingTokenEstimate(
+        withMeta,
+        '"tokenEstimate": 0',
+        `"tokenEstimate": ${String(tokenEstimate)}`,
+      ),
+    );
+    recordPrecomputedTokenEstimate(response, tokenEstimate);
+    return response;
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });
   }

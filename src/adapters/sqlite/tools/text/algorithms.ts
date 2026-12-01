@@ -4,6 +4,31 @@
  * Levenshtein distance, Metaphone, Soundex, accent stripping, and validation regex patterns.
  */
 
+const MAX_LEVENSHTEIN_LENGTH = 256;
+const scratchPrevRow = new Int32Array(MAX_LEVENSHTEIN_LENGTH + 1);
+const scratchCurrRow = new Int32Array(MAX_LEVENSHTEIN_LENGTH + 1);
+
+const SOUNDEX_MAPPING = new Map<string, string>([
+  ["B", "1"],
+  ["F", "1"],
+  ["P", "1"],
+  ["V", "1"],
+  ["C", "2"],
+  ["G", "2"],
+  ["J", "2"],
+  ["K", "2"],
+  ["Q", "2"],
+  ["S", "2"],
+  ["X", "2"],
+  ["Z", "2"],
+  ["D", "3"],
+  ["T", "3"],
+  ["L", "4"],
+  ["M", "5"],
+  ["N", "5"],
+  ["R", "6"],
+]);
+
 /**
  * Calculate Levenshtein distance between two strings
  */
@@ -58,8 +83,8 @@ export function levenshtein(
   if (aLower.length > 255) aLower = aLower.substring(0, 255);
   if (bLower.length > 255) bLower = bLower.substring(0, 255);
 
-  let prevRow = new Int32Array(aLower.length + 1);
-  let currRow = new Int32Array(aLower.length + 1);
+  let prevRow = scratchPrevRow;
+  let currRow = scratchCurrRow;
 
   for (let j = 0; j <= aLower.length; j++) {
     prevRow[j] = j;
@@ -171,34 +196,12 @@ export function soundex(word: string): string {
   const upper = word.toUpperCase().replace(/[^A-Z]/g, "");
   if (!upper) return "0000";
 
-  const first = upper[0] ?? "0";
-  const mapping: Record<string, string> = {
-    B: "1",
-    F: "1",
-    P: "1",
-    V: "1",
-    C: "2",
-    G: "2",
-    J: "2",
-    K: "2",
-    Q: "2",
-    S: "2",
-    X: "2",
-    Z: "2",
-    D: "3",
-    T: "3",
-    L: "4",
-    M: "5",
-    N: "5",
-    R: "6",
-  };
-
-  let result = first;
+  let result = upper[0] ?? "0";
   for (let i = 1; i < upper.length && result.length < 4; i++) {
     const char = upper[i];
-    if (char && mapping[char]) {
-      const code = mapping[char];
-      if (code && !result.endsWith(code)) {
+    if (char !== undefined) {
+      const code = SOUNDEX_MAPPING.get(char);
+      if (code !== undefined && !result.endsWith(code)) {
         result += code;
       }
     }

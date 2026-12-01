@@ -177,45 +177,48 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
   } = payload;
 
   // Mark local requestId BEFORE writing to SQLite so syncFromDb skips double-counting
-  if (
-    auditLogger.config.enabled &&
-    auditLogger.config.logPath.trim().toLowerCase() !== "stderr"
-  ) {
+  if (auditLogger.config.enabled && !auditLogger.isStderrMode) {
     metrics.trackLocalRequestId(requestId, loggedToolName);
   }
 
   if (effectiveScope === "read" && !preserveIdentity) {
-    auditLogger.log({
-      timestamp: new Date().toISOString(),
-      requestId,
-      tool: loggedToolName,
-      category: "read",
-      scope: effectiveScope,
-      durationMs,
-      success,
-      error,
-      tokenEstimate,
-    });
+    auditLogger.log(
+      {
+        timestamp: new Date().toISOString(),
+        requestId,
+        tool: loggedToolName,
+        category: "read",
+        scope: effectiveScope,
+        durationMs,
+        success,
+        error,
+        tokenEstimate,
+      },
+      { preRedacted: true },
+    );
     return;
   }
 
-  auditLogger.log({
-    timestamp: new Date().toISOString(),
-    requestId,
-    tool: loggedToolName,
-    category: scopeToCategory(effectiveScope),
-    scope: effectiveScope,
-    user: authCtx?.claims?.sub ?? null,
-    scopes: authCtx?.scopes ?? [],
-    durationMs,
-    success,
-    error,
-    args: auditLogger.config.redact
-      ? undefined
-      : { ...(redactSensitiveKeys(args) ?? {}) },
-    backup: backupRef,
-    tokenEstimate,
-  });
+  auditLogger.log(
+    {
+      timestamp: new Date().toISOString(),
+      requestId,
+      tool: loggedToolName,
+      category: scopeToCategory(effectiveScope),
+      scope: effectiveScope,
+      user: authCtx?.claims?.sub ?? null,
+      scopes: authCtx?.scopes ?? [],
+      durationMs,
+      success,
+      error,
+      args: auditLogger.config.redact
+        ? undefined
+        : { ...(redactSensitiveKeys(args) ?? {}) },
+      backup: backupRef,
+      tokenEstimate,
+    },
+    { preRedacted: true },
+  );
 }
 
 interface AroundInvocationParams<T> {

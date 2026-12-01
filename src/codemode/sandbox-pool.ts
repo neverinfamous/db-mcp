@@ -3,13 +3,23 @@ import { DEFAULT_POOL_OPTIONS, DEFAULT_SANDBOX_OPTIONS } from "./types.js";
 import type { SandboxOptions, PoolOptions, SandboxResult, ApiBindings } from "./types.js";
 import { InternalError } from "../utils/errors/classes.js";
 import { CodeModeSandbox } from "./sandbox.js";
-import { getPendingIsolateDisposalCount } from "./sandbox-ivm.js";
+import {
+  getPendingIsolateDisposalCount,
+  prewarmIsolatedVmSlot,
+} from "./sandbox-ivm.js";
+import {
+  disposePrewarmedIsolate,
+  type PrewarmedIsolate,
+} from "./sandbox-ivm-prewarm.js";
 
 export class SandboxPool {
     private readonly options: Required<PoolOptions>;
     private readonly sandboxOptions: Required<SandboxOptions>;
     private inUseCount = 0;
     private readonly idlePool: CodeModeSandbox[] = [];
+    private prewarmed: PrewarmedIsolate | null = null;
+    private prewarmTimer: ReturnType<typeof setImmediate> | null = null;
+    private disposed = false;
     private static ivmPromise: Promise<typeof ivm | null> | null = null;
     private static cachedIvmLib: typeof ivm | null = null;
 
@@ -43,6 +53,58 @@ export class SandboxPool {
 
     async initialize(): Promise<void> {
         await SandboxPool.initialize();
+        if (!this.disposed && this.options.minInstances > 0) {
+          this.ensurePrewarmed();
+        }
+    }
+
+    private ensurePrewarmed(): void {
+        if (
+          this.disposed ||
+          this.prewarmed !== null ||
+          SandboxPool.cachedIvmLib === null ||
+          this.options.minInstances <= 0
+        ) {
+          return;
+        }
+        try {
+          this.prewarmed = prewarmIsolatedVmSlot(
+            SandboxPool.cachedIvmLib,
+            this.sandboxOptions.memoryLimitMb,
+          );
+        } catch {
+          // Prewarm failure is non-fatal; execution falls back to on-demand creation
+        }
+    }
+
+    private schedulePrewarm(): void {
+        if (
+          this.disposed ||
+          this.prewarmed !== null ||
+          this.prewarmTimer !== null ||
+          this.options.minInstances <= 0 ||
+          SandboxPool.cachedIvmLib === null
+        ) {
+          return;
+        }
+        this.prewarmTimer = setImmediate(() => {
+          this.prewarmTimer = null;
+          this.ensurePrewarmed();
+        });
+        if (typeof this.prewarmTimer.unref === "function") {
+          this.prewarmTimer.unref();
+        }
+    }
+
+    private takePrewarmed(): PrewarmedIsolate | undefined {
+        const slot = this.prewarmed;
+        if (slot === null) return undefined;
+        this.prewarmed = null;
+        if (slot.memoryLimitMb !== this.sandboxOptions.memoryLimitMb) {
+          disposePrewarmedIsolate(slot);
+          return undefined;
+        }
+        return slot;
     }
 
     async execute(code: string, apiBindings: ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
@@ -65,9 +127,10 @@ export class SandboxPool {
         } else {
           sandbox.clearConsoleOutput();
         }
+        const prewarmed = this.takePrewarmed();
 
         try {
-          return await sandbox.execute(code, apiBindings, timeoutMs);
+          return await sandbox.execute(code, apiBindings, timeoutMs, prewarmed);
         } finally {
           this.inUseCount--;
           sandbox.clearConsoleOutput();
@@ -76,10 +139,21 @@ export class SandboxPool {
           } else {
             sandbox.dispose();
           }
+          if (!this.disposed && this.options.minInstances > 0) {
+            this.schedulePrewarm();
+          }
         }
     }
 
     cleanup(): void {
+        if (this.prewarmTimer !== null) {
+          clearImmediate(this.prewarmTimer);
+          this.prewarmTimer = null;
+        }
+        if (this.prewarmed !== null) {
+          disposePrewarmedIsolate(this.prewarmed);
+          this.prewarmed = null;
+        }
         for (const sandbox of this.idlePool) {
           sandbox.dispose();
         }
@@ -98,6 +172,7 @@ export class SandboxPool {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.cleanup();
     }
 }

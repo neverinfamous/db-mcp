@@ -3,7 +3,7 @@ import {
   ServerConfigOutputSchema,
   ServerConfigSchema,
   ServerConfigValidationSchema,
-} from "../../adapters/sqlite/schemas/admin.js";
+} from "../schemas/audit-admin.js";
 import { logger } from "../../utils/logger/index.js";
 import type { LogLevel } from "../../utils/logger/types.js";
 import {

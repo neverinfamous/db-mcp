@@ -118,15 +118,18 @@ const isBindParamsForSql = (sqlStr: string, candidate: unknown): boolean => {
   ) {
     const keys = Object.keys(candidate);
     if (keys.length === 0) return false;
-    const unquotedSql = sqlStr.replace(
-      /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
-      " ",
-    );
-    const matchesPlaceholder = keys.some((k) =>
-      new RegExp(
-        `[:$@]${k.replace(/^[:$@]/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
-      ).test(unquotedSql),
-    );
+    let matchesPlaceholder = false;
+    if (sqlStr.includes(":") || sqlStr.includes("$") || sqlStr.includes("@")) {
+      const unquotedSql = sqlStr.replace(
+        /'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|\/\*[\s\S]*?\*\/|--[^\r\n]*/g,
+        " ",
+      );
+      matchesPlaceholder = keys.some((k) =>
+        new RegExp(
+          `[:$@]${k.replace(/^[:$@]/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+        ).test(unquotedSql),
+      );
+    }
     const allOptKeys = keys.every((k) => INDEX_AUDIT_OPT_KEYS.has(k));
     return !allOptKeys || matchesPlaceholder;
   }

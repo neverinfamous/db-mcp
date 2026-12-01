@@ -8,7 +8,11 @@ import {
   tryResolveSingleOrderByColumn,
   tryResolveSinglePartitionByColumn,
 } from "../../../sqlite/tools/stats/window/single-column-clause.js";
-import { validateColumnInTable } from "./table-column-validation.js";
+import {
+  resolveWindowTableMetadata,
+  validateColumnInTable,
+  type WindowTableMetadata,
+} from "./table-column-validation.js";
 
 export { resolveSelectColumns } from "./select-column-helpers.js";
 
@@ -21,6 +25,7 @@ function resolveMultiWordOrderByCandidate(
   tokens: string[],
   modStartIdx: number,
   allowSwappedSchema: boolean,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<{ colCandidate: string; restTokens: string[] }> {
   const initialCandidate = tokens[0] ?? "";
   const initialRest = tokens.slice(1).map((t) => t.toUpperCase());
@@ -65,6 +70,7 @@ function resolveMultiWordOrderByCandidate(
               table,
               multiWordCandidate,
               allowSwappedSchema,
+              resolvedMeta,
             );
             return { colCandidate: multiWordCandidate, restTokens: suffix };
           } catch {
@@ -84,6 +90,7 @@ async function sanitizeSingleOrderByPart(
   table: string,
   part: string,
   allowSwappedSchema: boolean,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<string | null> {
   const tokens =
     part
@@ -110,6 +117,7 @@ async function sanitizeSingleOrderByPart(
     tokens,
     modStartIdx,
     allowSwappedSchema,
+    resolvedMeta,
   );
 
   const colName = colCandidate.replace(/^["'`[]|["'`\]]$/g, "");
@@ -142,6 +150,7 @@ async function sanitizeSingleOrderByPart(
     table,
     colCandidate,
     allowSwappedSchema,
+    resolvedMeta,
   );
   const quotedCol = quoteSingleIdentifier(resolvedCol);
   return restTokens.length > 0
@@ -174,9 +183,14 @@ export async function validateOrderByColumns(
   orderBy: string,
   allowSwappedSchema = false,
   depth = 0,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<string> {
+  const tableMeta =
+    resolvedMeta ??
+    (await resolveWindowTableMetadata(adapter, table, allowSwappedSchema));
+
   const directSingle = await tryResolveSingleOrderByColumn(orderBy, (col) =>
-    validateColumnInTable(adapter, table, col, allowSwappedSchema),
+    validateColumnInTable(adapter, table, col, allowSwappedSchema, tableMeta),
   );
   if (directSingle !== null) return directSingle;
 
@@ -209,9 +223,22 @@ export async function validateOrderByColumns(
         /\S+\s+(?:asc|desc|nulls)\b/i.test(unquotedWhole))
     ) {
       try {
-        await validateColumnInTable(adapter, table, trimmedOrderBy, allowSwappedSchema);
+        await validateColumnInTable(
+          adapter,
+          table,
+          trimmedOrderBy,
+          allowSwappedSchema,
+          tableMeta,
+        );
       } catch {
-        return validateOrderByColumns(adapter, table, unquotedWhole, allowSwappedSchema, depth + 1);
+        return validateOrderByColumns(
+          adapter,
+          table,
+          unquotedWhole,
+          allowSwappedSchema,
+          depth + 1,
+          tableMeta,
+        );
       }
     }
   }
@@ -224,6 +251,7 @@ export async function validateOrderByColumns(
           table,
           part,
           allowSwappedSchema,
+          tableMeta,
         );
         if (formatted !== null) {
           acc.push(formatted);
@@ -248,6 +276,7 @@ async function tryResolveSingleUnquotedPartitionList(
   table: string,
   trimmedPartitionBy: string,
   allowSwappedSchema: boolean,
+  resolvedMeta: WindowTableMetadata,
 ): Promise<string | null> {
   const unquotedWhole = unquoteIdentifier(trimmedPartitionBy).trim();
   if (
@@ -263,6 +292,7 @@ async function tryResolveSingleUnquotedPartitionList(
       table,
       trimmedPartitionBy,
       allowSwappedSchema,
+      resolvedMeta,
     );
     return null;
   } catch {
@@ -275,6 +305,7 @@ async function sanitizePartitionColumnsList(
   table: string,
   columns: readonly string[],
   allowSwappedSchema: boolean,
+  resolvedMeta: WindowTableMetadata,
 ): Promise<string> {
   const sanitizedCols = await columns.reduce<Promise<string[]>>(
     (prevPromise, col) =>
@@ -291,6 +322,7 @@ async function sanitizePartitionColumnsList(
           table,
           col,
           allowSwappedSchema,
+          resolvedMeta,
         );
         acc.push(quoteSingleIdentifier(resolvedCol));
         return acc;
@@ -309,10 +341,15 @@ export async function validatePartitionByColumns(
   partitionBy: string,
   allowSwappedSchema = false,
   depth = 0,
+  resolvedMeta?: WindowTableMetadata,
 ): Promise<string> {
+  const tableMeta =
+    resolvedMeta ??
+    (await resolveWindowTableMetadata(adapter, table, allowSwappedSchema));
+
   const directSingle = await tryResolveSinglePartitionByColumn(
     partitionBy,
-    (col) => validateColumnInTable(adapter, table, col, allowSwappedSchema),
+    (col) => validateColumnInTable(adapter, table, col, allowSwappedSchema, tableMeta),
   );
   if (directSingle !== null) return directSingle;
 
@@ -350,6 +387,7 @@ export async function validatePartitionByColumns(
       table,
       trimmedPartitionBy,
       allowSwappedSchema,
+      tableMeta,
     );
     if (fallbackList !== null) {
       return validatePartitionByColumns(
@@ -358,6 +396,7 @@ export async function validatePartitionByColumns(
         fallbackList,
         allowSwappedSchema,
         depth + 1,
+        tableMeta,
       );
     }
   }
@@ -374,5 +413,6 @@ export async function validatePartitionByColumns(
     table,
     columns,
     allowSwappedSchema,
+    tableMeta,
   );
 }

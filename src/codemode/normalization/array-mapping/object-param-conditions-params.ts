@@ -26,6 +26,30 @@ const WRAPPED_PARAM_KEYS = [
   "params", "parameters", "queryParams", "query_params", "values", "args",
 ] as const;
 
+const PLACEHOLDER_REGEX_BY_KEY = new Map<string, RegExp>();
+for (const key of QUERY_OPTION_KEYS) {
+  const bare = key.replace(/^[:$@]/, "");
+  PLACEHOLDER_REGEX_BY_KEY.set(bare, new RegExp(`[:$@]${bare}\\b`));
+}
+for (const wk of WRAPPED_PARAM_KEYS) {
+  if (!PLACEHOLDER_REGEX_BY_KEY.has(wk)) {
+    PLACEHOLDER_REGEX_BY_KEY.set(wk, new RegExp(`[:$@]${wk}\\b`));
+  }
+}
+
+function hasNamedPlaceholder(unquotedSqlStr: string, rawKey: string): boolean {
+  if (
+    !unquotedSqlStr.includes(":") &&
+    !unquotedSqlStr.includes("$") &&
+    !unquotedSqlStr.includes("@")
+  ) {
+    return false;
+  }
+  const bare = rawKey.replace(/^[:$@]/, "");
+  const re = PLACEHOLDER_REGEX_BY_KEY.get(bare);
+  return re !== undefined ? re.test(unquotedSqlStr) : false;
+}
+
 type GetConditionOptionKeysFn = (
   methodName: string,
   scopedKey: string | undefined,
@@ -135,7 +159,7 @@ function isWrappedBindParam(
   ) {
     return false;
   }
-  if (!new RegExp(`[:$@]${wk}\\b`).test(unquotedSqlStr)) return true;
+  if (!hasNamedPlaceholder(unquotedSqlStr, wk)) return true;
   if (isMapLikeValue(val)) {
     return (
       val.has(wk) ||
@@ -168,12 +192,7 @@ function isParamsOptionsObject(
   );
   return (
     hasWrappedParams ||
-    argKeys.every(
-      (k) =>
-        !new RegExp(`[:$@]${k.replace(/^[:$@]/, "")}\\b`).test(
-          unquotedSqlStr,
-        ),
-    )
+    argKeys.every((k) => !hasNamedPlaceholder(unquotedSqlStr, k))
   );
 }
 

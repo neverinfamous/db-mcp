@@ -15,46 +15,19 @@ import {
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
-import { formatSqlValue, quoteColumnIdentifier } from "./dump-format.js";
+import {
+  formatSqlValue,
+  quoteColumnIdentifier,
+  writeToStream,
+  hasTrailingLineComment,
+} from "./dump-format.js";
 
-export { formatSqlValue, quoteColumnIdentifier };
-
-export async function writeToStream(
-  stream: fs.WriteStream,
-  chunk: string,
-  getStreamError: () => Error | null,
-): Promise<void> {
-  if (stream.write(chunk)) return;
-  await new Promise<void>((resolve, reject): void => {
-    const err = getStreamError();
-    if (err) {
-      reject(err);
-      return;
-    }
-    const cleanup = (): void => {
-      stream.removeListener("drain", onDrain);
-      stream.removeListener("error", onError);
-    };
-    const onDrain = (): void => {
-      cleanup();
-      resolve();
-    };
-    const onError = (e: Error): void => {
-      cleanup();
-      reject(e);
-    };
-    stream.once("drain", onDrain);
-    stream.once("error", onError);
-  });
-}
-
-export function hasTrailingLineComment(sql: string): boolean {
-  const withoutLiteralsAndBlocks = sql.replace(
-    /'(?:[^']|'')*'|"(?:[^"]|"")*"|\[[^\]]*\]|`(?:[^`]|``)*`|\/\*[\s\S]*?\*\//g,
-    "",
-  );
-  return /--[^\r\n]*$/.test(withoutLiteralsAndBlocks);
-}
+export {
+  formatSqlValue,
+  quoteColumnIdentifier,
+  writeToStream,
+  hasTrailingLineComment,
+};
 
 export interface DumpTableColumnMaps {
   pkColumnsByTable: Map<string, string[]>;
@@ -97,12 +70,63 @@ export async function collectDumpTableMetadata(
     allColumnsByTable: new Map<string, string[]>(),
     allColNamesLowerByTable: new Map<string, Set<string>>(),
   };
+  if (tables.length === 0) return maps;
   const quotedSchema = quoteSingleIdentifier(schema);
   const isMain = schema.toLowerCase() === "main";
-  const runMeta = (sql: string): ReturnType<typeof adapter.executeQuery> =>
-    isMain ? adapter.executeReadQuery(sql) : adapter.executeQuery(sql);
+  const isTemp = schema.toLowerCase() === "temp";
+  const runMeta = (
+    sql: string,
+    params?: unknown[],
+  ): ReturnType<typeof adapter.executeQuery> =>
+    isMain ? adapter.executeReadQuery(sql, params) : adapter.executeQuery(sql, params);
 
-  await tables.reduce<Promise<void>>(async (prev, t) => {
+  const coveredTables = new Set<string>();
+  const BATCH_SIZE = 200;
+  const batches: { name: string; isWithoutRowid: boolean }[][] = [];
+  for (let i = 0; i < tables.length; i += BATCH_SIZE) {
+    batches.push(tables.slice(i, i + BATCH_SIZE));
+  }
+
+  const masterTable = isTemp ? "sqlite_temp_master" : `${quotedSchema}.sqlite_master`;
+  await batches.reduce<Promise<void>>(async (prev, batch) => {
+    await prev;
+    const names = batch.map((t) => t.name);
+    const placeholders = names.map(() => "?").join(", ");
+    try {
+      const res = await runMeta(
+        `SELECT m.name AS tableName, p.name, p.hidden, p.pk
+         FROM ${masterTable} m
+         LEFT JOIN pragma_table_xinfo(m.name, ?) p
+         WHERE m.type = 'table' AND m.name IN (${placeholders})
+         ORDER BY m.name, p.cid`,
+        [schema, ...names],
+      );
+      const grouped = new Map<string, Record<string, unknown>[]>();
+      for (const r of res.rows ?? []) {
+        const tblName = rowString(r, "tableName");
+        if (tblName === "") continue;
+        let list = grouped.get(tblName);
+        if (list === undefined) {
+          list = [];
+          grouped.set(tblName, list);
+        }
+        if (r["name"] !== null && r["name"] !== undefined) {
+          list.push(r);
+        }
+      }
+      for (const [tblName, tRows] of grouped) {
+        if (tRows.length > 0) {
+          recordDumpTableColumns(tblName, tRows, true, maps);
+          coveredTables.add(tblName);
+        }
+      }
+    } catch {
+      // Fallback per-table below for mocks or SQLite versions without pragma_table_xinfo table-valued function
+    }
+  }, Promise.resolve());
+
+  const uncovered = tables.filter((t) => !coveredTables.has(t.name));
+  await uncovered.reduce<Promise<void>>(async (prev, t) => {
     await prev;
     try {
       const xinfo = await runMeta(
@@ -250,6 +274,8 @@ function formatInsertRowValues(
   return `${valStr})`;
 }
 
+const DUMP_WRITE_BUFFER_CHARS = 65_536;
+
 async function writeBatchInserts(
   state: TableDumpState,
   tableRows: Record<string, unknown>[],
@@ -258,6 +284,24 @@ async function writeBatchInserts(
   let insertKeys: string | null = null;
   let valuesInBatch = 0;
   let cachedKeys: string[] | null = null;
+  const chunks: string[] = [];
+  let bufferedChars = 0;
+
+  const flushChunks = async (): Promise<void> => {
+    if (chunks.length === 0) return;
+    const payload = chunks.join("");
+    chunks.length = 0;
+    bufferedChars = 0;
+    await writeToStream(state.stream, payload, state.getStreamError);
+  };
+
+  const pushChunk = async (str: string): Promise<void> => {
+    chunks.push(str);
+    bufferedChars += str.length;
+    if (bufferedChars >= DUMP_WRITE_BUFFER_CHARS) {
+      await flushChunks();
+    }
+  };
 
   await tableRows.reduce<Promise<void>>(async (prev, row) => {
     await prev;
@@ -271,81 +315,77 @@ async function writeBatchInserts(
     ].join(", ");
 
     if (valuesInBatch === 0) {
-      await writeToStream(
-        state.stream,
-        `INSERT INTO ${state.quotedTable} (${insertKeys}) VALUES `,
-        state.getStreamError,
-      );
+      await pushChunk(`INSERT INTO ${state.quotedTable} (${insertKeys}) VALUES `);
     } else {
-      await writeToStream(state.stream, ", ", state.getStreamError);
+      await pushChunk(", ");
     }
 
-    await writeToStream(
-      state.stream,
+    await pushChunk(
       formatInsertRowValues(row, keys, includeFtsRowid, state.rowidAlias),
-      state.getStreamError,
     );
     valuesInBatch++;
 
     if (valuesInBatch >= 500) {
-      await writeToStream(state.stream, ";\n", state.getStreamError);
+      await pushChunk(";\n");
       valuesInBatch = 0;
     }
   }, Promise.resolve());
 
   if (valuesInBatch > 0) {
-    await writeToStream(state.stream, ";\n", state.getStreamError);
+    chunks.push(";\n");
   }
+  await flushChunks();
 }
 
 async function dumpNextTableBatch(
   state: TableDumpState,
   limit: number,
 ): Promise<void> {
-  const { query, queryParams } = buildTableDumpBatchQuery(state, limit);
-  let tableRows: Record<string, unknown>[];
-  try {
-    const nativeDb = getNativeDatabase(state.adapter);
-    if (nativeDb) {
-      const stmt = nativeDb.prepare(query);
-      stmt.safeIntegers(true);
-      tableRows = (
-        queryParams.length > 0 ? stmt.all(...queryParams) : stmt.all()
-      ).filter(isRecord);
-    } else {
-      const tableResult = await state.runSchemaQuery(query, queryParams);
-      tableRows = tableResult.rows ?? [];
+  while (true) {
+    const { query, queryParams } = buildTableDumpBatchQuery(state, limit);
+    let tableRows: Record<string, unknown>[];
+    try {
+      const nativeDb = getNativeDatabase(state.adapter);
+      if (nativeDb) {
+        const stmt = nativeDb.prepare(query);
+        stmt.safeIntegers(true);
+        tableRows = (
+          queryParams.length > 0 ? stmt.all(...queryParams) : stmt.all()
+        ).filter(isRecord);
+      } else {
+        const tableResult = await state.runSchemaQuery(query, queryParams);
+        tableRows = tableResult.rows ?? [];
+      }
+    } catch (queryErr) {
+      if (state.tableObj.isVirtual) return;
+      throw queryErr;
     }
-  } catch (queryErr) {
-    if (state.tableObj.isVirtual) return;
-    throw queryErr;
-  }
 
-  if (tableRows.length === 0) return;
+    if (tableRows.length === 0) return;
 
-  const lastRow = tableRows[tableRows.length - 1];
-  if (lastRow) {
-    const lastRowidValue = lastRow[state.rowidAlias];
-    if (
-      state.useRowid &&
-      (typeof lastRowidValue === "number" || typeof lastRowidValue === "bigint")
-    ) {
-      state.lastRowid = lastRowidValue;
-    } else if (state.useRowid) {
-      state.useRowid = false;
-    } else if (state.tableObj.isWithoutRowid && state.pkCols.length > 0) {
-      state.lastPkVals = state.pkCols.map((c) => lastRow[c]);
+    const lastRow = tableRows[tableRows.length - 1];
+    if (lastRow) {
+      const lastRowidValue = lastRow[state.rowidAlias];
+      if (
+        state.useRowid &&
+        (typeof lastRowidValue === "number" || typeof lastRowidValue === "bigint")
+      ) {
+        state.lastRowid = lastRowidValue;
+      } else if (state.useRowid) {
+        state.useRowid = false;
+      } else if (state.tableObj.isWithoutRowid && state.pkCols.length > 0) {
+        state.lastPkVals = state.pkCols.map((c) => lastRow[c]);
+      }
     }
+
+    const includeFtsRowid = Boolean(
+      state.tableObj.isFts && state.useRowid && state.rowidCol === "rowid",
+    );
+    await writeBatchInserts(state, tableRows, includeFtsRowid);
+
+    if (tableRows.length < limit) return;
+    state.offset += limit;
   }
-
-  const includeFtsRowid = Boolean(
-    state.tableObj.isFts && state.useRowid && state.rowidCol === "rowid",
-  );
-  await writeBatchInserts(state, tableRows, includeFtsRowid);
-
-  if (tableRows.length < limit) return;
-  state.offset += limit;
-  return dumpNextTableBatch(state, limit);
 }
 
 export async function dumpSingleTableData(
@@ -376,15 +416,9 @@ export async function dumpSingleTableData(
   }
 
   const lowerCols = metadata.allColNamesLowerByTable.get(table) ?? new Set();
-  const rowidCol = !tableObj.isWithoutRowid
-    ? !lowerCols.has("rowid")
-      ? "rowid"
-      : !lowerCols.has("_rowid_")
-        ? "_rowid_"
-        : !lowerCols.has("oid")
-          ? "oid"
-          : null
-    : null;
+  const rowidCol = tableObj.isWithoutRowid
+    ? null
+    : (["rowid", "_rowid_", "oid"].find((c) => !lowerCols.has(c)) ?? null);
   const tableCols = metadata.allColumnsByTable.get(table);
   const colsSelectStr =
     tableCols && tableCols.length > 0

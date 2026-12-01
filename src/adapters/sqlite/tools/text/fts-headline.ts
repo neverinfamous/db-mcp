@@ -65,12 +65,19 @@ async function runHeadlineQuery(
   const snippetExpr = isColumnSizeZero
     ? "NULL"
     : `snippet(${targetCtx.safeTableBaseName}, ${String(snippetColumnIndex)}, '${startSel}', '${stopSel}', '...', ${String(input.snippetWords)})`;
-  const selectCols = `${baseCols}, ${highlightExpr} as headline, ${snippetExpr} as snippet, rank`;
 
-  const sql =
-    input.query.trim() === "*"
-      ? `SELECT ${baseCols}, NULL as headline, NULL as snippet, NULL as rank FROM ${targetCtx.safeTable} ORDER BY rowid LIMIT ${String(input.limit)}${offsetClause}`
-      : `SELECT ${selectCols} FROM ${targetCtx.safeTable} WHERE ${targetCtx.safeTableBaseName} MATCH '${queryEscaped}' ORDER BY rank LIMIT ${String(input.limit)}${offsetClause}`;
+  let sql: string;
+  if (input.query.trim() === "*") {
+    sql = `SELECT ${baseCols}, NULL as headline, NULL as snippet, NULL as rank FROM ${targetCtx.safeTable} ORDER BY rowid LIMIT ${String(input.limit)}${offsetClause}`;
+  } else {
+    const qualifiedCols = buildFtsSelectColumns(
+      input.includeRowData,
+      targetCtx.validColumnsSearch,
+      targetCtx.safeTableBaseName,
+    );
+    const matchExpr = `${targetCtx.safeTableBaseName} MATCH '${queryEscaped}'`;
+    sql = `WITH top_ids AS MATERIALIZED (SELECT rowid AS __mcp_fts_rid__, rank AS __mcp_fts_rank__ FROM ${targetCtx.safeTable} WHERE ${matchExpr} ORDER BY rank LIMIT ${String(input.limit)}${offsetClause}) SELECT ${qualifiedCols}, ${highlightExpr} as headline, ${snippetExpr} as snippet, top_ids.__mcp_fts_rank__ as rank FROM top_ids CROSS JOIN ${targetCtx.safeTable} WHERE ${targetCtx.safeTableBaseName}.rowid = top_ids.__mcp_fts_rid__ AND ${matchExpr} ORDER BY top_ids.__mcp_fts_rank__`;
+  }
 
   const result = await adapter.executeReadQuery(sql, []);
   if (result.rows) {

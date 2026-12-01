@@ -9,13 +9,18 @@ import {
 import {
   ValidationError,
 } from "../utils/errors/classes.js";
+import {
+  applyAutoReturnAt,
+  extractLastExpressionStartFromAst,
+} from "./auto-return.js";
+import type { PrewarmedIsolate } from "./sandbox-ivm-prewarm.js";
 import { SandboxPool } from "./sandbox-pool.js";
 import { executeIsolatedVm } from "./sandbox-ivm.js";
 
 export { SandboxPool };
 
 const GROUP_NAME_REGEX = /^[a-zA-Z0-9_]+$/;
-const astCache = new Set<string>();
+const astCache = new Map<string, string>();
 const MAX_AST_CACHE_SIZE = 500;
 
 const FORBIDDEN_IDENTIFIERS = new Set([
@@ -249,25 +254,38 @@ function validateGroupNames(apiBindings: ApiBindings): string | undefined {
   return undefined;
 }
 
-function validateSandboxCode(code: string): string | undefined {
+function validateAndTransformSandboxCode(
+  code: string,
+): { error?: string; transformedCode?: string } {
+  const cached = astCache.get(code);
+  if (cached !== undefined) {
+    astCache.delete(code);
+    astCache.set(code, cached);
+    return { transformedCode: cached };
+  }
   try {
-    const wrappedCode = `async function __wrapper() {\n${code}\n}`;
-    if (astCache.has(wrappedCode)) return undefined;
+    const trimmed = code.trimEnd();
+    const wrappedCode = `async function __wrapper() {\n${trimmed}\n}`;
     const ast = acorn.parse(wrappedCode, {
       ecmaVersion: "latest",
       sourceType: "script",
     });
     validateAst(ast);
+    const exprStart = trimmed ? extractLastExpressionStartFromAst(ast) : null;
+    const transformedCode = trimmed
+      ? applyAutoReturnAt(code, trimmed, exprStart)
+      : code;
     if (astCache.size >= MAX_AST_CACHE_SIZE) {
-      const firstKey = astCache.values().next().value;
+      const firstKey = astCache.keys().next().value;
       if (firstKey !== undefined) astCache.delete(firstKey);
     }
-    astCache.add(wrappedCode);
-    return undefined;
+    astCache.set(code, transformedCode);
+    return { transformedCode };
   } catch (e: unknown) {
-    return (
-      "Code validation failed: " + (e instanceof Error ? e.message : String(e))
-    );
+    return {
+      error:
+        "Code validation failed: " + (e instanceof Error ? e.message : String(e)),
+    };
   }
 }
 
@@ -301,6 +319,7 @@ export class CodeModeSandbox {
     code: string,
     apiBindings: ApiBindings,
     timeoutMs?: number,
+    prewarmed?: PrewarmedIsolate,
   ): Promise<SandboxResult> {
     if (this.disposed) {
       return {
@@ -319,11 +338,12 @@ export class CodeModeSandbox {
       };
     }
 
-    const validationError = validateSandboxCode(code);
-    if (validationError !== undefined) {
+    const { error: validationError, transformedCode } =
+      validateAndTransformSandboxCode(code);
+    if (validationError !== undefined || transformedCode === undefined) {
       return {
         success: false,
-        error: validationError,
+        error: validationError ?? "Code validation failed",
         metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
       };
     }
@@ -341,10 +361,11 @@ export class CodeModeSandbox {
 
     const rawResult = await executeIsolatedVm(
       ivmLib,
-      code,
+      transformedCode,
       apiBindings,
       effectiveTimeout,
       this.options.memoryLimitMb,
+      { prewarmed, preTransformed: true },
     );
 
     this.accumulatedLogs.push(...rawResult.logs);

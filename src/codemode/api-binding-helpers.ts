@@ -126,14 +126,16 @@ export function createBoundMethod(
         normalizeParams(invokedName, args, groupName) ?? {};
       // [INVARIANT] Exempt tools (e.g., `sqlite_json_valid` validating arbitrary JS objects like Error/RegExp,
       // and `sqlite_transaction_execute` emitting `{ statementsExecuted: 0, results: [] }`) handle inputs directly.
-      if (
-        !PRE_HANDLER_DIRTY_GUARD_EXEMPT_TOOLS.has(tool.name) &&
-        (args.some((arg) => hasAnyDirtyContainerInValue(arg)) ||
-          hasAnyDirtyContainerInValue(normalizedParams))
-      ) {
-        throw new ValidationError(
-          "Invalid input: unsupported prototype, Symbol, or container properties detected",
-        );
+      if (!PRE_HANDLER_DIRTY_GUARD_EXEMPT_TOOLS.has(tool.name)) {
+        const dirtySeen = new Set<object>();
+        if (
+          args.some((arg) => hasAnyDirtyContainerInValue(arg, dirtySeen)) ||
+          hasAnyDirtyContainerInValue(normalizedParams, dirtySeen)
+        ) {
+          throw new ValidationError(
+            "Invalid input: unsupported prototype, Symbol, or container properties detected",
+          );
+        }
       }
       const context = buildInvocationContext(baseContext, isReadonly);
       const invokeHandler = (): Promise<unknown> =>

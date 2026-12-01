@@ -1,13 +1,15 @@
 import type { Command } from "commander";
-import * as p from "@clack/prompts";
 import pc from "picocolors";
 import path from "node:path";
+import type * as ClackPromptsModule from "@clack/prompts";
 import { generateSecureToken } from "../core/auth.js";
 import { z } from "zod";
 import { ExitCode } from "../constants.js";
 import { outputJson, handleCliError, getEnvironmentState } from "../utils.js";
 import { type InitWizardState, generateInitConfig, checkConfigExists, writeInitConfig } from "../core/init.js";
 import { getSafeConfig } from "../core/start.js";
+
+type ClackPrompts = typeof ClackPromptsModule;
 
 const InitOptionsSchema = z.object({
   yes: z.boolean().optional(),
@@ -16,6 +18,7 @@ const InitOptionsSchema = z.object({
 });
 
 async function promptDatabases(
+  p: ClackPrompts,
   collected: { type: "wasm" | "native"; path: string }[] = [],
 ): Promise<{ type: "wasm" | "native"; path: string }[]> {
   const dbCount = collected.length + 1;
@@ -45,7 +48,10 @@ async function promptDatabases(
   return updated;
 }
 
-async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
+async function promptAdvancedSettings(
+  p: ClackPrompts,
+  state: InitWizardState,
+): Promise<void> {
   const advanced = await p.confirm({
     message: "Configure advanced settings? (Auth, Audit, Metrics, Tool Filter)",
     initialValue: false,
@@ -121,7 +127,7 @@ async function promptAdvancedSettings(state: InitWizardState): Promise<void> {
   if (metrics) state.enableMetrics = true;
 }
 
-async function runInteractiveWizard(): Promise<InitWizardState> {
+async function runInteractiveWizard(p: ClackPrompts): Promise<InitWizardState> {
   const state: InitWizardState = {};
   p.intro(pc.bgCyan(pc.black(" db-mcp configuration wizard ")));
 
@@ -155,8 +161,8 @@ async function runInteractiveWizard(): Promise<InitWizardState> {
     state.port = parseInt(port.trim(), 10);
   }
 
-  state.databases = await promptDatabases();
-  await promptAdvancedSettings(state);
+  state.databases = await promptDatabases(p);
+  await promptAdvancedSettings(p, state);
   return state;
 }
 
@@ -166,11 +172,12 @@ async function confirmOverwriteIfNeeded(
   force: boolean | undefined,
   isNonInteractive: boolean,
   isJson: boolean,
+  p: ClackPrompts | undefined,
 ): Promise<void> {
   const exists = await checkConfigExists(fullPath);
   if (!exists || force) return;
 
-  if (isNonInteractive || isJson) {
+  if (isNonInteractive || isJson || !p) {
     handleCliError(
       new Error(
         `Configuration file ${filename} already exists. Use --force to overwrite.`,
@@ -194,7 +201,7 @@ async function runInitAction(
   command: Command,
 ): Promise<void> {
   const { isJson } = getEnvironmentState(command);
-  let spinner: ReturnType<typeof p.spinner> | undefined;
+  let spinner: ReturnType<ClackPrompts["spinner"]> | undefined;
 
   try {
     const options = InitOptionsSchema.parse(rawOptions);
@@ -213,8 +220,9 @@ async function runInitAction(
       );
     }
 
-    const state: InitWizardState = isInteractive
-      ? await runInteractiveWizard()
+    const clack = isInteractive ? await import("@clack/prompts") : undefined;
+    const state: InitWizardState = clack
+      ? await runInteractiveWizard(clack)
       : {};
     const config = generateInitConfig(state);
     const safeConfig = getSafeConfig(config);
@@ -236,10 +244,11 @@ async function runInitAction(
       options.force,
       isNonInteractive,
       isJson,
+      clack,
     );
 
-    if (isInteractive) {
-      spinner = p.spinner();
+    if (clack) {
+      spinner = clack.spinner();
       spinner.start("Writing configuration file...");
     }
 
@@ -247,9 +256,9 @@ async function runInitAction(
 
     if (isJson) {
       outputJson({ success: true, path: fullPath, config: safeConfig });
-    } else if (spinner) {
+    } else if (spinner && clack) {
       spinner.stop(`Successfully wrote configuration to ${filename}`);
-      p.outro(`You can now run ${pc.cyan("db-mcp start -c " + filename)}`);
+      clack.outro(`You can now run ${pc.cyan("db-mcp start -c " + filename)}`);
     } else if (!isQuiet) {
       console.error(pc.green(`Successfully wrote configuration to ${filename}`));
     }

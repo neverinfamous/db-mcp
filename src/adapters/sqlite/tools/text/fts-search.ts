@@ -129,10 +129,12 @@ function buildFtsSearchSelectClause(
   input: FtsSearchParsed,
   targetCtx: Awaited<ReturnType<typeof loadFtsTableTargetContext>>,
   createSql: string,
+  tableQualifier?: string,
 ): string {
   let selectClause = buildFtsSelectColumns(
     input.includeRowData,
     targetCtx.validColumnsSearch,
+    tableQualifier,
   );
   const isColumnSizeZero =
     /\bcolumnsize\s*=\s*['"]?0['"]?(?:\s*,|\s*\))/i.test(createSql);
@@ -151,6 +153,7 @@ async function runFtsMatchSearchQuery(
   selectClause: string,
   canonicalColumns: string[] | undefined,
   offset: number,
+  deferredSelectClause?: string,
 ): Promise<Record<string, unknown>> {
   const sanitizedQuery = sanitizeFtsQuery(
     input.query,
@@ -182,7 +185,10 @@ async function runFtsMatchSearchQuery(
     matchExpr = `${targetCtx.safeTableBaseName} MATCH '${colFilter}'`;
   }
 
-  let effectiveSelect = selectClause;
+  const deferAuxiliary =
+    (input.highlight || input.includeFacets) &&
+    deferredSelectClause !== undefined;
+  let effectiveSelect = deferAuxiliary ? deferredSelectClause : selectClause;
   let columnsToFacet: { name: string; index: number }[] = [];
   if (input.includeFacets) {
     if (canonicalColumns && canonicalColumns.length > 0) {
@@ -200,7 +206,9 @@ async function runFtsMatchSearchQuery(
     }
   }
 
-  const sql = `SELECT ${effectiveSelect}, rank FROM ${targetCtx.safeTable} WHERE ${matchExpr} ORDER BY rank LIMIT ${input.limit} OFFSET ${offset}`;
+  const sql = deferAuxiliary
+    ? `WITH top_ids AS MATERIALIZED (SELECT rowid AS __mcp_fts_rid__, rank AS __mcp_fts_rank__ FROM ${targetCtx.safeTable} WHERE ${matchExpr} ORDER BY rank LIMIT ${input.limit} OFFSET ${offset}) SELECT ${effectiveSelect}, top_ids.__mcp_fts_rank__ AS rank FROM top_ids CROSS JOIN ${targetCtx.safeTable} WHERE ${targetCtx.safeTableBaseName}.rowid = top_ids.__mcp_fts_rid__ AND ${matchExpr} ORDER BY top_ids.__mcp_fts_rank__`
+    : `SELECT ${effectiveSelect}, rank FROM ${targetCtx.safeTable} WHERE ${matchExpr} ORDER BY rank LIMIT ${input.limit} OFFSET ${offset}`;
   const result = await adapter.executeReadQuery(sql, []);
   const nextCursor =
     input.limit > 0 && result.rows?.length === input.limit
@@ -332,6 +340,15 @@ async function executeFtsSearch(
       offset,
     );
   }
+  const deferredSelectClause =
+    input.highlight || input.includeFacets
+      ? buildFtsSearchSelectClause(
+          input,
+          targetCtx,
+          errState.createSql,
+          targetCtx.safeTableBaseName,
+        )
+      : undefined;
   return await runFtsMatchSearchQuery(
     adapter,
     input,
@@ -339,6 +356,7 @@ async function executeFtsSearch(
     selectClause,
     canonicalColumns,
     offset,
+    deferredSelectClause,
   );
 }
 

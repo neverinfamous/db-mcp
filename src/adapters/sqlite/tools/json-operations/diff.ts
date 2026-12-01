@@ -87,7 +87,7 @@ async function parseJsonDiffParams(
   return JsonDiffCodeModeValidationSchema.parse(aliasedParams);
 }
 
-async function fetchDiffBatchesStep(
+async function fetchDiffBatchesLoop(
   adapter: SqliteAdapter,
   state: DiffBatchState,
   queryParams: unknown[],
@@ -95,33 +95,37 @@ async function fetchDiffBatchesStep(
   input: JsonDiffInput,
   effectiveLimit: number,
 ): Promise<void> {
-  if (
-    state.diffs.length >= effectiveLimit ||
-    !state.hasMore ||
-    state.iterations >= MAX_ITERATIONS
+  while (
+    state.diffs.length < effectiveLimit &&
+    state.hasMore &&
+    state.iterations < MAX_ITERATIONS
   ) {
-    return;
+    state.iterations++;
+    const rows = await executeDiffBatchWithFallback(
+      adapter,
+      state,
+      queryParams,
+      batchSize,
+    );
+    if (rows.length < batchSize) {
+      state.hasMore = false;
+    }
+    state.offset += rows.length;
+    const lastRow = rows[rows.length - 1];
+    if (
+      state.unshadowedRowid !== undefined &&
+      lastRow &&
+      typeof lastRow["__mcp_rowid__"] === "number" &&
+      Number.isSafeInteger(lastRow["__mcp_rowid__"])
+    ) {
+      state.lastRowid = lastRow["__mcp_rowid__"];
+    } else if (state.unshadowedRowid !== undefined && rows.length >= batchSize) {
+      // Fallback to OFFSET pagination if rowid exceeded JS safe int range or wasn't numeric
+      state.unshadowedRowid = undefined;
+      state.lastRowid = null;
+    }
+    appendDiffBatchRows(rows, state, input, effectiveLimit);
   }
-  state.iterations++;
-  const rows = await executeDiffBatchWithFallback(
-    adapter,
-    state,
-    queryParams,
-    batchSize,
-  );
-  if (rows.length < batchSize) {
-    state.hasMore = false;
-  }
-  state.offset += rows.length;
-  appendDiffBatchRows(rows, state, input, effectiveLimit);
-  await fetchDiffBatchesStep(
-    adapter,
-    state,
-    queryParams,
-    batchSize,
-    input,
-    effectiveLimit,
-  );
 }
 
 async function handleJsonDiff(
@@ -178,16 +182,18 @@ async function handleJsonDiff(
     const state: DiffBatchState = {
       baseSql: plan.baseSql,
       rowidSelectExpr: plan.rowidSelectExpr,
+      unshadowedRowid: plan.unshadowedRowid,
       fallbackOrderExpr: plan.fallbackOrderExpr,
       pkColumns: plan.pkColumns,
       diffs: [],
+      lastRowid: null,
       offset: input.onlyDifferences ? 0 : input.offset,
       skippedDiffs: 0,
       hasMore: true,
       iterations: 0,
     };
 
-    await fetchDiffBatchesStep(
+    await fetchDiffBatchesLoop(
       adapter,
       state,
       plan.queryParams,

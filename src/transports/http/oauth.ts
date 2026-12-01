@@ -22,18 +22,30 @@ import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { HttpTransportState } from "./types.js";
 import { setupOAuth } from "./oauth-setup.js";
 import type { RequestHandler, Response } from "express";
-import { z } from "zod";
+import { isRecord } from "../../utils/type-guards.js";
 
 const logger = createModuleLogger("HTTP");
 
-const JSON_RPC_BODY_SCHEMA = z
-  .object({
-    method: z.string().optional(),
-    params: z.record(z.string(), z.unknown()).optional(),
-  })
-  .catchall(z.unknown());
+interface JsonRpcBody {
+  method?: string | undefined;
+  params?: Record<string, unknown> | undefined;
+}
 
-type JsonRpcBody = z.infer<typeof JSON_RPC_BODY_SCHEMA>;
+function parseJsonRpcBody(body: unknown): JsonRpcBody | null {
+  if (!isRecord(body)) return null;
+  const rawMethod: unknown = body["method"];
+  if (rawMethod !== undefined && typeof rawMethod !== "string") {
+    return null;
+  }
+  const rawParams: unknown = body["params"];
+  if (rawParams !== undefined && !isRecord(rawParams)) {
+    return null;
+  }
+  return {
+    method: rawMethod,
+    params: rawParams,
+  };
+}
 
 function sendInvalidScopeParam(res: Response, paramName: string): void {
   res.status(400).json({
@@ -367,15 +379,14 @@ export function applyScopeEnforcementMiddleware(
       return;
     }
 
-    const parsedBody = JSON_RPC_BODY_SCHEMA.safeParse(req.body);
-    if (!parsedBody.success) {
+    const body = parseJsonRpcBody(req.body);
+    if (!body) {
       res.status(400).json({
         error: "invalid_request",
         error_description: "Malformed JSON-RPC request payload",
       });
       return;
     }
-    const body = parsedBody.data;
     const rpcMethod = body.method;
 
     // List endpoints are filtered fail-closed at the MCP protocol handler layer (applyScopePatches)

@@ -9,6 +9,7 @@ import {
   sanitizeCleanRow,
   extractCellStringValues,
 } from "./helpers.js";
+import { isMissingRowidError } from "./helpers-sql.js";
 /**
  * Regex and Split Tools
  *
@@ -27,7 +28,6 @@ import {
   TimeoutError,
   type ErrorResponse,
 } from "../../../../utils/errors/index.js";
-import vm from "node:vm";
 import {
   RegexMatchOutputSchema,
   RegexExtractSchema,
@@ -38,44 +38,10 @@ import {
   parseRegexMatchInput,
   resolveRegexTarget,
 } from "./regex-target.js";
-import {
-  resolveEffectiveRegexFlags,
-  buildRegexVmCode,
-  translateRegexVmError,
-} from "./regex-vm-helpers.js";
+import { executeRegexSafely } from "./regex-vm-helpers.js";
 
 export { createTextSplitTool } from "./split.js";
-
-export function executeRegexSafely(
-  pattern: string,
-  values: (string | null)[],
-  operation: "match" | "extract",
-  groupIndex = 0,
-  matchLimit = 100,
-  flags = "",
-  invertMatch = false,
-  timeoutMs = 1000,
-): (boolean | string | null | undefined)[] {
-  const effectiveFlags = resolveEffectiveRegexFlags(pattern, flags);
-  const results: (boolean | string | null | undefined)[] = [];
-  const context = vm.createContext({
-    pattern,
-    flags: effectiveFlags,
-    values,
-    groupIndex,
-    matchLimit,
-    invertMatch,
-    results,
-  });
-
-  const code = buildRegexVmCode(operation);
-  try {
-    vm.runInContext(code, context, { timeout: timeoutMs });
-    return results;
-  } catch (err: unknown) {
-    translateRegexVmError(err, pattern, groupIndex, timeoutMs);
-  }
-}
+export { executeRegexSafely };
 
 interface RegexChunkInput {
   table: string;
@@ -100,6 +66,9 @@ interface RegexChunkQueryConfig {
   existingColumns: ReadonlySet<string>;
   input: RegexChunkInput;
   operation: "extract" | "match";
+  hasWhere: boolean;
+  rowidCol: string | null;
+  rowidAlias: string;
 }
 
 interface RegexChunkState {
@@ -156,82 +125,6 @@ function cleanMatchedRegexRow(
 
 const REGEX_CHUNK_SIZE = 10000;
 
-async function fetchNextRegexChunk(
-  adapter: SqliteAdapter,
-  cfg: RegexChunkQueryConfig,
-  state: RegexChunkState,
-  currentSqlOffset: number,
-): Promise<void> {
-  if (state.matchesFound >= state.totalMatchesNeeded) {
-    return;
-  }
-  const remainingBudgetMs = state.deadlineMs - Date.now();
-  if (remainingBudgetMs <= 0) {
-    throw new TimeoutError(
-      "Regex operation exceeded 5000ms cumulative time budget",
-      "REGEX_TIMEOUT",
-    );
-  }
-  const chunkSql =
-    cfg.sql +
-    ` LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(currentSqlOffset)}`;
-  const result = await adapter.executeReadQuery(chunkSql, cfg.queryParams);
-  const rawRows = result.rows ?? [];
-  if (rawRows.length === 0) {
-    return;
-  }
-
-  const values = extractCellStringValues(
-    rawRows,
-    cfg.colName,
-    cfg.regexColAlias,
-  );
-  const remainingNeeded = state.totalMatchesNeeded - state.matchesFound;
-  const evalResults = executeRegexSafely(
-    cfg.input.pattern,
-    values,
-    cfg.operation,
-    cfg.input.groupIndex ?? 0,
-    remainingNeeded,
-    cfg.input.flags ?? "",
-    cfg.input.invertMatch ?? false,
-    Math.min(1000, Math.max(10, state.deadlineMs - Date.now())),
-  );
-
-  for (let i = 0; i < rawRows.length; i++) {
-    if (state.matchesFound >= state.totalMatchesNeeded) break;
-    const evalItem = evalResults[i];
-    const row = rawRows[i];
-    const isHit =
-      cfg.operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
-    if (!isHit || !row) continue;
-
-    state.matchesFound++;
-    if (state.matchesFound > state.targetOffset) {
-      state.matches.push(
-        cleanMatchedRegexRow(
-          row,
-          evalItem,
-          cfg.colName,
-          cfg.regexColAlias,
-          cfg.existingColumns,
-          cfg.operation,
-        ),
-      );
-    }
-  }
-
-  if (rawRows.length < REGEX_CHUNK_SIZE) {
-    return;
-  }
-  return fetchNextRegexChunk(
-    adapter,
-    cfg,
-    state,
-    currentSqlOffset + REGEX_CHUNK_SIZE,
-  );
-}
-
 async function prepareRegexChunkConfig(
   adapter: SqliteAdapter,
   input: RegexChunkInput,
@@ -280,6 +173,7 @@ async function prepareRegexChunkConfig(
     ? `*, ${formatTextColumnValueExpr(quotedCol, regexColAlias)}`
     : formatTextColumnValueExpr(quotedCol, quotedCol);
   let sql = await buildRegexSelectSql(adapter, table, tableCheck, selectCols);
+  let hasWhere = false;
 
   if (input.conditions || input.whereClause) {
     const { whereSql, whereParams } = await buildRegexWhereClause(
@@ -293,8 +187,17 @@ async function prepareRegexChunkConfig(
     if (whereSql !== "") {
       sql += ` WHERE ${whereSql}`;
       queryParams.push(...whereParams);
+      hasWhere = true;
     }
   }
+
+  const rowidCol =
+    (["rowid", "_rowid_", "oid"] as const).find(
+      (a) => !existingColumns.has(a) && sql.includes(`typeof(${a})`),
+    ) ?? null;
+  const rowidAlias = existingColumns.has("__mcp_rowid__")
+    ? "__mcp_internal_rowid_99__"
+    : "__mcp_rowid__";
 
   return {
     sql,
@@ -304,6 +207,9 @@ async function prepareRegexChunkConfig(
     existingColumns,
     input,
     operation,
+    hasWhere,
+    rowidCol,
+    rowidAlias,
   };
 }
 
@@ -318,7 +224,7 @@ async function runChunkedRegexOperation(
   rowCount: number;
   matches: Record<string, unknown>[];
 }> {
-  const chunkConfig = await prepareRegexChunkConfig(
+  const cfg = await prepareRegexChunkConfig(
     adapter,
     input,
     operation,
@@ -336,7 +242,113 @@ async function runChunkedRegexOperation(
     deadlineMs: Date.now() + 5_000,
   };
 
-  await fetchNextRegexChunk(adapter, chunkConfig, state, 0);
+  let useKeyset = cfg.rowidCol !== null;
+  let lastRowid: number | undefined;
+  let currentSqlOffset = 0;
+
+  while (state.matchesFound < state.totalMatchesNeeded) {
+    const remainingBudgetMs = state.deadlineMs - Date.now();
+    if (remainingBudgetMs <= 0) {
+      throw new TimeoutError(
+        "Regex operation exceeded 5000ms cumulative time budget",
+        "REGEX_TIMEOUT",
+      );
+    }
+
+    let chunkSql: string;
+    let chunkParams: unknown[];
+    if (useKeyset && cfg.rowidCol !== null) {
+      if (lastRowid !== undefined) {
+        const connector = cfg.hasWhere ? " AND" : " WHERE";
+        chunkSql = `${cfg.sql}${connector} ${cfg.rowidCol} > ? ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+        chunkParams = [...cfg.queryParams, lastRowid];
+      } else {
+        chunkSql = `${cfg.sql} ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+        chunkParams = cfg.queryParams;
+      }
+    } else {
+      chunkSql = `${cfg.sql} LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(currentSqlOffset)}`;
+      chunkParams = cfg.queryParams;
+    }
+
+    let rawRows: Record<string, unknown>[];
+    try {
+      const result = await adapter.executeReadQuery(chunkSql, chunkParams);
+      rawRows = result.rows ?? [];
+    } catch (err: unknown) {
+      if (
+        useKeyset &&
+        lastRowid === undefined &&
+        cfg.rowidCol !== null &&
+        isMissingRowidError(err, cfg.rowidCol)
+      ) {
+        useKeyset = false;
+        continue;
+      }
+      throw err;
+    }
+
+    if (rawRows.length === 0) {
+      break;
+    }
+
+    const lastRow = rawRows[rawRows.length - 1];
+    const nextRowidVal = lastRow?.[cfg.rowidAlias];
+
+    const values = extractCellStringValues(
+      rawRows,
+      cfg.colName,
+      cfg.regexColAlias,
+    );
+    const remainingNeeded = state.totalMatchesNeeded - state.matchesFound;
+    const evalResults = executeRegexSafely(
+      cfg.input.pattern,
+      values,
+      cfg.operation,
+      cfg.input.groupIndex ?? 0,
+      remainingNeeded,
+      cfg.input.flags ?? "",
+      cfg.input.invertMatch ?? false,
+      Math.min(1000, Math.max(10, state.deadlineMs - Date.now())),
+    );
+
+    for (let i = 0; i < rawRows.length; i++) {
+      if (state.matchesFound >= state.totalMatchesNeeded) break;
+      const evalItem = evalResults[i];
+      const row = rawRows[i];
+      const isHit =
+        cfg.operation === "extract" ? evalItem !== undefined : Boolean(evalItem);
+      if (!isHit || !row) continue;
+
+      state.matchesFound++;
+      if (state.matchesFound > state.targetOffset) {
+        state.matches.push(
+          cleanMatchedRegexRow(
+            row,
+            evalItem,
+            cfg.colName,
+            cfg.regexColAlias,
+            cfg.existingColumns,
+            cfg.operation,
+          ),
+        );
+      }
+    }
+
+    if (rawRows.length < REGEX_CHUNK_SIZE) {
+      break;
+    }
+    currentSqlOffset += rawRows.length;
+    if (
+      useKeyset &&
+      typeof nextRowidVal === "number" &&
+      Number.isSafeInteger(nextRowidVal)
+    ) {
+      lastRowid = nextRowidVal;
+    } else {
+      useKeyset = false;
+    }
+  }
 
   return {
     success: true,
@@ -369,39 +381,52 @@ async function handleRegexTool(
   }
 }
 
+function buildRegexToolDef(
+  adapter: SqliteAdapter,
+  name: string,
+  description: string,
+  title: string,
+  inputSchema: typeof RegexExtractSchema | typeof RegexMatchSchema,
+  operation: "extract" | "match",
+): ToolDefinition {
+  return {
+    name,
+    description,
+    group: "text",
+    inputSchema,
+    outputSchema: RegexMatchOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly(title),
+    handler: (params: unknown, context: RequestContext) =>
+      handleRegexTool(adapter, params, context, operation),
+  };
+}
+
 /**
  * Extract text using regex pattern
  * Note: SQLite doesn't have native regex, we do this in JS
  */
 export function createRegexExtractTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_regex_extract",
-    description:
-      "Extract text matching a regex pattern. Processed in JavaScript after fetching data.",
-    group: "text",
-    inputSchema: RegexExtractSchema,
-    outputSchema: RegexMatchOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Regex Extract"),
-    handler: (params: unknown, context: RequestContext) =>
-      handleRegexTool(adapter, params, context, "extract"),
-  };
+  return buildRegexToolDef(
+    adapter,
+    "sqlite_regex_extract",
+    "Extract text matching a regex pattern. Processed in JavaScript after fetching data.",
+    "Regex Extract",
+    RegexExtractSchema,
+    "extract",
+  );
 }
 
 /**
  * Match rows using regex pattern
  */
 export function createRegexMatchTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_regex_match",
-    description:
-      "Find rows where column matches a regex pattern. Processed in JavaScript.",
-    group: "text",
-    inputSchema: RegexMatchSchema,
-    outputSchema: RegexMatchOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Regex Match"),
-    handler: (params: unknown, context: RequestContext) =>
-      handleRegexTool(adapter, params, context, "match"),
-  };
+  return buildRegexToolDef(
+    adapter,
+    "sqlite_regex_match",
+    "Find rows where column matches a regex pattern. Processed in JavaScript.",
+    "Regex Match",
+    RegexMatchSchema,
+    "match",
+  );
 }

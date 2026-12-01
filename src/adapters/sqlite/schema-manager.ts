@@ -14,41 +14,17 @@ import type {
 import { parseTableReference, unquoteIdentifier } from "../../utils/index.js";
 import { metrics } from "../../observability/metrics.js";
 import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
-import { isRecord } from "../../utils/type-guards.js";
 import { fetchTableListAndWarmCache } from "./schema-manager-tables.js";
 import { describeTableMetadata } from "./schema-manager-describe.js";
 
-function isTableInfo(val: unknown): val is TableInfo {
-  return (
-    isRecord(val) &&
-    typeof val["name"] === "string" &&
-    (val["type"] === "table" ||
-      val["type"] === "view" ||
-      val["type"] === "materialized_view")
-  );
-}
+const MAX_SCHEMA_CACHE_ENTRIES = 512;
 
-function isTableInfoArray(val: unknown): val is TableInfo[] {
-  return Array.isArray(val) && val.every(isTableInfo);
-}
-
-function isIndexInfo(val: unknown): val is IndexInfo {
-  return (
-    isRecord(val) &&
-    typeof val["name"] === "string" &&
-    typeof val["tableName"] === "string" &&
-    Array.isArray(val["columns"]) &&
-    typeof val["unique"] === "boolean"
-  );
-}
-
-function isIndexInfoArray(val: unknown): val is IndexInfo[] {
-  return Array.isArray(val) && val.every(isIndexInfo);
-}
-
-function isSchemaInfo(val: unknown): val is SchemaInfo {
-  return isRecord(val) && isTableInfoArray(val["tables"]);
-}
+type TypedCacheValue =
+  | { kind: "raw_tables"; data: string[] }
+  | { kind: "schema"; data: SchemaInfo }
+  | { kind: "tables"; data: TableInfo[] }
+  | { kind: "table"; data: TableInfo }
+  | { kind: "all_indexes"; data: IndexInfo[] };
 
 export interface QueryExecutor {
   executeReadQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
@@ -72,8 +48,8 @@ export function parseCacheTtlMs(raw: string | undefined): number {
   return Number.isSafeInteger(parsed) ? parsed : DEFAULT_CACHE_TTL_MS;
 }
 
-interface CacheEntry<T> {
-  data: T;
+interface CacheEntry {
+  value: TypedCacheValue;
   timestamp: number;
 }
 
@@ -82,7 +58,7 @@ interface CacheEntry<T> {
  * Reduces repeated schema queries during tool/resource invocations.
  */
 export class SchemaManager {
-  private metadataCache = new Map<string, CacheEntry<unknown>>();
+  private metadataCache = new Map<string, CacheEntry>();
   private cacheTtlMs: number;
 
   constructor(private executor: QueryExecutor) {
@@ -90,9 +66,9 @@ export class SchemaManager {
   }
 
   /**
-   * Get cached value if not expired
+   * Get cached value if not expired (LRU-refreshed on hit)
    */
-  private getCached(key: string): unknown {
+  private getCached(key: string): TypedCacheValue | undefined {
     const entry = this.metadataCache.get(key);
     if (!entry) {
       metrics.recordCacheMiss();
@@ -108,15 +84,27 @@ export class SchemaManager {
       metrics.setCacheItems(this.metadataCache.size);
       return undefined;
     }
+    // Refresh LRU order on hit
+    this.metadataCache.delete(key);
+    this.metadataCache.set(key, entry);
     metrics.recordCacheHit();
-    return entry.data;
+    return entry.value;
   }
 
   /**
-   * Set cache value
+   * Set cache value with bounded LRU capacity
    */
-  private setCache(key: string, data: unknown): void {
-    this.metadataCache.set(key, { data, timestamp: Date.now() });
+  private setCache(key: string, value: TypedCacheValue): void {
+    if (this.metadataCache.has(key)) {
+      this.metadataCache.delete(key);
+    } else if (this.metadataCache.size >= MAX_SCHEMA_CACHE_ENTRIES) {
+      const oldest = this.metadataCache.keys().next();
+      if (!oldest.done) {
+        this.metadataCache.delete(oldest.value);
+        metrics.recordCacheEviction();
+      }
+    }
+    this.metadataCache.set(key, { value, timestamp: Date.now() });
     metrics.setCacheItems(this.metadataCache.size);
   }
 
@@ -127,9 +115,7 @@ export class SchemaManager {
     const evicted = this.metadataCache.size;
     this.metadataCache.clear();
     if (evicted > 0) {
-      for (let i = 0; i < evicted; i++) {
-        metrics.recordCacheEviction();
-      }
+      metrics.recordCacheEviction(evicted);
       metrics.setCacheItems(0);
     }
   }
@@ -167,9 +153,7 @@ export class SchemaManager {
 
     const evicted = sizeBefore - this.metadataCache.size;
     if (evicted > 0) {
-      for (let i = 0; i < evicted; i++) {
-        metrics.recordCacheEviction();
-      }
+      metrics.recordCacheEviction(evicted);
       metrics.setCacheItems(this.metadataCache.size);
     }
   }
@@ -185,12 +169,9 @@ export class SchemaManager {
    * Get all raw user table names (cached, skips sqlite_master metadata)
    */
   async getRawTableNames(): Promise<string[]> {
-    const cached: unknown = this.getCached("raw_tables");
-    if (Array.isArray(cached)) {
-      const cachedNames: unknown[] = cached;
-      if (cachedNames.every((t): t is string => typeof t === "string")) {
-        return cachedNames;
-      }
+    const cached = this.getCached("raw_tables");
+    if (cached?.kind === "raw_tables") {
+      return cached.data;
     }
 
     const result = await this.executor.executeReadQuery(
@@ -204,7 +185,7 @@ export class SchemaManager {
       const row = rows[i];
       if (row) tables.push(rowString(row, "name"));
     }
-    this.setCache("raw_tables", tables);
+    this.setCache("raw_tables", { kind: "raw_tables", data: tables });
     return tables;
   }
 
@@ -212,29 +193,29 @@ export class SchemaManager {
    * Get full database schema (cached)
    */
   async getSchema(): Promise<SchemaInfo> {
-    const cached: unknown = this.getCached("schema");
-    if (isSchemaInfo(cached)) return cached;
+    const cached = this.getCached("schema");
+    if (cached?.kind === "schema") return cached.data;
 
     const tables = await this.listTables();
     const indexes = await this.getAllIndexes();
 
     const schema: SchemaInfo = { tables, indexes };
-    this.setCache("schema", schema);
+    this.setCache("schema", { kind: "schema", data: schema });
     return schema;
   }
 
   async listTables(): Promise<TableInfo[]> {
-    const cached: unknown = this.getCached("tables");
-    if (isTableInfoArray(cached)) return cached;
+    const cached = this.getCached("tables");
+    if (cached?.kind === "tables") return cached.data;
 
     const tables = await fetchTableListAndWarmCache(
       this.executor,
       (key, data) => {
-        this.setCache(key, data);
+        this.setCache(key, { kind: "table", data });
       },
     );
 
-    this.setCache("tables", tables);
+    this.setCache("tables", { kind: "tables", data: tables });
     return tables;
   }
 
@@ -243,17 +224,17 @@ export class SchemaManager {
    */
   async describeTable(tableName: string): Promise<TableInfo> {
     const cacheKey = `table_${tableName}`;
-    const cached: unknown = this.getCached(cacheKey);
-    if (isTableInfo(cached)) return cached;
+    const cached = this.getCached(cacheKey);
+    if (cached?.kind === "table") return cached.data;
 
     const tableInfo = await describeTableMetadata(this.executor, tableName);
-    this.setCache(cacheKey, tableInfo);
+    this.setCache(cacheKey, { kind: "table", data: tableInfo });
     return tableInfo;
   }
 
   async getAllIndexes(): Promise<IndexInfo[]> {
-    const cached: unknown = this.getCached("all_indexes");
-    if (isIndexInfoArray(cached)) return cached;
+    const cached = this.getCached("all_indexes");
+    if (cached?.kind === "all_indexes") return cached.data;
 
     // Single query to get all index metadata and columns, avoiding N+1
     const result = await this.executor.executeReadQuery(
@@ -302,7 +283,7 @@ export class SchemaManager {
     }
 
     const indexes = Array.from(indexMap.values());
-    this.setCache("all_indexes", indexes);
+    this.setCache("all_indexes", { kind: "all_indexes", data: indexes });
     return indexes;
   }
 

@@ -34,20 +34,23 @@ import { BackupManager } from "../audit/backup-manager.js";
 import { metrics } from "../observability/metrics.js";
 import { createAuditInterceptor } from "../audit/interceptor.js";
 import type { AuditInterceptor } from "../audit/interceptor.js";
-import { registerToolScopes } from "../auth/scopes/enforcement.js";
-import { registerToolScope } from "../auth/scope-map.js";
 import type { SubscriptionManager } from "./subscription-manager.js";
 import { applyScopePatches } from "./patches.js";
 import {
   buildMcpServerInstance,
+  registerAdapterToolScopes,
   registerAuditCapabilitiesOnServer,
+  wireAdapterRuntimeIntegrations,
   type McpServerInstanceDeps,
 } from "./mcp-server-setup.js";
 import { loadBundledSkillCatalog } from "./bundled-skills.js";
+import { getCodeModeShutdownHooks } from "../codemode/shutdown-registry.js";
 import {
-  cleanupCodeMode,
-  closeCodeModeSecurity,
-} from "../adapters/sqlite/tools/codemode.js";
+  closeAuditAndStorage,
+  closeSessionServers,
+  disconnectAllAdapters,
+  type ShutdownResources,
+} from "./mcp-server-shutdown.js";
 
 /**
  * Main db-mcp server class
@@ -169,52 +172,6 @@ export class DbMcpServer {
     return server;
   }
 
-  private registerAdapterToolScopes(
-    adapter: DatabaseAdapter,
-  ): ReturnType<DatabaseAdapter["getToolDefinitions"]> {
-    const toolDefs = adapter.getToolDefinitions();
-    const scopesMap = new Map<string, string[]>();
-    for (const tool of toolDefs) {
-      if (tool.requiredScopes) {
-        const bareName = tool.name.replace(/^sqlite_/, "");
-        scopesMap.set(tool.name, tool.requiredScopes);
-        if (bareName !== tool.name) {
-          scopesMap.set(bareName, tool.requiredScopes);
-        }
-      }
-      registerToolScope(tool.name, tool.requiredScopes?.[0] ?? "admin");
-    }
-    registerToolScopes(scopesMap);
-    return toolDefs;
-  }
-
-  private wireAdapterRuntimeIntegrations(adapter: DatabaseAdapter): void {
-    if (
-      "setAllowedIoRoots" in adapter &&
-      typeof adapter.setAllowedIoRoots === "function"
-    ) {
-      adapter.setAllowedIoRoots(this.config.allowedIoRoots);
-    }
-    if (
-      this.auditInterceptor &&
-      "setAuditInterceptor" in adapter &&
-      typeof adapter.setAuditInterceptor === "function"
-    ) {
-      adapter.setAuditInterceptor(this.auditInterceptor);
-      this.auditInterceptor.setQueryAdapter({
-        executeQuery: (sql: string, params: unknown[]) =>
-          adapter.executeReadQuery(sql, params),
-      });
-    }
-    if (
-      this.backupManager &&
-      "setBackupManager" in adapter &&
-      typeof adapter.setBackupManager === "function"
-    ) {
-      adapter.setBackupManager(this.backupManager);
-    }
-  }
-
   /**
    * Register a database adapter
    */
@@ -236,7 +193,12 @@ export class DbMcpServer {
 
     await adapter.connect(config);
     this.adapters.set(adapterId, adapter);
-    this.wireAdapterRuntimeIntegrations(adapter);
+    wireAdapterRuntimeIntegrations(
+      adapter,
+      this.config.allowedIoRoots,
+      this.auditInterceptor,
+      this.backupManager,
+    );
 
     // Register adapter's tools with filtering
     adapter.registerTools(this.server, this.toolFilter);
@@ -253,7 +215,7 @@ export class DbMcpServer {
     });
 
     // Register tool scopes dynamically for auth enforcement and audit categorization
-    const toolDefs = this.registerAdapterToolScopes(adapter);
+    const toolDefs = registerAdapterToolScopes(adapter);
 
     const enabledToolCount = toolDefs.filter((t) =>
       isToolEnabled(t, this.toolFilter),
@@ -364,70 +326,30 @@ export class DbMcpServer {
       this.transportHandle = undefined;
       await runCleanupStep("transportHandle.close", () => handle.close());
     }
-    await runCleanupStep("sessionServers.close", () => this.closeSessionServers());
-    await this.disconnectAllAdapters(recordError);
-    await this.closeAuditAndStorage(runCleanupStep);
-    await runCleanupStep("cleanupCodeMode", () => cleanupCodeMode());
-    await runCleanupStep("closeCodeModeSecurity", () => closeCodeModeSecurity());
+    await runCleanupStep("sessionServers.close", () =>
+      closeSessionServers(this.sessionServers),
+    );
+    await disconnectAllAdapters(this.adapters, recordError);
+    const shutdownResources: ShutdownResources = {
+      sessionServers: this.sessionServers,
+      adapters: this.adapters,
+      auditLogger: this.auditLogger,
+      systemDb: this.systemDb,
+      backupManager: this.backupManager,
+    };
+    await closeAuditAndStorage(shutdownResources, runCleanupStep);
+    this.auditLogger = shutdownResources.auditLogger;
+    this.systemDb = shutdownResources.systemDb;
+    this.backupManager = shutdownResources.backupManager;
+    for (const hook of getCodeModeShutdownHooks()) {
+      await runCleanupStep(hook.name, hook.run);
+    }
     await runCleanupStep("server.close", () => this.server.close());
 
     if (firstError !== undefined) {
       throw firstError;
     }
     logger.info("Server shutdown complete", { module: "SERVER" });
-  }
-
-  private async closeSessionServers(): Promise<void> {
-    if (this.sessionServers.size === 0) return;
-    await Promise.allSettled(
-      [...this.sessionServers].map((sessionServer) => sessionServer.close()),
-    );
-    this.sessionServers.clear();
-  }
-
-  private async disconnectAllAdapters(
-    recordError: (stepName: string, error: unknown) => void,
-  ): Promise<void> {
-    await Promise.allSettled(
-      [...this.adapters.entries()].map(async ([id, adapter]) => {
-        try {
-          await adapter.disconnect();
-          logger.info(`Disconnected adapter: ${id}`, { module: "SERVER" });
-        } catch (error: unknown) {
-          recordError(`adapter.disconnect(${id})`, error);
-        }
-      }),
-    );
-  }
-
-  private async closeAuditAndStorage(
-    runCleanupStep: (stepName: string, fn: () => Promise<void> | void) => Promise<void>,
-  ): Promise<void> {
-    if (this.auditLogger) {
-      const auditLogger = this.auditLogger;
-      this.auditLogger = null;
-      await runCleanupStep("auditLogger.close", async () => {
-        await auditLogger.close();
-        logger.info("Audit logger closed", { module: "AUDIT" });
-      });
-    }
-    await runCleanupStep("metrics.close", () => metrics.close());
-    if (this.systemDb) {
-      const systemDb = this.systemDb;
-      this.systemDb = null;
-      await runCleanupStep("systemDb.close", () => {
-        systemDb.close();
-        logger.info("System database closed", { module: "SYSTEM_DB" });
-      });
-    }
-    if (this.backupManager) {
-      const backupManager = this.backupManager;
-      this.backupManager = null;
-      await runCleanupStep("backupManager.flush", async () => {
-        await backupManager.flush();
-        logger.info("Backup manager flushed", { module: "AUDIT" });
-      });
-    }
   }
 
   /**

@@ -221,33 +221,35 @@ async function computePercentileValues(
   requestedPercentiles: number[],
 ): Promise<{ percentile: number; value: number | null }[]> {
   if (requestedPercentiles.length === 0) return [];
-  const selectParts = requestedPercentiles.map((p, i) => {
+  const targetRns: number[] = [];
+  const uniqueRnSet = new Set<number>();
+  for (const p of requestedPercentiles) {
     const index = Math.ceil((p / 100) * count) - 1;
-    const safeIndex = Math.max(0, Math.min(index, count - 1));
-    let pSql = `SELECT ${column} FROM ${table} WHERE ${column} IS NOT NULL AND typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999`;
-    if (whereSql !== "") {
-      pSql += ` AND (${whereSql})`;
-    }
-    pSql += ` ORDER BY ${column} LIMIT 1 OFFSET ${safeIndex}`;
-    return `(${pSql}) as p${i}`;
-  });
+    const rn = Math.max(0, Math.min(index, count - 1)) + 1;
+    targetRns.push(rn);
+    uniqueRnSet.add(rn);
+  }
 
-  const multiQueryParams: unknown[] = [];
-  requestedPercentiles.forEach(() => {
-    multiQueryParams.push(...queryParams);
-  });
+  const uniqueRns = Array.from(uniqueRnSet);
+  const placeholders = uniqueRns.map(() => "?").join(", ");
+  const whereExtra = whereSql !== "" ? ` AND (${whereSql})` : "";
+  const cteSql = `WITH _mcp_ranked_pct AS (SELECT ${column} AS val, ROW_NUMBER() OVER (ORDER BY ${column}) AS rn FROM ${table} WHERE ${column} IS NOT NULL AND typeof(${column}) IN ('integer', 'real') AND ${column} > -9e999 AND ${column} < 9e999${whereExtra}) SELECT rn, val FROM _mcp_ranked_pct WHERE rn IN (${placeholders})`;
 
-  const pResult = await adapter.executeReadQuery(
-    `SELECT ${selectParts.join(", ")}`,
-    multiQueryParams,
-  );
-  const pRow = pResult.rows?.[0];
+  const pResult = await adapter.executeReadQuery(cteSql, [
+    ...queryParams,
+    ...uniqueRns,
+  ]);
+  const valByRn = new Map<number, unknown>();
+  for (const row of pResult.rows ?? []) {
+    valByRn.set(Number(row["rn"]), row["val"]);
+  }
 
   const percentiles: { percentile: number; value: number | null }[] = [];
   for (let i = 0; i < requestedPercentiles.length; i++) {
     const p = requestedPercentiles[i];
-    if (p === undefined) continue;
-    const rawVal = pRow ? pRow[`p${i}`] : null;
+    const rn = targetRns[i];
+    if (p === undefined || rn === undefined) continue;
+    const rawVal = valByRn.get(rn);
     let finalVal: number | null = null;
     if (rawVal !== null && rawVal !== undefined) {
       const numVal = Number(rawVal);

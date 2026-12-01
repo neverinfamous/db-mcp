@@ -138,14 +138,42 @@ export async function connectNativeDb(
     db = openedDb;
     openedDb.pragma("trusted_schema = OFF");
 
-    applyOptions(openedDb, sqliteConfig.options, log);
+    const options = sqliteConfig.options;
+    if (options?.busyTimeout !== undefined) {
+      applyCommonPragmas(
+        { runPragma: (pragma) => openedDb.pragma(pragma) },
+        { busyTimeout: options.busyTimeout },
+      );
+    }
 
     autoEnableWal(
       { runPragma: (pragma) => openedDb.pragma(pragma) },
       filePath,
-      sqliteConfig.options,
+      options,
       log,
     );
+
+    if (options) {
+      const remainingOptions: SqliteOptions = {
+        ...(options.walMode !== undefined ? { walMode: options.walMode } : {}),
+        ...(options.foreignKeys !== undefined
+          ? { foreignKeys: options.foreignKeys }
+          : {}),
+        ...(options.cacheSize !== undefined
+          ? { cacheSize: options.cacheSize }
+          : {}),
+      };
+      applyCommonPragmas(
+        { runPragma: (pragma) => openedDb.pragma(pragma) },
+        remainingOptions,
+      );
+      if (options.spatialite) {
+        loadSpatialite(openedDb, log);
+      }
+      if (options.csv) {
+        loadCsvExtension(openedDb, log);
+      }
+    }
 
     detectAndSetJsonbSupport(() => {
       const versionResult = openedDb
@@ -173,26 +201,5 @@ export async function connectNativeDb(
       `Native SQLite connection failed: ${message}`,
       "DB_CONNECT_FAILED",
     );
-  }
-}
-
-/**
- * Apply SQLite PRAGMA options and load extensions
- */
-function applyOptions(
-  db: BetterSqliteDb,
-  options: SqliteOptions | undefined,
-  log: ModuleLogger,
-): void {
-  if (!options) return;
-
-  applyCommonPragmas({ runPragma: (pragma) => db.pragma(pragma) }, options);
-
-  // Load native-only extensions
-  if (options.spatialite) {
-    loadSpatialite(db, log);
-  }
-  if (options.csv) {
-    loadCsvExtension(db, log);
   }
 }

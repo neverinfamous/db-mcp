@@ -7,8 +7,8 @@ import {
   AuditRestoreBackupOutputSchema,
   AuditRestoreBackupSchema,
   AuditRestoreBackupValidationSchema,
-} from "../../../../adapters/sqlite/schemas/admin.js";
-import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
+} from "../../../schemas/audit-admin.js";
+import { stripSqlComments } from "../../../../utils/sql-comments.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
@@ -23,7 +23,7 @@ import { logger } from "../../../../utils/logger/index.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 import type { Database as BetterSqliteDb } from "better-sqlite3";
-import { isBetterSqliteDb } from "../../../../adapters/sqlite/native-db.js";
+import { isBetterSqliteDb } from "../../../../utils/sqlite-handle.js";
 
 interface NativeBackedAdapter {
   isNativeBackend: () => boolean;

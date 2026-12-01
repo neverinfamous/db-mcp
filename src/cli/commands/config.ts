@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 import pc from "picocolors";
-import * as p from "@clack/prompts";
 
 
 import { ExitCode } from "../constants.js";
@@ -47,14 +46,15 @@ export function registerConfigCommand(program: Command): void {
     .command("validate")
     .description("Validate the configuration schema without checking infrastructure")
     .option("-c, --config <path>", "Path to config file to validate")
-    .action((rawOptions: unknown, command: Command) => {
+    .action(async (rawOptions: unknown, command: Command) => {
       const { isJson, isInteractive, isQuiet } = getEnvironmentState(command);
+      const clack = isInteractive ? await import("@clack/prompts") : undefined;
 
-      if (isInteractive) p.intro(pc.bgCyan(pc.black(" db-mcp config validate ")));
+      if (clack) clack.intro(pc.bgCyan(pc.black(" db-mcp config validate ")));
 
-      let s;
-      if (isInteractive) {
-        s = p.spinner();
+      let s: { start(msg?: string): void; stop(msg?: string): void } | undefined;
+      if (clack) {
+        s = clack.spinner();
         s.start("Validating configuration schema");
       }
 
@@ -66,9 +66,9 @@ export function registerConfigCommand(program: Command): void {
         // resolveServerConfig will throw ZodError if invalid
         resolveServerConfig({}, fileConfig, envConfig);
         
-        if (s) {
+        if (s && clack) {
           s.stop(pc.green("Configuration schema is valid"));
-          p.outro(pc.green("✔ Validation successful"));
+          clack.outro(pc.green("✔ Validation successful"));
         } else if (!isQuiet && !isJson) {
           console.error(pc.green("✔ Configuration schema is valid"));
         }

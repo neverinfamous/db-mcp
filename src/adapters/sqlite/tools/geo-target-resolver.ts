@@ -22,6 +22,8 @@ export interface ResolvedGeoTarget {
   resolvedTableName: string;
   safeLatCol: string;
   safeLonCol: string;
+  latIsNumeric: boolean;
+  lonIsNumeric: boolean;
   actualLatKey: string;
   actualLonKey: string;
   selectCols: string;
@@ -116,25 +118,36 @@ async function tryResolveDottedGeoFallback(
   }
 }
 
+const NUMERIC_COL_TYPE_RE = /(?:INT|REAL|FLOA|DOUB|NUM|DEC)/i;
+
 async function loadGeoTableColumns(
   adapter: SqliteAdapter,
   tableName: string,
   resolvedTable: string,
   schema: string,
-): Promise<{ colMap: Map<string, string>; visibleCols: string[] }> {
+): Promise<{
+  colMap: Map<string, string>;
+  visibleCols: string[];
+  numericCols: Set<string>;
+}> {
   const pragmaQuery =
     schema !== ""
-      ? "SELECT name, hidden FROM pragma_table_xinfo(?, ?)"
-      : "SELECT name, hidden FROM pragma_table_xinfo(?)";
+      ? "SELECT name, hidden, type FROM pragma_table_xinfo(?, ?)"
+      : "SELECT name, hidden, type FROM pragma_table_xinfo(?)";
   const pragmaParams: unknown[] = schema !== "" ? [resolvedTable, schema] : [resolvedTable];
   const colMap = new Map<string, string>();
   const visibleCols: string[] = [];
+  const numericCols = new Set<string>();
   try {
     const pragmaResult = await adapter.executeReadQuery(pragmaQuery, pragmaParams);
     for (const row of pragmaResult.rows ?? []) {
       const colName = row["name"];
       if (typeof colName === "string") {
-        colMap.set(colName.toLowerCase(), colName);
+        const lower = colName.toLowerCase();
+        colMap.set(lower, colName);
+        if (typeof row["type"] === "string" && NUMERIC_COL_TYPE_RE.test(row["type"])) {
+          numericCols.add(lower);
+        }
         if (row["hidden"] !== 1) visibleCols.push(colName);
       }
     }
@@ -145,14 +158,18 @@ async function loadGeoTableColumns(
     try {
       const desc = await adapter.describeTable(tableName);
       for (const col of desc.columns ?? []) {
-        colMap.set(col.name.toLowerCase(), col.name);
+        const lower = col.name.toLowerCase();
+        colMap.set(lower, col.name);
+        if (NUMERIC_COL_TYPE_RE.test(col.type)) {
+          numericCols.add(lower);
+        }
         visibleCols.push(col.name);
       }
     } catch {
       // Ignore describeTable fallback error
     }
   }
-  return { colMap, visibleCols };
+  return { colMap, visibleCols, numericCols };
 }
 
 function extractGeoCandidate(colRef: string, ctx: GeoColumnCtx): GeoColumnCandidate {
@@ -350,7 +367,7 @@ export async function resolveGeoTableAndColumns(
   const { schema, table: resolvedTable } = tableCheck;
   const safeTable =
     schema !== "" ? `${quoteSingleIdentifier(schema)}.${quoteSingleIdentifier(resolvedTable)}` : quoteSingleIdentifier(resolvedTable);
-  const { colMap, visibleCols } = await loadGeoTableColumns(adapter, tableName, resolvedTable, schema);
+  const { colMap, visibleCols, numericCols } = await loadGeoTableColumns(adapter, tableName, resolvedTable, schema);
 
   const implicitRowidMap = new Map<string, boolean>();
   const resolvedTableLower = resolvedTable.toLowerCase();
@@ -385,6 +402,8 @@ export async function resolveGeoTableAndColumns(
     resolvedTableName: resolvedTable,
     safeLatCol: quoteSingleIdentifier(actualLatKey),
     safeLonCol: quoteSingleIdentifier(actualLonKey),
+    latIsNumeric: numericCols.has(actualLatKey.toLowerCase()),
+    lonIsNumeric: numericCols.has(actualLonKey.toLowerCase()),
     actualLatKey,
     actualLonKey,
     selectCols,

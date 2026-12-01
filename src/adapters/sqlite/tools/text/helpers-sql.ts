@@ -97,7 +97,7 @@ function expandWildcardSelectCols(
     : selectCols;
 }
 
-function isMissingRowidError(err: unknown, rowidAlias: string): boolean {
+export function isMissingRowidError(err: unknown, rowidAlias: string): boolean {
   if (
     err instanceof Error &&
     (err.message.includes(`no such column: ${rowidAlias}`) ||

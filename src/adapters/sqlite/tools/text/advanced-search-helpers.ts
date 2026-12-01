@@ -114,11 +114,15 @@ function computeBestFuzzyScore(
   trimmedSearch: string,
   searchTerms: string[],
   cleanSearchTokens: string[],
+  cleanTokensForRow: string[],
   threshold: number,
 ): number {
   let bestSim = 0;
   const words = text.split(/\s+/).filter(Boolean).slice(0, 200);
-  const cleanTokens = text.split(/[\s\p{P}]+/u).filter(Boolean).slice(0, 200);
+  const cleanTokens =
+    cleanTokensForRow.length > 200
+      ? cleanTokensForRow.slice(0, 200)
+      : cleanTokensForRow;
   const n = searchTerms.length;
 
   if (n === 1) {
@@ -163,11 +167,15 @@ function computeBestFuzzyScore(
 }
 
 function matchesPhoneticTokens(
-  text: string,
-  searchSoundexes: string[],
+  cleanTokens: string[],
+  searchSoundexSet: ReadonlySet<string>,
 ): boolean {
-  const words = text.split(/[\s\p{P}]+/u).filter(Boolean).slice(0, 500);
-  return words.some((word) => searchSoundexes.includes(soundex(word)));
+  for (const word of cleanTokens) {
+    if (searchSoundexSet.has(soundex(word))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function evaluateAdvancedSearchRows(
@@ -177,6 +185,10 @@ export function evaluateAdvancedSearchRows(
   trimmedSearch: string,
   fuzzyThreshold: number,
 ): AdvancedSearchMatch[] {
+  const wantExact = techniques.includes("exact");
+  const wantFuzzy = techniques.includes("fuzzy");
+  const wantPhonetic = techniques.includes("phonetic");
+
   const rawSearchLower = rawSearchTerm.toLowerCase();
   const trimmedSearchLower = trimmedSearch.toLowerCase();
   const searchTerms = trimmedSearch.split(/\s+/).filter(Boolean).slice(0, 50);
@@ -184,20 +196,23 @@ export function evaluateAdvancedSearchRows(
     .split(/[\s\p{P}]+/u)
     .filter(Boolean)
     .slice(0, 50);
-  const searchSoundexes = cleanSearchTokens
-    .map((w) => soundex(w))
-    .filter((s) => s !== "0000");
+  const searchSoundexSet = new Set<string>();
+  for (const w of cleanSearchTokens) {
+    const sx = soundex(w);
+    if (sx !== "0000") searchSoundexSet.add(sx);
+  }
+  const maxCleanTokenCount = wantPhonetic ? 500 : 200;
 
   const allMatches: AdvancedSearchMatch[] = [];
   for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
     const row = rows[rowIdx];
     if (!row) continue;
     const text = decodeAdvancedCellText(row["value"]);
-    const textLower = text.toLowerCase();
+    const textLower = wantExact ? text.toLowerCase() : "";
     const matches: { type: string; score: number }[] = [];
 
     if (
-      techniques.includes("exact") &&
+      wantExact &&
       (textLower.includes(rawSearchLower) ||
         (trimmedSearchLower.length > 0 &&
           textLower.includes(trimmedSearchLower)))
@@ -205,12 +220,18 @@ export function evaluateAdvancedSearchRows(
       matches.push({ type: "exact", score: 1.0 });
     }
 
-    if (techniques.includes("fuzzy")) {
+    const cleanTokensForRow =
+      wantFuzzy || (wantPhonetic && searchSoundexSet.size > 0)
+        ? text.split(/[\s\p{P}]+/u).filter(Boolean).slice(0, maxCleanTokenCount)
+        : [];
+
+    if (wantFuzzy) {
       const bestSim = computeBestFuzzyScore(
         text,
         trimmedSearch,
         searchTerms,
         cleanSearchTokens,
+        cleanTokensForRow,
         fuzzyThreshold,
       );
       if (bestSim >= fuzzyThreshold) {
@@ -219,9 +240,9 @@ export function evaluateAdvancedSearchRows(
     }
 
     if (
-      techniques.includes("phonetic") &&
-      searchSoundexes.length > 0 &&
-      matchesPhoneticTokens(text, searchSoundexes)
+      wantPhonetic &&
+      searchSoundexSet.size > 0 &&
+      matchesPhoneticTokens(cleanTokensForRow, searchSoundexSet)
     ) {
       matches.push({ type: "phonetic", score: 0.8 });
     }

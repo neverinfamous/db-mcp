@@ -31,20 +31,33 @@ function formatSqlValue(v: unknown): string {
     : "NULL";
 }
 
+export interface CapturedDdl {
+  ddl: string;
+  objectType?: string | undefined;
+}
+
 export async function buildDdl(
   objectName: string,
   adapter: SnapshotQueryAdapter,
-): Promise<string> {
+): Promise<CapturedDdl> {
   try {
     const result = await adapter.executeQuery(
-      "SELECT sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
+      "SELECT type, sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
       [objectName],
     );
     if (result.rows && result.rows.length > 0) {
       const row = result.rows[0];
+      const objectType =
+        typeof row?.["type"] === "string" ? row["type"] : undefined;
       if (row?.["sql"] != null) {
         const val = row["sql"];
-        return typeof val === "string" ? val : "";
+        return {
+          ddl: typeof val === "string" ? val : "",
+          objectType,
+        };
+      }
+      if (objectType !== undefined) {
+        return { ddl: "", objectType };
       }
     }
   } catch (e) {
@@ -54,20 +67,26 @@ export async function buildDdl(
     );
   }
   const safeName = objectName.replace(/[\r\n]+/g, " ");
-  return `-- Object "${safeName}" does not exist or cannot be described`;
+  return {
+    ddl: `-- Object "${safeName}" does not exist or cannot be described`,
+  };
 }
 
 export async function captureVolumeMetadata(
   tableName: string,
   adapter: SnapshotQueryAdapter,
+  knownObjectType?: string,
 ): Promise<{ rowCount?: number }> {
   try {
-    // Only attempt COUNT for tables (not indexes/views/triggers)
-    const typeResult = await adapter.executeQuery(
-      "SELECT type FROM sqlite_master WHERE name = ? AND type = 'table' LIMIT 1",
-      [tableName],
-    );
-    const objType = typeResult.rows?.[0]?.["type"];
+    let objType: unknown = knownObjectType;
+    if (objType === undefined) {
+      // Only attempt COUNT for tables (not indexes/views/triggers)
+      const typeResult = await adapter.executeQuery(
+        "SELECT type FROM sqlite_master WHERE name = ? AND type = 'table' LIMIT 1",
+        [tableName],
+      );
+      objType = typeResult.rows?.[0]?.["type"];
+    }
     if (objType !== "table") return {};
 
     const quotedTable = quoteSingleIdentifier(tableName);
@@ -88,6 +107,7 @@ export async function captureTableData(
   tableName: string,
   adapter: SnapshotQueryAdapter,
   config: BackupConfig,
+  knownObjectType?: string,
 ): Promise<{
   data?: string;
   dataSkipped: boolean;
@@ -100,15 +120,19 @@ export async function captureTableData(
   const maxDataSize = config.maxDataSizeBytes || 50 * 1024 * 1024;
 
   // Check table type first — only capture data from tables
-  try {
-    const typeResult = await adapter.executeQuery(
-      "SELECT type FROM sqlite_master WHERE name = ? AND type = 'table' LIMIT 1",
-      [tableName],
-    );
-    const objType = typeResult.rows?.[0]?.["type"];
-    if (objType !== "table") return { dataSkipped: false };
-  } catch {
-    return { dataSkipped: false };
+  if (knownObjectType !== undefined) {
+    if (knownObjectType !== "table") return { dataSkipped: false };
+  } else {
+    try {
+      const typeResult = await adapter.executeQuery(
+        "SELECT type FROM sqlite_master WHERE name = ? AND type = 'table' LIMIT 1",
+        [tableName],
+      );
+      const objType = typeResult.rows?.[0]?.["type"];
+      if (objType !== "table") return { dataSkipped: false };
+    } catch {
+      return { dataSkipped: false };
+    }
   }
 
   // Estimate table size via page_count * page_size

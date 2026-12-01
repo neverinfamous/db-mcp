@@ -55,6 +55,40 @@ function buildGeoJsonInsertStatement(
   return { sql, insertParams };
 }
 
+const GEOJSON_VALIDATION_BATCH_SIZE = 50;
+
+export async function validateGeoJsonGeometriesBatch(
+  adapter: NativeSqliteAdapter,
+  features: readonly GeoJsonFeatureToImport[],
+): Promise<void> {
+  const nonNullGeoms: string[] = [];
+  for (const feat of features) {
+    if (feat.geomStr !== "null") {
+      nonNullGeoms.push(feat.geomStr);
+    }
+  }
+  if (nonNullGeoms.length <= 1) {
+    return;
+  }
+  const batches: string[][] = [];
+  for (let i = 0; i < nonNullGeoms.length; i += GEOJSON_VALIDATION_BATCH_SIZE) {
+    batches.push(nonNullGeoms.slice(i, i + GEOJSON_VALIDATION_BATCH_SIZE));
+  }
+  await batches.reduce<Promise<void>>(async (prev, batch) => {
+    await prev;
+    const expr = batch.map(() => "ST_IsValid(GeomFromGeoJSON(?))").join(" * ");
+    const check = await adapter.executeReadQuery(
+      `SELECT (${expr}) AS valid`,
+      batch,
+    );
+    if (check.rows?.[0]?.["valid"] !== 1) {
+      throw new Error(
+        "Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)",
+      );
+    }
+  }, Promise.resolve());
+}
+
 export async function insertGeoJsonFeatureItem(
   adapter: NativeSqliteAdapter,
   input: SpatialImportInput,
@@ -64,10 +98,11 @@ export async function insertGeoJsonFeatureItem(
   rawDataRecord: Record<string, unknown> | undefined,
   rawGeometryColumnProvided: boolean,
   isCodeMode: boolean,
+  skipGeomValidation = false,
 ): Promise<void> {
   let item = initialItem;
   const isNullGeom = item.geomStr === "null";
-  if (!isNullGeom) {
+  if (!isNullGeom && !skipGeomValidation) {
     const geojsonCheck = await adapter.executeReadQuery(
       `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
       [item.geomStr],

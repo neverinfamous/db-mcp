@@ -12,6 +12,9 @@ import {
 import type { ModuleLogger } from "../utils/logger/index.js";
 import { ConfigurationError, ValidationError } from "../utils/errors/index.js";
 import { isArrayBuffer } from "../utils/type-guards.js";
+import { stripSqlComments } from "../utils/sql-comments.js";
+
+export { stripSqlComments };
 
 function isDate(value: unknown): value is Date {
   return (
@@ -146,72 +149,6 @@ function normalizeSingleParamValue(p: unknown): unknown {
 }
 
 /**
- * Safely strip single-line and multi-line comments from SQL without removing them from within string literals.
- */
-export function stripSqlComments(sql: string): string {
-  let result = "";
-  let inString = false;
-  let stringChar = "";
-  let inLineComment = false;
-  let inBlockComment = false;
-
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
-    const nextC = sql[i + 1] || "";
-
-    if (inLineComment) {
-      if (c === "\n") {
-        inLineComment = false;
-        result += c;
-      }
-      continue;
-    }
-
-    if (inBlockComment) {
-      if (c === "*" && nextC === "/") {
-        inBlockComment = false;
-        result += " ";
-        i++; // skip "/"
-      }
-      continue;
-    }
-
-    if (inString) {
-      result += c;
-      if (c === stringChar) {
-        // Next char might be the same (escaped quote) but we don't care about state machine context
-        // because the loop handles it perfectly well (if next is also quote, next iteration will toggle inString back to true)
-        inString = false;
-      }
-      continue;
-    }
-
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      inString = true;
-      stringChar = c === "[" ? "]" : c;
-      result += c;
-      continue;
-    }
-
-    if (c === "-" && nextC === "-") {
-      inLineComment = true;
-      i++; // skip second "-"
-      continue;
-    }
-
-    if (c === "/" && nextC === "*") {
-      inBlockComment = true;
-      i++; // skip "*"
-      continue;
-    }
-
-    result += c;
-  }
-
-  return result;
-}
-
-/**
  * Check if SQL is a DDL statement (CREATE, ALTER, DROP).
  * Used to auto-invalidate schema cache on structure changes.
  */
@@ -304,12 +241,6 @@ export function applyCommonPragmas(
   executor: PragmaExecutor,
   options: SqliteOptions,
 ): void {
-  if (options.walMode) {
-    executor.runPragma("journal_mode = WAL");
-  }
-  if (options.foreignKeys !== undefined) {
-    executor.runPragma(`foreign_keys = ${options.foreignKeys ? "ON" : "OFF"}`);
-  }
   if (options.busyTimeout !== undefined) {
     if (!Number.isSafeInteger(options.busyTimeout) || options.busyTimeout < 0) {
       throw new ConfigurationError(
@@ -317,6 +248,12 @@ export function applyCommonPragmas(
       );
     }
     executor.runPragma(`busy_timeout = ${String(options.busyTimeout)}`);
+  }
+  if (options.walMode) {
+    executor.runPragma("journal_mode = WAL");
+  }
+  if (options.foreignKeys !== undefined) {
+    executor.runPragma(`foreign_keys = ${options.foreignKeys ? "ON" : "OFF"}`);
   }
   if (options.cacheSize !== undefined) {
     if (!Number.isSafeInteger(options.cacheSize)) {

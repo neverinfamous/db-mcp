@@ -45,8 +45,9 @@ const SPATIALITE_PATHS = getSpatialitePaths();
 /** Exported for use by tool schemas */
 export { SPATIALITE_PATHS };
 
-// Track loaded state per database (metadata initialized)
+// Track loaded/unloaded state per database to avoid redundant extension probes
 const loadedDatabases = new WeakSet<BetterSqliteDb>();
+const unloadedDatabases = new WeakSet<BetterSqliteDb>();
 
 function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
   try {
@@ -213,6 +214,7 @@ function initializeLoadedExtension(
       }
     }
     loadedDatabases.add(db);
+    unloadedDatabases.delete(db);
     return { success: true, path: candidatePath };
   } finally {
     if (win32Dll !== null && dllCookie !== null) {
@@ -249,6 +251,7 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
     };
   }
 
+  unloadedDatabases.delete(db);
   const paths = getSpatialitePaths();
   const win32Dll = tryLoadWin32DllAddon();
 
@@ -285,14 +288,17 @@ export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
   if (db === null) return false;
 
   if (loadedDatabases.has(db)) return true;
+  if (unloadedDatabases.has(db)) return false;
 
   try {
     db.exec("SELECT spatialite_version()");
+    unloadedDatabases.delete(db);
     if (hasSpatialMetadataTables(db)) {
       loadedDatabases.add(db);
     }
     return true;
   } catch {
+    unloadedDatabases.add(db);
     return false;
   }
 }

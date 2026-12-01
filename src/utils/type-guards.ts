@@ -10,10 +10,14 @@
  * a parsed JSON object).
  */
 export function isRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto === Object.prototype || proto === null) {
+    return true;
+  }
   return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
     !ArrayBuffer.isView(value) &&
     !(value instanceof Set) &&
     !(value instanceof Map) &&

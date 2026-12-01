@@ -77,6 +77,16 @@ export function getResourceDefinitions(
   }));
 }
 
+function formatResourceYaml(payload: Record<string, unknown>): string {
+  const body = yaml.stringify(payload);
+  const tokenEstimate = Math.ceil(body.length / 3);
+  const trimmed = body.trimEnd();
+  if (trimmed === "{}" || trimmed === "") {
+    return `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+  }
+  return `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+}
+
 /**
  * Full database schema resource
  */
@@ -105,11 +115,7 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         ),
       };
 
-      const yamlText = yaml.stringify(schema);
-      return yaml.stringify({
-        ...schema,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-      });
+      return formatResourceYaml(schema);
     },
   };
 }
@@ -133,11 +139,7 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
         isVisibleUserObject(t.name, shadowTables),
       );
 
-      const yamlText = yaml.stringify(tables);
-      return yaml.stringify({
-        tables,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-      });
+      return formatResourceYaml({ tables });
     },
   };
 }
@@ -187,11 +189,7 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
       }
       try {
         const tableInfo = await adapter.describeTable(tableName);
-        const yamlText = yaml.stringify(tableInfo);
-        return yaml.stringify({
-          ...tableInfo,
-          _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-        });
+        return formatResourceYaml({ ...tableInfo });
       } catch (error) {
         const rawMsg = error instanceof Error ? error.message : String(error);
         const cleaned = sanitizeErrorMessage(redactString(rawMsg));
@@ -247,11 +245,7 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
       }
       const allIndexes = Object.fromEntries(grouped);
 
-      const yamlText = yaml.stringify(allIndexes);
-      return yaml.stringify({
-        ...allIndexes,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-      });
+      return formatResourceYaml(allIndexes);
     },
   };
 }
@@ -283,11 +277,7 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
         },
       );
 
-      const yamlText = yaml.stringify(views);
-      return yaml.stringify({
-        views,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-      });
+      return formatResourceYaml({ views });
     },
   };
 }
@@ -313,11 +303,7 @@ function createHealthResource(adapter: SqliteAdapter): ResourceDefinition {
           error: typeof sanitized === "string" ? sanitized : cleaned,
         };
       }
-      const yamlText = yaml.stringify(safeHealth);
-      return yaml.stringify({
-        ...safeHealth,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-      });
+      return formatResourceYaml({ ...safeHealth });
     },
   };
 }
@@ -351,11 +337,7 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
         ...Object.fromEntries(entries),
       };
 
-      const yamlText = yaml.stringify(meta);
-      return yaml.stringify({
-        ...meta,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
-      });
+      return formatResourceYaml(meta);
     },
   };
 }
@@ -399,15 +381,10 @@ function createCompileOptionsResource(
         }
       }
 
-      const payload = {
+      return formatResourceYaml({
         options,
         count: options.length,
         highlights,
-      };
-      const yamlText = yaml.stringify(payload);
-      return yaml.stringify({
-        ...payload,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
       });
     },
   };
@@ -430,14 +407,9 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
       );
       const settings = Object.fromEntries(await Promise.all(queries));
 
-      const payload = {
+      return formatResourceYaml({
         settings,
         settingsCount: Object.keys(settings).length,
-      };
-      const yamlText = yaml.stringify(payload);
-      return yaml.stringify({
-        ...payload,
-        _meta: { tokenEstimate: Math.ceil(yamlText.length / 3) },
       });
     },
   };

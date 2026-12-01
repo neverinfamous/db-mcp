@@ -6,6 +6,8 @@ import { mkdirSync } from "fs";
 import { InternalError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
 
+const SYSTEM_DB_SCHEMA_VERSION = 2;
+
 const TableInfoColsSchema = z.array(z.object({ name: z.string() }));
 
 export interface SystemDbConfig {
@@ -79,6 +81,11 @@ export class SystemDb {
     db.pragma("journal_mode = WAL");
     db.pragma("synchronous = NORMAL");
 
+    const schemaVersion: unknown = db.pragma("user_version", { simple: true });
+    if (schemaVersion === SYSTEM_DB_SCHEMA_VERSION) {
+      return;
+    }
+
     db.exec(`
         CREATE TABLE IF NOT EXISTS audit_logs (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,11 +104,16 @@ export class SystemDb {
           backupPath TEXT
         );
 
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
+        DROP INDEX IF EXISTS idx_audit_logs_timestamp;
+        DROP INDEX IF EXISTS idx_audit_logs_tool;
+        DROP INDEX IF EXISTS idx_audit_logs_category;
+        DROP INDEX IF EXISTS idx_audit_logs_success;
+
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp_id ON audit_logs(timestamp DESC, id DESC);
         CREATE INDEX IF NOT EXISTS idx_audit_logs_request_id ON audit_logs(requestId);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_tool ON audit_logs(tool);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_category ON audit_logs(category);
-        CREATE INDEX IF NOT EXISTS idx_audit_logs_success ON audit_logs(success);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_tool_ts ON audit_logs(tool, timestamp DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_category_ts ON audit_logs(category, timestamp DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_success_ts ON audit_logs(success, timestamp DESC, id DESC);
 
         CREATE TABLE IF NOT EXISTS metrics_snapshots (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,10 +130,12 @@ export class SystemDb {
         );
 
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
-        CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool ON metrics_snapshots(tool);
+        CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool ON metrics_snapshots(tool, timestamp DESC);
       `);
 
     this.migrateMetricsSnapshotsSchema(db);
+    db.pragma(`user_version = ${String(SYSTEM_DB_SCHEMA_VERSION)}`);
+    db.pragma("optimize");
   }
 
   private migrateMetricsSnapshotsSchema(db: Database): void {
@@ -171,6 +185,11 @@ export class SystemDb {
 
   close(): void {
     if (this.db) {
+      try {
+        this.db.pragma("optimize");
+      } catch {
+        // Ignore optimize failure on read-only/closing handles
+      }
       this.db.close();
       this.db = null;
     }

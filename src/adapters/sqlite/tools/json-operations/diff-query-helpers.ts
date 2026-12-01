@@ -24,6 +24,7 @@ export interface DiffKeyMetadata {
   pkColumns: string[];
   idSelect: string;
   rowidSelectExpr: string;
+  unshadowedRowid: string | undefined;
   defaultOrderExpr: string;
   fallbackOrderExpr: string;
 }
@@ -33,15 +34,18 @@ export interface DiffSqlPlan {
   queryParams: unknown[];
   pkColumns: string[];
   rowidSelectExpr: string;
+  unshadowedRowid: string | undefined;
   fallbackOrderExpr: string;
 }
 
 export interface DiffBatchState {
   baseSql: string;
   rowidSelectExpr: string;
+  unshadowedRowid: string | undefined;
   fallbackOrderExpr: string;
   pkColumns: string[];
   diffs: DiffEntry[];
+  lastRowid: number | null;
   offset: number;
   skippedDiffs: number;
   hasMore: boolean;
@@ -91,6 +95,12 @@ export async function resolveDiffKeyMetadata(
   const unshadowedRowid = (["rowid", "_rowid_", "oid"] as const).find(
     (alias) => !allColNamesLower.has(alias),
   );
+  const outerFallbackOrderExpr =
+    pkColumns.length > 0
+      ? ` ORDER BY ${pkColumns.map((_, idx) => `__mcp_pk_${idx}__ ASC`).join(", ")}`
+      : hasIdColumn && idColumnName !== undefined
+        ? ` ORDER BY __mcp_id__ ASC`
+        : "";
   const fallbackOrderExpr =
     pkColumns.length > 0
       ? ` ORDER BY ${pkColumns.map((pk) => quoteSingleIdentifier(pk) + " ASC").join(", ")}`
@@ -110,8 +120,9 @@ export async function resolveDiffKeyMetadata(
     pkColumns,
     idSelect,
     rowidSelectExpr,
+    unshadowedRowid,
     defaultOrderExpr,
-    fallbackOrderExpr,
+    fallbackOrderExpr: `${fallbackOrderExpr}\0${outerFallbackOrderExpr}`,
   };
 }
 
@@ -134,7 +145,9 @@ export async function buildDiffSqlPlan(
   const safeIntText2 = `CASE WHEN (${isValidExpr} OR ${column} IS NULL) AND json_type(${column}, ?) IN ('integer', 'real') THEN (${column} -> ?) ELSE NULL END`;
 
   const keyMeta = await resolveDiffKeyMetadata(adapter, resolvedTarget);
-  let baseSql = `SELECT ${keyMeta.rowidSelectExpr}, ${keyMeta.idSelect}
+  const [rawFallbackOrder, outerFallbackOrder] =
+    keyMeta.fallbackOrderExpr.split("\0");
+  const selectBody = `SELECT ${keyMeta.rowidSelectExpr}, ${keyMeta.idSelect}
     ${safeExtract1} as __mcp_path1_value__,
     ${safeType1} as __mcp_path1_type__,
     ${safeIntText1} as __mcp_path1_int_text__,
@@ -154,41 +167,61 @@ export async function buildDiffSqlPlan(
     input.path2,
   ];
 
+  let userWherePart = "";
   if (normalizedConditions || input.whereClause) {
     const { sql: whereSql, params: whereParams } = buildWhereClause(
       normalizedConditions,
       getWhereClause(input),
     );
     if (whereSql !== "") {
-      baseSql += ` AND (${whereSql})`;
+      userWherePart = ` AND (${whereSql})`;
       queryParams.push(...whereParams);
     }
   }
 
+  let baseSql: string;
+  let fallbackOrderExpr: string;
   if (input.onlyDifferences) {
-    baseSql += ` AND (${safeExtract1} IS NOT ${safeExtract2} OR ${safeIntText1} IS NOT ${safeIntText2} OR ${safeType1} IS NOT ${safeType2} OR ${safeType1} = 'invalid' OR ${safeType2} = 'invalid')`;
-    queryParams.push(
-      input.path1,
-      input.path2,
-      input.path1,
-      input.path1,
-      input.path2,
-      input.path2,
-      input.path1,
-      input.path2,
-      input.path1,
-      input.path2,
-    );
+    const outerOrder =
+      keyMeta.unshadowedRowid !== undefined
+        ? " ORDER BY __mcp_rowid__ ASC"
+        : (outerFallbackOrder ?? "");
+    fallbackOrderExpr = outerFallbackOrder ?? "";
+    baseSql = `SELECT * FROM (${selectBody}${userWherePart}__MCP_KEYSET__) WHERE (__mcp_path1_value__ IS NOT __mcp_path2_value__ OR __mcp_path1_int_text__ IS NOT __mcp_path2_int_text__ OR __mcp_path1_type__ IS NOT __mcp_path2_type__ OR __mcp_path1_type__ = 'invalid' OR __mcp_path2_type__ = 'invalid')${outerOrder}`;
+  } else {
+    fallbackOrderExpr = rawFallbackOrder ?? "";
+    baseSql = `${selectBody}${userWherePart}__MCP_KEYSET__${keyMeta.defaultOrderExpr}`;
   }
 
-  baseSql += keyMeta.defaultOrderExpr;
   return {
     baseSql,
     queryParams,
     pkColumns: keyMeta.pkColumns,
     rowidSelectExpr: keyMeta.rowidSelectExpr,
-    fallbackOrderExpr: keyMeta.fallbackOrderExpr,
+    unshadowedRowid: keyMeta.unshadowedRowid,
+    fallbackOrderExpr,
   };
+}
+
+function buildDiffBatchSqlAndParams(
+  state: DiffBatchState,
+  queryParams: unknown[],
+  batchSize: number,
+): { sql: string; params: unknown[] } {
+  const useKeyset =
+    state.unshadowedRowid !== undefined && state.lastRowid !== null;
+  if (useKeyset && state.unshadowedRowid !== undefined) {
+    const sql =
+      state.baseSql.replace("__MCP_KEYSET__", ` AND ${state.unshadowedRowid} > ?`) +
+      ` LIMIT ${batchSize}`;
+    return { sql, params: [...queryParams, state.lastRowid] };
+  }
+  const useOffset =
+    state.unshadowedRowid === undefined || state.offset > 0;
+  const sql =
+    state.baseSql.replace("__MCP_KEYSET__", "") +
+    (useOffset ? ` LIMIT ${batchSize} OFFSET ${state.offset}` : ` LIMIT ${batchSize}`);
+  return { sql, params: queryParams };
 }
 
 export async function executeDiffBatchWithFallback(
@@ -197,9 +230,9 @@ export async function executeDiffBatchWithFallback(
   queryParams: unknown[],
   batchSize: number,
 ): Promise<Record<string, unknown>[]> {
-  const sql = state.baseSql + ` LIMIT ${batchSize} OFFSET ${state.offset}`;
+  const { sql, params } = buildDiffBatchSqlAndParams(state, queryParams, batchSize);
   try {
-    const result = await adapter.executeReadQuery(sql, queryParams);
+    const result = await adapter.executeReadQuery(sql, params);
     return result.rows ?? [];
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -209,18 +242,20 @@ export async function executeDiffBatchWithFallback(
       (errCode === "COLUMN_NOT_FOUND" || msg.includes("no such column")) &&
       (lowerMsg.includes("rowid") || lowerMsg.includes("oid"))
     ) {
+      state.unshadowedRowid = undefined;
+      state.lastRowid = null;
       state.baseSql = state.baseSql.replace(
         `SELECT ${state.rowidSelectExpr},`,
         "SELECT NULL as __mcp_rowid__,",
       );
       state.baseSql = state.baseSql.replace(
-        /\s+ORDER BY (?:rowid|_rowid_|oid) ASC$/i,
+        /\s+ORDER BY (?:rowid|_rowid_|oid|__mcp_rowid__) ASC$/i,
         state.fallbackOrderExpr,
       );
-      const retry = await adapter.executeReadQuery(
-        state.baseSql + ` LIMIT ${batchSize} OFFSET ${state.offset}`,
-        queryParams,
-      );
+      const retrySql =
+        state.baseSql.replace("__MCP_KEYSET__", "") +
+        ` LIMIT ${batchSize} OFFSET ${state.offset}`;
+      const retry = await adapter.executeReadQuery(retrySql, queryParams);
       return retry.rows ?? [];
     }
     throw error;

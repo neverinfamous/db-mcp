@@ -1,13 +1,13 @@
 /**
  * db-mcp - HTTP Transport & Auth Middleware Performance Benchmarks
  *
- * Measures request pipeline overhead, rate limiting,
- * and OAuth middleware functions.
+ * Measures request pipeline overhead, real Code Mode / OAuth rate limiting,
+ * scope authorization, and OAuth error handling.
  *
- * Run: npm run bench
+ * Run: pnpm run bench
  */
 
-import { test, vi } from "vitest";
+import { test, beforeAll } from "vitest";
 import { extractBearerToken } from "../../src/auth/middleware/index.js";
 import {
   TokenMissingError,
@@ -26,48 +26,15 @@ import {
   getRequiredScopeForTool,
   getAccessibleTools,
 } from "../../src/auth/scopes/index.js";
+import { CodeModeSecurityManager } from "../../src/codemode/security.js";
+import { logger } from "../../src/utils/logger/index.js";
 
-// Suppress logger output
-vi.mock("../../src/utils/logger/index.js", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  },
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  }),
-  ERROR_CODES: {
-    AUTH: {
-      TOKEN_MISSING: { full: "AUTH_TOKEN_MISSING" },
-      TOKEN_INVALID: { full: "AUTH_TOKEN_INVALID" },
-      TOKEN_EXPIRED: { full: "AUTH_TOKEN_EXPIRED" },
-      SIGNATURE_INVALID: { full: "AUTH_SIGNATURE_INVALID" },
-      SCOPE_DENIED: { full: "AUTH_SCOPE_DENIED" },
-      DISCOVERY_FAILED: { full: "AUTH_DISCOVERY_FAILED" },
-      JWKS_FETCH_FAILED: { full: "AUTH_JWKS_FETCH_FAILED" },
-      REGISTRATION_FAILED: { full: "AUTH_REGISTRATION_FAILED" },
-    },
-  },
-}));
+beforeAll(() => {
+  logger.setLevel("emergency");
+  return () => {
+    logger.setLevel("info");
+  };
+});
 
 const validScopes = ["read", "write", "admin", "db:mydb", "table:mydb:users"];
 
@@ -167,47 +134,30 @@ test("Error Construction & Formatting", async ({ bench }) => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. Rate Limiting
+// 4. Rate Limiting & Concurrent Multi-Scope Checks (Real)
 // ---------------------------------------------------------------------------
-test("HTTP Rate Limiting", async ({ bench }) => {
+test("Rate Limiting & Multi-Scope Evaluation", async ({ bench }) => {
+  const secManager = new CodeModeSecurityManager({
+    maxExecutionsPerMinute: 1_000_000,
+  });
+  if (!(await secManager.checkRateLimit("192.168.1.1"))) {
+    throw new Error("Pre-flight rate limit check failed");
+  }
+  let idx = 0;
+
   await bench.compare(
-    bench("rate limit check (single IP)", () => {
-      const rateLimitMap = new Map<
-        string,
-        { count: number; resetTime: number }
-      >();
-      const windowMs = 60000;
-      const now = Date.now();
-      const existing = rateLimitMap.get("192.168.1.1");
-      if (!existing || now >= existing.resetTime) {
-        rateLimitMap.set("192.168.1.1", {
-          count: 1,
-          resetTime: now + windowMs,
-        });
-      } else {
-        existing.count++;
-      }
+    bench("CodeModeSecurityManager.checkRateLimit (single client)", async () => {
+      const allowed = await secManager.checkRateLimit("192.168.1.1");
+      if (!allowed) throw new Error("Unexpected rate limit denial");
     }),
-    bench("rate limit check (100 unique IPs, random access)", () => {
-      const rateLimitMap = new Map<
-        string,
-        { count: number; resetTime: number }
-      >();
-      const windowMs = 60000;
-      const maxRequests = 100;
-      const now = Date.now();
-      for (let i = 0; i < 100; i++) {
-        rateLimitMap.set(`192.168.1.${String(i)}`, {
-          count: 1,
-          resetTime: now + windowMs,
-        });
-      }
-      const ip = `192.168.1.${String(Math.floor(Math.random() * 100))}`;
-      const entry = rateLimitMap.get(ip);
-      if (entry && entry.count < maxRequests) {
-        entry.count++;
-      }
+    bench("CodeModeSecurityManager.checkRateLimit (100 clients rotation)", async () => {
+      idx = (idx + 1) % 100;
+      const allowed = await secManager.checkRateLimit(`192.168.1.${String(idx)}`);
+      if (!allowed) throw new Error("Unexpected rate limit denial");
     }),
-    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
+    bench("getRateLimitRemaining() lookup", async () => {
+      await secManager.getRateLimitRemaining("192.168.1.1");
+    }),
+    { iterations: 2000, warmupIterations: 50, time: 100, warmupTime: 20 },
   );
 });

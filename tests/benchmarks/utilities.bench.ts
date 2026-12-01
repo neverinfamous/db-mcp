@@ -2,12 +2,13 @@
  * db-mcp - Utility Functions Performance Benchmarks
  *
  * Measures overhead of hot-path utilities: identifier sanitization,
- * WHERE clause validation, and SQL query validation.
+ * WHERE clause validation, SQL query validation/scanning, token estimation,
+ * and SchemaManager metadata caching.
  *
- * Run: npm run bench
+ * Run: pnpm run bench
  */
 
-import { test, vi } from "vitest";
+import { test, beforeAll } from "vitest";
 import {
   validateIdentifier,
   sanitizeIdentifier,
@@ -17,80 +18,22 @@ import {
   needsQuoting,
 } from "../../src/utils/identifiers.js";
 import { sanitizeWhereClause } from "../../src/utils/where-clause.js";
+import {
+  validateQuery,
+  validateAdapterQuery,
+} from "../../src/adapters/query-validation.js";
+import { scanSqlCommentsAndLiterals } from "../../src/adapters/query-validation-scanner.js";
+import { estimateTokens } from "../../src/utils/tokens.js";
+import { SchemaManager } from "../../src/adapters/sqlite/schema-manager.js";
+import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { logger } from "../../src/utils/logger/index.js";
 
-// Suppress logger output
-vi.mock("../../src/utils/logger/index.js", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  },
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  }),
-  ERROR_CODES: {
-    AUTH: {
-      TOKEN_MISSING: { full: "AUTH_TOKEN_MISSING" },
-      TOKEN_INVALID: { full: "AUTH_TOKEN_INVALID" },
-      TOKEN_EXPIRED: { full: "AUTH_TOKEN_EXPIRED" },
-      SIGNATURE_INVALID: { full: "AUTH_SIGNATURE_INVALID" },
-      SCOPE_DENIED: { full: "AUTH_SCOPE_DENIED" },
-      DISCOVERY_FAILED: { full: "AUTH_DISCOVERY_FAILED" },
-      JWKS_FETCH_FAILED: { full: "AUTH_JWKS_FETCH_FAILED" },
-      REGISTRATION_FAILED: { full: "AUTH_REGISTRATION_FAILED" },
-    },
-  },
-}));
-
-// ---------------------------------------------------------------------------
-// Inline SQL validation (matches db-mcp patterns)
-// ---------------------------------------------------------------------------
-const DANGEROUS_SQL_PATTERNS = [
-  /;\s*(DROP|DELETE|UPDATE|INSERT|CREATE|ALTER|TRUNCATE)/i,
-  /--/,
-  /\/\*/,
-  /\bEXEC\b/i,
-  /\bEXECUTE\b\s/i,
-  /\bUNION\s+(ALL\s+)?SELECT\b/i,
-  /\bATTACH\b/i,
-  /\bDETACH\b/i,
-  /\bLOAD_EXTENSION\b/i,
-];
-
-const READ_ONLY_PATTERN =
-  /^\s*(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE)\b/i;
-
-function validateSql(sql: string, isReadOnly: boolean): void {
-  if (!sql || typeof sql !== "string") {
-    throw new Error("Query must be a non-empty string");
-  }
-  if (isReadOnly && READ_ONLY_PATTERN.test(sql)) {
-    throw new Error("Write operation not allowed in read-only mode");
-  }
-  for (const pattern of DANGEROUS_SQL_PATTERNS) {
-    if (pattern.test(sql)) {
-      throw new Error(`Potentially dangerous SQL pattern detected`);
-    }
-  }
-}
+beforeAll(() => {
+  logger.setLevel("emergency");
+  return () => {
+    logger.setLevel("info");
+  };
+});
 
 // ---------------------------------------------------------------------------
 // 1. Identifier Sanitization
@@ -166,53 +109,84 @@ test("WHERE Clause Validation", async ({ bench }) => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. SQL Query Validation
+// 3. Real SQL Query Validation & Zero-Copy Comment/Literal Scanner
 // ---------------------------------------------------------------------------
-test("SQL Query Validation", async ({ bench }) => {
+test("SQL Query Validation (Real)", async ({ bench }) => {
+  const simpleRead = "SELECT * FROM users WHERE id = ?";
+  const complexRead =
+    "SELECT u.id, u.name, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) as order_count FROM users u WHERE u.active = 1 ORDER BY u.created_at DESC LIMIT 50";
+  const insertSql = "INSERT INTO users (name, email) VALUES (?, ?)";
+  const blockedWrite = "DELETE FROM users WHERE id = 1";
+  const adapterOpts = {
+    readonlyContextActive: false,
+    onWriteBlocked: () => {
+      throw new Error("Write blocked");
+    },
+  };
+
+  validateQuery(simpleRead, true);
+  validateAdapterQuery(complexRead, "read", adapterOpts);
+
   await bench.compare(
     bench("validateQuery(simple SELECT)", () => {
-      validateSql("SELECT * FROM users WHERE id = ?", true);
+      validateQuery(simpleRead, true);
     }),
-    bench("validateQuery(complex SELECT, ~160 chars)", () => {
-      validateSql(
-        "SELECT u.id, u.name, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) as order_count FROM users u WHERE u.active = 1 ORDER BY u.created_at DESC LIMIT 50",
-        true,
-      );
+    bench("validateAdapterQuery(complex SELECT, single-scan)", () => {
+      validateAdapterQuery(complexRead, "read", adapterOpts);
     }),
     bench("validateQuery(INSERT, write mode)", () => {
-      validateSql("INSERT INTO users (name, email) VALUES (?, ?)", false);
+      validateQuery(insertSql, false);
     }),
-    { iterations: 3000, warmupIterations: 30, time: 100, warmupTime: 20 },
+    bench("validateQuery(blocked write in read mode)", () => {
+      try {
+        validateQuery(blockedWrite, true);
+      } catch {
+        // Expected rejection
+      }
+    }),
+    bench("scanSqlCommentsAndLiterals(complex SELECT)", () => {
+      scanSqlCommentsAndLiterals(complexRead);
+    }),
+    { iterations: 2000, warmupIterations: 30, time: 100, warmupTime: 20 },
   );
 });
 
 // ---------------------------------------------------------------------------
-// 4. Metadata Cache Operations
+// 4. Token Estimation & Real SchemaManager Caching
 // ---------------------------------------------------------------------------
-test("Metadata Cache Operations", async ({ bench }) => {
-  const cache = new Map<string, { data: unknown; timestamp: number }>();
-  const TTL_MS = 30000;
-  cache.set("schema", {
-    data: { tables: ["users", "orders"] },
-    timestamp: Date.now(),
-  });
-  cache.set("tables", {
-    data: [{ name: "users" }, { name: "orders" }],
-    timestamp: Date.now(),
-  });
+test("Token Estimation & SchemaManager Cache", async ({ bench }) => {
+  const adapter = new NativeSqliteAdapter();
+  await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
 
-  await bench.compare(
-    bench("cache hit + miss pattern", () => {
-      const entry = cache.get("schema");
-      if (entry && Date.now() - entry.timestamp <= TTL_MS) {
-        void entry.data;
-      }
-      cache.get("nonexistent");
-    }),
-    bench("cache set + delete pattern", () => {
-      cache.set("key", { data: "value", timestamp: Date.now() });
-      cache.delete("key");
-    }),
-    { iterations: 10000, warmupIterations: 100, time: 100, warmupTime: 20 },
-  );
+  try {
+    await adapter.executeWriteQuery(
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)",
+    );
+    const schemaManager = new SchemaManager(adapter);
+    await schemaManager.listTables();
+    await schemaManager.describeTable("users");
+    const jsonSample = JSON.stringify({
+      success: true,
+      rows: Array.from({ length: 25 }, (_, i) => ({
+        id: i + 1,
+        name: `User ${String(i + 1)}`,
+      })),
+    });
+
+    await bench.compare(
+      bench("estimateTokens(json payload)", () => {
+        estimateTokens(jsonSample, "json");
+      }),
+      bench("SchemaManager.describeTable('users') (cache hit)", async () => {
+        await schemaManager.describeTable("users");
+      }),
+      bench("SchemaManager invalidate + listTables (miss)", async () => {
+        schemaManager.clearCache();
+        await schemaManager.listTables();
+      }),
+      { iterations: 500, warmupIterations: 20, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    await adapter.disconnect();
+  }
 });

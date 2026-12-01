@@ -21,11 +21,18 @@ export const SENSITIVE_KEY_REGEX =
 
 /** Redact sensitive substrings (URL credentials, tokens, keys, passwords) from a string. */
 export function redactString(value: string): string {
-  return value
-    .replace(URL_CREDENTIAL_REGEX, "$1[REDACTED]$2")
-    .replace(URL_QUERY_CREDENTIAL_REGEX, "$1[REDACTED]")
-    .replace(TOKEN_PREFIX_REGEX, "[REDACTED]")
-    .replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
+  let out = value;
+  if (out.includes("://")) {
+    out = out.replace(URL_CREDENTIAL_REGEX, "$1[REDACTED]$2");
+  }
+  if (out.includes("=") && (out.includes("?") || out.includes("&"))) {
+    out = out.replace(URL_QUERY_CREDENTIAL_REGEX, "$1[REDACTED]");
+  }
+  out = out.replace(TOKEN_PREFIX_REGEX, "[REDACTED]");
+  if (out.includes(":") || out.includes("=")) {
+    out = out.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
+  }
+  return out;
 }
 
 function findClosingDoubledQuote(
@@ -133,9 +140,9 @@ export function redactBytes(bytes: Uint8Array): string {
   if (bytes.length > 256) {
     return `[Buffer: ${bytes.length} bytes]`;
   }
-  const hex = Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  const hex = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
+    "hex",
+  );
   return `[Buffer: ${hex}]`;
 }
 
@@ -159,17 +166,21 @@ export function redactRecord(
   seen.add(obj);
   try {
     const redacted: Record<string, unknown> = {};
-    const entries: [string, unknown][] = Object.entries(obj);
-    for (const [key, value] of entries) {
+    for (const key of Object.keys(obj)) {
+      const value: unknown = Reflect.get(obj, key);
       const safeValue = SENSITIVE_KEY_REGEX.test(key)
         ? "[REDACTED]"
         : redactObject(value, depth + 1, maxDepth, seen, budget);
-      Object.defineProperty(redacted, key, {
-        value: safeValue,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      if (key === "__proto__") {
+        Object.defineProperty(redacted, key, {
+          value: safeValue,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        redacted[key] = safeValue;
+      }
     }
     return redacted;
   } finally {

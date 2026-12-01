@@ -27,6 +27,23 @@ import {
 const PRAGMA_OPTIMIZE_READONLY_SUGGESTION =
   "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).";
 
+const ALIASES_BY_GROUP_AND_CANONICAL = new Map<
+  string,
+  Map<string, readonly string[]>
+>();
+for (const [groupName, groupAliases] of Object.entries(METHOD_ALIASES)) {
+  const byCanonical = new Map<string, string[]>();
+  for (const [aliasName, canonicalName] of Object.entries(groupAliases)) {
+    let list = byCanonical.get(canonicalName);
+    if (list === undefined) {
+      list = [];
+      byCanonical.set(canonicalName, list);
+    }
+    list.push(aliasName);
+  }
+  ALIASES_BY_GROUP_AND_CANONICAL.set(groupName, byCanonical);
+}
+
 type AsyncMethodFn = (...args: unknown[]) => Promise<unknown>;
 
 const wrappedReadonlyGuards = new WeakSet<AsyncMethodFn>();
@@ -215,12 +232,12 @@ function wrapGroupAliases(
   adapter: SqliteAdapter | undefined,
   unguardedFnRegistry: Map<AsyncMethodFn, ToolDefinition>,
 ): void {
-  const aliases = METHOD_ALIASES[tool.group];
-  if (aliases === undefined) {
+  const aliasNames = ALIASES_BY_GROUP_AND_CANONICAL.get(tool.group)?.get(methodName);
+  if (aliasNames === undefined) {
     return;
   }
-  for (const [aliasName, canonicalName] of Object.entries(aliases)) {
-    if (canonicalName !== methodName || !(aliasName in groupApi)) {
+  for (const aliasName of aliasNames) {
+    if (!(aliasName in groupApi)) {
       continue;
     }
     const aliasVal = groupApi[aliasName];

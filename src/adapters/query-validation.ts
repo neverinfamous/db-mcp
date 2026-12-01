@@ -9,6 +9,10 @@ import { ValidationError } from "../utils/errors/index.js";
 import { getAuthContext } from "../auth/auth-context.js";
 import sqliteParser from "sqlite-parser";
 import {
+  scanSqlCommentsAndLiterals,
+  type ScannedSqlStrings,
+} from "./query-validation-scanner.js";
+import {
   BLOCKED_PRAGMAS,
   PRAGMA_MATCH_PATTERN,
   MULTIPLE_STMT_PATTERN,
@@ -21,7 +25,8 @@ import {
   UNSAFE_PREFIX_PATTERN,
   isSingleCreateTriggerStatement,
   extractMainStatementAfterWith,
-  validateReadOnlySpatialFunctions,
+  isReadOnlyFromScan,
+  validateReadOnlySpatialFunctionsOnStripped,
 } from "./query-validation-lexing.js";
 
 export {
@@ -31,85 +36,6 @@ export {
   isReadOnlySqlStatement,
   validateReadOnlySpatialFunctions,
 } from "./query-validation-lexing.js";
-
-function stripSqlCommentsAndLiterals(sql: string): {
-  strippedCommentsOnly: string;
-  strippedStringsOnly: string;
-  strippedAll: string;
-} {
-  let strippedCommentsOnly = "";
-  let strippedStringsOnly = "";
-  let strippedAll = "";
-  let inString = false;
-  let stringChar = "";
-  let inBlockComment = false;
-  let inLineComment = false;
-
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i] ?? "";
-    const next = sql[i + 1] || "";
-
-    if (inBlockComment) {
-      if (c === "*" && next === "/") {
-        inBlockComment = false;
-        strippedCommentsOnly += " ";
-        strippedStringsOnly += " ";
-        strippedAll += " ";
-        i++;
-      }
-      continue;
-    }
-    if (inLineComment) {
-      if (c === "\n") {
-        inLineComment = false;
-        strippedCommentsOnly += "\n";
-        strippedStringsOnly += "\n";
-        strippedAll += "\n";
-      }
-      continue;
-    }
-    if (inString) {
-      strippedCommentsOnly += c;
-      if (c !== stringChar) {
-        if (stringChar !== "'") strippedStringsOnly += c;
-        continue;
-      }
-      if (stringChar !== "]" && next === stringChar) {
-        strippedCommentsOnly += next;
-        if (stringChar !== "'") strippedStringsOnly += c + next;
-        i++; // escape
-        continue;
-      }
-      inString = false;
-      if (stringChar !== "'") strippedStringsOnly += c;
-      strippedAll += c;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      inString = true;
-      stringChar = c === "[" ? "]" : c;
-      strippedCommentsOnly += c;
-      if (stringChar !== "'") strippedStringsOnly += c;
-      strippedAll += c;
-      continue;
-    }
-    if (c === "-" && next === "-") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    strippedCommentsOnly += c;
-    strippedStringsOnly += c;
-    strippedAll += c;
-  }
-
-  return { strippedCommentsOnly, strippedStringsOnly, strippedAll };
-}
 
 function assertNoBlockedPragmas(strippedCommentsOnly: string): void {
   for (const match of strippedCommentsOnly.matchAll(PRAGMA_MATCH_PATTERN)) {
@@ -250,21 +176,11 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
   }
 }
 
-/**
- * Validate query for safety (SQL injection prevention) using strict structural validation.
- * Strips comments and strings to reliably detect stacked queries and disallowed keywords.
- *
- * @param sql - SQL query to validate
- * @param isReadOnly - Whether to enforce read-only restrictions
- * @throws ValidationError if query violates safety rules
- */
-export function validateQuery(sql: string, isReadOnly: boolean): void {
-  if (!sql || sql.trim() === "") {
-    return; // Empty queries are validated elsewhere
-  }
-
-  const { strippedCommentsOnly, strippedStringsOnly, strippedAll } =
-    stripSqlCommentsAndLiterals(sql);
+export function validateQueryFromScan(
+  scan: ScannedSqlStrings,
+  isReadOnly: boolean,
+): void {
+  const { strippedCommentsOnly, strippedStringsOnly, strippedAll } = scan;
   assertNoBlockedPragmas(strippedCommentsOnly);
 
   const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
@@ -291,7 +207,7 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
 
   if (isReadOnly) {
     assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
-    validateReadOnlySpatialFunctions(sql);
+    validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
   } else {
     assertWriteQueryAllowed(effectiveStmt);
   }
@@ -305,4 +221,90 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
       "DB_DANGEROUS_PATTERN",
     );
   }
+}
+
+/**
+ * Single-scan SQL inspection and validation for adapter read/write/general entrypoints.
+ * Eliminates duplicate lexing across `isReadOnlySqlStatement` and `validateQuery`.
+ */
+export function validateAdapterQuery(
+  sql: string,
+  mode: "read" | "write" | "general" | "native_general",
+  options: {
+    readonlyContextActive: boolean;
+    onWriteBlocked: () => void;
+    allowDryRunOptimize?: boolean;
+  },
+): boolean {
+  const scan = scanSqlCommentsAndLiterals(sql);
+  if (mode === "read") {
+    if (options.readonlyContextActive && !isReadOnlyFromScan(scan)) {
+      options.onWriteBlocked();
+    }
+    if (sql && sql.trim() !== "") {
+      validateQueryFromScan(scan, true);
+    }
+    return true;
+  }
+  if (mode === "write") {
+    const isRead = isReadOnlyFromScan(scan, {
+      ...(options.allowDryRunOptimize !== undefined
+        ? { allowDryRunOptimize: options.allowDryRunOptimize }
+        : {}),
+    });
+    if (!isRead) {
+      options.onWriteBlocked();
+    }
+    if (sql && sql.trim() !== "") {
+      validateQueryFromScan(scan, false);
+    }
+    return isRead;
+  }
+  if (mode === "native_general") {
+    const isRead = isReadOnlyFromScan(scan);
+    if (isRead) {
+      if (sql && sql.trim() !== "") {
+        validateQueryFromScan(scan, true);
+      }
+      return true;
+    }
+    if (
+      !options.allowDryRunOptimize ||
+      !isReadOnlyFromScan(scan, { allowDryRunOptimize: true })
+    ) {
+      options.onWriteBlocked();
+    }
+    if (sql && sql.trim() !== "") {
+      validateQueryFromScan(scan, false);
+    }
+    return false;
+  }
+  // mode === "general" (SqliteAdapter.executeQuery)
+  const isRead = isReadOnlyFromScan(scan, {
+    ...(options.allowDryRunOptimize !== undefined
+      ? { allowDryRunOptimize: options.allowDryRunOptimize }
+      : {}),
+  });
+  if (!isRead) {
+    options.onWriteBlocked();
+  }
+  if (sql && sql.trim() !== "") {
+    validateQueryFromScan(scan, false);
+  }
+  return isRead;
+}
+
+/**
+ * Validate query for safety (SQL injection prevention) using strict structural validation.
+ * Strips comments and strings to reliably detect stacked queries and disallowed keywords.
+ *
+ * @param sql - SQL query to validate
+ * @param isReadOnly - Whether to enforce read-only restrictions
+ * @throws ValidationError if query violates safety rules
+ */
+export function validateQuery(sql: string, isReadOnly: boolean): void {
+  if (!sql || sql.trim() === "") {
+    return; // Empty queries are validated elsewhere
+  }
+  validateQueryFromScan(scanSqlCommentsAndLiterals(sql), isReadOnly);
 }

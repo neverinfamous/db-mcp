@@ -320,33 +320,40 @@ describe("AuditLogger", () => {
 
     const db = systemDb.getDb();
     const origPrepare = db.prepare.bind(db);
-    let prepareCount = 0;
+    let insertRunCount = 0;
     vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
-      prepareCount++;
-      if (prepareCount === 1) {
-        logger.log({
-          timestamp: "2024-03-01T00:00:01Z",
-          requestId: "req-conc-2",
-          tool: "tool_conc_2",
-          category: "read",
-          scope: "read",
-          durationMs: 5,
-          success: true,
-          scopes: [],
-        } as AuditEntry);
-      } else if (prepareCount === 2) {
-        logger.log({
-          timestamp: "2024-03-01T00:00:02Z",
-          requestId: "req-conc-3",
-          tool: "tool_conc_3",
-          category: "read",
-          scope: "read",
-          durationMs: 5,
-          success: true,
-          scopes: [],
-        } as AuditEntry);
+      const stmt = origPrepare(sql);
+      if (sql.includes("INSERT INTO audit_logs")) {
+        const origRun = stmt.run.bind(stmt);
+        vi.spyOn(stmt, "run").mockImplementation((...args: unknown[]) => {
+          insertRunCount++;
+          if (insertRunCount === 1) {
+            logger.log({
+              timestamp: "2024-03-01T00:00:01Z",
+              requestId: "req-conc-2",
+              tool: "tool_conc_2",
+              category: "read",
+              scope: "read",
+              durationMs: 5,
+              success: true,
+              scopes: [],
+            } as AuditEntry);
+          } else if (insertRunCount === 2) {
+            logger.log({
+              timestamp: "2024-03-01T00:00:02Z",
+              requestId: "req-conc-3",
+              tool: "tool_conc_3",
+              category: "read",
+              scope: "read",
+              durationMs: 5,
+              success: true,
+              scopes: [],
+            } as AuditEntry);
+          }
+          return origRun(...args);
+        });
       }
-      return origPrepare(sql);
+      return stmt;
     }) as typeof db.prepare);
 
     logger.log({

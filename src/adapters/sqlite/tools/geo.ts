@@ -32,13 +32,15 @@ import {
 } from "../schemas/geo.js";
 import { rowNumber } from "../../../utils/row-accessors.js";
 import {
-  KM_PER_DEGREE_LAT,
   buildGeoExtraWhere,
   haversineDistance,
   requireCoordinate,
   requireNumber,
   parseCoordinateValue,
   numericCoordSqlFilter,
+  numericRangeExpr,
+  computeNearbyBounds,
+  mapGeoClusterRows,
   resolveGeoTableAndColumns,
   type ResolvedGeoTarget,
 } from "./geo-helpers.js";
@@ -102,57 +104,6 @@ function extractGeoConditionColumns(
   return conditions
     ?.filter((c) => c.isExpression !== true)
     .map((c) => c.column);
-}
-
-function computeNearbyBounds(
-  centerLat: number,
-  centerLon: number,
-  radius: number,
-  unit: "km" | "miles" | "meters",
-  safeLonCol: string,
-  queryParams: unknown[],
-): string {
-  const radiusKm =
-    unit === "miles"
-      ? radius * 1.60934
-      : unit === "meters"
-        ? radius / 1000
-        : radius;
-  const latDelta = radiusKm / KM_PER_DEGREE_LAT;
-
-  let minLat = centerLat - latDelta;
-  let maxLat = centerLat + latDelta;
-
-  let lonDelta: number;
-  if (minLat <= -90 || maxLat >= 90) {
-    lonDelta = 180;
-  } else {
-    const extremeLat = Math.max(Math.abs(minLat), Math.abs(maxLat));
-    lonDelta =
-      radiusKm / (KM_PER_DEGREE_LAT * Math.cos((extremeLat * Math.PI) / 180));
-    if (lonDelta > 180 || !Number.isFinite(lonDelta)) lonDelta = 180;
-  }
-
-  if (minLat < -90) minLat = -90;
-  if (maxLat > 90) maxLat = 90;
-
-  const minLon = centerLon - lonDelta;
-  const maxLon = centerLon + lonDelta;
-  queryParams.push(minLat, maxLat);
-
-  if (lonDelta >= 180) {
-    return `CAST(${safeLonCol} AS REAL) BETWEEN -180 AND 180`;
-  }
-  if (minLon <= -180 || maxLon >= 180) {
-    const nMin = minLon <= -180 ? minLon + 360 : minLon;
-    const nMax = maxLon >= 180 ? maxLon - 360 : maxLon;
-    queryParams.push(nMin, nMax);
-    return nMin > nMax
-      ? `(CAST(${safeLonCol} AS REAL) >= ? OR CAST(${safeLonCol} AS REAL) <= ?)`
-      : `CAST(${safeLonCol} AS REAL) BETWEEN ? AND ?`;
-  }
-  queryParams.push(minLon, maxLon);
-  return `CAST(${safeLonCol} AS REAL) BETWEEN ? AND ?`;
 }
 
 function collectNearbyResults(
@@ -225,13 +176,15 @@ async function handleGeoNearby(
       input.returnColumns, true, extractGeoConditionColumns(input.conditions), isCodeMode,
     );
 
-    const lonCondition = computeNearbyBounds(centerLat, centerLon, radius, input.unit, target.safeLonCol, queryParams);
+    const latExpr = numericRangeExpr(target.safeLatCol, target.latIsNumeric);
+    const lonExpr = numericRangeExpr(target.safeLonCol, target.lonIsNumeric);
+    const lonCondition = computeNearbyBounds(centerLat, centerLon, radius, input.unit, lonExpr, queryParams);
     const extraWhere = buildGeoExtraWhere(input, target, queryParams);
     const sql = `SELECT ${target.selectCols} FROM ${target.safeTable}
-                  WHERE ${numericCoordSqlFilter(target.safeLatCol)}
-                  AND ${numericCoordSqlFilter(target.safeLonCol)}
-                  AND CAST(${target.safeLatCol} AS REAL) BETWEEN ? AND ?
-                  AND ${lonCondition}${extraWhere}`;
+                  WHERE ${latExpr} BETWEEN ? AND ?
+                  AND ${lonCondition}
+                  AND ${numericCoordSqlFilter(target.safeLatCol)}
+                  AND ${numericCoordSqlFilter(target.safeLonCol)}${extraWhere}`;
 
     const result = await adapter.executeReadQuery(sql, queryParams);
     const results = collectNearbyResults(result.rows ?? [], target, centerLat, centerLon, radius, input.unit, input.limit);
@@ -285,20 +238,22 @@ async function handleGeoBoundingBox(
       input.returnColumns, false, extractGeoConditionColumns(input.conditions), isCodeMode,
     );
 
+    const latExpr = numericRangeExpr(target.safeLatCol, target.latIsNumeric);
+    const lonExpr = numericRangeExpr(target.safeLonCol, target.lonIsNumeric);
     const lonCondition =
       minLon > maxLon
-        ? `(CAST(${target.safeLonCol} AS REAL) >= ? AND CAST(${target.safeLonCol} AS REAL) <= 180 OR CAST(${target.safeLonCol} AS REAL) <= ? AND CAST(${target.safeLonCol} AS REAL) >= -180)`
-        : `CAST(${target.safeLonCol} AS REAL) BETWEEN ? AND ?`;
+        ? `(${lonExpr} >= ? AND ${lonExpr} <= 180 OR ${lonExpr} <= ? AND ${lonExpr} >= -180)`
+        : `${lonExpr} BETWEEN ? AND ?`;
 
     queryParams.push(minLat, maxLat, minLon, maxLon);
     const extraWhere = buildGeoExtraWhere(input, target, queryParams);
     queryParams.push(input.limit);
 
     const sql = `SELECT ${target.selectCols} FROM ${target.safeTable}
-                  WHERE ${numericCoordSqlFilter(target.safeLatCol)}
-                  AND ${numericCoordSqlFilter(target.safeLonCol)}
-                  AND CAST(${target.safeLatCol} AS REAL) BETWEEN ? AND ?
-                  AND ${lonCondition}${extraWhere}
+                  WHERE ${latExpr} BETWEEN ? AND ?
+                  AND ${lonCondition}
+                  AND ${numericCoordSqlFilter(target.safeLatCol)}
+                  AND ${numericCoordSqlFilter(target.safeLonCol)}${extraWhere}
                   LIMIT ?`;
 
     const result = await adapter.executeReadQuery(sql, queryParams);
@@ -328,34 +283,6 @@ function createGeoBoundingBoxTool(adapter: SqliteAdapter): ToolDefinition {
   };
 }
 
-function mapGeoClusterRows(rows: Record<string, unknown>[]): {
-  clusterId: number;
-  center: { latitude: number; longitude: number };
-  pointCount: number;
-}[] {
-  const clusters: {
-    clusterId: number;
-    center: { latitude: number; longitude: number };
-    pointCount: number;
-  }[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    if (row === undefined) continue;
-    let centerLon = Number(row["center_lon"]) || 0;
-    if (centerLon > 180) centerLon -= 360;
-    else if (centerLon < -180) centerLon += 360;
-    clusters.push({
-      clusterId: i + 1,
-      center: {
-        latitude: Number(row["center_lat"]) || 0,
-        longitude: centerLon,
-      },
-      pointCount: Number(row["point_count"]) || 0,
-    });
-  }
-  return clusters;
-}
-
 async function handleGeoCluster(
   adapter: SqliteAdapter,
   params: unknown,
@@ -382,7 +309,9 @@ async function handleGeoCluster(
     );
 
     const extraWhere = buildGeoExtraWhere(input, target, queryParams);
-    const whereSection = `WHERE ${numericCoordSqlFilter(target.safeLatCol)} AND ${numericCoordSqlFilter(target.safeLonCol)} AND CAST(${target.safeLatCol} AS REAL) BETWEEN -90 AND 90 AND CAST(${target.safeLonCol} AS REAL) BETWEEN -180 AND 180${extraWhere}`;
+    const latExpr = numericRangeExpr(target.safeLatCol, target.latIsNumeric);
+    const lonExpr = numericRangeExpr(target.safeLonCol, target.lonIsNumeric);
+    const whereSection = `WHERE ${latExpr} BETWEEN -90 AND 90 AND ${lonExpr} BETWEEN -180 AND 180 AND ${numericCoordSqlFilter(target.safeLatCol)} AND ${numericCoordSqlFilter(target.safeLonCol)}${extraWhere}`;
 
     const sql = `
 WITH normalized_points AS (

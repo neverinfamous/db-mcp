@@ -1,5 +1,10 @@
 import initSqlJs, { type Database } from "sql.js";
-import type { DatabaseConfig } from "../../../types/index.js";
+import type {
+  AdapterCapabilities,
+  DatabaseConfig,
+  HealthStatus,
+  ToolGroup,
+} from "../../../types/index.js";
 import {
   createModuleLogger,
   ERROR_CODES,
@@ -54,8 +59,20 @@ async function openSqlJsDatabase(
 
   try {
     const fs = await import("fs");
-    if (fs.existsSync(filePath)) {
-      const buffer = await fs.promises.readFile(filePath);
+    let buffer: Buffer | undefined;
+    try {
+      buffer = await fs.promises.readFile(filePath);
+    } catch (readErr: unknown) {
+      const isEnoent =
+        typeof readErr === "object" &&
+        readErr !== null &&
+        "code" in readErr &&
+        readErr.code === "ENOENT";
+      if (!isEnoent) {
+        throw readErr;
+      }
+    }
+    if (buffer !== undefined) {
       const db = new sqlJsInstance.Database(buffer);
       log.info(`Connected to SQLite database: ${redactString(filePath)}`, {
         code: "SQLITE_CONNECT",
@@ -203,4 +220,67 @@ export async function disconnectSqliteDatabase(
   log.info("Disconnected from SQLite database", {
     code: "SQLITE_DISCONNECT",
   });
+}
+
+export const WASM_ADAPTER_CAPABILITIES: AdapterCapabilities = {
+  json: true,
+  fullTextSearch: false, // FTS5 not available in WASM/sql.js build
+  vector: true, // Custom implementation
+  geospatial: false, // SpatiaLite not bundled
+  transactions: false, // Transactions require Native better-sqlite3 adapter
+  preparedStatements: true,
+  connectionPooling: true, // Managed by ReadWriteLock for WASM
+};
+
+export const WASM_SUPPORTED_TOOL_GROUPS: ToolGroup[] = [
+  "core",
+  "json",
+  "text",
+  "stats",
+  "performance",
+  "schema",
+  "vector",
+  "admin",
+  "geo",
+  "introspection",
+  "migration",
+  "monitoring",
+  "codemode",
+];
+
+/** Compute health status for a WASM sql.js SqliteAdapter instance. */
+export function getWasmAdapterHealth(
+  db: Database | null,
+  config: SqliteConfig | null,
+): Promise<HealthStatus> {
+  if (!db) {
+    return Promise.resolve({ connected: false, error: "Not connected" });
+  }
+
+  try {
+    const start = Date.now();
+    const result = db.exec("SELECT sqlite_version() as version");
+    const latencyMs = Date.now() - start;
+
+    const val = result[0]?.values[0]?.[0];
+    const version = typeof val === "string" ? val : "unknown";
+
+    return Promise.resolve({
+      connected: true,
+      latencyMs,
+      version,
+      details: {
+        filePath:
+          (config?.filePath ?? config?.connectionString)
+            ? "<redacted>"
+            : ":memory:",
+        walMode: config?.options?.walMode ?? false,
+      },
+    });
+  } catch (error: unknown) {
+    return Promise.resolve({
+      connected: false,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

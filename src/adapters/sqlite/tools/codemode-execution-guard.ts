@@ -1,6 +1,57 @@
 import type { ApiBindingFn, ApiBindings, SandboxResult } from "../../../codemode/types.js";
 import type { CodeModeSecurityManager } from "../../../codemode/security.js";
+import type { SqliteAdapter } from "../sqlite-adapter.js";
+import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
+import { logger } from "../../../utils/logger/index.js";
+import { redactString } from "../../../utils/redaction.js";
 import { ErrorCategory, TimeoutError, formatHandlerError } from "../../../utils/errors/index.js";
+
+export function tryGetTransactionState(adapter: SqliteAdapter): boolean {
+  try {
+    return getNativeDatabase(adapter)?.inTransaction ?? false;
+  } catch {
+    return false;
+  }
+}
+
+export function rollbackLeakedTransaction(
+  adapter: SqliteAdapter,
+  wasInTransaction: boolean,
+  warningMessage: string,
+): void {
+  try {
+    const nativeDb = getNativeDatabase(adapter);
+    if (nativeDb && !wasInTransaction && nativeDb.inTransaction) {
+      logger.warn(warningMessage, {
+        module: "CODEMODE" as const,
+        operation: "executeCode",
+      });
+      rollbackNativeTransaction(adapter);
+    }
+  } catch (err: unknown) {
+    logger.error("Failed to rollback leaked transaction", {
+      module: "CODEMODE" as const,
+      operation: "executeCode",
+      error: new Error(redactString(err instanceof Error ? err.message : String(err))),
+    });
+  }
+}
+
+export function scheduleLateDrainRollback(
+  adapter: SqliteAdapter,
+  abortState: ExecutionAbortState,
+  wasInTransaction: boolean,
+): void {
+  if (abortState.inFlight > 0 && !wasInTransaction) {
+    abortState.onDrain = () => {
+      rollbackLeakedTransaction(
+        adapter,
+        wasInTransaction,
+        "Code Mode drained late RPC with leaked transaction. Automatically rolling back.",
+      );
+    };
+  }
+}
 
 export interface ExecutionAbortState {
   aborted: boolean;
@@ -95,12 +146,15 @@ export function formatExecuteCodeOutcome(
           suggestion:
             "Check your code for syntax errors, infinite loops, or invalid operations.",
         }),
-    consoleOutput: result.logs
-      ? (() => {
-          const s = sec.sanitizeResult(result.logs);
-          return Array.isArray(s) ? s.map(String) : [JSON.stringify(s)];
-        })()
-      : undefined,
+    consoleOutput:
+      result.logs === undefined
+        ? undefined
+        : result.logs.length === 0
+          ? []
+          : (() => {
+              const s = sec.sanitizeResult(result.logs);
+              return Array.isArray(s) ? s.map(String) : [JSON.stringify(s)];
+            })(),
     metrics: {
       ...result.metrics,
       tokenEstimate,

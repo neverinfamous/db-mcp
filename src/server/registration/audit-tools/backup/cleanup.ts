@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { AuditCleanupOutputSchema } from "../../../../adapters/sqlite/schemas/admin.js";
+import { AuditCleanupOutputSchema } from "../../../schemas/audit-admin.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 import {

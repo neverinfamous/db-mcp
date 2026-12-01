@@ -11,6 +11,11 @@
 import type { LogLevel, LogModule, LogContext } from "./types.js";
 import { ModuleLogger } from "./module-logger.js";
 import { redactString } from "../redaction.js";
+import {
+  sanitizeContext,
+  sanitizeMessage,
+  sanitizeStack,
+} from "./context-sanitizer.js";
 
 // =============================================================================
 // Severity Priority
@@ -40,181 +45,6 @@ const FORMAT_EXCLUDED_CONTEXT_KEYS: ReadonlySet<string> = new Set([
   "error",
   "stack",
 ]);
-
-// =============================================================================
-// Sanitization
-// =============================================================================
-
-/**
- * Sensitive keys to redact from context objects
- * Includes OAuth 2.1 configuration fields that may contain sensitive data
- */
-const SENSITIVE_KEYS = new Set([
-  // Authentication credentials
-  "password",
-  "passwd",
-  "secret",
-  "token",
-  "authorization",
-  "apikey",
-  "api_key",
-  "accesstoken",
-  "access_token",
-  "refreshtoken",
-  "refresh_token",
-  "credential",
-  "credentials",
-  "client_secret",
-  "clientsecret",
-  "encryptionkey",
-  "encryption_key",
-  "privatekey",
-  "private_key",
-  "authkey",
-  "auth_key",
-  "hexkey",
-  "rekey",
-  "hexrekey",
-  "passphrase",
-  "cipher_key",
-  "cipherkey",
-  "database_url",
-  "databaseurl",
-  // OAuth 2.1 configuration (may expose auth infrastructure)
-  "issuer",
-  "audience",
-  "jwksuri",
-  "jwks_uri",
-  "authorizationserverurl",
-  "authorization_server_url",
-  "bearerformat",
-  "bearer_format",
-  "oauthconfig",
-  "oauth_config",
-  "oauth",
-  "scopes_supported",
-  "scopessupported",
-]);
-
-/**
- * Pre-computed array of sensitive keys for substring matching.
- * Avoids re-spreading the Set on every sanitizeContext call.
- */
-const SENSITIVE_KEYS_ARRAY = [...SENSITIVE_KEYS];
-const MAX_CONTEXT_DEPTH = 10;
-
-function sanitizeContextValue(
-  value: unknown,
-  seen: WeakSet<object>,
-  depth: number,
-): unknown {
-  if (value === null || value === undefined) return value;
-  if (typeof value === "string") return redactString(value);
-  if (typeof value === "bigint") return `${value.toString()}n`;
-  if (typeof value !== "object") return value;
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
-  }
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: redactString(sanitizeMessage(value.message)),
-    };
-  }
-  if (depth >= MAX_CONTEXT_DEPTH) return "[MaxDepth]";
-  if (seen.has(value)) return "[Circular]";
-  seen.add(value);
-  try {
-    if (Array.isArray(value)) {
-      return value.map((item) => sanitizeContextValue(item, seen, depth + 1));
-    }
-    return sanitizeContextRecord(value, seen, depth + 1);
-  } finally {
-    seen.delete(value);
-  }
-}
-
-function setSafeOwnProperty(
-  target: LogContext,
-  key: string,
-  value: unknown,
-): void {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function sanitizeContextRecord(
-  context: object,
-  seen: WeakSet<object>,
-  depth: number,
-): LogContext {
-  const result: LogContext = {};
-  for (const [key, value] of Object.entries(context)) {
-    // Skip internal fields
-    if (key === "error") continue;
-
-    const lowerKey = key.toLowerCase();
-    const isSensitive =
-      SENSITIVE_KEYS.has(lowerKey) ||
-      SENSITIVE_KEYS_ARRAY.some((k) => lowerKey.includes(k));
-
-    if (isSensitive && value !== undefined && value !== null) {
-      setSafeOwnProperty(result, key, "[REDACTED]");
-    } else {
-      setSafeOwnProperty(result, key, sanitizeContextValue(value, seen, depth));
-    }
-  }
-  return result;
-}
-
-/**
- * Sanitize context by redacting sensitive keys, string secrets, arrays, BigInts, and cycles
- */
-function sanitizeContext(context: object): LogContext {
-  const seen = new WeakSet();
-  seen.add(context);
-  try {
-    return sanitizeContextRecord(context, seen, 0);
-  } finally {
-    seen.delete(context);
-  }
-}
-
-/**
- * Pre-compiled regex patterns for log sanitization (L1 optimization).
- * Hoisted to module scope to avoid re-compilation per call.
- */
-const MESSAGE_CONTROL_CHAR_PATTERN = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
-  "g",
-);
-const STACK_CONTROL_CHAR_PATTERN = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x08)}${String.fromCharCode(0x0b)}${String.fromCharCode(0x0c)}${String.fromCharCode(0x0e)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
-  "g",
-);
-const STACK_NEWLINE_PATTERN = /\r\n|\r|\n/g;
-
-/**
- * Sanitize message to prevent log injection
- * Removes newlines, carriage returns, and all control characters
- */
-function sanitizeMessage(message: string): string {
-  return message.replace(MESSAGE_CONTROL_CHAR_PATTERN, " ");
-}
-
-/**
- * Sanitize stack trace to prevent log injection
- * Preserves structure but removes dangerous control characters
- */
-function sanitizeStack(stack: string): string {
-  return stack
-    .replace(STACK_NEWLINE_PATTERN, " \u2192 ") // Replace newlines with arrow separator
-    .replace(STACK_CONTROL_CHAR_PATTERN, ""); // Remove other control chars
-}
 
 // =============================================================================
 // Logger Class
@@ -307,16 +137,14 @@ export class Logger {
     // Add sanitized message
     parts.push(redactString(sanitizeMessage(message)));
 
-    // Add context if present (excluding module, code, error which are handled separately)
+    // Add context if present (excluding module, code, error, stack handled separately)
     if (context) {
-      const restContext: LogContext = {};
-      for (const [key, value] of Object.entries(context)) {
-        if (!FORMAT_EXCLUDED_CONTEXT_KEYS.has(key)) {
-          setSafeOwnProperty(restContext, key, value);
-        }
-      }
-      if (Object.keys(restContext).length > 0) {
-        const sanitizedContext = sanitizeContext(restContext);
+      const sanitizedContext = sanitizeContext(
+        context,
+        true,
+        FORMAT_EXCLUDED_CONTEXT_KEYS,
+      );
+      if (sanitizedContext !== undefined) {
         try {
           parts.push(JSON.stringify(sanitizedContext));
         } catch {

@@ -131,8 +131,8 @@ export class CacheMetric {
     this.misses++;
   }
 
-  recordEviction(): void {
-    this.evictions++;
+  recordEviction(count = 1): void {
+    this.evictions += count;
   }
 
   setItems(count: number): void {

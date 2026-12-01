@@ -7,8 +7,8 @@ import {
   AuditDiffBackupOutputSchema,
   AuditDiffBackupSchema,
   AuditDiffBackupValidationSchema,
-} from "../../../../adapters/sqlite/schemas/admin.js";
-import { stripSqlComments } from "../../../../adapters/sqlite-helpers.js";
+} from "../../../schemas/audit-admin.js";
+import { stripSqlComments } from "../../../../utils/sql-comments.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";

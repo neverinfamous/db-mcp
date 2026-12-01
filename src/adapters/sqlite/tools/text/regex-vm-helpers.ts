@@ -5,6 +5,7 @@
  * and V8 error translation for `executeRegexSafely`.
  */
 
+import vm from "node:vm";
 import { TimeoutError, ValidationError } from "../../../../utils/errors/index.js";
 
 export function resolveEffectiveRegexFlags(
@@ -96,6 +97,17 @@ export function buildRegexVmCode(operation: "match" | "extract"): string {
     `;
 }
 
+const REGEX_MATCH_SCRIPT = new vm.Script(buildRegexVmCode("match"), {
+  filename: "regex-match-vm.js",
+});
+const REGEX_EXTRACT_SCRIPT = new vm.Script(buildRegexVmCode("extract"), {
+  filename: "regex-extract-vm.js",
+});
+
+export function getRegexVmScript(operation: "match" | "extract"): vm.Script {
+  return operation === "match" ? REGEX_MATCH_SCRIPT : REGEX_EXTRACT_SCRIPT;
+}
+
 export function translateRegexVmError(
   err: unknown,
   pattern: string,
@@ -150,4 +162,38 @@ export function translateRegexVmError(
     );
   }
   throw err instanceof Error ? err : new Error(errorMsg);
+}
+
+/**
+ * Compile and evaluate a regular expression inside a bounded V8 VM context.
+ */
+export function executeRegexSafely(
+  pattern: string,
+  values: (string | null)[],
+  operation: "match" | "extract",
+  groupIndex = 0,
+  matchLimit = 100,
+  flags = "",
+  invertMatch = false,
+  timeoutMs = 1000,
+): (boolean | string | null | undefined)[] {
+  const effectiveFlags = resolveEffectiveRegexFlags(pattern, flags);
+  const results: (boolean | string | null | undefined)[] = [];
+  const context = vm.createContext({
+    pattern,
+    flags: effectiveFlags,
+    values,
+    groupIndex,
+    matchLimit,
+    invertMatch,
+    results,
+  });
+
+  const script = getRegexVmScript(operation);
+  try {
+    script.runInContext(context, { timeout: timeoutMs });
+    return results;
+  } catch (err: unknown) {
+    translateRegexVmError(err, pattern, groupIndex, timeoutMs);
+  }
 }

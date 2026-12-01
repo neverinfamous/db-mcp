@@ -297,9 +297,14 @@ async function inferDimensionsFromVectorRows(
   try {
     const quotedVecCol = quoteSingleIdentifier(rawVectorCol);
     const validVecCond = `CASE WHEN ${getJsonArrayValidCondition(quotedVecCol)} THEN json_array_length(${quotedVecCol}) > 0 AND NOT EXISTS (SELECT 1 FROM json_each(${quotedVecCol}) WHERE type NOT IN ('integer', 'real')) WHEN ${getBlobVectorValidCondition(quotedVecCol)} THEN length(${quotedVecCol}) % 4 = 0 AND length(${quotedVecCol}) > 0 ELSE 0 END`;
-    const vecCheck = await adapter.executeReadQuery(
-      `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL ORDER BY CASE WHEN ${validVecCond} THEN 0 ELSE 1 END LIMIT 50`,
+    let vecCheck = await adapter.executeReadQuery(
+      `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL AND (${validVecCond}) LIMIT 50`,
     );
+    if (!vecCheck.rows || vecCheck.rows.length === 0) {
+      vecCheck = await adapter.executeReadQuery(
+        `SELECT ${getVectorSelectExpression(quotedVecCol)} as _vec FROM ${quotedTable} WHERE ${quotedVecCol} IS NOT NULL LIMIT 50`,
+      );
+    }
     if (!vecCheck.rows || vecCheck.rows.length === 0) return undefined;
 
     const { uniform, inferredDim } = inferUniformVectorLength(vecCheck.rows);

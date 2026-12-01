@@ -268,15 +268,21 @@ async function queryMatchedColumnName(
   return firstName !== "" ? firstName : bareCol;
 }
 
+export interface WindowTableMetadata {
+  readonly table: string;
+  readonly schema: string | null;
+  readonly columnsByLower: Map<string, string> | null;
+}
+
 /**
- * Validate column exists in table (supports literal dotted columns, table-qualified columns, and rowid aliases)
+ * Fetch resolved table metadata and column name map in 1 table lookup + 1 pragma_table_xinfo query.
+ * Reused across multi-column ORDER BY, PARTITION BY, and SELECT column validation in a single call.
  */
-export async function validateColumnInTable(
+export async function resolveWindowTableMetadata(
   adapter: NativeSqliteAdapter,
   table: string,
-  column: string,
   allowSwappedSchema = false,
-): Promise<string> {
+): Promise<WindowTableMetadata> {
   const tableCheck = await validateWindowTableExists(
     adapter,
     table,
@@ -284,6 +290,86 @@ export async function validateColumnInTable(
   );
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
+
+  let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
+  try {
+    tableInfo = await adapter.executeReadQuery(
+      `SELECT name FROM pragma_table_xinfo(?, ?)`,
+      [resolvedTable, resolvedSchema],
+    );
+  } catch {
+    // Fallback to pragma_table_info if pragma_table_xinfo is unavailable
+  }
+  if (!tableInfo?.rows || tableInfo.rows.length === 0) {
+    try {
+      tableInfo = await adapter.executeReadQuery(
+        `SELECT name FROM pragma_table_info(?, ?)`,
+        [resolvedTable, resolvedSchema],
+      );
+    } catch {
+      // Ignore
+    }
+  }
+
+  let columnsByLower: Map<string, string> | null = null;
+  if (tableInfo?.rows && tableInfo.rows.length > 0) {
+    columnsByLower = new Map<string, string>();
+    for (const r of tableInfo.rows) {
+      const colName = rowString(r, "name");
+      if (colName !== "") {
+        columnsByLower.set(colName.toLowerCase(), colName);
+      }
+    }
+  }
+
+  return { table: resolvedTable, schema: resolvedSchema, columnsByLower };
+}
+
+function matchColumnFromMap(
+  columnsByLower: Map<string, string>,
+  unquotedCol: string,
+  bareCol: string,
+  colParsed: { schema?: string; table: string },
+): string | null {
+  const exactMatch = columnsByLower.get(unquotedCol.toLowerCase());
+  const bareMatch = columnsByLower.get(bareCol.toLowerCase());
+  if (colParsed.schema === undefined || colParsed.schema === "") {
+    if (exactMatch !== undefined) return exactMatch;
+    if (bareMatch !== undefined) return bareMatch;
+  } else {
+    if (bareMatch !== undefined) return bareMatch;
+    if (exactMatch !== undefined) return exactMatch;
+  }
+  return null;
+}
+
+/**
+ * Validate column exists in table (supports literal dotted columns, table-qualified columns, and rowid aliases).
+ * Optionally reuses pre-fetched `resolvedMeta` so multi-column clauses avoid duplicate metadata queries.
+ */
+export async function validateColumnInTable(
+  adapter: NativeSqliteAdapter,
+  table: string,
+  column: string,
+  allowSwappedSchema = false,
+  resolvedMeta?: WindowTableMetadata,
+): Promise<string> {
+  let resolvedTable: string;
+  let resolvedSchema: string | null;
+  let cachedCols: Map<string, string> | null = null;
+  if (resolvedMeta !== undefined) {
+    resolvedTable = resolvedMeta.table;
+    resolvedSchema = resolvedMeta.schema;
+    cachedCols = resolvedMeta.columnsByLower;
+  } else {
+    const tableCheck = await validateWindowTableExists(
+      adapter,
+      table,
+      allowSwappedSchema,
+    );
+    resolvedTable = tableCheck.table;
+    resolvedSchema = tableCheck.schema ?? null;
+  }
 
   const {
     unquotedCol,
@@ -293,14 +379,17 @@ export async function validateColumnInTable(
     isThreePartSchemaTableQualified,
   } = parseQualifiedWindowColumn(column, resolvedTable, resolvedSchema);
 
-  const matched = await queryMatchedColumnName(
-    adapter,
-    resolvedTable,
-    resolvedSchema,
-    unquotedCol,
-    bareCol,
-    colParsed,
-  );
+  const matched =
+    cachedCols !== null
+      ? matchColumnFromMap(cachedCols, unquotedCol, bareCol, colParsed)
+      : await queryMatchedColumnName(
+          adapter,
+          resolvedTable,
+          resolvedSchema,
+          unquotedCol,
+          bareCol,
+          colParsed,
+        );
   if (matched !== null) {
     return matched;
   }

@@ -222,7 +222,7 @@ async function populateTableColumnsInBatches(
 
 export async function fetchTableListAndWarmCache(
   executor: QueryExecutor,
-  setCache: (key: string, data: unknown) => void,
+  setCache: (key: string, data: TableInfo) => void,
 ): Promise<TableInfo[]> {
   const rawTablesResult = await executor.executeReadQuery(
     `SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`,

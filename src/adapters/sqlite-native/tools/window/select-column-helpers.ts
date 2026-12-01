@@ -8,9 +8,11 @@ import { ValidationError } from "../../../../utils/errors/index.js";
 import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
 import { extractBareColumnName } from "../../../sqlite/tools/stats/helpers.js";
 import {
+  resolveWindowTableMetadata,
   ROWID_ALIASES,
   validateColumnInTable,
   validateWindowTableExists,
+  type WindowTableMetadata,
 } from "./table-column-validation.js";
 
 const TEXT_TYPES = new Set([
@@ -84,12 +86,28 @@ async function collectWildcardProjectedColumns(
 async function resolveExplicitSelectColumns(
   adapter: NativeSqliteAdapter,
   table: string,
-  resolvedTable: string,
-  resolvedSchema: string | null,
   selectColumns: string[],
   allowSwapped: boolean,
   includeProjectedColumns: boolean | undefined,
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
+  const hasExplicitNonWildcard = selectColumns.some((c) => c.trim() !== "*");
+  const tableMeta: WindowTableMetadata = hasExplicitNonWildcard
+    ? await resolveWindowTableMetadata(adapter, table, allowSwapped)
+    : await (async () => {
+        const tableCheck = await validateWindowTableExists(
+          adapter,
+          table,
+          allowSwapped,
+        );
+        return {
+          table: tableCheck.table,
+          schema: tableCheck.schema ?? null,
+          columnsByLower: null,
+        };
+      })();
+  const resolvedTable = tableMeta.table;
+  const resolvedSchema = tableMeta.schema;
+
   const sanitizedCols: string[] = [];
   const projectedCols: string[] = [];
   const seenCols = new Set<string>();
@@ -126,6 +144,7 @@ async function resolveExplicitSelectColumns(
           table,
           trimmed,
           allowSwapped,
+          tableMeta,
         );
         const lowerCol = resolvedCol.toLowerCase();
         if (seenCols.has(lowerCol)) return;
@@ -260,9 +279,7 @@ async function resolveDefaultFilteredColumns(
   };
 }
 
-/**
- * Helper to format column selection and omit long content columns by default
- */
+/** Helper to format column selection and omit long content columns by default. */
 export async function resolveSelectColumns(
   adapter: NativeSqliteAdapter,
   table: string,
@@ -271,6 +288,15 @@ export async function resolveSelectColumns(
   options?: { includeProjectedColumns?: boolean; allowSwappedSchema?: boolean },
 ): Promise<{ columnList: string; hint?: string; projectedColumns?: string[] }> {
   const allowSwapped = options?.allowSwappedSchema ?? false;
+  if (selectColumns && selectColumns.length > 0) {
+    return resolveExplicitSelectColumns(
+      adapter,
+      table,
+      selectColumns,
+      allowSwapped,
+      options?.includeProjectedColumns,
+    );
+  }
   const tableCheck = await validateWindowTableExists(
     adapter,
     table,
@@ -278,18 +304,6 @@ export async function resolveSelectColumns(
   );
   const resolvedTable = tableCheck.table;
   const resolvedSchema = tableCheck.schema ?? null;
-
-  if (selectColumns && selectColumns.length > 0) {
-    return resolveExplicitSelectColumns(
-      adapter,
-      table,
-      resolvedTable,
-      resolvedSchema,
-      selectColumns,
-      allowSwapped,
-      options?.includeProjectedColumns,
-    );
-  }
   return resolveDefaultFilteredColumns(
     adapter,
     table,

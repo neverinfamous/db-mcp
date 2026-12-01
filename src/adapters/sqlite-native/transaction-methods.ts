@@ -75,3 +75,27 @@ export function rollbackToSavepoint(db: BetterSqliteDb, name: string): void {
   const escapedName = name.replace(/"/g, '""');
   db.exec(`ROLLBACK TO SAVEPOINT "${escapedName}"`);
 }
+
+/** Execute a commit/rollback boundary cleanly with optional DDL schema cache invalidation. */
+export function executeNativeTransactionBoundary(
+  db: BetterSqliteDb,
+  op: (d: BetterSqliteDb) => void,
+  hasDdlInTransaction: boolean,
+  invalidateAll: () => void,
+  resetDdlFlag: () => void,
+): void {
+  const wasInTransaction = db.inTransaction;
+  try {
+    op(db);
+    resetDdlFlag();
+    if (hasDdlInTransaction) {
+      invalidateAll();
+    }
+  } catch (error: unknown) {
+    if (wasInTransaction && !db.inTransaction) {
+      resetDdlFlag();
+      invalidateAll();
+    }
+    throw error;
+  }
+}

@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import pc from "picocolors";
-import * as p from "@clack/prompts";
+import type * as ClackPrompts from "@clack/prompts";
 
 import { outputJson, getEnvironmentState, handleCliError } from "../utils.js";
 import { DoctorOptionsSchema, analyzeSetup } from "../core/doctor.js";
@@ -8,16 +8,16 @@ import type { DoctorReport } from "../core/doctor.js";
 
 function renderDoctorTextReport(
   report: DoctorReport,
-  isInteractive: boolean,
+  clack: typeof ClackPrompts | undefined,
   isQuiet: boolean,
 ): void {
   if (!isQuiet) {
-    if (isInteractive) {
+    if (clack) {
       if (report.warnings.length > 0 || report.errors.length > 0) {
-        p.log.step("Diagnostic Report");
+        clack.log.step("Diagnostic Report");
       }
-      for (const warning of report.warnings) p.log.warn(warning);
-      for (const error of report.errors) p.log.error(error);
+      for (const warning of report.warnings) clack.log.warn(warning);
+      for (const error of report.errors) clack.log.error(error);
     } else {
       for (const warning of report.warnings) {
         console.error(pc.yellow(`⚠ ${warning}`));
@@ -29,16 +29,16 @@ function renderDoctorTextReport(
   }
 
   if (report.valid) {
-    if (isInteractive) {
-      p.outro(pc.green("✔ Your db-mcp setup looks healthy!"));
+    if (clack) {
+      clack.outro(pc.green("✔ Your db-mcp setup looks healthy!"));
     } else if (!isQuiet) {
       console.error(pc.green("Your db-mcp setup looks healthy!"));
     }
     return;
   }
 
-  if (isInteractive) {
-    p.outro(pc.red("✖ Please fix the issues above before starting the server."));
+  if (clack) {
+    clack.outro(pc.red("✖ Please fix the issues above before starting the server."));
   } else if (!isQuiet) {
     console.error(
       pc.red("Please fix the issues above before starting the server."),
@@ -54,15 +54,16 @@ export function registerDoctorCommand(program: Command): void {
     .option("-c, --config <path>", "Path to config file to validate")
     .action(async (rawOptions: unknown, command: Command) => {
       const { isJson, isQuiet, isInteractive } = getEnvironmentState(command);
-      let s;
+      let s: { start(msg?: string): void; stop(msg?: string): void } | undefined;
 
       try {
         // Validate schema solely for proper error exit codes early
         DoctorOptionsSchema.parse(rawOptions);
 
-        if (isInteractive) {
-          p.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
-          s = p.spinner();
+        const clack = isInteractive ? await import("@clack/prompts") : undefined;
+        if (clack) {
+          clack.intro(pc.bgCyan(pc.black(" db-mcp doctor ")));
+          s = clack.spinner();
           s.start("Analyzing configuration and environment");
         }
 
@@ -85,7 +86,7 @@ export function registerDoctorCommand(program: Command): void {
           process.exit(report.exitCode);
         }
 
-        renderDoctorTextReport(report, isInteractive, isQuiet);
+        renderDoctorTextReport(report, clack, isQuiet);
         process.exit(report.exitCode);
       } catch (error) {
         if (s) s.stop(pc.red("Doctor check failed unexpectedly"));

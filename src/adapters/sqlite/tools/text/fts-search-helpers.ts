@@ -285,18 +285,22 @@ export async function resolveFtsTableOrQualifiedColumn(
 export function buildFtsSelectColumns(
   includeRowData: boolean,
   validColumns: string[],
+  tableQualifier?: string,
 ): string {
+  const prefix = tableQualifier !== undefined && tableQualifier !== "" ? `${tableQualifier}.` : "";
+  const rowidCol = `${prefix}rowid`;
   const rowidSelect =
-    "CASE WHEN typeof(rowid) = 'integer' AND (rowid > 9007199254740991 OR rowid < -9007199254740991) THEN CAST(rowid AS TEXT) ELSE rowid END AS rowid";
+    `CASE WHEN typeof(${rowidCol}) = 'integer' AND (${rowidCol} > 9007199254740991 OR ${rowidCol} < -9007199254740991) THEN CAST(${rowidCol} AS TEXT) ELSE ${rowidCol} END AS rowid`;
   if (!includeRowData) {
     return rowidSelect;
   }
   if (validColumns.length === 0) {
-    return `${rowidSelect}, *`;
+    return `${rowidSelect}, ${prefix}*`;
   }
   const colSelects = validColumns.map((col) => {
     const qCol = quoteSingleIdentifier(col);
-    return `CASE WHEN typeof(${qCol}) = 'integer' AND (${qCol} > 9007199254740991 OR ${qCol} < -9007199254740991) THEN CAST(${qCol} AS TEXT) ELSE ${qCol} END AS ${qCol}`;
+    const qualifiedCol = `${prefix}${qCol}`;
+    return `CASE WHEN typeof(${qualifiedCol}) = 'integer' AND (${qualifiedCol} > 9007199254740991 OR ${qualifiedCol} < -9007199254740991) THEN CAST(${qualifiedCol} AS TEXT) ELSE ${qualifiedCol} END AS ${qCol}`;
   });
   return `${rowidSelect}, ${colSelects.join(", ")}`;
 }

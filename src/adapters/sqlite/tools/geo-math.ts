@@ -19,6 +19,89 @@ export const EARTH_RADIUS = { km: 6371, miles: 3959, meters: 6371000 } as const;
 /** Approximate km per degree of latitude */
 export const KM_PER_DEGREE_LAT = 111;
 
+export function numericRangeExpr(safeCol: string, isNumeric: boolean): string {
+  return isNumeric ? safeCol : `CAST(${safeCol} AS REAL)`;
+}
+
+export function computeNearbyBounds(
+  centerLat: number,
+  centerLon: number,
+  radius: number,
+  unit: "km" | "miles" | "meters",
+  lonExpr: string,
+  queryParams: unknown[],
+): string {
+  const radiusKm =
+    unit === "miles"
+      ? radius * 1.60934
+      : unit === "meters"
+        ? radius / 1000
+        : radius;
+  const latDelta = radiusKm / KM_PER_DEGREE_LAT;
+
+  let minLat = centerLat - latDelta;
+  let maxLat = centerLat + latDelta;
+
+  let lonDelta: number;
+  if (minLat <= -90 || maxLat >= 90) {
+    lonDelta = 180;
+  } else {
+    const extremeLat = Math.max(Math.abs(minLat), Math.abs(maxLat));
+    lonDelta =
+      radiusKm / (KM_PER_DEGREE_LAT * Math.cos((extremeLat * Math.PI) / 180));
+    if (lonDelta > 180 || !Number.isFinite(lonDelta)) lonDelta = 180;
+  }
+
+  if (minLat < -90) minLat = -90;
+  if (maxLat > 90) maxLat = 90;
+
+  const minLon = centerLon - lonDelta;
+  const maxLon = centerLon + lonDelta;
+  queryParams.push(minLat, maxLat);
+
+  if (lonDelta >= 180) {
+    return `${lonExpr} BETWEEN -180 AND 180`;
+  }
+  if (minLon <= -180 || maxLon >= 180) {
+    const nMin = minLon <= -180 ? minLon + 360 : minLon;
+    const nMax = maxLon >= 180 ? maxLon - 360 : maxLon;
+    queryParams.push(nMin, nMax);
+    return nMin > nMax
+      ? `(${lonExpr} >= ? OR ${lonExpr} <= ?)`
+      : `${lonExpr} BETWEEN ? AND ?`;
+  }
+  queryParams.push(minLon, maxLon);
+  return `${lonExpr} BETWEEN ? AND ?`;
+}
+
+export function mapGeoClusterRows(rows: Record<string, unknown>[]): {
+  clusterId: number;
+  center: { latitude: number; longitude: number };
+  pointCount: number;
+}[] {
+  const clusters: {
+    clusterId: number;
+    center: { latitude: number; longitude: number };
+    pointCount: number;
+  }[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row === undefined) continue;
+    let centerLon = Number(row["center_lon"]) || 0;
+    if (centerLon > 180) centerLon -= 360;
+    else if (centerLon < -180) centerLon += 360;
+    clusters.push({
+      clusterId: i + 1,
+      center: {
+        latitude: Number(row["center_lat"]) || 0,
+        longitude: centerLon,
+      },
+      pointCount: Number(row["point_count"]) || 0,
+    });
+  }
+  return clusters;
+}
+
 /**
  * Haversine formula for geodetic distance calculation.
  */

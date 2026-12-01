@@ -9,7 +9,6 @@
  * a single code execution containing the equivalent logic.
  */
 import type { SqliteAdapter } from "../sqlite-adapter.js";
-import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
 import { createSqliteApi } from "../../../codemode/api.js";
 import { runInReadonlyContext } from "../../../codemode/readonly-context.js";
@@ -37,9 +36,13 @@ import {
 import { hasWriteScope } from "../../../auth/scopes/validation.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 import { redactString } from "../../../utils/redaction.js";
+import { registerCodeModeShutdownHook } from "../../../codemode/shutdown-registry.js";
 import {
   estimateResultTokens,
   formatExecuteCodeOutcome,
+  rollbackLeakedTransaction,
+  scheduleLateDrainRollback,
+  tryGetTransactionState,
   wrapBindingsWithExecutionAbort,
   type ExecutionAbortState,
 } from "./codemode-execution-guard.js";
@@ -99,53 +102,6 @@ function createCodeModeValidationResponse(
   };
 }
 
-function tryGetTransactionState(adapter: SqliteAdapter): boolean {
-  try {
-    return getNativeDatabase(adapter)?.inTransaction ?? false;
-  } catch {
-    return false;
-  }
-}
-
-function rollbackLeakedTransaction(
-  adapter: SqliteAdapter,
-  wasInTransaction: boolean,
-  warningMessage: string,
-): void {
-  try {
-    const nativeDb = getNativeDatabase(adapter);
-    if (nativeDb && !wasInTransaction && nativeDb.inTransaction) {
-      logger.warn(warningMessage, {
-        module: "CODEMODE" as const,
-        operation: "executeCode",
-      });
-      rollbackNativeTransaction(adapter);
-    }
-  } catch (err: unknown) {
-    logger.error("Failed to rollback leaked transaction", {
-      module: "CODEMODE" as const,
-      operation: "executeCode",
-      error: new Error(redactString(err instanceof Error ? err.message : String(err))),
-    });
-  }
-}
-
-function scheduleLateDrainRollback(
-  adapter: SqliteAdapter,
-  abortState: ExecutionAbortState,
-  wasInTransaction: boolean,
-): void {
-  if (abortState.inFlight > 0 && !wasInTransaction) {
-    abortState.onDrain = () => {
-      rollbackLeakedTransaction(
-        adapter,
-        wasInTransaction,
-        "Code Mode drained late RPC with leaked transaction. Automatically rolling back.",
-      );
-    };
-  }
-}
-
 function buildGuardedSandboxBindings(
   adapter: SqliteAdapter,
   context: RequestContext,
@@ -183,11 +139,6 @@ function buildGuardedSandboxBindings(
     allCandidateTools: context.auth !== undefined ? baseTools : undefined,
   });
 
-  // Guard write methods & aliases on `api` FIRST, then create sandbox bindings
-  // and re-verify bindings via wrapReadonlyGuards' fail-closed reference sweep.
-  if (isReadonly) {
-    wrapReadonlyGuards(api, allTools, {}, adapter);
-  }
   const bindings = api.createSandboxBindings();
   if (isReadonly) {
     wrapReadonlyGuards(api, allTools, bindings, adapter);
@@ -344,13 +295,17 @@ async function handleExecuteCode(
     });
 
     const sec = getCodeModeSecurity();
-    const sanitizedResult = result.success
-      ? sec.sanitizeResult(result.result)
-      : undefined;
+    const sanitizedOutcome = result.success
+      ? sec.sanitizeResultWithMeta(result.result, true)
+      : { result: undefined };
+    const sanitizedResult = sanitizedOutcome.result;
     sec.auditLog(
       sec.createExecutionRecord(code, result, isReadonly, clientId),
     );
-    const tokenEstimate = estimateResultTokens(sanitizedResult);
+    const tokenEstimate =
+      sanitizedOutcome.serializedBytes !== undefined
+        ? Math.ceil(sanitizedOutcome.serializedBytes / 4)
+        : estimateResultTokens(sanitizedResult);
 
     rollbackLeakedTransaction(
       adapter,
@@ -456,3 +411,6 @@ export async function closeCodeModeSecurity(): Promise<void> {
     await current.close();
   }
 }
+
+registerCodeModeShutdownHook("cleanupCodeMode", cleanupCodeMode);
+registerCodeModeShutdownHook("closeCodeModeSecurity", closeCodeModeSecurity);

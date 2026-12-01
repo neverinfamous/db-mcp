@@ -17,6 +17,7 @@ import { isArrayBuffer } from "./type-guards.js";
 import {
   UnsafeWhereClauseError,
   DANGEROUS_PATTERNS,
+  COMBINED_DANGEROUS_PATTERN,
   normalizeForPatternMatching,
   hasBalancedParentheses,
 } from "./where-clause-patterns.js";
@@ -68,9 +69,11 @@ export function sanitizeWhereClause(where: string): string {
     throw new UnsafeWhereClauseError("contains unbalanced parentheses");
   }
 
-  for (const { pattern, reason } of DANGEROUS_PATTERNS) {
-    if (pattern.test(normalized)) {
-      throw new UnsafeWhereClauseError(reason);
+  if (COMBINED_DANGEROUS_PATTERN.test(normalized)) {
+    for (const { pattern, reason } of DANGEROUS_PATTERNS) {
+      if (pattern.test(normalized)) {
+        throw new UnsafeWhereClauseError(reason);
+      }
     }
   }
 

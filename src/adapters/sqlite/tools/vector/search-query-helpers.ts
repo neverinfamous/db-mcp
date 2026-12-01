@@ -215,7 +215,7 @@ export async function scoreVectorSearchRows(
   await chunkStarts.reduce<Promise<void>>(async (prev, chunkStart) => {
     await prev;
     if (chunkStart > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
     const end = Math.min(chunkStart + 500, rows.length);
     for (let i = chunkStart; i < end; i++) {

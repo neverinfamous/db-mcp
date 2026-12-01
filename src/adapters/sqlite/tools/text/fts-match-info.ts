@@ -253,7 +253,12 @@ async function runMatchInfoQuery(
         : `bm25(${safeTableBaseName})`;
   }
 
-  const sql = `SELECT ${selectCols}, ${rankExpr} as ${rankAlias} FROM ${safeTable} WHERE ${matchExpr} ORDER BY ${rankExpr} LIMIT ${String(input.limit)}${offsetClause}`;
+  const qualifiedSelectCols = buildFtsSelectColumns(
+    input.includeRowData,
+    validColumnsSearch,
+    safeTableBaseName,
+  );
+  const sql = `WITH top_ids AS MATERIALIZED (SELECT rowid AS __mcp_fts_rid__, ${rankExpr} AS __mcp_fts_score__ FROM ${safeTable} WHERE ${matchExpr} ORDER BY __mcp_fts_score__ LIMIT ${String(input.limit)}${offsetClause}) SELECT ${qualifiedSelectCols}, top_ids.__mcp_fts_score__ as ${rankAlias} FROM top_ids CROSS JOIN ${safeTable} WHERE ${safeTableBaseName}.rowid = top_ids.__mcp_fts_rid__ AND ${matchExpr} ORDER BY top_ids.__mcp_fts_score__`;
   const result = await adapter.executeReadQuery(sql, []);
   if (result.rows) {
     for (const row of result.rows) {
