@@ -10,12 +10,15 @@ export interface ErrorSuggestionRule {
   category?: ErrorCategory | undefined;
   /** Specific error code override (takes precedence over category default code) */
   code?: string | undefined;
+  /** Lowercase substring that must be present before running `pattern.exec` */
+  requiredKeyword?: string | undefined;
 }
 
 export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   // Validation errors
   {
     pattern: /use DROP TABLE to delete table\s+(['"]?)(.+?)\1(?:$|\n)/i,
+    requiredKeyword: "use drop table",
     suggestion:
       "Cannot drop or replace a view because a table with that name exists. Use DROP TABLE instead.",
     category: ErrorCategory.RESOURCE,
@@ -23,6 +26,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /use DROP VIEW to delete view\s+(['"]?)(.+?)\1(?:$|\n)/i,
+    requiredKeyword: "use drop view",
     suggestion:
       "Cannot drop or replace a table because a view with that name exists. Use DROP VIEW instead.",
     category: ErrorCategory.RESOURCE,
@@ -50,8 +54,15 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
     code: "INVALID_DATATYPE",
   },
   {
-    pattern:
-      /datatype mismatch|type mismatch on DEFAULT|cannot store .* value in .* column/i,
+    pattern: /datatype mismatch|type mismatch on DEFAULT/i,
+    suggestion:
+      "Data type mismatch. Ensure the value or default matches the column's defined type, especially for primary keys or STRICT tables.",
+    category: ErrorCategory.VALIDATION,
+    code: "DATATYPE_MISMATCH",
+  },
+  {
+    pattern: /cannot store .* value in .* column/i,
+    requiredKeyword: "cannot store",
     suggestion:
       "Data type mismatch. Ensure the value or default matches the column's defined type, especially for primary keys or STRICT tables.",
     category: ErrorCategory.VALIDATION,
@@ -72,6 +83,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /table .+ may not be dropped/i,
+    requiredKeyword: "may not be dropped",
     suggestion:
       "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Drop the parent virtual table instead.",
     category: ErrorCategory.VALIDATION,
@@ -140,6 +152,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /virtual tables may not be altered|table .+ may not be altered/i,
+    requiredKeyword: "may not be altered",
     suggestion:
       "Virtual tables, views, and system tables cannot be altered using standard ALTER TABLE operations in SQLite.",
     category: ErrorCategory.VALIDATION,
@@ -197,6 +210,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   // Resource errors — specific codes for table/column not found
   {
     pattern: /no such table[:\s]*(['"]?)(.+?)\1(?:$|\n)/i,
+    requiredKeyword: "no such table",
     suggestion:
       "Table not found. Run sqlite_list_tables to see available tables.",
     category: ErrorCategory.RESOURCE,
@@ -218,6 +232,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /error in .* after drop column/i,
+    requiredKeyword: "after drop column",
     suggestion:
       "Cannot drop a column that is referenced by an index, CHECK constraint, foreign key, view, or trigger. Drop those dependent objects first.",
     category: ErrorCategory.VALIDATION,
@@ -225,6 +240,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /no such column[:\s]*(['"]?)(.+?)\1(?:$|\n| - )/i,
+    requiredKeyword: "no such column",
     suggestion:
       "Column not found. Use sqlite_describe_table to see available columns.",
     category: ErrorCategory.RESOURCE,
@@ -232,6 +248,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /has no column named\s+(['"]?)(.+?)\1(?:$|\n| - )/i,
+    requiredKeyword: "has no column named",
     suggestion:
       "Column not found in target table. Use sqlite_describe_table to verify column names before INSERT or UPDATE.",
     category: ErrorCategory.RESOURCE,
@@ -239,13 +256,22 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /no such view[:\s]*(['"]?)([\w.]+)\1/i,
+    requiredKeyword: "no such view",
     suggestion: "View not found. Run sqlite_list_views to see available views.",
     category: ErrorCategory.RESOURCE,
     code: "VIEW_NOT_FOUND",
   },
   {
-    pattern:
-      /(filename.*does not exist|directory does not exist|ENOENT: no such file or directory)/i,
+    pattern: /(filename.*does not exist|directory does not exist)/i,
+    requiredKeyword: "does not exist",
+    suggestion:
+      "File or directory not found. Verify the absolute path exists and is readable.",
+    category: ErrorCategory.RESOURCE,
+    code: "FILE_NOT_FOUND",
+  },
+  {
+    pattern: /ENOENT: no such file or directory/i,
+    requiredKeyword: "enoent",
     suggestion:
       "File or directory not found. Verify the absolute path exists and is readable.",
     category: ErrorCategory.RESOURCE,
@@ -253,6 +279,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /EISDIR.*illegal operation on a directory/i,
+    requiredKeyword: "eisdir",
     suggestion:
       "The specified path is a directory, but a file is required. Specify a valid file path.",
     category: ErrorCategory.VALIDATION,
@@ -267,6 +294,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /table[:\s]*(['"]?)(.+?)\1 already exists/i,
+    requiredKeyword: "already exists",
     suggestion:
       "Table already exists. Use CREATE TABLE IF NOT EXISTS or drop the existing table first.",
     category: ErrorCategory.RESOURCE,
@@ -275,6 +303,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   {
     pattern:
       /(?:already another table or index with this name|there is already a (?:table|index) named)(?:[:\s]+(['"]?)([^\s'"]+)\1)?/i,
+    requiredKeyword: "already",
     suggestion:
       "A table or index with this name already exists. SQLite table names are case-insensitive.",
     category: ErrorCategory.RESOURCE,
@@ -282,6 +311,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /view[:\s]*(['"]?)(.+?)\1 already exists/i,
+    requiredKeyword: "already exists",
     suggestion:
       "View already exists. Use replace: true or drop the existing view first.",
     category: ErrorCategory.RESOURCE,
@@ -303,6 +333,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /index[:\s]*(['"]?)(.+?)\1 already exists/i,
+    requiredKeyword: "already exists",
     suggestion:
       "Index already exists. Use CREATE INDEX IF NOT EXISTS or drop the existing index first.",
     category: ErrorCategory.RESOURCE,
@@ -310,6 +341,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /trigger[:\s]*(['"]?)(.+?)\1 already exists/i,
+    requiredKeyword: "already exists",
     suggestion:
       "Trigger already exists. Use IF NOT EXISTS or drop the existing trigger first.",
     category: ErrorCategory.RESOURCE,
@@ -318,6 +350,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   {
     pattern:
       /(?:no such database|unknown database)(?:[:\s]+(['"]?)(.+?)\1)?$/i,
+    requiredKeyword: "database",
     suggestion:
       "Database alias not found. Check if the database was attached or if the alias is correct.",
     category: ErrorCategory.RESOURCE,
@@ -325,6 +358,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /database .+ is already in use/i,
+    requiredKeyword: "is already in use",
     suggestion:
       "The specified alias or database is already attached. Use a different alias or detach it first.",
     category: ErrorCategory.VALIDATION,
@@ -359,6 +393,7 @@ export const VALIDATION_RESOURCE_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /\bview\b.*cannot reference objects in database/i,
+    requiredKeyword: "cannot reference objects in database",
     suggestion:
       "Views in any schema other than TEMP cannot reference tables or views in another database schema. Create a temporary view (temporary: true) for cross-schema queries.",
     category: ErrorCategory.VALIDATION,

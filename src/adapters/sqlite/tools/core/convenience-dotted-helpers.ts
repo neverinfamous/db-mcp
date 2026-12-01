@@ -256,6 +256,81 @@ async function findFirstSequential<S, R>(
   }, Promise.resolve(null));
 }
 
+interface ExistingTableCatalog {
+  namesLower: Set<string>;
+  pairsLower: Set<string>;
+}
+
+function mapMasterAliasLower(nameLower: string): string {
+  if (nameLower === "sqlite_master") return "sqlite_schema";
+  if (nameLower === "sqlite_temp_master") return "sqlite_temp_schema";
+  return nameLower;
+}
+
+async function loadExistingTableCatalog(
+  adapter: SqliteAdapter,
+): Promise<ExistingTableCatalog> {
+  const res = await adapter.executeReadQuery(
+    "SELECT schema, name FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual', 'shadow')",
+  );
+  const namesLower = new Set<string>();
+  const pairsLower = new Set<string>();
+  for (const row of res.rows ?? []) {
+    const rawName = row["name"];
+    const rawSchema = row["schema"];
+    if (typeof rawName !== "string" || rawName === "") continue;
+    const nameLower = rawName.toLowerCase();
+    namesLower.add(nameLower);
+    if (typeof rawSchema === "string" && rawSchema !== "") {
+      pairsLower.add(`${rawSchema.toLowerCase()}\0${nameLower}`);
+    }
+  }
+  return { namesLower, pairsLower };
+}
+
+function parsedPairMatchesCatalog(
+  parsed: { schema?: string | undefined; table: string },
+  catalog: ExistingTableCatalog,
+): boolean {
+  if (parsed.schema === undefined || parsed.schema.trim() === "") return false;
+  const s = mapMasterAliasLower(parsed.schema.trim().toLowerCase());
+  const t = mapMasterAliasLower(parsed.table.trim().toLowerCase());
+  return (
+    catalog.pairsLower.has(`${s}\0${t}`) ||
+    catalog.pairsLower.has(`${t}\0${s}`)
+  );
+}
+
+function tableCandidateExistsInCatalog(
+  rawRef: string,
+  catalog: ExistingTableCatalog,
+): boolean {
+  const unquoted = unquoteIdentifier(rawRef).trim();
+  if (catalog.namesLower.has(mapMasterAliasLower(unquoted.toLowerCase()))) {
+    return true;
+  }
+  if (parsedPairMatchesCatalog(parseTableReference(rawRef), catalog)) {
+    return true;
+  }
+  if (unquoted !== rawRef) {
+    return parsedPairMatchesCatalog(parseTableReference(unquoted), catalog);
+  }
+  return false;
+}
+
+async function isExistingTableAndColumn(
+  adapter: SqliteAdapter,
+  catalog: ExistingTableCatalog,
+  tableRef: string,
+  colRef: string,
+): Promise<boolean> {
+  if (!tableCandidateExistsInCatalog(tableRef, catalog)) return false;
+  if ((await validateConvenienceTableExists(adapter, tableRef, true)) !== null) {
+    return false;
+  }
+  return isValidRecoveredCol(adapter, tableRef, colRef);
+}
+
 async function recoverWithExplicitColumn<
   T extends { table: string; column?: string | undefined; distinct?: boolean | undefined },
 >(
@@ -263,6 +338,7 @@ async function recoverWithExplicitColumn<
   input: T,
   inputColumn: string,
   splits: { table: string; column: string }[],
+  catalog: ExistingTableCatalog,
 ): Promise<T | null> {
   const schemaCandidate = !inputColumn.includes(".")
     ? unquoteIdentifier(inputColumn.trim()).trim()
@@ -281,14 +357,9 @@ async function recoverWithExplicitColumn<
           schemaCandidate,
           unquoteIdentifier(split.table),
         );
-        if (
-          (await validateConvenienceTableExists(adapter, combinedTable, true)) ===
-            null &&
-          (await isValidRecoveredCol(adapter, combinedTable, split.column))
-        ) {
-          return { ...input, table: combinedTable, column: split.column };
-        }
-        return null;
+        return (await isExistingTableAndColumn(adapter, catalog, combinedTable, split.column))
+          ? { ...input, table: combinedTable, column: split.column }
+          : null;
       },
     );
     if (matchedSchemaSplit !== null) return matchedSchemaSplit;
@@ -296,48 +367,28 @@ async function recoverWithExplicitColumn<
 
   const matchedCombinedSplit = await findFirstSequential(
     getDottedSplits(`${input.table}.${inputColumn}`),
-    async (split) => {
-      if (
-        (await validateConvenienceTableExists(adapter, split.table, true)) === null &&
-        (await isValidRecoveredCol(adapter, split.table, split.column))
-      ) {
-        return { ...input, table: split.table, column: split.column };
-      }
-      return null;
-    },
+    async (split) =>
+      (await isExistingTableAndColumn(adapter, catalog, split.table, split.column))
+        ? { ...input, table: split.table, column: split.column }
+        : null,
   );
   if (matchedCombinedSplit !== null) return matchedCombinedSplit;
 
-  if (input.distinct === undefined) {
-    const matchedDistinctSplit = await findFirstSequential(
-      splits,
-      async (split) => {
-        if (
-          (await validateConvenienceTableExists(adapter, split.table, true)) ===
-            null &&
-          (await isValidRecoveredCol(adapter, split.table, split.column))
-        ) {
-          const parsed = CountCodeModeValidationSchema.safeParse({
-            ...input,
-            table: split.table,
-            column: split.column,
-            distinct: inputColumn,
-          });
-          if (parsed.success) {
-            return {
-              ...input,
-              table: split.table,
-              column: split.column,
-              distinct: parsed.data.distinct,
-            };
-          }
-        }
-        return null;
-      },
-    );
-    if (matchedDistinctSplit !== null) return matchedDistinctSplit;
-  }
-  return null;
+  if (input.distinct !== undefined) return null;
+  return findFirstSequential(splits, async (split) => {
+    if (!(await isExistingTableAndColumn(adapter, catalog, split.table, split.column))) {
+      return null;
+    }
+    const parsed = CountCodeModeValidationSchema.safeParse({
+      ...input,
+      table: split.table,
+      column: split.column,
+      distinct: inputColumn,
+    });
+    return parsed.success
+      ? { ...input, table: split.table, column: split.column, distinct: parsed.data.distinct }
+      : null;
+  });
 }
 
 export async function recoverDottedCountTarget<
@@ -351,15 +402,13 @@ export async function recoverDottedCountTarget<
     return null;
   }
 
+  const catalog = await loadExistingTableCatalog(adapter);
   if (input.column !== undefined) {
-    return recoverWithExplicitColumn(adapter, input, input.column, splits);
+    return recoverWithExplicitColumn(adapter, input, input.column, splits, catalog);
   }
 
   return findFirstSequential(splits, async (split) => {
-    if (
-      (await validateConvenienceTableExists(adapter, split.table, true)) === null &&
-      (await isValidRecoveredCol(adapter, split.table, split.column))
-    ) {
+    if (await isExistingTableAndColumn(adapter, catalog, split.table, split.column)) {
       return { ...input, table: split.table, column: split.column };
     }
     return findFirstSequential(
@@ -369,18 +418,9 @@ export async function recoverDottedCountTarget<
           unquoteIdentifier(split.table),
           unquoteIdentifier(innerSplit.table),
         );
-        if (
-          (await validateConvenienceTableExists(adapter, combinedTable, true)) ===
-            null &&
-          (await isValidRecoveredCol(adapter, combinedTable, innerSplit.column))
-        ) {
-          return {
-            ...input,
-            table: combinedTable,
-            column: innerSplit.column,
-          };
-        }
-        return null;
+        return (await isExistingTableAndColumn(adapter, catalog, combinedTable, innerSplit.column))
+          ? { ...input, table: combinedTable, column: innerSplit.column }
+          : null;
       },
     );
   });

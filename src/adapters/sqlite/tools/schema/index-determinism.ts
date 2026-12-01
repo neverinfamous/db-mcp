@@ -41,26 +41,58 @@ const NON_DETERMINISTIC_DATE_ARGS = new Set([
   "'utc'",
 ]);
 
+function isTrimWs(s: string, idx: number): boolean {
+  const c = s.charCodeAt(idx);
+  return c === 32 || (c >= 9 && c <= 13) || (c > 127 && /\s/.test(s[idx] ?? ""));
+}
+
 function unwrapOuterParens(arg: string): string {
-  let s = arg.trim();
-  while (s.startsWith("(") && s.endsWith(")")) {
-    let depth = 0;
-    let balanced = true;
-    for (let i = 0; i < s.length - 1; i++) {
-      const ch = s.charAt(i);
-      if (ch === "(") depth++;
-      else if (ch === ")") {
-        depth--;
-        if (depth === 0) {
-          balanced = false;
-          break;
-        }
+  const s = arg.trim();
+  const candidates: [number, number][] = [];
+  let l = 0;
+  let r = s.length - 1;
+  while (l < r) {
+    while (l < r && isTrimWs(s, l)) l++;
+    while (r > l && isTrimWs(s, r)) r--;
+    if (s[l] === "(" && s[r] === ")") {
+      candidates.push([l, r]);
+      l++;
+      r--;
+    } else {
+      break;
+    }
+  }
+  const firstCandidate = candidates[0];
+  const lastCandidate = candidates[candidates.length - 1];
+  if (firstCandidate === undefined || lastCandidate === undefined) {
+    return s;
+  }
+
+  const maxCandidateOpen = lastCandidate[0];
+  const matchedClose = new Int32Array(maxCandidateOpen + 1).fill(-1);
+  const stack: number[] = [];
+  for (let i = firstCandidate[0]; i <= firstCandidate[1]; i++) {
+    const ch = s[i];
+    if (ch === "(") {
+      stack.push(i);
+    } else if (ch === ")" && stack.length > 0) {
+      const openIdx = stack.pop();
+      if (openIdx !== undefined && openIdx <= maxCandidateOpen) {
+        matchedClose[openIdx] = i;
       }
     }
-    if (!balanced || depth !== 1) break;
-    s = s.slice(1, -1).trim();
   }
-  return s;
+
+  let innerStart = 0;
+  let innerEnd = s.length;
+  for (const [openIdx, closeIdx] of candidates) {
+    if (matchedClose[openIdx] !== closeIdx) break;
+    innerStart = openIdx + 1;
+    innerEnd = closeIdx;
+  }
+  return innerStart === 0 && innerEnd === s.length
+    ? s
+    : s.slice(innerStart, innerEnd).trim();
 }
 
 /**

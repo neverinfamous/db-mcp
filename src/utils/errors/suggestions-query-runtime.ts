@@ -46,6 +46,7 @@ export const QUERY_RUNTIME_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /database (?:table |(?:['"]?([^\s'"]+)['"]? )?)?is locked/i,
+    requiredKeyword: "is locked",
     suggestion:
       "The database or table is locked by an active transaction, unfinalized statement, or temporary table. Close active transactions or wait before retrying.",
     category: ErrorCategory.RESOURCE,
@@ -82,6 +83,7 @@ export const QUERY_RUNTIME_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /cannot modify .* because it is a view/i,
+    requiredKeyword: "because it is a view",
     suggestion:
       "Cannot perform write operations (INSERT/UPDATE/DELETE) directly on a view unless INSTEAD OF triggers are defined.",
     category: ErrorCategory.VALIDATION,
@@ -89,6 +91,7 @@ export const QUERY_RUNTIME_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /table .* may not be modified/i,
+    requiredKeyword: "may not be modified",
     suggestion: "Cannot modify system tables directly.",
     category: ErrorCategory.VALIDATION,
     code: "SYSTEM_TABLE_MODIFICATION_FAILED",
@@ -291,6 +294,7 @@ export const QUERY_RUNTIME_SUGGESTIONS: ErrorSuggestionRule[] = [
   },
   {
     pattern: /sandbox.*not initialized/i,
+    requiredKeyword: "not initialized",
     suggestion: "Internal sandbox error. Retry the operation.",
     category: ErrorCategory.INTERNAL,
   },
@@ -298,6 +302,7 @@ export const QUERY_RUNTIME_SUGGESTIONS: ErrorSuggestionRule[] = [
   // Extension errors
   {
     pattern: /extension.*not (available|installed|loaded|found)/i,
+    requiredKeyword: "extension",
     suggestion:
       "Extension is not available. Check CLI flags, environment variables, or platform compatibility.",
     category: ErrorCategory.CONFIGURATION,

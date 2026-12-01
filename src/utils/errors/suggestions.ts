@@ -23,6 +23,9 @@ const ERROR_SUGGESTIONS: ErrorSuggestionRule[] = [
 const suggestionCache = new Map<string, ReturnType<typeof findSuggestion>>();
 const MAX_CACHE_SIZE = 1000;
 
+const MAX_SUGGESTION_SCAN_LEN = 1024;
+const SUGGESTION_HEAD_TAIL_LEN = 512;
+
 /**
  * Find a suggestion for an error message
  */
@@ -32,18 +35,29 @@ export function findSuggestion(message: string): {
   code?: string | undefined;
   match?: RegExpExecArray | null;
 } | null {
-  const cached = suggestionCache.get(message);
+  const scanMsg =
+    message.length > MAX_SUGGESTION_SCAN_LEN
+      ? `${message.slice(0, SUGGESTION_HEAD_TAIL_LEN)} ... ${message.slice(-SUGGESTION_HEAD_TAIL_LEN)}`
+      : message;
+  const cached = suggestionCache.get(scanMsg);
   if (cached !== undefined) {
     // Refresh LRU
-    suggestionCache.delete(message);
-    suggestionCache.set(message, cached);
+    suggestionCache.delete(scanMsg);
+    suggestionCache.set(scanMsg, cached);
     return cached;
   }
 
+  const scanLower = scanMsg.toLowerCase();
   let result: ReturnType<typeof findSuggestion> = null;
 
   for (const entry of ERROR_SUGGESTIONS) {
-    const match = entry.pattern.exec(message);
+    if (
+      entry.requiredKeyword !== undefined &&
+      !scanLower.includes(entry.requiredKeyword)
+    ) {
+      continue;
+    }
+    const match = entry.pattern.exec(scanMsg);
     if (match) {
       result = {
         suggestion: entry.suggestion,
@@ -60,7 +74,7 @@ export function findSuggestion(message: string): {
     if (firstKey) suggestionCache.delete(firstKey);
   }
 
-  suggestionCache.set(message, result);
+  suggestionCache.set(scanMsg, result);
   return result;
 }
 
