@@ -97,8 +97,7 @@ function buildDottedPairsFromIndices(
     segStart = dotIdx + 1;
   }
   const tailRaw = source.slice(segStart).trim();
-  const tailParts = splitUnquotedDots(tailRaw).map((p) => unquoteIdentifier(p));
-  segs.push(...tailParts);
+  if (tailRaw !== "") segs.push(unquoteIdentifier(tailRaw));
   if (segs.length < 2) return [];
   const prefixes: string[] = new Array<string>(segs.length - 1);
   let curLeft = "";

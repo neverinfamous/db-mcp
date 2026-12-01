@@ -62,17 +62,21 @@ async function stepMatchRightSchemaPair(
   vectorColumnInput: string,
   idx: number,
 ): Promise<boolean> {
-  if (idx >= allPairs.length) return false;
-  const pair = allPairs[idx];
-  if (!pair) return false;
-  const [candTbl, candRight] = pair;
-  const matchedSchema = dbNames.find(
-    (n) => n.toLowerCase() === candRight.toLowerCase(),
-  );
-  if (
-    matchedSchema !== undefined &&
-    catalogHasSchemaTable(catalog, matchedSchema, candTbl)
-  ) {
+  const candidates = allPairs
+    .slice(idx)
+    .map(([candTbl, candRight]) => {
+      const matchedSchema = dbNames.find(
+        (n) => n.toLowerCase() === candRight.toLowerCase(),
+      );
+      return matchedSchema !== undefined &&
+        catalogHasSchemaTable(catalog, matchedSchema, candTbl)
+        ? { matchedSchema, candTbl }
+        : null;
+    })
+    .filter((item): item is { matchedSchema: string; candTbl: string } => item !== null);
+  if (candidates.length === 0) return false;
+  return candidates.reduce<Promise<boolean>>(async (foundPromise, { matchedSchema, candTbl }) => {
+    if (await foundPromise) return true;
     const altPragma = await adapter.executeReadQuery(
       `PRAGMA ${quoteSingleIdentifier(matchedSchema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
     );
@@ -87,16 +91,8 @@ async function stepMatchRightSchemaPair(
       );
       return true;
     }
-  }
-  return stepMatchRightSchemaPair(
-    adapter,
-    state,
-    allPairs,
-    dbNames,
-    catalog,
-    vectorColumnInput,
-    idx + 1,
-  );
+    return false;
+  }, Promise.resolve(false));
 }
 
 async function stepMatchFixedSchemaPairs(
@@ -108,11 +104,12 @@ async function stepMatchFixedSchemaPairs(
   resolveColInput: (candCol: string) => string,
   idx: number,
 ): Promise<boolean> {
-  if (idx >= pairs.length) return false;
-  const pair = pairs[idx];
-  if (!pair) return false;
-  const [candTbl, candCol] = pair;
-  if (catalogHasSchemaTable(catalog, schema, candTbl)) {
+  const candidates = pairs
+    .slice(idx)
+    .filter(([candTbl]) => catalogHasSchemaTable(catalog, schema, candTbl));
+  if (candidates.length === 0) return false;
+  return candidates.reduce<Promise<boolean>>(async (foundPromise, [candTbl, candCol]) => {
+    if (await foundPromise) return true;
     const altPragma = await adapter.executeReadQuery(
       `PRAGMA ${quoteSingleIdentifier(schema)}.table_xinfo(${quoteSingleIdentifier(candTbl)})`,
     );
@@ -127,16 +124,8 @@ async function stepMatchFixedSchemaPairs(
       );
       return true;
     }
-  }
-  return stepMatchFixedSchemaPairs(
-    adapter,
-    state,
-    schema,
-    pairs,
-    catalog,
-    resolveColInput,
-    idx + 1,
-  );
+    return false;
+  }, Promise.resolve(false));
 }
 
 interface UnqualifiedDottedCheck {
