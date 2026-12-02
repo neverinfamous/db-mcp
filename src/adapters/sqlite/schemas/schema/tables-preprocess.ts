@@ -36,7 +36,14 @@ export {
   unwrapListTablesParams,
 };
 
+/** Shield raw `Symbol` values on typed Zod slots so Zod never leaks `"received symbol"`. */
+export const shieldSymbolInput = (val: unknown): unknown =>
+  typeof val === "symbol" ? NaN : val;
+
 export const coerceBoolean = (val: unknown): unknown => {
+  if (typeof val === "symbol") {
+    return NaN;
+  }
   if (typeof val === "string") {
     const lower = val
       .trim()
@@ -65,7 +72,7 @@ export const coerceBoolean = (val: unknown): unknown => {
 };
 
 export const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null ? undefined : typeof val === "symbol" ? NaN : val;
 
 export const coerceNullBoolean = (val: unknown): unknown =>
   val === null ? undefined : coerceBoolean(val);

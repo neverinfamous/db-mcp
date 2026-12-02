@@ -8,6 +8,7 @@ import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   coerceNullBoolean,
   nullToUndefined,
+  shieldSymbolInput,
 } from "./tables-preprocess.js";
 import {
   preprocessDropIndexInput,
@@ -231,8 +232,10 @@ export const DropIndexSchema = z
 /** Strict Direct MCP post-preprocessing schema for `sqlite_drop_index`. */
 export const DropIndexDirectPostPreprocessSchema = DropIndexSchema.extend({
   indexName: z
-    .string()
-    .min(1, "Index name cannot be empty")
+    .preprocess(
+      shieldSymbolInput,
+      z.string().min(1, "Index name cannot be empty"),
+    )
     .describe("Name of the index to drop"),
   ifExists: z
     .preprocess(nullToUndefined, z.boolean().optional().default(false))
@@ -251,8 +254,10 @@ export const DropIndexValidationSchema = buildValidatedPreprocessSchema(
 /** Canonical Code Mode post-preprocessing schema for `sqlite_drop_index`. */
 export const DropIndexCodeModePostPreprocessSchema = DropIndexSchema.extend({
   indexName: z
-    .string()
-    .min(1, "Index name cannot be empty")
+    .preprocess(
+      shieldSymbolInput,
+      z.string().min(1, "Index name cannot be empty"),
+    )
     .describe("Name of the index to drop"),
   ifExists: z
     .preprocess(coerceNullBoolean, z.boolean().optional().default(false))

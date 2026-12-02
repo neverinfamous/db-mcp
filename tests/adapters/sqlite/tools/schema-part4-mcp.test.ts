@@ -17,10 +17,14 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import {
   DropIndexSchema,
+  DropIndexDirectPostPreprocessSchema,
   DropIndexValidationSchema,
+  DropIndexCodeModePostPreprocessSchema,
   DropIndexCodeModeValidationSchema,
   ListTriggersSchema,
+  ListTriggersDirectPostPreprocessSchema,
   ListTriggersValidationSchema,
+  ListTriggersCodeModePostPreprocessSchema,
   ListTriggersCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -1264,6 +1268,134 @@ describe("Schema Tools Part 4 (Drop Index & List Triggers MCP Contract)", () => 
     );
     expect(validBlankAliasDrop["success"]).toBe(true);
   });
+
+  it("shields Symbol inputs across all DropIndex and ListTriggers registration, post-preprocess, and validation schemas without leaking 'received symbol'", async () => {
+    const dropKeys = [
+      "indexName",
+      "name",
+      "index",
+      "ifExists",
+      "ignoreMissing",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ] as const;
+
+    const dropSchemas = [
+      DropIndexSchema,
+      DropIndexDirectPostPreprocessSchema,
+      DropIndexValidationSchema,
+      DropIndexCodeModePostPreprocessSchema,
+      DropIndexCodeModeValidationSchema,
+    ] as const;
+
+    for (const schema of dropSchemas) {
+      for (const key of dropKeys) {
+        const res = schema.safeParse({ [key]: Symbol("bad") });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    const listKeys = [
+      "table",
+      "tableName",
+      "name",
+      "tbl",
+      "schema",
+      "database",
+      "db",
+      "alias",
+      "excludeSystemTriggers",
+      "excludeSystem",
+      "includeSystemTriggers",
+      "includeSystem",
+    ] as const;
+
+    const listSchemas = [
+      ListTriggersSchema,
+      ListTriggersDirectPostPreprocessSchema,
+      ListTriggersValidationSchema,
+      ListTriggersCodeModePostPreprocessSchema,
+      ListTriggersCodeModeValidationSchema,
+    ] as const;
+
+    for (const schema of listSchemas) {
+      for (const key of listKeys) {
+        const res = schema.safeParse({ [key]: Symbol("bad") });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const cmPostSchema of [
+      DropIndexCodeModePostPreprocessSchema,
+      ListTriggersCodeModePostPreprocessSchema,
+    ] as const) {
+      for (const wrappedSym of [[Symbol("bad")], new Set([Symbol("bad")])]) {
+        const key =
+          cmPostSchema === DropIndexCodeModePostPreprocessSchema
+            ? "ifExists"
+            : "excludeSystemTriggers";
+        const res = cmPostSchema.safeParse({ [key]: wrappedSym });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    const dropDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_drop_index");
+    const listDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_triggers");
+
+    const dirtySymbolInputs: unknown[] = [
+      Symbol("top"),
+      { [Symbol("k")]: "orders" },
+      [Symbol("arr")],
+      new Set([Symbol("set")]),
+      new Map<unknown, unknown>([[Symbol("k"), "orders"]]),
+      new Map<unknown, unknown>([["indexName", Symbol("v")]]),
+      new Map<unknown, unknown>([["table", Symbol("v")]]),
+    ];
+
+    for (const bad of dirtySymbolInputs) {
+      for (const toolName of ["sqlite_drop_index", "sqlite_list_triggers"]) {
+        const directRes = (await directTools.get(toolName)?.(bad)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const def of [dropDef, listDef]) {
+        const cmRes = (await def?.handler(bad, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
+  });
 });
 
 describe.each<BackendKind>(["native", "wasm"])(
@@ -1281,7 +1413,10 @@ describe.each<BackendKind>(["native", "wasm"])(
       await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
       try {
         await adapter.executeWriteQuery(
-          "CREATE TABLE parity_p4_orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL) STRICT",
+          "CREATE TABLE parity_p4_orders (id INTEGER PRIMARY KEY, sku TEXT UNIQUE NOT NULL, status TEXT NOT NULL) STRICT",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE VIEW parity_p4_view AS SELECT id, sku, status FROM parity_p4_orders",
         );
         await adapter.executeWriteQuery(
           "CREATE INDEX idx_parity_p4_status ON parity_p4_orders (status)",
@@ -1290,7 +1425,22 @@ describe.each<BackendKind>(["native", "wasm"])(
           "CREATE INDEX idx_parity_p4_cm ON parity_p4_orders (status)",
         );
         await adapter.executeWriteQuery(
+          'CREATE INDEX "parity.p4_dot" ON parity_p4_orders (sku)',
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TEMP TABLE parity_p4_temp (id INTEGER PRIMARY KEY, val TEXT)",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE INDEX temp.idx_parity_p4_temp ON parity_p4_temp (val)",
+        );
+        await adapter.executeWriteQuery(
           "CREATE TRIGGER tr_parity_p4_ai AFTER INSERT ON parity_p4_orders BEGIN SELECT 1; END",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TRIGGER tr_parity_p4_io INSTEAD OF INSERT ON parity_p4_view BEGIN SELECT NEW.sku; END",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TEMP TRIGGER tr_parity_p4_temp AFTER INSERT ON parity_p4_temp BEGIN SELECT NEW.val; END",
         );
 
         const server = new McpServer({
@@ -1319,6 +1469,24 @@ describe.each<BackendKind>(["native", "wasm"])(
           expect(listDirect["success"]).toBe(true);
           expect(listDirect["count"]).toBe(1);
 
+          const listViewDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_triggers",
+              arguments: { tableName: "parity_p4_view", schema: "main" },
+            }),
+          );
+          expect(listViewDirect["success"]).toBe(true);
+          expect(listViewDirect["count"]).toBe(1);
+
+          const listTempDirect = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_triggers",
+              arguments: { database: "temp" },
+            }),
+          );
+          expect(listTempDirect["success"]).toBe(true);
+          expect(listTempDirect["count"]).toBe(1);
+
           const dropDirect = extractToolPayload(
             await client.callTool({
               name: "sqlite_drop_index",
@@ -1329,6 +1497,63 @@ describe.each<BackendKind>(["native", "wasm"])(
             }),
           );
           expect(dropDirect["success"]).toBe(true);
+
+          const dropMissingFail = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_index",
+              arguments: { indexName: "idx_parity_p4_status" },
+            }),
+          );
+          expect(dropMissingFail["success"]).toBe(false);
+          expect(dropMissingFail["code"]).toBe("INDEX_NOT_FOUND");
+
+          const dropIgnoreMissing = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_index",
+              arguments: {
+                index: "idx_parity_p4_status",
+                ignoreMissing: true,
+              },
+            }),
+          );
+          expect(dropIgnoreMissing["success"]).toBe(true);
+
+          const dropDotted = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_index",
+              arguments: { indexName: '"parity.p4_dot"' },
+            }),
+          );
+          expect(dropDotted["success"]).toBe(true);
+
+          const dropTemp = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_index",
+              arguments: { indexName: "idx_parity_p4_temp", schema: "temp" },
+            }),
+          );
+          expect(dropTemp["success"]).toBe(true);
+
+          const reservedErr = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_drop_index",
+              arguments: {
+                indexName: "sqlite_autoindex_parity_p4_orders_1",
+                ifExists: true,
+              },
+            }),
+          );
+          expect(reservedErr["success"]).toBe(false);
+          expect(reservedErr["code"]).toBe("RESERVED_NAME");
+
+          const unknownDbErr = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_triggers",
+              arguments: { schema: "ghost_db" },
+            }),
+          );
+          expect(unknownDbErr["success"]).toBe(false);
+          expect(unknownDbErr["code"]).toBe("DATABASE_NOT_FOUND");
 
           const api = createSqliteApi(adapter.getToolDefinitions(), {
             scopes: ["read", "write", "admin"],
