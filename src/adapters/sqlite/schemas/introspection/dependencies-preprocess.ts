@@ -161,13 +161,18 @@ const hasDirtyCodeModeFieldValue = (
   return true;
 };
 
-/** Convert JSON `null` to `undefined` for optional Direct MCP registration slots. */
+/** Convert JSON `null` to `undefined` and shield Symbols for optional Direct MCP registration slots. */
 export const directGraphNullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null
+    ? undefined
+    : typeof val === "symbol"
+      ? Object.freeze({})
+      : val;
 
 /** Code Mode boolean coercer (`true`/`false`/`1`/`0`/`1n`/`0n`, `null` -> `undefined`). */
 export const coerceGraphBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol") return Object.freeze({});
   if (typeof val === "string") {
     const lower = val
       .trim()
@@ -191,6 +196,7 @@ export const coerceGraphBoolean = (val: unknown): unknown => {
 /** Code Mode unwrapper for 1-element string containers and `[schema, table]`/`[table, schema]` tuples. */
 export const unwrapSingleStringOrSchemaTuple = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol") return Object.freeze({});
   const items = isSetLike(val)
     ? !hasExtraContainerProperties(val, false) && !hasForbiddenOwnKeys(val)
       ? Array.from(val)

@@ -15,11 +15,15 @@ import {
   CascadeSimulatorSchema,
   CascadeSimulatorValidationSchema,
   ConstraintAnalysisSchema,
+  DependencyGraphPostPreprocessSchema,
   DependencyGraphSchema,
+  DependencyGraphValidationSchema,
   MigrationRisksSchema,
   SchemaDiffSchema,
   SchemaSnapshotSchema,
+  TopologicalSortPostPreprocessSchema,
   TopologicalSortSchema,
+  TopologicalSortValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/introspection.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
@@ -3403,6 +3407,39 @@ describe("Introspection Schema Tools", () => {
         })) as Record<string, unknown>;
         expect(cmTsSynonym["success"]).toBe(true);
         expect(cmTsSynonym["direction"]).toBe("drop");
+
+        // Registration and post-preprocess schemas shield Symbol inputs across all fields without leaking "received symbol"
+        for (const [schema, payload] of [
+          [DependencyGraphSchema, { table: Symbol("bad") }],
+          [DependencyGraphSchema, { includeRowCounts: Symbol("bad") }],
+          [DependencyGraphSchema, { nodesOnly: Symbol("bad") }],
+          [DependencyGraphSchema, { excludeSystemTables: Symbol("bad") }],
+          [TopologicalSortSchema, { direction: Symbol("bad") }],
+          [TopologicalSortSchema, { excludeSystemTables: Symbol("bad") }],
+          [DependencyGraphPostPreprocessSchema, { table: Symbol("bad") }],
+          [
+            DependencyGraphPostPreprocessSchema,
+            { includeRowCounts: Symbol("bad") },
+          ],
+          [DependencyGraphPostPreprocessSchema, { nodesOnly: Symbol("bad") }],
+          [
+            DependencyGraphPostPreprocessSchema,
+            { excludeSystemTables: Symbol("bad") },
+          ],
+          [TopologicalSortPostPreprocessSchema, { direction: Symbol("bad") }],
+          [
+            TopologicalSortPostPreprocessSchema,
+            { excludeSystemTables: Symbol("bad") },
+          ],
+          [DependencyGraphValidationSchema, { table: Symbol("bad") }],
+          [TopologicalSortValidationSchema, { direction: Symbol("bad") }],
+        ] as const) {
+          const symRes = schema.safeParse(payload);
+          expect(symRes.success).toBe(false);
+          if (!symRes.success) {
+            expect(symRes.error.message).not.toMatch(/received symbol/i);
+          }
+        }
       } finally {
         await Promise.all([client.close(), mcpServer.close()]);
       }
