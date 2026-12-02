@@ -21,11 +21,9 @@ import {
   makeUpsertOptionFields,
 } from "./upsert-and-batch-fields.js";
 import {
-  coerceDirectOptionalBatchRows,
   coerceDirectOptionalColumnList,
   coerceDirectOptionalExpectedVersion,
   coerceDirectOptionalReturning,
-  coerceDirectOptionalRowRecord,
   coerceDirectRequiredBatchRows,
   coerceDirectRequiredRowRecord,
   isSafeDirectRowRecord,
@@ -42,8 +40,6 @@ import {
   applySchemaToTable,
   coerceBatchRows,
   coerceCodeModeBatchRows,
-  coerceCodeModeOptionalBatchRows,
-  coerceCodeModeOptionalRowRecord,
   coerceCodeModeRowRecord,
   coerceColumnList,
   coerceOptionalColumnList,
@@ -76,7 +72,11 @@ export {
 };
 
 const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null
+    ? undefined
+    : typeof val === "symbol"
+      ? Object.freeze({})
+      : val;
 
 const OptionalCoreString = z.preprocess(nullToUndefined, z.string().optional());
 
@@ -93,8 +93,6 @@ const CoreRequiredTableField = z
   .refine((t) => t.trim().length > 0, {
     message: "Table name cannot be empty",
   });
-
-const CoreOptionalTableAliasField = CoreRequiredTableField.optional();
 
 const CoreExpectedVersionNumber = z
   .number()
@@ -179,13 +177,9 @@ const CM_ROW_MSG = "Invalid row data: expected a clean plain object, Map, or JSO
 const DIRECT_ROWS_MSG = "Invalid rows: expected a clean array of plain row objects";
 const CM_ROWS_MSG = "Invalid rows: expected an array, Set, single row object, or JSON string of row objects";
 
-const CoreDirectOptionalRowRecord = buildOptionalCoreField(coerceDirectOptionalRowRecord, rowRecordSchema, DIRECT_ROW_MSG);
 const CoreDirectRequiredRowRecord = buildRequiredCoreField(coerceDirectRequiredRowRecord, rowRecordSchema, DIRECT_ROW_MSG);
-const CoreOptionalRowRecord = buildOptionalCoreField(coerceCodeModeOptionalRowRecord, rowRecordSchema, CM_ROW_MSG);
 const CoreRequiredRowRecord = buildRequiredCoreField(coerceCodeModeRowRecord, rowRecordSchema, CM_ROW_MSG);
-const CoreDirectOptionalBatchRows = buildOptionalCoreField(coerceDirectOptionalBatchRows, batchRowsSchema, DIRECT_ROWS_MSG);
 const CoreDirectRequiredBatchRows = buildRequiredCoreField(coerceDirectRequiredBatchRows, batchRowsSchema, DIRECT_ROWS_MSG);
-const CoreOptionalBatchRows = buildOptionalCoreField(coerceCodeModeOptionalBatchRows, batchRowsSchema, CM_ROWS_MSG);
 const CoreRequiredBatchRows = buildRequiredCoreField(coerceCodeModeBatchRows, batchRowsSchema, CM_ROWS_MSG);
 const CoreDirectOptionalColumnList = buildOptionalCoreField(
   coerceDirectOptionalColumnList,
@@ -269,19 +263,22 @@ export const UpsertSchema = z
 /** Strict Direct MCP post-preprocess schema for `sqlite_upsert`. */
 export const UpsertDirectPostPreprocessSchema = z
   .object({
-    ...makeTableSchemaFields(
-      CoreRequiredTableField,
-      CoreOptionalTableAliasField,
-      DirectOptionalSchemaField,
+    table: CoreRequiredTableField.describe("Table name"),
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
     ),
-    ...makeUpsertDataFields(
-      CoreDirectRequiredRowRecord,
-      CoreDirectOptionalRowRecord,
+    data: CoreDirectRequiredRowRecord.describe("Column-value pairs to insert"),
+    conflictColumns: CoreDirectOptionalColumnList.describe(
+      "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
     ),
-    ...makeUpsertOptionFields(
-      CoreDirectOptionalColumnList,
-      CoreDirectOptionalReturning,
-      CoreDirectOptionalExpectedVersion,
+    updateColumns: CoreDirectOptionalColumnList.describe(
+      "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
+    ),
+    returning: CoreDirectOptionalReturning.describe(
+      "Columns to return, or true for all columns",
+    ),
+    expectedVersion: CoreDirectOptionalExpectedVersion.describe(
+      "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
     ),
   })
   .strict();
@@ -297,16 +294,19 @@ export const UpsertValidationSchema = buildValidatedPreprocessSchema(
 /** Strict Code Mode post-preprocess schema for `sqlite_upsert`. */
 export const UpsertPostPreprocessSchema = z
   .object({
-    ...makeTableSchemaFields(
-      CoreRequiredTableField,
-      CoreOptionalTableAliasField,
-      OptionalCoreString,
+    table: CoreRequiredTableField.describe("Table name"),
+    data: CoreRequiredRowRecord.describe("Column-value pairs to insert"),
+    conflictColumns: CoreOptionalColumnList.describe(
+      "Columns that form the unique constraint (ON CONFLICT). If omitted, falls back to INSERT OR REPLACE.",
     ),
-    ...makeUpsertDataFields(CoreRequiredRowRecord, CoreOptionalRowRecord),
-    ...makeUpsertOptionFields(
-      CoreOptionalColumnList,
-      CoreOptionalReturning,
-      CoreOptionalExpectedVersion,
+    updateColumns: CoreOptionalColumnList.describe(
+      "Columns to update on conflict (default: all except conflict columns). Only used if conflictColumns is provided.",
+    ),
+    returning: CoreOptionalReturning.describe(
+      "Columns to return, or true for all columns",
+    ),
+    expectedVersion: CoreOptionalExpectedVersion.describe(
+      "Expected _version value for optimistic concurrency control (0 expects a new row insert). Requires conflictColumns and a versioned table.",
     ),
   })
   .strict();
@@ -347,18 +347,18 @@ export const BatchInsertSchema = z
 /** Strict Direct MCP post-preprocess schema for `sqlite_batch_insert`. */
 export const BatchInsertDirectPostPreprocessSchema = z
   .object({
-    ...makeTableSchemaFields(
-      CoreRequiredTableField,
-      CoreOptionalTableAliasField,
-      DirectOptionalSchemaField,
+    table: CoreRequiredTableField.describe("Table name"),
+    schema: DirectOptionalSchemaField.describe(
+      "Optional database schema (e.g., 'main', 'temp', or attached database alias)",
     ),
-    ...makeBatchRowsFields(
-      CoreDirectRequiredBatchRows,
-      CoreDirectOptionalBatchRows,
+    rows: CoreDirectRequiredBatchRows.describe(
+      "Array of row objects to insert",
     ),
-    ...makeBatchOptionFields(
-      CoreDirectOptionalOnConflict,
-      CoreDirectOptionalReturning,
+    onConflict: CoreDirectOptionalOnConflict.describe(
+      "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
+    ),
+    returning: CoreDirectOptionalReturning.describe(
+      "Columns to return, or true for all columns",
     ),
   })
   .strict();
@@ -374,13 +374,14 @@ export const BatchInsertValidationSchema = buildValidatedPreprocessSchema(
 /** Strict Code Mode post-preprocess schema for `sqlite_batch_insert`. */
 export const BatchInsertPostPreprocessSchema = z
   .object({
-    ...makeTableSchemaFields(
-      CoreRequiredTableField,
-      CoreOptionalTableAliasField,
-      OptionalCoreString,
+    table: CoreRequiredTableField.describe("Table name"),
+    rows: CoreRequiredBatchRows.describe("Array of row objects to insert"),
+    onConflict: CoreOptionalOnConflict.describe(
+      "Conflict resolution strategy (ABORT, FAIL, IGNORE, REPLACE, or ROLLBACK)",
     ),
-    ...makeBatchRowsFields(CoreRequiredBatchRows, CoreOptionalBatchRows),
-    ...makeBatchOptionFields(CoreOptionalOnConflict, CoreOptionalReturning),
+    returning: CoreOptionalReturning.describe(
+      "Columns to return, or true for all columns",
+    ),
   })
   .strict();
 

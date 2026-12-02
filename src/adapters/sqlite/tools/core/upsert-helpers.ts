@@ -110,7 +110,7 @@ async function parseUpsertInput(
   const parsed = isCodeMode
     ? UpsertCodeModeValidationSchema.parse(aliasedParams)
     : UpsertValidationSchema.parse(aliasedParams);
-  const rawData = parsed.data ?? parsed.values ?? {};
+  const rawData = parsed.data;
   const rawDataKeys = Object.keys(rawData);
   const definedData = buildDefinedRecord(Object.entries(rawData));
   if (Object.keys(definedData).length === 0) {

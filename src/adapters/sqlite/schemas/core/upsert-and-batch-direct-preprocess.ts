@@ -125,10 +125,13 @@ export const isSafeDirectRowRecord = (
 export const isSafeDirectTopLevelObject = (val: unknown): boolean =>
   isPlainZeroArgObject(val) && isRecord(val) && !hasForbiddenCoreOwnKeys(val);
 
-/** Normalize registration numeric fields (`null`/`undefined` -> `undefined`, `-0` -> `0`, never emits sentinels). */
+/** Normalize registration numeric fields (`null`/`undefined` -> `undefined`, `-0` -> `0`, shields Symbols). */
 export const normalizeDirectRegistrationNumber = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return Object.freeze({});
   }
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
@@ -140,6 +143,9 @@ export const normalizeDirectRegistrationNumber = (val: unknown): unknown => {
 export const preprocessRegistrationRowRecord = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return false;
   }
   if (
     isRecord(val) &&
@@ -155,13 +161,17 @@ export const preprocessRegistrationBatchRows = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (typeof val === "symbol") {
+    return false;
+  }
   if (
     Array.isArray(val) &&
     (!isCleanArray(val) ||
       val.some(
         (item) =>
-          isRecord(item) &&
-          (!isPlainZeroArgObject(item) || hasForbiddenCoreOwnKeys(item)),
+          typeof item === "symbol" ||
+          (isRecord(item) &&
+            (!isPlainZeroArgObject(item) || hasForbiddenCoreOwnKeys(item))),
       ))
   ) {
     return null;
@@ -174,7 +184,13 @@ export const preprocessRegistrationArrayOption = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
-  if (Array.isArray(val) && !isCleanArray(val)) {
+  if (typeof val === "symbol") {
+    return Object.freeze({});
+  }
+  if (
+    Array.isArray(val) &&
+    (!isCleanArray(val) || val.some((item) => typeof item === "symbol"))
+  ) {
     return null;
   }
   return val;

@@ -757,9 +757,82 @@ describe("sqlite_upsert and sqlite_batch_insert dual schemas", () => {
       [BatchInsertDirectPostPreprocessSchema, { table: "users", rows: { id: 1 } }],
       [BatchInsertDirectPostPreprocessSchema, { table: "users", rows: [{ id: 1 }], returning: "id" }],
       [BatchInsertPostPreprocessSchema, { table: "users", rows: new Date() }],
+      [BatchInsertPostPreprocessSchema, { table: "users", rows: [{ id: 1 }], onConflict: Symbol("x") }],
     ] as const) {
       expectNoSymbolLeak(schema, payload);
     }
+
+    // Registration schemas shield top-level/array Symbol inputs from "received symbol" leaks
+    for (const badRegUpsert of [
+      { table: Symbol("t"), data: { id: 1 } },
+      { table: "users", schema: Symbol("s"), data: { id: 1 } },
+      { table: "users", data: Symbol("d") },
+      { table: "users", data: { id: 1 }, conflictColumns: Symbol("c") },
+      { table: "users", data: { id: 1 }, conflictColumns: [Symbol("c")] },
+      { table: "users", data: { id: 1 }, returning: Symbol("r") },
+      { table: "users", data: { id: 1 }, returning: [Symbol("r")] },
+      { table: "users", data: { id: 1 }, expectedVersion: Symbol("v") },
+    ]) {
+      expectNoSymbolLeak(UpsertSchema, badRegUpsert);
+      expectNoSymbolLeak(UpsertValidationSchema, badRegUpsert);
+      expectNoSymbolLeak(UpsertCodeModeValidationSchema, badRegUpsert);
+    }
+
+    for (const badRegBatch of [
+      { table: Symbol("t"), rows: [{ id: 1 }] },
+      { table: "users", schema: Symbol("s"), rows: [{ id: 1 }] },
+      { table: "users", rows: Symbol("r") },
+      { table: "users", rows: [Symbol("r")] },
+      { table: "users", rows: [{ id: 1 }], onConflict: Symbol("o") },
+      { table: "users", rows: [{ id: 1 }], returning: Symbol("ret") },
+      { table: "users", rows: [{ id: 1 }], returning: [Symbol("ret")] },
+    ]) {
+      expectNoSymbolLeak(BatchInsertSchema, badRegBatch);
+      expectNoSymbolLeak(BatchInsertValidationSchema, badRegBatch);
+      expectNoSymbolLeak(BatchInsertCodeModeValidationSchema, badRegBatch);
+    }
+
+    // Conflicting canonical/alias pairs fail validation in both Direct MCP and Code Mode
+    for (const conflictingUpsert of [
+      { table: "items", tableName: "other", data: { id: 1 } },
+      { tableName: "items", tbl: "other", data: { id: 1 } },
+      { table: "items", schema: "main", db: "temp", data: { id: 1 } },
+      { table: "items", data: { id: 1 }, values: { id: 2 } },
+      { table: "items", data: { id: 1 }, conflictColumns: ["id"], onConflict: ["name"] },
+      { table: "items", data: { id: 1 }, conflictColumns: ["id"], updateColumns: ["a"], update_column: "b" },
+      { table: "items", data: { id: 1 }, conflictColumns: ["id"], expectedVersion: 0, version: 1 },
+    ]) {
+      expectNoSymbolLeak(UpsertValidationSchema, conflictingUpsert);
+      expectNoSymbolLeak(UpsertCodeModeValidationSchema, conflictingUpsert);
+    }
+
+    for (const conflictingBatch of [
+      { table: "items", tableName: "other", rows: [{ id: 1 }] },
+      { tableName: "items", tbl: "other", rows: [{ id: 1 }] },
+      { table: "items", schema: "main", db: "temp", rows: [{ id: 1 }] },
+      { table: "items", rows: [{ id: 1 }], data: [{ id: 2 }] },
+      { table: "items", rows: [{ id: 1 }], onConflict: "IGNORE", conflictAction: "ABORT" },
+    ]) {
+      expectNoSymbolLeak(BatchInsertValidationSchema, conflictingBatch);
+      expectNoSymbolLeak(BatchInsertCodeModeValidationSchema, conflictingBatch);
+    }
+
+    // Identical scalar aliases still deduplicate cleanly
+    expect(
+      UpsertValidationSchema.parse({
+        table: "items",
+        tableName: "items",
+        schema: "main",
+        db: "main",
+        data: { id: 1 },
+        expectedVersion: 1,
+        version: 1,
+      }),
+    ).toEqual({
+      table: "main.items",
+      data: { id: 1 },
+      expectedVersion: 1,
+    });
 
     // Valid Direct MCP bindable BLOBs, valid Date, BigInt, and shared non-cyclic DAG references
     const sharedMeta = { tag: "reusable" };
@@ -1087,6 +1160,39 @@ describe.each(["native", "wasm"] as const)(
               data: { id: 5, name: "ObjTable" },
             },
           },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              tableName: "other",
+              data: { id: 5, name: "ConflictTableAlias" },
+            },
+          },
+          {
+            name: "sqlite_upsert",
+            arguments: {
+              table: "items",
+              data: { id: 5, name: "ConflictDataAlias" },
+              values: { id: 6, name: "Other" },
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [{ id: 5, name: "ConflictBatchAlias" }],
+              onConflict: "IGNORE",
+              conflictAction: "ABORT",
+            },
+          },
+          {
+            name: "sqlite_batch_insert",
+            arguments: {
+              table: "items",
+              rows: [{ id: 5, name: "ConflictRowsAlias" }],
+              data: [{ id: 6, name: "Other" }],
+            },
+          },
         ]) {
           const rawRes = await pair.client.callTool(call);
           const err = parseToolResponse(rawRes);
@@ -1385,6 +1491,27 @@ describe.each(["native", "wasm"] as const)(
           bogusKey: 1,
         });
         expect(cmBogus).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+
+        const cmConflictUpsert = await api.core.upsert({
+          table: "items",
+          tableName: "other",
+          data: { id: 9, name: "ConflictAlias" },
+        });
+        expect(cmConflictUpsert).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+        });
+
+        const cmConflictBatch = await api.core.batchInsert({
+          table: "items",
+          rows: [{ id: 9, name: "ConflictBatch" }],
+          onConflict: "IGNORE",
+          conflictAction: "ABORT",
+        });
+        expect(cmConflictBatch).toMatchObject({
           success: false,
           code: "VALIDATION_ERROR",
         });

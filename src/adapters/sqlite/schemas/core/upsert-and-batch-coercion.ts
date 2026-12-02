@@ -209,6 +209,9 @@ export const coerceOptionalOnConflict = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (typeof val === "symbol") {
+    return Object.freeze({});
+  }
   if (typeof val === "string") {
     return val
       .trim()
