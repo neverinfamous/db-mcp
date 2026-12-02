@@ -1766,7 +1766,7 @@ describe.each(["native", "wasm"] as const)(
       }
     });
 
-    it("does not leak received symbol from PostPreprocess schemas on direct safeParse", () => {
+    it("does not leak received symbol from Registration or PostPreprocess schemas on direct safeParse", () => {
       const sentinelExpectations = [
         JsonSetPostPreprocessSchema.safeParse({
           table: "t",
@@ -1800,6 +1800,81 @@ describe.each(["native", "wasm"] as const)(
         if (!res.success) {
           const msg = res.error.issues.map((i) => i.message).join("; ");
           expect(msg.toLowerCase()).not.toContain("received symbol");
+        }
+      }
+
+      const sym = Symbol("s");
+      for (const [schema, symPayload] of [
+        [JsonSetSchema, { table: sym }],
+        [JsonSetSchema, { schema: sym }],
+        [JsonSetSchema, { column: sym }],
+        [JsonSetSchema, { path: sym }],
+        [JsonSetSchema, { sets: sym }],
+        [JsonSetSchema, { sets: [sym] }],
+        [JsonSetSchema, { sets: [{ path: sym, value: 1 }] }],
+        [JsonSetSchema, { conditions: sym }],
+        [JsonSetSchema, { conditions: [sym] }],
+        [JsonSetSchema, { whereClause: sym }],
+        [JsonSetSchema, { expectedVersion: sym }],
+        [JsonRemoveSchema, { table: sym }],
+        [JsonRemoveSchema, { schema: sym }],
+        [JsonRemoveSchema, { column: sym }],
+        [JsonRemoveSchema, { path: sym }],
+        [JsonRemoveSchema, { paths: sym }],
+        [JsonRemoveSchema, { paths: [sym] }],
+        [JsonRemoveSchema, { conditions: sym }],
+        [JsonRemoveSchema, { conditions: [sym] }],
+        [JsonRemoveSchema, { whereClause: sym }],
+        [JsonRemoveSchema, { expectedVersion: sym }],
+        [JsonSetDirectPostPreprocessSchema, { table: sym, column: "c", path: "$.a", value: 1 }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", schema: sym, column: "c", path: "$.a", value: 1 }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: sym, path: "$.a", value: 1 }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", path: sym, value: 1 }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", sets: sym }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", sets: [sym] }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", sets: [{ path: sym, value: 1 }] }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, conditions: sym }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, conditions: [sym] }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, whereClause: sym }],
+        [JsonSetDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, expectedVersion: sym }],
+        [JsonSetPostPreprocessSchema, { table: sym, column: "c", path: "$.a", value: 1 }],
+        [JsonSetPostPreprocessSchema, { table: "t", schema: sym, column: "c", path: "$.a", value: 1 }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: sym, path: "$.a", value: 1 }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", path: sym, value: 1 }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", sets: sym }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", sets: [sym] }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", sets: [{ path: sym, value: 1 }] }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, conditions: sym }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, conditions: [sym] }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, whereClause: sym }],
+        [JsonSetPostPreprocessSchema, { table: "t", column: "c", path: "$.a", value: 1, expectedVersion: sym }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: sym, column: "c", path: "$.a" }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", schema: sym, column: "c", path: "$.a" }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: sym, path: "$.a" }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", path: sym }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", paths: sym }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", paths: [sym] }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", conditions: sym }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", conditions: [sym] }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", whereClause: sym }],
+        [JsonRemoveDirectPostPreprocessSchema, { table: "t", column: "c", path: "$.a", expectedVersion: sym }],
+        [JsonRemovePostPreprocessSchema, { table: sym, column: "c", path: "$.a" }],
+        [JsonRemovePostPreprocessSchema, { table: "t", schema: sym, column: "c", path: "$.a" }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: sym, path: "$.a" }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", path: sym }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", paths: sym }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", paths: [sym] }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", path: "$.a", conditions: sym }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", path: "$.a", conditions: [sym] }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", path: "$.a", whereClause: sym }],
+        [JsonRemovePostPreprocessSchema, { table: "t", column: "c", path: "$.a", expectedVersion: sym }],
+      ] as const) {
+        const symRes = schema.safeParse(symPayload);
+        expect(symRes.success).toBe(false);
+        if (!symRes.success) {
+          expect(
+            symRes.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
         }
       }
     });

@@ -76,6 +76,26 @@ export const hasSparseArrayDeep = (
 export const directJsonNullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : typeof val === "symbol" ? NaN : val;
 
+const shieldArraySymbols = (arr: readonly unknown[]): unknown =>
+  arr.some((item) => typeof item === "symbol")
+    ? arr.map((item) => (typeof item === "symbol" ? NaN : item))
+    : arr;
+
+/** Direct MCP registration preprocessor for array fields (`null` -> `undefined`, shields top-level and item-level Symbols). */
+export const directJsonArrayNullToUndefined = (val: unknown): unknown => {
+  if (val === null) {
+    return undefined;
+  }
+  if (typeof val === "symbol") {
+    return NaN;
+  }
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    return shieldArraySymbols(items);
+  }
+  return val;
+};
+
 /** Direct MCP registration preprocessor for numeric fields (`null` -> `undefined`, `-0` -> `0`, shields Symbols). */
 export const directJsonNumberReg = (val: unknown): unknown => {
   if (val === null || val === undefined) {
@@ -98,6 +118,15 @@ export const directJsonNumberReg = (val: unknown): unknown => {
 export const coerceDirectJsonConditionsReg = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return NaN;
+  }
+  if (Array.isArray(val)) {
+    const items: readonly unknown[] = val;
+    if (items.some((item) => typeof item === "symbol")) {
+      return shieldArraySymbols(items);
+    }
   }
   if (
     hasDirtyConditionPayload(val, new WeakSet(), false) ||

@@ -11,9 +11,13 @@ import {
 } from "./core.js";
 import {
   coerceDirectJsonConditionsReg,
-  directJsonNullToUndefined,
+  directJsonArrayNullToUndefined,
 } from "./core-direct-guards.js";
 import { INVALID_JSON_CORE_INPUT } from "./core-preprocess.js";
+import {
+  shieldSymbolArrayOrSelf,
+  shieldSymbolInput,
+} from "./admin-collection-direct-preprocess.js";
 import {
   preprocessJsonArrayAppendDirectInput,
   preprocessJsonRemoveDirectInput,
@@ -35,7 +39,7 @@ export const JsonExtractOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const JsonSetOutputSchema = z
+const mutationOutputSchema = z
   .object({
     success: z.boolean(),
     message: z.string().optional(),
@@ -44,14 +48,9 @@ export const JsonSetOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-export const JsonRemoveOutputSchema = z
-  .object({
-    success: z.boolean(),
-    message: z.string().optional(),
-    rowsAffected: z.number().optional(),
-    warning: z.string().optional(),
-  })
-  .extend(ErrorFieldsMixin.shape);
+export const JsonSetOutputSchema = mutationOutputSchema;
+
+export const JsonRemoveOutputSchema = mutationOutputSchema;
 
 export const JsonTypeOutputSchema = z
   .object({
@@ -78,13 +77,17 @@ export const JsonKeysOutputSchema = z
   .extend(ErrorFieldsMixin.shape);
 
 const directExpectedVersionSchema = z
-  .number()
-  .int({ message: "Must be an integer" })
-  .min(1, { message: "expectedVersion must be at least 1" })
-  .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
-    message:
-      "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
-  })
+  .preprocess(
+    shieldSymbolInput,
+    z
+      .number()
+      .int({ message: "Must be an integer" })
+      .min(1, { message: "expectedVersion must be at least 1" })
+      .refine((n) => Number.isSafeInteger(n) && n < Number.MAX_SAFE_INTEGER, {
+        message:
+          "expectedVersion must be a safe integer less than MAX_SAFE_INTEGER",
+      }),
+  )
   .optional();
 
 const optionalSetRemoveExpectedVersion = z.preprocess(
@@ -94,14 +97,14 @@ const optionalSetRemoveExpectedVersion = z.preprocess(
 
 const SetItemRegistrationSchema = z
   .object({
-    path: z.string().describe("JSON path to set (e.g., '$.key')"),
+    path: z.preprocess(shieldSymbolInput, z.string()).describe("JSON path to set (e.g., '$.key')"),
     value: z.unknown().describe("JSON value to set at this path"),
   })
   .strict();
 
 const SetItemValidationSchema = z
   .object({
-    path: z.string().min(1, "Path is required in sets item"),
+    path: z.preprocess(shieldSymbolInput, z.string().min(1, "Path is required in sets item")),
     value: z.unknown(),
   })
   .strict()
@@ -111,12 +114,12 @@ const SetItemValidationSchema = z
   });
 
 const optionalDirectSetRegSets = z.preprocess(
-  directJsonNullToUndefined,
+  directJsonArrayNullToUndefined,
   z.array(SetItemRegistrationSchema).optional(),
 );
 
 const optionalDirectRemoveRegPaths = z.preprocess(
-  directJsonNullToUndefined,
+  directJsonArrayNullToUndefined,
   z.union([z.array(z.string()), z.string()]).optional(),
 );
 
@@ -192,10 +195,12 @@ const sharedMutationBaseFields = {
     })
     .describe("Table name"),
   schema: z
-    .string()
-    .refine((s) => s.trim().length > 0, {
-      message: "Schema name cannot be empty",
-    })
+    .preprocess(
+      shieldSymbolInput,
+      z.string().refine((s) => s.trim().length > 0, {
+        message: "Schema name cannot be empty",
+      }),
+    )
     .optional()
     .describe("Optional database schema"),
   column: z
@@ -211,10 +216,12 @@ const sharedMutationBaseFields = {
     })
     .describe("JSON column name"),
   whereClause: z
-    .string()
-    .refine((w) => w.trim().length > 0, {
-      message: "WHERE clause cannot be empty",
-    })
+    .preprocess(
+      shieldSymbolInput,
+      z.string().refine((w) => w.trim().length > 0, {
+        message: "WHERE clause cannot be empty",
+      }),
+    )
     .optional()
     .describe("Deprecated: Use conditions instead"),
 };
@@ -239,7 +246,7 @@ const sharedMutationPostPreprocessFields = {
   ...sharedMutationBaseFields,
   conditions: z
     .preprocess(
-      normalizeConditions,
+      withoutSymbolSentinel(normalizeConditions),
       z
         .array(WhereConditionSchema)
         .min(1, "conditions cannot be empty when provided")
@@ -274,13 +281,13 @@ export const JsonSetSchema = z
   .strict();
 
 const sharedJsonSetPostFields = {
-  path: z.string().optional().describe("JSON path (use 'sets' for multiple)"),
+  path: z.preprocess(shieldSymbolInput, z.string()).optional().describe("JSON path (use 'sets' for multiple)"),
   value: z.unknown().optional().describe("Value to set"),
   sets: z
-    .array(SetItemValidationSchema)
-    .min(1, "sets array cannot be empty when provided")
-    .max(200, "sets array cannot exceed 200 entries")
-    .optional()
+    .preprocess(
+      shieldSymbolArrayOrSelf,
+      z.array(SetItemValidationSchema).min(1, "sets array cannot be empty when provided").max(200, "sets array cannot exceed 200 entries").optional(),
+    )
     .describe("Multiple path/value pairs to set"),
 };
 
@@ -349,11 +356,16 @@ export const JsonRemoveSchema = z
   })
   .strict();
 
-const removePathsPostField = z
+const removePathsBase = z
   .array(z.string())
   .min(1, "paths array cannot be empty when provided")
   .max(200, "paths array cannot exceed 200 entries")
   .optional();
+
+const removePathPostField = z
+  .preprocess(shieldSymbolInput, z.string())
+  .optional()
+  .describe("JSON path to remove (use 'paths' for multiple)");
 
 const hasValidJsonRemoveTarget = (data: {
   path?: string | undefined;
@@ -371,8 +383,10 @@ const jsonRemoveTargetError = {
 export const JsonRemoveDirectPostPreprocessSchema = z
   .object({
     ...sharedMutationDirectPostPreprocessFields,
-    path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
-    paths: removePathsPostField.describe("Multiple JSON paths to remove"),
+    path: removePathPostField,
+    paths: z
+      .preprocess(shieldSymbolArrayOrSelf, removePathsBase)
+      .describe("Multiple JSON paths to remove"),
   })
   .strict()
   .refine(hasValidJsonRemoveTarget, jsonRemoveTargetError);
@@ -381,12 +395,9 @@ export const JsonRemoveDirectPostPreprocessSchema = z
 export const JsonRemovePostPreprocessSchema = z
   .object({
     ...sharedMutationPostPreprocessFields,
-    path: z.string().optional().describe("JSON path to remove (use 'paths' for multiple)"),
+    path: removePathPostField,
     paths: z
-      .preprocess(
-        withoutSymbolSentinel(coerceRemovePathsValidation),
-        removePathsPostField,
-      )
+      .preprocess(withoutSymbolSentinel(coerceRemovePathsValidation), removePathsBase)
       .describe("Multiple JSON paths to remove"),
   })
   .strict()
@@ -428,10 +439,7 @@ export const JsonArrayAppendSchema = z
   .strict();
 
 const sharedJsonArrayAppendPostFields = {
-  path: z
-    .string()
-    .optional()
-    .describe("Path to array (defaults to $)"),
+  path: z.preprocess(shieldSymbolInput, z.string()).optional().describe("Path to array (defaults to $)"),
   value: z.unknown().optional().describe("Value to append"),
 };
 

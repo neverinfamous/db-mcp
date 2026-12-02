@@ -75,6 +75,19 @@ export const promoteAliasGroups = (
   }
 };
 
+const replaceSymbolItems = (val: unknown): unknown => {
+  if (typeof val === "symbol") {
+    return NaN;
+  }
+  if (!Array.isArray(val)) {
+    return val;
+  }
+  const items: readonly unknown[] = val;
+  return items.some((item) => typeof item === "symbol")
+    ? items.map((item) => (typeof item === "symbol" ? NaN : item))
+    : items;
+};
+
 /**
  * Wrap a coercer for field-level `z.preprocess()` so sentinel symbols fall back
  * to the raw input value (avoiding `"received symbol"` Zod type errors).
@@ -82,8 +95,11 @@ export const promoteAliasGroups = (
 export const withoutSymbolSentinel =
   (coercer: (val: unknown) => unknown): ((val: unknown) => unknown) =>
   (val: unknown): unknown => {
+    if (typeof val === "symbol") {
+      return NaN;
+    }
     const coerced = coercer(val);
-    return typeof coerced === "symbol" ? val : coerced;
+    return replaceSymbolItems(typeof coerced === "symbol" ? val : coerced);
   };
 
 /** Strictly coerce `sampleSize` integer inputs (leaving blank strings, hex, NaN, floats rejected). */
