@@ -113,26 +113,45 @@ export function extractDirectSummaryDottedContext(raw: unknown): {
     (k) => raw[k] !== undefined && raw[k] !== null,
   );
   let schemaHint: string | undefined;
-  for (const k of DIRECT_SCHEMA_KEYS) {
-    const v = raw[k];
-    if (typeof v === "string" && v.trim() !== "") {
-      schemaHint = v;
-      break;
+  if (raw["schema"] !== undefined && raw["schema"] !== null) {
+    const v = raw["schema"];
+    schemaHint = typeof v === "string" && v.trim() !== "" ? v : undefined;
+  } else {
+    for (const k of DIRECT_SCHEMA_KEYS) {
+      const v = raw[k];
+      if (typeof v === "string" && v.trim() !== "") {
+        schemaHint = v;
+        break;
+      }
     }
   }
-  let firstDottedCol: string | undefined;
-  for (const k of DIRECT_COLS_KEYS) {
-    const v = raw[k];
+  const extractFirstDotted = (v: unknown): string | undefined => {
     if (
       Array.isArray(v) &&
       v.length > 0 &&
       v.every((item) => typeof item === "string")
     ) {
       const first = v[0];
-      if (typeof first === "string" && first.includes(".")) {
-        firstDottedCol = first;
+      return typeof first === "string" && first.includes(".")
+        ? first
+        : undefined;
+    }
+    return undefined;
+  };
+  let firstDottedCol: string | undefined;
+  if (raw["columns"] !== undefined && raw["columns"] !== null) {
+    firstDottedCol = extractFirstDotted(raw["columns"]);
+  } else {
+    for (const k of DIRECT_COLS_KEYS) {
+      const v = raw[k];
+      if (
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((item) => typeof item === "string")
+      ) {
+        firstDottedCol = extractFirstDotted(v);
+        break;
       }
-      break;
     }
   }
   return { hasTable, schemaHint, firstDottedCol };

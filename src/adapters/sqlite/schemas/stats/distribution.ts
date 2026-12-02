@@ -7,6 +7,10 @@ import {
   coerceDirectStatsRegistrationConditions,
   statsDirectNullToUndefined,
 } from "./basic-count-direct-preprocess.js";
+import {
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import {
   CodeModeOptString,
@@ -100,12 +104,28 @@ export const FrequencySchema = z
   })
   .strict();
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeNumber = (v: unknown): unknown =>
+  shieldSymbol(coerceStatsNumber(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 export const FrequencyDirectPostPreprocessSchema = FrequencySchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to count frequency"),
+  table: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Column to count frequency"),
   limit: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       z.number().int().min(1).max(1000).optional().default(20),
     )
     .describe(
@@ -124,14 +144,14 @@ export const FrequencyPostPreprocessSchema = FrequencySchema.extend({
   ...statsTableAliasFields,
   ...statsSingleColumnAliasFields,
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Column to count frequency"),
   limit: z
     .preprocess(
-      coerceStatsNumber,
+      shieldCodeModeNumber,
       z.number().int().min(1).max(1000).optional().default(20),
     )
     .describe(
@@ -144,7 +164,10 @@ export const FrequencyPostPreprocessSchema = FrequencySchema.extend({
   maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
   maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      shieldCodeModeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
