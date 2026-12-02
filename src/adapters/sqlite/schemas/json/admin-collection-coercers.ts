@@ -91,7 +91,11 @@ export const coerceAnalyzeSampleSize = (val: unknown): unknown => {
   if (val === undefined || val === null) {
     return undefined;
   }
-  if (typeof val === "object" || typeof val === "boolean") {
+  if (
+    typeof val === "object" ||
+    typeof val === "boolean" ||
+    typeof val === "symbol"
+  ) {
     return INVALID_JSON_CORE_INPUT;
   }
   if (typeof val === "bigint") {
@@ -120,7 +124,7 @@ export const coerceCreateCollectionBoolean = (val: unknown): unknown => {
   if (val === undefined || val === null) {
     return undefined;
   }
-  if (typeof val === "object") {
+  if (typeof val === "object" || typeof val === "symbol") {
     return INVALID_JSON_CORE_INPUT;
   }
   if (typeof val === "boolean") {
@@ -160,6 +164,9 @@ const INDEX_ITEM_PATH_ALIASES = [
 const INDEX_ITEM_NAME_ALIASES = ["indexName", "index_name"] as const;
 
 const coerceIndexItem = (rawItem: unknown): unknown => {
+  if (typeof rawItem === "symbol") {
+    return INVALID_JSON_CORE_INPUT;
+  }
   if (typeof rawItem === "string") {
     return { path: rawItem };
   }
@@ -176,6 +183,9 @@ const coerceIndexItem = (rawItem: unknown): unknown => {
   }
   const safe = copySafePlainRecord(sourceItem);
   if (safe === INVALID_CORE_UPSERT_BATCH_INPUT || !isRecord(safe)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (Object.values(safe).some((v) => typeof v === "symbol")) {
     return INVALID_JSON_CORE_INPUT;
   }
 
@@ -240,9 +250,48 @@ const splitCsvJsonPaths = (input: string): string[] => {
   return parts;
 };
 
+const coerceCollectionIndexRecord = (recordSource: object): unknown => {
+  if (
+    !isPlainZeroArgObject(recordSource) ||
+    !isRecord(recordSource) ||
+    hasForbiddenCoreOwnKeys(recordSource)
+  ) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  const safeRecord = copySafePlainRecord(recordSource);
+  if (safeRecord === INVALID_CORE_UPSERT_BATCH_INPUT || !isRecord(safeRecord)) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  const coercedSingle = coerceIndexItem(safeRecord);
+  if (coercedSingle === INVALID_JSON_CORE_INPUT) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (
+    isRecord(coercedSingle) &&
+    (Object.hasOwn(coercedSingle, "path") || coercedSingle["path"] !== undefined)
+  ) {
+    return [coercedSingle];
+  }
+  const entries = Object.entries(safeRecord);
+  if (entries.some(([, nameVal]) => typeof nameVal === "symbol")) {
+    return INVALID_JSON_CORE_INPUT;
+  }
+  if (entries.length > 0 && entries.every(([k]) => k.trim().startsWith("$"))) {
+    return entries.map(([path, nameVal]) =>
+      nameVal === undefined || nameVal === null || nameVal === ""
+        ? { path }
+        : { path, name: nameVal },
+    );
+  }
+  return safeRecord;
+};
+
 const coerceCollectionIndexesInner = (val: unknown, depth: number): unknown => {
   if (val === undefined || val === null) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return INVALID_JSON_CORE_INPUT;
   }
 
   const listItems = unwrapCleanListContainer(val);
@@ -288,36 +337,7 @@ const coerceCollectionIndexesInner = (val: unknown, depth: number): unknown => {
   }
   const recordSource = mapRecord ?? val;
   if (typeof recordSource === "object" && recordSource !== null) {
-    if (
-      !isPlainZeroArgObject(recordSource) ||
-      !isRecord(recordSource) ||
-      hasForbiddenCoreOwnKeys(recordSource)
-    ) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const safeRecord = copySafePlainRecord(recordSource);
-    if (safeRecord === INVALID_CORE_UPSERT_BATCH_INPUT || !isRecord(safeRecord)) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    const coercedSingle = coerceIndexItem(safeRecord);
-    if (coercedSingle === INVALID_JSON_CORE_INPUT) {
-      return INVALID_JSON_CORE_INPUT;
-    }
-    if (
-      isRecord(coercedSingle) &&
-      (Object.hasOwn(coercedSingle, "path") || coercedSingle["path"] !== undefined)
-    ) {
-      return [coercedSingle];
-    }
-    const entries = Object.entries(safeRecord);
-    if (entries.length > 0 && entries.every(([k]) => k.trim().startsWith("$"))) {
-      return entries.map(([path, nameVal]) =>
-        nameVal === undefined || nameVal === null || nameVal === ""
-          ? { path }
-          : { path, name: nameVal },
-      );
-    }
-    return safeRecord;
+    return coerceCollectionIndexRecord(recordSource);
   }
 
   return val;

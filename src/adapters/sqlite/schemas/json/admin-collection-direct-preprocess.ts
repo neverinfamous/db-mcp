@@ -82,6 +82,22 @@ const CREATE_COLLECTION_CANONICAL_KEYS = new Set<string>([
   "indexes",
 ]);
 
+/** Shield raw `Symbol` values on typed Zod slots so Zod never leaks `"received symbol"`. */
+export const shieldSymbolInput = (val: unknown): unknown =>
+  typeof val === "symbol" ? NaN : val;
+
+/** Shield raw `Symbol` values and `Symbol` array items for index list validation. */
+export const shieldSymbolArrayOrSelf = (val: unknown): unknown => {
+  if (typeof val === "symbol") {
+    return NaN;
+  }
+  if (!Array.isArray(val)) {
+    return val;
+  }
+  const items: readonly unknown[] = val;
+  return items.map((item) => (typeof item === "symbol" ? NaN : item));
+};
+
 /**
  * Direct MCP registration preprocessor for `indexes` (`CreateJsonCollectionSchema`).
  * Preserves non-array types for native Zod type errors and rejects dirty/sparse
@@ -91,6 +107,9 @@ const CREATE_COLLECTION_CANONICAL_KEYS = new Set<string>([
 export const coerceDirectRegCollectionIndexes = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return false;
   }
   if (!Array.isArray(val)) {
     return val;
@@ -102,11 +121,15 @@ export const coerceDirectRegCollectionIndexes = (val: unknown): unknown => {
     return false;
   }
   for (const item of val) {
+    if (typeof item === "symbol") {
+      return false;
+    }
     if (typeof item === "object" && item !== null) {
       if (
         !isPlainZeroArgObject(item) ||
         !isRecord(item) ||
-        hasForbiddenCoreOwnKeys(item)
+        hasForbiddenCoreOwnKeys(item) ||
+        Object.values(item).some((v) => typeof v === "symbol")
       ) {
         return false;
       }

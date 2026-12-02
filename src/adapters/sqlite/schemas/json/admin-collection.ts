@@ -26,6 +26,8 @@ import {
   coerceDirectRegCollectionIndexes,
   preprocessAnalyzeJsonSchemaDirectInput,
   preprocessCreateJsonCollectionDirectInput,
+  shieldSymbolArrayOrSelf,
+  shieldSymbolInput,
 } from "./admin-collection-direct-preprocess.js";
 import {
   INVALID_JSON_CORE_INPUT,
@@ -55,7 +57,7 @@ export {
 };
 
 const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null ? undefined : typeof val === "symbol" ? NaN : val;
 
 const buildAliasFields = <T extends z.ZodType>(
   factory: () => T,
@@ -82,7 +84,9 @@ const OptionalDirectCollectionBooleanReg = (): z.ZodType =>
 
 const CollectionIndexItemDirectRegSchema = z
   .object({
-    path: z.string().describe("JSON path to index (e.g., $.name)"),
+    path: z
+      .preprocess(shieldSymbolInput, z.string())
+      .describe("JSON path to index (e.g., $.name)"),
     name: optionalDirectJsonString.describe(
       "Index name (auto-generated if omitted)",
     ),
@@ -129,10 +133,12 @@ const analyzeTableField = z
   .describe("Table name");
 
 const analyzeSchemaField = z
-  .string()
-  .refine((s) => s.trim().length > 0, {
-    message: "Schema name cannot be empty",
-  })
+  .preprocess(
+    shieldSymbolInput,
+    z.string().refine((s) => s.trim().length > 0, {
+      message: "Schema name cannot be empty",
+    }),
+  )
   .optional()
   .describe("Optional database schema");
 
@@ -161,8 +167,8 @@ export const AnalyzeJsonSchemaDirectPostPreprocessSchema = z
         z
           .number({ error: () => "sampleSize must be an integer" })
           .int("sampleSize must be an integer")
-          .min(1)
-          .max(10000)
+          .min(1, "sampleSize must be at least 1")
+          .max(10000, "sampleSize must be at most 10000")
           .optional()
           .default(100),
       )
@@ -182,8 +188,8 @@ export const AnalyzeJsonSchemaPostPreprocessSchema = z
       z
         .number({ error: () => "sampleSize must be an integer" })
         .int("sampleSize must be an integer")
-        .min(1)
-        .max(10000)
+        .min(1, "sampleSize must be at least 1")
+        .max(10000, "sampleSize must be at most 10000")
         .optional(),
       "sampleSize must be an integer",
     )
@@ -274,8 +280,12 @@ export const CreateJsonCollectionSchema = z
 const CollectionIndexItemValidationSchema = z
   .object({
     path: z
-      .string()
-      .transform((v) => (v.trim().startsWith("$") ? v.trim() : v))
+      .preprocess(
+        shieldSymbolInput,
+        z
+          .string()
+          .transform((v) => (v.trim().startsWith("$") ? v.trim() : v)),
+      )
       .describe("JSON path to index (e.g., $.name)"),
     name: z
       .preprocess(
@@ -392,7 +402,10 @@ export const CreateJsonCollectionDirectPostPreprocessSchema = z
       .default(true)
       .describe("Add created_at/updated_at columns"),
     indexes: z
-      .array(CollectionIndexItemValidationSchema)
+      .preprocess(
+        shieldSymbolArrayOrSelf,
+        z.array(CollectionIndexItemValidationSchema),
+      )
       .optional()
       .describe("JSON path indexes to create"),
   })

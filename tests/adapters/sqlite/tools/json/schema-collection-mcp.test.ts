@@ -16,11 +16,13 @@ import {
   ANALYZE_SCHEMA_ALIAS_GROUPS,
   AnalyzeJsonSchemaCodeModeValidationSchema,
   AnalyzeJsonSchemaDirectPostPreprocessSchema,
+  AnalyzeJsonSchemaPostPreprocessSchema,
   AnalyzeJsonSchemaSchema,
   AnalyzeJsonSchemaValidationSchema,
   CREATE_COLLECTION_ALIAS_GROUPS,
   CreateJsonCollectionCodeModeValidationSchema,
   CreateJsonCollectionDirectPostPreprocessSchema,
+  CreateJsonCollectionPostPreprocessSchema,
   CreateJsonCollectionSchema,
   CreateJsonCollectionValidationSchema,
   INVALID_JSON_CORE_INPUT,
@@ -578,6 +580,10 @@ describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container
       for (const symBad of [
         INVALID_JSON_CORE_INPUT,
         { tableName: "coll", timestamps: Symbol("s") },
+        { tableName: "coll", indexes: Symbol("s") },
+        { tableName: "coll", indexes: [Symbol("s")] },
+        { tableName: "coll", indexes: [{ path: Symbol("s") }] },
+        { tableName: "coll", indexes: [{ path: "$.a", name: Symbol("s") }] },
       ]) {
         const symRes = valSchema.safeParse(symBad);
         expect(symRes.success).toBe(false);
@@ -586,6 +592,58 @@ describe("Preprocessors & Coercers: Idempotency, Precedence, and Dirty-Container
             symRes.error.issues.map((i) => i.message).join("; "),
           ).not.toMatch(/received symbol/i);
         }
+      }
+    }
+
+    // Registration and post-preprocess schemas must shield Symbol inputs across every field without leaking "received symbol"
+    for (const [schema, symPayload] of [
+      [AnalyzeJsonSchemaSchema, { table: Symbol("s") }],
+      [AnalyzeJsonSchemaSchema, { schema: Symbol("s") }],
+      [AnalyzeJsonSchemaSchema, { column: Symbol("s") }],
+      [AnalyzeJsonSchemaSchema, { sampleSize: Symbol("s") }],
+      [AnalyzeJsonSchemaDirectPostPreprocessSchema, { table: Symbol("s"), column: "doc" }],
+      [AnalyzeJsonSchemaDirectPostPreprocessSchema, { table: "docs", schema: Symbol("s"), column: "doc" }],
+      [AnalyzeJsonSchemaDirectPostPreprocessSchema, { table: "docs", column: Symbol("s") }],
+      [AnalyzeJsonSchemaDirectPostPreprocessSchema, { table: "docs", column: "doc", sampleSize: Symbol("s") }],
+      [AnalyzeJsonSchemaPostPreprocessSchema, { table: Symbol("s"), column: "doc" }],
+      [AnalyzeJsonSchemaPostPreprocessSchema, { table: "docs", schema: Symbol("s"), column: "doc" }],
+      [AnalyzeJsonSchemaPostPreprocessSchema, { table: "docs", column: Symbol("s") }],
+      [AnalyzeJsonSchemaPostPreprocessSchema, { table: "docs", column: "doc", sampleSize: Symbol("s") }],
+      [CreateJsonCollectionSchema, { tableName: Symbol("s") }],
+      [CreateJsonCollectionSchema, { schema: Symbol("s") }],
+      [CreateJsonCollectionSchema, { idColumn: Symbol("s") }],
+      [CreateJsonCollectionSchema, { dataColumn: Symbol("s") }],
+      [CreateJsonCollectionSchema, { timestamps: Symbol("s") }],
+      [CreateJsonCollectionSchema, { indexes: Symbol("s") }],
+      [CreateJsonCollectionSchema, { indexes: [Symbol("s")] }],
+      [CreateJsonCollectionSchema, { indexes: [{ path: Symbol("s") }] }],
+      [CreateJsonCollectionSchema, { indexes: [{ path: "$.a", name: Symbol("s") }] }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: Symbol("s") }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", schema: Symbol("s") }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", idColumn: Symbol("s") }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", dataColumn: Symbol("s") }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", timestamps: Symbol("s") }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", indexes: Symbol("s") }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", indexes: [Symbol("s")] }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", indexes: [{ path: Symbol("s") }] }],
+      [CreateJsonCollectionDirectPostPreprocessSchema, { tableName: "coll", indexes: [{ path: "$.a", name: Symbol("s") }] }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: Symbol("s") }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", schema: Symbol("s") }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", idColumn: Symbol("s") }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", dataColumn: Symbol("s") }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", timestamps: Symbol("s") }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", indexes: Symbol("s") }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", indexes: [Symbol("s")] }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", indexes: [{ path: Symbol("s") }] }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", indexes: [{ path: "$.a", name: Symbol("s") }] }],
+      [CreateJsonCollectionPostPreprocessSchema, { tableName: "coll", indexes: { "$.a": Symbol("s") } }],
+    ] as const) {
+      const symRes = schema.safeParse(symPayload);
+      expect(symRes.success).toBe(false);
+      if (!symRes.success) {
+        expect(
+          symRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
       }
     }
 
@@ -828,8 +886,16 @@ describe.each(["native", "wasm"] as const)(
           { args: {}, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "   ", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
           { args: { schema: "   ", table: "docs", column: "doc" }, expectedCode: "VALIDATION_ERROR" },
-          { args: { table: "docs", column: "doc", sampleSize: 0 }, expectedCode: "VALIDATION_ERROR" },
-          { args: { table: "docs", column: "doc", sampleSize: 10001 }, expectedCode: "VALIDATION_ERROR" },
+          {
+            args: { table: "docs", column: "doc", sampleSize: 0 },
+            expectedCode: "VALIDATION_ERROR",
+            expectedErrorPattern: /at least 1/,
+          },
+          {
+            args: { table: "docs", column: "doc", sampleSize: 10001 },
+            expectedCode: "VALIDATION_ERROR",
+            expectedErrorPattern: /at most 10000/,
+          },
           { args: { table: "docs", column: "doc", sampleSize: true }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", sampleSize: {} }, expectedCode: "VALIDATION_ERROR" },
           { args: { table: "docs", column: "doc", sampleSize: "2" }, expectedCode: "VALIDATION_ERROR" },
@@ -839,7 +905,11 @@ describe.each(["native", "wasm"] as const)(
           { args: { table: "no_such_table", column: "doc" }, expectedCode: "TABLE_NOT_FOUND" },
           { args: { table: "docs", column: "no_such_col" }, expectedCode: "COLUMN_NOT_FOUND" },
           { args: { table: "plain_articles", column: "title" }, expectedCode: "MALFORMED_JSON" },
-        ]) {
+        ] as ReadonlyArray<{
+          args: Record<string, unknown>;
+          expectedCode: string;
+          expectedErrorPattern?: RegExp;
+        }>) {
           const mcpRaw = await pair.client.callTool({
             name: "sqlite_json_analyze_schema",
             arguments: badCall.args,
@@ -847,6 +917,11 @@ describe.each(["native", "wasm"] as const)(
           const parsed = parseToolResult(mcpRaw);
           expect(parsed["success"]).toBe(false);
           expect(parsed["code"]).toBe(badCall.expectedCode);
+          if (badCall.expectedErrorPattern) {
+            expect(String(parsed["error"] ?? "")).toMatch(
+              badCall.expectedErrorPattern,
+            );
+          }
           expect(String(parsed["error"] ?? "")).not.toMatch(/received symbol/i);
         }
 
@@ -1109,6 +1184,28 @@ describe.each(["native", "wasm"] as const)(
         expect(isRecord(cmAnalyzeCoerced) ? cmAnalyzeCoerced["success"] : undefined).toBe(
           true,
         );
+        const cmAnalyzeMinErr: unknown = await sqliteApi.json.analyzeSchema(
+          "docs",
+          "doc",
+          0,
+        );
+        expect(isRecord(cmAnalyzeMinErr) ? cmAnalyzeMinErr["code"] : undefined).toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(
+          isRecord(cmAnalyzeMinErr) ? String(cmAnalyzeMinErr["error"] ?? "") : "",
+        ).toMatch(/at least 1/);
+        const cmAnalyzeMaxErr: unknown = await sqliteApi.json.analyzeSchema(
+          "docs",
+          "doc",
+          10001,
+        );
+        expect(isRecord(cmAnalyzeMaxErr) ? cmAnalyzeMaxErr["code"] : undefined).toBe(
+          "VALIDATION_ERROR",
+        );
+        expect(
+          isRecord(cmAnalyzeMaxErr) ? String(cmAnalyzeMaxErr["error"] ?? "") : "",
+        ).toMatch(/at most 10000/);
 
         const cmCollCoerced: unknown = await sqliteApi.json.createJsonCollection({
           tableName: "cm_coerced_coll",

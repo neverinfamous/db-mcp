@@ -72,14 +72,17 @@ export const hasSparseArrayDeep = (
   return bad;
 };
 
-/** Direct MCP registration preprocessor converting JSON `null` to `undefined`. */
+/** Direct MCP registration preprocessor converting JSON `null` to `undefined` and shielding Symbols from Zod `"received symbol"` leaks. */
 export const directJsonNullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null ? undefined : typeof val === "symbol" ? NaN : val;
 
-/** Direct MCP registration preprocessor for numeric `expectedVersion` (`null` -> `undefined`, `-0` -> `0`). */
+/** Direct MCP registration preprocessor for numeric fields (`null` -> `undefined`, `-0` -> `0`, shields Symbols). */
 export const directJsonNumberReg = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return NaN;
   }
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
