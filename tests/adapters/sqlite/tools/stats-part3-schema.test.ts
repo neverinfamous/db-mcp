@@ -15,10 +15,14 @@ import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import {
   CorrelationSchema,
+  CorrelationDirectPostPreprocessSchema,
   CorrelationValidationSchema,
+  CorrelationCodeModePostPreprocessSchema,
   CorrelationCodeModeValidationSchema,
   PercentileSchema,
+  PercentileDirectPostPreprocessSchema,
   PercentileValidationSchema,
+  PercentileCodeModePostPreprocessSchema,
   PercentileCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
@@ -548,6 +552,128 @@ describe("Stats Tools Part 3 (Dual Schema & Preprocess Contract)", () => {
       expect(parsed.data.table).toBe("sales");
       expect(parsed.data.column1).toBe("price");
       expect(parsed.data.column2).toBe("quantity");
+    }
+  });
+
+  it("shields Symbol inputs across registration, post-preprocess, and validation schemas without leaking 'received symbol'", () => {
+    const sym = Symbol("bad");
+    const pctSchemas = [
+      PercentileSchema,
+      PercentileDirectPostPreprocessSchema,
+      PercentileValidationSchema,
+      PercentileCodeModePostPreprocessSchema,
+      PercentileCodeModeValidationSchema,
+    ] as const;
+    const pctPayloads: readonly Record<string, unknown>[] = [
+      { table: sym, column: "price" },
+      { tableName: sym, column: "price" },
+      { table: "sales", column: sym },
+      { table: "sales", columnName: sym },
+      { table: "sales", column: "price", schema: sym },
+      { table: "sales", column: "price", whereClause: sym },
+      { table: "sales", column: "price", percentiles: sym },
+      { table: "sales", column: "price", percentiles: [sym] },
+      { table: "sales", column: "price", p: [sym] },
+      { table: "sales", column: "price", conditions: sym },
+      {
+        table: "sales",
+        column: "price",
+        conditions: [{ column: sym, operator: "=", value: 1 }],
+      },
+      {
+        table: "sales",
+        column: "price",
+        conditions: [
+          { column: "id", operator: "=", value: 1, isExpression: sym },
+        ],
+      },
+    ];
+    for (const schema of pctSchemas) {
+      for (const payload of pctPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    const corrSchemas = [
+      CorrelationSchema,
+      CorrelationDirectPostPreprocessSchema,
+      CorrelationValidationSchema,
+      CorrelationCodeModePostPreprocessSchema,
+      CorrelationCodeModeValidationSchema,
+    ] as const;
+    const corrPayloads: readonly Record<string, unknown>[] = [
+      { table: sym, column1: "price", column2: "quantity" },
+      { table: "sales", column1: sym, column2: "quantity" },
+      { table: "sales", xColumn: sym, yColumn: "quantity" },
+      { table: "sales", column1: "price", column2: sym },
+      { table: "sales", column1: "price", column2: "quantity", schema: sym },
+      { table: "sales", column1: "price", column2: "quantity", whereClause: sym },
+      { table: "sales", columns: sym },
+      { table: "sales", columns: [sym, "quantity"] },
+      { table: "sales", cols: [sym, "quantity"] },
+      {
+        table: "sales",
+        column1: "price",
+        column2: "quantity",
+        conditions: sym,
+      },
+      {
+        table: "sales",
+        column1: "price",
+        column2: "quantity",
+        conditions: [{ column: sym, operator: "=", value: 1 }],
+      },
+    ];
+    for (const schema of corrSchemas) {
+      for (const payload of corrPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const cmPost of [
+      {
+        schema: PercentileCodeModePostPreprocessSchema,
+        payload: { table: "sales", column: "price", percentiles: new Set([sym]) },
+      },
+      {
+        schema: CorrelationCodeModePostPreprocessSchema,
+        payload: { table: "sales", columns: new Set([sym, "quantity"]) },
+      },
+    ] as const) {
+      const res = cmPost.schema.safeParse(cmPost.payload);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(
+          res.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+    }
+
+    for (const topSchema of [
+      PercentileValidationSchema,
+      PercentileCodeModeValidationSchema,
+      CorrelationValidationSchema,
+      CorrelationCodeModeValidationSchema,
+    ] as const) {
+      const res = topSchema.safeParse(sym);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(
+          res.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
     }
   });
 });

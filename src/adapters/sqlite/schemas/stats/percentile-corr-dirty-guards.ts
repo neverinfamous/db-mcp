@@ -173,3 +173,61 @@ export function hasDeepDirtyPercentileValue(
   }
   return true;
 }
+
+const INVALID_SYMBOL_PLACEHOLDER: Readonly<Record<string, never>> =
+  Object.freeze({});
+
+/** Replace raw `Symbol` values with a frozen placeholder so Zod never leaks `"received symbol"`. */
+export const shieldSymbol = (v: unknown): unknown =>
+  typeof v === "symbol" ? INVALID_SYMBOL_PLACEHOLDER : v;
+
+/** Replace raw `Symbol` values (top-level or array elements) without altering valid inputs. */
+export const shieldArraySymbols = (v: unknown): unknown => {
+  if (typeof v === "symbol") {
+    return INVALID_SYMBOL_PLACEHOLDER;
+  }
+  if (!Array.isArray(v)) {
+    return v;
+  }
+  return v.some((item) => typeof item === "symbol")
+    ? v.map(shieldSymbol)
+    : v;
+};
+
+const sanitizeConditionItemSymbols = (item: unknown): unknown => {
+  if (typeof item === "symbol") {
+    return INVALID_SYMBOL_PLACEHOLDER;
+  }
+  if (!isRecord(item)) {
+    return item;
+  }
+  const col = item["column"];
+  const isExpr = item["isExpression"];
+  if (typeof col !== "symbol" && typeof isExpr !== "symbol") {
+    return item;
+  }
+  return {
+    ...item,
+    ...(typeof col === "symbol" ? { column: INVALID_SYMBOL_PLACEHOLDER } : {}),
+    ...(typeof isExpr === "symbol"
+      ? { isExpression: INVALID_SYMBOL_PLACEHOLDER }
+      : {}),
+  };
+};
+
+/** Normalize Code Mode `conditions` while shielding raw `Symbol` values at top level and item fields. */
+export const shieldNormalizedConditions = (
+  v: unknown,
+  normalizeFn: (raw: unknown) => unknown,
+): unknown => {
+  if (typeof v === "symbol") {
+    return false;
+  }
+  const normalized = normalizeFn(v);
+  if (typeof normalized === "symbol") {
+    return false;
+  }
+  return Array.isArray(normalized)
+    ? normalized.map(sanitizeConditionItemSymbols)
+    : normalized;
+};

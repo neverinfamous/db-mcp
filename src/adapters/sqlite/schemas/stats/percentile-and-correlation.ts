@@ -36,6 +36,11 @@ import {
   preprocessPercentileDirectParams,
 } from "./percentile-corr-direct-preprocess.js";
 import {
+  shieldArraySymbols,
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
+import {
   coerceCorrelationColumnsField,
   coercePercentilesOptional,
   coerceStatsNumber,
@@ -90,27 +95,51 @@ export const StatsCorrelationOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArraySymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
+
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeOptString = (v: unknown): unknown =>
+  shieldSymbol(statsNullToUndefined(v));
+
+const shieldCodeModePercentiles = (v: unknown): unknown =>
+  shieldArraySymbols(coercePercentilesOptional(v));
+
+const shieldCodeModeNumber = (v: unknown): unknown =>
+  shieldSymbol(coerceStatsNumber(v));
+
+const shieldCodeModeCorrelationColumns = (v: unknown): unknown =>
+  shieldArraySymbols(coerceCorrelationColumnsField(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 const DirectOptString = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.string().optional(),
 );
 const DirectPercentilesArray = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectArraySymbols,
   z.array(z.number().min(0).max(100)).min(1).max(100).optional(),
 );
 const DirectColumnsArray = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectArraySymbols,
   z.array(z.string()).optional(),
 );
 
 const CodeModeOptString = z.preprocess(
-  statsNullToUndefined,
+  shieldCodeModeOptString,
   z.string().optional(),
 );
 const CodeModePercentilesArray = z.preprocess(
-  coercePercentilesOptional,
+  shieldCodeModePercentiles,
   z
-    .array(z.preprocess(coerceStatsNumber, z.number().min(0).max(100)))
+    .array(z.preprocess(shieldCodeModeNumber, z.number().min(0).max(100)))
     .min(1)
     .max(100)
     .optional(),
@@ -254,11 +283,11 @@ export const PercentileSchema = z
   .strict();
 
 export const PercentileDirectPostPreprocessSchema = PercentileSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Numeric column"),
+  table: z.preprocess(shieldSymbol, z.string().trim().min(1)).describe("Table name"),
+  column: z.preprocess(shieldSymbol, z.string().trim().min(1)).describe("Numeric column"),
   percentiles: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z
         .array(z.number().min(0).max(100))
         .min(1)
@@ -279,10 +308,10 @@ export const PercentileValidationSchema = buildValidatedPreprocessSchema(
 export const PercentileCodeModePostPreprocessSchema = PercentileSchema.extend({
   ...codeModeTableAliasFields,
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Numeric column"),
   columnName: CodeModeOptString.describe("Alias for column"),
   col: CodeModeOptString.describe("Alias for column"),
@@ -292,9 +321,9 @@ export const PercentileCodeModePostPreprocessSchema = PercentileSchema.extend({
   ...codeModePercentileAliasFields,
   percentiles: z
     .preprocess(
-      coercePercentilesOptional,
+      shieldCodeModePercentiles,
       z
-        .array(z.preprocess(coerceStatsNumber, z.number().min(0).max(100)))
+        .array(z.preprocess(shieldCodeModeNumber, z.number().min(0).max(100)))
         .min(1)
         .max(100)
         .optional()
@@ -302,7 +331,10 @@ export const PercentileCodeModePostPreprocessSchema = PercentileSchema.extend({
     )
     .describe("Percentiles to compute (0-100, default: [25, 50, 75])"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      shieldCodeModeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
@@ -329,18 +361,18 @@ export const CorrelationSchema = z
   .strict();
 
 export const CorrelationDirectPostPreprocessSchema = CorrelationSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
-  column1: z.string().trim().min(1).describe("First numeric column"),
-  column2: z.string().trim().min(1).describe("Second numeric column"),
+  table: z.preprocess(shieldSymbol, z.string().trim().min(1)).describe("Table name"),
+  column1: z.preprocess(shieldSymbol, z.string().trim().min(1)).describe("First numeric column"),
+  column2: z.preprocess(shieldSymbol, z.string().trim().min(1)).describe("Second numeric column"),
   columns: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z.array(z.string().trim().min(1)).length(2).optional(),
     )
     .describe("Two-column tuple shorthand [column1, column2]"),
   cols: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z.array(z.string().trim().min(1)).length(2).optional(),
     )
     .describe("Alias for columns"),
@@ -359,28 +391,31 @@ export const CorrelationCodeModePostPreprocessSchema =
     ...codeModeCorrelationCol1AliasFields,
     ...codeModeCorrelationCol2AliasFields,
     table: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+      .preprocess(shieldCodeModeString, z.string().trim().min(1))
       .describe("Table name"),
     column1: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+      .preprocess(shieldCodeModeString, z.string().trim().min(1))
       .describe("First numeric column"),
     column2: z
-      .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+      .preprocess(shieldCodeModeString, z.string().trim().min(1))
       .describe("Second numeric column"),
     columns: z
       .preprocess(
-        coerceCorrelationColumnsField,
+        shieldCodeModeCorrelationColumns,
         z.array(z.string().trim().min(1)).length(2).optional(),
       )
       .describe("Two-column tuple shorthand [column1, column2]"),
     cols: z
       .preprocess(
-        coerceCorrelationColumnsField,
+        shieldCodeModeCorrelationColumns,
         z.array(z.string().trim().min(1)).length(2).optional(),
       )
       .describe("Alias for columns"),
     conditions: z
-      .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+      .preprocess(
+        shieldCodeModeConditions,
+        z.array(WhereConditionSchema).optional(),
+      )
       .describe("Optional WHERE conditions"),
     whereClause: CodeModeOptString.describe(
       "Deprecated: Use conditions instead",

@@ -911,6 +911,7 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
     ] as const) {
       const directFn = directTools.get(toolName);
       for (const dirtyInput of [
+        Symbol("top"),
         Object.create({ table: "sales", column: "price" }),
         new Error("boom"),
         new URL("https://example.com"),
@@ -918,6 +919,9 @@ describe("Stats Tools Part 3 (Percentile & Correlation MCP Transport)", () => {
         dirtySet,
         dirtyMap,
         symObj,
+        { table: Symbol("bad"), column: "price", column1: "price", column2: "quantity" },
+        { table: "sales", column: Symbol("bad"), column1: Symbol("bad"), column2: "quantity" },
+        { table: "sales", column: "price", percentiles: [Symbol("bad")], columns: [Symbol("bad"), "quantity"] },
         protoInput,
         ctorInput,
         prototypeInput,
