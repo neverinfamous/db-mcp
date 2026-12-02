@@ -6,6 +6,10 @@ import {
   INVALID_STATS_INPUT,
   coerceDirectStatsRegistrationConditions,
 } from "./basic-count-direct-preprocess.js";
+import {
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
 import { preprocessSummaryDirectParams } from "./summary-direct-preprocess.js";
 import {
@@ -162,8 +166,16 @@ export const SummaryStatsSchema = z
   })
   .strict();
 
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 export const SummaryDirectPostPreprocessSchema = SummaryStatsSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
+  table: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Table name"),
 }).strict();
 
 /** Direct MCP handler validation schema for `sqlite_stats_summary`. */
@@ -176,7 +188,7 @@ export const SummaryStatsValidationSchema = buildValidatedPreprocessSchema(
 export const SummaryPostPreprocessSchema = SummaryStatsSchema.extend({
   ...statsTableAliasFields,
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   columns: SelectColsOptionalSchema.describe(
     "Columns to summarize (default: all numeric)",
@@ -194,7 +206,10 @@ export const SummaryPostPreprocessSchema = SummaryStatsSchema.extend({
   select: SelectColsOptionalSchema.describe("Alias for columns"),
   includeColumns: SelectColsOptionalSchema.describe("Alias for columns"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      shieldCodeModeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();

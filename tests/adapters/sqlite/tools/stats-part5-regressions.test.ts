@@ -5,7 +5,10 @@
  * - Symbol-input shielding across all `sqlite_stats_frequency` schemas
  *   (`FrequencySchema`, `FrequencyDirectPostPreprocessSchema`, `FrequencyValidationSchema`,
  *   `FrequencyPostPreprocessSchema`, `FrequencyCodeModeValidationSchema`) and
- *   `sqlite_stats_summary` handler/registration schemas without leaking `"received symbol"`
+ *   all `sqlite_stats_summary` schemas (`SummaryStatsSchema`,
+ *   `SummaryDirectPostPreprocessSchema`, `SummaryStatsValidationSchema`,
+ *   `SummaryPostPreprocessSchema`, `SummaryStatsCodeModeValidationSchema`) without
+ *   leaking `"received symbol"`
  * - Canonical `columns` (`[]`, `[123]`) and blank `schema` (`"   "`) precedence in Direct
  *   `sqlite_stats_summary` (`extractDirectSummaryDottedContext`) over `cols`/`db` aliases
  * - Native + WASM parity for `STRICT` tables with `ANY` columns (mixed numeric+text,
@@ -29,6 +32,7 @@ import {
   FrequencyPostPreprocessSchema,
   FrequencySchema,
   FrequencyValidationSchema,
+  SummaryDirectPostPreprocessSchema,
   SummaryPostPreprocessSchema,
   SummaryStatsCodeModeValidationSchema,
   SummaryStatsSchema,
@@ -137,19 +141,26 @@ describe("Stats Part 5 Regressions", () => {
 
     const summarySchemas = [
       SummaryStatsSchema,
+      SummaryDirectPostPreprocessSchema,
       SummaryStatsValidationSchema,
+      SummaryPostPreprocessSchema,
       SummaryStatsCodeModeValidationSchema,
     ] as const;
     const summaryPayloads: readonly Record<string, unknown>[] = [
       { table: sym },
+      { table: [sym] },
+      { table: new Set([sym]) },
       { tableName: sym },
       { table: "sales", schema: sym },
       { table: "sales", db: sym },
       { table: "sales", whereClause: sym },
       { table: "sales", columns: sym },
       { table: "sales", columns: [sym] },
+      { table: "sales", columns: new Set([sym]) },
       { table: "sales", cols: [sym] },
       { table: "sales", conditions: sym },
+      { table: "sales", conditions: [sym] },
+      { table: "sales", conditions: new Set([sym]) },
       {
         table: "sales",
         conditions: [{ column: sym, operator: "=", value: 1 }],
