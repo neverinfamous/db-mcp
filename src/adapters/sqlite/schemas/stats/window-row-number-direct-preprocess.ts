@@ -22,6 +22,10 @@ import {
   statsDirectNullToUndefined,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
+import {
+  shieldArraySymbols,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 import { appendOrderDirection } from "./helpers.js";
 
 export const WINDOW_DIRECTION_REGEX =
@@ -216,18 +220,24 @@ export function deriveDirectRowNumberTableFromOrderBy(
   }
 }
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArraySymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
+
 export const DirectRowNumberOffsetInt = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().int().min(0).optional(),
 );
 
 export const DirectRowNumberSelectColsSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectArraySymbols,
   z.array(z.string().trim().min(1)).min(1).optional(),
 );
 
 export const DirectWindowDirectionSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z
     .string()
     .regex(
@@ -237,11 +247,14 @@ export const DirectWindowDirectionSchema = z.preprocess(
     .optional(),
 );
 
-export const DirectWindowIdentifierSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank");
+export const DirectWindowIdentifierSchema = z.preprocess(
+  shieldSymbol,
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank"),
+);
 
 export const DIRECT_SELECT_COL_ALIAS_KEYS = [
   "columns",
@@ -311,7 +324,8 @@ export function preprocessWindowRowNumberDirectBase(raw: unknown): unknown {
       } else if (WINDOW_DIRECTION_REGEX.test(trimmed)) {
         if (
           typeof obj["orderBy"] === "string" &&
-          obj["orderBy"].trim() !== ""
+          obj["orderBy"].trim() !== "" &&
+          !isBlankIdentifierValue(obj["orderBy"])
         ) {
           obj["orderBy"] = appendOrderDirection(obj["orderBy"], trimmed);
           Reflect.deleteProperty(obj, "direction");

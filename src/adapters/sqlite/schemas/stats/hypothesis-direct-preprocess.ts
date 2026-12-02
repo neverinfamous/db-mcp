@@ -16,6 +16,10 @@ import {
   statsDirectNullToUndefined,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
+import {
+  shieldArraySymbols,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 
 export const DIRECT_HYPOTHESIS_TABLE_KEYS = [
   "table",
@@ -183,18 +187,24 @@ function stripMatchingTablePrefix(
   return normPrefix === normDerived ? split.column : val;
 }
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArraySymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
+
 export const DirectHypothesisTestTypeOptionalSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.enum(["ttest_one", "ttest_two", "chi_square"]).optional(),
 );
 
 export const DirectHypothesisNumberOptionalSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().optional(),
 );
 
 export const DirectHypothesisColumnsTupleSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectArraySymbols,
   z.array(z.string().trim().min(1)).length(2).optional(),
 );
 

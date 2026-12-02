@@ -19,6 +19,11 @@ import {
   unwrapSingleStatsValue,
 } from "./basic-count-codemode-preprocess.js";
 import {
+  shieldArraySymbols,
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
+import {
   DirectOptString,
   directSingleColumnAliasFields,
   directTableAliasFields,
@@ -106,8 +111,32 @@ export const StatsHypothesisOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArraySymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
+
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeOptString = (v: unknown): unknown =>
+  shieldSymbol(statsNullToUndefined(v));
+
+const shieldCodeModeTestType = (v: unknown): unknown =>
+  shieldSymbol(coerceHypothesisTestType(v));
+
+const shieldCodeModeColumns = (v: unknown): unknown =>
+  shieldArraySymbols(coerceHypothesisColumnsField(v));
+
+const shieldCodeModeExpectedMean = (v: unknown): unknown =>
+  shieldSymbol(coerceHypothesisExpectedMean(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 const DirectHypothesisColumnsRawSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectArraySymbols,
   z.array(z.string()).optional(),
 );
 
@@ -208,32 +237,35 @@ function applyHypothesisColumnValidation(
   }
 }
 
-const DirectHypothesisIdentifierSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank");
+const DirectHypothesisIdentifierSchema = z.preprocess(
+  shieldSymbol,
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((v) => !isBlankIdentifierValue(v), "Identifier cannot be blank"),
+);
 
 export const HypothesisDirectPostPreprocessSchema = HypothesisSchema.extend({
   table: DirectHypothesisIdentifierSchema.describe("Table name"),
   testType: z
-    .enum(["ttest_one", "ttest_two", "chi_square"])
+    .preprocess(shieldSymbol, z.enum(["ttest_one", "ttest_two", "chi_square"]))
     .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
   column: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       DirectHypothesisIdentifierSchema.optional(),
     )
     .describe("Primary column for analysis"),
   column2: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       DirectHypothesisIdentifierSchema.optional(),
     )
     .describe("Second numeric column for two-column ttest_two"),
   groupColumn: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       DirectHypothesisIdentifierSchema.optional(),
     )
     .describe(
@@ -241,7 +273,7 @@ export const HypothesisDirectPostPreprocessSchema = HypothesisSchema.extend({
     ),
   columns: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z.array(DirectHypothesisIdentifierSchema).optional(),
     )
     .describe(
@@ -249,7 +281,7 @@ export const HypothesisDirectPostPreprocessSchema = HypothesisSchema.extend({
     ),
   cols: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z.array(DirectHypothesisIdentifierSchema).optional(),
     )
     .describe("Alias for columns"),
@@ -270,38 +302,38 @@ export const HypothesisValidationSchema = buildValidatedPreprocessSchema(
 
 const HypothesisCodeModeBaseSchema = HypothesisSchema.extend({
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   testType: z
     .preprocess(
-      coerceHypothesisTestType,
+      shieldCodeModeTestType,
       z.enum(["ttest_one", "ttest_two", "chi_square"]),
     )
     .describe("Test type: 'ttest_one', 'ttest_two', or 'chi_square'"),
   column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1).optional())
+    .preprocess(shieldCodeModeString, z.string().trim().min(1).optional())
     .describe("Primary column for analysis"),
   column2: z
-    .preprocess(statsNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(shieldCodeModeOptString, z.string().trim().min(1).optional())
     .describe("Second numeric column for two-column ttest_two"),
   groupColumn: z
-    .preprocess(statsNullToUndefined, z.string().trim().min(1).optional())
+    .preprocess(shieldCodeModeOptString, z.string().trim().min(1).optional())
     .describe(
       "Grouping column for chi_square or 2-group independent ttest_two",
     ),
   columns: z
     .preprocess(
-      coerceHypothesisColumnsField,
+      shieldCodeModeColumns,
       z.array(z.string().trim().min(1)).optional(),
     )
     .describe(
       "Column tuple shorthand ([column1, column2] or [column, groupColumn])",
     ),
   expectedMean: z
-    .preprocess(coerceHypothesisExpectedMean, z.number().optional())
+    .preprocess(shieldCodeModeExpectedMean, z.number().optional())
     .describe("Expected population mean for ttest_one (default: 0)"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(shieldCodeModeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),
 })
   .strict()

@@ -174,6 +174,13 @@ describe("Stats Part 7 Regressions", () => {
           expect(msg).not.toContain("received symbol");
         }
       }
+      expect(
+        WindowRowNumberValidationSchema.safeParse({
+          table: "sales",
+          orderBy: '""',
+          direction: "DESC",
+        }).success,
+      ).toBe(false);
     });
   });
 
@@ -395,6 +402,39 @@ describe("Stats Part 7 Regressions", () => {
       });
       expect(blankRnOrder["success"]).toBe(false);
       expect(blankRnOrder["code"]).toBe("VALIDATION_ERROR");
+
+      const blankQuotedOrderWithDir = await callMcp(
+        "sqlite_window_row_number",
+        {
+          table: "items",
+          orderBy: '""',
+          direction: "DESC",
+        },
+      );
+      expect(blankQuotedOrderWithDir["success"]).toBe(false);
+      expect(blankQuotedOrderWithDir["code"]).toBe("VALIDATION_ERROR");
+      expect(String(blankQuotedOrderWithDir["error"] ?? "")).toContain(
+        "Identifier cannot be blank",
+      );
+
+      const sharedWinTool = createWindowRowNumberTool(asSqliteAdapter(adapter));
+      const sharedBlankQuotedWithDir = await sharedWinTool.handler(
+        {
+          table: "items",
+          orderBy: '""',
+          direction: "DESC",
+        },
+        { timestamp: new Date(), requestId: "reg-shared-blank-quot-dir" },
+      );
+      expect(
+        isRecord(sharedBlankQuotedWithDir) &&
+          sharedBlankQuotedWithDir["success"],
+      ).toBe(false);
+      expect(
+        isRecord(sharedBlankQuotedWithDir)
+          ? sharedBlankQuotedWithDir["code"]
+          : "",
+      ).toBe("VALIDATION_ERROR");
     });
   });
 });
