@@ -4,11 +4,13 @@
 
 import { isSetLike } from "../schema-container-guards.js";
 
+/** Convert JSON `null` to `undefined` and shield Symbols from Zod `"received symbol"` leaks. */
 export const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null ? undefined : typeof val === "symbol" ? NaN : val;
 
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol") return NaN;
   if (isSetLike(val)) {
     val = Array.from(val);
   }

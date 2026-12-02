@@ -195,6 +195,18 @@ describe("Performance Tools Part 1 (Explain Query & Query Cost MCP Contract)", (
           schema.parse({ query: "SELECT 1", params: nonLiteralParams }),
         ).toThrow();
       }
+
+      const regSym = schema.safeParse({
+        query: Symbol("bad"),
+        sql: Symbol("bad"),
+        statement: Symbol("bad"),
+        parameters: Symbol("bad"),
+        params: Symbol("bad"),
+      });
+      expect(regSym.success).toBe(false);
+      if (!regSym.success) {
+        expect(regSym.error.message).not.toMatch(/received symbol/i);
+      }
     }
 
     expect(ExplainQueryValidationSchema.parse(undefined)).toEqual({});
