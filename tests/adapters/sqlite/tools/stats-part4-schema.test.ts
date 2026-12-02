@@ -15,14 +15,21 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import {
+  DistinctDirectPostPreprocessSchema,
+  DistinctPostPreprocessSchema,
   DistinctValuesCodeModeValidationSchema,
   DistinctValuesSchema,
   DistinctValuesValidationSchema,
   TopNCodeModeValidationSchema,
+  TopNDirectPostPreprocessSchema,
   TopNPostPreprocessSchema,
   TopNSchema,
   TopNValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/stats.js";
+import {
+  extractDirectDistinctDottedContext,
+  extractDirectTopNDottedContext,
+} from "../../../../src/adapters/sqlite/schemas/stats/topn-distinct-direct-preprocess.js";
 import { isRecord } from "../../../../src/utils/type-guards.js";
 
 function assertNoDefaultOrNullSchema(node: unknown, path = "root"): void {
@@ -350,6 +357,30 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
         db: "main",
       }).schema,
     ).toBe("   ");
+    expect(
+      extractDirectTopNDottedContext({
+        column: "   ",
+        columnName: "sales.price",
+        schema: "   ",
+        db: "main",
+      }),
+    ).toEqual({
+      hasTable: false,
+      schemaHint: undefined,
+      dottedCol: undefined,
+    });
+    expect(
+      extractDirectDistinctDottedContext({
+        column: "   ",
+        columnName: "sales.category",
+        schema: "   ",
+        db: "main",
+      }),
+    ).toEqual({
+      hasTable: false,
+      schemaHint: undefined,
+      dottedCol: undefined,
+    });
 
     // Registration schemas reject Map/Set conditions directly
     expect(
@@ -646,5 +677,126 @@ describe("Stats Tools Part 4 (Dual Schema & Preprocess Contract)", () => {
     expect(Object.getOwnPropertyDescriptor(Object.prototype, "polluted")).toBe(
       undefined,
     );
+  });
+
+  it("shields Symbol inputs across registration, post-preprocess, and validation schemas without leaking 'received symbol'", () => {
+    const sym = Symbol("bad");
+    const topNSchemas = [
+      TopNSchema,
+      TopNDirectPostPreprocessSchema,
+      TopNValidationSchema,
+      TopNPostPreprocessSchema,
+      TopNCodeModeValidationSchema,
+    ] as const;
+    const topNPayloads: readonly Record<string, unknown>[] = [
+      { table: sym, column: "price" },
+      { tableName: sym, column: "price" },
+      { table: "sales", column: sym },
+      { table: "sales", columnName: sym },
+      { table: "sales", column: "price", schema: sym },
+      { table: "sales", column: "price", db: sym },
+      { table: "sales", column: "price", whereClause: sym },
+      { table: "sales", column: "price", n: sym },
+      { table: "sales", column: "price", top: sym },
+      { table: "sales", column: "price", orderDirection: sym },
+      { table: "sales", column: "price", direction: sym },
+      { table: "sales", column: "price", selectColumns: sym },
+      { table: "sales", column: "price", selectColumns: [sym] },
+      { table: "sales", column: "price", includeColumns: [sym] },
+      { table: "sales", column: "price", conditions: sym },
+      {
+        table: "sales",
+        column: "price",
+        conditions: [{ column: sym, operator: "=", value: 1 }],
+      },
+      {
+        table: "sales",
+        column: "price",
+        conditions: [
+          { column: "id", operator: "=", value: 1, isExpression: sym },
+        ],
+      },
+    ];
+    for (const schema of topNSchemas) {
+      for (const payload of topNPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    const distinctSchemas = [
+      DistinctValuesSchema,
+      DistinctDirectPostPreprocessSchema,
+      DistinctValuesValidationSchema,
+      DistinctPostPreprocessSchema,
+      DistinctValuesCodeModeValidationSchema,
+    ] as const;
+    const distinctPayloads: readonly Record<string, unknown>[] = [
+      { table: sym, column: "category" },
+      { tableName: sym, column: "category" },
+      { table: "sales", column: sym },
+      { table: "sales", columnName: sym },
+      { table: "sales", column: "category", schema: sym },
+      { table: "sales", column: "category", db: sym },
+      { table: "sales", column: "category", whereClause: sym },
+      { table: "sales", column: "category", limit: sym },
+      { table: "sales", column: "category", maxResults: sym },
+      { table: "sales", column: "category", conditions: sym },
+      {
+        table: "sales",
+        column: "category",
+        conditions: [{ column: sym, operator: "=", value: 1 }],
+      },
+      {
+        table: "sales",
+        column: "category",
+        conditions: [
+          { column: "id", operator: "=", value: 1, isExpression: sym },
+        ],
+      },
+    ];
+    for (const schema of distinctSchemas) {
+      for (const payload of distinctPayloads) {
+        const res = schema.safeParse(payload);
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    const cmSetRes = TopNPostPreprocessSchema.safeParse({
+      table: "sales",
+      column: "price",
+      selectColumns: new Set([sym]),
+    });
+    expect(cmSetRes.success).toBe(false);
+    if (!cmSetRes.success) {
+      expect(
+        cmSetRes.error.issues.map((i) => i.message).join("; "),
+      ).not.toMatch(/received symbol/i);
+    }
+
+    for (const topSchema of [
+      TopNValidationSchema,
+      TopNCodeModeValidationSchema,
+      DistinctValuesValidationSchema,
+      DistinctValuesCodeModeValidationSchema,
+    ] as const) {
+      const res = topSchema.safeParse(sym);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(
+          res.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+    }
   });
 });

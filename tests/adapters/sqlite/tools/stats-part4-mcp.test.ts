@@ -671,6 +671,16 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
         "INVALID_IDENTIFIER",
       ],
       [
+        "sqlite_stats_top_n",
+        { column: "   ", columnName: "products.price" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_top_n",
+        { column: "products.price", schema: "   ", db: "main" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
         "sqlite_stats_distinct",
         { table: "products.category" },
         "VALIDATION_ERROR",
@@ -708,6 +718,16 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
       [
         "sqlite_stats_distinct",
         { table: "products", column: "category", schema: "   ", db: "main" },
+        "INVALID_IDENTIFIER",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { column: "   ", columnName: "products.category" },
+        "VALIDATION_ERROR",
+      ],
+      [
+        "sqlite_stats_distinct",
+        { column: "products.category", schema: "   ", db: "main" },
         "INVALID_IDENTIFIER",
       ],
     ] as const) {
@@ -788,12 +808,14 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
       prototype: "polluted",
     };
     const symPayload = { table: "products", column: "price", [Symbol("k")]: 1 };
+    const symField = Symbol("bad");
 
     for (const toolName of [
       "sqlite_stats_top_n",
       "sqlite_stats_distinct",
     ] as const) {
       for (const dirty of [
+        symField,
         new Date(),
         Object.create({ table: "products", column: "price" }),
         new Error("boom"),
@@ -806,6 +828,16 @@ describe("Stats Tools Part 4 (Top N & Distinct MCP Transport)", () => {
         ctorPayload,
         prototypePayload,
         symPayload,
+        { table: symField, column: "price" },
+        { table: "products", column: symField },
+        {
+          table: "products",
+          column: "price",
+          n: symField,
+          limit: symField,
+          orderDirection: symField,
+          selectColumns: [symField],
+        },
       ]) {
         const directErr = await directTools.get(toolName)?.(dirty);
         const cmErr = await cmTools.get(toolName)?.(dirty);

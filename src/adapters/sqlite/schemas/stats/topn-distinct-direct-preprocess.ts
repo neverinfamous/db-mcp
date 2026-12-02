@@ -170,6 +170,17 @@ function extractDirectSingleColDottedContext(raw: unknown): {
     (k) => raw[k] !== undefined && raw[k] !== null,
   );
   const pickString = (keys: readonly string[]): string | undefined => {
+    const canonKey = keys[0];
+    if (
+      canonKey !== undefined &&
+      raw[canonKey] !== undefined &&
+      raw[canonKey] !== null
+    ) {
+      const canonVal = raw[canonKey];
+      return typeof canonVal === "string" && canonVal.trim() !== ""
+        ? canonVal
+        : undefined;
+    }
     for (const k of keys) {
       const v = raw[k];
       if (typeof v === "string" && v.trim() !== "") return v;

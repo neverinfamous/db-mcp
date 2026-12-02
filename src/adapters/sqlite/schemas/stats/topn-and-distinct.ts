@@ -27,6 +27,10 @@ import {
   statsDirectNullToUndefined,
 } from "./basic-count-direct-preprocess.js";
 import {
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
+import {
   statsNullToUndefined,
   unwrapSingleStatsValue,
 } from "./basic-count-codemode-preprocess.js";
@@ -74,16 +78,31 @@ export const StatsDistinctOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeOptString = (v: unknown): unknown =>
+  shieldSymbol(statsNullToUndefined(v));
+
+const shieldCodeModeNumber = (v: unknown): unknown =>
+  shieldSymbol(coerceStatsNumber(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 export const DirectOptString = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.string().optional(),
 );
 export const DirectLimitInt = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().int().min(1).max(1000).optional(),
 );
 const DirectOrderDirEnum = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.enum(["asc", "desc"]).optional(),
 );
 const coerceDirectSelectColsRegistration = (v: unknown): unknown => {
@@ -102,7 +121,7 @@ export const DirectSelectColsArray = z.preprocess(
 );
 
 export const CodeModeOptString = z.preprocess(
-  statsNullToUndefined,
+  shieldCodeModeOptString,
   z.string().optional(),
 );
 
@@ -167,7 +186,7 @@ export const statsSingleColumnAliasFields = {
 export const statsWhereFields = directWhereFields;
 
 export const LimitIntOptionalSchema = z.preprocess(
-  coerceStatsNumber,
+  shieldCodeModeNumber,
   z.number().int().min(1).max(1000).optional(),
 );
 
@@ -227,17 +246,21 @@ export const TopNSchema = z
   .strict();
 
 export const TopNDirectPostPreprocessSchema = TopNSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to rank"),
+  table: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Column to rank"),
   n: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       z.number().int().min(1).max(1000).optional().default(10),
     )
     .describe("Number of top values (1-1000, default: 10)"),
   orderDirection: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       z.enum(["asc", "desc"]).optional().default("desc"),
     )
     .describe("Order direction: 'asc' or 'desc' (default: 'desc')"),
@@ -254,14 +277,14 @@ export const TopNPostPreprocessSchema = TopNSchema.extend({
   ...statsTableAliasFields,
   ...statsSingleColumnAliasFields,
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Column to rank"),
   n: z
     .preprocess(
-      coerceStatsNumber,
+      shieldCodeModeNumber,
       z.number().int().min(1).max(1000).optional().default(10),
     )
     .describe("Number of top values (1-1000, default: 10)"),
@@ -295,7 +318,10 @@ export const TopNPostPreprocessSchema = TopNSchema.extend({
   columnNames: SelectColsOptionalSchema.describe("Alias for selectColumns"),
   selectColumn: SelectColsOptionalSchema.describe("Alias for selectColumns"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      shieldCodeModeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();
@@ -332,11 +358,15 @@ export const DistinctValuesSchema = z
   .strict();
 
 export const DistinctDirectPostPreprocessSchema = DistinctValuesSchema.extend({
-  table: z.string().trim().min(1).describe("Table name"),
-  column: z.string().trim().min(1).describe("Column to get distinct values"),
+  table: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Table name"),
+  column: z
+    .preprocess(shieldSymbol, z.string().trim().min(1))
+    .describe("Column to get distinct values"),
   limit: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       z.number().int().min(1).max(1000).optional().default(100),
     )
     .describe(
@@ -355,14 +385,14 @@ export const DistinctPostPreprocessSchema = DistinctValuesSchema.extend({
   ...statsTableAliasFields,
   ...statsSingleColumnAliasFields,
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   column: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Column to get distinct values"),
   limit: z
     .preprocess(
-      coerceStatsNumber,
+      shieldCodeModeNumber,
       z.number().int().min(1).max(1000).optional().default(100),
     )
     .describe(
@@ -375,7 +405,10 @@ export const DistinctPostPreprocessSchema = DistinctValuesSchema.extend({
   maxResults: LimitIntOptionalSchema.describe("Alias for limit"),
   maxRows: LimitIntOptionalSchema.describe("Alias for limit"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(
+      shieldCodeModeConditions,
+      z.array(WhereConditionSchema).optional(),
+    )
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();

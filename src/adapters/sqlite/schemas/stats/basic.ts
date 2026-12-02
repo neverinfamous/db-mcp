@@ -18,6 +18,7 @@ import {
   DirectSelectColsArray,
   directTableAliasFields,
   directWhereFields,
+  DistinctDirectPostPreprocessSchema,
   DistinctPostPreprocessSchema,
   DistinctValuesCodeModeValidationSchema,
   DistinctValuesSchema,
@@ -33,6 +34,7 @@ import {
   StatsTopNOutputSchema,
   statsTableAliasFields,
   TopNCodeModeValidationSchema,
+  TopNDirectPostPreprocessSchema,
   TopNPostPreprocessSchema,
   TopNSchema,
   TopNValidationSchema,
@@ -78,6 +80,7 @@ export {
 
 export {
   coerceSelectColumns,
+  DistinctDirectPostPreprocessSchema,
   DistinctPostPreprocessSchema,
   DistinctValuesCodeModeValidationSchema,
   DistinctValuesSchema,
@@ -94,6 +97,7 @@ export {
   StatsDistinctOutputSchema,
   StatsTopNOutputSchema,
   TopNCodeModeValidationSchema,
+  TopNDirectPostPreprocessSchema,
   TopNPostPreprocessSchema,
   TopNSchema,
   TopNValidationSchema,
