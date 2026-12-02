@@ -39,10 +39,24 @@ export function rejectBlankStringChecks(
   data: Record<string, unknown>,
   ctx: z.RefinementCtx,
   checks: readonly SchemaBlankStringCheck[],
+  min1Keys?: ReadonlySet<string>,
 ): void {
   for (const { keys, message } of checks) {
     for (const k of keys) {
-      if (data[k] !== undefined && isBlankIdentifierValue(data[k])) {
+      const val = data[k];
+      if (val === undefined) {
+        continue;
+      }
+      // [INVARIANT] Skip zero-length strings for canonical fields that already
+      // enforce `.min(1, ...)` on the post-preprocess schema so `""` never duplicates.
+      if (
+        min1Keys?.has(k) === true &&
+        typeof val === "string" &&
+        val.length === 0
+      ) {
+        continue;
+      }
+      if (isBlankIdentifierValue(val)) {
         ctx.addIssue({ code: "custom", path: [k], message });
       }
     }

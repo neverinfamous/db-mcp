@@ -19,6 +19,7 @@ import {
   CreateIndexSchema,
   CreateIndexValidationSchema,
   CreateIndexCodeModeValidationSchema,
+  DropIndexValidationSchema,
   GetIndexesSchema,
   GetIndexesValidationSchema,
   GetIndexesCodeModeValidationSchema,
@@ -711,6 +712,30 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
       },
       {
         tool: "sqlite_create_index",
+        args: { indexName: "", table: "orders", columns: ["status"] },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: { name: "", table: "orders", columns: ["status"] },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: { indexName: "idx_empty_tbl", table: "", columns: ["status"] },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
+        args: {
+          indexName: "idx_empty_tbl_alias",
+          tableName: "",
+          columns: ["status"],
+        },
+        expectedCode: "VALIDATION_ERROR",
+      },
+      {
+        tool: "sqlite_create_index",
         args: {},
         expectedCode: "VALIDATION_ERROR",
       },
@@ -765,6 +790,24 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
           "columns: At least one column is required to create an index",
         );
       }
+      if (c.args["indexName"] === "" || c.args["name"] === "") {
+        expect(res["error"]).toBe("indexName: Index name cannot be empty");
+      }
+      if (c.args["table"] === "" || c.args["tableName"] === "") {
+        expect(res["error"]).toBe("table: Table name cannot be empty");
+      }
+    }
+
+    const emptyDropParsed = DropIndexValidationSchema.safeParse({
+      indexName: "",
+      schema: "main",
+    });
+    expect(emptyDropParsed.success).toBe(false);
+    if (!emptyDropParsed.success) {
+      expect(emptyDropParsed.error.issues).toHaveLength(1);
+      expect(emptyDropParsed.error.issues[0]?.message).toBe(
+        "Index name cannot be empty",
+      );
     }
 
     for (const nonPlain of [
