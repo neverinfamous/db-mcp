@@ -190,6 +190,21 @@ describe("Analysis Tools", () => {
       };
       expect(blankAliasRes.success).toBe(true);
     });
+
+    it("should reject vacuum when context.readonly is true without executing writes", async () => {
+      const adapter = createMockAdapter();
+      const tool = createVacuumTool(adapter);
+
+      const res = await tool.handler({}, { ...mockContext, readonly: true });
+      expect(res).toMatchObject({
+        success: false,
+        code: "CODEMODE_READONLY_VIOLATION",
+        category: "permission",
+        recoverable: false,
+      });
+      expect(adapter.executeWriteQuery).not.toHaveBeenCalled();
+      expect(adapter.executeQuery).not.toHaveBeenCalled();
+    });
   });
 });
 

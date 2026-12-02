@@ -309,9 +309,24 @@ describe("sqlite_vacuum & sqlite_list_virtual_tables Pass 3 adversarial hardenin
       const nativeBindings = makeBindings(nativeAdapter);
       const wasmBindings = makeBindings(wasmAdapter);
       for (const target of [
-        { client: nativeClient, ...nativeBindings, expectedCount: 1 },
-        { client: wasmClient, ...wasmBindings, expectedCount: 0 },
+        { client: nativeClient, adapter: nativeAdapter, ...nativeBindings, expectedCount: 1 },
+        { client: wasmClient, adapter: wasmAdapter, ...wasmBindings, expectedCount: 0 },
       ]) {
+        const vacTool = target.adapter
+          .getToolDefinitions()
+          .find((t) => t.name === "sqlite_vacuum");
+        expect(vacTool).toBeDefined();
+        expect(
+          await vacTool?.handler(
+            {},
+            { timestamp: new Date(), requestId: "p3-ro-ctx", readonly: true },
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "CODEMODE_READONLY_VIOLATION",
+          category: "permission",
+          recoverable: false,
+        });
         await runInReadonlyContext(async () => {
           expect(await target.roAdmin.vacuum()).toMatchObject({ success: false, code: "CODEMODE_READONLY_VIOLATION" });
           if (typeof target.roTop["vacuum"] === "function") {

@@ -8,6 +8,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { admin } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
@@ -109,6 +110,7 @@ async function handleVacuum(
   let normalizedSchema: string | undefined;
   try {
     ({ input, normalizedSchema } = parseVacuumInput(params, isCodeMode));
+    assertWriteAllowedInContext("sqlite_vacuum", context.readonly);
   } catch (error: unknown) {
     return formatHandlerError(error);
   }
