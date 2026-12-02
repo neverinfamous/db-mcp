@@ -8,6 +8,10 @@ import { isSetLike } from "../schema-container-guards.js";
 export const nullToUndefined = (val: unknown): unknown =>
   val === null ? undefined : typeof val === "symbol" ? NaN : val;
 
+/** Shield raw `Symbol` values on typed Zod slots so Zod never leaks `"received symbol"`. */
+export const shieldSymbolInput = (val: unknown): unknown =>
+  typeof val === "symbol" ? NaN : val;
+
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (typeof val === "symbol") return NaN;
@@ -46,6 +50,7 @@ export const coerceNumber = (val: unknown): unknown => {
 
 export const coerceScalarNumber = (val: unknown): unknown => {
   if (val === null || val === undefined) return undefined;
+  if (typeof val === "symbol") return NaN;
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
@@ -72,6 +77,7 @@ export const coerceScalarNumber = (val: unknown): unknown => {
 
 export const coerceScalarBoolean = (val: unknown): unknown => {
   if (val === null || val === undefined) return undefined;
+  if (typeof val === "symbol") return NaN;
   if (typeof val === "boolean") return val;
   if (typeof val === "number") {
     if (val === 1) return true;
@@ -104,6 +110,7 @@ export const coerceScalarBoolean = (val: unknown): unknown => {
 
 export const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol") return NaN;
   if (isSetLike(val)) {
     val = Array.from(val);
   }

@@ -6,6 +6,7 @@ import {
   coerceBoolean,
   coerceNumber,
   nullToUndefined,
+  shieldSymbolInput,
 } from "./queries-and-indexes.js";
 import {
   INVALID_ANOMALY_DIRECT_INPUT,
@@ -27,91 +28,83 @@ import {
 // Performance Detector Inputs
 // =============================================================================
 
-const riskLimitAliasField = z
-  .preprocess(nullToUndefined, z.number().int().min(1).max(500).optional())
-  .describe("Alias for limit");
+const regRiskLimitBase = z.preprocess(
+  nullToUndefined,
+  z.number().int().min(1).max(500).optional(),
+);
+const regRiskBoolBase = z.preprocess(nullToUndefined, z.boolean().optional());
+const directPostLimitBase = z.preprocess(
+  shieldSymbolInput,
+  z.number().int().min(1).max(500).optional(),
+);
+const directPostBoolBase = z.preprocess(
+  shieldSymbolInput,
+  z.boolean().optional(),
+);
+const cmRiskLimitBase = z.preprocess(
+  coerceNumber,
+  z.number().int().min(1).max(500).optional(),
+);
+const cmRiskBoolBase = z.preprocess(coerceBoolean, z.boolean().optional());
 
 const riskDirectAliasFields = {
-  maxTables: riskLimitAliasField,
-  maxResults: riskLimitAliasField,
-  maxRows: riskLimitAliasField,
-  excludeSystemTables: z
-    .preprocess(nullToUndefined, z.boolean().optional())
-    .describe("Exclude SpatiaLite system tables (default: true)"),
-  excludeSystem: z
-    .preprocess(nullToUndefined, z.boolean().optional())
-    .describe("Alias for excludeSystemTables"),
-  includeSystemTables: z
-    .preprocess(nullToUndefined, z.boolean().optional())
-    .describe("Inverted alias for excludeSystemTables"),
-  includeSystem: z
-    .preprocess(nullToUndefined, z.boolean().optional())
-    .describe("Inverted alias for excludeSystemTables"),
-  includeZeroRisk: z
-    .preprocess(nullToUndefined, z.boolean().optional())
-    .describe("Include tables with 0 risk score (default: false)"),
-  includeZero: z
-    .preprocess(nullToUndefined, z.boolean().optional())
-    .describe("Alias for includeZeroRisk"),
+  maxTables: regRiskLimitBase.describe("Alias for limit"),
+  maxResults: regRiskLimitBase.describe("Alias for limit"),
+  maxRows: regRiskLimitBase.describe("Alias for limit"),
+  excludeSystemTables: regRiskBoolBase.describe(
+    "Exclude SpatiaLite system tables (default: true)",
+  ),
+  excludeSystem: regRiskBoolBase.describe("Alias for excludeSystemTables"),
+  includeSystemTables: regRiskBoolBase.describe(
+    "Inverted alias for excludeSystemTables",
+  ),
+  includeSystem: regRiskBoolBase.describe(
+    "Inverted alias for excludeSystemTables",
+  ),
+  includeZeroRisk: regRiskBoolBase.describe(
+    "Include tables with 0 risk score (default: false)",
+  ),
+  includeZero: regRiskBoolBase.describe("Alias for includeZeroRisk"),
 };
 
 const riskDirectPostAliasFields = {
-  maxTables: z.number().int().min(1).max(500).optional().describe("Alias for limit"),
-  maxResults: z.number().int().min(1).max(500).optional().describe("Alias for limit"),
-  maxRows: z.number().int().min(1).max(500).optional().describe("Alias for limit"),
-  excludeSystemTables: z
-    .boolean()
-    .optional()
-    .describe("Exclude SpatiaLite system tables (default: true)"),
-  excludeSystem: z
-    .boolean()
-    .optional()
-    .describe("Alias for excludeSystemTables"),
-  includeSystemTables: z
-    .boolean()
-    .optional()
-    .describe("Inverted alias for excludeSystemTables"),
-  includeSystem: z
-    .boolean()
-    .optional()
-    .describe("Inverted alias for excludeSystemTables"),
+  maxTables: directPostLimitBase.describe("Alias for limit"),
+  maxResults: directPostLimitBase.describe("Alias for limit"),
+  maxRows: directPostLimitBase.describe("Alias for limit"),
+  excludeSystemTables: directPostBoolBase.describe(
+    "Exclude SpatiaLite system tables (default: true)",
+  ),
+  excludeSystem: directPostBoolBase.describe("Alias for excludeSystemTables"),
+  includeSystemTables: directPostBoolBase.describe(
+    "Inverted alias for excludeSystemTables",
+  ),
+  includeSystem: directPostBoolBase.describe(
+    "Inverted alias for excludeSystemTables",
+  ),
   includeZeroRisk: z
-    .boolean()
-    .optional()
-    .default(false)
+    .preprocess(shieldSymbolInput, z.boolean().optional().default(false))
     .describe("Include tables with 0 risk score (default: false)"),
-  includeZero: z
-    .boolean()
-    .optional()
-    .describe("Alias for includeZeroRisk"),
+  includeZero: directPostBoolBase.describe("Alias for includeZeroRisk"),
 };
 
-const riskCodeModeLimitAliasField = z
-  .preprocess(coerceNumber, z.number().int().min(1).max(500).optional())
-  .describe("Alias for limit");
-
 const riskCodeModeBoolFields = {
-  maxTables: riskCodeModeLimitAliasField,
-  maxResults: riskCodeModeLimitAliasField,
-  maxRows: riskCodeModeLimitAliasField,
-  excludeSystemTables: z
-    .preprocess(coerceBoolean, z.boolean().optional())
-    .describe("Exclude SpatiaLite system tables (default: true)"),
-  excludeSystem: z
-    .preprocess(coerceBoolean, z.boolean().optional())
-    .describe("Alias for excludeSystemTables"),
-  includeSystemTables: z
-    .preprocess(coerceBoolean, z.boolean().optional())
-    .describe("Inverted alias for excludeSystemTables"),
-  includeSystem: z
-    .preprocess(coerceBoolean, z.boolean().optional())
-    .describe("Inverted alias for excludeSystemTables"),
-  includeZeroRisk: z
-    .preprocess(coerceBoolean, z.boolean().optional())
-    .describe("Include tables with 0 risk score (default: false)"),
-  includeZero: z
-    .preprocess(coerceBoolean, z.boolean().optional())
-    .describe("Alias for includeZeroRisk"),
+  maxTables: cmRiskLimitBase.describe("Alias for limit"),
+  maxResults: cmRiskLimitBase.describe("Alias for limit"),
+  maxRows: cmRiskLimitBase.describe("Alias for limit"),
+  excludeSystemTables: cmRiskBoolBase.describe(
+    "Exclude SpatiaLite system tables (default: true)",
+  ),
+  excludeSystem: cmRiskBoolBase.describe("Alias for excludeSystemTables"),
+  includeSystemTables: cmRiskBoolBase.describe(
+    "Inverted alias for excludeSystemTables",
+  ),
+  includeSystem: cmRiskBoolBase.describe(
+    "Inverted alias for excludeSystemTables",
+  ),
+  includeZeroRisk: cmRiskBoolBase.describe(
+    "Include tables with 0 risk score (default: false)",
+  ),
+  includeZero: cmRiskBoolBase.describe("Alias for includeZeroRisk"),
 };
 
 // [INVARIANT] Keep registration schemas as top-level ZodObject (.strict()) without
@@ -119,9 +112,7 @@ const riskCodeModeBoolFields = {
 // properties and additionalProperties: false, and Direct MCP validates literal types.
 export const DetectSchemaRisksSchema = z
   .object({
-    limit: z
-      .preprocess(nullToUndefined, z.number().int().min(1).max(500).optional())
-      .describe("Maximum tables to analyze (default: 50)"),
+    limit: regRiskLimitBase.describe("Maximum tables to analyze (default: 50)"),
     ...riskDirectAliasFields,
   })
   .strict();
@@ -130,12 +121,10 @@ export const DetectSchemaRisksSchema = z
 export const DetectSchemaRisksDirectPostPreprocessSchema = z
   .object({
     limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(500)
-      .optional()
-      .default(50)
+      .preprocess(
+        shieldSymbolInput,
+        z.number().int().min(1).max(500).optional().default(50),
+      )
       .describe("Maximum tables to analyze (default: 50)"),
     ...riskDirectPostAliasFields,
   })
@@ -314,9 +303,7 @@ export type DetectAnomaliesInput = z.infer<typeof DetectAnomaliesValidationSchem
 
 export const DetectBloatSchema = z
   .object({
-    limit: z
-      .preprocess(nullToUndefined, z.number().int().min(1).max(500).optional())
-      .describe("Maximum tables to analyze (default: 25)"),
+    limit: regRiskLimitBase.describe("Maximum tables to analyze (default: 25)"),
     ...riskDirectAliasFields,
   })
   .strict();
@@ -325,12 +312,10 @@ export const DetectBloatSchema = z
 export const DetectBloatDirectPostPreprocessSchema = z
   .object({
     limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(500)
-      .optional()
-      .default(25)
+      .preprocess(
+        shieldSymbolInput,
+        z.number().int().min(1).max(500).optional().default(25),
+      )
       .describe("Maximum tables to analyze (default: 25)"),
     ...riskDirectPostAliasFields,
   })

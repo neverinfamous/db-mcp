@@ -21,6 +21,7 @@ import {
   coerceScalarBoolean,
   coerceScalarNumber,
   nullToUndefined,
+  shieldSymbolInput,
 } from "./queries-coercion.js";
 
 export {
@@ -29,6 +30,7 @@ export {
   coerceScalarBoolean,
   coerceScalarNumber,
   nullToUndefined,
+  shieldSymbolInput,
 };
 
 // =============================================================================

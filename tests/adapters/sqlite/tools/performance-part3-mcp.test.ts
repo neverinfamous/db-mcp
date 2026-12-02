@@ -31,6 +31,7 @@ import { NativeSqliteAdapter } from "../../../../src/adapters/sqlite-native/nati
 import type { SqliteAdapter as SqliteAdapterType } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { applyErrorPatch } from "../../../../src/server/patches.js";
 import { clearToolScopes } from "../../../../src/auth/scopes/enforcement.js";
+import { createSqliteApi } from "../../../../src/codemode/api.js";
 import { collectVirtualAndShadowTables } from "../../../../src/adapters/sqlite/tools/introspection/diagnostics/helpers.js";
 import {
   createTestAdapter,
@@ -981,6 +982,63 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
     }
   });
 
+  it("shields Symbol inputs across all registration, post-preprocess, and validation schemas without leaking 'received symbol'", () => {
+    const allFieldKeys = [
+      "limit",
+      "maxTables",
+      "maxResults",
+      "maxRows",
+      "excludeSystemTables",
+      "excludeSystem",
+      "includeSystemTables",
+      "includeSystem",
+      "includeZeroRisk",
+      "includeZero",
+    ] as const;
+
+    const schemas = [
+      DetectBloatSchema,
+      DetectBloatDirectPostPreprocessSchema,
+      DetectBloatValidationSchema,
+      DetectBloatCodeModePostPreprocessSchema,
+      DetectBloatCodeModeValidationSchema,
+      DetectSchemaRisksSchema,
+      DetectSchemaRisksDirectPostPreprocessSchema,
+      DetectSchemaRisksValidationSchema,
+      DetectSchemaRisksCodeModePostPreprocessSchema,
+      DetectSchemaRisksCodeModeValidationSchema,
+    ] as const;
+
+    for (const schema of schemas) {
+      for (const key of allFieldKeys) {
+        const res = schema.safeParse({ [key]: Symbol("bad") });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const cmSchema of [
+      DetectBloatCodeModePostPreprocessSchema,
+      DetectSchemaRisksCodeModePostPreprocessSchema,
+    ] as const) {
+      for (const wrappedSym of [[Symbol("bad")], new Set([Symbol("bad")])]) {
+        for (const key of ["limit", "includeZeroRisk", "excludeSystemTables"]) {
+          const res = cmSchema.safeParse({ [key]: wrappedSym });
+          expect(res.success).toBe(false);
+          if (!res.success) {
+            expect(
+              res.error.issues.map((i) => i.message).join("; "),
+            ).not.toMatch(/received symbol/i);
+          }
+        }
+      }
+    }
+  });
+
   describe.each<BackendKind>(["native", "wasm"])(
     "E2E McpServer + InMemoryTransport (%s)",
     (backend) => {
@@ -1028,6 +1086,15 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
             "INSERT INTO wor_items VALUES ('a', '1')",
           );
           await backendAdapter.executeWriteQuery(
+            'CREATE TABLE "dot.tbl" ("my.col" TEXT)',
+          );
+          await backendAdapter.executeWriteQuery(
+            "CREATE TABLE child_partial_fk (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent_ref(id))",
+          );
+          await backendAdapter.executeWriteQuery(
+            "CREATE INDEX idx_partial_p ON child_partial_fk(parent_id) WHERE parent_id IS NOT NULL",
+          );
+          await backendAdapter.executeWriteQuery(
             "CREATE TABLE spatial_ref_sys (srid INTEGER PRIMARY KEY, auth_name TEXT)",
           );
 
@@ -1038,7 +1105,7 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
             }),
           );
           expect(bloatRes["success"]).toBe(true);
-          expect(bloatRes["totalAnalyzed"]).toBe(3);
+          expect(bloatRes["totalAnalyzed"]).toBe(5);
           const bloatTables = Array.isArray(bloatRes["tables"])
             ? bloatRes["tables"].filter(isRecord)
             : [];
@@ -1047,15 +1114,21 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
           );
           expect(bloatChild?.["rowCount"]).toBe(2);
           expect(Number(bloatChild?.["sizeBytes"])).toBeGreaterThan(0);
+          expect(bloatTables.some((t) => t["name"] === "dot.tbl")).toBe(true);
 
           const bloatWithSys = extractToolPayload(
             await backendClient.callTool({
               name: "sqlite_detect_bloat_risk",
-              arguments: { excludeSystemTables: false, includeZeroRisk: true },
+              arguments: { includeSystem: true, includeZero: true, maxRows: 2 },
             }),
           );
           expect(bloatWithSys["success"]).toBe(true);
-          expect(bloatWithSys["totalAnalyzed"]).toBe(4);
+          expect(bloatWithSys["totalAnalyzed"]).toBe(6);
+          expect(
+            Array.isArray(bloatWithSys["tables"])
+              ? bloatWithSys["tables"].length
+              : 0,
+          ).toBe(2);
 
           const risksRes = extractToolPayload(
             await backendClient.callTool({
@@ -1064,7 +1137,7 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
             }),
           );
           expect(risksRes["success"]).toBe(true);
-          expect(risksRes["totalAnalyzed"]).toBe(3);
+          expect(risksRes["totalAnalyzed"]).toBe(5);
           const riskTables = Array.isArray(risksRes["tables"])
             ? risksRes["tables"].filter(isRecord)
             : [];
@@ -1072,18 +1145,73 @@ describe("Performance Tools Part 3 (Detect Bloat Risk & Detect Schema Risks MCP 
             (t) => t["name"] === "child_unindexed",
           );
           expect(riskChild?.["unindexedForeignKeys"]).toEqual(["parent_id"]);
+          const riskPartial = riskTables.find(
+            (t) => t["name"] === "child_partial_fk",
+          );
+          expect(riskPartial?.["unindexedForeignKeys"]).toEqual(["parent_id"]);
+          const riskDot = riskTables.find((t) => t["name"] === "dot.tbl");
+          expect(riskDot?.["hasPrimaryKey"]).toBe(false);
+
+          const risksNonZeroOnly = extractToolPayload(
+            await backendClient.callTool({
+              name: "sqlite_detect_schema_risks",
+              arguments: { includeZeroRisk: false },
+            }),
+          );
+          const nonZeroTables = Array.isArray(risksNonZeroOnly["tables"])
+            ? risksNonZeroOnly["tables"].filter(isRecord)
+            : [];
+          expect(
+            nonZeroTables.every((t) => Number(t["riskScore"]) > 0),
+          ).toBe(true);
+          expect(
+            nonZeroTables.some((t) => t["name"] === "parent_ref"),
+          ).toBe(false);
 
           for (const toolName of [
             "sqlite_detect_bloat_risk",
             "sqlite_detect_schema_risks",
           ]) {
-            const errRes = await backendClient.callTool({
-              name: toolName,
-              arguments: { limit: "2" as unknown as number },
-            });
-            expect(errRes.isError).toBe(true);
-            expect(extractToolPayload(errRes)["code"]).toBe("VALIDATION_ERROR");
+            for (const badArgs of [
+              { limit: "2" },
+              { includeZeroRisk: "true" },
+              { max_results: 2 },
+            ]) {
+              const errRes = await backendClient.callTool({
+                name: toolName,
+                arguments: badArgs,
+              });
+              expect(errRes.isError).toBe(true);
+              expect(extractToolPayload(errRes)["code"]).toBe(
+                "VALIDATION_ERROR",
+              );
+            }
           }
+
+          const api = createSqliteApi(backendAdapter.getToolDefinitions(), {
+            scopes: ["read", "write", "admin"],
+            timestamp: new Date(),
+            requestId: `perf3-${backend}-cm`,
+          });
+          const cmBloat = await api.performance.detectBloatRisk(
+            "2",
+            "yes",
+            "off",
+          );
+          expect(isRecord(cmBloat) && cmBloat["success"]).toBe(true);
+          expect(isRecord(cmBloat) ? cmBloat["totalAnalyzed"] : undefined).toBe(
+            6,
+          );
+          const cmRisks = await api.performance.detectSchemaRisks({
+            max_results: "2",
+            include_zero_risk: "on",
+          });
+          expect(isRecord(cmRisks) && cmRisks["success"]).toBe(true);
+          expect(
+            isRecord(cmRisks) && Array.isArray(cmRisks["tables"])
+              ? cmRisks["tables"].length
+              : 0,
+          ).toBe(2);
         } finally {
           clearToolScopes();
           await backendClient.close();
