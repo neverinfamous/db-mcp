@@ -19,10 +19,14 @@ import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import {
   AlterTableSchema,
+  AlterTableDirectPostPreprocessSchema,
   AlterTableValidationSchema,
+  AlterTableCodeModePostPreprocessSchema,
   AlterTableCodeModeValidationSchema,
   ListConstraintsSchema,
+  ListConstraintsDirectPostPreprocessSchema,
   ListConstraintsValidationSchema,
+  ListConstraintsCodeModePostPreprocessSchema,
   ListConstraintsCodeModeValidationSchema,
 } from "../../../../src/adapters/sqlite/schemas/schema.js";
 import { SqliteAdapter } from "../../../../src/adapters/sqlite/sqlite-adapter.js";
@@ -1026,10 +1030,14 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
       const mcpRes = await callMcp("sqlite_list_constraints", blankArgs);
       expect(mcpRes["success"], `list_constraints ${JSON.stringify(blankArgs)}`).toBe(false);
       expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      if (blankArgs["table"] === "") {
+        expect(mcpRes["error"]).toBe("table: Table name cannot be empty");
+      }
       expect(ListConstraintsValidationSchema.safeParse(blankArgs).success).toBe(false);
     }
 
     const blankAlterOverrides: Record<string, unknown>[] = [
+      { table: "", operation: "drop_column", column: "qty" },
       { table: "", tableName: "member_scores", operation: "drop_column", column: "qty" },
       { table: "   ", tableName: "member_scores", operation: "drop_column", column: "qty" },
       { table: '""', tableName: "member_scores", operation: "drop_column", column: "qty" },
@@ -1049,6 +1057,9 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
       const mcpRes = await callMcp("sqlite_alter_table", blankArgs);
       expect(mcpRes["success"], `alter_table ${JSON.stringify(blankArgs)}`).toBe(false);
       expect(mcpRes["code"]).toBe("VALIDATION_ERROR");
+      if (blankArgs["table"] === "") {
+        expect(mcpRes["error"]).toBe("table: Table name cannot be empty");
+      }
       expect(AlterTableValidationSchema.safeParse(blankArgs).success).toBe(false);
     }
 
@@ -1077,6 +1088,192 @@ describe("Schema Tools Part 6 (List Constraints & Alter Table MCP Contract)", ()
     expect(validBlankAliasAlter["success"]).toBe(true);
     expect(String(validBlankAliasAlter["sql"])).toContain("DEFAULT ''");
     expect(String(validBlankAliasAlter["sql"])).not.toContain("fallback");
+  });
+
+  it("shields Symbol inputs across all ListConstraints and AlterTable registration, post-preprocess, and validation schemas without leaking 'received symbol'", async () => {
+    const lcKeys = [
+      "table",
+      "tableName",
+      "name",
+      "tbl",
+      "target",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ] as const;
+
+    const lcSchemas = [
+      ListConstraintsSchema,
+      ListConstraintsDirectPostPreprocessSchema,
+      ListConstraintsValidationSchema,
+      ListConstraintsCodeModePostPreprocessSchema,
+      ListConstraintsCodeModeValidationSchema,
+    ] as const;
+
+    for (const schema of lcSchemas) {
+      for (const key of lcKeys) {
+        const res = schema.safeParse({ [key]: Symbol("bad") });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    const alterTypedKeys = [
+      "table",
+      "tableName",
+      "name",
+      "tbl",
+      "target",
+      "operation",
+      "op",
+      "action",
+      "column",
+      "columnName",
+      "col",
+      "newName",
+      "newColumn",
+      "newColumnName",
+      "newTable",
+      "newTableName",
+      "to",
+      "type",
+      "dataType",
+      "columnType",
+      "nullable",
+      "notNull",
+      "schema",
+      "database",
+      "db",
+      "alias",
+    ] as const;
+
+    const alterSchemas = [
+      AlterTableSchema,
+      AlterTableDirectPostPreprocessSchema,
+      AlterTableValidationSchema,
+      AlterTableCodeModePostPreprocessSchema,
+      AlterTableCodeModeValidationSchema,
+    ] as const;
+
+    for (const schema of alterSchemas) {
+      for (const key of alterTypedKeys) {
+        const res = schema.safeParse({ [key]: Symbol("bad") });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const defKey of ["defaultValue", "default"] as const) {
+      const regRes = AlterTableSchema.safeParse({ [defKey]: Symbol("bad") });
+      if (!regRes.success) {
+        expect(
+          regRes.error.issues.map((i) => i.message).join("; "),
+        ).not.toMatch(/received symbol/i);
+      }
+
+      for (const schema of [
+        AlterTableDirectPostPreprocessSchema,
+        AlterTableValidationSchema,
+        AlterTableCodeModePostPreprocessSchema,
+        AlterTableCodeModeValidationSchema,
+      ] as const) {
+        const res = schema.safeParse({
+          table: "member_scores",
+          operation: "add_column",
+          column: "sym_def",
+          type: "TEXT",
+          [defKey]: Symbol("bad"),
+        });
+        expect(res.success).toBe(false);
+        if (!res.success) {
+          expect(
+            res.error.issues.map((i) => i.message).join("; "),
+          ).not.toMatch(/received symbol/i);
+        }
+      }
+    }
+
+    for (const cmPostSchema of [
+      AlterTableCodeModePostPreprocessSchema,
+    ] as const) {
+      for (const opKey of ["operation", "op", "action"] as const) {
+        for (const wrappedSym of [[Symbol("bad")], new Set([Symbol("bad")])]) {
+          const res = cmPostSchema.safeParse({
+            table: "member_scores",
+            operation: "drop_column",
+            [opKey]: wrappedSym,
+          });
+          expect(res.success).toBe(false);
+          if (!res.success) {
+            expect(
+              res.error.issues.map((i) => i.message).join("; "),
+            ).not.toMatch(/received symbol/i);
+          }
+        }
+      }
+    }
+
+    const lcDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_list_constraints");
+    const alterDef = adapter
+      .getToolDefinitions()
+      .find((t) => t.name === "sqlite_alter_table");
+
+    const dirtySymbolInputs: unknown[] = [
+      Symbol("top"),
+      { [Symbol("k")]: "member_scores" },
+      [Symbol("arr")],
+      new Set([Symbol("set")]),
+      new Map<unknown, unknown>([[Symbol("k"), "member_scores"]]),
+      new Map<unknown, unknown>([["table", Symbol("v")]]),
+      {
+        table: "member_scores",
+        operation: "add_column",
+        column: "c",
+        type: "TEXT",
+        defaultValue: Symbol("bad"),
+      },
+      {
+        table: "member_scores",
+        operation: "add_column",
+        column: "c",
+        type: "TEXT",
+        defaultValue: [Symbol("bad")],
+      },
+    ];
+
+    for (const bad of dirtySymbolInputs) {
+      for (const toolName of ["sqlite_list_constraints", "sqlite_alter_table"]) {
+        const directRes = (await directTools.get(toolName)?.(bad)) as {
+          success: boolean;
+          code?: string;
+          error?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(directRes.code).toBe("VALIDATION_ERROR");
+        expect(directRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+
+      for (const def of [lcDef, alterDef]) {
+        const cmRes = (await def?.handler(bad, {
+          scopes: ["read", "write", "admin"],
+          isCodeMode: true,
+        } as never)) as { success: boolean; code?: string; error?: string };
+        expect(cmRes.success).toBe(false);
+        expect(cmRes.code).toBe("VALIDATION_ERROR");
+        expect(cmRes.error ?? "").not.toMatch(/received symbol/i);
+      }
+    }
   });
 });
 
@@ -1233,6 +1430,31 @@ describe.each<BackendKind>(["native", "wasm"])(
           expect(shadowedRename["success"]).toBe(false);
           expect(shadowedRename["code"]).toBe("SCHEMA_CORRUPTION");
           expect(String(shadowedRename["error"])).toContain("idx_parity_code_lower");
+
+          // Blank table errors do not duplicate across Direct MCP on either backend
+          const blankLc = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_list_constraints",
+              arguments: { table: "" },
+            }),
+          );
+          expect(blankLc["success"]).toBe(false);
+          expect(blankLc["code"]).toBe("VALIDATION_ERROR");
+          expect(blankLc["error"]).toBe("table: Table name cannot be empty");
+
+          const blankAlter = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_alter_table",
+              arguments: {
+                table: "",
+                operation: "drop_column",
+                column: "val",
+              },
+            }),
+          );
+          expect(blankAlter["success"]).toBe(false);
+          expect(blankAlter["code"]).toBe("VALIDATION_ERROR");
+          expect(blankAlter["error"]).toBe("table: Table name cannot be empty");
         } finally {
           await client.close();
           await server.close();

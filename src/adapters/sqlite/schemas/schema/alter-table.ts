@@ -5,7 +5,11 @@ import {
   type SchemaBlankStringCheck,
 } from "../../../../utils/zod-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
-import { coerceNullBoolean, nullToUndefined } from "./tables-preprocess.js";
+import {
+  coerceNullBoolean,
+  nullToUndefined,
+  shieldSymbolInput,
+} from "./tables-preprocess.js";
 import {
   normalizeNullAlterOperation,
   normalizeOperation,
@@ -169,20 +173,36 @@ const ALTER_TABLE_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
   },
 ];
 
+const ALTER_TABLE_MIN1_KEYS: ReadonlySet<string> = new Set(["table"]);
+
+const NoSymbolDefaultValueSchema = z
+  .unknown()
+  .refine((v) => typeof v !== "symbol", "Invalid default value")
+  .optional();
+
 function rejectBlankAlterTableIdentifiers(
   data: Record<string, unknown>,
   ctx: z.RefinementCtx,
 ): void {
-  rejectBlankStringChecks(data, ctx, ALTER_TABLE_STRING_CHECKS);
+  rejectBlankStringChecks(
+    data,
+    ctx,
+    ALTER_TABLE_STRING_CHECKS,
+    ALTER_TABLE_MIN1_KEYS,
+  );
 }
 
 /** Strict Direct MCP post-preprocessing schema for `sqlite_alter_table`. */
 export const AlterTableDirectPostPreprocessSchema = AlterTableSchema.extend({
   table: z
-    .string()
-    .min(1, "Table name cannot be empty")
+    .preprocess(
+      shieldSymbolInput,
+      z.string().min(1, "Table name cannot be empty"),
+    )
     .describe("Table name to alter"),
-  operation: ALTER_OPERATION_ENUM.describe("ALTER TABLE operation to perform"),
+  operation: z
+    .preprocess(shieldSymbolInput, ALTER_OPERATION_ENUM)
+    .describe("ALTER TABLE operation to perform"),
   nullable: z.preprocess(
     nullToUndefined,
     z
@@ -191,6 +211,10 @@ export const AlterTableDirectPostPreprocessSchema = AlterTableSchema.extend({
       .default(true)
       .describe("Allow NULL values for the new column (add_column only)"),
   ),
+  defaultValue: NoSymbolDefaultValueSchema.describe(
+    "Default value for the new column (add_column only). Required when nullable is false.",
+  ),
+  default: NoSymbolDefaultValueSchema.describe("Alias for defaultValue"),
 })
   .strict()
   .superRefine(rejectBlankAlterTableIdentifiers);
@@ -205,8 +229,10 @@ export const AlterTableValidationSchema = buildValidatedPreprocessSchema(
 /** Canonical Code Mode post-preprocessing schema for `sqlite_alter_table`. */
 export const AlterTableCodeModePostPreprocessSchema = AlterTableSchema.extend({
   table: z
-    .string()
-    .min(1, "Table name cannot be empty")
+    .preprocess(
+      shieldSymbolInput,
+      z.string().min(1, "Table name cannot be empty"),
+    )
     .describe("Table name to alter"),
   operation: z.preprocess(
     normalizeOperation,
@@ -229,6 +255,10 @@ export const AlterTableCodeModePostPreprocessSchema = AlterTableSchema.extend({
   notNull: z
     .preprocess(coerceNullBoolean, z.boolean().optional())
     .describe("Inverted alias for nullable (set true for NOT NULL)"),
+  defaultValue: NoSymbolDefaultValueSchema.describe(
+    "Default value for the new column (add_column only). Required when nullable is false.",
+  ),
+  default: NoSymbolDefaultValueSchema.describe("Alias for defaultValue"),
 }).strict();
 
 /** Code Mode handler validation schema for `sqlite_alter_table`. */

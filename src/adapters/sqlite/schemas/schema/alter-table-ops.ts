@@ -63,6 +63,9 @@ export const cleanOpStr = (val: unknown): string =>
     : "";
 
 export const normalizeOperation = (val: unknown): unknown => {
+  if (typeof val === "symbol") {
+    return NaN;
+  }
   if (typeof val === "string") {
     const lower = cleanOpStr(val);
     if (lower === "add" || lower === "add_col" || lower === "addcolumn") {

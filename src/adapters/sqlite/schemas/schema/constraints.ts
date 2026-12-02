@@ -13,6 +13,7 @@ import {
 import {
   isNonPlainObject,
   nullToUndefined,
+  shieldSymbolInput,
   stripBlankTableAliases,
   stripNullFields,
 } from "./tables-preprocess.js";
@@ -138,19 +139,28 @@ const LIST_CONSTRAINTS_STRING_CHECKS: readonly SchemaBlankStringCheck[] = [
   },
 ];
 
+const LIST_CONSTRAINTS_MIN1_KEYS: ReadonlySet<string> = new Set(["table"]);
+
 function rejectBlankListConstraintsIdentifiers(
   data: Record<string, unknown>,
   ctx: z.RefinementCtx,
 ): void {
-  rejectBlankStringChecks(data, ctx, LIST_CONSTRAINTS_STRING_CHECKS);
+  rejectBlankStringChecks(
+    data,
+    ctx,
+    LIST_CONSTRAINTS_STRING_CHECKS,
+    LIST_CONSTRAINTS_MIN1_KEYS,
+  );
 }
 
 /** Strict Direct MCP post-preprocessing schema for `sqlite_list_constraints`. */
 export const ListConstraintsDirectPostPreprocessSchema =
   ListConstraintsSchema.extend({
     table: z
-      .string()
-      .min(1, "Table name cannot be empty")
+      .preprocess(
+        shieldSymbolInput,
+        z.string().min(1, "Table name cannot be empty"),
+      )
       .describe("Table name to inspect constraints for"),
   })
     .strict()
@@ -167,8 +177,10 @@ export const ListConstraintsValidationSchema = buildValidatedPreprocessSchema(
 export const ListConstraintsCodeModePostPreprocessSchema =
   ListConstraintsSchema.extend({
     table: z
-      .string()
-      .min(1, "Table name cannot be empty")
+      .preprocess(
+        shieldSymbolInput,
+        z.string().min(1, "Table name cannot be empty"),
+      )
       .describe("Table name to inspect constraints for"),
   }).strict();
 
