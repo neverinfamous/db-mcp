@@ -526,6 +526,42 @@ describe("Core Query Dual-Schema Contract (sqlite_read_query & sqlite_write_quer
       expect(badRegVer.error.message).not.toMatch(/received symbol/i);
     }
 
+    // Registration schemas shield Symbol inputs across every optional field without leaking 'received symbol'
+    for (const [schema, payload] of [
+      [ReadQuerySchema, { query: Symbol("bad") }],
+      [ReadQuerySchema, { sql: Symbol("bad") }],
+      [ReadQuerySchema, { cursor: Symbol("bad") }],
+      [ReadQuerySchema, { stream: Symbol("bad") }],
+      [ReadQuerySchema, { limit: Symbol("bad") }],
+      [ReadQuerySchema, { maxRows: Symbol("bad") }],
+      [ReadQuerySchema, { chunkSize: Symbol("bad") }],
+      [ReadQuerySchema, { params: Symbol("bad") }],
+      [ReadQuerySchema, { parameters: Symbol("bad") }],
+      [WriteQuerySchema, { query: Symbol("bad") }],
+      [WriteQuerySchema, { params: Symbol("bad") }],
+      [WriteQuerySchema, { expectedVersion: Symbol("bad") }],
+      [WriteQuerySchema, { version: Symbol("bad") }],
+      [ReadQueryDirectPostPreprocessSchema, { query: Symbol("bad") }],
+      [ReadQueryDirectPostPreprocessSchema, { query: "SELECT 1", cursor: Symbol("bad") }],
+      [ReadQueryDirectPostPreprocessSchema, { query: "SELECT 1", stream: Symbol("bad") }],
+      [ReadQueryPostPreprocessSchema, { query: Symbol("bad") }],
+      [ReadQueryPostPreprocessSchema, { query: "SELECT ?", params: Symbol("bad") }],
+      [ReadQueryPostPreprocessSchema, { query: "SELECT 1", cursor: Symbol("bad") }],
+      [ReadQueryPostPreprocessSchema, { query: "SELECT 1", stream: Symbol("bad") }],
+      [ReadQueryPostPreprocessSchema, { query: "SELECT 1", chunkSize: Symbol("bad") }],
+      [ReadQueryPostPreprocessSchema, { query: "SELECT 1", limit: Symbol("bad") }],
+      [WriteQueryDirectPostPreprocessSchema, { query: Symbol("bad") }],
+      [WriteQueryPostPreprocessSchema, { query: Symbol("bad") }],
+      [WriteQueryPostPreprocessSchema, { query: "INSERT INTO t VALUES (?)", params: Symbol("bad") }],
+      [WriteQueryPostPreprocessSchema, { query: "UPDATE t SET x=1", expectedVersion: Symbol("bad") }],
+    ] as const) {
+      const symRes = schema.safeParse(payload);
+      expect(symRes.success).toBe(false);
+      if (!symRes.success) {
+        expect(symRes.error.message).not.toMatch(/received symbol/i);
+      }
+    }
+
     // Dirty Map / Symbol key / own __proto__/constructor/prototype / cycles / sparse arrays also rejected in Code Mode without leaking 'received symbol'
     const dirtyMap = Object.assign(new Map([["query", "SELECT 1"]]), {
       extra: 1,
@@ -1177,4 +1213,75 @@ describe("Core Query MCP End-to-End Parity (Native + WASM + Code Mode)", () => {
       expect(String(wRes["error"] ?? "")).not.toMatch(/received symbol/i);
     }
   });
+
+  it.each(["wasm", "native"] as const)(
+    "blocks sqlite_write_query when context.readonly is true while allowing sqlite_read_query (%s backend)",
+    async (backend) => {
+      let adapter: TestAdapter | NativeSqliteAdapter;
+      if (backend === "native") {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const native = new NativeSqliteAdapter();
+        await native.connect({ type: "sqlite", filePath: ":memory:" });
+        adapter = native;
+      } else {
+        const wasm = createTestAdapter();
+        await wasm.connect({ type: "sqlite", connectionString: ":memory:" });
+        adapter = wasm;
+      }
+      cleanups.push(async () => {
+        await adapter.disconnect();
+      });
+
+      await adapter.executeWriteQuery(
+        "CREATE TABLE ro_items (id INTEGER PRIMARY KEY, val TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "INSERT INTO ro_items (id, val) VALUES (1, 'initial')",
+      );
+
+      const coreTools = getCoreTools(adapter);
+      const readTool = coreTools.find((t) => t.name === "sqlite_read_query");
+      const writeTool = coreTools.find((t) => t.name === "sqlite_write_query");
+      expect(readTool).toBeDefined();
+      expect(writeTool).toBeDefined();
+      if (!readTool || !writeTool) return;
+
+      const roDirectCtx = {
+        timestamp: new Date(),
+        requestId: `ro-direct-${backend}`,
+        readonly: true,
+      };
+      const roCodeModeCtx = {
+        timestamp: new Date(),
+        requestId: `ro-cm-${backend}`,
+        isCodeMode: true,
+        readonly: true,
+      };
+
+      for (const ctx of [roDirectCtx, roCodeModeCtx]) {
+        const writeRes = await writeTool.handler(
+          { query: "INSERT INTO ro_items (id, val) VALUES (2, 'blocked')" },
+          ctx,
+        );
+        expect(isRecord(writeRes)).toBe(true);
+        if (isRecord(writeRes)) {
+          expect(writeRes["success"]).toBe(false);
+          expect(writeRes["code"]).toBe("CODEMODE_READONLY_VIOLATION");
+          expect(writeRes["category"]).toBe("permission");
+          expect(writeRes["recoverable"]).toBe(false);
+          expect(writeRes["rowsAffected"]).toBe(0);
+        }
+
+        const readRes = await readTool.handler(
+          { query: "SELECT id, val FROM ro_items ORDER BY id" },
+          ctx,
+        );
+        expect(isRecord(readRes)).toBe(true);
+        if (isRecord(readRes)) {
+          expect(readRes["success"]).toBe(true);
+          expect(readRes["rows"]).toEqual([{ id: 1, val: "initial" }]);
+        }
+      }
+    },
+  );
 });

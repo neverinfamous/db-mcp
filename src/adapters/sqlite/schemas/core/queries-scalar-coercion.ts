@@ -2,13 +2,18 @@
  * Scalar Coercion Helpers for Core SQLite Query Schemas
  */
 
-/** Convert JSON `null` to `undefined` for optional schema fields. */
+/** Convert JSON `null` to `undefined` and shield Symbols from Zod `"received symbol"` leaks. */
 export const nullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null
+    ? undefined
+    : typeof val === "symbol"
+      ? Object.freeze({})
+      : val;
 
 /** Coerce numeric strings (preserving hex/octal/binary rejection), safe BigInts, `-0`, and `null`. */
 export const coerceNumber = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol") return Object.freeze({});
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
   }
@@ -38,6 +43,7 @@ export const coerceNumber = (val: unknown): unknown => {
 /** Coerce boolean-like strings, `0`/`1` numbers/BigInts, and `null`. */
 export const coerceBoolean = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol") return Object.freeze({});
   if (typeof val === "number") {
     if (val === 1) return true;
     if (val === 0) return false;

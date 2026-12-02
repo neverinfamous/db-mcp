@@ -9,6 +9,7 @@ import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
 import { write } from "../../../../utils/annotations.js";
 import { ValidationError, ConflictError } from "../../../../utils/errors/index.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import { stripSqlComments } from "../../../sqlite-helpers.js";
 import { extractMainStatementAfterWith, validateQuery } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
@@ -98,6 +99,7 @@ async function handleWriteQuery(
     input = isCodeMode
       ? WriteQueryCodeModeValidationSchema.parse(params)
       : WriteQueryValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_write_query", context.readonly);
   } catch (error: unknown) {
     return writeErrorResponse(error);
   }

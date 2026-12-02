@@ -21,6 +21,7 @@ import {
   coerceDirectCoreNumber,
   directCoreNullToUndefined,
   directCoreRegistrationNumber,
+  directCoreRegistrationParams,
   preprocessReadQueryDirectInput,
   preprocessWriteQueryDirectInput,
 } from "./queries-direct-preprocess.js";
@@ -41,7 +42,7 @@ const OptionalDirectCoreString = z.preprocess(
 );
 
 const OptionalDirectCoreRegistrationParams = z.preprocess(
-  directCoreNullToUndefined,
+  directCoreRegistrationParams,
   z
     .union([
       z.array(z.unknown()),

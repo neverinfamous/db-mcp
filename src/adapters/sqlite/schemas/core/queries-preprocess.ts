@@ -207,6 +207,9 @@ const coerceBindParamJsonString = (val: string): unknown => {
  */
 export const coerceBindParams = (val: unknown): unknown => {
   if (val === null) return undefined;
+  if (typeof val === "symbol" || typeof val === "function") {
+    return INVALID_CORE_QUERY_INPUT;
+  }
   if (isSetLike(val)) {
     if (
       hasExtraContainerProperties(val, false) ||

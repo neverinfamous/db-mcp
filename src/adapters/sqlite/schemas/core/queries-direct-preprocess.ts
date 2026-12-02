@@ -187,17 +187,28 @@ export const hasDirtyCoreDirectValue = (
   return dirty;
 };
 
-/** Direct registration preprocessor converting JSON `null` to `undefined`. */
+/** Direct registration preprocessor converting JSON `null` to `undefined` and shielding Symbols from Zod `"received symbol"` leaks. */
 export const directCoreNullToUndefined = (val: unknown): unknown =>
-  val === null ? undefined : val;
+  val === null
+    ? undefined
+    : typeof val === "symbol"
+      ? Object.freeze({})
+      : val;
 
-/** Direct registration preprocessor for numeric fields (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
+/** Direct registration preprocessor for `params` (`null` -> `undefined`, shields Symbols without matching plain objects). */
+export const directCoreRegistrationParams = (val: unknown): unknown =>
+  val === null ? undefined : typeof val === "symbol" ? false : val;
+
+/** Direct registration preprocessor for numeric fields (`null` -> `undefined`, `-0` -> `0`, shields Symbols without emitting sentinels). */
 export const directCoreRegistrationNumber = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
+  }
+  if (typeof val === "symbol") {
+    return Object.freeze({});
   }
   return val;
 };
