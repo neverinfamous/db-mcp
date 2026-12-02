@@ -185,14 +185,17 @@ export const preprocessDateAddDirectInput = (rawVal: unknown): unknown => {
 
   if ("columns" in resolved) {
     const rawCols = resolved["columns"];
-    Reflect.deleteProperty(resolved, "columns");
     if (!isCleanDirectArray(rawCols)) {
       return INVALID_CORE_CONVENIENCE_INPUT;
     }
     if (!("column" in resolved) && rawCols.length === 1) {
       resolved["column"] = rawCols[0];
+      Reflect.deleteProperty(resolved, "columns");
     } else if (resolved["selectColumns"] === undefined) {
       resolved["selectColumns"] = rawCols;
+      Reflect.deleteProperty(resolved, "columns");
+    } else if (Object.is(rawCols, resolved["selectColumns"])) {
+      Reflect.deleteProperty(resolved, "columns");
     }
   }
 

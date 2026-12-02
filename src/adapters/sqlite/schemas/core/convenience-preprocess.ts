@@ -109,6 +109,7 @@ export const extractTopLevelPlainRecord = (
 export const moveAliasGroupsIntoCanonical = (
   target: Record<string, unknown>,
   groups: readonly AliasGroup[],
+  preserveConflicts = false,
 ): void => {
   for (const { canonical, aliases } of groups) {
     if (target[canonical] === null) {
@@ -119,8 +120,13 @@ export const moveAliasGroupsIntoCanonical = (
         continue;
       }
       const aliasVal = target[alias];
-      Reflect.deleteProperty(target, alias);
+      if (!preserveConflicts) {
+        Reflect.deleteProperty(target, alias);
+      }
       if (aliasVal === undefined || aliasVal === null) {
+        if (preserveConflicts) {
+          Reflect.deleteProperty(target, alias);
+        }
         continue;
       }
       const current = target[canonical];
@@ -136,6 +142,14 @@ export const moveAliasGroupsIntoCanonical = (
           writable: true,
           configurable: true,
         });
+        if (preserveConflicts) {
+          Reflect.deleteProperty(target, alias);
+        }
+      } else if (
+        preserveConflicts &&
+        (isUnsetOrBlank(aliasVal) || Object.is(aliasVal, current))
+      ) {
+        Reflect.deleteProperty(target, alias);
       }
     }
   }

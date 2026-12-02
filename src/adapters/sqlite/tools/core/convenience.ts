@@ -11,6 +11,7 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly, destructive } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import {
   formatHandlerError,
   type ErrorResponse,
@@ -347,6 +348,7 @@ async function handleTruncate(
     input = isCodeMode
       ? TruncateCodeModeValidationSchema.parse(candidateParams)
       : TruncateValidationSchema.parse(candidateParams);
+    assertWriteAllowedInContext("sqlite_truncate", context.readonly);
   } catch (error: unknown) {
     return { ...formatHandlerError(error), rowsAffected: 0 };
   }

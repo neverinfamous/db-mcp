@@ -51,7 +51,7 @@ export const preprocessTruncateInput = (rawVal: unknown): unknown => {
     return safe;
   }
 
-  moveAliasGroupsIntoCanonical(safe, TRUNCATE_ALIAS_GROUPS);
+  moveAliasGroupsIntoCanonical(safe, TRUNCATE_ALIAS_GROUPS, true);
 
   if (isDisallowedValueObject(safe["table"])) {
     return INVALID_CORE_CONVENIENCE_INPUT;

@@ -148,10 +148,13 @@ export const directNullToUndefined = (val: unknown): unknown =>
       ? Object.freeze({})
       : val;
 
-/** Direct registration preprocessor for numbers (`null` -> `undefined`, `-0` -> `0`, never emits sentinels). */
+/** Direct registration preprocessor for numbers (`null` -> `undefined`, `-0` -> `0`, shields Symbols). */
 export const coerceDirectOptionalNumber = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "symbol") {
+    return Object.freeze({});
   }
   if (typeof val === "number") {
     return Object.is(val, -0) ? 0 : val;
@@ -159,15 +162,21 @@ export const coerceDirectOptionalNumber = (val: unknown): unknown => {
   return val;
 };
 
-/** Direct registration preprocessor for string arrays (`null` -> `undefined`, blocks dirty/sparse arrays without sentinel leaks). */
+/** Direct registration preprocessor for string arrays (`null` -> `undefined`, shields Symbols and blocks dirty/sparse arrays). */
 export const coerceDirectOptionalStringArray = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
   }
+  if (typeof val === "symbol") {
+    return Object.freeze({});
+  }
   if (!Array.isArray(val)) {
     return val;
   }
-  if (isCleanDirectArray(val)) {
+  if (
+    isCleanDirectArray(val) &&
+    !val.some((item) => typeof item === "symbol")
+  ) {
     return val;
   }
   return Object.freeze({});

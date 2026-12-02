@@ -280,12 +280,13 @@ export const preprocessDateAddInput = (rawVal: unknown): unknown => {
     return safe;
   }
 
-  moveAliasGroupsIntoCanonical(safe, DATE_ADD_ALIAS_GROUPS);
+  moveAliasGroupsIntoCanonical(safe, DATE_ADD_ALIAS_GROUPS, true);
 
   if ("columns" in safe) {
     const rawCols = safe["columns"];
-    Reflect.deleteProperty(safe, "columns");
-    if (rawCols !== null && rawCols !== undefined) {
+    if (rawCols === null || rawCols === undefined) {
+      Reflect.deleteProperty(safe, "columns");
+    } else {
       if (isDisallowedValueObject(rawCols)) {
         return INVALID_CORE_CONVENIENCE_INPUT;
       }
@@ -296,8 +297,12 @@ export const preprocessDateAddInput = (rawVal: unknown): unknown => {
         coercedCols.length === 1
       ) {
         safe["column"] = coercedCols[0];
+        Reflect.deleteProperty(safe, "columns");
       } else if (safe["selectColumns"] === undefined) {
         safe["selectColumns"] = coercedCols;
+        Reflect.deleteProperty(safe, "columns");
+      } else if (Object.is(rawCols, safe["selectColumns"])) {
+        Reflect.deleteProperty(safe, "columns");
       }
     }
   }

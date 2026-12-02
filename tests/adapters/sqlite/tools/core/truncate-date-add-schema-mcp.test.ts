@@ -591,6 +591,9 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
       symObj,
       cyclicTruncate,
       { table: "orders", restartIdentity: new Date() },
+      { table: "orders", tableName: "other" },
+      { table: "orders", restartIdentity: true, resetIdentity: false },
+      { table: "orders", schema: "main", db: "temp" },
     ];
     for (const bad of badTruncateInputs) {
       const directRes = TruncateValidationSchema.safeParse(bad);
@@ -606,6 +609,9 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
     }
     for (const regBad of [
       { table: "orders", bogusParam: 123 },
+      { table: Symbol("orders") },
+      { table: "orders", schema: Symbol("main") },
+      { table: "orders", restartIdentity: Symbol("yes") },
       protoObj,
       ctorOwnObj,
       prototypeOwnObj,
@@ -689,6 +695,44 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
         unit: "days",
         selectColumns: dirtyArr,
       },
+      {
+        table: "orders",
+        tableName: "other",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+      },
+      {
+        table: "orders",
+        column: "dt",
+        col: "other_dt",
+        amount: 1,
+        unit: "days",
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: ["id"],
+        columns: ["id", "status"],
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: ["id"],
+        cols: ["other"],
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        limit: 5,
+        maxResults: 10,
+      },
     ];
     for (const bad of badDateAddInputs) {
       const directRes = DateAddValidationSchema.safeParse(bad);
@@ -746,6 +790,42 @@ describe("Truncate & DateAdd Dual-Schema Contract", () => {
         amount: 1,
         unit: "days",
         conditions: '{"__proto__":{}}',
+      },
+      { table: "orders", column: "dt", amount: Symbol("x"), unit: "days" },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        limit: Symbol("x"),
+        unit: "days",
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        maxResults: Symbol("x"),
+        unit: "days",
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: Symbol("x"),
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        selectColumns: [Symbol("x")],
+      },
+      {
+        table: "orders",
+        column: "dt",
+        amount: 1,
+        unit: "days",
+        columns: [Symbol("x")],
       },
       protoObj,
       ctorOwnObj,
@@ -1393,6 +1473,107 @@ describe.each(["native", "wasm"] as const)(
         success: false,
         code: "UNSAFE_WHERE_CLAUSE",
       });
+
+      const directConflictCols = await callMcp("sqlite_date_add", {
+        table: "test_events",
+        column: "event_date",
+        columns: ["id", "event_type"],
+        selectColumns: ["notes"],
+        amount: 1,
+        unit: "days",
+      });
+      expect(DateMathOutputSchema.parse(directConflictCols)).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
+      const cmConflictCols = await api.core["dateAdd"]?.({
+        table: "test_events",
+        column: "event_date",
+        columns: ["id", "event_type"],
+        selectColumns: ["notes"],
+        amount: 1,
+        unit: "days",
+      });
+      expect(cmConflictCols).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      const cmConflictDateAddAlias = await api.core["dateAdd"]?.({
+        table: "test_events",
+        tableName: "dot.test",
+        column: "event_date",
+        amount: 1,
+        unit: "days",
+      });
+      expect(cmConflictDateAddAlias).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+      });
+
+      const cmConflictTruncateAlias = await api.core["truncate"]?.({
+        table: "test_events",
+        tableName: "dot.test",
+      });
+      expect(cmConflictTruncateAlias).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        rowsAffected: 0,
+      });
+    });
+
+    it("rejects sqlite_truncate on versioned tables and enforces context.readonly", async () => {
+      if (adapter === undefined || client === undefined) {
+        throw new Error("Test setup not initialized");
+      }
+
+      await adapter.executeWriteQuery(
+        `CREATE TABLE versioned_items (id INTEGER PRIMARY KEY, name TEXT, _version INTEGER DEFAULT 1)`,
+      );
+      await adapter.executeWriteQuery(
+        `INSERT INTO versioned_items (id, name, _version) VALUES (1, 'v1', 1)`,
+      );
+
+      const versionedErr = await callMcp("sqlite_truncate", {
+        table: "versioned_items",
+      });
+      expect(WriteQueryOutputSchema.parse(versionedErr)).toMatchObject({
+        success: false,
+        code: "CONFLICT_ERROR",
+        category: "conflict",
+        rowsAffected: 0,
+      });
+
+      const truncTool = toolDefs.get("sqlite_truncate");
+      expect(truncTool).toBeDefined();
+      if (!truncTool) return;
+
+      for (const roCtx of [
+        { timestamp: new Date(), requestId: "ro-trunc-direct", readonly: true },
+        {
+          timestamp: new Date(),
+          requestId: "ro-trunc-cm",
+          isCodeMode: true,
+          readonly: true,
+        },
+      ]) {
+        const roRes = await truncTool.handler({ table: "test_events" }, roCtx);
+        expect(WriteQueryOutputSchema.parse(roRes)).toMatchObject({
+          success: false,
+          code: "CODEMODE_READONLY_VIOLATION",
+          category: "permission",
+          recoverable: false,
+          rowsAffected: 0,
+        });
+      }
+
+      const remaining = await adapter.executeReadQuery(
+        `SELECT COUNT(*) AS cnt FROM test_events`,
+      );
+      expect(remaining.rows?.[0]?.["cnt"]).toBe(3);
     });
   },
 );
