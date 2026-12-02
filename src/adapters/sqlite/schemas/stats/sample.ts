@@ -22,6 +22,11 @@ import {
   statsDirectNullToUndefined,
 } from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
+import {
+  shieldArraySymbols,
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
 import {
@@ -74,23 +79,44 @@ export {
 
 const StatsRowRecordSchema = z.record(z.string(), z.unknown());
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArraySymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
+
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeMethod = (v: unknown): unknown =>
+  shieldSymbol(coerceSamplingMethod(v));
+
+const shieldCodeModeNumber = (v: unknown): unknown =>
+  shieldSymbol(coerceStatsNumber(v));
+
+const shieldCodeModeSelectCols = (v: unknown): unknown =>
+  shieldArraySymbols(coerceSelectColumns(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 const SampleFractionOptionalSchema = z.preprocess(
-  coerceStatsNumber,
+  shieldCodeModeNumber,
   z.number().gt(0).lte(1).optional(),
 );
 
 const SamplePercentageOptionalSchema = z.preprocess(
-  coerceStatsNumber,
+  shieldCodeModeNumber,
   z.number().gt(0).lte(100).optional(),
 );
 
 const SampleSeedOptionalSchema = z.preprocess(
-  coerceStatsNumber,
+  shieldCodeModeNumber,
   z.number().optional(),
 );
 
 const SampleCodeModeSelectColsSchema = z.preprocess(
-  coerceSelectColumns,
+  shieldCodeModeSelectCols,
   z.array(z.string().trim().min(1)).min(1).optional(),
 );
 
@@ -197,7 +223,7 @@ export const StatsSampleDirectPostPreprocessSchema = StatsSampleSchema.extend({
   table: DirectWindowIdentifierSchema.describe("Table name"),
   method: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       SamplingMethodEnumSchema.optional().default("random"),
     )
     .describe(
@@ -205,7 +231,7 @@ export const StatsSampleDirectPostPreprocessSchema = StatsSampleSchema.extend({
     ),
   strataColumn: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       DirectWindowIdentifierSchema.optional(),
     )
     .describe(
@@ -213,7 +239,7 @@ export const StatsSampleDirectPostPreprocessSchema = StatsSampleSchema.extend({
     ),
   selectColumns: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z.array(DirectWindowIdentifierSchema).min(1).optional(),
     )
     .describe(
@@ -235,14 +261,14 @@ export const StatsSampleValidationSchema = buildValidatedPreprocessSchema(
 
 export const StatsSampleCodeModePostPreprocessSchema = StatsSampleSchema.extend({
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   sampleSize: z
-    .preprocess(coerceStatsNumber, z.number().int().min(1).optional())
+    .preprocess(shieldCodeModeNumber, z.number().int().min(1).optional())
     .describe("Number of rows to return (default: 20, max: 50)"),
   method: z
     .preprocess(
-      coerceSamplingMethod,
+      shieldCodeModeMethod,
       SamplingMethodEnumSchema.optional().default("random"),
     )
     .describe(
@@ -255,7 +281,7 @@ export const StatsSampleCodeModePostPreprocessSchema = StatsSampleSchema.extend(
     "Percentage of total rows to sample (0 < percentage <= 100)",
   ),
   strataColumn: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1).optional())
+    .preprocess(shieldCodeModeString, z.string().trim().min(1).optional())
     .describe(
       "Column to group by for stratified sampling (required for method='stratified')",
     ),
@@ -266,7 +292,7 @@ export const StatsSampleCodeModePostPreprocessSchema = StatsSampleSchema.extend(
     "Columns to include in result (default: up to 10 non-long-content columns)",
   ),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(shieldCodeModeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();

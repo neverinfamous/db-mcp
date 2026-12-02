@@ -281,7 +281,8 @@ export function preprocessWindowNtileDirectBase(raw: unknown): unknown {
       } else if (WINDOW_DIRECTION_REGEX.test(trimmed)) {
         if (
           typeof obj["orderBy"] === "string" &&
-          obj["orderBy"].trim() !== ""
+          obj["orderBy"].trim() !== "" &&
+          !isBlankIdentifierValue(obj["orderBy"])
         ) {
           obj["orderBy"] = appendOrderDirection(obj["orderBy"], trimmed);
           Reflect.deleteProperty(obj, "direction");

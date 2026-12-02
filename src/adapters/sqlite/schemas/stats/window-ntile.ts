@@ -21,6 +21,11 @@ import {
   statsDirectNullToUndefined,
 } from "./basic-count-direct-preprocess.js";
 import { unwrapSingleStatsValue } from "./basic-count-codemode-preprocess.js";
+import {
+  shieldArraySymbols,
+  shieldNormalizedConditions,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 import { coerceStatsNumber } from "./percentile-corr-coercion.js";
 import { coerceSelectColumns } from "./topn-distinct-coercion.js";
 import {
@@ -65,8 +70,29 @@ export {
   splitNtileDottedRef,
 };
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArraySymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
+
+const shieldCodeModeString = (v: unknown): unknown =>
+  shieldSymbol(unwrapSingleStatsValue(v));
+
+const shieldCodeModeWindowClause = (v: unknown): unknown =>
+  shieldSymbol(coerceWindowClauseField(v));
+
+const shieldCodeModeSelectCols = (v: unknown): unknown =>
+  shieldArraySymbols(coerceSelectColumns(v));
+
+const shieldCodeModeNumber = (v: unknown): unknown =>
+  shieldSymbol(coerceStatsNumber(v));
+
+const shieldCodeModeConditions = (v: unknown): unknown =>
+  shieldNormalizedConditions(v, normalizeConditions);
+
 const WindowNtileCodeModeSelectColsSchema = z.preprocess(
-  coerceSelectColumns,
+  shieldCodeModeSelectCols,
   z.array(z.string().trim().min(1)).min(1).optional(),
 );
 
@@ -156,10 +182,7 @@ export const WindowNtileSchema = z
 export const WindowNtileDirectPostPreprocessSchema = WindowNtileSchema.extend({
   table: DirectWindowIdentifierSchema.describe("Table name"),
   buckets: z
-    .number()
-    .int()
-    .min(1)
-    .max(10000)
+    .preprocess(shieldSymbol, z.number().int().min(1).max(10000))
     .describe("Number of buckets (e.g., 4 for quartiles, 10 for deciles)"),
   orderBy: DirectWindowIdentifierSchema.describe(
     "Column(s) to order by (determines bucket assignment)",
@@ -172,13 +195,13 @@ export const WindowNtileDirectPostPreprocessSchema = WindowNtileSchema.extend({
   dir: DirectWindowDirectionSchema.describe("Alias for direction"),
   partitionBy: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       DirectWindowIdentifierSchema.optional(),
     )
     .describe("Optional column(s) to partition by"),
   selectColumns: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectArraySymbols,
       z.array(DirectWindowIdentifierSchema).min(1).optional(),
     )
     .describe(
@@ -186,7 +209,7 @@ export const WindowNtileDirectPostPreprocessSchema = WindowNtileSchema.extend({
     ),
   limit: z
     .preprocess(
-      statsDirectNullToUndefined,
+      shieldDirectNullOrSymbol,
       z.number().int().min(1).max(1000).optional().default(20),
     )
     .describe("Maximum rows to return (1-1000, default: 20)"),
@@ -206,34 +229,34 @@ export const WindowNtileValidationSchema = buildValidatedPreprocessSchema(
 
 export const WindowNtileCodeModePostPreprocessSchema = WindowNtileSchema.extend({
   table: z
-    .preprocess(unwrapSingleStatsValue, z.string().trim().min(1))
+    .preprocess(shieldCodeModeString, z.string().trim().min(1))
     .describe("Table name"),
   buckets: z
-    .preprocess(coerceStatsNumber, z.number().int().min(1).max(10000))
+    .preprocess(shieldCodeModeNumber, z.number().int().min(1).max(10000))
     .describe("Number of buckets (e.g., 4 for quartiles, 10 for deciles)"),
   orderBy: z
-    .preprocess(coerceWindowClauseField, z.string().trim().min(1))
+    .preprocess(shieldCodeModeWindowClause, z.string().trim().min(1))
     .describe("Column(s) to order by (determines bucket assignment)"),
   direction: DirectWindowDirectionSchema.describe(
     "Optional sort direction modifier (e.g., 'ASC', 'DESC', 'NULLS FIRST')",
   ),
   partitionBy: z
-    .preprocess(coerceWindowClauseField, z.string().trim().min(1).optional())
+    .preprocess(shieldCodeModeWindowClause, z.string().trim().min(1).optional())
     .describe("Optional column(s) to partition by"),
   selectColumns: WindowNtileCodeModeSelectColsSchema.describe(
     "Columns to include in result (default: up to 10 non-long-content columns)",
   ),
   limit: z
     .preprocess(
-      coerceStatsNumber,
+      shieldCodeModeNumber,
       z.number().int().min(1).max(1000).optional().default(20),
     )
     .describe("Maximum rows to return (1-1000, default: 20)"),
   offset: z
-    .preprocess(coerceStatsNumber, z.number().int().min(0).optional())
+    .preprocess(shieldCodeModeNumber, z.number().int().min(0).optional())
     .describe("Number of rows to skip for pagination"),
   conditions: z
-    .preprocess(normalizeConditions, z.array(WhereConditionSchema).optional())
+    .preprocess(shieldCodeModeConditions, z.array(WhereConditionSchema).optional())
     .describe("Optional WHERE conditions"),
   whereClause: CodeModeOptString.describe("Deprecated: Use conditions instead"),
 }).strict();

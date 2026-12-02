@@ -18,18 +18,22 @@ import {
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
 import { appendOrderDirection } from "./helpers.js";
+import { shieldSymbol } from "./percentile-corr-dirty-guards.js";
 import {
   WINDOW_DIRECTION_REGEX,
   deriveDirectRowNumberTableFromOrderBy,
 } from "./window-row-number-direct-preprocess.js";
 
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
 export const DirectPositiveIntOptional = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().int().min(1).optional(),
 );
 
 export const DirectNonNegativeIntOptional = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().int().min(0).optional(),
 );
 

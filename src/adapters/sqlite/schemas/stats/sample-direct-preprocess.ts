@@ -15,7 +15,17 @@ import {
   statsDirectNullToUndefined,
   stripBlankGroup,
 } from "./basic-count-direct-preprocess.js";
+import {
+  shieldArraySymbols,
+  shieldSymbol,
+} from "./percentile-corr-dirty-guards.js";
 import { DIRECT_ROW_NUMBER_TABLE_KEYS } from "./window-row-number-direct-preprocess.js";
+
+const shieldDirectNullOrSymbol = (v: unknown): unknown =>
+  shieldSymbol(statsDirectNullToUndefined(v));
+
+const shieldDirectArrayOrScalarSymbols = (v: unknown): unknown =>
+  shieldArraySymbols(statsDirectNullToUndefined(v));
 
 export const SamplingMethodEnumSchema = z.enum([
   "random",
@@ -26,27 +36,27 @@ export const SamplingMethodEnumSchema = z.enum([
 ]);
 
 export const DirectSamplingMethodSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   SamplingMethodEnumSchema.optional(),
 );
 
 export const DirectSampleFractionSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().gt(0).lte(1).optional(),
 );
 
 export const DirectSamplePercentageSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().gt(0).lte(100).optional(),
 );
 
 export const DirectSampleSeedSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectNullOrSymbol,
   z.number().optional(),
 );
 
 export const DirectSampleColumnOrSelectAliasSchema = z.preprocess(
-  statsDirectNullToUndefined,
+  shieldDirectArrayOrScalarSymbols,
   z
     .union([
       z.string().trim().min(1),
