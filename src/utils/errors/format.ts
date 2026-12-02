@@ -27,7 +27,7 @@ export function sanitizeErrorMessage(msg: string): string {
     )
     .replace(/\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g, "<redacted_path>")
     .replace(/[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g, "<redacted_path>")
-    .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/[^/\s:]+\/[^:\s]*)/g, "<redacted_path>")
+    .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g, "<redacted_path>")
     .replace(
       /([?&](?:password|secret|key|token)=)[^&\s]+/gi,
       "$1<redacted_credential>",

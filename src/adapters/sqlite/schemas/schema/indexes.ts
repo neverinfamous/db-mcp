@@ -207,11 +207,13 @@ function rejectBlankCreateIndexIdentifiers(
     const val = data[k];
     if (!Array.isArray(val)) continue;
     if (val.length === 0) {
-      ctx.addIssue({
-        code: "custom",
-        path: [k],
-        message: "At least one column is required to create an index",
-      });
+      if (k !== "columns") {
+        ctx.addIssue({
+          code: "custom",
+          path: [k],
+          message: "At least one column is required to create an index",
+        });
+      }
       continue;
     }
     for (let i = 0; i < val.length; i++) {

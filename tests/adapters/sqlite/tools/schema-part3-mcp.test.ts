@@ -754,6 +754,17 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
       expect(res["code"], `${c.tool} ${JSON.stringify(c.args)}`).toBe(
         c.expectedCode,
       );
+      if (c.expectedCode === "SHADOW_TABLE_PROTECTED") {
+        const suggestion = String(res["suggestion"] ?? "");
+        expect(suggestion).not.toContain("<redacted_path>");
+        expect(suggestion).toContain("'_data'/'_idx'/'_config'/'_docsize'");
+        expect(suggestion).toContain("'_node'/'_parent'/'_rowid').");
+      }
+      if (Array.isArray(c.args["columns"]) && c.args["columns"].length === 0) {
+        expect(res["error"]).toBe(
+          "columns: At least one column is required to create an index",
+        );
+      }
     }
 
     for (const nonPlain of [

@@ -535,6 +535,18 @@ describe("Pass 7 redaction & safe expression hardening", () => {
     expect(uncPath).not.toContain("prod.db");
     expect(uncPath).toContain("<redacted_path>");
 
+    const unixPath = sanitizeErrorMessage("Cannot open /var/lib/sqlite/secret.db or '/etc/passwd'");
+    expect(unixPath).not.toContain("secret.db");
+    expect(unixPath).not.toContain("passwd");
+    expect(unixPath).toContain("<redacted_path>");
+
+    const shadowHint = sanitizeErrorMessage(
+      "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Create indexes on regular base tables instead.",
+    );
+    expect(shadowHint).not.toContain("<redacted_path>");
+    expect(shadowHint).toContain("'_data'/'_idx'/'_config'/'_docsize'");
+    expect(shadowHint).toContain("'_node'/'_parent'/'_rowid').");
+
     const quotedSecret = sanitizeErrorMessage('Failed with password="my super secret passphrase"');
     expect(quotedSecret).not.toContain("secret");
     expect(quotedSecret).not.toContain("passphrase");
