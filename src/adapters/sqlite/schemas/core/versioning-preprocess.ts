@@ -172,7 +172,7 @@ export const preprocessDisableVersioningInput = (rawVal: unknown): unknown => {
     return safe;
   }
 
-  moveAliasGroupsIntoCanonical(safe, DISABLE_VERSIONING_ALIAS_GROUPS);
+  moveAliasGroupsIntoCanonical(safe, DISABLE_VERSIONING_ALIAS_GROUPS, true);
 
   if (!normalizeTableAndSchema(safe)) {
     return INVALID_CORE_CONVENIENCE_INPUT;
@@ -198,6 +198,7 @@ export const preprocessDisableVersioningInput = (rawVal: unknown): unknown => {
 
 const finalizeRowTargetVersioningInput = (
   safe: Record<string, unknown>,
+  preserveFilterConflicts = false,
 ): boolean => {
   if ("rowId" in safe) {
     if (safe["rowId"] === null || safe["rowId"] === undefined) {
@@ -220,7 +221,7 @@ const finalizeRowTargetVersioningInput = (
     return false;
   }
 
-  return resolveFilterAliasesAndSyntax(safe);
+  return resolveFilterAliasesAndSyntax(safe, preserveFilterConflicts);
 };
 
 /** Preprocess raw `sqlite_check_version` parameters for `CheckVersionPostPreprocessSchema`. */
@@ -230,9 +231,9 @@ export const preprocessCheckVersionInput = (rawVal: unknown): unknown => {
     return safe;
   }
 
-  moveAliasGroupsIntoCanonical(safe, CHECK_VERSION_ALIAS_GROUPS);
+  moveAliasGroupsIntoCanonical(safe, CHECK_VERSION_ALIAS_GROUPS, true);
 
-  return finalizeRowTargetVersioningInput(safe)
+  return finalizeRowTargetVersioningInput(safe, true)
     ? safe
     : INVALID_CORE_CONVENIENCE_INPUT;
 };

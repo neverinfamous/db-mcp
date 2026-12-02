@@ -12,6 +12,7 @@ import {
 } from "../../../../utils/errors/index.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
 import { logger } from "../../../../utils/logger/index.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import {
   resolveConvenienceTableTarget,
   validateConvenienceTableExists,
@@ -369,6 +370,7 @@ async function handleDisableVersioning(
     input = isCodeMode
       ? DisableVersioningCodeModeValidationSchema.parse(candidateParams)
       : DisableVersioningValidationSchema.parse(candidateParams);
+    assertWriteAllowedInContext("sqlite_disable_versioning", context.readonly);
   } catch (error: unknown) {
     return disableError(error);
   }

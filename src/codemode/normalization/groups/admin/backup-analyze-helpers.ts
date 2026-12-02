@@ -39,6 +39,11 @@ const PRESERVE_SNAKE_CONFLICT_METHODS = new Set([
   "optimize",
 ]);
 
+const PRESERVE_CORE_SNAKE_CONFLICT_METHODS = new Set([
+  "disableVersioning",
+  "checkVersion",
+]);
+
 /** True when a single-object Code Mode call should preserve conflicting snake_case keys rather than silently overwriting camelCase siblings. */
 export function isPreserveSnakeConflictMethod(
   methodName: string,
@@ -57,6 +62,17 @@ export function isPreserveSnakeConflictMethod(
       scopedKey === "admin.integrityCheck" ||
       scopedKey === "admin.check" ||
       scopedKey === "admin.optimize")
+  ) {
+    return true;
+  }
+  const isCoreScope =
+    (groupName === undefined || groupName === "core") &&
+    (scopedKey === undefined || scopedKey.startsWith("core."));
+  if (
+    isCoreScope &&
+    (PRESERVE_CORE_SNAKE_CONFLICT_METHODS.has(methodName) ||
+      scopedKey === "core.disableVersioning" ||
+      scopedKey === "core.checkVersion")
   ) {
     return true;
   }

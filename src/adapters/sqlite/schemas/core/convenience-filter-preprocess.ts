@@ -128,7 +128,10 @@ const FILTER_SLOT_KEYS = [
   "where",
 ] as const;
 
-const cleanAndFoldWhereAliases = (target: Record<string, unknown>): boolean => {
+const cleanAndFoldWhereAliases = (
+  target: Record<string, unknown>,
+  preserveConflicts = false,
+): boolean => {
   for (const key of FILTER_SLOT_KEYS) {
     if (!(key in target)) continue;
     const cleanVal = normalizeCleanFilterValue(target[key]);
@@ -144,20 +147,27 @@ const cleanAndFoldWhereAliases = (target: Record<string, unknown>): boolean => {
   for (const condAlias of ["condition", "filter"] as const) {
     if (!(condAlias in target)) continue;
     const aliasVal = target[condAlias];
-    Reflect.deleteProperty(target, condAlias);
     if (target["conditions"] === undefined) {
       target["conditions"] = aliasVal;
+      Reflect.deleteProperty(target, condAlias);
+    } else if (!preserveConflicts || Object.is(aliasVal, target["conditions"])) {
+      Reflect.deleteProperty(target, condAlias);
     }
   }
   if ("where" in target) {
     const whereVal = target["where"];
-    Reflect.deleteProperty(target, "where");
     if (Array.isArray(whereVal) || isRecord(whereVal)) {
       if (target["conditions"] === undefined) {
         target["conditions"] = whereVal;
+        Reflect.deleteProperty(target, "where");
+      } else if (!preserveConflicts || Object.is(whereVal, target["conditions"])) {
+        Reflect.deleteProperty(target, "where");
       }
     } else if (target["whereClause"] === undefined) {
       target["whereClause"] = whereVal;
+      Reflect.deleteProperty(target, "where");
+    } else if (!preserveConflicts || Object.is(whereVal, target["whereClause"])) {
+      Reflect.deleteProperty(target, "where");
     }
   }
   return true;
@@ -166,8 +176,9 @@ const cleanAndFoldWhereAliases = (target: Record<string, unknown>): boolean => {
 /** Normalize `conditions`, `whereClause`, `where`, `condition`, and `filter` slots on a plain record. */
 export const resolveFilterAliasesAndSyntax = (
   target: Record<string, unknown>,
+  preserveConflicts = false,
 ): boolean => {
-  if (!cleanAndFoldWhereAliases(target)) {
+  if (!cleanAndFoldWhereAliases(target, preserveConflicts)) {
     return false;
   }
 
@@ -183,8 +194,10 @@ export const resolveFilterAliasesAndSyntax = (
     if (!parsedIsStructured) {
       if (target["whereClause"] === undefined) {
         target["whereClause"] = condStr;
+        Reflect.deleteProperty(target, "conditions");
+      } else if (!preserveConflicts || Object.is(condStr, target["whereClause"])) {
+        Reflect.deleteProperty(target, "conditions");
       }
-      Reflect.deleteProperty(target, "conditions");
     }
   }
 
@@ -193,8 +206,10 @@ export const resolveFilterAliasesAndSyntax = (
     if (Array.isArray(rawWhere) || isRecord(rawWhere)) {
       if (target["conditions"] === undefined) {
         target["conditions"] = rawWhere;
+        Reflect.deleteProperty(target, "whereClause");
+      } else if (!preserveConflicts || Object.is(rawWhere, target["conditions"])) {
+        Reflect.deleteProperty(target, "whereClause");
       }
-      Reflect.deleteProperty(target, "whereClause");
     } else if (typeof rawWhere === "string") {
       normalizeWhereClauseString(target, rawWhere);
     }

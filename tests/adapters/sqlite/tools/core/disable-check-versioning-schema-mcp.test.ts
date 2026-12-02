@@ -379,6 +379,13 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       { table: dirtySet },
       dirtyMap,
       { [Symbol("x")]: 1, table: "events" },
+      { table: Symbol("events") },
+      { table: "events", schema: Symbol("main") },
+      { table: "events", ifExists: Symbol("yes") },
+      { table: "events", tableName: "other" },
+      { table: "events", schema: "main", db: "temp" },
+      { table: "events", ifExists: true, if_exists: false },
+      { table: "events", if_exists: false, ignoreMissing: true },
       protoPayload,
       ctorOwnObj,
       prototypeOwnObj,
@@ -394,6 +401,13 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
 
     for (const regBadDisable of [
       { table: "events", bogusParam: 1 },
+      { table: Symbol("events") },
+      { table: "events", tableName: Symbol("other") },
+      { table: "events", schema: Symbol("main") },
+      { table: "events", ifExists: Symbol("yes") },
+      { table: "events", if_exists: Symbol("yes") },
+      { table: "events", ignoreMissing: Symbol("yes") },
+      { table: "events", ignore_missing: Symbol("yes") },
       protoPayload,
       ctorOwnObj,
       prototypeOwnObj,
@@ -546,11 +560,23 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       { table: "events", idColumn: ["id"], rowId: 1 },
       { table: "events", conditions: '{"__proto__":{}}' },
       { table: "events", conditions: Symbol("secret") },
+      { table: "events", conditions: [Symbol("secret")] },
+      { table: "events", conditions: new Set([Symbol("secret")]) },
+      { table: "events", conditions: { id: Symbol("secret") } },
+      { table: "events", conditions: { [Symbol("secret")]: 1 } },
+      {
+        table: "events",
+        conditions: [{ column: "id", operator: "=", value: Symbol("secret") }],
+      },
       { table: "events", conditions: sparseCheckArr },
       {
         table: "events",
         conditions: [{ column: "id", operator: "IN", value: sparseCheckArr }],
       },
+      { table: Symbol("events"), rowId: 1 },
+      { table: "events", schema: Symbol("main"), rowId: 1 },
+      { table: "events", idColumn: Symbol("id"), rowId: 1 },
+      { table: "events", whereClause: Symbol("id=1") },
       protoRegCheckObj,
       ctorRegCheckObj,
       prototypeRegCheckObj,
@@ -694,6 +720,9 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
       { table: new URL("https://example.com"), rowId: 1 },
       { table: "events", condition: new Date() },
       { table: "events", where: /bad/ },
+      { table: "events", filter: Symbol("secret") },
+      { table: "events", condition: Symbol("secret") },
+      { table: "events", where: Symbol("secret") },
       { table: "events", filter: '{"__proto__":{}}' },
       { table: "events", conditions: dirtyFilter },
       { table: "events", conditions: protoFilter },
@@ -702,6 +731,15 @@ describe("DisableVersioning & CheckVersion Dual-Schema Contract", () => {
         table: "events",
         conditions: [{ column: "id", operator: "IN", value: sparseCheckArr }],
       },
+      { table: "events", tableName: "other", rowId: 1 },
+      { table: "events", schema: "main", db: "temp", rowId: 1 },
+      { table: "events", rowId: 1, id: 2 },
+      { table: "events", rowId: 1, idColumn: "id", pk: "name" },
+      { table: "events", whereClause: "id = 1", where_clause: "id = 2" },
+      { table: "events", where: "id = 1", whereClause: "id = 2" },
+      { table: "events", conditions: { id: 1 }, filter: { id: 2 } },
+      { table: "events", condition: { id: 1 }, filter: { id: 2 } },
+      { table: "events", conditions: "id = 1", whereClause: "id = 2" },
       { [Symbol("x")]: 1, table: "events", rowId: 1 },
       protoRegCheckObj,
       ctorRegCheckObj,
@@ -1368,8 +1406,138 @@ for (const backend of ["native", "wasm"] as const) {
         sql: "",
       });
 
-      // Code Mode parity (including swapped schema/table, omitted-table inference, and string-boolean coercion)
+      // Conflicting aliases rejected in Direct MCP and Code Mode, plus context.readonly enforcement
+      for (const directConflictDis of [
+        { table: "items", tableName: "kv_items" },
+        { table: "items", schema: "main", db: "temp" },
+        { table: "items", ifExists: true, if_exists: false },
+      ]) {
+        expect(
+          DisableVersioningOutputSchema.parse(
+            await callMcp("sqlite_disable_versioning", directConflictDis),
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          sql: "",
+        });
+      }
+
+      for (const directConflictChk of [
+        { table: "items", tableName: "kv_items", rowId: 1 },
+        { table: "items", rowId: 1, id: 2 },
+        { table: "items", rowId: 1, idColumn: "id", pk: "name" },
+        { table: "items", conditions: { id: 1 }, filter: { id: 2 } },
+        { table: "items", where: "id = 1", whereClause: "id = 2" },
+      ]) {
+        expect(
+          CheckVersionOutputSchema.parse(
+            await callMcp("sqlite_check_version", directConflictChk),
+          ),
+        ).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+      }
+
+      for (const roCtx of [
+        { timestamp: new Date(), requestId: "ro-dis-direct", readonly: true },
+        {
+          timestamp: new Date(),
+          requestId: "ro-dis-cm",
+          isCodeMode: true,
+          readonly: true,
+        },
+      ]) {
+        for (const roArgs of [
+          { table: "items" },
+          { table: "no_such_table", ifExists: true },
+        ]) {
+          const roRes = DisableVersioningOutputSchema.parse(
+            await disableHandler?.(roArgs, roCtx),
+          );
+          expect(roRes).toMatchObject({
+            success: false,
+            code: "CODEMODE_READONLY_VIOLATION",
+            category: "permission",
+            recoverable: false,
+            sql: "",
+          });
+        }
+        const roChk = CheckVersionOutputSchema.parse(
+          await checkHandler?.({ table: "items", rowId: 1 }, roCtx),
+        );
+        expect(roChk).toMatchObject({ success: true, version: 2 });
+      }
+
+      // Code Mode parity (including swapped schema/table, omitted-table inference, string-boolean coercion, and conflict rejection)
+      const cmHandlerCondConflict = CheckVersionOutputSchema.parse(
+        await checkHandler?.(
+          { table: "items", conditions: "id = 1", whereClause: "id = 2" },
+          cmCtx,
+        ),
+      );
+      expect(cmHandlerCondConflict).toMatchObject({
+        success: false,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      });
+
       const api = createSqliteApi(adapter.getToolDefinitions(), ctx);
+      for (const cmConflictChk of [
+        { table: "items", tableName: "kv_items", rowId: 1 },
+        { table: "items", rowId: 1, id: 2 },
+        { table: "items", rowId: 1, row_id: 2 },
+        { table: "items", rowId: 1, idColumn: "id", pk: "name" },
+        { table: "items", rowId: 1, idColumn: "id", id_column: "name" },
+        { table: "items", conditions: { id: 1 }, filter: { id: 2 } },
+        { table: "items", where: "id = 1", whereClause: "id = 2" },
+        { table: "items", whereClause: "id = 1", where_clause: "id = 2" },
+      ]) {
+        const cmChkErr = (await api.core["checkVersion"]?.(
+          cmConflictChk,
+        )) as Record<string, unknown>;
+        expect(CheckVersionOutputSchema.parse(cmChkErr)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+        });
+      }
+
+      // Code Mode polymorphism intentionally combines raw SQL conditions + whereClause via AND
+      const cmCombinedCondWhere = CheckVersionOutputSchema.parse(
+        await api.core["checkVersion"]?.({
+          table: "items",
+          conditions: "id = 1",
+          whereClause: "name = 'alpha'",
+        }),
+      );
+      expect(cmCombinedCondWhere).toMatchObject({ success: true, version: 2 });
+
+      for (const cmConflictDis of [
+        { table: "items", tableName: "kv_items" },
+        { table: "items", table_name: "kv_items" },
+        { table: "items", schema: "main", db: "temp" },
+        { table: "items", ifExists: true, if_exists: false },
+      ]) {
+        const cmDisErr = (await api.core["disableVersioning"]?.(
+          cmConflictDis,
+        )) as Record<string, unknown>;
+        expect(DisableVersioningOutputSchema.parse(cmDisErr)).toMatchObject({
+          success: false,
+          code: "VALIDATION_ERROR",
+          category: "validation",
+          recoverable: false,
+          sql: "",
+        });
+      }
+
       const cmChk = (await api.core["checkVersion"]?.("items", 1)) as Record<
         string,
         unknown
