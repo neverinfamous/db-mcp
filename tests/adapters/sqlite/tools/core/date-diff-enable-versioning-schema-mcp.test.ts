@@ -502,6 +502,22 @@ describe("sqlite_date_diff and sqlite_enable_versioning dual schemas", () => {
         unit: "days",
         whereClause: { id: 1 },
       },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        selectColumns: ["id"],
+        columns: ["title"],
+      },
+      {
+        table: "events",
+        column1: "end_ts",
+        column2: "start_ts",
+        unit: "days",
+        returnColumns: ["id"],
+        columns: ["title"],
+      },
     ]) {
       expect(DateDiffValidationSchema.safeParse(cmOnlyDiff).success).toBe(
         false,
@@ -1388,6 +1404,36 @@ for (const backend of ["native", "wasm"] as const) {
           );
           expect(diffBadTable["success"]).toBe(false);
           expect(diffBadTable["code"]).toBe("TABLE_NOT_FOUND");
+
+          for (const conflictingDiffArgs of [
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              selectColumns: ["id"],
+              columns: ["title"],
+            },
+            {
+              table: "events",
+              column1: "end_ts",
+              column2: "start_ts",
+              unit: "days",
+              returnColumns: ["id"],
+              columns: ["title"],
+            },
+          ]) {
+            const diffConflict = parseToolResponse(
+              await client.callTool({
+                name: "sqlite_date_diff",
+                arguments: conflictingDiffArgs,
+              }),
+            );
+            expect(diffConflict["success"]).toBe(false);
+            expect(diffConflict["code"]).toBe("VALIDATION_ERROR");
+            expect(diffConflict["category"]).toBe("validation");
+            expect(diffConflict["recoverable"]).toBe(false);
+          }
 
           // 2. sqlite_enable_versioning happy paths, STRICT table, Direct vs Code Mode isolation, and system/view guards
           const verDot = parseToolResponse(
