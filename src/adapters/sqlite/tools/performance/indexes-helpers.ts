@@ -14,6 +14,7 @@ import {
   isSpatialiteSystemIndex,
   isSpatialiteSystemTable,
 } from "../core/index.js";
+import { collectShadowTablesInSchema } from "../schema/system-filters.js";
 import {
   getAttachedDatabaseNames,
   validateAdminSchemaIdentifier,
@@ -255,25 +256,14 @@ export async function resolveValidatedSchemaAndTable(
   return { validatedSchema, matchedTable, effectiveTable: targetTable };
 }
 
+// [INVARIANT] Collect shadow tables via both pragma_table_list (Native) and
+// sqlite_master virtual-table module inspection (WASM parity where FTS5/R-Tree
+// modules are omitted and pragma_table_list reports shadow tables as type='table').
 export async function fetchShadowTablesForSchema(
   adapter: SqliteAdapter,
   statSchema: string,
 ): Promise<Set<string>> {
-  const shadowTables = new Set<string>();
-  try {
-    const shadowRes = await adapter.executeReadQuery(
-      `SELECT name FROM pragma_table_list WHERE LOWER(schema) = LOWER(?) AND type = 'shadow'`,
-      [statSchema],
-    );
-    for (const sr of shadowRes.rows ?? []) {
-      if (typeof sr["name"] === "string") {
-        shadowTables.add(sr["name"].toLowerCase());
-      }
-    }
-  } catch {
-    // Ignore if pragma_table_list is unavailable
-  }
-  return shadowTables;
+  return collectShadowTablesInSchema(adapter, statSchema);
 }
 
 export function filterHitRateStatRows(
