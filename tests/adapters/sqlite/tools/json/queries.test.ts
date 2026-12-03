@@ -541,6 +541,46 @@ describe("JSON Query Tools", () => {
       expect(result.error).toContain("JSON path must start with $");
     });
 
+    it("should unwrap double-quoted $-prefixed filterPaths keys from MCP host bridges while rejecting invalid quoted keys", async () => {
+      const validQuoted = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { '"$.category"': "tech" },
+        selectPaths: ["$.category"],
+      })) as {
+        success: boolean;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(validQuoted.success).toBe(true);
+      expect(validQuoted.rowCount).toBe(2);
+      expect(validQuoted.rows[0]?.category).toBe("tech");
+
+      const invalidNonDollar = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { '"category"': "tech" },
+      })) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(invalidNonDollar.success).toBe(false);
+      expect(invalidNonDollar.code).toBe("INVALID_JSON_PATH");
+      expect(invalidNonDollar.error).toContain("JSON path must start with $");
+
+      const invalidWildcard = (await tools.get("sqlite_json_query")?.({
+        table: "documents",
+        column: "data",
+        filterPaths: { '"$.items[*]"': "tech" },
+      })) as {
+        success: boolean;
+        code: string;
+      };
+      expect(invalidWildcard.success).toBe(false);
+      expect(invalidWildcard.code).toBe("INVALID_JSON_PATH");
+    });
+
     it("should match object filterPaths regardless of key order and reject non-finite numbers", async () => {
       const keyOrderRes = (await tools.get("sqlite_json_query")?.({
         tableName: "documents",

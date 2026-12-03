@@ -156,6 +156,26 @@ function buildJsonQueryProjection(
   };
 }
 
+/**
+ * [INTENT] Unwrap a single pair of literal surrounding double quotes around a
+ * `$`-prefixed JSON path key when an MCP client bridge double-quotes special
+ * object keys (e.g. `"\"$.type\""` -> `"$.type"`). Non-`$` keys remain untouched
+ * so invalid paths still fail `validateJsonReadPath` with `INVALID_JSON_PATH`.
+ */
+function normalizeFilterPathKey(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed.startsWith("$")) {
+    return trimmed;
+  }
+  if (trimmed.length >= 3 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner.startsWith("$")) {
+      return inner;
+    }
+  }
+  return rawPath;
+}
+
 function appendJsonQueryFilterPaths(
   filterPaths: unknown,
   safeColumn: string,
@@ -180,9 +200,7 @@ function appendJsonQueryFilterPaths(
   }
   for (const [path, value] of filterEntries) {
     if (value === undefined) continue;
-    const normalizedFilterPath = path.trim().startsWith("$")
-      ? path.trim()
-      : path;
+    const normalizedFilterPath = normalizeFilterPathKey(path);
     validateJsonReadPath(normalizedFilterPath, "json_query");
     appendFilterPathCondition(
       normalizedFilterPath,
