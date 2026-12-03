@@ -1638,5 +1638,157 @@ describe.each<BackendKind>(["native", "wasm"])(
         await adapter.disconnect();
       }
     });
+
+    it("rejects nonexistent plain, rowid, and double-quoted expression/WHERE columns with COLUMN_NOT_FOUND on both backends", async () => {
+      const adapter: SqliteAdapterType =
+        backend === "native"
+          ? (new NativeSqliteAdapter() as unknown as SqliteAdapterType)
+          : new SqliteAdapter();
+      await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+      try {
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_dqs_orders (id INTEGER PRIMARY KEY, status TEXT NOT NULL, doc TEXT) STRICT",
+        );
+        await adapter.executeWriteQuery(
+          "CREATE TABLE parity_dqs_wr (id TEXT PRIMARY KEY, status TEXT) WITHOUT ROWID",
+        );
+
+        const server = new McpServer({
+          name: `schema3-dqs-${backend}`,
+          version: "1.0.0",
+        });
+        applyErrorPatch(server);
+        adapter.registerTools(server, {
+          raw: "schema,-codemode",
+          rules: [{ type: "exclude", target: "codemode", isGroup: true }],
+          enabledGroups: new Set(["schema"]),
+          excludedTools: new Set(),
+          includedTools: new Set(),
+        });
+        const client = new Client({
+          name: "parity-dqs-client",
+          version: "1.0.0",
+        });
+        const [ct, st] = InMemoryTransport.createLinkedPair();
+        await Promise.all([server.connect(st), client.connect(ct)]);
+
+        try {
+          // Seed one valid index so we also test existing-index (ifNotExists: true) rejection
+          const seedOk = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_create_index",
+              arguments: {
+                indexName: "idx_dqs_seed",
+                table: "parity_dqs_orders",
+                columns: ["status"],
+              },
+            }),
+          );
+          expect(seedOk["success"]).toBe(true);
+
+          const invalidCases: Record<string, unknown>[] = [
+            {
+              indexName: "idx_dqs_bad_plain",
+              table: "parity_dqs_orders",
+              columns: ["missing_col"],
+            },
+            {
+              indexName: "idx_dqs_bad_plain_noif",
+              table: "parity_dqs_orders",
+              columns: ["missing_col"],
+              ifNotExists: false,
+            },
+            {
+              indexName: "idx_dqs_bad_rowid",
+              table: "parity_dqs_orders",
+              columns: ["rowid"],
+            },
+            {
+              indexName: "idx_dqs_bad_quoted",
+              table: "parity_dqs_orders",
+              columns: ['"missing_quoted"'],
+            },
+            {
+              indexName: "idx_dqs_bad_expr_q",
+              table: "parity_dqs_orders",
+              columns: ['lower("missing_expr")'],
+            },
+            {
+              indexName: "idx_dqs_bad_where_q",
+              table: "parity_dqs_orders",
+              columns: ["status"],
+              condition: '"missing_where" IS NOT NULL',
+            },
+            {
+              indexName: "idx_dqs_seed",
+              table: "parity_dqs_orders",
+              columns: ['lower("missing_expr")'],
+              ifNotExists: true,
+            },
+            {
+              indexName: "idx_dqs_seed",
+              table: "parity_dqs_orders",
+              columns: ["status"],
+              condition: '"missing_where" IS NOT NULL',
+              ifNotExists: true,
+            },
+            {
+              indexName: "idx_dqs_wr_rowid_where",
+              table: "parity_dqs_wr",
+              columns: ["status"],
+              condition: '"rowid" IS NOT NULL',
+            },
+          ];
+
+          for (const args of invalidCases) {
+            const res = extractToolPayload(
+              await client.callTool({
+                name: "sqlite_create_index",
+                arguments: args,
+              }),
+            );
+            expect(
+              res["success"],
+              `Expected failure for ${JSON.stringify(args)}`,
+            ).toBe(false);
+            expect(
+              res["code"],
+              `Expected COLUMN_NOT_FOUND for ${JSON.stringify(args)}`,
+            ).toBe("COLUMN_NOT_FOUND");
+          }
+
+          // Valid double-quoted columns, single-quoted JSON keys, and rowid in WHERE on rowid table succeed
+          const validQuotedExpr = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_create_index",
+              arguments: {
+                indexName: "idx_dqs_valid_expr_where",
+                table: "parity_dqs_orders",
+                columns: [
+                  'lower("status")',
+                  'json_extract("doc", \'$."nonexistent_key"\')',
+                ],
+                condition: '"rowid" > 0 AND "status" != \'"fake"\'',
+              },
+            }),
+          );
+          expect(validQuotedExpr["success"]).toBe(true);
+
+          const indexesRes = extractToolPayload(
+            await client.callTool({
+              name: "sqlite_get_indexes",
+              arguments: { table: "parity_dqs_orders" },
+            }),
+          );
+          expect(indexesRes["success"]).toBe(true);
+          expect(indexesRes["count"]).toBe(2);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    });
   },
 );

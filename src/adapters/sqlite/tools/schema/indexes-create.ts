@@ -22,7 +22,7 @@ import {
   formatIndexColumn,
   getDatabaseSchemas,
   loadIndexTableMetadata,
-  validateExistingIndexTarget,
+  validateIndexTarget,
 } from "./system-filters.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 import { assertDeterministicIndexExpression } from "./index-determinism.js";
@@ -204,19 +204,17 @@ async function buildAndExecuteCreateIndex(
   const ifNotExists = input.ifNotExists ? "IF NOT EXISTS " : "";
   const sql = `CREATE ${unique}INDEX ${ifNotExists}${fullIndexName} ON ${quoteSingleIdentifier(actualTableName)} (${columns})${condition}`;
 
-  if (indexExisted) {
-    try {
-      await validateExistingIndexTarget(
-        adapter,
-        targetSchema,
-        actualTableName,
-        tableColumnsLower,
-        formattedColumns,
-        condition,
-      );
-    } catch (error: unknown) {
-      return { ...formatHandlerError(error), sql };
-    }
+  try {
+    await validateIndexTarget(
+      adapter,
+      targetSchema,
+      actualTableName,
+      tableColumnsLower,
+      formattedColumns,
+      condition,
+    );
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), sql };
   }
 
   try {

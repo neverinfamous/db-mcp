@@ -269,7 +269,148 @@ export async function resolveSwappedSchemaTableInput<
   return { input, schemaArg, parsed, rawUnquotedTable };
 }
 
-export async function validateExistingIndexTarget(
+function readSqlDelimitedSegmentEnd(
+  sql: string,
+  start: number,
+  openCh: string,
+): number {
+  const closeCh = openCh === "[" ? "]" : openCh;
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql[i] === closeCh) {
+      if (closeCh !== "]" && sql[i + 1] === closeCh) {
+        i += 2;
+        continue;
+      }
+      return i + 1;
+    }
+    i++;
+  }
+  return sql.length;
+}
+
+function peekNextSqlTokenChar(sql: string, start: number): string {
+  let i = start;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i++;
+      continue;
+    }
+    if (ch === "-" && sql[i + 1] === "-") {
+      i += 2;
+      while (i < sql.length && sql[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const close = sql.indexOf("*/", i + 2);
+      i = close === -1 ? sql.length : close + 2;
+      continue;
+    }
+    return ch ?? "";
+  }
+  return "";
+}
+
+function isIdentStartChar(ch: string): boolean {
+  return (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") || ch === "_";
+}
+
+function isIdentContChar(ch: string): boolean {
+  return isIdentStartChar(ch) || (ch >= "0" && ch <= "9");
+}
+
+function formatDoubleQuotedProbeToken(
+  sqlFragment: string,
+  start: number,
+  end: number,
+  prevWordUpper: string,
+): string {
+  if (end <= start + 1 || sqlFragment[end - 1] !== '"') {
+    return sqlFragment.slice(start, end);
+  }
+  const nextChar = peekNextSqlTokenChar(sqlFragment, end);
+  if (nextChar === "(" || prevWordUpper === "COLLATE") {
+    return sqlFragment.slice(start, end);
+  }
+  const unescaped = sqlFragment.slice(start + 1, end - 1).replace(/""/g, '"');
+  return `\`${unescaped.replace(/`/g, "``")}\``;
+}
+
+/**
+ * Rewrite double-quoted SQL identifier references to backtick-quoted identifiers
+ * for EXPLAIN probes so SQLite backends with DQS_DDL enabled (e.g. sql.js WASM)
+ * cannot silently treat nonexistent double-quoted columns as string literals.
+ */
+function rewriteDoubleQuotedIdentsToBackticks(sqlFragment: string): string {
+  if (!sqlFragment.includes('"')) return sqlFragment;
+  let out = "";
+  let prevWordUpper = "";
+  let prevCharWasDot = false;
+  let i = 0;
+
+  while (i < sqlFragment.length) {
+    const ch = sqlFragment[i] ?? "";
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === "`" || ch === "[") {
+      const end = readSqlDelimitedSegmentEnd(sqlFragment, i, ch);
+      out += sqlFragment.slice(i, end);
+      prevWordUpper = "";
+      prevCharWasDot = false;
+      i = end;
+      continue;
+    }
+    if (ch === "-" && sqlFragment[i + 1] === "-") {
+      let end = i + 2;
+      while (end < sqlFragment.length && sqlFragment[end] !== "\n") end++;
+      out += sqlFragment.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "/" && sqlFragment[i + 1] === "*") {
+      const close = sqlFragment.indexOf("*/", i + 2);
+      const end = close === -1 ? sqlFragment.length : close + 2;
+      out += sqlFragment.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '"') {
+      const end = readSqlDelimitedSegmentEnd(sqlFragment, i, '"');
+      out += formatDoubleQuotedProbeToken(sqlFragment, i, end, prevWordUpper);
+      prevWordUpper = "";
+      prevCharWasDot = false;
+      i = end;
+      continue;
+    }
+    if (isIdentStartChar(ch)) {
+      let end = i + 1;
+      while (end < sqlFragment.length && isIdentContChar(sqlFragment[end] ?? "")) end++;
+      const word = sqlFragment.slice(i, end);
+      out += word;
+      prevWordUpper = prevCharWasDot ? "" : word.toUpperCase();
+      prevCharWasDot = false;
+      i = end;
+      continue;
+    }
+    out += ch;
+    prevCharWasDot = ch === ".";
+    prevWordUpper = "";
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Validate target columns, expressions, and partial-index WHERE conditions before
+ * creating (or idempotently checking) an index. Rejects missing columns and
+ * prevents SQLite DQS_DDL backends (sql.js WASM) from treating double-quoted
+ * nonexistent column names as string literals.
+ */
+export async function validateIndexTarget(
   adapter: ReadAdapter,
   targetSchema: string,
   actualTableName: string,
@@ -297,13 +438,20 @@ export async function validateExistingIndexTarget(
     }
   }
   if (
+    tableColumnsLower.size === 0 ||
     condition !== "" ||
     formattedColumns.some(
       (c) => c.columnName === undefined || /\bCOLLATE\b/i.test(c.sql),
     )
   ) {
-    const colSqlList = formattedColumns.map((c) => c.sql).join(", ");
-    const probeSql = `EXPLAIN CREATE INDEX ${quoteSingleIdentifier(targetSchema)}."__mcp_idx_probe__" ON ${quoteSingleIdentifier(actualTableName)} (${colSqlList})${condition}`;
+    const colSqlList = rewriteDoubleQuotedIdentsToBackticks(
+      formattedColumns.map((c) => c.sql).join(", "),
+    );
+    const strictCondition =
+      condition !== "" ? rewriteDoubleQuotedIdentsToBackticks(condition) : "";
+    const probeSql = `EXPLAIN CREATE INDEX ${quoteSingleIdentifier(targetSchema)}."__mcp_idx_probe__" ON ${quoteSingleIdentifier(actualTableName)} (${colSqlList})${strictCondition}`;
     await adapter.executeReadQuery(probeSql);
   }
 }
+
+export const validateExistingIndexTarget = validateIndexTarget;
