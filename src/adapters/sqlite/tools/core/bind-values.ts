@@ -14,6 +14,7 @@ import {
 } from "../../../../utils/identifiers.js";
 import { isArrayBuffer } from "../../../../utils/type-guards.js";
 import { quoteTableColumn } from "./convenience.js";
+import { resolveConvenienceColumn } from "./convenience-columns.js";
 
 function toStringTag(value: unknown): string {
   return Object.prototype.toString.call(value);
@@ -278,4 +279,38 @@ export function formatReturningColumn(
     return `${safeCol} AS ${safeCol}`;
   }
   return safeCol;
+}
+
+/**
+ * Validate every explicit column in a `returning` array before executing a write.
+ * Prevents silent success on WASM (sql.js) where SQLite DQS_DML treats double-quoted
+ * nonexistent identifiers in `RETURNING` as string literals.
+ */
+export async function validateReturningColumns(
+  adapter: SqliteAdapter,
+  rawTable: string,
+  target: { safeTable: string; schema: string; table: string },
+  returning: boolean | string[] | undefined,
+  existingCols: ReadonlyMap<string, string>,
+  isCodeMode = false,
+): Promise<void> {
+  if (!Array.isArray(returning) || returning.length === 0) return;
+  await returning.reduce<Promise<void>>(async (chain, colRef) => {
+    await chain;
+    const formatted = formatReturningColumn(
+      colRef,
+      target.table,
+      target.schema,
+      existingCols,
+    );
+    if (formatted !== "*") {
+      await resolveConvenienceColumn(
+        adapter,
+        rawTable,
+        target,
+        colRef,
+        isCodeMode,
+      );
+    }
+  }, Promise.resolve());
 }

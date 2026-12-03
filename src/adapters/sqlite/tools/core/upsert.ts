@@ -25,6 +25,7 @@ import {
   normalizeBindValue as normalizeValue,
   quoteWriteColumn,
   formatReturningColumn,
+  validateReturningColumns,
 } from "./bind-values.js";
 import {
   parseAndResolveUpsertContext,
@@ -289,6 +290,20 @@ function buildUpsertSuccessResponse(
   return response;
 }
 
+async function openUpsertSavepoint(
+  adapter: SqliteAdapter,
+  expectedVersion: number | undefined,
+): Promise<string> {
+  if (expectedVersion === undefined) return "";
+  const savepointName = `upsert_occ_${Date.now()}_${++upsertSavepointCounter}`;
+  try {
+    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+    return savepointName;
+  } catch {
+    return "";
+  }
+}
+
 async function handleUpsert(
   adapter: SqliteAdapter,
   params: unknown,
@@ -326,15 +341,7 @@ async function handleUpsert(
   }
   const placeholders = insertSafeColumns.map(() => "?").join(", ");
 
-  let savepointName = "";
-  if (input.expectedVersion !== undefined) {
-    savepointName = `upsert_occ_${Date.now()}_${++upsertSavepointCounter}`;
-    try {
-      await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-    } catch {
-      savepointName = "";
-    }
-  }
+  const savepointName = await openUpsertSavepoint(adapter, input.expectedVersion);
 
   try {
     let baseSql = `INSERT INTO ${safeTable} (${insertSafeColumns.join(", ")}) VALUES (${placeholders})`;
@@ -348,6 +355,15 @@ async function handleUpsert(
       await rollbackUpsertSavepoint(adapter, savepointName);
       return upsertError(validationErr);
     }
+
+    await validateReturningColumns(
+      adapter,
+      input.table,
+      { safeTable, schema, table },
+      input.returning,
+      ctx.existingCols,
+      isCodeMode,
+    );
 
     const { sql, isEmptyReturning, stripVersionFromReturning } =
       appendUpsertReturningClause(baseSql, ctx, safeVersionCol, savepointName);
