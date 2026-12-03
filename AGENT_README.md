@@ -88,7 +88,7 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (935 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── adapters/ (936 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
@@ -99,7 +99,7 @@ db-mcp/
 │   ├── server/ (25 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
-│   ├── utils/ (42 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── utils/ (43 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
 │   ├── index.ts                           # Programmatic library and server entrypoint
 │   ├── README.md                          # Source code architecture overview
@@ -120,7 +120,7 @@ db-mcp/
 │   ├── test-resources.md                  # SQLite MCP resource URI validation checklist
 │   └── tool-reference.md                  # Complete MCP tool catalog and parameter reference
 ├── tests/                                 # Automated Vitest and Playwright test suites
-│   ├── adapters/ (245 files)              # Native & WASM SQLite adapter unit/integration tests
+│   ├── adapters/ (250 files)              # Native & WASM SQLite adapter unit/integration tests
 │   ├── audit/ (3 files)                   # Audit trail tests
 │   ├── auth/ (6 files)                    # OAuth 2.1 and RBAC scope tests
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
