@@ -36,11 +36,26 @@ import { getPromptDefinitions } from "./prompts/index.js";
 import { executeRead, executeWrite, executeGeneral } from "./query-executor.js";
 
 import { isDDL } from "../sqlite-helpers.js";
+import {
+  isReadOnlySqlStatement,
+  validateAdapterQuery,
+} from "../query-validation.js";
+import {
+  extractDdlTargetTable,
+  filterAdapterToolsByCapabilities,
+} from "../query-validation-scanner.js";
+import {
+  assertWriteAllowedInContext,
+  isReadonlyContextActive,
+} from "../../codemode/readonly-context.js";
 import { ReadWriteLock, type ReadWriteLockStats } from "./read-write-lock.js";
 
 import {
   connectSqliteDatabase,
   disconnectSqliteDatabase,
+  getWasmAdapterHealth,
+  WASM_ADAPTER_CAPABILITIES,
+  WASM_SUPPORTED_TOOL_GROUPS,
 } from "./sqlite-adapter/lifecycle.js";
 import {
   fallBackListTables,
@@ -48,8 +63,6 @@ import {
   fallBackGetIndexes,
   fallBackGetSchema,
 } from "./sqlite-adapter/schema.js";
-
-const DDL_NAME_REGEX = /(?:table|view|index)\s+([a-zA-Z0-9_]+)/i;
 
 /**
  * SQLite Database Adapter
@@ -91,6 +104,7 @@ export class SqliteAdapter extends DatabaseAdapter {
   override async connect(config: DatabaseConfig): Promise<void> {
     this.config = config;
     const { db, schemaManager } = await connectSqliteDatabase(this, config);
+    this.rwLock.reset();
     this.db = db;
     this.schemaManager = schemaManager;
     this.connected = true;
@@ -100,59 +114,36 @@ export class SqliteAdapter extends DatabaseAdapter {
    * Disconnect from the database
    */
   override async disconnect(): Promise<void> {
+    this.connected = false;
     this.rwLock.dispose();
     if (this.db) {
-      await disconnectSqliteDatabase(this.db, this.config);
+      const db = this.db;
       this.db = null;
-      this.connected = false;
+      try {
+        await disconnectSqliteDatabase(db, this.config);
+      } finally {
+        this.schemaManager = null;
+      }
+    } else {
+      this.schemaManager = null;
     }
   }
 
-  /**
-   * Get database health status
-   */
+  /** Get database health status. */
   override getHealth(): Promise<HealthStatus> {
-    if (!this.db) {
-      return Promise.resolve({ connected: false, error: "Not connected" });
-    }
-
-    try {
-      const start = Date.now();
-      const result = this.db.exec("SELECT sqlite_version() as version");
-      const latencyMs = Date.now() - start;
-
-      const version =
-        (result[0]?.values[0]?.[0] as string | undefined) ?? "unknown";
-
-      return Promise.resolve({
-        connected: true,
-        latencyMs,
-        version,
-        details: {
-          filePath:
-            (this.config?.filePath ?? this.config?.connectionString)
-              ? "<redacted>"
-              : ":memory:",
-          walMode: this.config?.options?.walMode ?? false,
-        },
-      });
-    } catch (error: unknown) {
-      return Promise.resolve({
-        connected: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    return getWasmAdapterHealth(this.db, this.config);
   }
 
-  /**
-   * Execute a read-only query
-   */
+  /** Execute a read-only query. */
   override async executeReadQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
-    this.validateQuery(sql, true);
+    validateAdapterQuery(sql, "read", {
+      readonlyContextActive: isReadonlyContextActive(),
+      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+    });
     const release = await this.rwLock.acquireRead();
     try {
       return await executeRead(this.ensureDb(), sql, params);
@@ -161,14 +152,13 @@ export class SqliteAdapter extends DatabaseAdapter {
     }
   }
 
-  /**
-   * Execute a write query
-   */
+  /** Execute a write query. */
   override async executeWriteQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
+    assertWriteAllowedInContext("write query");
     this.validateQuery(sql, false);
 
     const release = await this.rwLock.acquireWrite();
@@ -180,46 +170,45 @@ export class SqliteAdapter extends DatabaseAdapter {
     }
 
     // Auto-invalidate schema cache on DDL operations
-    if (isDDL(sql)) {
-      const match = DDL_NAME_REGEX.exec(sql);
-      if (match?.[1] && this.schemaManager) {
-        this.schemaManager.clearTableCache(match[1]);
-      } else {
-        this.clearSchemaCache();
-      }
-      this.emit("schemaChanged");
-    }
+    this.invalidateCacheIfDdl(sql);
 
     return result;
   }
 
-  /**
-   * Execute any query (for admin operations)
-   */
+  /** Execute any query (for admin operations). */
   override async executeQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
     this.ensureConnected();
-    this.validateQuery(sql, false);
+    const isRead = validateAdapterQuery(sql, "general", {
+      readonlyContextActive: isReadonlyContextActive(),
+      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+      allowDryRunOptimize: true,
+    });
 
-    const release = await this.rwLock.acquireWrite();
+    if (
+      isRead &&
+      Reflect.get(this, "executeReadQuery") !==
+        Reflect.get(SqliteAdapter.prototype, "executeReadQuery")
+    ) {
+      return this.executeReadQuery(sql, params);
+    }
+
+    const release = isRead
+      ? await this.rwLock.acquireRead()
+      : await this.rwLock.acquireWrite();
     let result;
     try {
-      result = await executeGeneral(this.ensureDb(), sql, params);
+      result = isRead
+        ? await executeRead(this.ensureDb(), sql, params)
+        : await executeGeneral(this.ensureDb(), sql, params);
     } finally {
       release();
     }
 
-    // Auto-invalidate schema cache on DDL operations
-    if (isDDL(sql)) {
-      const match = DDL_NAME_REGEX.exec(sql);
-      if (match?.[1] && this.schemaManager) {
-        this.schemaManager.clearTableCache(match[1]);
-      } else {
-        this.clearSchemaCache();
-      }
-      this.emit("schemaChanged");
+    if (!isRead) {
+      this.invalidateCacheIfDdl(sql);
     }
 
     return result;
@@ -230,6 +219,7 @@ export class SqliteAdapter extends DatabaseAdapter {
    */
   override async executeScript(sql: string): Promise<void> {
     this.ensureConnected();
+    assertWriteAllowedInContext("SQL script execution");
     const release = await this.rwLock.acquireWrite();
     try {
       this.ensureDb().run(sql);
@@ -312,102 +302,41 @@ export class SqliteAdapter extends DatabaseAdapter {
     }
   }
 
-  /**
-   * Get adapter capabilities
-   */
+  /** Get adapter capabilities. */
   override getCapabilities(): AdapterCapabilities {
-    return {
-      json: true,
-      fullTextSearch: false, // FTS5 not available in WASM/sql.js build
-      vector: true, // Custom implementation
-      geospatial: false, // SpatiaLite not bundled
-      transactions: true,
-      preparedStatements: true,
-      connectionPooling: true, // Managed by ReadWriteLock for WASM
-    };
+    return { ...WASM_ADAPTER_CAPABILITIES };
   }
 
-  /**
-   * Get supported tool groups
-   */
+  /** Get supported tool groups. */
   override getSupportedToolGroups(): ToolGroup[] {
-    return [
-      "core",
-      "json",
-      "text",
-      "stats",
-      "vector",
-      "admin",
-      "geo",
-      "introspection",
-      "migration",
-    ];
+    return [...WASM_SUPPORTED_TOOL_GROUPS];
   }
 
-  /**
-   * Get all tool definitions
-   */
+  /** Get all tool definitions. */
   override getToolDefinitions(): ToolDefinition[] {
     this.cachedToolDefinitions ??= getAllToolDefinitions(this);
     return this.cachedToolDefinitions;
   }
 
-  /**
-   * Get tools filtered by adapter capabilities
-   * Used by Code Mode to accurately reflect available runtime features
-   */
+  /** Get tools filtered by adapter capabilities (used by Code Mode). */
   getAvailableToolDefinitions(): ToolDefinition[] {
-    const allTools = this.getToolDefinitions();
-    const capabilities = this.getCapabilities();
-
-    return allTools.filter((tool) => {
-      if (!capabilities.transactions && tool.group === "transactions") {
-        return false;
-      }
-      if (!capabilities.vector && tool.group === "vector") {
-        return false;
-      }
-      if (!capabilities.geospatial) {
-        const spatialiteTools = [
-          "sqlite_geo_load_spatialite",
-          "sqlite_geo_spatial_table",
-          "sqlite_geo_spatial_query",
-          "sqlite_geo_spatial_analysis",
-          "sqlite_geo_spatial_index",
-          "sqlite_geo_transform",
-          "sqlite_geo_import",
-        ];
-        if (spatialiteTools.includes(tool.name)) {
-          return false;
-        }
-      }
-
-      // Filter out FTS5 tools if FTS is not supported
-      if (!capabilities.fullTextSearch && tool.name.startsWith("sqlite_fts_")) {
-        return false;
-      }
-
-      return true;
-    });
+    return filterAdapterToolsByCapabilities(
+      this.getToolDefinitions(),
+      this.getCapabilities(),
+    );
   }
 
-  /**
-   * Get resource definitions
-   */
+  /** Get resource definitions. */
   override getResourceDefinitions(): ResourceDefinition[] {
     return getResourceDefinitions(this);
   }
 
-  /**
-   * Get prompt definitions
-   */
+  /** Get prompt definitions. */
   override getPromptDefinitions(): PromptDefinition[] {
     return getPromptDefinitions(this);
   }
 
-  /**
-   * Ensure database is connected
-   */
+  /** Ensure database is connected. */
   protected override ensureConnected(): void {
     super.ensureConnected();
     if (!this.db) {
@@ -418,9 +347,6 @@ export class SqliteAdapter extends DatabaseAdapter {
     }
   }
 
-  /**
-   * Ensure database is connected and return the database instance
-   */
   private ensureDb(): Database {
     this.ensureConnected();
     const db = this.db;
@@ -433,40 +359,49 @@ export class SqliteAdapter extends DatabaseAdapter {
     return db;
   }
 
-  /**
-   * Get pool statistics
-   */
+  /** Get pool statistics. */
   getPoolStats(): ReadWriteLockStats {
     return this.rwLock.getStats();
   }
 
-  /**
-   * Get the raw database instance (for tools)
-   */
+  /** Get the raw database instance (for tools). */
   getDatabase(): Database {
     return this.ensureDb();
   }
 
-  /**
-   * Execute raw SQL and return results (for tools)
-   */
+  /** Execute raw SQL and return results (for tools). */
   async rawQuery(sql: string, params?: unknown[]): Promise<QueryResult> {
-    const trimmed = sql.trim().toUpperCase();
-    const isRead =
-      trimmed.startsWith("SELECT") ||
-      trimmed.startsWith("EXPLAIN") ||
-      (trimmed.startsWith("PRAGMA") &&
-        !sql.includes("="));
+    const isRead = isReadOnlySqlStatement(sql, { allowDryRunOptimize: true });
+    if (!isRead) {
+      assertWriteAllowedInContext("write query");
+    }
 
     const release = isRead
       ? await this.rwLock.acquireRead()
       : await this.rwLock.acquireWrite();
 
     try {
-      return await executeGeneral(this.ensureDb(), sql, params);
+      const result = await executeGeneral(this.ensureDb(), sql, params);
+
+      if (!isRead) {
+        this.invalidateCacheIfDdl(sql);
+      }
+
+      return result;
     } finally {
       release();
     }
+  }
+
+  private invalidateCacheIfDdl(sql: string): void {
+    if (!isDDL(sql)) return;
+    const targetTable = extractDdlTargetTable(sql);
+    if (targetTable !== null && this.schemaManager) {
+      this.schemaManager.clearTableCache(targetTable);
+    } else {
+      this.clearSchemaCache();
+    }
+    this.emit("schemaChanged");
   }
 }
 

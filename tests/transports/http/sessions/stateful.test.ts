@@ -4,23 +4,27 @@ import {
   touchSession,
   setupStatefulEndpoints,
 } from "../../../../src/transports/http/sessions/stateful.js";
+import { evictExpiredSession } from "../../../../src/transports/http/sessions/stateful-helpers.js";
 import type { HttpTransportState } from "../../../../src/transports/http/types.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { Server } from "@modelcontextprotocol/server";
 
-vi.mock("@modelcontextprotocol/sdk/server/streamableHttp.js", () => {
+vi.mock("@modelcontextprotocol/node", () => {
   return {
-    StreamableHTTPServerTransport: class MockTransport {
-      sessionId: string;
+    NodeStreamableHTTPServerTransport: class MockTransport {
+      sessionId: string | undefined;
       onclose: any;
+      private options: any;
       constructor(options: any) {
-        this.sessionId = options.sessionIdGenerator();
-        setTimeout(() => {
-          if (options.onsessioninitialized) {
-            options.onsessioninitialized(this.sessionId);
-          }
-        }, 0);
+        this.options = options;
       }
-      handleRequest = vi.fn().mockResolvedValue(undefined);
+      handleRequest = vi.fn().mockImplementation(async () => {
+        if (!this.sessionId) {
+          this.sessionId = this.options.sessionIdGenerator();
+        }
+        if (this.options.onsessioninitialized) {
+          this.options.onsessioninitialized(this.sessionId);
+        }
+      });
       close = vi.fn().mockImplementation(function(this: any) {
         if (this.onclose) this.onclose();
       });
@@ -40,12 +44,12 @@ describe("Stateful Sessions", () => {
       } as any,
       mcpServer: new Server({ name: "test", version: "1.0.0" }, { capabilities: {} }),
       transports: new Map(),
-      sseTransports: new Map(),
+      
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
       sessionOwners: new Map(),
       sessionLocks: new Map(),
-      config: {},
+      config: { port: 3000, oauth: { enabled: false } } as any,
     };
   });
 
@@ -97,24 +101,19 @@ describe("Stateful Sessions", () => {
     });
 
     it("should clear idle sessions on sweep", () => {
-      vi.useFakeTimers();
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
       const timer = setupStatefulEndpoints(mockState);
+      try {
+        const mockTransport = { close: vi.fn() } as any;
+        mockState.transports.set("idle-sid", mockTransport);
+        mockState.sessionLastActivity.set("idle-sid", Date.now() - 3600000); // 1 hour ago
+        vi.advanceTimersByTime(300000); // 5 minutes
 
-      const mockTransport = { close: vi.fn() } as any;
-      mockState.transports.set("idle-sid", mockTransport);
-      mockState.sessionLastActivity.set("idle-sid", Date.now() - 3600000); // 1 hour ago
-      
-      const mockSse = { close: vi.fn() } as any;
-      mockState.sseTransports.set("idle-sse", mockSse);
-      mockState.sessionLastActivity.set("idle-sse", Date.now() - 3600000); // 1 hour ago
-
-      vi.advanceTimersByTime(300000); // 5 minutes
-
-      expect(mockTransport.close).toHaveBeenCalled();
-      expect(mockSse.close).toHaveBeenCalled();
-
-      clearInterval(timer);
-      vi.useRealTimers();
+        expect(mockTransport.close).toHaveBeenCalled();
+      } finally {
+        clearInterval(timer);
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -153,14 +152,6 @@ describe("Stateful Sessions", () => {
         expect(res.status).toHaveBeenCalledWith(400);
       });
 
-      it("should reject if session exists as SSE", async () => {
-        const sid = "00000000-0000-4000-8000-000000000000";
-        mockState.sseTransports.set(sid, {} as any);
-        const req = { headers: { "mcp-session-id": sid }, body: {} };
-        const res = createMockRes();
-        postHandler(req, res);
-        expect(res.status).toHaveBeenCalledWith(400);
-      });
 
       it("should reject missing session ID if not an initialize request", async () => {
         const req = { headers: {}, body: { method: "other" } };
@@ -206,12 +197,10 @@ describe("Stateful Sessions", () => {
         (mockState.mcpServer as any).server = { transport: undefined };
         
         await postHandler(req, res);
-        
-        // Wait for the simulated async initialization to populate transports
-        await new Promise(r => setTimeout(r, 10));
-        
-        // After creation, transports map should have the new transport
-        expect(mockState.transports.size).toBe(1);
+
+        await vi.waitFor(() => {
+          expect(mockState.transports.size).toBe(1);
+        });
         const newSid = Array.from(mockState.transports.keys())[0];
         expect(newSid).toBeDefined();
         
@@ -221,6 +210,123 @@ describe("Stateful Sessions", () => {
           transport.onclose();
         }
         expect(mockState.transports.size).toBe(0);
+      });
+
+      it("should isolate McpServer instances per session when serverFactory is provided", async () => {
+        const sessionServer1 = {
+          connect: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        const sessionServer2 = {
+          connect: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        const serverFactory = vi
+          .fn()
+          .mockReturnValueOnce(sessionServer1 as any)
+          .mockReturnValueOnce(sessionServer2 as any);
+
+        mockState.sessionServers = new Map();
+        mockState.config.serverFactory = serverFactory;
+
+        const initReq = {
+          headers: {},
+          body: {
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+        };
+
+        await postHandler(initReq, createMockRes());
+        await postHandler(initReq, createMockRes());
+        await vi.waitFor(() => {
+          expect(mockState.transports.size).toBe(2);
+        });
+
+        expect(serverFactory).toHaveBeenCalledTimes(2);
+        expect(sessionServer1.connect).toHaveBeenCalledTimes(1);
+        expect(sessionServer2.connect).toHaveBeenCalledTimes(1);
+        expect(sessionServer1.close).not.toHaveBeenCalled();
+        expect(mockState.transports.size).toBe(2);
+        expect(mockState.sessionServers.size).toBe(2);
+      });
+
+      it("should close isolated sessionServer if initialize fails before onsessioninitialized", async () => {
+        const failingServer = {
+          connect: vi.fn().mockRejectedValue(new Error("connect failed")),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        mockState.sessionServers = new Map();
+        mockState.config.serverFactory = vi.fn().mockReturnValue(failingServer as any);
+
+        const initReq = {
+          headers: {},
+          body: {
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+        };
+
+        await postHandler(initReq, createMockRes());
+        expect(failingServer.close).toHaveBeenCalledTimes(1);
+        expect(mockState.transports.size).toBe(0);
+        expect(mockState.sessionServers.size).toBe(0);
+      });
+
+      it("enforces maxSessions atomically across concurrent initialize requests", async () => {
+        mockState.config.maxSessions = 1;
+        let resolveConnect!: () => void;
+        const slowServer1 = {
+          connect: vi.fn(
+            () =>
+              new Promise<void>((resolve) => {
+                resolveConnect = resolve;
+              }),
+          ),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        const server2 = {
+          connect: vi.fn().mockResolvedValue(undefined),
+          close: vi.fn().mockResolvedValue(undefined),
+        } as unknown as Server;
+        mockState.sessionServers = new Map();
+        mockState.config.serverFactory = vi
+          .fn()
+          .mockReturnValueOnce(slowServer1 as any)
+          .mockReturnValueOnce(server2 as any);
+
+        const initReq = {
+          headers: {},
+          body: {
+            method: "initialize",
+            params: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              clientInfo: { name: "test", version: "1" },
+            },
+          },
+        };
+
+        const res1 = createMockRes();
+        const res2 = createMockRes();
+        const p1 = postHandler(initReq, res1);
+        const p2 = postHandler(initReq, res2);
+        await p2;
+
+        expect(res2.status).toHaveBeenCalledWith(429);
+        expect(server2.connect).not.toHaveBeenCalled();
+
+        resolveConnect();
+        await p1;
+        expect(mockState.transports.size).toBe(1);
       });
     });
 
@@ -249,6 +355,43 @@ describe("Stateful Sessions", () => {
         getHandler(req, res);
         expect(mockTransport.handleRequest).toHaveBeenCalled();
       });
+
+      it("should return 500 JSON-RPC error when GET handleRequest rejects before headersSent", async () => {
+        const sid = "00000000-0000-4000-8000-000000000000";
+        const mockTransport = {
+          handleRequest: vi.fn().mockRejectedValue(new Error("stream boom")),
+        } as any;
+        mockState.transports.set(sid, mockTransport);
+        const req = { headers: { "mcp-session-id": sid } };
+        const res = createMockRes();
+        getHandler(req, res);
+        await new Promise((r) => queueMicrotask(r));
+        await new Promise((r) => queueMicrotask(r));
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            jsonrpc: "2.0",
+            error: expect.objectContaining({ code: -32603 }),
+          }),
+        );
+      });
+
+      it("evicts session expired past SESSION_ABSOLUTE_TTL_MS on GET /mcp", () => {
+        const sid = "00000000-0000-4000-8000-000000000099";
+        const closeMock = vi.fn();
+        mockState.transports.set(sid, { handleRequest: vi.fn(), close: closeMock } as any);
+        mockState.sessionOwners.set(sid, "user1");
+        mockState.sessionCreatedAt.set(sid, Date.now() - 25 * 60 * 60 * 1000);
+        mockState.sessionLastActivity.set(sid, Date.now());
+        const req = { headers: { "mcp-session-id": sid }, auth: { sub: "user1" } };
+        const res = createMockRes();
+        getHandler(req, res);
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(closeMock).toHaveBeenCalled();
+        expect(mockState.transports.has(sid)).toBe(false);
+        expect(mockState.sessionOwners.has(sid)).toBe(false);
+        expect(mockState.sessionCreatedAt.has(sid)).toBe(false);
+      });
     });
 
     describe("DELETE /mcp", () => {
@@ -269,6 +412,70 @@ describe("Stateful Sessions", () => {
         deleteHandler(req, res);
         expect(mockTransport.handleRequest).toHaveBeenCalled();
       });
+
+      it("should return 500 JSON-RPC error when DELETE handleRequest rejects before headersSent", async () => {
+        const sid = "00000000-0000-4000-8000-000000000000";
+        const mockTransport = {
+          handleRequest: vi.fn().mockRejectedValue(new Error("delete boom")),
+        } as any;
+        mockState.transports.set(sid, mockTransport);
+        const req = { headers: { "mcp-session-id": sid } };
+        const res = createMockRes();
+        deleteHandler(req, res);
+        await new Promise((r) => queueMicrotask(r));
+        await new Promise((r) => queueMicrotask(r));
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            jsonrpc: "2.0",
+            error: expect.objectContaining({ code: -32603 }),
+          }),
+        );
+      });
+    });
+  });
+
+  describe("evictExpiredSession", () => {
+    it("closes isolated sessionServer even when transport is missing or does not invoke onclose", () => {
+      const sid1 = "00000000-0000-4000-8000-000000000101";
+      const sid2 = "00000000-0000-4000-8000-000000000102";
+      const sessionServer1 = {
+        close: vi.fn().mockResolvedValue(undefined),
+      } as unknown as Server;
+      const sessionServer2 = {
+        close: vi.fn().mockResolvedValue(undefined),
+      } as unknown as Server;
+      const silentTransport = { close: vi.fn() } as any;
+
+      mockState.sessionServers = new Map([
+        [sid1, sessionServer1],
+        [sid2, sessionServer2],
+      ]);
+      mockState.transports.set(sid2, silentTransport);
+
+      evictExpiredSession(mockState, sid1, undefined);
+      evictExpiredSession(mockState, sid2, silentTransport);
+
+      expect(sessionServer1.close).toHaveBeenCalledTimes(1);
+      expect(sessionServer2.close).toHaveBeenCalledTimes(1);
+      expect(silentTransport.close).toHaveBeenCalledTimes(1);
+      expect(mockState.sessionServers.size).toBe(0);
+      expect(mockState.transports.size).toBe(0);
+    });
+
+    it("unsubscribes shared-server subscriptions even if transport.close does not fire onclose synchronously", () => {
+      const sid = "00000000-0000-4000-8000-000000000103";
+      const unsubscribeSession = vi.fn();
+      (mockState.mcpServer as unknown as { subscriptionManager: { unsubscribeSession: typeof unsubscribeSession } }).subscriptionManager = {
+        unsubscribeSession,
+      };
+      const silentTransport = { close: vi.fn() } as any;
+      mockState.transports.set(sid, silentTransport);
+
+      evictExpiredSession(mockState, sid, silentTransport);
+
+      expect(unsubscribeSession).toHaveBeenCalledWith(sid);
+      expect(mockState.transports.size).toBe(0);
     });
   });
 });

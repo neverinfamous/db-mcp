@@ -8,7 +8,7 @@
  */
 
 import type { ToolAnnotations } from "../types/index.js";
-import type { ToolAnnotations as SDKToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolAnnotations as SDKToolAnnotations } from "@modelcontextprotocol/server";
 
 // =============================================================================
 // Base Annotation Presets
@@ -18,6 +18,7 @@ import type { ToolAnnotations as SDKToolAnnotations } from "@modelcontextprotoco
 export const READ_ONLY: ToolAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
+  idempotentHint: true,
   openWorldHint: false,
   sensitiveHint: false,
 };
@@ -26,6 +27,7 @@ export const READ_ONLY: ToolAnnotations = {
 export const WRITE: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
+  idempotentHint: false,
   openWorldHint: false,
   sensitiveHint: false,
 };
@@ -34,6 +36,7 @@ export const WRITE: ToolAnnotations = {
 export const DESTRUCTIVE: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: true,
+  idempotentHint: false,
   openWorldHint: false,
   sensitiveHint: false,
 };
@@ -51,6 +54,7 @@ export const IDEMPOTENT: ToolAnnotations = {
 export const ADMIN: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: true,
+  idempotentHint: false,
   openWorldHint: false,
   sensitiveHint: true, // System maintenance may expose internal db structures
 };
@@ -108,6 +112,7 @@ export function admin(title: string): ToolAnnotations {
 export const ADMIN_FS: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: true,
+  idempotentHint: false,
   openWorldHint: true,
   sensitiveHint: true,
 };
@@ -116,6 +121,16 @@ export const ADMIN_FS: ToolAnnotations = {
 export const WRITE_FS: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+  sensitiveHint: true,
+};
+
+/** Read-only tools that interact with the filesystem (Analyze CSV) */
+export const READ_ONLY_FS: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
   openWorldHint: true,
   sensitiveHint: true,
 };
@@ -132,6 +147,13 @@ export function adminFs(title: string): ToolAnnotations {
  */
 export function writeFs(title: string): ToolAnnotations {
   return { title, ...WRITE_FS };
+}
+
+/**
+ * Create read-only filesystem annotations with title
+ */
+export function readOnlyFs(title: string): ToolAnnotations {
+  return { title, ...READ_ONLY_FS };
 }
 
 /** Code Mode tools (can invoke any tool group internally) */

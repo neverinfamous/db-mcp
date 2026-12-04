@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-db-mcp is a TypeScript MCP (Model Context Protocol) server for SQLite database integration. It offers **181 Native / 154 WASM tools** with dual backends — native (better-sqlite3) for full performance and WASM (sql.js) for zero-dependency portability. Features include Code Mode (sandboxed JS execution), HTTP/SSE transport, OAuth 2.1, Tool Filtering, and Audit/Token Logging.
+db-mcp is a TypeScript MCP (Model Context Protocol) server for SQLite database integration. It offers **188 Native / 168 WASM MCP tools** with dual backends — native (better-sqlite3) for full performance and WASM (sql.js) for zero-dependency portability. Features include Code Mode (sandboxed `isolated-vm` V8 isolate JS execution), Streamable HTTP & stdio transports, OAuth 2.1, Tool Filtering, and Audit/Token Logging.
 
 **Stack**: TypeScript, Vitest, Playwright (E2E), Zod schemas, better-sqlite3 (native), sql.js (WASM), Commander (CLI).
 
@@ -51,11 +51,12 @@ All tool handlers return structured error responses — never raw exceptions:
 ```typescript
 {
   success: false,
-  error: string,        // Human-readable message
-  code: string,         // Module-prefixed code (e.g., "QUERY_ERROR")
-  category: string,     // Error category (validation, connection, query, etc.)
-  suggestion: string,   // Actionable fix for the agent
-  recoverable: boolean  // true = user can fix, false = server error
+  error: string,                              // Human-readable message
+  code: string,                               // Module-prefixed code (e.g., "QUERY_ERROR")
+  category: ErrorCategory,                    // Error category ("validation", "connection", "query", etc.)
+  suggestion: string | undefined,             // Actionable fix for the agent (when available)
+  recoverable: boolean,                       // true = user can fix, false = server error
+  details: Record<string, unknown> | undefined // Optional structured error metadata
 }
 ```
 
@@ -63,6 +64,7 @@ All tool handlers return structured error responses — never raw exceptions:
 
 ```
 src/
+├── cli/                        # CLI commands, env & config loaders
 ├── cli.ts                      # CLI entry point (Commander)
 ├── index.ts                    # Library entry point
 ├── version.ts                  # Centralized version constant
@@ -74,7 +76,7 @@ src/
 ├── filtering/                  # Tool filtering (groups, meta-groups)
 ├── observability/              # Logging, metrics, and health checks
 ├── server/                     # MCP server setup and registration
-├── transports/                 # HTTP/SSE transport layer
+├── transports/                 # Streamable HTTP transport (stdio in server/transports.ts)
 ├── types/                      # Type definitions + barrel exports
 └── utils/                      # Logger, error helpers, utilities
 ```

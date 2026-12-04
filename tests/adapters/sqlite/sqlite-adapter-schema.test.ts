@@ -58,20 +58,16 @@ describe("fallBackListTables", () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery.mockResolvedValue({
       rows: [
-        { name: "users", type: "table" },
-        { name: "orders", type: "table" },
+        { tableName: "users", tableType: "table", sqlDef: "CREATE TABLE users (id INTEGER)", columnName: "id", dataType: "INTEGER", notnull: 0, pk: 1, dflt_value: null },
+        { tableName: "orders", tableType: "table", sqlDef: "CREATE TABLE orders (id INTEGER)", columnName: "id", dataType: "INTEGER", notnull: 0, pk: 1, dflt_value: null },
       ],
     });
-    adapter.describeTable
-      .mockResolvedValueOnce({ name: "users", columns: [{ name: "id" }] })
-      .mockResolvedValueOnce({ name: "orders", columns: [{ name: "id" }] });
 
     const result = await fallBackListTables(adapter);
 
     expect(result).toHaveLength(2);
     expect(result[0]).toMatchObject({ name: "users", type: "table" });
     expect(result[1]).toMatchObject({ name: "orders", type: "table" });
-    expect(adapter.describeTable).toHaveBeenCalledTimes(2);
   });
 
   it("should handle empty sqlite_master", async () => {
@@ -131,7 +127,18 @@ describe("fallBackDescribeTable", () => {
   it("should accept valid table names with underscores", async () => {
     const adapter = createMockAdapter();
     adapter.executeReadQuery
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            cid: 0,
+            name: "id",
+            type: "INTEGER",
+            notnull: 0,
+            dflt_value: null,
+            pk: 1,
+          },
+        ],
+      })
       .mockResolvedValueOnce({ rows: [{ count: 0 }] });
 
     const result = await fallBackDescribeTable(adapter, "test_table_2");
@@ -151,14 +158,13 @@ describe("fallBackGetIndexes", () => {
       .mockResolvedValueOnce({
         rows: [
           {
-            name: "idx_email",
-            tbl_name: "users",
-            sql: "CREATE INDEX idx_email ON users(email)",
+            indexName: "idx_email",
+            tableName: "users",
+            sqlDef: "CREATE INDEX idx_email ON users(email)",
+            columnName: "email",
+            colSeq: 0
           },
         ],
-      })
-      .mockResolvedValueOnce({
-        rows: [{ name: "email" }],
       });
 
     const result = await fallBackGetIndexes(adapter);
@@ -178,14 +184,13 @@ describe("fallBackGetIndexes", () => {
       .mockResolvedValueOnce({
         rows: [
           {
-            name: "idx_uniq",
-            tbl_name: "users",
-            sql: "CREATE UNIQUE INDEX idx_uniq ON users(email)",
+            indexName: "idx_uniq",
+            tableName: "users",
+            sqlDef: "CREATE UNIQUE INDEX idx_uniq ON users(email)",
+            columnName: "email",
+            colSeq: 0
           },
         ],
-      })
-      .mockResolvedValueOnce({
-        rows: [{ name: "email" }],
       });
 
     const result = await fallBackGetIndexes(adapter);

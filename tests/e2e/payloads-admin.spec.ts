@@ -286,14 +286,22 @@ test.describe("Payload Contracts: Admin + Introspection + Migration", () => {
       const configObj = getPayload.config as Record<string, unknown>;
       expect(typeof configObj.logLevel).toBe("string");
 
-      // 2. Set logLevel
-      const setPayload = await callToolAndParse(
-        client,
-        "sqlite_server_config",
-        { action: "set", setting: "logLevel", value: "debug" },
-      );
-      expectSuccess(setPayload);
-      expect(setPayload.message).toContain("debug");
+      // 2. Set logLevel and always restore original level
+      try {
+        const setPayload = await callToolAndParse(
+          client,
+          "sqlite_server_config",
+          { action: "set", setting: "logLevel", value: "debug" },
+        );
+        expectSuccess(setPayload);
+        expect(setPayload.message).toContain("debug");
+      } finally {
+        await callToolAndParse(client, "sqlite_server_config", {
+          action: "set",
+          setting: "logLevel",
+          value: configObj.logLevel,
+        }).catch(() => {});
+      }
     } finally {
       await client.close();
     }

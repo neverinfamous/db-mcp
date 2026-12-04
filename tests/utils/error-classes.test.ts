@@ -212,7 +212,7 @@ describe("ConflictError", () => {
     expect(err).toBeInstanceOf(DbMcpError);
     expect(err.message).toBe("Version mismatch");
     expect(err.code).toBe("CONFLICT_ERROR");
-    expect(err.category).toBe(ErrorCategory.QUERY);
+    expect(err.category).toBe(ErrorCategory.CONFLICT);
     expect(err.recoverable).toBe(true);
   });
 
@@ -247,7 +247,7 @@ describe("ConflictError", () => {
     const err = new ConflictError("Conflict");
     const res = err.toResponse();
     expect(res.success).toBe(false);
-    expect(res.category).toBe("query");
+    expect(res.category).toBe("conflict");
     expect(res.recoverable).toBe(true);
   });
 });

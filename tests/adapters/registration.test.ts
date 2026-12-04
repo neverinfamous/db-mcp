@@ -17,7 +17,9 @@ import {
   registerPromptImpl,
   type PromptRegistrationAdapter,
 } from "../../src/adapters/registration/prompts.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { getAuthContext } from "../../src/auth/auth-context.js";
+import { InsufficientScopeError } from "../../src/auth/errors.js";
 import { z } from "zod";
 import type {
   ToolDefinition,
@@ -193,8 +195,10 @@ describe("registerToolImpl", () => {
     const result = await handler({}, { _meta: {} });
 
     expect(result.structuredContent).toEqual(mockResult);
-    // content[0].text includes _meta.tokenEstimate injected by registration layer
-    const parsed = JSON.parse(result.content[0].text) as Record<
+    // content[0].text includes XML boundaries and _meta.tokenEstimate injected by registration layer
+    const text = result.content[0].text as string;
+    const jsonStr = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+    const parsed = JSON.parse(jsonStr) as Record<
       string,
       unknown
     >;
@@ -216,8 +220,10 @@ describe("registerToolImpl", () => {
     const result = await handler({}, { _meta: {} });
 
     expect(result.structuredContent).toBeUndefined();
-    // content[0].text includes _meta.tokenEstimate injected by registration layer
-    const parsed = JSON.parse(result.content[0].text) as Record<
+    // content[0].text includes XML boundaries and _meta.tokenEstimate injected by registration layer
+    const text = result.content[0].text as string;
+    const jsonStr = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+    const parsed = JSON.parse(jsonStr) as Record<
       string,
       unknown
     >;
@@ -238,7 +244,9 @@ describe("registerToolImpl", () => {
     const handler = server.registerTool.mock.calls[0]?.[2] as Function;
     const result = await handler({}, { _meta: {} });
 
-    expect(result.content[0].text).toBe("plain string");
+    const text = result.content[0].text as string;
+    const str = text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1');
+    expect(str).toBe("plain string");
   });
 
   it("should return isError on handler exception", async () => {
@@ -405,6 +413,29 @@ describe("registerResourceImpl", () => {
 
     expect(result.contents[0].text).toBe(JSON.stringify(data, null, 2));
   });
+
+  it("should enforce admin scope case-insensitively on sqlite://audit URIs", async () => {
+    vi.mocked(getAuthContext).mockReturnValueOnce({
+      authenticated: true,
+      scopes: ["read"],
+      claims: { sub: "test" },
+      clientIp: "127.0.0.1",
+    });
+
+    const resource: ResourceDefinition = {
+      name: "audit_case",
+      uri: "SQLITE://AUDIT",
+      description: "Audit",
+      handler: vi.fn().mockResolvedValue({ entries: [] }),
+    };
+
+    registerResourceImpl(adapter, server, resource);
+
+    const handler = server.registerResource.mock.calls[0]?.[3] as Function;
+    await expect(handler(new URL("SQLITE://AUDIT"), {})).rejects.toThrow(
+      InsufficientScopeError,
+    );
+  });
 });
 
 // =============================================================================
@@ -440,7 +471,7 @@ describe("registerPromptImpl", () => {
     );
   });
 
-  it("should register a prompt without argsSchema when all args are optional", () => {
+  it("should register a prompt with optional argsSchema when all args are optional", () => {
     const prompt: PromptDefinition = {
       name: "suggest_query",
       description: "Suggest a query",
@@ -456,7 +487,8 @@ describe("registerPromptImpl", () => {
       string,
       unknown
     >;
-    expect(opts.argsSchema).toBeUndefined();
+    expect(opts.argsSchema).toBeDefined();
+    expect(opts.argsSchema).toHaveProperty("context");
   });
 
   it("should register a prompt without argsSchema when no arguments", () => {
@@ -544,5 +576,25 @@ describe("registerPromptImpl", () => {
       unknown
     >;
     expect(opts.icons).toEqual([{ src: "prompt.svg", theme: "light" }]);
+  });
+
+  it("maps InvalidIdentifierError in prompt handlers to ProtocolError InvalidParams (-32602)", async () => {
+    const { InvalidIdentifierError } = await import("../../src/utils/index.js");
+    const { ProtocolError, ProtocolErrorCode } = await import("@modelcontextprotocol/server");
+    const prompt: PromptDefinition = {
+      name: "bad-ident-prompt",
+      description: "Test",
+      arguments: [{ name: "table", description: "table", required: true }],
+      handler: () => {
+        throw new InvalidIdentifierError("bad-table", "Invalid identifier");
+      },
+    };
+
+    registerPromptImpl(adapter, server, prompt);
+    const handler = server.registerPrompt.mock.calls[0]?.[2] as Function;
+    await expect(handler({ table: "bad-table" })).rejects.toMatchObject({
+      code: ProtocolErrorCode.InvalidParams,
+    });
+    expect(ProtocolError).toBeDefined();
   });
 });

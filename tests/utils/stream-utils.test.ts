@@ -99,5 +99,10 @@ describe("streamResultRows", () => {
     // Should default to 1
     expect(emitted).toBe(2);
     expect(progressUtils.sendProgress).toHaveBeenCalledTimes(2);
+
+    vi.clearAllMocks();
+    const nanEmitted = await streamResultRows(mockCtx, rows, Number.NaN);
+    expect(nanEmitted).toBe(2);
+    expect(progressUtils.sendProgress).toHaveBeenCalledTimes(2);
   });
 });

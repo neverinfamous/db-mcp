@@ -1,8 +1,8 @@
 /**
  * Payload Contract Tests: FTS5 Full-Text Search
  *
- * Validates response shapes for all 4 FTS tools:
- * fts_create, fts_search, fts_rebuild, fts_match_info.
+ * Validates response shapes for all 5 FTS tools:
+ * fts_create, fts_search, fts_rebuild, fts_match_info, fts_headline.
  *
  * All FTS tools are NATIVE ONLY.
  * Uses test_articles_fts (populated from test_articles, 8 rows).
@@ -113,9 +113,31 @@ test.describe("Payload Contracts: FTS5", () => {
 
       const results = payload.results as Record<string, unknown>[];
       if (results.length > 0) {
-        // bm25 results should have a score field
-        expect(results[0]).toHaveProperty("score");
+        // bm25 results should have a bm25 field
+        expect(results[0]).toHaveProperty("bm25");
       }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_fts_headline returns { success, results[], rowCount } with highlighted snippets", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_fts_headline", {
+        table: "test_articles_fts",
+        query: "database",
+        limit: 5,
+      });
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.results)).toBe(true);
+      expect(typeof payload.rowCount).toBe("number");
+
+      const results = payload.results as Record<string, unknown>[];
+      expect(results.length).toBeGreaterThan(0);
+      expect(results[0]).toHaveProperty("headline");
+      expect(results[0]).toHaveProperty("snippet");
     } finally {
       await client.close();
     }

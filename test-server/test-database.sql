@@ -2,7 +2,7 @@
 -- DB-MCP Test Database - Seed Data
 -- =============================================================================
 -- This file creates all test tables needed for comprehensive testing of
--- the db-mcp SQLite MCP server's 10 tool groups.
+-- the db-mcp SQLite MCP server's 14 tool groups (13 domain + codemode).
 --
 -- Usage: sqlite3 test.db < test-database.sql
 -- =============================================================================
@@ -260,6 +260,20 @@ INSERT INTO test_embeddings (content, category, embedding) VALUES
     ('Yoga and flexibility', 'fitness', '[-0.55, -0.24, -0.44, 0.88, 0.13, -0.66, 0.35, 0.76]'),
     ('Solo travel adventures', 'travel', '[0.24, 0.77, 0.46, -0.33, -0.13, 0.88, -0.55, 0.02]');
 
+-- Create FTS5 virtual table for embeddings testing
+DROP TABLE IF EXISTS test_embeddings_fts;
+CREATE VIRTUAL TABLE IF NOT EXISTS test_embeddings_fts USING fts5(
+    content,
+    category,
+    content='test_embeddings',
+    content_rowid='id',
+    tokenize="unicode61"
+);
+
+-- Populate FTS index from test_embeddings
+INSERT INTO test_embeddings_fts(rowid, content, category)
+SELECT id, content, category FROM test_embeddings;
+
 -- =============================================================================
 -- GEO: Location Points
 -- =============================================================================
@@ -372,6 +386,10 @@ FROM (
 -- temp_* leftovers from ad-hoc testing
 DROP TABLE IF EXISTS temp_text_test;
 DROP TABLE IF EXISTS temp_series_test;
+DROP TABLE IF EXISTS test_adv_schema2;
+DROP TABLE IF EXISTS test_alter_target;
+DROP TABLE IF EXISTS test_alter_target_new;
+DROP TABLE IF EXISTS test_alter2;
 DROP TABLE IF EXISTS "";
 
 -- stress_* leftovers from advanced stress tests
@@ -406,6 +424,7 @@ DROP TABLE IF EXISTS idx__e2e_spatial_test_geom_parent;
 DROP TABLE IF EXISTS idx__e2e_spatial_test_geom_rowid;
 
 -- Migration tracking table
+DROP VIEW IF EXISTS _mcp_migrations;
 DROP TABLE IF EXISTS _mcp_migrations;
 
 -- =============================================================================
@@ -423,3 +442,66 @@ DROP TABLE IF EXISTS _mcp_migrations;
 -- test_categories    - 17 rows (Text)
 -- test_events        - 100 rows (Stats, Admin)
 -- =============================================================================
+
+-- =============================================================================
+-- STRESS: Cyclic Dependencies
+-- =============================================================================
+DROP TABLE IF EXISTS test_cycle_a;
+DROP TABLE IF EXISTS test_cycle_b;
+
+CREATE TABLE IF NOT EXISTS test_cycle_b (
+    id INTEGER PRIMARY KEY,
+    a_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS test_cycle_a (
+    id INTEGER PRIMARY KEY,
+    b_id INTEGER REFERENCES test_cycle_b(id) ON DELETE CASCADE
+);
+-- Since sqlite doesn't allow ALTER TABLE ADD FOREIGN KEY easily, we don't fully cycle it here 
+-- But wait, I CAN just redefine test_cycle_b using a temp table!
+DROP TABLE IF EXISTS test_cycle_b;
+CREATE TABLE test_cycle_b (
+    id INTEGER PRIMARY KEY,
+    a_id INTEGER REFERENCES test_cycle_a(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_orders_expr ON test_orders(status, CAST(quantity AS INTEGER));
+CREATE UNIQUE INDEX idx_users_email_partial3 ON test_users(email) WHERE email IS NOT NULL;
+CREATE VIRTUAL TABLE IF NOT EXISTS "weird "" fts name" USING fts5(body);
+ANALYZE;
+
+-- PERFORMANCE EDGE CASES
+CREATE TABLE IF NOT EXISTS test_wide_table (
+  id INTEGER PRIMARY KEY,
+  col_0 TEXT, col_1 TEXT, col_2 TEXT, col_3 TEXT, col_4 TEXT,
+  col_5 TEXT, col_6 TEXT, col_7 TEXT, col_8 TEXT, col_9 TEXT,
+  col_10 TEXT, col_11 TEXT, col_12 TEXT, col_13 TEXT, col_14 TEXT,
+  col_15 TEXT, col_16 TEXT, col_17 TEXT, col_18 TEXT, col_19 TEXT,
+  col_20 TEXT, col_21 TEXT, col_22 TEXT, col_23 TEXT, col_24 TEXT,
+  col_25 TEXT, col_26 TEXT, col_27 TEXT, col_28 TEXT, col_29 TEXT,
+  col_30 TEXT, col_31 TEXT, col_32 TEXT, col_33 TEXT, col_34 TEXT,
+  col_35 TEXT, col_36 TEXT, col_37 TEXT, col_38 TEXT, col_39 TEXT,
+  col_40 TEXT, col_41 TEXT, col_42 TEXT, col_43 TEXT, col_44 TEXT,
+  col_45 TEXT, col_46 TEXT, col_47 TEXT, col_48 TEXT, col_49 TEXT
+);
+CREATE TABLE IF NOT EXISTS test_no_pk_large (val TEXT);
+INSERT INTO test_no_pk_large (val) VALUES ('a'), ('b'), ('c');
+CREATE TABLE IF NOT EXISTS test_fk_parent (id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS test_fk_child1 (id INTEGER PRIMARY KEY, p_id INTEGER, FOREIGN KEY(p_id) REFERENCES test_fk_parent(id));
+CREATE TABLE IF NOT EXISTS test_empty_bloat (id INTEGER PRIMARY KEY);
+CREATE TABLE "dot.test" ("my.col" TEXT);
+CREATE TABLE "stress_dot.test" ("my.col" TEXT);
+
+CREATE VIEW IF NOT EXISTS test_view_jsonb_docs AS SELECT * FROM test_jsonb_docs;
+CREATE VIEW IF NOT EXISTS test_json_docs AS SELECT id, doc AS data, metadata, tags, created_at FROM test_jsonb_docs;
+CREATE TABLE IF NOT EXISTS test_without_rowid (
+  id TEXT PRIMARY KEY,
+  data TEXT
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO test_without_rowid (id, data) VALUES ('1', '{"a":1, "tags":["x","y"]}');
+
+CREATE TABLE IF NOT EXISTS test_edge_case (
+    id INTEGER PRIMARY KEY,
+    body TEXT
+);
+INSERT INTO test_edge_case (body) VALUES ('a'), ('b');

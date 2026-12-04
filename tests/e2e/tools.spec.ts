@@ -1,20 +1,9 @@
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { hasIsolatedVm } from "./helpers.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
-  async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
-    const client = new Client(
-      { name: "playwright-test-client", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   test("should list available tools", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
@@ -44,13 +33,13 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
-      const textOutput = (response.content[0] as { text: string })
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
+      const textOutput = ((response.content as any)[0] as { text: string })
         .text as string;
       // Verify structured response format
-      const parsed = JSON.parse(textOutput);
+      const parsed = JSON.parse(textOutput.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("tables");
       expect(Array.isArray(parsed.tables)).toBe(true);
       expect(parsed).toHaveProperty("count");
@@ -64,24 +53,27 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
-      const response = await client.callTool({
-        name: "sqlite_read_query",
-        arguments: {},
-      });
-
-      // db-mcp may return errors via either:
-      // 1. isError: true with error content (SDK Zod validation)
-      // 2. P154 structured JSON with { success: false } (handler-level errors)
-      expect(Array.isArray(response.content)).toBe(true);
-      if (response.content.length > 0) {
-        expect(response.content[0].type).toBe("text");
-        const errorText = (response.content[0] as { text: string })
-          .text as string;
-        expect(errorText.toLowerCase()).toContain("required");
+      let response: Awaited<ReturnType<typeof client.callTool>> | undefined;
+      let thrown: unknown;
+      try {
+        response = await client.callTool({
+          name: "sqlite_read_query",
+          arguments: {},
+        });
+      } catch (error: unknown) {
+        thrown = error;
       }
-    } catch (error: any) {
-      // If the SDK throws on tool error instead of returning it
-      expect(error.message.toLowerCase()).toContain("required");
+
+      if (thrown !== undefined) {
+        const msg = thrown instanceof Error ? thrown.message : String(thrown);
+        expect(msg.toLowerCase()).toContain("required");
+      } else {
+        expect(Array.isArray(response?.content)).toBe(true);
+        const contents = response?.content as { type: string; text: string }[];
+        expect(contents.length).toBeGreaterThan(0);
+        expect(contents[0]?.type).toBe("text");
+        expect((contents[0]?.text ?? "").toLowerCase()).toContain("required");
+      }
     } finally {
       await client.close();
     }
@@ -107,28 +99,24 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
   });
 
   test("should execute code mode (sqlite_execute_code)", async ({}, testInfo) => {
-    test.skip(
-      !hasIsolatedVm(),
-      "isolated-vm is not installed on this system, skipping Code Mode tests",
-    );
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
       const response = await client.callTool({
         name: "sqlite_execute_code",
         arguments: {
-          code: "const tables = await sqlite.core.listTables(); return tables;",
+          code: "const tables = await sqlite.schema.listTables(); return tables;",
         },
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
 
-      const textOutput = (response.content[0] as { text: string })
+      const textOutput = ((response.content as any)[0] as { text: string })
         .text as string;
-      const parsed = JSON.parse(textOutput);
+      const parsed = JSON.parse(textOutput.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("result");
       expect(parsed.result).toHaveProperty("tables");
     } finally {
@@ -138,7 +126,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
 
   // --- Cross-group tool coverage (all groups via --tool-filter +all) ---
 
-  test("should describe a table (core: sqlite_describe_table)", async ({}, testInfo) => {
+  test("should describe a table (schema: sqlite_describe_table)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
@@ -148,8 +136,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("columns");
       expect(Array.isArray(parsed.columns)).toBe(true);
     } finally {
@@ -157,7 +145,7 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
     }
   });
 
-  test("should get indexes (core: sqlite_get_indexes)", async ({}, testInfo) => {
+  test("should get indexes (schema: sqlite_get_indexes)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
@@ -167,8 +155,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed).toHaveProperty("indexes");
       expect(Array.isArray(parsed.indexes)).toBe(true);
     } finally {
@@ -190,9 +178,9 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
     } finally {
       await client.close();
     }
@@ -213,9 +201,9 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
-      expect(response.content[0].type).toBe("text");
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+      expect((response.content as any)[0].type).toBe("text");
     } finally {
       await client.close();
     }
@@ -231,8 +219,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -248,8 +236,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -265,14 +253,14 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
   });
 
-  test("should list views (admin: sqlite_list_views)", async ({}, testInfo) => {
+  test("should list views (schema: sqlite_list_views)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
@@ -282,8 +270,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -299,8 +287,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -316,8 +304,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -338,8 +326,8 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -355,8 +343,31 @@ test.describe("E2E Tool Execution (via MCP SDK Client)", () => {
       });
 
       expect(response.isError).toBeUndefined();
-      expect(Array.isArray(response.content)).toBe(true);
-      expect(response.content.length).toBeGreaterThan(0);
+      expect(Array.isArray((response.content as any))).toBe(true);
+      expect((response.content as any).length).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("should expose outputSchema on all standard tools in tools/list", async ({}, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL as string;
+    const client = await createClient(baseURL);
+    try {
+      const { tools } = await client.listTools();
+      const ignoreList = new Set([
+        "sqlite_execute_code",
+        "server_info",
+        "server_health",
+        "list_adapters",
+        "sqlite_server_config",
+      ]);
+
+      const missing = tools
+        .filter((t) => !ignoreList.has(t.name) && !("outputSchema" in t))
+        .map((t) => t.name);
+
+      expect(missing, `Tools missing outputSchema: ${missing.join(", ")}`).toEqual([]);
     } finally {
       await client.close();
     }

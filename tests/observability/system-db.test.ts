@@ -1,21 +1,49 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { SystemDb } from "../../../src/observability/system-db.js";
-import { InternalError } from "../../../src/utils/errors/classes.js";
+import { SystemDb } from "../../../src/observability/system-db.ts";
+import { InternalError } from "../../../src/utils/errors/classes.ts";
+import { redactString } from "../../../src/utils/redaction.ts";
 
+
+const { mockPragma, mockExec, mockClose, mockImmediate, mockTransaction } =
+  vi.hoisted(() => {
+    const immediate = vi.fn();
+    const transaction = vi.fn((fn: () => void) => {
+      immediate.mockImplementation(fn);
+      return { immediate };
+    });
+    return {
+      mockPragma: vi.fn(),
+      mockExec: vi.fn(),
+      mockClose: vi.fn(),
+      mockImmediate: immediate,
+      mockTransaction: transaction,
+    };
+  });
 
 vi.mock("better-sqlite3", () => {
   return {
     default: class MockDb {
-      pragma = vi.fn();
-      exec = vi.fn();
-      close = vi.fn();
-    }
+      pragma = mockPragma;
+      exec = mockExec;
+      close = mockClose;
+      transaction = mockTransaction;
+    },
   };
 });
 
-vi.mock("fs", () => ({
-  default: { mkdirSync: vi.fn() },
-  mkdirSync: vi.fn(),
+vi.mock("better-sqlite3-multiple-ciphers", () => {
+  return {
+    default: class MockEncryptedDb {
+      pragma = mockPragma;
+      exec = mockExec;
+      close = mockClose;
+      transaction = mockTransaction;
+    },
+  };
+});
+
+vi.mock("node:fs/promises", () => ({
+  mkdir: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("SystemDb", () => {
@@ -33,9 +61,115 @@ describe("SystemDb", () => {
   });
 
   describe("init", () => {
-    it("should initialize with in-memory db", async () => {
+    it("should initialize with in-memory db and apply safety pragmas before WAL", async () => {
       await expect(systemDb.init()).resolves.not.toThrow();
-      expect(systemDb.getDb()).toBeDefined();
+      const db = systemDb.getDb();
+      expect(db).toBeDefined();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "user_version",
+        "table_info(metrics_snapshots)",
+        "user_version = 3",
+        "optimize",
+      ]);
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("idx_audit_logs_request_id"),
+      );
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("idx_audit_logs_tool_ts"),
+      );
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("idx_metrics_snapshots_tool"),
+      );
+      expect(db.exec).toHaveBeenCalledWith(
+        expect.stringContaining("inputTokens INTEGER"),
+      );
+    });
+
+    it("skips DDL and column migration on warm opens when user_version is already 3", async () => {
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "user_version") {
+          return 3;
+        }
+        return undefined;
+      });
+      await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockExec).not.toHaveBeenCalled();
+      expect(mockTransaction).not.toHaveBeenCalled();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "user_version",
+      ]);
+    });
+
+    it("migrates legacy metrics_snapshots tables missing inputTokens/outputTokens inside an immediate transaction before creating covering index", async () => {
+      const execCalls: string[] = [];
+      mockExec.mockImplementation((sql: string) => {
+        execCalls.push(sql);
+      });
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "table_info(metrics_snapshots)") {
+          return [{ name: "id" }, { name: "tool" }, { name: "tokens" }];
+        }
+        return undefined;
+      });
+      await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockTransaction).toHaveBeenCalledTimes(1);
+      expect(mockImmediate).toHaveBeenCalledTimes(1);
+
+      const addInputIdx = execCalls.indexOf(
+        "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
+      );
+      const addOutputIdx = execCalls.indexOf(
+        "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
+      );
+      const coveringIdxPos = execCalls.findIndex((sql) =>
+        sql.includes("idx_metrics_snapshots_tool_cov"),
+      );
+
+      expect(addInputIdx).toBeGreaterThan(-1);
+      expect(addOutputIdx).toBeGreaterThan(-1);
+      expect(coveringIdxPos).toBeGreaterThan(addInputIdx);
+      expect(coveringIdxPos).toBeGreaterThan(addOutputIdx);
+    });
+
+    it("checks table_info inside the immediate transaction to prevent cold-start races", async () => {
+      const events: string[] = [];
+      mockTransaction.mockImplementationOnce((fn: () => void) => {
+        events.push("transaction");
+        mockImmediate.mockImplementationOnce(() => {
+          events.push("immediate:start");
+          fn();
+          events.push("immediate:end");
+        });
+        return { immediate: mockImmediate };
+      });
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "table_info(metrics_snapshots)") {
+          events.push("pragma:table_info");
+          return [
+            { name: "id" },
+            { name: "tool" },
+            { name: "inputTokens" },
+            { name: "outputTokens" },
+          ];
+        }
+        return undefined;
+      });
+
+      await systemDb.init();
+      expect(events).toEqual([
+        "transaction",
+        "immediate:start",
+        "pragma:table_info",
+        "immediate:end",
+      ]);
     });
 
     it("should initialize with file path and create directories", async () => {
@@ -43,15 +177,80 @@ describe("SystemDb", () => {
       await expect(systemDb.init()).resolves.not.toThrow();
     });
 
-    it("should handle encryption key if provided", async () => {
-      // Vitest dynamic import mocking for better-sqlite3-multiple-ciphers is tricky, 
-      // so we'll just test that standard init sets up the tables correctly
-      process.env["DB_ENCRYPTION_KEY"] = 'test"key';
-      
-      // We can't easily assert the dynamic import of multiple-ciphers here without a robust mock, 
-      // but we can ensure standard init doesn't crash if encryptionKey is missing
-      delete process.env["DB_ENCRYPTION_KEY"];
+    it("should apply escaped SQLCipher key pragma before schema pragmas when DB_ENCRYPTION_KEY is set", async () => {
+      process.env["DB_ENCRYPTION_KEY"] = "test'\"key";
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted.sqlite" });
       await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        "key = 'test''\"key'",
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "user_version",
+        "table_info(metrics_snapshots)",
+        "user_version = 3",
+        "optimize",
+      ]);
+    });
+
+    it("closes and nulls db handle if schema initialization throws and redacts secrets in error", async () => {
+      mockExec.mockImplementationOnce(() => {
+        throw new Error('schema boom token="superSecret99"');
+      });
+
+      await expect(systemDb.init()).rejects.toThrow("schema boom [REDACTED]");
+      expect(mockClose).toHaveBeenCalledTimes(1);
+      expect(() => systemDb.getDb()).toThrow(InternalError);
+    });
+
+    it("redacts DB_ENCRYPTION_KEY and PRAGMA key strings without redacting benign JSON key fields", async () => {
+      process.env["DB_ENCRYPTION_KEY"] = "superSecretDbKey42";
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted-err.sqlite" });
+      mockPragma.mockImplementationOnce(() => {
+        throw new Error('PRAGMA key = "superSecretDbKey42" failed');
+      });
+
+      await expect(systemDb.init()).rejects.toSatisfy((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return !msg.includes("superSecretDbKey42") && msg.includes("[REDACTED]");
+      });
+
+      expect(redactString('DB_ENCRYPTION_KEY="myKey99"')).toBe("[REDACTED]");
+      expect(redactString('encryption_key=myKey99')).toBe("[REDACTED]");
+      expect(redactString('{"key": "hello"}')).toBe('{"key": "hello"}');
+    });
+
+    it("should apply PRAGMA hexkey before schema pragmas when DB_ENCRYPTION_KEY uses x'<64-hex>' format", async () => {
+      const rawHex = "0123456789abcdef".repeat(4);
+      process.env["DB_ENCRYPTION_KEY"] = `x'${rawHex}'`;
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted-hex.sqlite" });
+      await expect(systemDb.init()).resolves.not.toThrow();
+      expect(mockPragma.mock.calls.map(([sql]) => sql)).toEqual([
+        `hexkey = '${rawHex}'`,
+        "trusted_schema = OFF",
+        "busy_timeout = 5000",
+        "journal_mode = WAL",
+        "synchronous = NORMAL",
+        "user_version",
+        "table_info(metrics_snapshots)",
+        "user_version = 3",
+        "optimize",
+      ]);
+    });
+
+    it("redacts both x'...' literal and bare 64-hex payload when PRAGMA hexkey fails", async () => {
+      const rawHex = "fedcba9876543210".repeat(4);
+      process.env["DB_ENCRYPTION_KEY"] = `X'${rawHex}'`;
+      systemDb = new SystemDb({ dbPath: "path/to/encrypted-hex-err.sqlite" });
+      mockPragma.mockImplementationOnce(() => {
+        throw new Error(`hexkey failure for ${rawHex} and X'${rawHex}'`);
+      });
+
+      await expect(systemDb.init()).rejects.toSatisfy((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return !msg.includes(rawHex) && msg.includes("[REDACTED]");
+      });
     });
   });
 

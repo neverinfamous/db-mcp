@@ -56,8 +56,12 @@ export class DbMcpError extends Error {
     const match = findSuggestion(message);
     this.suggestion = options?.suggestion ?? match?.suggestion;
 
-    // Prefer the suggestion's specific code over generic category codes
+    // Prefer the suggestion's specific code and category over generic ones
     this.code = match?.code && REFINABLE_CODES.has(code) ? match.code : code;
+    if (match?.category && REFINABLE_CODES.has(code)) {
+      // Allow suggestion to refine the category (e.g., QUERY_ERROR -> VALIDATION)
+      Object.assign(this, { category: match.category });
+    }
 
     // Capture stack trace
     Error.captureStackTrace?.(this, this.constructor);
@@ -67,6 +71,14 @@ export class DbMcpError extends Error {
    * Convert to structured response object
    */
   toResponse(): ErrorResponse {
+    let safeDetails = this.details;
+    if (safeDetails !== undefined && typeof safeDetails["sql"] === "string" && safeDetails["sql"].length > 1000) {
+      safeDetails = {
+        ...safeDetails,
+        sql: safeDetails["sql"].slice(0, 1000) + "...",
+      };
+    }
+
     return {
       success: false,
       error: this.message,
@@ -74,7 +86,7 @@ export class DbMcpError extends Error {
       category: this.category,
       suggestion: this.suggestion,
       recoverable: this.recoverable,
-      details: this.details,
+      details: safeDetails,
     };
   }
 }

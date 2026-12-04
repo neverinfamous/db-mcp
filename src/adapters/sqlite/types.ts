@@ -5,8 +5,8 @@
  * configuration, query results, and tool input schemas.
  */
 
-import { z } from "zod";
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
+import { setSafeOwnProp } from "../sqlite-helpers.js";
 
 // =============================================================================
 // Configuration Types
@@ -125,37 +125,157 @@ export interface JsonNormalizationResult {
  * Returns undefined for non-numeric strings so the schema default kicks in.
  */
 
+function isMapLike(value: unknown): value is Map<unknown, unknown> {
+  return (
+    value instanceof Map ||
+    Object.prototype.toString.call(value) === "[object Map]"
+  );
+}
+
+const FORBIDDEN_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function copyAliasRecord(params: object): Record<string, unknown> {
+  const obj: Record<string, unknown> = {};
+  if (isMapLike(params)) {
+    for (const [key, value] of params.entries()) {
+      setSafeOwnProp(obj, String(key), value);
+    }
+    return obj;
+  }
+  for (const [key, value] of Object.entries(params)) {
+    setSafeOwnProp(obj, key, value);
+  }
+  return obj;
+}
+
+function shouldOverrideAlias(
+  obj: Record<string, unknown>,
+  alias: string,
+  canonical: string,
+): boolean {
+  if (FORBIDDEN_ALIAS_KEYS.has(alias) || FORBIDDEN_ALIAS_KEYS.has(canonical)) {
+    return false;
+  }
+  const aliasVal = Object.hasOwn(obj, alias) ? obj[alias] : undefined;
+  if (aliasVal === undefined) return false;
+  const canonicalVal = Object.hasOwn(obj, canonical) ? obj[canonical] : undefined;
+  if (canonicalVal === undefined) return true;
+  if (aliasVal === null) return false;
+  if (canonicalVal === null) return true;
+  if (
+    typeof canonicalVal === "string" &&
+    canonical !== "filepath" &&
+    canonicalVal
+      .trim()
+      .replace(/^([`"'])(.*)\1$/, "$2")
+      .trim() === ""
+  ) {
+    return true;
+  }
+  if (Array.isArray(canonicalVal) && canonicalVal.length === 0) {
+    return true;
+  }
+  return (
+    typeof canonicalVal === "object" &&
+    !Array.isArray(canonicalVal) &&
+    Object.prototype.toString.call(canonicalVal) === "[object Object]" &&
+    Object.keys(canonicalVal).length === 0
+  );
+}
+
+function applyExplicitAliases(
+  obj: Record<string, unknown>,
+  aliasMap: Record<string, string>,
+  moveAliases: boolean,
+): void {
+  const presentPairs: [string, string][] = [];
+  for (const [alias, canonical] of Object.entries(aliasMap)) {
+    if (shouldOverrideAlias(obj, alias, canonical)) {
+      obj[canonical] = obj[alias];
+    }
+    if (
+      moveAliases &&
+      alias !== canonical &&
+      !FORBIDDEN_ALIAS_KEYS.has(alias) &&
+      !FORBIDDEN_ALIAS_KEYS.has(canonical) &&
+      Object.hasOwn(obj, alias) &&
+      obj[alias] !== undefined
+    ) {
+      presentPairs.push([alias, canonical]);
+    }
+  }
+  for (const [alias, canonical] of presentPairs) {
+    const canonicalVal = Object.hasOwn(obj, canonical)
+      ? obj[canonical]
+      : undefined;
+    if (
+      Object.is(obj[alias], canonicalVal) ||
+      (obj[alias] === null &&
+        canonicalVal !== undefined &&
+        canonicalVal !== null)
+    ) {
+      Reflect.deleteProperty(obj, alias);
+    }
+  }
+}
+
+function normalizeSnakeCaseKeys(obj: Record<string, unknown>): void {
+  for (const key of Object.keys(obj)) {
+    if (!key.includes("_")) continue;
+    const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
+      letter.toUpperCase(),
+    );
+    if (FORBIDDEN_ALIAS_KEYS.has(camelKey)) continue;
+    const existingCamel = Object.hasOwn(obj, camelKey) ? obj[camelKey] : undefined;
+    if (
+      (existingCamel === undefined ||
+        (existingCamel === null && obj[key] !== null)) &&
+      obj[key] !== undefined
+    ) {
+      obj[camelKey] = obj[key];
+    }
+  }
+}
+
+function resolveAliasesInternal(
+  params: unknown,
+  aliasMap: Record<string, string>,
+  moveAliases: boolean,
+): unknown {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    return params;
+  }
+  if (
+    params instanceof Set ||
+    Object.prototype.toString.call(params) === "[object Set]" ||
+    ArrayBuffer.isView(params) ||
+    params instanceof ArrayBuffer
+  ) {
+    return params;
+  }
+
+  const obj = copyAliasRecord(params);
+  normalizeSnakeCaseKeys(obj);
+  applyExplicitAliases(obj, aliasMap, moveAliases);
+  return obj;
+}
+
 export function resolveAliases(
   params: unknown,
   aliasMap: Record<string, string> = {},
 ): unknown {
-  if (typeof params !== "object" || params === null) return params;
+  return resolveAliasesInternal(params, aliasMap, false);
+}
 
-  // Create a shallow copy to avoid mutating the original input object
-  const obj = { ...(params as Record<string, unknown>) };
-
-  // 1. Universal explicit alias: snake_case to camelCase
-  for (const key of Object.keys(obj)) {
-    if (key.includes("_")) {
-      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
-        letter.toUpperCase(),
-      );
-      if (obj[camelKey] === undefined && obj[key] !== undefined) {
-        obj[camelKey] = obj[key];
-      }
-    }
-  }
-
-  // 2. Explicit aliasMap (legacy support)
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (
-      (obj[canonical] === undefined || obj[canonical] === "") &&
-      obj[alias] !== undefined
-    ) {
-      obj[canonical] = obj[alias];
-    }
-  }
-  return obj;
+/**
+ * Like {@link resolveAliases}, but *moves* (rather than copies) each alias
+ * onto its canonical key in a single object pass without a second clone.
+ */
+export function resolveAliasesMoved(
+  params: unknown,
+  aliasMap: Record<string, string> = {},
+): unknown {
+  return resolveAliasesInternal(params, aliasMap, true);
 }
 
 // Core Tool Schemas
@@ -164,14 +284,7 @@ export function resolveAliases(
 
 // JSON Operation Schemas
 
-// Vacuum Schema
-export const VacuumSchema = z.object({
-  analyze: z
-    .boolean()
-    .optional()
-    .default(true)
-    .describe("Run ANALYZE after VACUUM"),
-});
+// Vacuum Schema (Removed duplicate)
 
 // Analyze JSON Schema
 

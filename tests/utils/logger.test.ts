@@ -20,6 +20,7 @@ import {
   createModuleLogger,
   logger as defaultLogger,
 } from "../../src/utils/logger/index.js";
+import { redactString } from "../../src/utils/redaction.js";
 
 describe("Logger Security", () => {
   let logger: Logger;
@@ -490,6 +491,79 @@ describe("Logger Security", () => {
 
       const output = stderrOutput[0];
       expect(output).toContain("[QUERY]");
+    });
+
+    it("should redact credentials and URL passwords inside stack traces", () => {
+      const err = new Error(
+        "Connect failed redis://:redisSecret99@localhost:6379 token=tokLeak123",
+      );
+      logger.error("Connection failed", { error: err });
+
+      const combined = stderrOutput.join("\n");
+      expect(combined).not.toContain("redisSecret99");
+      expect(combined).not.toContain("tokLeak123");
+      expect(combined).toContain("[REDACTED]");
+    });
+
+    it("logs 200,000-character messages without throwing RangeError in writeToStderr chunking", () => {
+      const largeMsg = "x".repeat(200_000);
+      expect(() => logger.warning(largeMsg)).not.toThrow();
+      expect(stderrOutput).toHaveLength(1);
+      expect(stderrOutput[0]).toContain(largeMsg);
+    });
+
+    it("redacts secrets in messages/arrays and safely serializes circular or BigInt contexts", () => {
+      const circular: Record<string, unknown> = {
+        count: 42n,
+        items: [{ password: "secret", uri: "https://alice:topPass99@db.example/prod" }],
+      };
+      circular["self"] = circular;
+
+      expect(() =>
+        logger.warning(
+          "Connecting to postgres://bob:msgSecret88@localhost:5432/app",
+          circular,
+        ),
+      ).not.toThrow();
+
+      const combined = stderrOutput.join("\n");
+      expect(combined).not.toContain("msgSecret88");
+      expect(combined).not.toContain("topPass99");
+      expect(combined).not.toContain("secret");
+      expect(combined).toContain("[REDACTED]");
+      expect(combined).toContain("[Circular]");
+      expect(combined).toContain("42n");
+    });
+
+    it("redacts encryptionKey, privateKey, authKey, passwd, and database_url across Logger and redactString", () => {
+      logger.warning("Sensitive context keys", {
+        encryptionKey: "encSecret01",
+        encryption_key: "encSecret02",
+        privateKey: "privSecret03",
+        authKey: "authSecret04",
+        passwd: "passSecret05",
+        database_url: "sqlite:///secret06.db",
+      });
+
+      const combined = stderrOutput.join("\n");
+      for (const secret of [
+        "encSecret01",
+        "encSecret02",
+        "privSecret03",
+        "authSecret04",
+        "passSecret05",
+        "secret06",
+      ]) {
+        expect(combined).not.toContain(secret);
+      }
+
+      const cliErrorText =
+        'encryptionKey=val1 --encryption-key="val2" privateKey=val3 authKey=val4 passwd=val5 database_url=val6';
+      const redacted = redactString(cliErrorText);
+      for (const secret of ["val1", "val2", "val3", "val4", "val5", "val6"]) {
+        expect(redacted).not.toContain(secret);
+      }
+      expect(redacted).toContain("[REDACTED]");
     });
   });
 });

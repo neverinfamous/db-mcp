@@ -6,21 +6,11 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
-  async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
-    const client = new Client(
-      { name: "playwright-prompt-test", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   const EXPECTED_PROMPTS = [
     "sqlite_explain_schema",
@@ -124,10 +114,6 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
 
       expect(response.messages).toBeDefined();
       expect(response.messages.length).toBeGreaterThan(0);
-    } catch (error: unknown) {
-      // Native adapter does not implement getIndexes() — known server limitation
-      const message = error instanceof Error ? error.message : String(error);
-      expect(message).toContain("getIndexes is not a function");
     } finally {
       await client.close();
     }
@@ -185,6 +171,16 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
       const text = (response.messages[0].content as { text: string })
         .text as string;
       expect(text).toContain("documentation");
+
+      const jsonResponse = await client.getPrompt({
+        name: "sqlite_documentation",
+        arguments: { format: "json" },
+      });
+
+      expect(jsonResponse.messages).toBeDefined();
+      const jsonText = (jsonResponse.messages[0].content as { text: string })
+        .text as string;
+      expect(jsonText.toLowerCase()).toContain("json");
     } finally {
       await client.close();
     }
@@ -331,16 +327,12 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
-      const response = await client.getPrompt({
-        name: "sqlite_query_builder",
-        arguments: {},
-      });
-      // If it returns instead of throwing, at minimum the content should
-      // still be structured (messages array with role + content)
-      expect(response.messages).toBeDefined();
-    } catch (error: unknown) {
-      // MCP SDK may throw for missing required args — acceptable
-      expect(error).toBeDefined();
+      await expect(
+        client.getPrompt({
+          name: "sqlite_query_builder",
+          arguments: {},
+        }),
+      ).rejects.toThrow();
     } finally {
       await client.close();
     }

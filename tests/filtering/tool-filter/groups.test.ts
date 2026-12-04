@@ -52,10 +52,9 @@ describe("isMetaGroup", () => {
 describe("getMetaGroupGroups", () => {
   it("should return groups for starter", () => {
     const groups = getMetaGroupGroups("starter");
-
+    expect(groups.length).toBeGreaterThan(0);
     expect(groups).toContain("core");
     expect(groups).toContain("json");
-    expect(groups).toContain("text");
   });
 
   it("should return groups for full", () => {
@@ -95,7 +94,9 @@ describe("getToolGroup", () => {
     // TOOL_GROUPS uses base names without prefix
     const group = getToolGroup("list_tables");
 
-    expect(group).toBe("core");
+    expect(group).toBe("schema");
+    expect(getToolGroup("stats_windowRank")).toBe("stats");
+    expect(getAllToolNames()).toHaveLength(178);
   });
 
   it("should return undefined for unknown tool", () => {
@@ -110,8 +111,8 @@ describe("getToolGroup", () => {
     // Second call hits the cache (line 66)
     const second = getToolGroup("describe_table");
 
-    expect(first).toBe("core");
-    expect(second).toBe("core");
+    expect(first).toBe("schema");
+    expect(second).toBe("schema");
   });
 });
 

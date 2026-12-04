@@ -16,10 +16,9 @@ import { createTestAdapter, type TestAdapter } from "../utils/test-adapter.js";
 describe("Security: FTS Injection Prevention", () => {
   let adapter: TestAdapter;
   let tools: Map<string, (params: unknown) => Promise<unknown>>;
-  let fts5Available = true;
 
   beforeAll(async () => {
-    // Check if FTS5 is available in this SQLite build
+    // Verify FTS5 is available in this Native SQLite test build (fail loudly if missing)
     const testAdapter = createTestAdapter();
     try {
       await testAdapter.connect({
@@ -29,18 +28,12 @@ describe("Security: FTS Injection Prevention", () => {
       await testAdapter.executeWriteQuery(
         "CREATE VIRTUAL TABLE test_fts USING fts5(content)",
       );
-      fts5Available = true;
-    } catch {
-      fts5Available = false;
-      console.warn("FTS5 not available in this SQLite build - skipping tests");
     } finally {
       await testAdapter.disconnect();
     }
   });
 
   beforeEach(async () => {
-    if (!fts5Available) return;
-
     adapter = createTestAdapter();
     await adapter.connect({
       type: "sqlite",
@@ -82,9 +75,7 @@ describe("Security: FTS Injection Prevention", () => {
   });
 
   afterEach(async () => {
-    if (fts5Available && adapter) {
-      await adapter.disconnect();
-    }
+    await adapter.disconnect();
   });
 
   function getTool(name: string) {
@@ -95,66 +86,52 @@ describe("Security: FTS Injection Prevention", () => {
     return tool;
   }
 
-  function skipIfNoFts5() {
-    if (!fts5Available) {
-      console.log("Skipping - FTS5 not available");
-      return true;
-    }
-    return false;
-  }
-
   // ==========================================================================
   // FTS Create Tool - Identifier Injection Tests
   // ==========================================================================
 
   describe("sqlite_fts_create - identifier injection", () => {
-    it("should reject table name with SQL injection", async () => {
-      if (skipIfNoFts5()) return;
+    it("should safely create table name with SQL injection", async () => {
       const result = (await getTool("sqlite_fts_create")({
         tableName: "test'; DROP TABLE documents--",
         sourceTable: "documents",
         columns: ["title", "content"],
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(true);
     });
 
     it("should reject source table with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_create")({
         tableName: "valid_fts",
         sourceTable: "documents'; DROP TABLE--",
         columns: ["title", "content"],
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(false);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject column names with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_create")({
         tableName: "valid_fts",
         sourceTable: "documents",
         columns: ["title", "content; DROP TABLE--"],
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(false);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject content table with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_create")({
         tableName: "valid_fts",
         sourceTable: "documents",
         columns: ["title"],
         contentTable: "external'; ATTACH DATABASE--",
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(false);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should allow valid FTS table creation", async () => {
-      if (skipIfNoFts5()) return;
       const result = await getTool("sqlite_fts_create")({
         tableName: "new_fts",
         sourceTable: "documents",
@@ -170,17 +147,15 @@ describe("Security: FTS Injection Prevention", () => {
 
   describe("sqlite_fts_search - query injection", () => {
     it("should reject table name with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_search")({
         table: "documents_fts'; DROP TABLE--",
         query: "test",
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(false);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should handle single quotes in search query safely", async () => {
-      if (skipIfNoFts5()) return;
       // FTS5 uses single quotes for MATCH strings - they should be escaped
       // If FTS5 rejects the query, it returns a structured error (prevents injection)
       const result = (await getTool("sqlite_fts_search")({
@@ -188,28 +163,26 @@ describe("Security: FTS Injection Prevention", () => {
         query: "test' OR '1'='1",
       })) as Record<string, unknown>;
       // Either succeeds with escaped query (no results) or returns structured error
-      if (result.success) {
+      if (result['success']) {
         expect(result).toHaveProperty("rowCount");
       } else {
         // Structured error for FTS5 syntax error is safe behavior
         expect(result).toHaveProperty("error");
-        expect(String(result.error)).toMatch(/syntax|parse|Query failed/i);
+        expect(String(result['error'])).toMatch(/syntax|parse|Query failed/i);
       }
     });
 
     it("should reject column names with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_search")({
         table: "documents_fts",
         query: "test",
         columns: ["title", "content; DROP TABLE--"],
       })) as Record<string, unknown>;
       expect(result).toHaveProperty("success", false);
-      expect(String(result.error)).toMatch(/Invalid/i);
+      expect(String(result['error'])).toMatch(/Invalid|does not exist|not found/i);
     });
 
     it("should allow legitimate FTS queries", async () => {
-      if (skipIfNoFts5()) return;
       const result = await getTool("sqlite_fts_search")({
         table: "documents_fts",
         query: "test",
@@ -219,7 +192,6 @@ describe("Security: FTS Injection Prevention", () => {
     });
 
     it("should handle FTS5 operators safely", async () => {
-      if (skipIfNoFts5()) return;
       // FTS5 has special operators like NOT, OR, AND, NEAR, etc.
       const result = await getTool("sqlite_fts_search")({
         table: "documents_fts",
@@ -235,16 +207,14 @@ describe("Security: FTS Injection Prevention", () => {
 
   describe("sqlite_fts_rebuild - identifier injection", () => {
     it("should reject table name with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_rebuild")({
         table: "documents_fts'); DELETE FROM documents--",
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(false);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should allow valid table names", async () => {
-      if (skipIfNoFts5()) return;
       const result = await getTool("sqlite_fts_rebuild")({
         table: "documents_fts",
       });
@@ -258,17 +228,15 @@ describe("Security: FTS Injection Prevention", () => {
 
   describe("sqlite_fts_match_info - injection", () => {
     it("should reject table name with injection", async () => {
-      if (skipIfNoFts5()) return;
       const result = (await getTool("sqlite_fts_match_info")({
         table: "documents_fts' UNION SELECT--",
         query: "test",
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result['success']).toBe(false);
+      expect(result['error']).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should safely escape query strings", async () => {
-      if (skipIfNoFts5()) return;
       // FTS5 MATCH syntax doesn't support SQL-style quote escaping
       // Queries with unbalanced quotes return structured errors, which is safe behavior
       // (prevents injection by rejecting malformed input)
@@ -277,12 +245,12 @@ describe("Security: FTS Injection Prevention", () => {
         query: "test' OR 'x'='x",
       })) as Record<string, unknown>;
       // Either succeeds with escaped query or returns structured error
-      if (result.success) {
+      if (result['success']) {
         expect(result).toHaveProperty("rowCount");
       } else {
         // Structured error for FTS5 syntax error is safe behavior
         expect(result).toHaveProperty("error");
-        expect(String(result.error)).toMatch(/syntax|parse|Query failed/i);
+        expect(String(result['error'])).toMatch(/syntax|parse|Query failed/i);
       }
     });
   });

@@ -1,0 +1,190 @@
+import type { LogContext } from "./types.js";
+import { redactString } from "../redaction.js";
+
+/**
+ * Sensitive keys to redact from context objects.
+ * Includes OAuth 2.1 configuration fields that may contain sensitive data.
+ */
+const SENSITIVE_KEYS = new Set([
+  // Authentication credentials
+  "password",
+  "passwd",
+  "secret",
+  "token",
+  "authorization",
+  "apikey",
+  "api_key",
+  "accesstoken",
+  "access_token",
+  "refreshtoken",
+  "refresh_token",
+  "credential",
+  "credentials",
+  "client_secret",
+  "clientsecret",
+  "encryptionkey",
+  "encryption_key",
+  "privatekey",
+  "private_key",
+  "authkey",
+  "auth_key",
+  "hexkey",
+  "rekey",
+  "hexrekey",
+  "passphrase",
+  "cipher_key",
+  "cipherkey",
+  "database_url",
+  "databaseurl",
+  // OAuth 2.1 configuration (may expose auth infrastructure)
+  "issuer",
+  "audience",
+  "jwksuri",
+  "jwks_uri",
+  "authorizationserverurl",
+  "authorization_server_url",
+  "bearerformat",
+  "bearer_format",
+  "oauthconfig",
+  "oauth_config",
+  "oauth",
+  "scopes_supported",
+  "scopessupported",
+]);
+
+/**
+ * Pre-compiled regex matching any sensitive key substring in a single linear scan.
+ */
+const SENSITIVE_KEY_SUBSTRING_RE = new RegExp(
+  [...SENSITIVE_KEYS].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+  "i",
+);
+const MAX_CONTEXT_DEPTH = 10;
+
+const MESSAGE_CONTROL_CHAR_PATTERN = new RegExp(
+  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
+  "g",
+);
+const STACK_CONTROL_CHAR_PATTERN = new RegExp(
+  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x08)}${String.fromCharCode(0x0b)}${String.fromCharCode(0x0c)}${String.fromCharCode(0x0e)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
+  "g",
+);
+const STACK_NEWLINE_PATTERN = /\r\n|\r|\n/g;
+
+/**
+ * Sanitize message to prevent log injection.
+ * Removes newlines, carriage returns, and all control characters.
+ */
+export function sanitizeMessage(message: string): string {
+  return message.replace(MESSAGE_CONTROL_CHAR_PATTERN, " ");
+}
+
+/**
+ * Sanitize stack trace to prevent log injection.
+ * Preserves structure but removes dangerous control characters.
+ */
+export function sanitizeStack(stack: string): string {
+  return stack
+    .replace(STACK_NEWLINE_PATTERN, " \u2192 ")
+    .replace(STACK_CONTROL_CHAR_PATTERN, "");
+}
+
+function setSafeOwnProperty(
+  target: LogContext,
+  key: string,
+  value: unknown,
+): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    target[key] = value;
+  }
+}
+
+function sanitizeContextValue(
+  value: unknown,
+  seen: { set?: WeakSet<object> },
+  root: object,
+  depth: number,
+): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return redactString(value);
+  if (typeof value === "bigint") return `${value.toString()}n`;
+  if (typeof value !== "object") return value;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
+  }
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: redactString(sanitizeMessage(value.message)),
+    };
+  }
+  if (depth >= MAX_CONTEXT_DEPTH) return "[MaxDepth]";
+  if (value === root) return "[Circular]";
+  seen.set ??= new WeakSet([root]);
+  if (seen.set.has(value)) return "[Circular]";
+  seen.set.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeContextValue(item, seen, root, depth + 1));
+    }
+    return sanitizeContextRecord(value, seen, root, depth + 1, false);
+  } finally {
+    seen.set.delete(value);
+  }
+}
+
+function sanitizeContextRecord(
+  context: object,
+  seen: { set?: WeakSet<object> },
+  root: object,
+  depth: number,
+  excludeTopLevelFormatKeys: boolean,
+  excludedKeys?: ReadonlySet<string>,
+): LogContext | undefined {
+  let result: LogContext | undefined;
+  for (const key of Object.keys(context)) {
+    if (key === "error") continue;
+    if (excludeTopLevelFormatKeys && excludedKeys?.has(key)) continue;
+
+    result ??= {};
+    const value: unknown = Reflect.get(context, key);
+    const isSensitive =
+      SENSITIVE_KEYS.has(key) || SENSITIVE_KEY_SUBSTRING_RE.test(key);
+
+    if (isSensitive && value !== undefined && value !== null) {
+      setSafeOwnProperty(result, key, "[REDACTED]");
+    } else {
+      setSafeOwnProperty(
+        result,
+        key,
+        sanitizeContextValue(value, seen, root, depth),
+      );
+    }
+  }
+  return result;
+}
+
+/**
+ * Sanitize context by redacting sensitive keys, string secrets, arrays, BigInts, and cycles.
+ */
+export function sanitizeContext(
+  context: object,
+  excludeTopLevelFormatKeys = false,
+  excludedKeys?: ReadonlySet<string>,
+): LogContext | undefined {
+  return sanitizeContextRecord(
+    context,
+    {},
+    context,
+    0,
+    excludeTopLevelFormatKeys,
+    excludedKeys,
+  );
+}

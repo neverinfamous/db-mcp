@@ -7,7 +7,7 @@
  * These tools require the CSV extension to be available.
  * If the CSV extension is not available, tests are skipped gracefully.
  *
- * Uses test-server/fixtures/sample.csv as the fixture file.
+ * Uses test-server/sample.csv as the fixture file.
  */
 
 import * as path from "node:path";
@@ -69,7 +69,7 @@ test.describe("Payload Contracts: CSV Tools", () => {
 
       const columns = payload.columns as string[];
       expect(columns.length).toBeGreaterThan(0);
-      // CSV fixture has: id, name, category, price, in_stock
+      // CSV fixture has: id, name, category, price, quantity, created_at
       expect(columns).toContain("id");
       expect(columns).toContain("name");
     } finally {
@@ -143,6 +143,8 @@ test.describe("Payload Contracts: CSV Tools", () => {
   });
 
   test("sqlite_create_csv_table with relative path → error", async ({}, testInfo) => {
+    if (!csvAvailable) test.skip();
+
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(
@@ -156,6 +158,8 @@ test.describe("Payload Contracts: CSV Tools", () => {
 
       // Should fail because relative paths are not supported
       expect(payload.success).toBe(false);
+      expect(payload.code).toBe("VALIDATION_ERROR");
+      expect(String(payload.error)).toContain("Relative path not supported");
     } finally {
       await client.close();
     }

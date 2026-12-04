@@ -7,39 +7,303 @@
 
 import { ValidationError } from "../utils/errors/index.js";
 import { getAuthContext } from "../auth/auth-context.js";
+import { trimSpacesAndSemicolons } from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
+import {
+  scanSqlCommentsAndLiterals,
+  type ScannedSqlStrings,
+} from "./query-validation-scanner.js";
+import {
+  BLOCKED_PRAGMAS,
+  PRAGMA_MATCH_PATTERN,
+  MULTIPLE_STMT_PATTERN,
+  SAFE_READ_PATTERN,
+  WRITE_MATCH_PATTERN,
+  DDL_PATTERN,
+  READ_ONLY_PRAGMA_CALL_PATTERN,
+  MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN,
+  UNSAFE_PATTERN,
+  UNSAFE_PREFIX_PATTERN,
+  isSingleCreateTriggerStatement,
+  extractMainStatementAfterWith,
+  isReadOnlyFromScan,
+  validateReadOnlySpatialFunctionsOnStripped,
+} from "./query-validation-lexing.js";
+
+export {
+  BLOCKED_PRAGMAS,
+  extractMainStatementAfterWith,
+  hasBalancedParentheses,
+  isReadOnlySqlStatement,
+  validateReadOnlySpatialFunctions,
+} from "./query-validation-lexing.js";
+
+function assertNoBlockedPragmas(strippedCommentsOnly: string): void {
+  if (!/pragma/i.test(strippedCommentsOnly)) {
+    return;
+  }
+  for (const match of strippedCommentsOnly.matchAll(PRAGMA_MATCH_PATTERN)) {
+    if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
+      throw new ValidationError(
+        `Mutating PRAGMA '${match[1]}' is blocked for security`,
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
+  }
+}
+
+const MAX_STACKED_PEG_LEN = 2048;
+
+function checkStackedStatements(rootStmt: string): boolean {
+  // [INVARIANT]: `strippedAll` has already removed all string literals, quoted
+  // identifiers, and SQL comments, and `rootStmt` stripped leading semicolons.
+  // SQLite statements cannot be stacked without an internal `;` token, so skip
+  // stacked checks when no internal semicolon exists.
+  const hasInternalSemicolon = trimSpacesAndSemicolons(rootStmt).includes(";");
+  if (!hasInternalSemicolon) {
+    return false;
+  }
+
+  if (isSingleCreateTriggerStatement(rootStmt)) {
+    return false;
+  }
+
+  if (MULTIPLE_STMT_PATTERN.test(rootStmt)) {
+    throw new ValidationError(
+      "Multiple stacked statements are not allowed.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+
+  if (rootStmt.length > MAX_STACKED_PEG_LEN) {
+    return true;
+  }
+
+  let ast: unknown = null;
+  let parseError = false;
+  try {
+    ast = sqliteParser(rootStmt);
+  } catch {
+    parseError = true;
+  }
+
+  if (ast !== null && typeof ast === "object" && "statement" in ast) {
+    if (Array.isArray(ast.statement) && ast.statement.length > 1) {
+      throw new ValidationError(
+        "Multiple stacked statements are not allowed.",
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
+    return false;
+  }
+
+  return parseError;
+}
+
+const MUTATING_PRAGMA_ASSIGN_RE =
+  /^\s*PRAGMA(?:\s+|(?=["'`[]))[^=]+\s*(?:=|\()/i;
+
+function assertReadOnlyQuerySafe(
+  effectiveStmt: string,
+  effectiveCommentsOnly: string,
+): void {
+  const isSafeRead = SAFE_READ_PATTERN.test(effectiveStmt);
+  const writeMatch = WRITE_MATCH_PATTERN.exec(effectiveStmt);
+  const isExplain = /^\s*EXPLAIN\b/i.test(effectiveStmt);
+
+  if (writeMatch && !isExplain) {
+    throw new ValidationError(
+      `Read-only mode: ${writeMatch[1]?.toUpperCase() ?? "WRITE"} statements are not allowed`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+
+  // Block any PRAGMA that assigns a value (contains '=') or calls a function (contains '('),
+  // as well as argument-less mutating PRAGMAs (wal_checkpoint, optimize, incremental_vacuum, shrink_memory)
+  const pragmaTargetCommentsOnly = effectiveCommentsOnly.replace(
+    /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
+    "",
+  );
+  const isMutatingPragma =
+    MUTATING_PRAGMA_ASSIGN_RE.test(pragmaTargetCommentsOnly) ||
+    MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN.test(pragmaTargetCommentsOnly);
+
+  // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
+  const isReadOnlyPragmaFn = READ_ONLY_PRAGMA_CALL_PATTERN.test(
+    pragmaTargetCommentsOnly,
+  );
+
+  if (isMutatingPragma && !isReadOnlyPragmaFn) {
+    throw new ValidationError(
+      `Read-only mode: mutating PRAGMA statements are not allowed`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+
+  if (!isSafeRead) {
+    throw new ValidationError(
+      `Read-only mode violation: statement contains disallowed keywords`,
+      "DB_READ_ONLY_VIOLATION",
+    );
+  }
+}
+
+function assertWriteQueryAllowed(effectiveStmt: string): void {
+  if (/^\s*ATTACH\b/i.test(effectiveStmt)) {
+    throw new ValidationError(
+      "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+  if (/^\s*DETACH\b/i.test(effectiveStmt)) {
+    throw new ValidationError(
+      "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+  if (/^\s*VACUUM\b[^;]*\bINTO\b/i.test(effectiveStmt)) {
+    throw new ValidationError(
+      "Direct VACUUM INTO statements are not allowed. Use sqlite_vacuum_into instead.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+  const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(effectiveStmt);
+  if (!DDL_PATTERN.test(effectiveStmt) && !isPragmaStmt) {
+    return;
+  }
+  const authCtx = getAuthContext();
+  if (
+    authCtx &&
+    authCtx.authenticated &&
+    !authCtx.scopes.includes("admin") &&
+    !authCtx.scopes.includes("full")
+  ) {
+    throw new ValidationError(
+      isPragmaStmt
+        ? "PRAGMA operations require 'admin' or 'full' scope"
+        : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
+      "DB_ADMIN_REQUIRED",
+    );
+  }
+}
+
+export function validateQueryFromScan(
+  scan: ScannedSqlStrings,
+  isReadOnly: boolean,
+): void {
+  const { strippedCommentsOnly, strippedStringsOnly, strippedAll } = scan;
+  assertNoBlockedPragmas(strippedCommentsOnly);
+
+  const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
+  const parseError = checkStackedStatements(rootStmt);
+
+  const effectiveStmt = /^WITH\b/i.test(rootStmt)
+    ? (extractMainStatementAfterWith(rootStmt) ?? "")
+    : rootStmt;
+  const rootCommentsOnly = strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
+  const effectiveCommentsOnly = /^WITH\b/i.test(rootCommentsOnly)
+    ? (extractMainStatementAfterWith(rootCommentsOnly) ?? "")
+    : rootCommentsOnly;
+
+  if (
+    parseError &&
+    !/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b/i.test(effectiveStmt) &&
+    /;\s*END\b/i.test(strippedAll)
+  ) {
+    throw new ValidationError(
+      "Multiple stacked statements are not allowed.",
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+
+  if (isReadOnly) {
+    assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
+    validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
+  } else {
+    assertWriteQueryAllowed(effectiveStmt);
+  }
+
+  const match =
+    UNSAFE_PATTERN.exec(strippedStringsOnly) ??
+    UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);
+  if (match) {
+    throw new ValidationError(
+      `Unsafe function call detected: ${match[0].toUpperCase()}`,
+      "DB_DANGEROUS_PATTERN",
+    );
+  }
+}
 
 /**
- * Functions that are generally dangerous in untrusted queries
- * (e.g., loading extensions, writing files, or data exfiltration oracles).
+ * Single-scan SQL inspection and validation for adapter read/write/general entrypoints.
+ * Eliminates duplicate lexing across `isReadOnlySqlStatement` and `validateQuery`.
  */
-const UNSAFE_FUNCTIONS = new Set([
-  "LOAD_EXTENSION",
-  "WRITEFILE",
-  "READFILE",
-  "ATTACH",
-  "DETACH",
-]);
-
-/**
- * Security-sensitive PRAGMAs that must be blocked globally.
- */
-export const BLOCKED_PRAGMAS = new Set([
-  "writable_schema",
-  "trusted_schema",
-  "defensive",
-  "cell_size_check",
-  "temp_store_directory",
-  "journal_mode",
-  "synchronous",
-  "page_size",
-  "temp_store",
-  "wal_autocheckpoint",
-  "locking_mode",
-  "mmap_size",
-  "busy_timeout",
-  "cache_size",
-]);
+export function validateAdapterQuery(
+  sql: string,
+  mode: "read" | "write" | "general" | "native_general",
+  options: {
+    readonlyContextActive: boolean;
+    onWriteBlocked: () => void;
+    allowDryRunOptimize?: boolean;
+  },
+): boolean {
+  const scan = scanSqlCommentsAndLiterals(sql);
+  if (mode === "read") {
+    if (options.readonlyContextActive && !isReadOnlyFromScan(scan)) {
+      options.onWriteBlocked();
+    }
+    if (sql && sql.trim() !== "") {
+      validateQueryFromScan(scan, true);
+    }
+    return true;
+  }
+  if (mode === "write") {
+    const isRead = isReadOnlyFromScan(scan, {
+      ...(options.allowDryRunOptimize !== undefined
+        ? { allowDryRunOptimize: options.allowDryRunOptimize }
+        : {}),
+    });
+    if (!isRead) {
+      options.onWriteBlocked();
+    }
+    if (sql && sql.trim() !== "") {
+      validateQueryFromScan(scan, false);
+    }
+    return isRead;
+  }
+  if (mode === "native_general") {
+    const isRead = isReadOnlyFromScan(scan);
+    if (isRead) {
+      if (sql && sql.trim() !== "") {
+        validateQueryFromScan(scan, true);
+      }
+      return true;
+    }
+    if (
+      !options.allowDryRunOptimize ||
+      !isReadOnlyFromScan(scan, { allowDryRunOptimize: true })
+    ) {
+      options.onWriteBlocked();
+    }
+    if (sql && sql.trim() !== "") {
+      validateQueryFromScan(scan, false);
+    }
+    return false;
+  }
+  // mode === "general" (SqliteAdapter.executeQuery)
+  const isRead = isReadOnlyFromScan(scan, {
+    ...(options.allowDryRunOptimize !== undefined
+      ? { allowDryRunOptimize: options.allowDryRunOptimize }
+      : {}),
+  });
+  if (!isRead) {
+    options.onWriteBlocked();
+  }
+  if (sql && sql.trim() !== "") {
+    validateQueryFromScan(scan, false);
+  }
+  return isRead;
+}
 
 /**
  * Validate query for safety (SQL injection prevention) using strict structural validation.
@@ -53,157 +317,5 @@ export function validateQuery(sql: string, isReadOnly: boolean): void {
   if (!sql || sql.trim() === "") {
     return; // Empty queries are validated elsewhere
   }
-
-  let stripped = "";
-  let inString = false;
-  let stringChar = "";
-  let inBlockComment = false;
-  let inLineComment = false;
-
-  for (let i = 0; i < sql.length; i++) {
-    const c = sql[i];
-    const next = sql[i + 1] || "";
-
-    if (inBlockComment) {
-      if (c === "*" && next === "/") {
-        inBlockComment = false;
-        i++;
-      }
-      continue;
-    }
-    if (inLineComment) {
-      if (c === "\n") {
-        inLineComment = false;
-      }
-      continue;
-    }
-    if (inString) {
-      if (c === stringChar) {
-        if (next === stringChar) {
-          i++; // escape
-        } else {
-          inString = false;
-        }
-      }
-      continue;
-    }
-
-    if (c === "'" || c === '"' || c === "`" || c === "[") {
-      inString = true;
-      stringChar = c === "[" ? "]" : c;
-      continue;
-    }
-
-    if (c === "-" && next === "-") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-
-    stripped += c;
-  }
-
-  // Security check for blocked pragmas that mutate state (after comment stripping)
-  const pragmaMatches = stripped.matchAll(
-    /\bPRAGMA\s+(?:[a-zA-Z_]+\.)?([a-zA-Z_]+)\s*(?:=|\()/gi,
-  );
-  for (const match of pragmaMatches) {
-    if (match[1] && BLOCKED_PRAGMAS.has(match[1].toLowerCase())) {
-      throw new ValidationError(
-        `Mutating PRAGMA '${match[1]}' is blocked for security`,
-        "DB_DANGEROUS_PATTERN",
-      );
-    }
-  }
-
-  let ast: unknown = null;
-  let parseError = false;
-  try {
-    ast = sqliteParser(stripped);
-  } catch {
-    parseError = true;
-  }
-
-  if (
-    ast !== null &&
-    typeof ast === "object" &&
-    "statement" in ast &&
-    Array.isArray((ast as { statement: unknown[] }).statement)
-  ) {
-    if ((ast as { statement: unknown[] }).statement.length > 1) {
-      throw new ValidationError(
-        "Multiple stacked statements are not allowed.",
-        "DB_DANGEROUS_PATTERN",
-      );
-    }
-  } else if (parseError) {
-    if (
-      /;\s*(?:INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|UPSERT|PRAGMA|TRUNCATE)\b/i.test(
-        stripped,
-      )
-    ) {
-      throw new ValidationError(
-        "Multiple stacked statements are not allowed.",
-        "DB_DANGEROUS_PATTERN",
-      );
-    }
-  }
-
-  const rootStmt = stripped.trim();
-
-  if (isReadOnly) {
-    const isSafeRead =
-      /^\s*(?:WITH\s+[\s\S]+?)?(?:SELECT|EXPLAIN|PRAGMA)\b/i.test(rootStmt);
-    const writeMatch =
-      /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|CREATE|ALTER|VACUUM|ANALYZE|TRUNCATE)\b/i.exec(
-        rootStmt,
-      );
-
-    if (writeMatch) {
-      throw new ValidationError(
-        `Read-only mode: ${writeMatch[1]?.toUpperCase() ?? "WRITE"} statements are not allowed`,
-        "DB_READ_ONLY_VIOLATION",
-      );
-    }
-    if (!isSafeRead) {
-      throw new ValidationError(
-        `Read-only mode violation: statement contains disallowed keywords`,
-        "DB_READ_ONLY_VIOLATION",
-      );
-    }
-  } else {
-    const ddlPattern =
-      /^\s*(?:BEGIN\s+)?(?:WITH\s+[\s\S]+?)?(CREATE|DROP|ALTER|VACUUM|ANALYZE)\b/i;
-    if (ddlPattern.test(stripped)) {
-      const authCtx = getAuthContext();
-      if (
-        authCtx &&
-        authCtx.authenticated &&
-        !authCtx.scopes.includes("admin") &&
-        !authCtx.scopes.includes("full")
-      ) {
-        throw new ValidationError(
-          "DDL operations (CREATE, DROP, ALTER) require 'admin' or 'full' scope",
-          "DB_ADMIN_REQUIRED",
-        );
-      }
-    }
-  }
-
-  const unsafePattern = new RegExp(
-    `\\b(${Array.from(UNSAFE_FUNCTIONS).join("|")})\\b`,
-    "i",
-  );
-  const match = unsafePattern.exec(stripped);
-  if (match) {
-    throw new ValidationError(
-      `Unsafe function call detected: ${match[0].toUpperCase()}`,
-      "DB_DANGEROUS_PATTERN",
-    );
-  }
+  validateQueryFromScan(scanSqlCommentsAndLiterals(sql), isReadOnly);
 }

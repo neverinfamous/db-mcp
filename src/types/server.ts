@@ -34,7 +34,7 @@ export interface McpServerConfig {
   /** HTTP port (for http/sse transports) */
   port?: number;
 
-  /** Host/IP to bind to (for http/sse transports, default: 0.0.0.0) */
+  /** Host/IP to bind to (for http/sse transports, default: 127.0.0.1) */
   host?: string;
 
   /** Database configurations */
@@ -70,3 +70,21 @@ export interface McpServerConfig {
    *  Empty array = NO filesystem access. Undefined = legacy mode (same-dir validation). */
   allowedIoRoots?: string[] | undefined;
 }
+
+/**
+ * A partial configuration layer (env vars, config file, CLI flags).
+ *
+ * Layers may carry an incomplete `audit` block (e.g. only `redact`), which is
+ * merged with defaults and validated by `resolveServerConfig`.
+ */
+export type AuditConfigLayer = Omit<Partial<AuditConfig>, "backup"> & {
+  backup?: Partial<NonNullable<AuditConfig["backup"]>> | undefined;
+};
+
+export type McpServerConfigLayer = Omit<
+  Partial<McpServerConfig>,
+  "audit" | "oauth"
+> & {
+  audit?: AuditConfigLayer;
+  oauth?: Partial<OAuthConfig>;
+};

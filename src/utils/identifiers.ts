@@ -12,21 +12,27 @@
  * Adapted from postgres-mcp reference implementation for SQLite.
  */
 
-/**
- * Regex pattern for valid SQLite identifiers
- * Must start with letter or underscore, followed by letters, digits, or underscores
- */
-const IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+import {
+  IDENTIFIER_PATTERN,
+  MAX_IDENTIFIER_LENGTH,
+  COLUMN_TYPE_PATTERN,
+  InvalidIdentifierError,
+  parseTableReference,
+} from "./identifiers-quoting.js";
 
-/**
- * Maximum identifier length (practical SQLite limit)
- */
-const MAX_IDENTIFIER_LENGTH = 255;
+export {
+  IDENTIFIER_PATTERN,
+  MAX_IDENTIFIER_LENGTH,
+  COLUMN_TYPE_PATTERN,
+  InvalidIdentifierError,
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
+  parseTableReference,
+  splitDottedTableColumn,
+} from "./identifiers-quoting.js";
 
-/**
- * Reserved SQLite keywords that require quoting
- * This is a subset of the most commonly problematic keywords
- */
+// A list of SQLite reserved keywords that MUST be quoted if used as identifiers
 const RESERVED_KEYWORDS = new Set([
   "abort",
   "action",
@@ -34,6 +40,7 @@ const RESERVED_KEYWORDS = new Set([
   "after",
   "all",
   "alter",
+  "always",
   "analyze",
   "and",
   "as",
@@ -155,19 +162,6 @@ const RESERVED_KEYWORDS = new Set([
 ]);
 
 /**
- * Error thrown when an identifier is invalid
- */
-export class InvalidIdentifierError extends Error {
-  constructor(
-    public readonly identifier: string,
-    public readonly reason: string,
-  ) {
-    super(`Invalid identifier "${identifier}": ${reason}`);
-    this.name = "InvalidIdentifierError";
-  }
-}
-
-/**
  * Validate a SQLite identifier
  *
  * @param name - The identifier to validate
@@ -197,6 +191,28 @@ export function validateIdentifier(name: string): void {
 }
 
 /**
+ * Validate a SQLite column type
+ *
+ * Ensures the column type only contains safe characters to prevent
+ * SQL injection in DDL statements since types are not quoted.
+ *
+ * @param type - The column type string
+ * @returns The original string if valid
+ * @throws InvalidIdentifierError if the type contains unsafe characters
+ */
+export function validateColumnType(type: string): string {
+  if (!type) return "";
+
+  if (!COLUMN_TYPE_PATTERN.test(type)) {
+    throw new InvalidIdentifierError(
+      type,
+      "Column type contains invalid characters or syntax. Only letters, numbers, spaces, and optional numeric bounds like (10) or (10, 2) are allowed.",
+    );
+  }
+  return type;
+}
+
+/**
  * Sanitize and quote a SQLite identifier for safe use in SQL queries
  *
  * This function:
@@ -214,10 +230,18 @@ export function validateIdentifier(name: string): void {
  * sanitizeIdentifier('User"Data') // Throws: InvalidIdentifierError
  */
 export function sanitizeIdentifier(name: string): string {
-  validateIdentifier(name);
+  // Handle schema.table notation by quoting parts independently
+  const parsed = parseTableReference(name);
+  if (parsed.schema !== undefined) {
+    validateIdentifier(parsed.schema);
+    validateIdentifier(parsed.table);
+    return `"${parsed.schema.replace(/"/g, '""')}"."${parsed.table.replace(/"/g, '""')}"`;
+  }
+
+  validateIdentifier(parsed.table);
 
   // Escape any embedded double quotes (though validateIdentifier should prevent this)
-  const escaped = name.replace(/"/g, '""');
+  const escaped = parsed.table.replace(/"/g, '""');
 
   return `"${escaped}"`;
 }
@@ -234,8 +258,18 @@ export function needsQuoting(name: string): boolean {
     return true;
   }
 
-  // Identifiers with mixed case or starting with underscore need quoting for safety
-  if (name !== name.toLowerCase() || name.startsWith("_")) {
+  // If it doesn't match the valid identifier pattern, it needs quoting
+  if (!IDENTIFIER_PATTERN.test(name)) {
+    return true;
+  }
+
+  // SQLite internal identifiers often start with an underscore. Quote them to be safe.
+  if (name.startsWith("_")) {
+    return true;
+  }
+
+  // Identifiers with mixed case need quoting for safety
+  if (name !== name.toLowerCase()) {
     return true;
   }
 
@@ -309,52 +343,4 @@ export function createColumnList(columns: string[]): string {
  */
 export function sanitizeIndexName(name: string): string {
   return sanitizeIdentifier(name);
-}
-
-/**
- * Quote an identifier for safe use in SQL without strict validation.
- *
- * Unlike sanitizeIdentifier(), this function:
- * - Allows reserved keywords (they become valid when quoted)
- * - Allows any valid SQLite identifier characters
- * - Only validates basic safety (length, no dangerous characters)
- *
- * Use this for user-provided names where reserved keywords
- * are perfectly valid SQLite identifiers when properly quoted.
- *
- * @param name - The identifier to quote
- * @returns The double-quoted identifier safe for SQL interpolation
- * @throws InvalidIdentifierError if the identifier is genuinely invalid
- *
- * @example
- * quoteIdentifier('table') // Returns: "table" (reserved keyword, but valid)
- * quoteIdentifier('my_column') // Returns: "my_column"
- */
-export function quoteIdentifier(name: string): string {
-  if (!name || typeof name !== "string") {
-    throw new InvalidIdentifierError(
-      name,
-      "Identifier must be a non-empty string",
-    );
-  }
-
-  if (name.length > MAX_IDENTIFIER_LENGTH) {
-    throw new InvalidIdentifierError(
-      name,
-      `Identifier exceeds maximum length of ${String(MAX_IDENTIFIER_LENGTH)} characters`,
-    );
-  }
-
-  // Basic pattern validation - allows letters, digits, underscores
-  if (!IDENTIFIER_PATTERN.test(name)) {
-    throw new InvalidIdentifierError(
-      name,
-      "Identifier contains invalid characters. Must start with a letter or underscore and contain only letters, digits, or underscores",
-    );
-  }
-
-  // Escape any embedded double quotes (defensive - pattern should prevent this)
-  const escaped = name.replace(/"/g, '""');
-
-  return `"${escaped}"`;
 }

@@ -7,9 +7,11 @@ import { idempotent } from "../../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
   MigrationInitSchema,
+  MigrationInitValidationSchema,
+  MigrationInitCodeModeValidationSchema,
   MigrationInitOutputSchema,
 } from "../../../schemas/migration.js";
-import { MIGRATIONS_TABLE, isMigrationTableInitialized } from "../helpers.js";
+import { MIGRATIONS_TABLE, isMigrationTableInitialized, migrationMutex } from "../helpers.js";
 
 export function createMigrationInitTool(
   adapter: SqliteAdapter,
@@ -23,26 +25,34 @@ export function createMigrationInitTool(
     outputSchema: MigrationInitOutputSchema,
     requiredScopes: ["write"],
     annotations: idempotent("Migration Init"),
-    handler: async (params: unknown, _context: RequestContext) => {
+    handler: async (params: unknown, context: RequestContext) => {
+      const releaseLock = await migrationMutex.acquire();
       try {
-        MigrationInitSchema.parse(params);
+        // [INVARIANT] Gate Code Mode container unwrapping behind
+        // context.isCodeMode === true so Direct MCP validates literal plain objects strictly.
+        const isCodeMode = context.isCodeMode === true;
+        if (isCodeMode) {
+          MigrationInitCodeModeValidationSchema.parse(params);
+        } else {
+          MigrationInitValidationSchema.parse(params);
+        }
         const exists = await isMigrationTableInitialized(adapter);
 
         if (!exists) {
           await adapter.executeQuery(
-            `CREATE TABLE "${MIGRATIONS_TABLE}" (
+            `CREATE TABLE IF NOT EXISTS "main"."${MIGRATIONS_TABLE}" (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
-              version TEXT NOT NULL,
+              version TEXT NOT NULL UNIQUE,
               description TEXT,
               migration_sql TEXT NOT NULL,
               rollback_sql TEXT,
-              migration_hash TEXT NOT NULL,
+              migration_hash TEXT NOT NULL UNIQUE,
               source_system TEXT DEFAULT 'manual',
               applied_by TEXT,
-              applied_at TEXT NOT NULL DEFAULT (datetime('now')),
+              applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
               status TEXT NOT NULL DEFAULT 'applied',
               rolled_back_at TEXT
-            )`,
+            ) STRICT`,
           );
 
           return {
@@ -54,10 +64,11 @@ export function createMigrationInitTool(
         }
 
         const countResult = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as cnt FROM "${MIGRATIONS_TABLE}"`,
+          `SELECT COUNT(*) as cnt FROM "main"."${MIGRATIONS_TABLE}"`,
         );
-        const count =
-          (countResult.rows?.[0]?.["cnt"] as number | undefined) ?? 0;
+        const count = countResult.rows?.[0]?.["cnt"] != null 
+          ? Number(countResult.rows[0]["cnt"]) 
+          : 0;
 
         return {
           success: true,
@@ -67,6 +78,8 @@ export function createMigrationInitTool(
         };
       } catch (error: unknown) {
         return formatHandlerError(error);
+      } finally {
+        releaseLock();
       }
     },
   };

@@ -4,31 +4,31 @@
 
 # Basic Server Information
 name: "db-mcp"
-version: "4.0.0"
+version: "6.0.0"
 
 # Transport configuration
-# Options: "stdio", "http", "sse"
+# Options: "stdio", "http"
 transport: "stdio"
 port: 3000
 
 # Security and Filtering
 # Define which tool groups are available to the client.
-# Valid options include: core, admin, introspection, json, text, stats, vector, geo, migration, codemode
+# Valid options include: core, json, text, stats, vector, admin, schema, transactions, geo, introspection, performance, monitoring, migration, codemode
 # Meta-groups include: starter, analytics, search, spatial, dev-schema, minimal, full
 toolFilter: "admin,core,introspection"
 
-# Database Connections
-# You can connect to multiple SQLite databases simultaneously.
+# Database Connection
+# Primary SQLite database (attach additional databases dynamically via sqlite_attach_database).
 databases:
-  # Native adapter (requires better-sqlite3)
+  # Native adapter (recommended, requires better-sqlite3)
   - type: sqlite
     connectionString: ./data/production.db
     options:
       backend: "better-sqlite3"
 
-  # WASM adapter (default, uses sql.js)
-  - type: sqlite
-    connectionString: ./data/analytics.db
+  # Or use WASM adapter (sql.js, zero native compilation):
+  # - type: sqlite
+  #   connectionString: ./data/analytics.db
 
 # Audit Logging & Compliance
 audit:

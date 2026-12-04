@@ -10,9 +10,21 @@ import type {
   TableInfo,
   SchemaInfo,
   IndexInfo,
-  ColumnInfo,
 } from "../../types/index.js";
-import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
+import { parseTableReference, unquoteIdentifier } from "../../utils/index.js";
+import { metrics } from "../../observability/metrics.js";
+import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
+import { fetchTableListAndWarmCache } from "./schema-manager-tables.js";
+import { describeTableMetadata } from "./schema-manager-describe.js";
+
+const MAX_SCHEMA_CACHE_ENTRIES = 512;
+
+type TypedCacheValue =
+  | { kind: "raw_tables"; data: string[] }
+  | { kind: "schema"; data: SchemaInfo }
+  | { kind: "tables"; data: TableInfo[] }
+  | { kind: "table"; data: TableInfo }
+  | { kind: "all_indexes"; data: IndexInfo[] };
 
 export interface QueryExecutor {
   executeReadQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
@@ -20,15 +32,24 @@ export interface QueryExecutor {
 
 /**
  * Default cache TTL in milliseconds (configurable via METADATA_CACHE_TTL_MS env var)
- * SQLite is embedded/local, so 5s default (vs mysql-mcp's 30s for network latency)
+ * Aligns with mysql-mcp's 30s default metadata cache TTL.
  */
-const DEFAULT_CACHE_TTL_MS = parseInt(
-  process.env["METADATA_CACHE_TTL_MS"] ?? "30000",
-  10,
-);
+const DEFAULT_CACHE_TTL_MS = 30000;
 
-interface CacheEntry<T> {
-  data: T;
+/**
+ * Parse cache TTL in milliseconds from `METADATA_CACHE_TTL_MS`, falling back
+ * safely to 30000ms for unset, negative, or non-numeric values.
+ */
+export function parseCacheTtlMs(raw: string | undefined): number {
+  if (raw === undefined) return DEFAULT_CACHE_TTL_MS;
+  const trimmed = raw.trim();
+  if (trimmed === "" || !/^\d+$/.test(trimmed)) return DEFAULT_CACHE_TTL_MS;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : DEFAULT_CACHE_TTL_MS;
+}
+
+interface CacheEntry {
+  value: TypedCacheValue;
   timestamp: number;
 }
 
@@ -37,47 +58,117 @@ interface CacheEntry<T> {
  * Reduces repeated schema queries during tool/resource invocations.
  */
 export class SchemaManager {
-  private metadataCache = new Map<string, CacheEntry<unknown>>();
-  private cacheTtlMs = DEFAULT_CACHE_TTL_MS;
+  private metadataCache = new Map<string, CacheEntry>();
+  private cacheTtlMs: number;
+  private lastCacheKey: string | undefined = undefined;
 
-  constructor(private executor: QueryExecutor) {}
-
-  /**
-   * Get cached value if not expired
-   */
-  private getCached(key: string): unknown {
-    const entry = this.metadataCache.get(key);
-    if (!entry) return undefined;
-    if (Date.now() - entry.timestamp > this.cacheTtlMs) {
-      this.metadataCache.delete(key);
-      return undefined;
-    }
-    return entry.data;
+  constructor(private executor: QueryExecutor) {
+    this.cacheTtlMs = parseCacheTtlMs(process.env["METADATA_CACHE_TTL_MS"]);
   }
 
   /**
-   * Set cache value
+   * Get cached value if not expired (LRU-refreshed on hit)
    */
-  private setCache(key: string, data: unknown): void {
-    this.metadataCache.set(key, { data, timestamp: Date.now() });
+  private getCached(key: string): TypedCacheValue | undefined {
+    const entry = this.metadataCache.get(key);
+    if (!entry) {
+      metrics.recordCacheMiss();
+      return undefined;
+    }
+    if (
+      this.cacheTtlMs === 0 ||
+      Date.now() - entry.timestamp >= this.cacheTtlMs
+    ) {
+      this.metadataCache.delete(key);
+      if (this.lastCacheKey === key) {
+        this.lastCacheKey = undefined;
+      }
+      metrics.recordCacheEviction();
+      metrics.recordCacheMiss();
+      metrics.setCacheItems(this.metadataCache.size);
+      return undefined;
+    }
+    // Refresh LRU order on hit only when not already most-recent
+    if (this.lastCacheKey !== key) {
+      this.metadataCache.delete(key);
+      this.metadataCache.set(key, entry);
+      this.lastCacheKey = key;
+    }
+    metrics.recordCacheHit();
+    return entry.value;
+  }
+
+  /**
+   * Set cache value with bounded LRU capacity
+   */
+  private setCache(key: string, value: TypedCacheValue): void {
+    if (this.metadataCache.has(key)) {
+      this.metadataCache.delete(key);
+    } else if (this.metadataCache.size >= MAX_SCHEMA_CACHE_ENTRIES) {
+      const oldest = this.metadataCache.keys().next();
+      if (!oldest.done) {
+        this.metadataCache.delete(oldest.value);
+        if (this.lastCacheKey === oldest.value) {
+          this.lastCacheKey = undefined;
+        }
+        metrics.recordCacheEviction();
+      }
+    }
+    this.metadataCache.set(key, { value, timestamp: Date.now() });
+    this.lastCacheKey = key;
+    metrics.setCacheItems(this.metadataCache.size);
   }
 
   /**
    * Clear all cached metadata (useful after DDL operations)
    */
   clearCache(): void {
+    const evicted = this.metadataCache.size;
     this.metadataCache.clear();
+    this.lastCacheKey = undefined;
+    if (evicted > 0) {
+      metrics.recordCacheEviction(evicted);
+      metrics.setCacheItems(0);
+    }
   }
 
   /**
    * Clear cache for a specific table
    */
   clearTableCache(tableName: string): void {
+    const sizeBefore = this.metadataCache.size;
+    const unquoted = unquoteIdentifier(tableName).toLowerCase();
+    const parsed = parseTableReference(tableName);
+    const baseLower = parsed.table.toLowerCase();
     this.metadataCache.delete(`table_${tableName}`);
+    for (const key of this.metadataCache.keys()) {
+      if (key.startsWith("table_")) {
+        const cachedRaw = key.slice(6);
+        const cachedName = unquoteIdentifier(cachedRaw).toLowerCase();
+        const cachedParsed = parseTableReference(cachedRaw);
+        const cachedBaseLower = cachedParsed.table.toLowerCase();
+        if (
+          cachedName === unquoted ||
+          cachedName === baseLower ||
+          cachedBaseLower === baseLower ||
+          cachedName.endsWith(`.${unquoted}`) ||
+          cachedName.endsWith(`.${baseLower}`)
+        ) {
+          this.metadataCache.delete(key);
+        }
+      }
+    }
     this.metadataCache.delete("tables");
     this.metadataCache.delete("schema");
     this.metadataCache.delete("raw_tables");
     this.metadataCache.delete("all_indexes");
+    this.lastCacheKey = undefined;
+
+    const evicted = sizeBefore - this.metadataCache.size;
+    if (evicted > 0) {
+      metrics.recordCacheEviction(evicted);
+      metrics.setCacheItems(this.metadataCache.size);
+    }
   }
 
   /**
@@ -91,15 +182,23 @@ export class SchemaManager {
    * Get all raw user table names (cached, skips sqlite_master metadata)
    */
   async getRawTableNames(): Promise<string[]> {
-    const cached = this.getCached("raw_tables") as string[] | undefined;
-    if (cached) return cached;
+    const cached = this.getCached("raw_tables");
+    if (cached?.kind === "raw_tables") {
+      return cached.data;
+    }
 
     const result = await this.executor.executeReadQuery(
-      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
+      `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
     );
 
-    const tables = (result.rows ?? []).map((r) => r["name"] as string);
-    this.setCache("raw_tables", tables);
+    const rows = result.rows ?? [];
+    const n = rows.length;
+    const tables: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const row = rows[i];
+      if (row) tables.push(rowString(row, "name"));
+    }
+    this.setCache("raw_tables", { kind: "raw_tables", data: tables });
     return tables;
   }
 
@@ -107,53 +206,29 @@ export class SchemaManager {
    * Get full database schema (cached)
    */
   async getSchema(): Promise<SchemaInfo> {
-    const cached = this.getCached("schema") as SchemaInfo | undefined;
-    if (cached) return cached;
+    const cached = this.getCached("schema");
+    if (cached?.kind === "schema") return cached.data;
 
     const tables = await this.listTables();
     const indexes = await this.getAllIndexes();
 
     const schema: SchemaInfo = { tables, indexes };
-    this.setCache("schema", schema);
+    this.setCache("schema", { kind: "schema", data: schema });
     return schema;
   }
 
-  /**
-   * List all tables (cached)
-   */
   async listTables(): Promise<TableInfo[]> {
-    const cached = this.getCached("tables") as TableInfo[] | undefined;
-    if (cached) return cached;
+    const cached = this.getCached("tables");
+    if (cached?.kind === "tables") return cached.data;
 
-    const result = await this.executor.executeReadQuery(
-      `SELECT name, type FROM sqlite_master 
-       WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
-       ORDER BY name`,
+    const tables = await fetchTableListAndWarmCache(
+      this.executor,
+      (key, data) => {
+        this.setCache(key, { kind: "table", data });
+      },
     );
 
-    const tables: TableInfo[] = [];
-    for (const row of result.rows ?? []) {
-      const name = row["name"] as string;
-      const type = row["type"] as "table" | "view";
-
-      // Skip FTS5 virtual tables and shadow tables (they're internal implementation details)
-      // - Virtual tables: end with "_fts" (e.g., "articles_fts")
-      // - Shadow tables: contain "_fts_" (e.g., "articles_fts_config", "articles_fts_data")
-      if (name.endsWith("_fts") || name.includes("_fts_")) {
-        continue;
-      }
-
-      try {
-        const tableInfo = await this.describeTable(name);
-        tables.push({ ...tableInfo, type });
-      } catch {
-        // FTS5 virtual tables fail PRAGMA table_info in WASM mode (no FTS5 module)
-        // Skip these tables rather than failing the entire operation
-        continue;
-      }
-    }
-
-    this.setCache("tables", tables);
+    this.setCache("tables", { kind: "tables", data: tables });
     return tables;
   }
 
@@ -162,118 +237,66 @@ export class SchemaManager {
    */
   async describeTable(tableName: string): Promise<TableInfo> {
     const cacheKey = `table_${tableName}`;
-    const cached = this.getCached(cacheKey) as TableInfo | undefined;
-    if (cached) return cached;
+    const cached = this.getCached(cacheKey);
+    if (cached?.kind === "table") return cached.data;
 
-    // Validate table name
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
-      throw new DbMcpError(
-        "Invalid table name",
-        "INVALID_TABLE",
-        ErrorCategory.VALIDATION,
-      );
-    }
-
-    const result = await this.executor.executeReadQuery(
-      `PRAGMA table_info("${tableName}")`,
-    );
-
-    // Check if table exists (PRAGMA returns empty for non-existent tables)
-    if (!result.rows || result.rows.length === 0) {
-      throw new DbMcpError(
-        `Table '${tableName}' does not exist`,
-        "TABLE_NOT_FOUND",
-        ErrorCategory.RESOURCE,
-      );
-    }
-
-    const columns: ColumnInfo[] = (result.rows ?? []).map((row) => ({
-      name: row["name"] as string,
-      type: row["type"] as string,
-      nullable: row["notnull"] === 0,
-      primaryKey: row["pk"] === 1,
-      defaultValue: row["dflt_value"],
-    }));
-
-    let strict = false;
-    try {
-      const listResult = await this.executor.executeReadQuery(
-        `PRAGMA table_list("${tableName}")`,
-      );
-      if (listResult.rows && listResult.rows.length > 0) {
-        strict = listResult.rows[0]?.["strict"] === 1;
-      }
-    } catch {
-      try {
-        const ddlResult = await this.executor.executeReadQuery(
-          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-          [tableName],
-        );
-        const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
-        if (/\)\s*STRICT/i.test(ddl)) {
-          strict = true;
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    const tableInfo: TableInfo = {
-      name: tableName,
-      type: "table",
-      strict,
-      columns,
-    };
-
-    this.setCache(cacheKey, tableInfo);
+    const tableInfo = await describeTableMetadata(this.executor, tableName);
+    this.setCache(cacheKey, { kind: "table", data: tableInfo });
     return tableInfo;
   }
 
-  /**
-   * Get all indexes in a single query (cached)
-   * Performance: Fetches all index metadata from sqlite_master in one query,
-   * then resolves column info per-index via PRAGMA index_info. True batching
-   * isn't possible since SQLite PRAGMAs don't support multi-index queries,
-   * but the cache ensures this N+1 pattern only runs once per TTL window.
-   */
   async getAllIndexes(): Promise<IndexInfo[]> {
-    const cached = this.getCached("all_indexes") as IndexInfo[] | undefined;
-    if (cached) return cached;
+    const cached = this.getCached("all_indexes");
+    if (cached?.kind === "all_indexes") return cached.data;
 
-    // Single query to get all index metadata
+    // Single query to get all index metadata and columns, avoiding N+1
     const result = await this.executor.executeReadQuery(
-      `SELECT name, tbl_name, sql FROM sqlite_master 
-       WHERE type = 'index' AND sql IS NOT NULL`,
+      `WITH filtered_indexes AS (
+         SELECT name, tbl_name, sql
+         FROM sqlite_master
+         WHERE type = 'index' 
+           AND sql IS NOT NULL
+           AND tbl_name NOT GLOB '*_fts'
+           AND tbl_name NOT GLOB '*_fts_*'
+       )
+       SELECT 
+         m.name as indexName, 
+         m.tbl_name as tableName, 
+         m.sql,
+         p.name as columnName
+       FROM filtered_indexes m
+       LEFT JOIN pragma_index_info(m.name, 'main') p
+       ORDER BY m.name, p.seqno`,
     );
 
     const rows = result.rows ?? [];
-    const indexes: IndexInfo[] = [];
+    const indexMap = new Map<string, IndexInfo>();
 
-    // Resolve column info for each index
     for (const row of rows) {
-      const indexName = row["name"] as string;
-      const tableName = row["tbl_name"] as string;
-      const sql = row["sql"] as string;
+      const indexName = rowString(row, "indexName");
+      const tableName = rowString(row, "tableName");
+      const sql = rowString(row, "sql");
+      const columnName = rowStringOrNull(row, "columnName");
 
-      let columns: string[];
-      try {
-        const indexInfo = await this.executor.executeReadQuery(
-          `PRAGMA index_info("${indexName}")`,
-        );
-        columns = (indexInfo.rows ?? []).map((col) => col["name"] as string);
-      } catch {
-        columns = [];
+      if (!indexMap.has(indexName)) {
+        indexMap.set(indexName, {
+          name: indexName,
+          tableName,
+          columns: [],
+          unique: sql.toUpperCase().includes("UNIQUE"),
+        });
       }
 
-      indexes.push({
-        name: indexName,
-        tableName,
-        columns,
-        unique: sql?.toUpperCase().includes("UNIQUE") ?? false,
-      });
+      if (columnName) {
+        const idx = indexMap.get(indexName);
+        if (idx) {
+          idx.columns.push(columnName);
+        }
+      }
     }
 
-    this.setCache("all_indexes", indexes);
+    const indexes = Array.from(indexMap.values());
+    this.setCache("all_indexes", { kind: "all_indexes", data: indexes });
     return indexes;
   }
 

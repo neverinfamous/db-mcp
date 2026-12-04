@@ -51,6 +51,19 @@ test.describe("Errors Native: FTS5", () => {
     }
   });
 
+  test("fts_headline on nonexistent FTS table → structured error", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const p = await callToolAndParse(client, "sqlite_fts_headline", {
+        table: "_e2e_nonexistent_fts_xyz",
+        query: "test",
+      });
+      expectHandlerError(p);
+    } finally {
+      await client.close();
+    }
+  });
+
   test("fts_rebuild on nonexistent FTS table → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
@@ -222,15 +235,12 @@ test.describe("Errors Native: Transactions", () => {
     }
   });
 
-  test("transaction_commit without active transaction → structured error or no-op", async ({}, testInfo) => {
+  test("transaction_commit without active transaction → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_transaction_commit", {});
-      // May return error or succeed as no-op — just verify structured response
-      expect(typeof p.success).toBe("boolean");
-      if (p.success === false) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectHandlerError(p);
+      expect(p.code).toBe("TRANSACTION_NOT_ACTIVE");
     } finally {
       await client.close();
     }
@@ -248,7 +258,13 @@ test.describe("Errors Native: SpatiaLite", () => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_spatialite_load", {});
-      spatialiteAvailable = p.success === true;
+      if (p.success === true) {
+        spatialiteAvailable = true;
+      } else {
+        expect(p.code).toBe("SPATIALITE_LOAD_FAILED");
+        expect(typeof p.error).toBe("string");
+        spatialiteAvailable = false;
+      }
     } finally {
       await client.close();
     }

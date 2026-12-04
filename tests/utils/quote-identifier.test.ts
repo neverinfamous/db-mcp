@@ -74,31 +74,41 @@ describe("Security: quoteIdentifier", () => {
       expect(quoteIdentifier(maxName)).toBe(`"${maxName}"`);
     });
 
-    it("should throw for identifiers with invalid characters", () => {
-      expect(() => quoteIdentifier("user;name")).toThrow(
-        InvalidIdentifierError,
-      );
-      expect(() => quoteIdentifier("table-name")).toThrow(
-        InvalidIdentifierError,
-      );
-      expect(() => quoteIdentifier("col name")).toThrow(InvalidIdentifierError);
-      expect(() => quoteIdentifier("user'data")).toThrow(
+    it("should throw for identifiers with null bytes", () => {
+      expect(() => quoteIdentifier("user\x00name")).toThrow(
         InvalidIdentifierError,
       );
     });
 
-    it("should throw for identifiers starting with a number", () => {
-      expect(() => quoteIdentifier("1table")).toThrow(InvalidIdentifierError);
-      expect(() => quoteIdentifier("123abc")).toThrow(InvalidIdentifierError);
+    it("should reject empty schema or table parts in dotted references while preserving leading-dot identifiers", () => {
+      expect(quoteIdentifier(".leading_dot")).toBe('".leading_dot"');
+      expect(quoteIdentifier("[a[b.c]")).toBe('"a[b.c"');
+      for (const bad of ["main.", '""."users"', '"main".""']) {
+        expect(() => quoteIdentifier(bad)).toThrow(InvalidIdentifierError);
+      }
+      expect(() => sanitizeIdentifiers([".users"])).toThrow(
+        InvalidIdentifierError,
+      );
+      expect(() => sanitizeIdentifiers(['""."users"'])).toThrow(
+        InvalidIdentifierError,
+      );
     });
 
-    it("should throw for SQL injection attempts", () => {
-      expect(() => quoteIdentifier("users; DROP TABLE--")).toThrow(
-        InvalidIdentifierError,
-      );
-      expect(() => quoteIdentifier("data' OR '1'='1")).toThrow(
-        InvalidIdentifierError,
-      );
+    it("should allow and quote identifiers with special characters", () => {
+      expect(quoteIdentifier("user;name")).toBe('"user;name"');
+      expect(quoteIdentifier("table-name")).toBe('"table-name"');
+      expect(quoteIdentifier("col name")).toBe('"col name"');
+      expect(quoteIdentifier("user'data")).toBe('"user\'data"');
+    });
+
+    it("should allow and quote identifiers starting with a number", () => {
+      expect(quoteIdentifier("1table")).toBe('"1table"');
+      expect(quoteIdentifier("123abc")).toBe('"123abc"');
+    });
+
+    it("should neutralize SQL injection attempts by quoting them", () => {
+      expect(quoteIdentifier("users; DROP TABLE--")).toBe('"users; DROP TABLE--"');
+      expect(quoteIdentifier("data' OR '1'='1")).toBe('"data\' OR \'1\'=\'1"');
     });
   });
 });

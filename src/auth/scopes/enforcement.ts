@@ -1,5 +1,9 @@
 import type { ToolGroup } from "../../types/index.js";
-import { TOOL_GROUPS } from "../../filtering/tool-filter.js";
+import {
+  ALL_TOOL_GROUPS,
+  TOOL_GROUPS,
+  WASM_WINDOW_TOOLS,
+} from "../../filtering/tool-filter.js";
 import { SCOPES } from "./constants.js";
 import {
   ADMIN_TOOLS,
@@ -21,6 +25,13 @@ export function registerToolScopes(map: Map<string, string[]>): void {
 }
 
 /**
+ * Clear dynamically registered tool scopes
+ */
+export function clearToolScopes(): void {
+  toolScopeMap.clear();
+}
+
+/**
  * Check if a scope grants access to a specific tool
  */
 export function scopeGrantsToolAccess(
@@ -34,8 +45,15 @@ export function scopeGrantsToolAccess(
 
   // Use dynamic scopes if available
   if (toolScopeMap.size > 0) {
-    const required = toolScopeMap.get(toolName);
-    if (required) {
+    let required = toolScopeMap.get(toolName);
+    if (required === undefined) {
+      const alternateName = toolName.startsWith("sqlite_")
+        ? toolName.slice(7)
+        : `sqlite_${toolName}`;
+      required = toolScopeMap.get(alternateName);
+    }
+
+    if (required !== undefined) {
       if (required.includes(scope)) {
         return true;
       }
@@ -45,11 +63,14 @@ export function scopeGrantsToolAccess(
       }
       return false;
     }
-    // Fail-closed: unknown tools require admin scope
+  }
+
+  // [INVARIANT] Static admin tools always deny read/write when not overridden dynamically
+  if (ADMIN_TOOLS.has(toolName)) {
     return false;
   }
 
-  // Fallback to legacy logic...
+  // Fallback to static scope sets for unregistered or partial toolScopeMap entries
   if (scope === "write") {
     return WRITE_TOOLS.has(toolName) || READ_ONLY_TOOLS.has(toolName);
   }
@@ -82,6 +103,30 @@ export function getRequiredScopeForGroup(group: ToolGroup): string {
  * Get the required minimum scope for a tool
  */
 export function getRequiredScopeForTool(toolName: string): string {
+  if (toolScopeMap.size > 0) {
+    let required = toolScopeMap.get(toolName);
+    if (required === undefined) {
+      const alternateName = toolName.startsWith("sqlite_")
+        ? toolName.slice(7)
+        : `sqlite_${toolName}`;
+      required = toolScopeMap.get(alternateName);
+    }
+
+    if (required !== undefined) {
+      if (required.includes("read")) {
+        return "read";
+      }
+      if (required.includes("write")) {
+        return "write";
+      }
+      if (required.includes("admin") || required.includes("full")) {
+        return "admin";
+      }
+      // Fail-closed: unrecognized scope list requires admin scope
+      return "admin";
+    }
+  }
+
   if (ADMIN_TOOLS.has(toolName)) {
     return "admin";
   }
@@ -115,19 +160,20 @@ export function getAccessibleToolGroups(scopes: string[]): ToolGroup[] {
  * Get all tools accessible with given scopes
  */
 export function getAccessibleTools(scopes: string[]): string[] {
-  const groups = getAccessibleToolGroups(scopes);
   const allTools: string[] = [];
 
-  for (const group of groups) {
+  for (const group of ALL_TOOL_GROUPS) {
     const groupTools = TOOL_GROUPS[group] ?? [];
     for (const tool of groupTools) {
-      // For read scope, only include read-only tools
-      if (hasReadScope(scopes) && !hasWriteScope(scopes)) {
-        if (READ_ONLY_TOOLS.has(tool)) {
-          allTools.push(tool);
-        }
-      } else {
+      if (scopesGrantToolAccess(scopes, tool)) {
         allTools.push(tool);
+      }
+    }
+    if (group === "stats") {
+      for (const wasmWindowTool of WASM_WINDOW_TOOLS) {
+        if (scopesGrantToolAccess(scopes, wasmWindowTool)) {
+          allTools.push(wasmWindowTool);
+        }
       }
     }
   }

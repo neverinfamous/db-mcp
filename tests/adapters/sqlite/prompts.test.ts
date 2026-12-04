@@ -180,17 +180,12 @@ describe("SQLite Prompts", () => {
         (p) => p.name === "sqlite_optimization",
       );
 
-      try {
-        const result = (await optimizePrompt!.handler({}, ctx)) as {
-          messages: { role: string; content: { type: string; text: string } }[];
-        };
+      const result = (await optimizePrompt!.handler({}, ctx)) as {
+        messages: { role: string; content: { type: string; text: string } }[];
+      };
 
-        expect(result.messages).toBeDefined();
-        expect(result.messages[0].content.text).toContain("optimization");
-      } catch {
-        // getIndexes may not be available on all adapter types
-        expect(true).toBe(true);
-      }
+      expect(result.messages).toBeDefined();
+      expect(result.messages[0].content.text).toContain("optimization");
     });
   });
 
@@ -235,6 +230,9 @@ describe("SQLite Prompts", () => {
 
       expect(result.messages[0].content.text).toContain(
         "Reversible: No rollback needed",
+      );
+      expect(result.messages[0].content.text).toContain(
+        "1. UP migration (the change)\n2. Data migration steps if needed\n3. Testing steps to verify the migration",
       );
     });
   });

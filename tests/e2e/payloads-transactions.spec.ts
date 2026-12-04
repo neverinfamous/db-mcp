@@ -167,7 +167,8 @@ test.describe("Payload Contracts: Transactions", () => {
       expect(rows.length).toBe(1);
       expect(rows[0].val).toBe("committed");
     } finally {
-      // Cleanup
+      // Rollback any open transaction before dropping cleanup table
+      await callToolAndParse(client, "sqlite_transaction_rollback", {});
       await callToolAndParse(client, "sqlite_drop_table", {
         table: "_e2e_txn_test",
       });
@@ -363,14 +364,14 @@ test.describe("Payload Contracts: Transactions", () => {
   test("sqlite_transaction_execute rolls back on error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
-      // Create table first using admin tool
-      await callToolAndParse(client, "sqlite_create_table", {
+      const createRes = await callToolAndParse(client, "sqlite_create_table", {
         table: "_e2e_txn_exec_err",
         columns: [
           { name: "id", type: "INTEGER", primaryKey: true },
-          { name: "val", type: "TEXT NOT NULL" },
+          { name: "val", type: "TEXT", nullable: false },
         ],
       });
+      expectSuccess(createRes);
 
       const payload = await callToolAndParse(
         client,

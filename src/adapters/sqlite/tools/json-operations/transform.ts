@@ -1,42 +1,285 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
-import {
-  JsonNormalizeColumnOutputSchema,
-  JsonbConvertOutputSchema,
-} from "../../schemas/json.js";
 /**
  * JSON Transform Tools
  *
  * Pretty print, JSONB conversion, storage analysis, column normalization.
  */
 
+import crypto from "crypto";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { readOnly, write } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
   ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import {
-  normalizeJson,
-  isJsonbSupported,
-  detectJsonStorageFormat,
-} from "../../json-utils.js";
-import {
+  INVALID_JSON_CORE_INPUT,
+  JSON_PRETTY_OPTION_KEYS,
+  JsonPrettyCodeModeValidationSchema,
   JsonPrettyOutputSchema,
-  JsonStorageInfoOutputSchema,
-} from "../../schemas/json.js";
-import {
   JsonPrettySchema,
-  JsonbConvertSchema,
-  JsonStorageInfoSchema,
-  JsonNormalizeColumnSchema,
+  JsonPrettyValidationSchema,
+  preprocessJsonPrettyInput,
 } from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
+import { Buffer } from "node:buffer";
+import { isPlainZeroArgObject, isRecord } from "../../../../utils/type-guards.js";
+import {
+  isDateObject,
+  isMapValue,
+  isSetValue,
+  serializeJson,
+} from "../json-helpers/helpers.js";
+import {
+  toBinaryOrStringInput,
+  findInvalidJsonJsValue,
+} from "./helpers.js";
 
-export function createJsonPrettyTool(): ToolDefinition {
+export { createJsonbConvertTool } from "./jsonb-convert.js";
+export { createJsonStorageInfoTool } from "./storage-info.js";
+export {
+  collectNormalizedRowUpdates,
+  executeNormalizedColumnBatch,
+  type RowUpdateItem,
+} from "./normalize-column-batch.js";
+export { createJsonNormalizeColumnTool } from "./normalize-column.js";
+
+export function normalizeSingleJsonInputParam(params: unknown): unknown {
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    hasForbiddenCoreOwnKeys(params)
+  ) {
+    return params;
+  }
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    Object.prototype.toString.call(params) !== "[object Object]"
+  ) {
+    return { json: params };
+  }
+  if (
+    isPlainZeroArgObject(params) &&
+    isRecord(params) &&
+    toBinaryOrStringInput(params) === undefined &&
+    Object.keys(params).some((k) => !JSON_PRETTY_OPTION_KEYS.has(k))
+  ) {
+    return { json: params };
+  }
+  return params;
+}
+
+export function prettyPrintJsonString(jsonStr: string): string {
+  const marker = `__BIGINT_${crypto.randomUUID().replace(/-/g, "")}_`;
+  const parsed: unknown = JSON.parse(
+    jsonStr,
+    (_key: string, value: unknown, context?: { source?: string }) => {
+      if (
+        context?.source &&
+        /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(context.source)
+      ) {
+        return `${marker}${context.source}__`;
+      }
+      return value;
+    },
+  );
+  let pretty = JSON.stringify(parsed, null, 2);
+  const regex = new RegExp(
+    `"${marker}(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)__"`,
+    "g",
+  );
+  pretty = pretty.replace(regex, "$1");
+  return pretty;
+}
+
+function parseJsonPrettyParams(
+  params: unknown,
+  isCodeMode: boolean,
+): { json: unknown } {
+  if (!isCodeMode) {
+    if (
+      isPlainZeroArgObject(params) &&
+      isRecord(params) &&
+      !hasForbiddenCoreOwnKeys(params) &&
+      Object.keys(params).every((k) => JSON_PRETTY_OPTION_KEYS.has(k)) &&
+      Object.values(params).every((v) => v === undefined)
+    ) {
+      throw new ValidationError(
+        "Missing required parameter: json",
+        "VALIDATION_ERROR",
+        {
+          suggestion: "Provide a JSON string, object, or buffer to format.",
+        },
+      );
+    }
+    return JsonPrettyValidationSchema.parse(params);
+  }
+
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    hasForbiddenCoreOwnKeys(params)
+  ) {
+    return JsonPrettyCodeModeValidationSchema.parse(INVALID_JSON_CORE_INPUT);
+  }
+
+  const pre = preprocessJsonPrettyInput(
+    normalizeSingleJsonInputParam(params),
+    true,
+  );
+  if (
+    pre !== INVALID_JSON_CORE_INPUT &&
+    isRecord(pre) &&
+    pre["json"] === undefined &&
+    Object.keys(pre).length === 0
+  ) {
+    throw new ValidationError(
+      "Missing required parameter: json",
+      "VALIDATION_ERROR",
+      {
+        suggestion: "Provide a JSON string, object, or buffer to format.",
+      },
+    );
+  }
+  return JsonPrettyCodeModeValidationSchema.parse(pre);
+}
+
+async function formatBinaryPrettyInput(
+  adapter: SqliteAdapter | undefined,
+  binaryVal: Uint8Array | Buffer,
+): Promise<string> {
+  const utf8Str = Buffer.from(binaryVal).toString("utf8");
+  const looksLikeNonNumericJson =
+    /^\s*(?:\{|\[|"|true\b|false\b|null\b)/.test(utf8Str);
+  if (looksLikeNonNumericJson) {
+    try {
+      return prettyPrintJsonString(utf8Str);
+    } catch {
+      // Fall through to SQLite JSONB validation
+    }
+  }
+  if (adapter !== undefined) {
+    try {
+      const res = await adapter.executeReadQuery(
+        "SELECT CASE WHEN COALESCE(json_valid(?, 8), 0) = 1 THEN json(?) ELSE NULL END as text_json",
+        [binaryVal, binaryVal],
+      );
+      const textJson = res.rows?.[0]?.["text_json"];
+      if (typeof textJson === "string") {
+        return prettyPrintJsonString(textJson);
+      }
+    } catch {
+      // Fall through to utf8Str parsing
+    }
+  }
+  return prettyPrintJsonString(utf8Str);
+}
+
+function isSerializableJsonContainer(rawJson: unknown): boolean {
+  if (Array.isArray(rawJson) || isSetValue(rawJson) || isMapValue(rawJson)) {
+    return true;
+  }
+  return (
+    isRecord(rawJson) &&
+    !isDateObject(rawJson) &&
+    !(rawJson instanceof RegExp)
+  );
+}
+
+function formatJsonPrettyError(
+  error: unknown,
+): Record<string, unknown> | ErrorResponse {
+  if (error instanceof SyntaxError) {
+    return {
+      success: false,
+      error: error.message,
+      code: "MALFORMED_JSON",
+      category: "validation",
+      suggestion:
+        "The JSON data provided is malformed. Ensure the input string is valid JSON.",
+      recoverable: false,
+    };
+  }
+  if (
+    error instanceof Error &&
+    error.message === "Maximum call stack size exceeded"
+  ) {
+    return {
+      success: false,
+      error:
+        "JSON is too deeply nested and exceeded the parsing stack limits.",
+      code: "MALFORMED_JSON",
+      category: "validation",
+      suggestion:
+        "The JSON data provided is too deeply nested. Ensure the input string is not excessively deep.",
+      recoverable: false,
+    };
+  }
+  return formatHandlerError(error);
+}
+
+async function handleJsonPretty(
+  adapter: SqliteAdapter | undefined,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: { json: unknown };
+  try {
+    input = parseJsonPrettyParams(params, isCodeMode);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  try {
+    const rawJson = input.json;
+    if (typeof rawJson === "string") {
+      return { success: true, formatted: prettyPrintJsonString(rawJson) };
+    }
+
+    const binaryVal = toBinaryOrStringInput(rawJson);
+    if (binaryVal !== undefined && typeof binaryVal !== "string") {
+      return {
+        success: true,
+        formatted: await formatBinaryPrettyInput(adapter, binaryVal),
+      };
+    }
+
+    if (!isSerializableJsonContainer(rawJson)) {
+      throw new ValidationError(
+        "Expected string, object, or buffer for parameter 'json'",
+        "VALIDATION_ERROR",
+      );
+    }
+
+    const invalidJsMsg = findInvalidJsonJsValue(rawJson);
+    if (invalidJsMsg !== null) {
+      return {
+        success: false,
+        error: invalidJsMsg,
+        code: "MALFORMED_JSON",
+        category: "validation",
+        suggestion:
+          "The JSON data provided is malformed. Ensure the input string is valid JSON.",
+        recoverable: false,
+      };
+    }
+
+    return {
+      success: true,
+      formatted: prettyPrintJsonString(serializeJson(rawJson)),
+    };
+  } catch (error: unknown) {
+    return formatJsonPrettyError(error);
+  }
+}
+
+export function createJsonPrettyTool(adapter?: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_json_pretty",
     description: "Format JSON string with indentation for readability.",
@@ -45,321 +288,7 @@ export function createJsonPrettyTool(): ToolDefinition {
     outputSchema: JsonPrettyOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Pretty"),
-    handler: (params: unknown, _context: RequestContext) => {
-      let input;
-
-      try {
-        input = JsonPrettySchema.parse(params);
-      } catch (error: unknown) {
-        return Promise.resolve(formatHandlerError(error));
-      }
-
-      try {
-        const parsed: unknown = JSON.parse(input.json);
-        const pretty = JSON.stringify(parsed, null, 2);
-        return Promise.resolve({
-          success: true,
-          formatted: pretty,
-        });
-      } catch (error: unknown) {
-        return Promise.resolve(formatHandlerError(error));
-      }
-    },
-  };
-}
-
-// =============================================================================
-// JSONB Tools
-// =============================================================================
-
-/**
- * Convert text JSON column to JSONB binary format
- */
-export function createJsonbConvertTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_jsonb_convert",
-    description:
-      "Convert a text JSON column to JSONB binary format for faster processing. Requires SQLite 3.45+.",
-    group: "json",
-    inputSchema: JsonbConvertSchema,
-    outputSchema: JsonbConvertOutputSchema,
-    requiredScopes: ["write"],
-    annotations: write("JSONB Convert"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = JsonbConvertSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-
-        // Check JSONB support
-        if (!isJsonbSupported()) {
-          throw new ValidationError(
-            "JSONB not supported (requires SQLite 3.45+)",
-            "FEATURE_UNAVAILABLE",
-            {
-              suggestion:
-                "Current SQLite version does not support JSONB. Data remains as text JSON.",
-            },
-          );
-        }
-
-        let sql = `UPDATE ${table} SET ${column} = jsonb(${column})`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-
-        return {
-          success: true,
-          message: `Converted ${result.rowsAffected} rows to JSONB format`,
-          rowsAffected: result.rowsAffected,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Get storage format info for a JSON column
- */
-export function createJsonStorageInfoTool(
-  adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_json_storage_info",
-    description:
-      "Analyze storage format of a JSON column (text vs JSONB) and report statistics.",
-    group: "json",
-    inputSchema: JsonStorageInfoSchema,
-    outputSchema: JsonStorageInfoOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("JSON Storage Info"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = JsonStorageInfoSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        // Validate identifiers
-        const table = sanitizeIdentifier(input.table);
-
-        // Sample rows to detect format
-        const sql = `SELECT ${sanitizeIdentifier(input.column)} FROM ${table} LIMIT ${input.sampleSize}`;
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        let textCount = 0;
-        let jsonbCount = 0;
-        let nullCount = 0;
-        let unknownCount = 0;
-
-        for (const row of result.rows ?? []) {
-          const value = row[input.column];
-          if (value === null || value === undefined) {
-            nullCount++;
-          } else {
-            const format = detectJsonStorageFormat(value);
-            if (format === "text") textCount++;
-            else if (format === "jsonb") jsonbCount++;
-            else unknownCount++;
-          }
-        }
-
-        const total = result.rows?.length ?? 0;
-
-        return {
-          success: true,
-          jsonbSupported: isJsonbSupported(),
-          sampleSize: total,
-          formats: {
-            text: textCount,
-            jsonb: jsonbCount,
-            null: nullCount,
-            unknown: unknownCount,
-          },
-          recommendation:
-            // Mixed format: both text and JSONB rows exist
-            textCount > 0 && jsonbCount > 0
-              ? `Column has mixed formats (${textCount} text, ${jsonbCount} JSONB). Run sqlite_jsonb_convert to unify.`
-              : // All text, JSONB supported: recommend conversion
-                jsonbCount === 0 && textCount > 0 && isJsonbSupported()
-                ? "Column uses text JSON. Consider converting to JSONB for better performance."
-                : // All JSONB: already optimal
-                  jsonbCount > 0
-                  ? "Column already uses JSONB format."
-                  : // No JSON data found
-                    "No JSON data found in sample.",
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Normalize JSON data in a column for consistent storage
- *
- * Handles both text JSON and JSONB binary format by using SQL's json()
- * function to read the data as text before JavaScript processing.
- */
-export function createJsonNormalizeColumnTool(
-  adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_json_normalize_column",
-    description:
-      "Normalize JSON data in a column (sort keys, compact format) for consistent storage and comparison.",
-    group: "json",
-    inputSchema: JsonNormalizeColumnSchema,
-    outputSchema: JsonNormalizeColumnOutputSchema,
-    requiredScopes: ["write"],
-    annotations: write("Normalize JSON Column"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = JsonNormalizeColumnSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        // Validate outputFormat enum (handler-side to avoid Zod enum leak)
-        const VALID_OUTPUT_FORMATS = ["text", "jsonb", "preserve"] as const;
-        if (
-          input.outputFormat &&
-          !VALID_OUTPUT_FORMATS.includes(
-            input.outputFormat as (typeof VALID_OUTPUT_FORMATS)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid outputFormat '${input.outputFormat}'. Must be one of: ${VALID_OUTPUT_FORMATS.join(", ")}`,
-            "VALIDATION_ERROR",
-          );
-        }
-
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-
-        // Select both the raw column value (to detect JSONB format) and the text
-        // representation via json(). This allows us to:
-        // 1. Detect if original storage is JSONB (binary blob)
-        // 2. Get text JSON for normalization processing
-        let selectSql = `SELECT _rowid_ AS _rid_, ${column} as raw_data, json(${column}) as json_data FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            selectSql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-
-        const selectResult = await adapter.executeReadQuery(
-          selectSql,
-          queryParams,
-        );
-        let normalizedCount = 0;
-        let unchangedCount = 0;
-        let errorCount = 0;
-        let firstError: string | undefined;
-
-        // Normalize each row
-        for (const row of selectResult.rows ?? []) {
-          const rowid = row["_rid_"];
-          const rawData = row["raw_data"];
-          const jsonData = row["json_data"];
-
-          if (jsonData === null || jsonData === undefined) {
-            unchangedCount++;
-            continue;
-          }
-
-          try {
-            const { normalized, wasModified } = normalizeJson(jsonData);
-
-            // Detect if original was stored as JSONB (binary blob)
-            // If rawData is not a string, it's likely JSONB binary data
-            // better-sqlite3 returns JSONB blobs as Buffer objects
-            const wasJsonb =
-              rawData !== null &&
-              rawData !== undefined &&
-              typeof rawData !== "string";
-
-            // Determine target format based on outputFormat parameter
-            const targetFormat = input.outputFormat ?? "preserve";
-            const shouldOutputJsonb =
-              targetFormat === "jsonb" ||
-              (targetFormat === "preserve" && wasJsonb);
-
-            // Determine if update is needed:
-            // - Content was modified (keys reordered, normalized)
-            // - Converting from JSONB to text (when outputFormat is 'text')
-            // - Converting from text to JSONB (when outputFormat is 'jsonb')
-            const needsFormatChange =
-              (wasJsonb && targetFormat === "text") ||
-              (!wasJsonb && targetFormat === "jsonb");
-
-            if (wasModified || needsFormatChange) {
-              // Use jsonb() wrapper if target is JSONB, otherwise plain text
-              const updateSql = shouldOutputJsonb
-                ? `UPDATE ${table} SET ${column} = jsonb(?) WHERE rowid = ?`
-                : `UPDATE ${table} SET ${column} = ? WHERE rowid = ?`;
-              await adapter.executeWriteQuery(updateSql, [normalized, rowid]);
-              normalizedCount++;
-            } else {
-              unchangedCount++;
-            }
-          } catch (rowError) {
-            errorCount++;
-            if (errorCount === 1) {
-              firstError =
-                rowError instanceof Error ? rowError.message : String(rowError);
-            }
-          }
-        }
-
-        const result: Record<string, unknown> = {
-          success: true,
-          message: `Normalized ${normalizedCount} rows`,
-          normalized: normalizedCount,
-          unchanged: unchangedCount,
-          errors: errorCount,
-          total: selectResult.rows?.length ?? 0,
-          outputFormat: input.outputFormat ?? "preserve",
-        };
-        if (firstError) {
-          result["firstErrorDetail"] = firstError;
-        }
-        return result;
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleJsonPretty(adapter, params, context),
   };
 }

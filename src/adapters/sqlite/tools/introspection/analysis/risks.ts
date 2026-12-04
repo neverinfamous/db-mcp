@@ -10,15 +10,253 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
+  type ErrorResponse,
+  formatHandlerError,
+} from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import {
+  MigrationRisksCodeModeValidationSchema,
   MigrationRisksOutputSchema,
   MigrationRisksSchema,
+  MigrationRisksValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
+import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
+import { mapStrictAliases } from "../graph/helpers.js";
+import { splitSqlStatements } from "./risks-sql-parser.js";
+import {
+  evaluateStatementPartRisks,
+  type Risk,
+  type RiskLevel,
+  type RiskBatchState,
+} from "./risks-evaluator.js";
 
-// =============================================================================
-// Schemas
-// =============================================================================
+function truncateStatementSurrogateSafe(str: string, maxLen: number): string {
+  if (str.length <= maxLen) return str;
+  let end = maxLen;
+  if (end > 0) {
+    const code = str.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end--;
+    }
+  }
+  return `${str.slice(0, end)}...`;
+}
+
+function normalizeToStatementArray(
+  val: string | string[] | undefined,
+): string[] {
+  if (val === undefined) return [];
+  return typeof val === "string" ? [val] : val;
+}
+
+interface RawTableNameProvider {
+  getRawTableNames: () => Promise<unknown>;
+}
+
+function isRawTableNameProvider(val: unknown): val is RawTableNameProvider {
+  return isRecord(val) && typeof val["getRawTableNames"] === "function";
+}
+
+async function loadExistingTableNames(adapter: SqliteAdapter): Promise<string[]> {
+  const sm: unknown =
+    "schemaManager" in adapter
+      ? (Reflect.get(adapter, "schemaManager") as unknown)
+      : undefined;
+  if (isRawTableNameProvider(sm)) {
+    const rawNames = await sm.getRawTableNames();
+    if (Array.isArray(rawNames)) {
+      return rawNames.filter((item): item is string => typeof item === "string");
+    }
+  }
+  const tablesResult = await adapter.executeReadQuery(
+    `SELECT name FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
+  );
+  return (tablesResult.rows ?? []).map((r) => rowString(r, "name"));
+}
+
+function addDependentEdge(
+  dependentMap: Map<string, Set<string>>,
+  dependentTable: string,
+  referencedTable: string,
+): void {
+  const refLower = referencedTable.toLowerCase();
+  if (dependentTable.toLowerCase() === refLower) return;
+  let set = dependentMap.get(refLower);
+  if (!set) {
+    set = new Set();
+    dependentMap.set(refLower, set);
+  }
+  set.add(dependentTable);
+}
+
+async function loadDependentTableMap(
+  adapter: SqliteAdapter,
+  tableNames: string[],
+): Promise<Map<string, Set<string>>> {
+  // Pre-compute FK dependencies to avoid N+1 queries (explicitly targeting main schema
+  // so TEMP tables with matching names cannot shadow foreign key lists)
+  const dependentMap = new Map<string, Set<string>>();
+  try {
+    const fkResult = await adapter.executeReadQuery(
+      `WITH user_tables AS (
+         SELECT name FROM main.sqlite_master 
+         WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\'
+       )
+       SELECT t.name as dependent_table, f."table" as referenced_table
+       FROM user_tables t
+       JOIN pragma_foreign_key_list(t.name, 'main') f`,
+    );
+    for (const row of fkResult.rows ?? []) {
+      addDependentEdge(
+        dependentMap,
+        rowString(row, "dependent_table"),
+        rowString(row, "referenced_table"),
+      );
+    }
+    return dependentMap;
+  } catch {
+    // Fallback for backends that do not support pragma_foreign_key_list table-valued function
+    await Promise.all(
+      tableNames.map(async (t) => {
+        try {
+          const fkRes = await adapter.executeReadQuery(
+            `PRAGMA main.foreign_key_list(${quoteSingleIdentifier(t)})`,
+          );
+          for (const row of fkRes.rows ?? []) {
+            addDependentEdge(dependentMap, t, rowString(row, "table"));
+          }
+        } catch {
+          // ignore individual table errors
+        }
+      }),
+    );
+    return dependentMap;
+  }
+}
+
+function analyzeMigrationStatements(
+  statementsToAnalyze: string[],
+  batchState: RiskBatchState,
+): { risks: Risk[]; totalStatements: number; highestRisk: RiskLevel } {
+  const risks: Risk[] = [];
+  const riskOrder: Record<RiskLevel, number> = {
+    low: 0,
+    medium: 1,
+    high: 2,
+    critical: 3,
+  };
+  let highestRisk: RiskLevel = "low";
+  let totalStatements = 0;
+
+  for (let i = 0; i < statementsToAnalyze.length; i++) {
+    const rawStmt = statementsToAnalyze[i];
+    if (rawStmt === undefined || rawStmt.length === 0) continue;
+
+    const cleanedStmt = rawStmt
+      .replace(/^(?:\s*(?:--[^\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/g, "")
+      .trim();
+    if (cleanedStmt.length === 0) continue;
+
+    const parts = splitSqlStatements(cleanedStmt);
+    totalStatements += parts.length;
+
+    for (const stmtPart of parts) {
+      const cleanedPart = stmtPart
+        .replace(/^(?:\s*(?:--[^\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/g, "")
+        .trim();
+      if (cleanedPart.length === 0) {
+        totalStatements--;
+        continue;
+      }
+
+      const addRisk = (
+        riskLevel: RiskLevel,
+        category: string,
+        description: string,
+        mitigation?: string,
+      ): void => {
+        risks.push({
+          statement: truncateStatementSurrogateSafe(cleanedPart, 100),
+          statementIndex: i,
+          riskLevel,
+          category,
+          description,
+          ...(mitigation !== undefined ? { mitigation } : {}),
+        });
+        if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
+          highestRisk = riskLevel;
+        }
+      };
+
+      evaluateStatementPartRisks(cleanedPart, batchState, addRisk);
+    }
+  }
+
+  return { risks, totalStatements, highestRisk };
+}
+
+async function handleMigrationRisks(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    // [INVARIANT] Gate Code Mode alias/container/JSON-array coercions behind
+    // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+    const isCodeMode = context.isCodeMode === true;
+    const rawParams = params === undefined ? {} : params;
+    const input = isCodeMode
+      ? MigrationRisksCodeModeValidationSchema.parse(
+          isMappableIntrospectionContainer(rawParams)
+            ? mapStrictAliases(rawParams, {
+                query: "sql",
+                queries: "statements",
+                ddl: "statements",
+              })
+            : rawParams,
+        )
+      : MigrationRisksValidationSchema.parse(params);
+
+    const statementsFromPrimary = normalizeToStatementArray(input.statements);
+    const statementsFromSingle = normalizeToStatementArray(input.statement);
+    const statementsFromSql = normalizeToStatementArray(input.sql);
+    const statementsToAnalyze =
+      statementsFromPrimary.length > 0
+        ? statementsFromPrimary
+        : statementsFromSingle.length > 0
+          ? statementsFromSingle
+          : statementsFromSql;
+
+    const tableNames = await loadExistingTableNames(adapter);
+    const dependentMap = await loadDependentTableMap(adapter, tableNames);
+    const batchState: RiskBatchState = {
+      existingTables: new Set(tableNames.map((name) => name.toLowerCase())),
+      createdInBatch: new Set<string>(),
+      tempCreatedInBatch: new Set<string>(),
+      dependentMap,
+    };
+
+    const { risks, totalStatements, highestRisk } = analyzeMigrationStatements(
+      statementsToAnalyze,
+      batchState,
+    );
+
+    return {
+      success: true,
+      risks,
+      summary: {
+        totalStatements,
+        totalRisks: risks.length,
+        highestRisk,
+      },
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 // =============================================================================
 // Tool Creator
@@ -36,277 +274,7 @@ export function createMigrationRisksTool(
     outputSchema: MigrationRisksOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Migration Risks"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = MigrationRisksSchema.parse(params);
-        if (input.statements.length === 0) {
-          return {
-            success: false,
-            error: "statements array cannot be empty",
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
-
-        interface Risk {
-          statement: string;
-          statementIndex: number;
-          riskLevel: "low" | "medium" | "high" | "critical";
-          category: string;
-          description: string;
-          mitigation?: string | undefined;
-        }
-
-        const risks: Risk[] = [];
-        const riskOrder = { low: 0, medium: 1, high: 2, critical: 3 };
-        let highestRisk: "low" | "medium" | "high" | "critical" = "low";
-
-        // Get existing table info for context
-        // Ensure schema manager is initialized or fallback
-        const adapterUnknown = adapter as unknown as Record<string, unknown>;
-        const _schemaManager =
-          "schemaManager" in adapterUnknown
-            ? (adapterUnknown["schemaManager"] as {
-                getRawTableNames: () => Promise<string[]>;
-              })
-            : undefined;
-        let tableNames: string[];
-
-        if (
-          _schemaManager &&
-          typeof _schemaManager.getRawTableNames === "function"
-        ) {
-          tableNames = await _schemaManager.getRawTableNames();
-        } else {
-          const tablesResult = await adapter.executeReadQuery(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
-          );
-          tableNames = (tablesResult.rows ?? []).map(
-            (r) => r["name"] as string,
-          );
-        }
-
-        const existingTables = new Set(tableNames);
-
-        for (let i = 0; i < input.statements.length; i++) {
-          const rawStmt = input.statements[i];
-          if (!rawStmt) continue;
-          const stmt = rawStmt.trim();
-          const upper = stmt.toUpperCase();
-
-          const addRisk = (
-            riskLevel: Risk["riskLevel"],
-            category: string,
-            description: string,
-            mitigation?: string,
-          ): void => {
-            risks.push({
-              statement:
-                stmt.substring(0, 100) + (stmt.length > 100 ? "..." : ""),
-              statementIndex: i,
-              riskLevel,
-              category,
-              description,
-              mitigation,
-            });
-            if (riskOrder[riskLevel] > riskOrder[highestRisk]) {
-              highestRisk = riskLevel;
-            }
-          };
-
-          const validKeywords = [
-            "CREATE",
-            "ALTER",
-            "DROP",
-            "VACUUM",
-            "BEGIN",
-            "COMMIT",
-            "ROLLBACK",
-            "PRAGMA",
-            "INSERT",
-            "UPDATE",
-            "DELETE",
-            "REPLACE",
-            "SELECT",
-            "WITH",
-            "ATTACH",
-            "DETACH",
-            "REINDEX",
-            "ANALYZE",
-          ];
-
-          if (!validKeywords.some((kw) => upper.startsWith(kw))) {
-            addRisk(
-              "high",
-              "syntax",
-              "Statement does not appear to begin with a recognized SQLite command.",
-              "Verify SQL syntax. Commands should start with valid SQLite keywords like CREATE, ALTER, etc.",
-            );
-            continue; // Skip further analysis for this statement
-          }
-
-          // ALTER TABLE limitations
-          if (upper.startsWith("ALTER TABLE")) {
-            if (upper.includes("DROP COLUMN")) {
-              addRisk(
-                "high",
-                "alter_limitation",
-                "ALTER TABLE DROP COLUMN requires SQLite 3.35.0+. Older versions will fail.",
-                "Verify SQLite version >= 3.35.0, or use the copy-table strategy.",
-              );
-            }
-            if (upper.includes("RENAME COLUMN")) {
-              addRisk(
-                "medium",
-                "alter_limitation",
-                "ALTER TABLE RENAME COLUMN requires SQLite 3.25.0+. Older versions will fail.",
-                "Verify SQLite version >= 3.25.0.",
-              );
-            }
-            if (upper.includes("ADD COLUMN") && upper.includes("NOT NULL")) {
-              if (!upper.includes("DEFAULT")) {
-                addRisk(
-                  "high",
-                  "alter_limitation",
-                  "Adding a NOT NULL column without DEFAULT will fail if the table has existing rows.",
-                  "Add a DEFAULT value or make the column nullable.",
-                );
-              }
-            }
-            if (upper.includes("ADD COLUMN") && upper.includes("PRIMARY KEY")) {
-              addRisk(
-                "critical",
-                "alter_limitation",
-                "SQLite does not support adding a PRIMARY KEY column via ALTER TABLE.",
-                "Use the copy-table strategy: create new table, copy data, drop old, rename.",
-              );
-            }
-            if (upper.includes("ADD COLUMN") && upper.includes("UNIQUE")) {
-              addRisk(
-                "high",
-                "alter_limitation",
-                "Adding a UNIQUE column that may conflict with existing data will fail.",
-                "Verify no duplicate values exist, or add the column as nullable first.",
-              );
-            }
-          }
-
-          // DROP TABLE risks
-          if (upper.startsWith("DROP TABLE")) {
-            const dropTableRegex =
-              /DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:"([^"]+)"|(\w+))/i;
-            const tableMatch = dropTableRegex.exec(stmt);
-            const tableName = tableMatch?.[1] ?? tableMatch?.[2];
-            if (tableName && existingTables.has(tableName)) {
-              // Check for FK dependents (tables that reference this one)
-              let dependentInfo = "";
-              try {
-                const allTables = [...existingTables];
-                const dependents: string[] = [];
-                for (const otherTable of allTables) {
-                  if (otherTable === tableName) continue;
-                  const fkResult = await adapter.executeReadQuery(
-                    `PRAGMA foreign_key_list("${otherTable}")`,
-                  );
-                  for (const fk of fkResult.rows ?? []) {
-                    if ((fk["table"] as string) === tableName) {
-                      dependents.push(otherTable);
-                      break;
-                    }
-                  }
-                }
-                if (dependents.length > 0) {
-                  dependentInfo = ` Tables with FK references to '${tableName}': ${dependents.join(", ")}.`;
-                }
-              } catch {
-                // Ignore FK lookup failures; still report the base risk
-              }
-              addRisk(
-                "critical",
-                "destructive",
-                `DROP TABLE will permanently delete '${tableName}' and all its data.${dependentInfo}`,
-                `Back up data first with sqlite_backup or export the table.${dependentInfo ? " Handle or drop dependent tables first." : ""}`,
-              );
-            } else {
-              addRisk(
-                "high",
-                "destructive",
-                "DROP TABLE will permanently delete the table and all its data.",
-                "Back up data first.",
-              );
-            }
-          }
-
-          // DROP INDEX risks
-          if (upper.startsWith("DROP INDEX")) {
-            addRisk(
-              "medium",
-              "index_removal",
-              "Dropping an index may degrade query performance for queries that relied on it.",
-              "Verify no critical queries depend on this index before dropping. Use sqlite_query_plan to check.",
-            );
-          }
-
-          // DELETE without WHERE
-          if (upper.startsWith("DELETE") && !upper.includes("WHERE")) {
-            addRisk(
-              "critical",
-              "data_loss",
-              "DELETE without WHERE clause will remove all rows from the table.",
-              "Add a WHERE clause to target specific rows.",
-            );
-          }
-
-          // VACUUM considerations
-          if (upper.startsWith("VACUUM")) {
-            addRisk(
-              "medium",
-              "performance",
-              "VACUUM requires double the database size in free disk space and locks the database exclusively.",
-              "Schedule during low-traffic periods. Ensure sufficient disk space.",
-            );
-          }
-
-          // CREATE TABLE with FTS5
-          if (
-            upper.includes("CREATE VIRTUAL TABLE") &&
-            upper.includes("FTS5")
-          ) {
-            addRisk(
-              "low",
-              "fts5",
-              "FTS5 virtual tables require rebuild after bulk data changes for accurate search results.",
-              "After populating data, run: INSERT INTO table(table) VALUES('rebuild')",
-            );
-          }
-
-          // Transaction-wrapped DDL
-          if (
-            upper.startsWith("BEGIN") ||
-            upper === "COMMIT" ||
-            upper === "ROLLBACK"
-          ) {
-            addRisk(
-              "low",
-              "transaction",
-              "DDL in SQLite is automatically transactional. Explicit transactions are supported but not required for single statements.",
-            );
-          }
-        }
-
-        return {
-          success: true,
-          risks,
-          summary: {
-            totalStatements: input.statements.length,
-            totalRisks: risks.length,
-            highestRisk,
-          },
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleMigrationRisks(adapter, params, context),
   };
 }

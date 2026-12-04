@@ -1,7 +1,3 @@
-import {
-  buildWhereClause,
-  sanitizeWhereClause,
-} from "../../../../utils/where-clause.js";
 /**
  * SQLite Core Tools - Convenience Operations
  *
@@ -14,310 +10,145 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { readOnly, write, destructive } from "../../../../utils/annotations.js";
+import { readOnly, destructive } from "../../../../utils/annotations.js";
+import { assertWriteAllowedInContext } from "../../../../codemode/readonly-context.js";
 import {
   formatHandlerError,
-  ValidationError,
-  ConflictError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
-import { resolveAliases } from "../../types.js";
+import { ConflictError, ValidationError } from "../../../../utils/errors/classes.js";
 
 import {
-  UpsertSchema,
-  BatchInsertSchema,
+  COUNT_ALIAS_MAP,
+  CountCodeModeValidationSchema,
   CountSchema,
+  CountValidationSchema,
+  EXISTS_ALIAS_MAP,
+  ExistsCodeModeValidationSchema,
   ExistsSchema,
+  ExistsValidationSchema,
+  TRUNCATE_ALIAS_MAP,
+  TruncateCodeModeValidationSchema,
   TruncateSchema,
-} from "../../schemas/core.js";
-import { validateTableExists } from "./convenience-schemas.js";
-import { validateColumnExists } from "../column-validation.js";
-
-import { sanitizeIdentifier } from "../../../../utils/identifiers.js";
-
-import {
+  TruncateValidationSchema,
   WriteQueryOutputSchema,
   CountOutputSchema,
   ExistsOutputSchema,
+  type TruncateDirectPostPreprocessSchema,
 } from "../../schemas/core.js";
+import type { z } from "zod";
+import { resolveSwappedTableSchemaPair } from "../../schemas/core/upsert-and-batch-preprocess.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "./convenience-schemas.js";
+import { getDatabaseSchemas, isSpatialiteSystemTable } from "../schema/system-filters.js";
+import { assertNotShadowTableTarget } from "../table-validation.js";
+import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import {
+  buildConvenienceWhereFilter,
+  recoverDottedCountTarget,
+} from "./convenience-columns.js";
+import {
+  isProtectedSystemTableRef,
+  resolveCodeModeCountSchemaSwap,
+  resolveCodeModeExistsSchemaSwap,
+  resolveCountColumnExpr,
+  type CountInput,
+  type ExistsInput,
+} from "./convenience-swap-helpers.js";
 
-/**
- * Execute an upsert (INSERT ... ON CONFLICT DO UPDATE)
- */
-export function createUpsertTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_upsert",
-    description:
-      "Insert a row or update it if it already exists (INSERT ON CONFLICT DO UPDATE / INSERT OR REPLACE).",
-    group: "core",
-    inputSchema: UpsertSchema,
-    outputSchema: WriteQueryOutputSchema,
-    requiredScopes: ["write"],
-    annotations: write("Upsert Data"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        const aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          values: "data",
-          conflictColumn: "conflictColumns",
-        });
-        const parsed = UpsertSchema.parse(aliasedParams);
-        input = {
-          ...parsed,
-          data: parsed.data ?? parsed.values ?? {},
-          conflictColumns:
-            parsed.conflictColumns !== undefined
-              ? Array.isArray(parsed.conflictColumns)
-                ? parsed.conflictColumns
-                : [parsed.conflictColumns]
-              : [],
-        };
-        if (Object.keys(input.data).length === 0)
-          throw new ValidationError("data (or values alias) is required");
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
+export * from "./convenience-columns.js";
+export { createUpsertTool } from "./upsert.js";
+export { createBatchInsertTool } from "./batch-insert.js";
+
+type TruncateInput = z.infer<typeof TruncateDirectPostPreprocessSchema>;
+
+async function handleCount(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  const queryParams: unknown[] = [];
+  let input: CountInput;
+  try {
+    // [INVARIANT] Gate Code Mode container/swapped-schema/dotted-shorthand/scalar
+    // coercions behind context.isCodeMode === true so Direct MCP validates literally.
+    const candidateParams = isCodeMode
+      ? await resolveSwappedTableSchemaPair(params, COUNT_ALIAS_MAP, () =>
+          getDatabaseSchemas(adapter),
+        )
+      : params;
+    input = isCodeMode
+      ? CountCodeModeValidationSchema.parse(candidateParams)
+      : CountValidationSchema.parse(candidateParams);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error) };
+  }
+
+  let validationError: ErrorResponse | null;
+  try {
+    validationError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (isCodeMode) {
+      const swapRes = await resolveCodeModeCountSchemaSwap(
+        adapter,
+        input,
+        validationError,
+      );
+      input = swapRes.input;
+      validationError = swapRes.validationError;
+    }
+    if (isCodeMode && validationError?.code === "TABLE_NOT_FOUND") {
+      const recoveredInput = await recoverDottedCountTarget(adapter, input);
+      if (recoveredInput !== null) {
+        input = recoveredInput;
+        validationError = null;
       }
+    }
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error) };
+  }
+  if (validationError) return validationError;
 
-      const validationError = await validateTableExists(adapter, input.table);
-      if (validationError) return { ...validationError, rowsAffected: 0 };
+  try {
+    const target = await resolveConvenienceTableTarget(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    const column = await resolveCountColumnExpr(adapter, input, target, isCodeMode);
+    if (input.distinct && (column === "*" || column === "1")) {
+      throw new ValidationError(
+        "A specific column must be provided when using distinct = true. COUNT(DISTINCT *) is not supported.",
+      );
+    }
 
-      if (input.expectedVersion === undefined) {
-        try {
-          const pragmaCheck = await adapter.executeReadQuery(
-            `PRAGMA table_info(${sanitizeIdentifier(input.table)})`,
-          );
-          const isVersioned = (pragmaCheck.rows ?? []).some(
-            (col: Record<string, unknown>) => col["name"] === "_version",
-          );
-          if (isVersioned) {
-            return {
-              ...formatHandlerError(
-                new ConflictError(
-                  `expectedVersion is required when updating versioned table '${input.table}'`,
-                  "CONFLICT_ERROR",
-                  {
-                    conflictType: "missing_expected_version",
-                    suggestion:
-                      "Use sqlite_check_version to get the current version, then include expectedVersion in your request.",
-                  },
-                ),
-              ),
-              rowsAffected: 0,
-            };
-          }
-        } catch {
-          // Ignore
-        }
-      }
+    const distinctStr = input.distinct ? "DISTINCT " : "";
+    let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${target.safeTable}`;
+    sql += await buildConvenienceWhereFilter(
+      adapter,
+      input.table,
+      target,
+      input.whereClause,
+      input.conditions,
+      queryParams,
+      isCodeMode,
+    );
 
-      const columns = Object.keys(input.data);
-      const values = Object.values(input.data);
-      const placeholders = columns.map(() => "?").join(", ");
-
-      const safeTable = sanitizeIdentifier(input.table);
-      const safeColumns = columns.map(sanitizeIdentifier);
-
-      let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
-      queryParams.push(...values);
-
-      if (input.conflictColumns.length > 0) {
-        const conflictCols = input.conflictColumns
-          .map(sanitizeIdentifier)
-          .join(", ");
-
-        // Determine which columns to update
-        const colsToUpdate =
-          input.updateColumns !== undefined && input.updateColumns.length > 0
-            ? input.updateColumns
-            : columns.filter((c) => !input.conflictColumns.includes(c));
-
-        if (colsToUpdate.length > 0) {
-          const updateSets = colsToUpdate
-            .map(
-              (c: string) =>
-                `${sanitizeIdentifier(c)} = EXCLUDED.${sanitizeIdentifier(c)}`,
-            )
-            .join(", ");
-
-          let updateClause = ` ON CONFLICT (${conflictCols}) DO UPDATE SET ${updateSets}`;
-          if (input.expectedVersion !== undefined) {
-            // OCC Guard: only update if the existing version matches expectedVersion.
-            // Using a parameterized query isn't strictly necessary here since it's a number,
-            // but we can just interpolate the validated integer.
-            updateClause += ` WHERE _version = ${input.expectedVersion}`;
-          }
-          sql += updateClause;
-        } else {
-          if (input.expectedVersion !== undefined) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  "expectedVersion requires colsToUpdate (cannot use with DO NOTHING)",
-                ),
-              ),
-              rowsAffected: 0,
-            };
-          }
-          sql += ` ON CONFLICT (${conflictCols}) DO NOTHING`;
-        }
-      } else {
-        if (input.expectedVersion !== undefined) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "expectedVersion requires explicit conflictColumns for OCC",
-              ),
-            ),
-            rowsAffected: 0,
-          };
-        }
-        // Fallback to INSERT OR REPLACE if no conflict columns are provided
-        sql = `INSERT OR REPLACE INTO ${safeTable} (${safeColumns.join(", ")}) VALUES (${placeholders})`;
-      }
-
-      if (input.returning !== undefined && input.returning !== false) {
-        if (input.returning === true) {
-          sql += ` RETURNING *`;
-        } else if (
-          Array.isArray(input.returning) &&
-          input.returning.length > 0
-        ) {
-          const safeReturning = input.returning.map(sanitizeIdentifier);
-          sql += ` RETURNING ${safeReturning.join(", ")}`;
-        }
-      }
-
-      try {
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-
-        if (result.rowsAffected === 0 && input.expectedVersion !== undefined) {
-          return {
-            ...formatHandlerError(
-              new ConflictError(
-                `Version conflict during upsert: expected version ${input.expectedVersion}. Re-read the row and retry.`,
-                "CONFLICT_ERROR",
-                {
-                  conflictType: "version_mismatch",
-                  suggestion:
-                    "Re-read the row to get the current version, then retry the update.",
-                },
-              ),
-            ),
-            rowsAffected: 0,
-          };
-        }
-
-        const response: {
-          success: boolean;
-          rowsAffected?: number | undefined;
-          rows?: Record<string, unknown>[] | undefined;
-          executionTimeMs?: number | undefined;
-        } = {
-          success: true,
-          rowsAffected: result.rowsAffected,
-          executionTimeMs: result.executionTimeMs,
-        };
-        if (input.returning !== undefined && input.returning !== false) {
-          response.rows = result.rows ?? [];
-        }
-        return response;
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
-      }
-    },
-  };
-}
-
-/**
- * Execute a batch insert
- */
-export function createBatchInsertTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_batch_insert",
-    description: "Insert multiple rows in a single statement.",
-    group: "core",
-    inputSchema: BatchInsertSchema,
-    outputSchema: WriteQueryOutputSchema,
-    requiredScopes: ["write"],
-    annotations: write("Batch Insert Data"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
-        const parsed = BatchInsertSchema.parse(aliasedParams);
-        input = {
-          ...parsed,
-          rows: parsed.rows ?? [],
-        };
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
-      }
-
-      const validationError = await validateTableExists(adapter, input.table);
-      if (validationError) return { ...validationError, rowsAffected: 0 };
-
-      if (input.rows.length === 0) {
-        return { success: true, rowsAffected: 0 };
-      }
-
-      // Collect all unique columns across all rows to ensure consistent structure
-      const columnSet = new Set<string>();
-      for (const row of input.rows) {
-        Object.keys(row).forEach((k) => columnSet.add(k));
-      }
-      const columns = Array.from(columnSet);
-
-      const safeTable = sanitizeIdentifier(input.table);
-      const safeColumns = columns.map(sanitizeIdentifier);
-
-      const valueGroups: string[] = [];
-
-      for (const row of input.rows) {
-        const placeholders = [];
-        for (const col of columns) {
-          placeholders.push("?");
-          queryParams.push(row[col] ?? null);
-        }
-        valueGroups.push(`(${placeholders.join(", ")})`);
-      }
-
-      let sql = `INSERT INTO ${safeTable} (${safeColumns.join(", ")}) VALUES ${valueGroups.join(", ")}`;
-
-      if (input.returning !== undefined && input.returning !== false) {
-        if (input.returning === true) {
-          sql += ` RETURNING *`;
-        } else if (
-          Array.isArray(input.returning) &&
-          input.returning.length > 0
-        ) {
-          const safeReturning = input.returning.map(sanitizeIdentifier);
-          sql += ` RETURNING ${safeReturning.join(", ")}`;
-        }
-      }
-
-      try {
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-        const response: {
-          success: boolean;
-          rowsAffected?: number | undefined;
-          rows?: Record<string, unknown>[] | undefined;
-          executionTimeMs?: number | undefined;
-        } = {
-          success: true,
-          rowsAffected: result.rowsAffected,
-          executionTimeMs: result.executionTimeMs,
-        };
-        if (input.returning !== undefined && input.returning !== false) {
-          response.rows = result.rows ?? [];
-        }
-        return response;
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
-      }
-    },
-  };
+    const result = await adapter.executeReadQuery(sql, queryParams);
+    return {
+      success: true,
+      count: Number(result.rows?.[0]?.["count"] ?? 0),
+      executionTimeMs: result.executionTimeMs,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 /**
@@ -333,72 +164,82 @@ export function createCountTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: CountOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Count Rows"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        let aliasedParams = resolveAliases(params, {
-          tableName: "table",
-          columnName: "column",
-        });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
-        input = CountSchema.parse(aliasedParams);
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error) };
-      }
-
-      const validationError = await validateTableExists(adapter, input.table);
-      if (validationError) return validationError;
-
-      if (input.column && input.column !== "*") {
-        try {
-          await validateColumnExists(adapter, input.table, input.column);
-        } catch (error: unknown) {
-          return formatHandlerError(error);
-        }
-      }
-
-      const safeTable = sanitizeIdentifier(input.table);
-      const column =
-        input.column && input.column !== "*"
-          ? sanitizeIdentifier(input.column)
-          : "*";
-      const distinctStr = input.distinct && column !== "*" ? "DISTINCT " : "";
-      let sql = `SELECT COUNT(${distinctStr}${column}) as count FROM ${safeTable}`;
-
-      const clauses: string[] = [];
-      if (input.whereClause) {
-        clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
-      }
-      if (input.conditions !== undefined && input.conditions.length > 0) {
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          clauses.push(`(${whereSql})`);
-          queryParams.push(...whereParams);
-        }
-      }
-      if (clauses.length > 0) {
-        sql += ` WHERE ` + clauses.join(" AND ");
-      }
-
-      try {
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        return {
-          success: true,
-          count: Number(result.rows?.[0]?.["count"] ?? 0),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleCount(adapter, params, context),
   };
+}
+
+async function handleExists(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  const queryParams: unknown[] = [];
+  let input: ExistsInput;
+  try {
+    // [INVARIANT] Gate Code Mode container/swapped-schema/where-as-table
+    // heuristics behind context.isCodeMode === true so Direct MCP validates literally.
+    const candidateParams = isCodeMode
+      ? await resolveSwappedTableSchemaPair(params, EXISTS_ALIAS_MAP, () =>
+          getDatabaseSchemas(adapter),
+        )
+      : params;
+    input = isCodeMode
+      ? ExistsCodeModeValidationSchema.parse(candidateParams)
+      : ExistsValidationSchema.parse(candidateParams);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error) };
+  }
+
+  let validationError: ErrorResponse | null;
+  try {
+    validationError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (isCodeMode) {
+      const swapRes = await resolveCodeModeExistsSchemaSwap(
+        adapter,
+        input,
+        validationError,
+      );
+      input = swapRes.input;
+      validationError = swapRes.validationError;
+    }
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error) };
+  }
+  if (validationError) return validationError;
+
+  try {
+    const target = await resolveConvenienceTableTarget(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    let sql = `SELECT 1 FROM ${target.safeTable}`;
+    sql += await buildConvenienceWhereFilter(
+      adapter,
+      input.table,
+      target,
+      input.whereClause,
+      input.conditions,
+      queryParams,
+      isCodeMode,
+    );
+    sql += " LIMIT 1";
+
+    const result = await adapter.executeReadQuery(sql, queryParams);
+    return {
+      success: true,
+      exists: (result.rows?.length ?? 0) > 0,
+      executionTimeMs: result.executionTimeMs,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 /**
@@ -414,58 +255,135 @@ export function createExistsTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: ExistsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Check Existence"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        let aliasedParams = resolveAliases(params, { tableName: "table" });
-        aliasedParams = resolveAliases(aliasedParams, {
-          condition: "conditions",
-          filter: "conditions",
-          where: "whereClause",
-        });
-        input = ExistsSchema.parse(aliasedParams);
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error) };
-      }
-
-      const validationError = await validateTableExists(adapter, input.table);
-      if (validationError) return validationError;
-
-      const safeTable = sanitizeIdentifier(input.table);
-      let sql = `SELECT 1 FROM ${safeTable}`;
-
-      const clauses: string[] = [];
-      if (input.whereClause) {
-        clauses.push(`(${sanitizeWhereClause(input.whereClause)})`);
-      }
-      if (input.conditions !== undefined && input.conditions.length > 0) {
-        const { sql: whereSql, params: whereParams } = buildWhereClause(
-          input.conditions,
-          input.whereClause,
-        );
-        if (whereSql !== "") {
-          clauses.push(`(${whereSql})`);
-          queryParams.push(...whereParams);
-        }
-      }
-      if (clauses.length > 0) {
-        sql += ` WHERE ` + clauses.join(" AND ");
-      }
-
-      sql += " LIMIT 1";
-
-      try {
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        return {
-          success: true,
-          exists: (result.rows?.length ?? 0) > 0,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleExists(adapter, params, context),
   };
+}
+
+async function executeTruncateTarget(
+  adapter: SqliteAdapter,
+  input: TruncateInput,
+  isCodeMode: boolean,
+): Promise<unknown> {
+  const target = await resolveConvenienceTableTarget(
+    adapter,
+    input.table,
+    isCodeMode,
+  );
+  if (
+    isSpatialiteSystemTable(target.table) ||
+    target.table.toLowerCase().startsWith("sqlite_")
+  ) {
+    return {
+      ...formatHandlerError(
+        new ValidationError(
+          `Cannot truncate system table '${input.table}'`,
+          "SYSTEM_TABLE_PROTECTED",
+        ),
+      ),
+      rowsAffected: 0,
+    };
+  }
+  await assertNotShadowTableTarget(
+    adapter,
+    target.schema,
+    target.table,
+    input.table,
+    "truncate",
+  );
+  const versionCheck = await adapter.executeReadQuery(
+    `SELECT 1 FROM pragma_table_xinfo(?, ?) WHERE hidden != 1 AND LOWER(name) = '_version' LIMIT 1`,
+    [target.table, target.schema],
+  );
+  if ((versionCheck.rows?.length ?? 0) > 0) {
+    return {
+      ...formatHandlerError(
+        new ConflictError(
+          `Cannot truncate versioned table '${input.table}' without OCC validation. Use sqlite_write_query with expectedVersion instead.`,
+          "CONFLICT_ERROR",
+          {
+            conflictType: "missing_expected_version",
+            suggestion:
+              "Use sqlite_write_query with expectedVersion on versioned tables.",
+          },
+        ),
+      ),
+      rowsAffected: 0,
+    };
+  }
+  const result = await adapter.executeWriteQuery(
+    `DELETE FROM ${target.safeTable}`,
+    [],
+  );
+  if (input.restartIdentity) {
+    await adapter
+      .executeWriteQuery(
+        `DELETE FROM ${quoteSingleIdentifier(target.schema)}.sqlite_sequence WHERE name = ? COLLATE NOCASE`,
+        [target.table],
+      )
+      .catch(() => undefined);
+  }
+  return {
+    success: true,
+    rowsAffected: result.rowsAffected,
+    executionTimeMs: result.executionTimeMs,
+  };
+}
+
+async function handleTruncate(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: TruncateInput;
+  try {
+    // [INVARIANT] Gate Code Mode container/swapped-schema/scalar-boolean coercions
+    // behind context.isCodeMode === true so Direct MCP validates literally.
+    const candidateParams = isCodeMode
+      ? await resolveSwappedTableSchemaPair(params, TRUNCATE_ALIAS_MAP, () =>
+          getDatabaseSchemas(adapter),
+        )
+      : params;
+    input = isCodeMode
+      ? TruncateCodeModeValidationSchema.parse(candidateParams)
+      : TruncateValidationSchema.parse(candidateParams);
+    assertWriteAllowedInContext("sqlite_truncate", context.readonly);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), rowsAffected: 0 };
+  }
+
+  let validationError: ErrorResponse | null;
+  try {
+    validationError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), rowsAffected: 0 };
+  }
+  if (validationError && validationError.code !== "TABLE_NOT_FOUND") {
+    return { ...validationError, rowsAffected: 0 };
+  }
+  if (isProtectedSystemTableRef(input.table)) {
+    return {
+      ...formatHandlerError(
+        new ValidationError(
+          `Cannot truncate system table '${input.table}'`,
+          "SYSTEM_TABLE_PROTECTED",
+        ),
+      ),
+      rowsAffected: 0,
+    };
+  }
+  if (validationError) return { ...validationError, rowsAffected: 0 };
+
+  try {
+    return await executeTruncateTarget(adapter, input, isCodeMode);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), rowsAffected: 0 };
+  }
 }
 
 /**
@@ -480,45 +398,7 @@ export function createTruncateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: WriteQueryOutputSchema,
     requiredScopes: ["write"],
     annotations: destructive("Truncate Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        const aliasedParams = resolveAliases(params, { tableName: "table" });
-        input = TruncateSchema.parse(aliasedParams);
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
-      }
-
-      const validationError = await validateTableExists(adapter, input.table);
-      if (validationError) return { ...validationError, rowsAffected: 0 };
-
-      const safeTable = sanitizeIdentifier(input.table);
-
-      try {
-        // SQLite does not have TRUNCATE TABLE. We use DELETE FROM.
-        const sql = `DELETE FROM ${safeTable}`;
-        const result = await adapter.executeWriteQuery(sql, queryParams);
-
-        if (input.restartIdentity) {
-          try {
-            await adapter.executeWriteQuery(
-              `DELETE FROM sqlite_sequence WHERE name = ?`,
-              [input.table],
-            );
-          } catch {
-            // Ignore error if sqlite_sequence doesn't exist
-          }
-        }
-
-        return {
-          success: true,
-          rowsAffected: result.rowsAffected,
-          executionTimeMs: result.executionTimeMs,
-        };
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), rowsAffected: 0 };
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleTruncate(adapter, params, context),
   };
 }

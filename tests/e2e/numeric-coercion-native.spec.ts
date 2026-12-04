@@ -1,8 +1,10 @@
 /**
  * Numeric Coercion Tests: Native-Only Tools
  *
- * For native-only tools with numeric params, pass string values like "abc".
- * Assert the response is a structured handler error, NOT a raw MCP -32602 error.
+ * For native-only tools with numeric params, pass non-numeric strings like "abc".
+ * Assert the response is either a structured JSON handler response
+ * (coerced default / structured validation error) or an SDK -32602 validation
+ * error when strict Direct MCP registration schemas reject the type up front.
  *
  * Extends numeric-coercion.spec.ts to cover window functions and FTS5 tools
  * that are excluded from the WASM project.
@@ -17,9 +19,8 @@ test.describe.configure({ mode: "serial" });
 
 /**
  * Call a tool with a string value for a numeric parameter.
- * Assert the response is structured JSON (not a raw MCP error frame).
- * Server may either: (1) coerce "abc" to a default and succeed, or (2) return a handler error.
- * Both are acceptable — the key assertion is that we DON'T get a raw MCP -32602 error.
+ * Assert a non-empty error/result response: either structured JSON
+ * (`typeof parsed.success === "boolean"`) or SDK Zod `-32602` validation error.
  */
 async function assertNumericCoercion(
   baseURL: string,
@@ -31,18 +32,27 @@ async function assertNumericCoercion(
     const response = await callToolRaw(client, toolName, args);
     const text = response.content[0]?.text;
     expect(text, `${toolName}: no response content`).toBeDefined();
+    expect(text!.length, `${toolName}: empty response content`).toBeGreaterThan(0);
 
+    let parsed: Record<string, unknown> | undefined;
     try {
-      const parsed = JSON.parse(text);
-      expect(
-        typeof parsed.success,
-        `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
-      ).toBe("boolean");
+      parsed = JSON.parse(
+        text!.replace(
+          /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+          "$1",
+        ),
+      ) as Record<string, unknown>;
     } catch {
-      // The SDK natively catches Zod validation failures before they reach the handler
-      // and returns a raw MCP error string (e.g., "MCP error -32602...").
-      // This is expected behavior when coercion correctly returns unparseable strings.
-      expect(text).toContain("error");
+      // Strict Direct MCP registration schemas reject unparseable strings up front via SDK -32602
+      expect(text!.toLowerCase()).toContain("error");
+      return;
+    }
+    expect(
+      typeof parsed.success,
+      `${toolName}: missing success field. Got: ${JSON.stringify(parsed, null, 2)}`,
+    ).toBe("boolean");
+    if (!parsed.success) {
+      expect(typeof parsed.error).toBe("string");
     }
   } finally {
     await client.close();
@@ -148,16 +158,26 @@ test.describe("Numeric Coercion Native: Transactions", () => {
       expect(text).toBeDefined();
 
       // Accept either structured handler error or raw Zod error for invalid enum
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text);
-        expect(typeof parsed.success).toBe("boolean");
-        // Clean up any accidentally opened transaction
-        if (parsed.success) {
-          await callToolRaw(client, "sqlite_transaction_rollback", {});
-        }
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
         // Raw MCP -32602 is acceptable for invalid enum values
-        expect(text.toLowerCase()).toContain("error");
+        expect(text!.toLowerCase()).toContain("error");
+        return;
+      }
+      expect(typeof parsed.success).toBe("boolean");
+      if (!parsed.success) {
+        expect(typeof parsed.error).toBe("string");
+      }
+      // Clean up any accidentally opened transaction
+      if (parsed.success) {
+        await callToolRaw(client, "sqlite_transaction_rollback", {});
       }
     } finally {
       await client.close();

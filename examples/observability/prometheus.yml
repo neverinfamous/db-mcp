@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: 'db-mcp'
+    metrics_path: '/metrics'
+    static_configs:
+      # Scrapes the host stdio /metrics listener from Docker.
+      # Override with ['db-mcp:3100'] for container-only scraping.
+      - targets: ['host.docker.internal:3130']

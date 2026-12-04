@@ -87,16 +87,21 @@ describe("Security: Tool Handler Integration", () => {
     toolName: string,
     params: Record<string, unknown>,
   ) {
+    let result: { success?: boolean; error?: string } | undefined;
+    let threw = false;
     try {
-      const result = (await getTool(toolName)(params)) as {
+      result = (await getTool(toolName)(params)) as {
         success?: boolean;
         error?: string;
       };
-      // If it returned, it must be a structured error (success: false)
-      expect(result.success).toBe(false);
-      expect(result.error).toBeDefined();
     } catch {
-      // If it threw, the injection was also rejected - pass
+      // If it threw, the injection was rejected
+      threw = true;
+    }
+    if (!threw) {
+      // If it returned instead of throwing, it must be a structured error (success: false)
+      expect(result?.success).toBe(false);
+      expect(result?.error).toBeDefined();
     }
   }
 
@@ -302,6 +307,193 @@ describe("Security: Tool Handler Integration", () => {
           "(age > 20 AND age < 40) OR (salary > 50000 AND name = 'Alice')",
       });
       expect(result).toHaveProperty("success", true);
+    });
+  });
+
+  describe("prototype-key and Object.prototype safety", () => {
+    it("resists constructor/toString/__proto__ collisions across alias maps and coercers", async () => {
+      const { unquoteSectionItem } = await import(
+        "../../src/adapters/sqlite/schemas/introspection/snapshot-preprocess.js"
+      );
+      const { resolveAliases } = await import(
+        "../../src/adapters/sqlite/types.js"
+      );
+      const { toWindowAliasRecord, coerceRankType: coerceNativeRank } =
+        await import(
+          "../../src/adapters/sqlite-native/tools/window/schema-alias-helpers.js"
+        );
+      const { coerceWindowRankType } = await import(
+        "../../src/adapters/sqlite/schemas/stats/window-rank-coercion.js"
+      );
+      const { coerceSamplingMethod } = await import(
+        "../../src/adapters/sqlite/schemas/stats/sample-preprocess.js"
+      );
+      const { coerceDegree, coerceOutlierMethod } = await import(
+        "../../src/adapters/sqlite/schemas/stats/helpers.js"
+      );
+      const { coerceDateUnit } = await import(
+        "../../src/adapters/sqlite/schemas/core/datetime-alias-helpers.js"
+      );
+      const { coerceGeoUnit } = await import(
+        "../../src/adapters/sqlite/schemas/geo-coercion-helpers.js"
+      );
+      const { coerceHypothesisTestType } = await import(
+        "../../src/adapters/sqlite/schemas/stats/hypothesis-coercion.js"
+      );
+      const { coerceRankType } = await import(
+        "../../src/adapters/sqlite/schemas/stats/window-ranking.js"
+      );
+
+      expect(unquoteSectionItem("constructor")).toBe("constructor");
+      expect(unquoteSectionItem("toString")).toBe("tostring");
+      expect(typeof unquoteSectionItem("__proto__")).toBe("string");
+
+      const pollutedMap = new Map<string, unknown>([
+        ["__proto__", { polluted: true }],
+        ["table_name", "users"],
+      ]);
+      const resolved = resolveAliases(pollutedMap) as Record<string, unknown>;
+      expect(Object.prototype.hasOwnProperty.call(resolved, "__proto__")).toBe(true);
+      expect(Object.getPrototypeOf(resolved)).toBe(Object.prototype);
+      expect(resolved["tableName"]).toBe("users");
+
+      const winRec = toWindowAliasRecord(pollutedMap) as Record<string, unknown>;
+      expect(Object.prototype.hasOwnProperty.call(winRec, "__proto__")).toBe(false);
+      expect(Object.getPrototypeOf(winRec)).toBe(Object.prototype);
+      expect(winRec["table_name"]).toBe("users");
+
+      expect(coerceWindowRankType("constructor")).toBe("constructor");
+      expect(coerceSamplingMethod("constructor")).toBe("constructor");
+      expect(coerceOutlierMethod("constructor")).toBe("constructor");
+      expect(typeof coerceDegree("constructor")).not.toBe("function");
+      expect(coerceDateUnit("constructor")).toBe("constructor");
+      expect(coerceGeoUnit("constructor", false)).toBe("constructor");
+      expect(coerceHypothesisTestType("constructor")).toBe("constructor");
+      expect(coerceRankType("constructor")).toBe("constructor");
+      expect(coerceNativeRank("constructor")).toBe("constructor");
+
+      const { normalizeSqliteParams } = await import(
+        "../../src/adapters/sqlite-helpers.js"
+      );
+      const paramMap = normalizeSqliteParams({
+        $__proto__: new Uint8Array([1, 2]),
+        ":safe": 42,
+      }) as Record<string, unknown>;
+      expect(Object.getPrototypeOf(paramMap)).toBe(Object.prototype);
+      expect(Object.prototype.hasOwnProperty.call(paramMap, "__proto__")).toBe(true);
+      expect(paramMap["$__proto__"]).toBeInstanceOf(Uint8Array);
+      expect(paramMap["safe"]).toBe(42);
+    });
+
+    it("preserves __proto__ column and facet names as own properties in query/stats/FTS results", async () => {
+      const { rowsFromSqlJsResult } = await import(
+        "../../src/adapters/sqlite/query-executor.js"
+      );
+      const parsedRows = rowsFromSqlJsResult({
+        columns: ["__proto__", "safe"],
+        values: [[42, "ok"]],
+      });
+      const readRow = parsedRows[0] as Record<string, unknown>;
+      expect(Object.getPrototypeOf(readRow)).toBe(Object.prototype);
+      expect(Object.hasOwn(readRow, "__proto__")).toBe(true);
+      expect(readRow["__proto__"]).toBe(42);
+      expect(readRow["safe"]).toBe("ok");
+
+      const { formatSafeRowCells } = await import(
+        "../../src/adapters/sqlite/tools/stats/helpers.js"
+      );
+      const rawRow: Record<string, unknown> = { safe: 7 };
+      Object.defineProperty(rawRow, "__proto__", {
+        value: Number.NaN,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      const formatted = formatSafeRowCells(rawRow);
+      expect(Object.getPrototypeOf(formatted)).toBe(Object.prototype);
+      expect(Object.hasOwn(formatted, "__proto__")).toBe(true);
+      expect(formatted["__proto__"]).toBe("NaN");
+      expect(formatted["safe"]).toBe(7);
+
+      const ftsCreate = tools.get("sqlite_fts_create");
+      const ftsSearch = tools.get("sqlite_fts_search");
+      expect(ftsCreate).toBeDefined();
+      expect(ftsSearch).toBeDefined();
+      if (!ftsCreate || !ftsSearch) {
+        throw new Error("Expected sqlite_fts_create and sqlite_fts_search");
+      }
+
+      await adapter.executeWriteQuery(
+        'CREATE TABLE proto_docs (id INTEGER PRIMARY KEY, "__proto__" TEXT, body TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO proto_docs ("__proto__", body) VALUES (\'alpha\', \'hello world\')',
+      );
+      const createRes = (await ftsCreate({
+        tableName: "proto_docs_fts",
+        sourceTable: "proto_docs",
+        columns: ["__proto__", "body"],
+      })) as { success: boolean };
+      expect(createRes.success).toBe(true);
+
+      const emptyFacetRes = (await ftsSearch({
+        table: "proto_docs_fts",
+        query: "nomatchtoken",
+        includeFacets: true,
+      })) as { success: boolean; facets?: Record<string, number> };
+      expect(emptyFacetRes.success).toBe(true);
+      expect(emptyFacetRes.facets).toBeDefined();
+      if (emptyFacetRes.facets) {
+        expect(Object.getPrototypeOf(emptyFacetRes.facets)).toBe(
+          Object.prototype,
+        );
+        expect(Object.hasOwn(emptyFacetRes.facets, "__proto__")).toBe(true);
+        expect(emptyFacetRes.facets["__proto__"]).toBe(0);
+      }
+
+      const hitFacetRes = (await ftsSearch({
+        table: "proto_docs_fts",
+        query: "alpha",
+        includeFacets: true,
+      })) as {
+        success: boolean;
+        facets?: Record<string, number>;
+        results?: Record<string, unknown>[];
+      };
+      expect(hitFacetRes.success).toBe(true);
+      expect(hitFacetRes.facets).toBeDefined();
+      if (hitFacetRes.facets) {
+        expect(Object.getPrototypeOf(hitFacetRes.facets)).toBe(
+          Object.prototype,
+        );
+        expect(Object.hasOwn(hitFacetRes.facets, "__proto__")).toBe(true);
+        expect(hitFacetRes.facets["__proto__"]).toBe(1);
+      }
+
+      const { projectSearchResultRow } = await import(
+        "../../src/adapters/sqlite/tools/vector/get-helpers.js"
+      );
+      const vecRow: Record<string, unknown> & { _similarity: number } = {
+        _similarity: 0.99,
+        _mcp_vec: "[1,2]",
+      };
+      Object.defineProperty(vecRow, "__proto__", {
+        value: "[1,2]",
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      const projected = projectSearchResultRow(
+        vecRow,
+        ["__proto__"],
+        true,
+        false,
+        "_mcp_vec",
+        "__proto__",
+      );
+      expect(Object.getPrototypeOf(projected)).toBe(Object.prototype);
+      expect(Object.hasOwn(projected, "__proto__")).toBe(true);
+      expect(projected["__proto__"]).toEqual([1, 2]);
     });
   });
 });

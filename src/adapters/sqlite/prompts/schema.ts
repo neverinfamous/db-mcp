@@ -5,7 +5,57 @@
  */
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
-import type { PromptDefinition } from "../../../types/index.js";
+import type {
+  IndexInfo,
+  PromptDefinition,
+  SchemaInfo,
+  TableInfo,
+} from "../../../types/index.js";
+import {
+  collectShadowTablesInSchema,
+  isSpatialiteSystemIndex,
+  isSpatialiteSystemTable,
+  isSpatialiteSystemView,
+} from "../tools/schema/system-filters.js";
+
+function isVisibleUserObject(
+  name: string,
+  shadowTables: ReadonlySet<string>,
+): boolean {
+  return (
+    !name.toLowerCase().startsWith("sqlite_") &&
+    !isSpatialiteSystemTable(name) &&
+    !isSpatialiteSystemView(name) &&
+    !name.startsWith("_mcp_") &&
+    !shadowTables.has(name.toLowerCase())
+  );
+}
+
+function filterUserIndexes(
+  indexes: IndexInfo[],
+  shadowTables: ReadonlySet<string>,
+): IndexInfo[] {
+  return indexes.filter(
+    (idx) =>
+      !isSpatialiteSystemIndex(idx.name) &&
+      isVisibleUserObject(idx.tableName, shadowTables),
+  );
+}
+
+function filterUserSchema(
+  rawSchema: SchemaInfo,
+  tables: TableInfo[],
+  shadowTables: ReadonlySet<string>,
+): SchemaInfo {
+  const filteredTables = (rawSchema.tables ?? tables).filter((t) =>
+    isVisibleUserObject(t.name, shadowTables),
+  );
+  return {
+    ...rawSchema,
+    tables: filteredTables,
+    indexes: filterUserIndexes(rawSchema.indexes ?? [], shadowTables),
+  };
+}
 
 /**
  * Explain the database schema
@@ -19,8 +69,15 @@ export function createExplainSchemaPrompt(
       "Explain the structure and relationships in this SQLite database",
     arguments: [],
     handler: async () => {
-      const schema = await adapter.getSchema();
-      const tables = await adapter.listTables();
+      const [rawTables, rawSchema, shadowTables] = await Promise.all([
+        adapter.listTables(),
+        adapter.getSchema(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
+      const tables = rawTables.filter((t) =>
+        isVisibleUserObject(t.name, shadowTables),
+      );
+      const schema = filterUserSchema(rawSchema, rawTables, shadowTables);
 
       return {
         messages: [
@@ -59,14 +116,30 @@ export function createOptimizationPrompt(
     description: "Analyze and suggest database optimizations",
     arguments: [],
     handler: async () => {
-      const schema = await adapter.getSchema();
-      const tables = await adapter.listTables();
+      const [rawTables, rawSchema, rawIndexes, shadowTables] = await Promise.all([
+        adapter.listTables(),
+        adapter.getSchema(),
+        adapter.getAllIndexes(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
+      const tables = rawTables.filter((t) =>
+        isVisibleUserObject(t.name, shadowTables),
+      );
+      const schema = filterUserSchema(rawSchema, rawTables, shadowTables);
 
       // Get indexes for context
-      const indexInfo: Record<string, unknown> = {};
+      const allIndexes = filterUserIndexes(rawIndexes, shadowTables);
+      const indexMap = new Map<string, unknown[]>();
       for (const table of tables) {
-        indexInfo[table.name] = await adapter.getIndexes(table.name);
+        indexMap.set(table.name, []);
       }
+      for (const index of allIndexes) {
+        const tableIndexes = indexMap.get(index.tableName);
+        if (tableIndexes !== undefined) {
+          tableIndexes.push(index);
+        }
+      }
+      const indexInfo = Object.fromEntries(indexMap);
 
       return {
         messages: [
@@ -97,6 +170,26 @@ Please analyze and suggest:
 /**
  * Documentation generator prompt
  */
+function sanitizeFormatArg(raw: string | undefined): string {
+  const input = raw ?? "markdown";
+  let noControls = "";
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (
+      code < 0x20 ||
+      code === 0x7f ||
+      (code >= 0x80 && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      continue;
+    }
+    noControls += input[i] ?? "";
+  }
+  const cleaned = noControls.replace(/`/g, "'").slice(0, 50).trim();
+  return cleaned.length > 0 ? cleaned : "markdown";
+}
+
 export function createDocumentationPrompt(
   adapter: SqliteAdapter,
 ): PromptDefinition {
@@ -111,8 +204,16 @@ export function createDocumentationPrompt(
       },
     ],
     handler: async (args: Record<string, string | undefined>) => {
-      const format = args["format"] ?? "markdown";
-      const schema = await adapter.getSchema();
+      const format = sanitizeFormatArg(args["format"]);
+      const [rawSchema, shadowTables] = await Promise.all([
+        adapter.getSchema(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
+      const schema = filterUserSchema(
+        rawSchema,
+        rawSchema.tables ?? [],
+        shadowTables,
+      );
 
       return {
         messages: [

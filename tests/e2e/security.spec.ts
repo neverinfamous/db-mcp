@@ -84,16 +84,48 @@ test.describe("HTTP Transport Security & Limits", () => {
   test("should ignore X-Forwarded-For for rate limiting when trustProxy is not enabled", async ({
     request,
   }) => {
-    // Send requests with X-Forwarded-For header — should be ignored since trustProxy defaults to false
-    // All requests should be tracked by socket IP, not the forwarded IP
-    const response = await request.get("/health", {
-      headers: { "X-Forwarded-For": "1.2.3.4" },
+    // Send two rate-limited POST /mcp requests with distinct X-Forwarded-For IPs.
+    // Because trustProxy defaults to false, both map to the same socket IP and decrement the same counter.
+    const r1 = await request.post("/mcp", {
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Forwarded-For": "1.2.3.4",
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "xff-test-1", version: "1.0" },
+        },
+      },
     });
-    expect(response.status()).toBe(200);
+    const r2 = await request.post("/mcp", {
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Forwarded-For": "5.6.7.8",
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "xff-test-2", version: "1.0" },
+        },
+      },
+    });
 
-    // Verify the response still works normally — the X-Forwarded-For header is simply ignored
-    const body = await response.json();
-    expect(body).toHaveProperty("status", "healthy");
+    const rem1 = Number(r1.headers()["ratelimit-remaining"]);
+    const rem2 = Number(r2.headers()["ratelimit-remaining"]);
+    expect(Number.isFinite(rem1)).toBe(true);
+    expect(Number.isFinite(rem2)).toBe(true);
+    expect(rem2).toBeLessThan(rem1);
   });
 
   test("should set Referrer-Policy header to no-referrer", async ({
@@ -139,7 +171,7 @@ test.describe("HTTP Transport Security & Limits", () => {
     await startServer(HSTS_PORT, ["--enable-hsts"], "hsts");
 
     try {
-      const response = await fetch(`http://localhost:${HSTS_PORT}/health`);
+      const response = await fetch(`http://127.0.0.1:${HSTS_PORT}/health`);
       expect(response.status).toBe(200);
 
       const hsts = response.headers.get("strict-transport-security");
@@ -147,16 +179,23 @@ test.describe("HTTP Transport Security & Limits", () => {
       expect(hsts).toContain("max-age=");
       expect(hsts).toContain("includeSubDomains");
     } finally {
-      stopServer(HSTS_PORT);
+      await stopServer(HSTS_PORT);
     }
   });
 
-  test("should fail to start HTTP server if ALLOWED_IO_ROOTS is omitted", async () => {
+  test("should fail to start HTTP server if ALLOWED_IO_ROOTS is omitted", async ({}, testInfo) => {
     const { spawn } = await import("node:child_process");
+    const isNative = testInfo.project.name === "native";
+    const portStr = isNative ? "3027" : "3007";
 
-    // Copy process.env but explicitly omit ALLOWED_IO_ROOTS
+    // Copy process.env but explicitly omit ALLOWED_IO_ROOTS (case-insensitively on Windows)
     const env = { ...process.env };
-    delete env.ALLOWED_IO_ROOTS;
+    for (const key of Object.keys(env)) {
+      if (key.toLowerCase() === "allowed_io_roots") {
+        delete env[key];
+      }
+    }
+    env.FORCE_IN_MEMORY_RATE_LIMIT = "true";
 
     const serverProcess = spawn(
       "node",
@@ -165,21 +204,31 @@ test.describe("HTTP Transport Security & Limits", () => {
         "--transport",
         "http",
         "--port",
-        "3007",
-        "--sqlite",
+        portStr,
+        "--sqlite-native",
         ":memory:",
+        "--config",
+        ".test-output/empty-config.json",
       ],
       { cwd: process.cwd(), env, stdio: "ignore" },
     );
 
-    const exitCode = await new Promise<number | null>((resolve) => {
-      serverProcess.on("exit", (code) => resolve(code));
-
+    const exitCode = await new Promise<number | null>((resolve, reject) => {
       // Safety timeout in case it actually starts (which is a test failure)
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         serverProcess.kill();
         resolve(-1);
-      }, 5000);
+      }, 45_000);
+      timer.unref();
+
+      serverProcess.once("exit", (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      });
+      serverProcess.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
     });
 
     // Should hard-fail with exit code 1

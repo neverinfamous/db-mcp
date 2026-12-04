@@ -16,18 +16,14 @@
 
 import {
   writeFile,
-  readFile,
-  readdir,
-  mkdir,
-  stat,
-  unlink,
   rename,
   mkdtemp,
-  rmdir,
+  rm,
 } from "node:fs/promises";
 
+import { randomBytes } from "node:crypto";
 import { join, dirname, basename, sep } from "node:path";
-import { gunzipSync, gzip as gzipCb } from "node:zlib";
+import { gzip as gzipCb } from "node:zlib";
 import { promisify } from "node:util";
 
 const gzipAsync = promisify(gzipCb);
@@ -36,6 +32,10 @@ import type {
   SnapshotMetadata,
   SnapshotContent,
 } from "./types.js";
+import { buildDdl, captureVolumeMetadata, captureTableData } from "./backup-capture.js";
+import { ConfigurationError } from "../utils/errors/classes.js";
+import { redactString } from "../utils/redaction.js";
+import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, listSnapshotFiles } from "./backup-storage.js";
 
 /**
  * Tools that should receive pre-mutation snapshots, mapped to the
@@ -43,25 +43,75 @@ import type {
  *
  * Tools not in this map are audited but don't trigger snapshots.
  */
-const SNAPSHOT_TOOL_ARGS: Record<string, { targetKey: string }> = {
-  sqlite_drop_table: { targetKey: "table" },
-  sqlite_drop_index: { targetKey: "index" },
-  sqlite_drop_view: { targetKey: "viewName" },
-  sqlite_import_csv: { targetKey: "table" },
-  sqlite_backup: { targetKey: "targetPath" },
+const SNAPSHOT_TOOL_ARGS: Record<string, { readonly targetKeys: readonly string[] }> = {
+  sqlite_drop_table: {
+    targetKeys: ["table", "tableName", "table_name", "name", "tbl"],
+  },
+  sqlite_drop_index: {
+    targetKeys: ["indexName", "index_name", "index", "name"],
+  },
+  sqlite_drop_view: {
+    targetKeys: [
+      "viewName",
+      "view_name",
+      "view",
+      "name",
+      "tableName",
+      "table_name",
+      "table",
+      "tbl",
+    ],
+  },
+  sqlite_create_csv_table: {
+    targetKeys: [
+      "tableName",
+      "table_name",
+      "table",
+      "tbl",
+      "name",
+      "vtable",
+      "virtualTable",
+      "virtual_table",
+      "target",
+    ],
+  },
+  sqlite_backup: {
+    targetKeys: [
+      "targetPath",
+      "target_path",
+      "backupPath",
+      "backup_path",
+      "outputPath",
+      "output_path",
+      "filePath",
+      "file_path",
+      "filepath",
+      "path",
+      "file",
+      "destination",
+      "dest",
+    ],
+  },
 };
+
+function resolveSnapshotTarget(
+  mapping: { readonly targetKeys: readonly string[] },
+  args: Record<string, unknown>,
+): string {
+  for (const key of mapping.targetKeys) {
+    const val = args[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val;
+    }
+  }
+  return "unknown";
+}
 
 /** File extension for compressed snapshot files */
 const SNAPSHOT_EXT = ".snapshot.json.gz";
 
-/** Legacy uncompressed extension for backward compatibility */
-const SNAPSHOT_EXT_LEGACY = ".snapshot.json";
 
-/** How many data rows to include in snapshot samples */
-const MAX_SAMPLE_ROWS = 100;
 
-/** Default max data size for snapshot data capture (50 MB) */
-const DEFAULT_MAX_DATA_SIZE_BYTES = 50 * 1024 * 1024;
 
 /**
  * Interface for database queries needed by the backup manager.
@@ -79,10 +129,15 @@ export interface SnapshotQueryAdapter {
 export class BackupManager {
   readonly config: BackupConfig;
   private readonly snapshotDir: string;
-  private dirEnsured = false;
   private readonly pendingWrites = new Set<Promise<void>>();
 
   constructor(config: BackupConfig, auditLogPath: string) {
+    if (auditLogPath.trim().toLowerCase() === "stderr") {
+      throw new ConfigurationError(
+        "Audit backup snapshots require a file-backed audit logPath and cannot be used with 'stderr'.",
+        "AUDIT_BACKUP_INVALID_LOG_PATH",
+      );
+    }
     this.config = config;
     // Snapshots live alongside the audit log file
     const logDir = dirname(auditLogPath);
@@ -93,7 +148,7 @@ export class BackupManager {
    * Check if a tool should receive a pre-mutation snapshot.
    */
   shouldSnapshot(toolName: string): boolean {
-    return this.config.enabled && toolName in SNAPSHOT_TOOL_ARGS;
+    return this.config.enabled && Object.hasOwn(SNAPSHOT_TOOL_ARGS, toolName);
   }
 
   /**
@@ -111,11 +166,12 @@ export class BackupManager {
     if (!this.shouldSnapshot(toolName)) return undefined;
 
     try {
-      const mapping = SNAPSHOT_TOOL_ARGS[toolName];
+      const mapping = Object.hasOwn(SNAPSHOT_TOOL_ARGS, toolName)
+        ? SNAPSHOT_TOOL_ARGS[toolName]
+        : undefined;
       if (!mapping) return undefined;
 
-      const rawTarget = args[mapping.targetKey];
-      const target = typeof rawTarget === "string" ? rawTarget : "unknown";
+      const target = resolveSnapshotTarget(mapping, args);
 
       return await this.captureObjectSnapshot(
         logAs ?? toolName,
@@ -124,7 +180,9 @@ export class BackupManager {
         adapter,
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = redactString(
+        err instanceof Error ? err.message : String(err),
+      );
       process.stderr.write(
         `[AUDIT-BACKUP] Snapshot failed for ${toolName}: ${message}\n`,
       );
@@ -139,37 +197,8 @@ export class BackupManager {
     limit = 10,
     offset = 0,
   ): Promise<{ snapshots: SnapshotMetadata[]; total: number }> {
-    try {
-      await this.ensureDirectory();
-      const files = await readdir(this.snapshotDir);
-
-      const snapshotFiles = files.filter(
-        (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-      );
-      // Sort newest first by parsing timestamp from filename, but lexicographical works for ISO timestamps
-      snapshotFiles.sort((a, b) => b.localeCompare(a));
-
-      const total = snapshotFiles.length;
-      const targetFiles = snapshotFiles.slice(offset, offset + limit);
-
-      const snapshots: SnapshotMetadata[] = [];
-
-      for (const file of targetFiles) {
-        try {
-          const parsed = await this.readSnapshotFile(file);
-          if (parsed) {
-            snapshots.push({ ...parsed.metadata, filename: file });
-          }
-        } catch {
-          // Skip corrupt snapshot files
-        }
-      }
-
-      return { snapshots, total };
-    } catch {
-      // Intentional: listSnapshots is best-effort — return empty on error
-      return { snapshots: [], total: 0 };
-    }
+    await this.flush();
+    return listSnapshotFiles(this.snapshotDir, limit, offset);
   }
 
   /**
@@ -177,11 +206,16 @@ export class BackupManager {
    */
   async getSnapshot(filename: string): Promise<SnapshotContent | null> {
     try {
-      // Sanitize: only allow the basename to prevent path traversal
+      await this.flush();
       const safe = basename(filename);
-      return await this.readSnapshotFile(safe);
+      if (
+        !safe.endsWith(SNAPSHOT_EXT) &&
+        !safe.endsWith(".snapshot.json")
+      ) {
+        return null;
+      }
+      return await readSnapshotFile(this.snapshotDir, safe);
     } catch {
-      // Intentional: getSnapshot is best-effort — return null on corrupt/missing file
       return null;
     }
   }
@@ -191,60 +225,8 @@ export class BackupManager {
    */
   async cleanup(): Promise<number> {
     if (!this.config.enabled) return 0;
-
-    try {
-      const files = await readdir(this.snapshotDir);
-      const snapshotFiles = files.filter(
-        (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-      );
-
-      if (snapshotFiles.length === 0) return 0;
-
-      // Gather file info
-      const fileInfos: { name: string; mtime: Date; path: string }[] = [];
-      for (const file of snapshotFiles) {
-        const filePath = join(this.snapshotDir, file);
-        try {
-          const stats = await stat(filePath);
-          fileInfos.push({ name: file, mtime: stats.mtime, path: filePath });
-        } catch {
-          // Skip inaccessible files
-        }
-      }
-
-      // Sort oldest first
-      fileInfos.sort((a, b) => a.mtime.getTime() - b.mtime.getTime());
-
-      let deleted = 0;
-      const now = Date.now();
-      const maxAgeMs = this.config.maxAgeDays * 24 * 60 * 60 * 1000;
-
-      for (const info of fileInfos) {
-        const age = now - info.mtime.getTime();
-        const overAge = age > maxAgeMs;
-        const overCount = fileInfos.length - deleted > this.config.maxCount;
-
-        if (overAge || overCount) {
-          try {
-            await unlink(info.path);
-            deleted++;
-          } catch {
-            // Skip undeletable files
-          }
-        }
-      }
-
-      if (deleted > 0) {
-        process.stderr.write(
-          `[AUDIT-BACKUP] Cleaned up ${String(deleted)} snapshot(s)\n`,
-        );
-      }
-
-      return deleted;
-    } catch {
-      // Intentional: cleanup is best-effort — don't fail on inaccessible directory
-      return 0;
-    }
+    await this.flush();
+    return cleanupSnapshots(this.snapshotDir, this.config);
   }
 
   /**
@@ -262,35 +244,8 @@ export class BackupManager {
     oldestAge?: string;
     totalSizeKB: number;
   }> {
-    try {
-      const files = await readdir(this.snapshotDir);
-      const snapshotFiles = files.filter(
-        (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
-      );
-      let totalSize = 0;
-      let oldestMtime: Date | undefined;
-
-      for (const file of snapshotFiles) {
-        try {
-          const stats = await stat(join(this.snapshotDir, file));
-          totalSize += stats.size;
-          if (!oldestMtime || stats.mtime < oldestMtime) {
-            oldestMtime = stats.mtime;
-          }
-        } catch {
-          // Skip
-        }
-      }
-
-      return {
-        count: snapshotFiles.length,
-        ...(oldestMtime && { oldestAge: oldestMtime.toISOString() }),
-        totalSizeKB: Math.round(totalSize / 1024),
-      };
-    } catch {
-      // Intentional: stats gathering is best-effort — return zero counts
-      return { count: 0, totalSizeKB: 0 };
-    }
+    await this.flush();
+    return getSnapshotStats(this.snapshotDir);
   }
 
   // =========================================================================
@@ -303,10 +258,22 @@ export class BackupManager {
     requestId: string,
     adapter: SnapshotQueryAdapter,
   ): Promise<string | undefined> {
-    const ddl = await this.buildDdl(target, adapter);
-    const { rowCount } = await this.captureVolumeMetadata(target, adapter);
-    const { data, dataSkipped, dataSkippedReason } =
-      await this.captureTableData(target, adapter);
+    if (toolName === "sqlite_backup") {
+      const safeTarget = redactString(target.replace(/[\r\n]+/g, " "));
+      return this.writeSnapshot(
+        toolName,
+        target,
+        requestId,
+        `-- File backup target: "${safeTarget}"`,
+      );
+    }
+
+    const { ddl, objectType } = await buildDdl(target, adapter);
+    const [{ rowCount }, { data, dataSkipped, dataSkippedReason }] =
+      await Promise.all([
+        captureVolumeMetadata(target, adapter, objectType),
+        captureTableData(target, adapter, this.config, objectType),
+      ]);
 
     return this.writeSnapshot(toolName, target, requestId, ddl, data, {
       ...(rowCount !== undefined && { rowCount }),
@@ -315,149 +282,39 @@ export class BackupManager {
     });
   }
 
-  /**
-   * Build a DDL string from sqlite_master for the given object.
-   * Works for tables, views, indexes, and triggers.
-   */
-  private async buildDdl(
-    objectName: string,
-    adapter: SnapshotQueryAdapter,
-  ): Promise<string> {
-    try {
-      const result = await adapter.executeQuery(
-        "SELECT sql FROM sqlite_master WHERE name = ?",
-        [objectName],
-      );
-      if (result.rows && result.rows.length > 0) {
-        const row = result.rows[0];
-        if (row?.["sql"] != null) {
-          const val = row["sql"];
-          return typeof val === "string" ? val : "";
+  private async persistCompressedSnapshot(
+    filePath: string,
+    filename: string,
+    compressed: Buffer,
+  ): Promise<boolean> {
+    // Atomic write (secure temp dir -> rename); await persistence so callers never log phantom paths
+    let writeFailed = false;
+    const writePromise = mkdtemp(`${this.snapshotDir}${sep}.tmp-`)
+      .then(async (tempDir) => {
+        const tmpPath = join(tempDir, filename);
+        try {
+          await writeFile(tmpPath, compressed, { flag: "wx" });
+          await rename(tmpPath, filePath);
+        } finally {
+          await rm(tempDir, { recursive: true, force: true }).catch(() => null);
         }
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      process.stderr.write(
-        `[AUDIT-BACKUP] DDL capture failed for ${objectName}: ${msg}\n`,
-      );
-    }
-    return `-- Object "${objectName}" does not exist or cannot be described`;
-  }
-
-  /**
-   * Capture row count using COUNT(*).
-   * Near-zero cost for small tables; failures are silently ignored (best-effort).
-   */
-  private async captureVolumeMetadata(
-    tableName: string,
-    adapter: SnapshotQueryAdapter,
-  ): Promise<{ rowCount?: number }> {
+      })
+      .catch((err: unknown) => {
+        writeFailed = true;
+        const msg = redactString(
+          err instanceof Error ? err.message : String(err),
+        );
+        process.stderr.write(
+          `[AUDIT-BACKUP] Snapshot write failed for ${filename}: ${msg}\n`,
+        );
+      });
+    this.pendingWrites.add(writePromise);
     try {
-      // Only attempt COUNT for tables (not indexes/views)
-      const typeResult = await adapter.executeQuery(
-        "SELECT type FROM sqlite_master WHERE name = ?",
-        [tableName],
-      );
-      const objType = typeResult.rows?.[0]?.["type"];
-      if (objType !== "table") return {};
-
-      const countResult = await adapter.executeQuery(
-        `SELECT COUNT(*) as row_count FROM "${tableName}"`,
-      );
-      const rawCount = countResult.rows?.[0]?.["row_count"];
-      if (typeof rawCount === "number") {
-        return { rowCount: rawCount };
-      }
-    } catch {
-      // Volume metadata is best-effort — don't fail the snapshot
+      await writePromise;
+    } finally {
+      this.pendingWrites.delete(writePromise);
     }
-    return {};
-  }
-
-  /**
-   * Capture row data as INSERT statements, subject to config limits.
-   * Returns empty output when `includeData` is disabled.
-   */
-  private async captureTableData(
-    tableName: string,
-    adapter: SnapshotQueryAdapter,
-  ): Promise<{
-    data?: string;
-    dataSkipped: boolean;
-    dataSkippedReason?: string;
-  }> {
-    if (!this.config.includeData) {
-      return { dataSkipped: false };
-    }
-
-    const maxDataSize =
-      this.config.maxDataSizeBytes || DEFAULT_MAX_DATA_SIZE_BYTES;
-
-    // Check table type first — only capture data from tables
-    try {
-      const typeResult = await adapter.executeQuery(
-        "SELECT type FROM sqlite_master WHERE name = ?",
-        [tableName],
-      );
-      const objType = typeResult.rows?.[0]?.["type"];
-      if (objType !== "table") return { dataSkipped: false };
-    } catch {
-      return { dataSkipped: false };
-    }
-
-    // Estimate table size via page_count * page_size
-    try {
-      const pageResult = await adapter.executeQuery(
-        "SELECT (SELECT page_count FROM pragma_page_count()) * (SELECT page_size FROM pragma_page_size()) as total_size",
-      );
-      const rawSize = pageResult.rows?.[0]?.["total_size"];
-      const totalSizeBytes = typeof rawSize === "number" ? rawSize : 0;
-
-      if (totalSizeBytes > maxDataSize) {
-        const sizeMB = Math.round(totalSizeBytes / (1024 * 1024));
-        const thresholdMB = Math.round(maxDataSize / (1024 * 1024));
-        return {
-          dataSkipped: true,
-          dataSkippedReason: `Database size ~${String(sizeMB)}MB exceeds ${String(thresholdMB)}MB threshold`,
-        };
-      }
-    } catch {
-      // Size estimation failure — proceed with data capture
-    }
-
-    try {
-      const result = await adapter.executeQuery(
-        `SELECT * FROM "${tableName}" LIMIT ${String(MAX_SAMPLE_ROWS)}`,
-      );
-      if (result.rows && result.rows.length > 0) {
-        const firstRow = result.rows[0];
-        if (firstRow) {
-          const cols = Object.keys(firstRow)
-            .map((c) => `"${c}"`)
-            .join(", ");
-          const data = result.rows
-            .map((row) => {
-              const vals = Object.values(row)
-                .map((v) => {
-                  if (v === null) return "NULL";
-                  if (typeof v === "string")
-                    return `'${v.replace(/'/g, "''")}'`;
-                  if (typeof v === "number" || typeof v === "boolean")
-                    return String(v);
-                  return `'${JSON.stringify(v).replace(/'/g, "''")}'`;
-                })
-                .join(", ");
-              return `INSERT INTO "${tableName}" (${cols}) VALUES (${vals});`;
-            })
-            .join("\n");
-          return { data, dataSkipped: false };
-        }
-      }
-    } catch {
-      // Data capture is best-effort
-    }
-
-    return { dataSkipped: false };
+    return !writeFailed;
   }
 
   private async writeSnapshot(
@@ -472,12 +329,15 @@ export class BackupManager {
       dataSkippedReason?: string;
     },
   ): Promise<string | undefined> {
-    await this.ensureDirectory();
+    await ensureDirectory(this.snapshotDir);
 
     const timestamp = new Date().toISOString();
-    const safeTarget = target.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeTarget = target.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
     const safeTool = tool.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const filename = `${timestamp.replace(/[:.]/g, "-")}_${safeTool}_${safeTarget}${SNAPSHOT_EXT}`;
+    const safeReqSuffix =
+      requestId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 8) ||
+      randomBytes(4).toString("hex");
+    const filename = `${timestamp.replace(/[:.]/g, "-")}_${safeTool}_${safeTarget}_${safeReqSuffix}${SNAPSHOT_EXT}`;
 
     const content: SnapshotContent = {
       metadata: {
@@ -507,60 +367,13 @@ export class BackupManager {
       `"sizeBytes": ${String(sizeBytes)}`,
     );
 
-    // Async gzip compress + fire-and-forget write
     const compressed = await gzipAsync(Buffer.from(finalJson, "utf-8"));
     const filePath = join(this.snapshotDir, filename);
-
-    // Async atomic write (secure temp dir → rename) + fire-and-forget
-    const writePromise = mkdtemp(`${this.snapshotDir}${sep}.tmp-`)
-      .then(async (tempDir) => {
-        const tmpPath = join(tempDir, filename);
-        await writeFile(tmpPath, compressed, { flag: "wx" });
-        await rename(tmpPath, filePath);
-        // Best-effort cleanup of the temp directory
-        await rmdir(tempDir).catch(() => null);
-      })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        process.stderr.write(
-          `[AUDIT-BACKUP] Async write failed for ${filename}: ${msg}\n`,
-        );
-      });
-    this.pendingWrites.add(writePromise);
-    void writePromise.finally(() => {
-      this.pendingWrites.delete(writePromise);
-    });
-
-    return filename;
-  }
-
-  /**
-   * Read and decompress a snapshot file (supports both gzip and legacy JSON).
-   */
-  private async readSnapshotFile(
-    filename: string,
-  ): Promise<SnapshotContent | null> {
-    const filePath = join(this.snapshotDir, filename);
-    const raw = await readFile(filePath);
-
-    // Gzip files start with 0x1f 0x8b magic bytes
-    if (raw[0] === 0x1f && raw[1] === 0x8b) {
-      const decompressed = gunzipSync(raw);
-      return JSON.parse(decompressed.toString("utf-8")) as SnapshotContent;
-    }
-
-    // Legacy uncompressed JSON
-    return JSON.parse(raw.toString("utf-8")) as SnapshotContent;
-  }
-
-  private async ensureDirectory(): Promise<void> {
-    if (this.dirEnsured) return;
-    try {
-      await mkdir(this.snapshotDir, { recursive: true });
-      this.dirEnsured = true;
-    } catch {
-      // Intentional: directory already exists or permission error — proceed regardless
-      this.dirEnsured = true;
-    }
+    const persisted = await this.persistCompressedSnapshot(
+      filePath,
+      filename,
+      compressed,
+    );
+    return persisted ? filename : undefined;
   }
 }

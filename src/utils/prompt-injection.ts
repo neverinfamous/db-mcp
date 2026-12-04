@@ -1,0 +1,272 @@
+const MAX_SANITIZE_DEPTH = 64;
+
+/** Linear-time redaction for markdown `[text](url)` / `![alt](url)` sequences. */
+function redactMarkdownLinks(input: string): string {
+  if (!input.includes("](")) return input;
+  let out = "";
+  let cursor = 0;
+  while (cursor < input.length) {
+    const closeMid = input.indexOf("](", cursor);
+    if (closeMid === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    let openBracket = -1;
+    for (let k = closeMid - 1; k >= cursor; k--) {
+      if (input[k] === "[") {
+        openBracket = k;
+        break;
+      }
+      if (input[k] === "]") {
+        break;
+      }
+    }
+    if (openBracket === -1) {
+      out += input.slice(cursor, closeMid + 2);
+      cursor = closeMid + 2;
+      continue;
+    }
+    const closeParen = input.indexOf(")", closeMid + 2);
+    if (closeParen === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    const start = openBracket > cursor && input[openBracket - 1] === "!" ? openBracket - 1 : openBracket;
+    const label = input.slice(openBracket + 1, closeMid);
+    out += input.slice(cursor, start) + `(LINK REDACTED: ${label})`;
+    cursor = closeParen + 1;
+  }
+  return out;
+}
+
+/** Linear-time redaction for markdown reference links `[text][ref]` / `![alt][ref]`. */
+function redactMarkdownRefs(input: string): string {
+  if (!input.includes("]")) return input;
+  let out = "";
+  let cursor = 0;
+  while (cursor < input.length) {
+    const closeMid = input.indexOf("]", cursor);
+    if (closeMid === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    let nextBracket = closeMid + 1;
+    while (nextBracket < input.length && /\s/.test(input[nextBracket] ?? "")) {
+      nextBracket++;
+    }
+    if (input[nextBracket] !== "[") {
+      out += input.slice(cursor, closeMid + 1);
+      cursor = closeMid + 1;
+      continue;
+    }
+    let open1 = -1;
+    for (let k = closeMid - 1; k >= cursor; k--) {
+      if (input[k] === "[") {
+        open1 = k;
+        break;
+      }
+      if (input[k] === "]") {
+        break;
+      }
+    }
+    if (open1 === -1) {
+      out += input.slice(cursor, nextBracket);
+      cursor = nextBracket;
+      continue;
+    }
+    const close2 = input.indexOf("]", nextBracket + 1);
+    if (close2 === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    const p1 = input.slice(open1 + 1, closeMid);
+    const p2 = input.slice(nextBracket + 1, close2);
+    if (/^\d+$/.test(p1) && /^\d+$/.test(p2)) {
+      out += input.slice(cursor, close2 + 1);
+      cursor = close2 + 1;
+      continue;
+    }
+    const start = open1 > cursor && input[open1 - 1] === "!" ? open1 - 1 : open1;
+    out += input.slice(cursor, start) + `(REF REDACTED: ${p1})`;
+    cursor = close2 + 1;
+  }
+  return out;
+}
+
+function sanitizeStringValue(value: string): string {
+  let sanitized = value;
+  if (sanitized.includes("<")) {
+    sanitized = sanitized
+      .replace(
+        /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+        "&lt;$1$2&gt;",
+      )
+      .replace(
+        /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+        "&lt;/$1$2&gt;",
+      )
+      .replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
+  }
+  if (sanitized.includes("[")) {
+    // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
+    sanitized = redactMarkdownLinks(sanitized);
+    sanitized = redactMarkdownRefs(sanitized);
+    sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
+  }
+  return sanitized;
+}
+
+function sanitizeKey(key: string): string {
+  return key.includes("<") || key.includes("[") ? sanitizeStringValue(key) : key;
+}
+
+function setSanitizedProp(
+  target: Record<string, unknown>,
+  key: string,
+  val: unknown,
+): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, "__proto__", {
+      value: val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    target[key] = val;
+  }
+}
+
+function sanitizeArrayValue(
+  arr: unknown[],
+  seen: WeakSet<object>,
+  depth: number,
+  budget: { remaining: number },
+): unknown {
+  if (seen.has(arr)) {
+    return "[Circular]";
+  }
+  seen.add(arr);
+  try {
+    let copy: unknown[] | undefined;
+    for (let i = 0; i < arr.length; i++) {
+      const origItem: unknown = arr[i];
+      const sanitizedItem = sanitizePromptInjectionInner(
+        origItem,
+        seen,
+        depth + 1,
+        budget,
+      );
+      if (copy !== undefined) {
+        copy.push(sanitizedItem);
+      } else if (!Object.is(sanitizedItem, origItem)) {
+        copy = arr.slice(0, i);
+        copy.push(sanitizedItem);
+      }
+    }
+    return copy ?? arr;
+  } finally {
+    seen.delete(arr);
+  }
+}
+
+function copyUnchangedPrefix(
+  obj: object,
+  keys: readonly string[],
+  count: number,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (let j = 0; j < count; j++) {
+    const prevKey = keys[j];
+    if (prevKey !== undefined) {
+      setSanitizedProp(result, prevKey, Reflect.get(obj, prevKey));
+    }
+  }
+  return result;
+}
+
+function sanitizeRecordValue(
+  obj: object,
+  seen: WeakSet<object>,
+  depth: number,
+  budget: { remaining: number },
+): unknown {
+  if (seen.has(obj)) {
+    return "[Circular]";
+  }
+  seen.add(obj);
+  try {
+    const keys = Object.keys(obj);
+    let result: Record<string, unknown> | undefined;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === undefined) continue;
+      const origVal: unknown = Reflect.get(obj, key);
+      const finalKey = sanitizeKey(key);
+      const sanitizedVal = sanitizePromptInjectionInner(
+        origVal,
+        seen,
+        depth + 1,
+        budget,
+      );
+      if (result === undefined && finalKey === key && Object.is(sanitizedVal, origVal)) {
+        continue;
+      }
+      result ??= copyUnchangedPrefix(obj, keys, i);
+      setSanitizedProp(result, finalKey, sanitizedVal);
+    }
+    if (result === undefined) {
+      return obj;
+    }
+    const proto: unknown = Object.getPrototypeOf(obj);
+    if (proto !== Object.prototype && typeof proto === "object") {
+      Object.setPrototypeOf(result, proto);
+    }
+    return result;
+  } finally {
+    seen.delete(obj);
+  }
+}
+
+function sanitizePromptInjectionInner(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth: number,
+  budget: { remaining: number },
+): unknown {
+  if (--budget.remaining < 0) {
+    return "[TRUNCATED_BUDGET]";
+  }
+  if (depth > MAX_SANITIZE_DEPTH) {
+    return "[Max Depth Exceeded]";
+  }
+  if (typeof value === "string") {
+    return sanitizeStringValue(value);
+  }
+  if (Array.isArray(value)) {
+    return sanitizeArrayValue(value, seen, depth, budget);
+  }
+  if (value !== null && typeof value === "object") {
+    if (
+      value instanceof Date ||
+      value instanceof Uint8Array ||
+      value instanceof ArrayBuffer ||
+      (typeof Buffer !== "undefined" && Buffer.isBuffer(value))
+    ) {
+      return value;
+    }
+    return sanitizeRecordValue(value, seen, depth, budget);
+  }
+  return value;
+}
+
+/**
+ * Recursively sanitizes data to prevent indirect prompt injection.
+ * Replaces common XML/HTML tags like <system>, <script>, <instructions>, and LLM control tags
+ * with HTML entities, and neutralizes Markdown images to prevent blind SSRF/Exfiltration.
+ */
+export function sanitizePromptInjection(value: unknown): unknown {
+  return sanitizePromptInjectionInner(value, new WeakSet(), 0, {
+    remaining: 50_000,
+  });
+}

@@ -162,7 +162,7 @@ test.describe("Payload Contracts: Text", () => {
     }
   });
 
-  test("sqlite_text_concat returns { success, rowCount, values[] }", async ({}, testInfo) => {
+  test("sqlite_text_concat returns { success, rowCount, rows[] }", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_text_concat", {
@@ -173,7 +173,7 @@ test.describe("Payload Contracts: Text", () => {
 
       expectSuccess(payload);
       expect(typeof payload.rowCount).toBe("number");
-      expect(Array.isArray(payload.values)).toBe(true);
+      expect(Array.isArray(payload.rows)).toBe(true);
     } finally {
       await client.close();
     }
@@ -248,6 +248,42 @@ test.describe("Payload Contracts: Text", () => {
         expect(r).toHaveProperty("rowid");
         expect(r).toHaveProperty("normalized");
       }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_text_sentiment returns { success, rows[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_text_sentiment", {
+        table: "test_products",
+        column: "description",
+        limit: 5,
+      });
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.results)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_hybrid_search returns { success, results[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    const isWasm = testInfo.project.name === "wasm";
+    try {
+      const payload = await callToolAndParse(client, "sqlite_hybrid_search", {
+        table: "test_embeddings",
+        column: "content",
+        vectorColumn: "embedding",
+        query: isWasm ? "" : "machine learning",
+        queryVector: [0.12, 0.45, -0.23, 0.78, 0.34, -0.56, 0.89, 0.01],
+        limit: 5,
+      });
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.results)).toBe(true);
     } finally {
       await client.close();
     }

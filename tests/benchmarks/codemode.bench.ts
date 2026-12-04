@@ -1,59 +1,20 @@
 /**
  * db-mcp - Code Mode Sandbox Performance Benchmarks
  *
- * Measures VM context creation, sandbox pool lifecycle, security
- * validation, and execution overhead using vitest bench (tinybench).
+ * Measures VM context creation, sandbox pool lifecycle, real SqliteApi bindings,
+ * security validation, and execution overhead using vitest bench (tinybench).
  *
- * Run: npm run bench
+ * Run: pnpm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import { test } from "vitest";
 import { CodeModeSandbox, SandboxPool } from "../../src/codemode/sandbox.js";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
+import { createSqliteApi } from "../../src/codemode/api.js";
+import { buildCachedExecutionBindings } from "../../src/adapters/sqlite/tools/codemode-bindings-cache.js";
+import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { logger } from "../../src/utils/logger/index.js";
 
-// Suppress logger stderr output during benchmarks
-vi.mock("../../src/utils/logger/index.js", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  },
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  }),
-  ERROR_CODES: {
-    AUTH: {
-      TOKEN_MISSING: { full: "AUTH_TOKEN_MISSING" },
-      TOKEN_INVALID: { full: "AUTH_TOKEN_INVALID" },
-      TOKEN_EXPIRED: { full: "AUTH_TOKEN_EXPIRED" },
-      SIGNATURE_INVALID: { full: "AUTH_SIGNATURE_INVALID" },
-      SCOPE_DENIED: { full: "AUTH_SCOPE_DENIED" },
-      DISCOVERY_FAILED: { full: "AUTH_DISCOVERY_FAILED" },
-      JWKS_FETCH_FAILED: { full: "AUTH_JWKS_FETCH_FAILED" },
-      REGISTRATION_FAILED: { full: "AUTH_REGISTRATION_FAILED" },
-    },
-  },
-}));
-
-// Helper: default pool/sandbox config
 const POOL_CONFIG = {
   pool: { minInstances: 2, maxInstances: 10, idleTimeoutMs: 60000 },
   exec: { timeoutMs: 30000, memoryLimitMb: 128, cpuLimitMs: 10000 },
@@ -62,237 +23,305 @@ const POOL_CONFIG = {
 // ---------------------------------------------------------------------------
 // 1. Sandbox Creation
 // ---------------------------------------------------------------------------
-describe("Sandbox Creation", () => {
-  bench(
-    "CodeModeSandbox.create() cold start",
-    () => {
-      const sandbox = CodeModeSandbox.create();
-      sandbox.dispose();
-    },
-    { iterations: 200, warmupIterations: 5 },
-  );
-
-  bench(
-    "sandbox dispose() (idempotent)",
-    () => {
-      const sandbox = CodeModeSandbox.create();
-      sandbox.dispose();
-      sandbox.dispose(); // Idempotent call
-    },
-    { iterations: 200, warmupIterations: 5 },
-  );
+test("Sandbox Creation", async ({ bench }) => {
+  logger.setLevel("emergency");
+  try {
+    await SandboxPool.initialize();
+    await bench.compare(
+      bench("CodeModeSandbox.create() cold start", () => {
+        const sandbox = CodeModeSandbox.create();
+        sandbox.dispose();
+      }),
+      bench("sandbox dispose() (idempotent)", () => {
+        const sandbox = CodeModeSandbox.create();
+        sandbox.dispose();
+        sandbox.dispose();
+      }),
+      { iterations: 200, warmupIterations: 5, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    logger.setLevel("info");
+  }
 });
 
 // ---------------------------------------------------------------------------
-// 2. SandboxPool Lifecycle (sync)
+// 2. SandboxPool Lifecycle
 // ---------------------------------------------------------------------------
-describe("SandboxPool Lifecycle", () => {
-  bench(
-    "pool initialization (minInstances=2)",
-    () => {
+test("SandboxPool Lifecycle", async ({ bench }) => {
+  logger.setLevel("emergency");
+  try {
+    await SandboxPool.initialize();
+    await bench("pool initialization (minInstances=2)", async () => {
       const pool = new SandboxPool(POOL_CONFIG.pool, POOL_CONFIG.exec);
-      pool.initialize();
+      await pool.initialize();
       pool.dispose();
-    },
-    { iterations: 100, warmupIterations: 3 },
-  );
+    }).run({ iterations: 100, warmupIterations: 3, time: 100, warmupTime: 20 });
+  } finally {
+    logger.setLevel("info");
+  }
 });
 
 // ---------------------------------------------------------------------------
 // 3. SandboxPool Stats
-//    Uses lazy-init pattern — vitest bench doesn't count groups with
-//    beforeEach/afterEach hooks as "passed". Resources created on first
-//    iteration and reused; process cleanup handles disposal.
 // ---------------------------------------------------------------------------
-describe("SandboxPool Stats", () => {
+test("SandboxPool Stats", async ({ bench }) => {
+  logger.setLevel("emergency");
   let pool: SandboxPool | undefined;
-
-  bench(
-    "getStats() overhead",
-    () => {
-      if (!pool) {
-        pool = new SandboxPool(POOL_CONFIG.pool, POOL_CONFIG.exec);
-        pool.initialize();
-      }
+  try {
+    pool = new SandboxPool(POOL_CONFIG.pool, POOL_CONFIG.exec);
+    await pool.initialize();
+    await bench("getStats() overhead", () => {
+      if (!pool) throw new Error("Pool uninitialized");
       pool.getStats();
-    },
-    { iterations: 5000, warmupIterations: 20 },
-  );
+    }).run({ iterations: 5000, warmupIterations: 20, time: 100, warmupTime: 20 });
+  } finally {
+    pool?.dispose();
+    logger.setLevel("info");
+  }
 });
 
 // ---------------------------------------------------------------------------
 // 4. SandboxPool Execution (async)
 // ---------------------------------------------------------------------------
-describe("SandboxPool Execution", () => {
+test("SandboxPool Execution", async ({ bench }) => {
+  logger.setLevel("emergency");
   let pool: SandboxPool | undefined;
+  try {
+    pool = new SandboxPool(POOL_CONFIG.pool, POOL_CONFIG.exec);
+    await pool.initialize();
+    const pre = await pool.execute("return 42;", {});
+    if (!pre.success || pre.result !== 42) {
+      throw new Error(`Pre-flight pool.execute failed: ${String(pre.error)}`);
+    }
 
-  bench(
-    "pool execute (trivial code)",
-    async () => {
-      if (!pool) {
-        pool = new SandboxPool(POOL_CONFIG.pool, POOL_CONFIG.exec);
-        pool.initialize();
-      }
-      await pool.execute("return 42;", {});
-    },
-    { iterations: 100, warmupIterations: 10, time: 5000 },
-  );
-});
-
-// ---------------------------------------------------------------------------
-// 5. Sandbox Execution — Trivial (async, isolated to avoid NaN ratios)
-// ---------------------------------------------------------------------------
-describe("Sandbox Execution — Trivial", () => {
-  let sandbox: CodeModeSandbox | undefined;
-
-  bench(
-    'trivial code execution ("return 42")',
-    async () => {
-      if (!sandbox) sandbox = CodeModeSandbox.create();
-      await sandbox.execute("return 42;", {});
-    },
-    { iterations: 100, warmupIterations: 10, time: 5000 },
-  );
-});
-
-// ---------------------------------------------------------------------------
-// 6. Sandbox Execution — API Bindings (async, isolated)
-// ---------------------------------------------------------------------------
-describe("Sandbox Execution — API Bindings", () => {
-  let sandbox: CodeModeSandbox | undefined;
-
-  const apiBindings: Record<string, Record<string, () => unknown>> = {};
-  const groupNames = [
-    "core",
-    "json",
-    "text",
-    "stats",
-    "admin",
-    "vector",
-    "geo",
-    "introspection",
-    "migration",
-  ];
-  for (const group of groupNames) {
-    apiBindings[group] = {
-      readQuery: () => ({ rows: [], rowCount: 0 }),
-      writeQuery: () => ({ rowsAffected: 0 }),
-      help: () => [],
-    };
+    await bench("pool execute (trivial code)", async () => {
+      if (!pool) throw new Error("Pool uninitialized");
+      const res = await pool.execute("return 42;", {});
+      if (!res.success) throw new Error("pool.execute failed");
+    }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
+  } finally {
+    pool?.dispose();
+    logger.setLevel("info");
   }
+});
 
-  bench(
-    "execution with 9-group API bindings",
-    async () => {
-      if (!sandbox) sandbox = CodeModeSandbox.create();
-      await sandbox.execute(
-        "const result = sqlite.core.readQuery(); return result;",
-        apiBindings,
-      );
-    },
-    { iterations: 100, warmupIterations: 10, time: 5000 },
-  );
+// ---------------------------------------------------------------------------
+// 5. Sandbox Execution — Trivial (async, isolated)
+// ---------------------------------------------------------------------------
+test("Sandbox Execution — Trivial", async ({ bench }) => {
+  logger.setLevel("emergency");
+  let sandbox: CodeModeSandbox | undefined;
+  try {
+    await SandboxPool.initialize();
+    sandbox = CodeModeSandbox.create();
+    const pre = await sandbox.execute("return 42;", {});
+    if (!pre.success || pre.result !== 42) {
+      throw new Error(`Pre-flight sandbox.execute failed: ${String(pre.error)}`);
+    }
+
+    await bench('trivial code execution ("return 42")', async () => {
+      if (!sandbox) throw new Error("Sandbox uninitialized");
+      const res = await sandbox.execute("return 42;", {});
+      if (!res.success) throw new Error("sandbox.execute failed");
+    }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
+  } finally {
+    sandbox?.dispose();
+    logger.setLevel("info");
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 6. Sandbox Execution — Real SqliteApi Bindings (async, isolated)
+// ---------------------------------------------------------------------------
+test("Sandbox Execution — API Bindings", async ({ bench }) => {
+  logger.setLevel("emergency");
+  let sandbox: CodeModeSandbox | undefined;
+  let adapter: NativeSqliteAdapter | undefined;
+  try {
+    await SandboxPool.initialize();
+    adapter = new NativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",
+    );
+    await adapter.executeWriteQuery(
+      "INSERT INTO items (id, name) VALUES (1, 'alpha'), (2, 'beta')",
+    );
+
+    const api = createSqliteApi(adapter.getToolDefinitions(), {
+      timestamp: new Date(),
+      requestId: "bench-codemode-api",
+      isCodeMode: true,
+    });
+    const apiBindings = api.createSandboxBindings();
+
+    sandbox = CodeModeSandbox.create();
+    const code =
+      'const result = await sqlite.core.readQuery({ query: "SELECT id, name FROM items ORDER BY id" }); return result;';
+    const pre = await sandbox.execute(code, apiBindings);
+    if (!pre.success) {
+      throw new Error(`Pre-flight SqliteApi execute failed: ${String(pre.error)}`);
+    }
+
+    await bench.compare(
+      bench("execution with real SqliteApi bindings", async () => {
+        if (!sandbox) throw new Error("Sandbox uninitialized");
+        const res = await sandbox.execute(code, apiBindings);
+        if (!res.success) throw new Error("SqliteApi sandbox execution failed");
+      }),
+      bench("cached guarded execution bindings + positional args (readonly)", async () => {
+        if (!sandbox || !adapter) throw new Error("Setup incomplete");
+        const abortState = { aborted: false, inFlight: 0 };
+        const bindings = buildCachedExecutionBindings(
+          adapter,
+          {
+            timestamp: new Date(),
+            requestId: "bench-cached-exec",
+            isCodeMode: true,
+          },
+          true,
+          abortState,
+        );
+        const res = await sandbox.execute(
+          'return await sqlite.core.readQuery("SELECT id, name FROM items ORDER BY id");',
+          bindings,
+        );
+        abortState.aborted = true;
+        if (!res.success) throw new Error("Cached guarded execution failed");
+      }),
+      { iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 },
+    );
+  } finally {
+    sandbox?.dispose();
+    if (adapter) await adapter.disconnect();
+    logger.setLevel("info");
+  }
 });
 
 // ---------------------------------------------------------------------------
 // 7. Sandbox Execution — Console Capture (async, isolated)
 // ---------------------------------------------------------------------------
-describe("Sandbox Execution — Console Capture", () => {
+test("Sandbox Execution — Console Capture", async ({ bench }) => {
+  logger.setLevel("emergency");
   let sandbox: CodeModeSandbox | undefined;
+  try {
+    await SandboxPool.initialize();
+    sandbox = CodeModeSandbox.create();
+    const pre = await sandbox.execute(
+      'console.log("test output"); console.warn("warning");',
+      {},
+    );
+    sandbox.clearConsoleOutput();
+    if (!pre.success) {
+      throw new Error(`Pre-flight console execute failed: ${String(pre.error)}`);
+    }
 
-  bench(
-    "console output capture",
-    async () => {
-      if (!sandbox) sandbox = CodeModeSandbox.create();
+    await bench("console output capture", async () => {
+      if (!sandbox) throw new Error("Sandbox uninitialized");
       await sandbox.execute(
         'console.log("test output"); console.warn("warning");',
         {},
       );
       sandbox.clearConsoleOutput();
-    },
-    { iterations: 100, warmupIterations: 10, time: 5000 },
-  );
+    }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
+  } finally {
+    sandbox?.dispose();
+    logger.setLevel("info");
+  }
 });
 
 // ---------------------------------------------------------------------------
 // 8. Code Validation
 // ---------------------------------------------------------------------------
-describe("Code Validation", () => {
+test("Code Validation", async ({ bench }) => {
   const security = new CodeModeSecurityManager();
-
-  // Pre-build large code string outside bench body for accurate measurement
-  const largeCodeLines: string[] = [];
-  for (let i = 0; i < 200; i++) {
-    largeCodeLines.push(
-      `const result${String(i)} = await sqlite.core.readQuery("SELECT * FROM table${String(i)} LIMIT 10");`,
-    );
-  }
-  const largeCode = largeCodeLines.join("\n");
-
-  bench(
-    "validateCode() safe short code (50 chars)",
-    () => {
-      security.validateCode(
-        'const result = await sqlite.core.readQuery("SELECT 1");',
+  try {
+    const largeCodeLines: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      largeCodeLines.push(
+        `const result${String(i)} = await sqlite.core.readQuery("SELECT * FROM table${String(i)} LIMIT 10");`,
       );
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
+    }
+    const largeCode = largeCodeLines.join("\n");
 
-  bench(
-    "validateCode() safe large code (10KB)",
-    () => {
-      security.validateCode(largeCode);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
+    if (
+      !security.validateCode('const r = await sqlite.core.readQuery("SELECT 1");')
+        .valid
+    ) {
+      throw new Error("Pre-flight validateCode failed");
+    }
 
-  bench(
-    "validateCode() blocked code (early rejection)",
-    () => {
-      security.validateCode('require("fs").readFileSync("/etc/passwd")');
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
+    let uncachedSeq = 0;
+    await bench.compare(
+      bench("validateCode() safe short code (cached hit)", () => {
+        security.validateCode(
+          'const result = await sqlite.core.readQuery("SELECT 1");',
+        );
+      }),
+      bench("validateCode() uncached unique short code", () => {
+        security.validateCode(
+          `const r${String(uncachedSeq++)} = await sqlite.core.readQuery("SELECT 1");`,
+        );
+      }),
+      bench("validateCode() safe large code (10KB, cached)", () => {
+        security.validateCode(largeCode);
+      }),
+      bench("validateCode() blocked code (early rejection)", () => {
+        security.validateCode('require("fs").readFileSync("/etc/passwd")');
+      }),
+      { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    await security.close();
+  }
 });
 
 // ---------------------------------------------------------------------------
 // 9. Runtime Security
 // ---------------------------------------------------------------------------
-describe("Runtime Security", () => {
+test("Runtime Security", async ({ bench }) => {
   const security = new CodeModeSecurityManager();
+  const rateLimitSecurity = new CodeModeSecurityManager({
+    maxExecutionsPerMinute: 1_000_000,
+  });
+  try {
+    const smallPayload = { users: [{ id: 1, name: "test" }] };
+    const mediumPayload = {
+      data: Array.from({ length: 100 }, (_, i) => ({
+        id: i,
+        name: `user_${String(i)}`,
+        email: `user${String(i)}@example.com`,
+      })),
+    };
 
-  bench(
-    "checkRateLimit() throughput",
-    () => {
-      const secManager = new CodeModeSecurityManager({
-        maxExecutionsPerMinute: 10000,
-      });
-      secManager.checkRateLimit("client-1");
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
+    if (!(await rateLimitSecurity.checkRateLimit("client-preflight"))) {
+      throw new Error("Pre-flight checkRateLimit failed");
+    }
 
-  bench(
-    "sanitizeResult() small payload",
-    () => {
-      security.sanitizeResult({ users: [{ id: 1, name: "test" }] });
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
-
-  bench(
-    "sanitizeResult() medium payload (100 rows)",
-    () => {
-      const medium = {
-        data: Array.from({ length: 100 }, (_, i) => ({
-          id: i,
-          name: `user_${String(i)}`,
-          email: `user${String(i)}@example.com`,
-        })),
-      };
-      security.sanitizeResult(medium);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
+    await bench.compare(
+      bench("checkRateLimit() awaited throughput", async () => {
+        const allowed = await rateLimitSecurity.checkRateLimit("client-1");
+        if (!allowed) throw new Error("Unexpected rate limit denial");
+      }),
+      bench("sanitizeResult() small payload", () => {
+        security.sanitizeResult(smallPayload);
+      }),
+      bench("sanitizeResult() medium payload (100 rows)", () => {
+        security.sanitizeResult(mediumPayload);
+      }),
+      bench("sanitizeResultWithMeta() medium payload (skipPreStringify)", () => {
+        const { serializedBytes } = security.sanitizeResultWithMeta(
+          mediumPayload,
+          true,
+        );
+        if (serializedBytes === undefined) {
+          throw new Error("Expected serializedBytes");
+        }
+      }),
+      { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    await security.close();
+    await rateLimitSecurity.close();
+  }
 });

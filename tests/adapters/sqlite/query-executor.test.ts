@@ -284,4 +284,18 @@ describe("executeGeneral", () => {
 
     db.close();
   });
+
+  it("should redact credentials and secrets from translated SQLite error messages (P2-C-H3)", async () => {
+    const db = await createTestDb();
+    let caught: unknown;
+    try {
+      executeWrite(db, "SELECT * FROM test_qe WHERE password = 'supersecretvalue' INVALID_TOKEN");
+    } catch (err: unknown) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(QueryError);
+    expect((caught as Error).message).not.toContain("supersecretvalue");
+
+    db.close();
+  });
 });

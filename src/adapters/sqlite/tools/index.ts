@@ -13,13 +13,16 @@ import { getJsonOperationTools } from "./json-operations/index.js";
 import { getTextTools } from "./text/index.js";
 
 import { getStatsTools } from "./stats/index.js";
+import { getPerformanceTools } from "./performance/index.js";
 import { getVirtualTools } from "./virtual/index.js";
+import { getSchemaTools } from "./schema/index.js";
 import { getVectorTools } from "./vector/index.js";
 import { getGeoTools } from "./geo.js";
 import { getAdminTools } from "./admin/index.js";
 import { getIntrospectionTools } from "./introspection/index.js";
 import { getMigrationTools } from "./migration/index.js";
 import { getCodeModeTools } from "./codemode.js";
+import { getMonitoringTools } from "./monitoring/index.js";
 
 /**
  * Get all tool definitions for the SQLite adapter.
@@ -35,13 +38,16 @@ export function getAllToolDefinitions(
     ...getTextTools(adapter),
 
     ...getStatsTools(adapter),
+    ...getPerformanceTools(adapter),
     ...getVirtualTools(adapter),
+    ...getSchemaTools(adapter),
     ...getVectorTools(adapter),
     ...getGeoTools(adapter),
     ...getAdminTools(adapter),
     ...getIntrospectionTools(adapter),
     ...getMigrationTools(adapter),
     ...getCodeModeTools(adapter),
+    ...getMonitoringTools(adapter),
   ];
 
   // Attach group-level icons to each tool definition
@@ -74,13 +80,28 @@ export function getToolCountByGroup(
   adapter: SqliteAdapter,
 ): Record<ToolGroup, number> {
   const tools = getAllToolDefinitions(adapter);
-  const counts: Partial<Record<ToolGroup, number>> = {};
+  const counts: Record<ToolGroup, number> = {
+    core: 0,
+    json: 0,
+    text: 0,
+    stats: 0,
+    vector: 0,
+    admin: 0,
+    transactions: 0,
+    geo: 0,
+    introspection: 0,
+    migration: 0,
+    codemode: 0,
+    performance: 0,
+    schema: 0,
+    monitoring: 0,
+  };
 
   for (const tool of tools) {
-    counts[tool.group] = (counts[tool.group] ?? 0) + 1;
+    counts[tool.group] += 1;
   }
 
-  return counts as Record<ToolGroup, number>;
+  return counts;
 }
 
 // Re-export individual tool modules
@@ -90,10 +111,13 @@ export { getJsonOperationTools } from "./json-operations/index.js";
 export { getTextTools } from "./text/index.js";
 
 export { getStatsTools } from "./stats/index.js";
+export { getPerformanceTools } from "./performance/index.js";
 export { getVirtualTools } from "./virtual/index.js";
+export { getSchemaTools } from "./schema/index.js";
 export { getVectorTools } from "./vector/index.js";
 export { getGeoTools } from "./geo.js";
 export { getAdminTools } from "./admin/index.js";
 export { getIntrospectionTools } from "./introspection/index.js";
 export { getMigrationTools } from "./migration/index.js";
 export { getCodeModeTools } from "./codemode.js";
+export { getMonitoringTools } from "./monitoring/index.js";

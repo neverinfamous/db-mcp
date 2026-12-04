@@ -1,6 +1,15 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "ignoreDeprecations": "6.0"
-  }
+    "ignoreDeprecations": "6.0",
+    "incremental": false,
+    "declarationMap": false
+  },
+  "files": [
+    "src/index.ts",
+    "src/auth/middleware/types.d.ts",
+    "src/types/better-sqlite3-multiple-ciphers.d.ts",
+    "src/types/sqlite-parser.d.ts"
+  ],
+  "include": []
 }

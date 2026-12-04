@@ -9,18 +9,418 @@ import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
+  SchemaInfo,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
 import {
+  type ErrorResponse,
+  formatHandlerError,
+} from "../../../../../utils/errors/index.js";
+import {
+  ConstraintAnalysisCodeModeValidationSchema,
   ConstraintAnalysisOutputSchema,
   ConstraintAnalysisSchema,
+  ConstraintAnalysisValidationSchema,
 } from "../../../schemas/introspection.js";
-import { isSpatialiteSystemTable } from "../../core/tables.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
+import { isSpatialiteSystemTable } from "../../schema/tables.js";
+import {
+  mapStrictAliases,
+  resolveGraphTargetTable,
+} from "../graph/helpers.js";
+import { quoteSingleIdentifier } from "../../../../../utils/identifiers.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
+import {
+  type ConstraintCheckType,
+  coerceSwappedTableChecks,
+  loadConstraintVirtualAndShadowTables,
+  loadBatchedForeignKeys,
+  loadBatchedTableIndexColumns,
+} from "./constraints-helpers.js";
 
-// =============================================================================
-// Enum Coercers (prevent raw MCP -32602 from z.enum validation)
-// =============================================================================
+interface ConstraintFinding {
+  type: string;
+  severity: "info" | "warning" | "error";
+  table: string;
+  description: string;
+  suggestion?: string;
+}
+
+interface NormalizedColumn {
+  name: string;
+  type: string;
+  notnull: number;
+  pk: number;
+  pkIndex: number;
+  generated: boolean;
+}
+
+interface ConstraintAnalysisInput {
+  table?: string | undefined;
+  checks?: ConstraintCheckType[] | undefined;
+  excludeSystemTables?: boolean | undefined;
+}
+
+const DEFAULT_CHECKS: ConstraintCheckType[] = [
+  "missing_pk",
+  "missing_not_null",
+  "unindexed_fk",
+  "missing_fk",
+];
+
+function parseConstraintAnalysisInput(
+  params: unknown,
+  context: RequestContext,
+): ConstraintAnalysisInput {
+  // [INVARIANT] Gate Code Mode alias/container/boolean/check coercions behind
+  // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+  const isCodeMode = context.isCodeMode === true;
+  const rawParams = params === undefined ? {} : params;
+  if (!isCodeMode) {
+    return ConstraintAnalysisValidationSchema.parse(params);
+  }
+  const mapped = isMappableIntrospectionContainer(rawParams)
+    ? mapStrictAliases(rawParams, {
+        tableName: "table",
+        table_name: "table",
+        tbl: "table",
+        name: "table",
+        target: "table",
+        check: "checks",
+        checksToRun: "checks",
+        checks_to_run: "checks",
+        excludeSystem: "excludeSystemTables",
+        exclude_system: "excludeSystemTables",
+        exclude_system_tables: "excludeSystemTables",
+      })
+    : rawParams;
+  return ConstraintAnalysisCodeModeValidationSchema.parse(mapped);
+}
+
+function filterTargetTablesList(
+  schema: SchemaInfo,
+  targetTable: string | undefined,
+  excludeSystemTables: boolean | undefined,
+  virtualTableNames: Set<string>,
+  shadowTables: Set<string>,
+): string[] {
+  let tables: string[] = [];
+  for (const t of schema.tables) {
+    if (t.type === "view") continue;
+    const lowerName = t.name.toLowerCase();
+    if (lowerName.startsWith("sqlite_") || lowerName.startsWith("_mcp_")) {
+      continue;
+    }
+    if (excludeSystemTables !== false && isSpatialiteSystemTable(t.name)) {
+      continue;
+    }
+    if (shadowTables.has(t.name) || virtualTableNames.has(t.name)) continue;
+    tables.push(t.name);
+  }
+  if (targetTable !== undefined) {
+    const targetLower = targetTable.toLowerCase();
+    tables = tables.filter((t) => t.toLowerCase() === targetLower);
+  }
+  return tables;
+}
+
+async function resolveConstraintTargetTables(
+  adapter: SqliteAdapter,
+  input: ConstraintAnalysisInput,
+  isCodeMode: boolean,
+): Promise<
+  | { ok: true; tables: string[]; schema: SchemaInfo }
+  | { ok: false; response: Record<string, unknown> }
+> {
+  if (input.table !== undefined) {
+    const resolved = await resolveGraphTargetTable(
+      adapter,
+      input.table,
+      "Constraint analysis",
+    );
+    if (!resolved.ok) {
+      // [INVARIANT]: Only coerce swapped check names/wildcards from Code Mode
+      // positional args; direct MCP calls validate literal table names strictly.
+      const swapped = isCodeMode
+        ? coerceSwappedTableChecks(input.table, input.checks)
+        : { coerced: false as const };
+      if (!swapped.coerced) {
+        return { ok: false, response: resolved.response };
+      }
+      input.checks = swapped.checks;
+      input.table = undefined;
+    } else {
+      input.table = resolved.canonicalName;
+    }
+  }
+
+  let schema = await adapter.getSchema();
+  const { virtualTableNames, shadowTables } =
+    await loadConstraintVirtualAndShadowTables(adapter);
+  if (
+    input.table !== undefined &&
+    !virtualTableNames.has(input.table) &&
+    !shadowTables.has(input.table) &&
+    !schema.tables.some(
+      (t) => t.name.toLowerCase() === input.table?.toLowerCase(),
+    )
+  ) {
+    adapter.clearSchemaCache();
+    schema = await adapter.getSchema();
+  }
+
+  const tables = filterTargetTablesList(
+    schema,
+    input.table,
+    input.excludeSystemTables,
+    virtualTableNames,
+    shadowTables,
+  );
+
+  if (input.table !== undefined && tables.length === 0) {
+    return {
+      ok: false,
+      response: {
+        success: false,
+        error: virtualTableNames.has(input.table)
+          ? `Entity '${input.table}' is a virtual table. Constraint analysis only supports standard tables.`
+          : `Table '${input.table}' is excluded from results (likely because it is a system or shadow table). SQLite internal/shadow tables are always excluded. For SpatiaLite tables, pass excludeSystemTables: false to include them.`,
+        code: "VALIDATION_ERROR",
+        category: "validation",
+        recoverable: false,
+      },
+    };
+  }
+  return { ok: true, tables, schema };
+}
+
+function checkMissingNotNull(
+  tableName: string,
+  columns: NormalizedColumn[],
+  tableFks: Record<string, unknown>[],
+  findings: ConstraintFinding[],
+): void {
+  // [INVARIANT]: Columns participating in ON DELETE/UPDATE SET NULL foreign keys
+  // must remain nullable so cascading SET NULL actions do not fail at runtime.
+  const setNullFkCols = new Set<string>();
+  for (const fk of tableFks) {
+    const onDelete = rowString(fk, "on_delete").toUpperCase();
+    const onUpdate = rowString(fk, "on_update").toUpperCase();
+    if (onDelete === "SET NULL" || onUpdate === "SET NULL") {
+      setNullFkCols.add(rowString(fk, "from").toLowerCase());
+    }
+  }
+  for (const col of columns) {
+    if (col.generated || col.notnull === 1 || col.pk !== 0) continue;
+    const lowerCol = col.name.toLowerCase();
+    if (setNullFkCols.has(lowerCol) || !lowerCol.endsWith("_id")) continue;
+    findings.push({
+      type: "missing_not_null",
+      severity: "info",
+      table: tableName,
+      description: `Column '${col.name}' in '${tableName}' is nullable but appears to be a reference (ends with _id)`,
+      suggestion: `Consider adding NOT NULL if this column should always have a value`,
+    });
+  }
+}
+
+function checkUnindexedFks(
+  tableName: string,
+  columns: NormalizedColumn[],
+  fks: Record<string, unknown>[],
+  existingIndexCols: (string | null)[][],
+  findings: ConstraintFinding[],
+): void {
+  if (fks.length === 0) return;
+  const indexColSeqs: (string | null)[][] = [...existingIndexCols];
+  const pkCols = columns
+    .filter((c) => c.pk !== 0)
+    .sort((a, b) => a.pkIndex - b.pkIndex)
+    .map((c) => c.name.toLowerCase());
+  if (pkCols.length > 0) {
+    indexColSeqs.push(pkCols);
+  }
+
+  const groupedFks = new Map<number, { table: string; cols: string[] }>();
+  for (const fk of fks) {
+    const fkId = Number(fk["id"] ?? 0);
+    const fromCol = rowString(fk, "from");
+    const refTable = String(fk["table"]);
+    let group = groupedFks.get(fkId);
+    if (!group) {
+      group = { table: refTable, cols: [] };
+      groupedFks.set(fkId, group);
+    }
+    group.cols.push(fromCol);
+  }
+
+  for (const [, group] of groupedFks) {
+    const fkColsLower = group.cols.map((c) => c.toLowerCase());
+    const isIndexed = indexColSeqs.some((idxCols) => {
+      if (idxCols.length < fkColsLower.length) return false;
+      const prefix = idxCols.slice(0, fkColsLower.length);
+      return fkColsLower.every((c) => prefix.includes(c));
+    });
+    if (isIndexed) continue;
+    if (group.cols.length === 1) {
+      const fromCol = group.cols[0] ?? "";
+      findings.push({
+        type: "unindexed_fk",
+        severity: "warning",
+        table: tableName,
+        description: `Foreign key column '${fromCol}' in '${tableName}' → '${group.table}' is not indexed`,
+        suggestion: `CREATE INDEX ${quoteSingleIdentifier(`idx_${tableName}_${fromCol}`)} ON ${quoteSingleIdentifier(tableName)}(${quoteSingleIdentifier(fromCol)})`,
+      });
+      continue;
+    }
+    const colList = group.cols.join(", ");
+    const quotedCols = group.cols.map((c) => quoteSingleIdentifier(c)).join(", ");
+    const idxName = `idx_${tableName}_${group.cols.join("_")}`;
+    findings.push({
+      type: "unindexed_fk",
+      severity: "warning",
+      table: tableName,
+      description: `Composite foreign key (${colList}) in '${tableName}' → '${group.table}' is not indexed`,
+      suggestion: `CREATE INDEX ${quoteSingleIdentifier(idxName)} ON ${quoteSingleIdentifier(tableName)}(${quotedCols})`,
+    });
+  }
+}
+
+function checkMissingFks(
+  tableName: string,
+  columns: NormalizedColumn[],
+  fks: Record<string, unknown>[],
+  findings: ConstraintFinding[],
+): void {
+  const fkColumns = new Set(
+    fks.map((fk) => rowString(fk, "from").toLowerCase()),
+  );
+  for (const col of columns) {
+    if (col.generated || col.pk !== 0) continue;
+    const lowerCol = col.name.toLowerCase();
+    if (!lowerCol.endsWith("_id") || fkColumns.has(lowerCol)) continue;
+    let inferredTable = col.name
+      .replace(/_+id$/i, "")
+      .replace(/^_+/, "")
+      .trim();
+    if (inferredTable === "") {
+      inferredTable = "parent_table";
+    }
+    findings.push({
+      type: "missing_fk",
+      severity: "info",
+      table: tableName,
+      description: `Column '${col.name}' in '${tableName}' appears to be a reference but has no FOREIGN KEY constraint`,
+      suggestion: `Consider adding: REFERENCES ${quoteSingleIdentifier(inferredTable)}(id) if applicable`,
+    });
+  }
+}
+
+function evaluateTableConstraints(
+  tableName: string,
+  columns: NormalizedColumn[],
+  checksToRun: ConstraintCheckType[],
+  fkMap: Map<string, Record<string, unknown>[]>,
+  tableIndexCols: Map<string, (string | null)[][]>,
+  findings: ConstraintFinding[],
+): void {
+  const tableKey = tableName.toLowerCase();
+  if (checksToRun.includes("missing_pk") && !columns.some((c) => c.pk !== 0)) {
+    findings.push({
+      type: "missing_pk",
+      severity: "warning",
+      table: tableName,
+      description: `Table '${tableName}' has no primary key`,
+      suggestion: `Add an explicitly declared integer primary key or use WITHOUT ROWID`,
+    });
+  }
+  const tableFks = fkMap.get(tableKey) ?? [];
+  if (checksToRun.includes("missing_not_null")) {
+    checkMissingNotNull(tableName, columns, tableFks, findings);
+  }
+  if (checksToRun.includes("unindexed_fk")) {
+    checkUnindexedFks(
+      tableName,
+      columns,
+      tableFks,
+      tableIndexCols.get(tableKey) ?? [],
+      findings,
+    );
+  }
+  if (checksToRun.includes("missing_fk")) {
+    checkMissingFks(tableName, columns, tableFks, findings);
+  }
+}
+
+async function handleConstraintAnalysis(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    const input = parseConstraintAnalysisInput(params, context);
+    const resolved = await resolveConstraintTargetTables(
+      adapter,
+      input,
+      isCodeMode,
+    );
+    if (!resolved.ok) return resolved.response;
+
+    const checksToRun = input.checks ?? DEFAULT_CHECKS;
+    const needsFks =
+      checksToRun.includes("unindexed_fk") ||
+      checksToRun.includes("missing_fk") ||
+      checksToRun.includes("missing_not_null");
+    const fkMap = needsFks
+      ? await loadBatchedForeignKeys(adapter, resolved.tables)
+      : new Map<string, Record<string, unknown>[]>();
+    const tableIndexCols = checksToRun.includes("unindexed_fk")
+      ? await loadBatchedTableIndexColumns(adapter)
+      : new Map<string, (string | null)[][]>();
+
+    const findings: ConstraintFinding[] = [];
+    for (const tableName of resolved.tables) {
+      const tableInfo = resolved.schema.tables.find((t) => t.name === tableName);
+      if (!tableInfo?.columns || tableInfo.columns.length === 0) continue;
+      const columns: NormalizedColumn[] = tableInfo.columns.map((c) => ({
+        name: c.name,
+        type: c.type,
+        notnull: c.nullable ? 0 : 1,
+        pk: c.primaryKey ? 1 : 0,
+        pkIndex: c.pkIndex ?? 0,
+        generated: c.generated === true,
+      }));
+      evaluateTableConstraints(
+        tableName,
+        columns,
+        checksToRun,
+        fkMap,
+        tableIndexCols,
+        findings,
+      );
+    }
+
+    const byType: Record<string, number> = {};
+    const bySeverity: Record<string, number> = {};
+    for (const f of findings) {
+      byType[f.type] = (byType[f.type] ?? 0) + 1;
+      bySeverity[f.severity] = (bySeverity[f.severity] ?? 0) + 1;
+    }
+
+    return {
+      success: true,
+      findings,
+      summary: {
+        totalFindings: findings.length,
+        byType,
+        bySeverity,
+      },
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 // =============================================================================
 // Tool Creator
@@ -38,201 +438,7 @@ export function createConstraintAnalysisTool(
     outputSchema: ConstraintAnalysisOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Constraint Analysis"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const queryParams: unknown[] = [];
-        const input = ConstraintAnalysisSchema.parse(params);
-        const checksToRun = input.checks ?? [
-          "missing_pk",
-          "missing_not_null",
-          "unindexed_fk",
-          "missing_fk",
-        ];
-        // Get tables to analyze
-        let tableQuery = `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%'`;
-
-        if (input.table) {
-          tableQuery += ` AND name = ?`;
-          queryParams.push(input.table);
-        }
-        tableQuery += ` ORDER BY name`;
-
-        const tablesResult = await adapter.executeReadQuery(
-          tableQuery,
-          queryParams,
-        );
-        const tables = (tablesResult.rows ?? [])
-          .map((r) => r["name"] as string)
-          .filter(
-            (name) =>
-              !(
-                input.excludeSystemTables !== false &&
-                isSpatialiteSystemTable(name)
-              ),
-          );
-
-        if (input.table && tables.length === 0) {
-          return {
-            success: false,
-            error: `Table '${input.table}' does not exist`,
-            code: "TABLE_NOT_FOUND",
-            category: "resource",
-            suggestion:
-              "Table not found. Run sqlite_list_tables to see available tables.",
-            recoverable: false,
-          };
-        }
-
-        interface Finding {
-          type: string;
-          severity: "info" | "warning" | "error";
-          table: string;
-          description: string;
-          suggestion?: string;
-        }
-
-        const findings: Finding[] = [];
-
-        for (const tableName of tables) {
-          // Skip tables that can't be introspected (e.g., FTS5 virtual tables in WASM)
-          let columns: Record<string, unknown>[] = [];
-          try {
-            const colResult = await adapter.executeReadQuery(
-              `PRAGMA table_info("${tableName}")`,
-            );
-            columns = colResult.rows ?? [];
-          } catch {
-            continue; // Skip this table entirely
-          }
-
-          // Check: Missing primary key
-          if (checksToRun.includes("missing_pk")) {
-            const hasPk = columns.some((c) => (c["pk"] as number) > 0);
-            if (!hasPk) {
-              findings.push({
-                type: "missing_pk",
-                severity: "warning",
-                table: tableName,
-                description: `Table '${tableName}' has no primary key defined`,
-                suggestion:
-                  "Consider adding a PRIMARY KEY column for data integrity and performance",
-              });
-            }
-          }
-
-          // Check: Missing NOT NULL on non-PK columns
-          if (checksToRun.includes("missing_not_null")) {
-            for (const col of columns) {
-              const isPk = (col["pk"] as number) > 0;
-              const isNullable = (col["notnull"] as number) === 0;
-              const colName = col["name"] as string;
-
-              // Flag nullable columns that end with _id (likely references)
-              if (
-                !isPk &&
-                isNullable &&
-                colName.toLowerCase().endsWith("_id")
-              ) {
-                findings.push({
-                  type: "missing_not_null",
-                  severity: "info",
-                  table: tableName,
-                  description: `Column '${colName}' in '${tableName}' is nullable but appears to be a reference (ends with _id)`,
-                  suggestion: `Consider adding NOT NULL if this column should always have a value`,
-                });
-              }
-            }
-          }
-
-          // Check: Unindexed foreign keys
-          if (checksToRun.includes("unindexed_fk")) {
-            const fkResult = await adapter.executeReadQuery(
-              `PRAGMA foreign_key_list("${tableName}")`,
-            );
-            const fks = fkResult.rows ?? [];
-
-            if (fks.length > 0) {
-              // Get indexes for this table
-              const indexResult = await adapter.executeReadQuery(
-                `PRAGMA index_list("${tableName}")`,
-              );
-              const indexedColumns = new Set<string>();
-
-              for (const idx of indexResult.rows ?? []) {
-                const idxName = idx["name"] as string;
-                const idxInfoResult = await adapter.executeReadQuery(
-                  `PRAGMA index_info("${idxName}")`,
-                );
-                for (const idxCol of idxInfoResult.rows ?? []) {
-                  indexedColumns.add(idxCol["name"] as string);
-                }
-              }
-
-              for (const fk of fks) {
-                const fromCol = fk["from"] as string;
-                if (!indexedColumns.has(fromCol)) {
-                  findings.push({
-                    type: "unindexed_fk",
-                    severity: "warning",
-                    table: tableName,
-                    description: `Foreign key column '${fromCol}' in '${tableName}' → '${String(fk["table"])}' is not indexed`,
-                    suggestion: `CREATE INDEX idx_${tableName}_${fromCol} ON "${tableName}"("${fromCol}")`,
-                  });
-                }
-              }
-            }
-          }
-
-          // Check: Missing FK (columns named _id without FK declaration)
-          if (checksToRun.includes("missing_fk")) {
-            const fkResult = await adapter.executeReadQuery(
-              `PRAGMA foreign_key_list("${tableName}")`,
-            );
-            const fkColumns = new Set(
-              (fkResult.rows ?? []).map((fk) => fk["from"] as string),
-            );
-
-            for (const col of columns) {
-              const colName = col["name"] as string;
-              if (
-                colName.toLowerCase().endsWith("_id") &&
-                !fkColumns.has(colName) &&
-                (col["pk"] as number) === 0
-              ) {
-                // Try to infer the referenced table name
-                const inferredTable = colName.replace(/_id$/i, "");
-                findings.push({
-                  type: "missing_fk",
-                  severity: "info",
-                  table: tableName,
-                  description: `Column '${colName}' in '${tableName}' appears to be a reference but has no FOREIGN KEY constraint`,
-                  suggestion: `Consider adding: REFERENCES "${inferredTable}"(id) if applicable`,
-                });
-              }
-            }
-          }
-        }
-
-        // Summary
-        const byType: Record<string, number> = {};
-        const bySeverity: Record<string, number> = {};
-        for (const f of findings) {
-          byType[f.type] = (byType[f.type] ?? 0) + 1;
-          bySeverity[f.severity] = (bySeverity[f.severity] ?? 0) + 1;
-        }
-
-        return {
-          success: true,
-          findings,
-          summary: {
-            totalFindings: findings.length,
-            byType,
-            bySeverity,
-          },
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleConstraintAnalysis(adapter, params, context),
   };
 }

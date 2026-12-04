@@ -27,7 +27,12 @@ export {
   createColumnList,
   sanitizeIndexName,
   quoteIdentifier,
+  quoteSingleIdentifier,
   needsQuoting,
+  validateColumnType,
+  parseTableReference,
+  splitDottedTableColumn,
+  unquoteIdentifier,
 } from "./identifiers.js";
 
 export { validateSameDirPath } from "./validate-path.js";
@@ -35,10 +40,19 @@ export { validateSameDirPath } from "./validate-path.js";
 export {
   validateJsonPath,
   validateAggregateFunction,
+  validateSafeExpression,
 } from "./validate-json-path.js";
 
-export { estimateTokens, type ContentType } from "./tokens.js";
+export {
+  estimateTokens,
+  recordPrecomputedTokenEstimate,
+  getPrecomputedTokenEstimate,
+  replaceTrailingTokenEstimate,
+  type ContentType,
+} from "./tokens.js";
 
 export * from "./security-utils.js";
+export { sanitizePromptInjection } from "./security-utils.js";
 
 export { STREAM_CHUNK_SIZE, streamResultRows } from "./stream-utils.js";
+export { checkDatabaseAccessibility } from "./health.js";

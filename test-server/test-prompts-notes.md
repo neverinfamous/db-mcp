@@ -5,8 +5,8 @@ This plan documents how to test all 10 MCP prompts in Cursor, since prompts aren
 ## Prerequisites
 
 1. Open Cursor and connect to the SQLite MCP server
-2. Test database must be loaded: `test-server/test.db`
-3. Server command: `node dist/cli.js --transport stdio --sqlite-native "test-server/test.db"`
+2. Test database must be loaded: `data/test.db`
+3. Server command: `node dist/cli.js --transport stdio --sqlite-native "data/test.db"`
 
 ---
 
@@ -21,7 +21,7 @@ These prompts call adapter methods directly and provide real database informatio
 | Prompt                  | Data Source                                                           |
 | ----------------------- | --------------------------------------------------------------------- |
 | `sqlite_explain_schema` | `adapter.getSchema()`, `adapter.listTables()`                         |
-| `sqlite_optimization`   | `adapter.getSchema()`, `adapter.listTables()`, `adapter.getIndexes()` |
+| `sqlite_optimization`   | `adapter.getSchema()`, `adapter.listTables()`, `adapter.getAllIndexes()` |
 | `sqlite_documentation`  | `adapter.getSchema()`                                                 |
 
 ### Template Prompts (Need Tools for Execution)
@@ -70,7 +70,7 @@ These prompts format a structured request but require database tools to execute 
 **Expected Behavior:**
 
 - LLM receives schema and table list from test database
-- Should explain purpose of all 11 test tables
+- Should explain purpose of all 12 test tables and 1 view in pre-seeded `test.db` (or 21 tables and 2 views after `reset-database.mjs`; 3 FTS5 virtual tables and shadow tables are filtered out)
 - Should identify relationships (e.g., `test_orders.product_id` → `test_products.id`)
 
 ---
@@ -318,14 +318,14 @@ These prompts format a structured request but require database tools to execute 
 
 | File                      | Description                              |
 | ------------------------- | ---------------------------------------- |
-| `test-prompts-plan.md`    | This testing plan                        |
+| `test-prompts-notes.md`   | This testing plan                        |
 | `test-prompts-results.md` | Summary report after testing (to create) |
 
 ---
 
 ## Test Database Reference
 
-The test database contains 11 tables (417 total rows):
+The seeded test database (`reset-database.mjs`) contains 21 tables, 3 FTS5 virtual tables, and 2 views (`test_view_jsonb_docs`, `test_json_docs`); pre-seeded `data/test.db` exposes 13 objects in `sqlite://tables`:
 
 | Table               | Rows | Best for Testing             |
 | ------------------- | ---- | ---------------------------- |
@@ -339,7 +339,6 @@ The test database contains 11 tables (417 total rows):
 | `test_locations`    | 15   | Geo-related analysis         |
 | `test_categories`   | 17   | Hierarchical data            |
 | `test_events`       | 100  | Time-series analysis         |
-| `temp_text_test`    | 5    | Quick tests                  |
 
 ---
 
@@ -349,5 +348,5 @@ The test database contains 11 tables (417 total rows):
 | ------------------------------------ | -------------------------------------------------- |
 | Total prompts to test                | 10                                                 |
 | Prompts with no arguments            | 2 (`sqlite_explain_schema`, `sqlite_optimization`) |
-| Prompts with required arguments      | 8                                                  |
+| Prompts with required arguments      | 7                                                  |
 | Prompts with optional-only arguments | 1 (`sqlite_documentation`)                         |

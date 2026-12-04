@@ -9,70 +9,99 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { admin, adminFs, readOnly } from "../../../../utils/annotations.js";
+import { admin, readOnly } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
-  validateSameDirPath,
-  assertSafeIoPath,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import { createReadonlyViolationResponse } from "../../../../codemode/readonly-context.js";
+import { getAuthContext } from "../../../../auth/auth-context.js";
+import { rowNumber, rowString } from "../../../../utils/row-accessors.js";
 
 import {
-  PragmaCompileOptionsOutputSchema,
-  PragmaDatabaseListSchema,
   PragmaDatabaseListOutputSchema,
+  PragmaOptimizeCodeModeValidationSchema,
   PragmaOptimizeOutputSchema,
-  PragmaSettingsOutputSchema,
+  PragmaTableInfoCodeModeValidationSchema,
   PragmaTableInfoOutputSchema,
-  AttachDatabaseOutputSchema,
-  DetachDatabaseOutputSchema,
+  PragmaDatabaseListSchema,
+  PragmaDatabaseListValidationSchema,
+  PragmaOptimizeSchema,
+  PragmaOptimizeValidationSchema,
+  PragmaTableInfoSchema,
+  PragmaTableInfoValidationSchema,
 } from "../../schemas/admin.js";
 import {
-  PragmaCompileOptionsSchema,
-  PragmaOptimizeSchema,
-  PragmaSettingsSchema,
-  PragmaTableInfoSchema,
-  AttachDatabaseSchema,
-  DetachDatabaseSchema,
-} from "../../schemas/admin.js";
+  resolveAdminTarget,
+  validateAdminSchemaIdentifier,
+  getAttachedDatabaseNames,
+  enrichAdminResourceError,
+} from "./helpers.js";
 
-export function createPragmaCompileOptionsTool(
+export {
+  stripBalancedPragmaQuotes,
+  createPragmaSettingsTool,
+  resolvePragmaSettingsIntent,
+  MUTATING_READLESS_PRAGMAS,
+} from "./pragma-settings.js";
+export {
+  createAttachDatabaseTool,
+  createDetachDatabaseTool,
+} from "./attach-detach.js";
+
+function buildRedactedDatabaseListPayload(
   adapter: SqliteAdapter,
-): ToolDefinition {
+  rows: Record<string, unknown>[],
+  shouldRedactPaths: boolean,
+): Record<string, unknown> {
+  const databases = rows.map((r) => {
+    const rawFile = typeof r["file"] === "string" ? r["file"] : "";
+    const exposedFile =
+      shouldRedactPaths && rawFile !== "" && rawFile !== ":memory:"
+        ? "<redacted>"
+        : rawFile;
+    return {
+      seq: rowNumber(r, "seq", 0),
+      name: rowString(r, "name"),
+      file: exposedFile,
+    };
+  });
+
+  const rawConfiguredPath = adapter.getConfiguredPath();
+  const exposedConfiguredPath =
+    shouldRedactPaths &&
+    rawConfiguredPath !== undefined &&
+    rawConfiguredPath !== "" &&
+    rawConfiguredPath !== ":memory:"
+      ? "<redacted>"
+      : rawConfiguredPath;
+
+  const normalize = (p: string): string => p.replace(/\\/g, "/").toLowerCase();
+  const isNative =
+    typeof adapter.isNativeBackend === "function" && adapter.isNativeBackend();
+  const mainDbRow = rows.find((r) => r["name"] === "main");
+  const isMemory =
+    rawConfiguredPath === ":memory:" && mainDbRow?.["file"] === "";
+  const internalPathDiffers =
+    !shouldRedactPaths &&
+    !isNative &&
+    !isMemory &&
+    rawConfiguredPath !== undefined &&
+    mainDbRow !== undefined &&
+    typeof mainDbRow["file"] === "string" &&
+    normalize(mainDbRow["file"]) !== normalize(rawConfiguredPath);
+
   return {
-    name: "sqlite_pragma_compile_options",
-    description:
-      "Get the compile-time options used to build SQLite. Use the filter parameter to reduce output (~50+ options by default).",
-    group: "admin",
-    inputSchema: PragmaCompileOptionsSchema,
-    outputSchema: PragmaCompileOptionsOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Compile Options"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      try {
-        const input = PragmaCompileOptionsSchema.parse(_params);
-
-        const result = await adapter.executeReadQuery("PRAGMA compile_options");
-        let options = (result.rows ?? []).map(
-          (r) => r["compile_options"] as string,
-        );
-
-        // Apply filter if provided
-        if (input.filter) {
-          const filterLower = input.filter.toLowerCase();
-          options = options.filter((opt) =>
-            opt.toLowerCase().includes(filterLower),
-          );
-        }
-
-        return {
-          success: true,
-          options,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    success: true,
+    databases,
+    configuredPath: exposedConfiguredPath,
+    note: internalPathDiffers
+      ? "Internal file paths shown above are WASM virtual filesystem paths. The actual database is located elsewhere."
+      : undefined,
   };
 }
 
@@ -92,45 +121,105 @@ export function createPragmaDatabaseListTool(
     annotations: readOnly("Database List"),
     handler: async (_params: unknown, _context: RequestContext) => {
       try {
-        const result = await adapter.executeReadQuery("PRAGMA database_list");
-        const databases = (result.rows ?? []).map((r) => {
-          let fileName = "";
-          if (typeof r["file"] === "string") {
-            // E-8: Return only basename to prevent server path disclosure
-            fileName = r["file"].split(/[\\/]/).pop() ?? "";
-          }
-          return {
-            seq: r["seq"] as number,
-            name: r["name"] as string,
-            file: fileName,
-          };
-        });
+        PragmaDatabaseListValidationSchema.parse(_params);
+        const authCtx = getAuthContext();
+        const shouldRedactPaths =
+          authCtx?.authenticated === true &&
+          !authCtx.scopes.includes("admin") &&
+          !authCtx.scopes.includes("full");
 
-        // Get the user's configured path
-        const configuredPath = adapter.getConfiguredPath();
-
-        // Check if internal path differs from configured path (common in WASM mode)
-        // Normalize slashes for comparison — Windows SQLite returns backslashes
-        const normalize = (p: string): string => p.replace(/\\/g, "/");
-        const mainDb = databases.find((db) => db.name === "main");
-        const internalPathDiffers = Boolean(
-          mainDb?.file &&
-          normalize(mainDb.file) !==
-            normalize(configuredPath.split(/[\\/]/).pop() ?? ""),
+        // Use executeQuery (writer connection) instead of executeReadQuery (reader connection)
+        // because attached databases are connection-scoped and ATTACH uses the writer.
+        const result = await adapter.executeQuery("PRAGMA database_list");
+        return buildRedactedDatabaseListPayload(
+          adapter,
+          result.rows ?? [],
+          shouldRedactPaths,
         );
-
-        return {
-          success: true,
-          databases,
-          note: internalPathDiffers
-            ? "Internal file paths shown above are WASM virtual filesystem paths. The actual database is located elsewhere."
-            : undefined,
-        };
       } catch (error: unknown) {
-        return formatHandlerError(error);
+        const response = formatHandlerError(error);
+        enrichAdminResourceError(response, _params);
+        return response;
       }
     },
   };
+}
+
+async function handlePragmaOptimize(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  try {
+    // [INVARIANT] Gate Code Mode container/string/BigInt/blank-canonical coercions
+    // behind context.isCodeMode === true so direct MCP calls validate literally.
+    const isCodeMode = context.isCodeMode === true;
+    const input = isCodeMode
+      ? PragmaOptimizeCodeModeValidationSchema.parse(params)
+      : PragmaOptimizeValidationSchema.parse(params);
+    const start = Date.now();
+
+    const cleanSchema =
+      input.schema !== undefined
+        ? validateAdminSchemaIdentifier(input.schema)
+        : undefined;
+
+    if (
+      cleanSchema !== undefined &&
+      cleanSchema.toLowerCase() !== "main" &&
+      cleanSchema.toLowerCase() !== "temp"
+    ) {
+      const dbNames = await getAttachedDatabaseNames(adapter);
+      if (
+        !dbNames.some((n) => n.toLowerCase() === cleanSchema.toLowerCase())
+      ) {
+        throw new ResourceNotFoundError(
+          `Database '${cleanSchema}' not found`,
+          "DATABASE_NOT_FOUND",
+          {
+            resourceType: "database",
+            resourceName: cleanSchema,
+            suggestion:
+              "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
+          },
+        );
+      }
+    }
+
+    const prefix =
+      cleanSchema !== undefined ? `${quoteSingleIdentifier(cleanSchema)}.` : "";
+    const isAnalysis =
+      input.mask !== undefined && (Math.trunc(input.mask) & 0x01) !== 0;
+
+    if (context.readonly === true && !isAnalysis) {
+      return createReadonlyViolationResponse(
+        "pragmaOptimize",
+        "Remove readonly: true, set readonly: false, or pass a dry-run analysis mask with bit 0x01 set (e.g., mask: 1).",
+      );
+    }
+
+    const sql =
+      input.mask !== undefined
+        ? `PRAGMA ${prefix}optimize(${Math.trunc(input.mask)})`
+        : `PRAGMA ${prefix}optimize`;
+    const result = await adapter.executeQuery(sql);
+    const duration = Date.now() - start;
+
+    return {
+      success: true,
+      message: isAnalysis
+        ? "Optimization analysis complete"
+        : "Database optimized",
+      durationMs: duration,
+      queries: isAnalysis
+        ? (result.rows ?? []).map((r) => String(Object.values(r)[0]))
+        : undefined,
+    };
+  } catch (error: unknown) {
+    const response = formatHandlerError(error);
+    enrichAdminResourceError(response, params);
+    return response;
+  }
 }
 
 /**
@@ -147,152 +236,148 @@ export function createPragmaOptimizeTool(
     outputSchema: PragmaOptimizeOutputSchema,
     requiredScopes: ["admin"],
     annotations: admin("PRAGMA Optimize"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      try {
-        const input = PragmaOptimizeSchema.parse(_params);
-        //       const queryParams: unknown[] = [];
-        const start = Date.now();
-
-        const sql =
-          input.mask !== undefined
-            ? `PRAGMA optimize(${Math.trunc(input.mask)})`
-            : "PRAGMA optimize";
-        await adapter.executeQuery(sql);
-
-        const duration = Date.now() - start;
-
-        return {
-          success: true,
-          message: "Database optimized",
-          durationMs: duration,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handlePragmaOptimize(adapter, params, context),
   };
 }
 
-/**
- * Get or set PRAGMA values
- */
-export function createPragmaSettingsTool(
+async function queryTableColumnsInfo(
   adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_pragma_settings",
-    description: "Get or set a PRAGMA value.",
-    group: "admin",
-    inputSchema: PragmaSettingsSchema,
-    outputSchema: PragmaSettingsOutputSchema,
-    requiredScopes: ["admin"],
-    annotations: admin("PRAGMA Settings"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      let input;
-      try {
-        input = PragmaSettingsSchema.parse(_params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
+  schemaClause: string,
+  tableExpr: string,
+): Promise<Record<string, unknown>[]> {
+  try {
+    const xinfoResult = await adapter.executeQuery(
+      `PRAGMA ${schemaClause}table_xinfo(${tableExpr})`,
+    );
+    if (xinfoResult.rows !== undefined && xinfoResult.rows.length > 0) {
+      return xinfoResult.rows.filter((r) => rowNumber(r, "hidden", 0) !== 1);
+    }
+  } catch {
+    /* fallback to table_info */
+  }
+  try {
+    const infoResult = await adapter.executeQuery(
+      `PRAGMA ${schemaClause}table_info(${tableExpr})`,
+    );
+    return infoResult.rows ?? [];
+  } catch {
+    return [];
+  }
+}
 
-      // Validate pragma name (alphanumeric + underscore only)
-      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(input.pragma)) {
-        return {
-          success: false,
-          error: "Invalid PRAGMA name",
-          code: "VALIDATION_ERROR",
-        };
-      }
+async function fetchPragmaTableColumns(
+  adapter: SqliteAdapter,
+  targetSchema: string | undefined,
+  actualTarget: string,
+  inputTable: string,
+  inputSchema: string | undefined,
+  displayTarget: string,
+): Promise<{
+  cid: number;
+  name: string;
+  type: string;
+  notNull: boolean;
+  defaultValue: unknown;
+  pk: number;
+}[]> {
+  const quotedTable = `'${actualTarget.replace(/'/g, "''")}'`;
+  let rows =
+    targetSchema !== undefined
+      ? await queryTableColumnsInfo(adapter, `${quoteSingleIdentifier(targetSchema)}.`, quotedTable)
+      : [];
 
-      const ALLOWED_WRITE_PRAGMAS = new Set([
-        "journal_mode",
-        "synchronous",
-        "temp_store",
-        "mmap_size",
-        "page_size",
-        "busy_timeout",
-        "cache_size",
-        "wal_autocheckpoint",
-      ]);
+  if (rows.length === 0 && inputSchema === undefined) {
+    const rawUnquotedTable = unquoteIdentifier(inputTable);
+    rows = await queryTableColumnsInfo(adapter, "", `'${rawUnquotedTable.replace(/'/g, "''")}'`);
+  }
 
-      if (
-        input.value !== undefined &&
-        !ALLOWED_WRITE_PRAGMAS.has(input.pragma.toLowerCase())
-      ) {
-        return {
-          success: false,
-          error: `Mutating PRAGMA '${input.pragma}' is not permitted for security reasons`,
-          code: "SECURITY_ERROR",
-        };
-      }
+  const columns = rows.map((r) => ({
+    cid: rowNumber(r, "cid", 0),
+    name: rowString(r, "name"),
+    type: rowString(r, "type"),
+    notNull: rowNumber(r, "notnull", 0) === 1,
+    defaultValue: r["dflt_value"],
+    pk: rowNumber(r, "pk", 0),
+  }));
 
-      const isSensitive = ["key", "cipher_key", "hexkey", "rekey"].includes(
-        input.pragma.toLowerCase(),
+  if (columns.length === 0) {
+    throw new ResourceNotFoundError(
+      `Table '${displayTarget}' not found or has no columns`,
+      "TABLE_NOT_FOUND",
+      {
+        suggestion: "Run sqlite_list_tables to see available tables",
+        resourceType: "table",
+        resourceName: displayTarget,
+      },
+    );
+  }
+  return columns;
+}
+
+async function handlePragmaTableInfo(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let resolvedTargetInput: string | undefined;
+  try {
+    // [INVARIANT] Gate Code Mode container/snake_case/blank-canonical/swapping/
+    // outer-quoted splitting heuristics behind context.isCodeMode === true.
+    const input = isCodeMode
+      ? PragmaTableInfoCodeModeValidationSchema.parse(params)
+      : PragmaTableInfoValidationSchema.parse(params);
+
+    const {
+      targetSchema,
+      actualTarget,
+      displayTarget,
+      resolvedTargetInput: resolvedInput,
+      dbNames,
+    } = await resolveAdminTarget(adapter, input.table, input.schema, isCodeMode);
+    resolvedTargetInput = resolvedInput;
+
+    if (
+      targetSchema !== undefined &&
+      !dbNames.some((n) => n.toLowerCase() === targetSchema.toLowerCase())
+    ) {
+      throw new ResourceNotFoundError(
+        `Unknown database "${targetSchema}"`,
+        "DATABASE_NOT_FOUND",
+        {
+          resourceType: "database",
+          resourceName: targetSchema,
+          suggestion:
+            "Specify 'main', 'temp', or an attached database alias from sqlite_pragma_database_list.",
+        },
       );
+    }
 
-      try {
-        if (input.value !== undefined) {
-          // Get old value first
-          const oldResult = await adapter.executeReadQuery(
-            `PRAGMA ${input.pragma}`,
-          );
-          const oldValue = oldResult.rows?.[0]?.[input.pragma];
+    const columns = await fetchPragmaTableColumns(
+      adapter,
+      targetSchema,
+      actualTarget,
+      input.table,
+      input.schema,
+      displayTarget,
+    );
 
-          // Set new value
-          const safeValue =
-            typeof input.value === "string"
-              ? `'${input.value.replace(/'/g, "''")}'`
-              : input.value;
-          // skipValidation=true is passed here to bypass the strict regex checks in query-validation.ts
-          // which normally block PRAGMA statements. This is safe because we've already enforced
-          // an explicit ALLOWED_WRITE_PRAGMAS allowlist above, protecting against dangerous
-          // pragmas like writable_schema or foreign_keys.
-          await adapter.rawQuery(
-            `PRAGMA ${input.pragma} = ${safeValue}`,
-            undefined,
-          );
+    const targetSchemaLower = targetSchema?.toLowerCase();
+    const resolvedTableOut =
+      input.schema !== undefined &&
+      targetSchemaLower !== undefined &&
+      targetSchemaLower === unquoteIdentifier(input.table).trim().toLowerCase() &&
+      targetSchemaLower !== unquoteIdentifier(input.schema).trim().toLowerCase()
+        ? actualTarget
+        : input.table;
 
-          // Verify new value
-          const newResult = await adapter.executeReadQuery(
-            `PRAGMA ${input.pragma}`,
-          );
-          const newValue = newResult.rows?.[0]?.[input.pragma];
-
-          return {
-            success: true,
-            pragma: input.pragma,
-            value: isSensitive ? "[REDACTED]" : newValue,
-            oldValue: isSensitive ? "[REDACTED]" : oldValue,
-            newValue: isSensitive ? "[REDACTED]" : newValue,
-          };
-        } else {
-          // Just read value
-          const result = await adapter.executeReadQuery(
-            `PRAGMA ${input.pragma}`,
-          );
-          const value = result.rows?.[0]?.[input.pragma];
-
-          return {
-            success: true,
-            pragma: input.pragma,
-            value: isSensitive ? "[REDACTED]" : value,
-          };
-        }
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        // Unknown PRAGMAs: better-sqlite3 treats them as statements (no cursor),
-        // so executeReadQuery throws "does not return data"
-        if (msg.includes("does not return data")) {
-          return {
-            success: false,
-            error: `Unknown or write-only PRAGMA: '${input.pragma}'`,
-            code: "VALIDATION_ERROR",
-          };
-        }
-        return formatHandlerError(error);
-      }
-    },
-  };
+    return { success: true, table: resolvedTableOut, columns };
+  } catch (error: unknown) {
+    const response = formatHandlerError(error);
+    enrichAdminResourceError(response, params, resolvedTargetInput);
+    return response;
+  }
 }
 
 /**
@@ -309,178 +394,7 @@ export function createPragmaTableInfoTool(
     outputSchema: PragmaTableInfoOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Table Info"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      try {
-        const input = PragmaTableInfoSchema.parse(_params);
-        //       const queryParams: unknown[] = [];
-
-        // Validate and quote table name
-        const table = sanitizeIdentifier(input.table);
-
-        const result = await adapter.executeReadQuery(
-          `PRAGMA table_info(${table})`,
-        );
-
-        const columns = (result.rows ?? []).map((r) => ({
-          cid: r["cid"] as number,
-          name: r["name"] as string,
-          type: r["type"] as string,
-          notNull: (r["notnull"] as number) === 1,
-          defaultValue: r["dflt_value"],
-          pk: r["pk"] as number,
-        }));
-
-        // If no columns returned, the table likely doesn't exist
-        if (columns.length === 0) {
-          return {
-            success: false,
-            table: input.table,
-            columns: [],
-            error: `Table '${input.table}' not found or has no columns`,
-            code: "TABLE_NOT_FOUND",
-          };
-        }
-
-        return {
-          success: true,
-          table: input.table,
-          columns,
-        };
-      } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          table: "",
-          columns: [],
-        };
-      }
-    },
-  };
-}
-
-/**
- * Attach an external database
- */
-export function createAttachDatabaseTool(
-  adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_attach_database",
-    description:
-      "Attach an external SQLite database file under a schema alias. The filepath must be in the same directory as the primary database (security restriction). Use DETACH DATABASE to remove.",
-    group: "admin",
-    inputSchema: AttachDatabaseSchema,
-    outputSchema: AttachDatabaseOutputSchema,
-    requiredScopes: ["admin"],
-    annotations: adminFs("Attach Database"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      try {
-        const input = AttachDatabaseSchema.parse(_params);
-        //       const queryParams: unknown[] = [];
-
-        // Prevent attaching as 'main' or 'temp'
-        const aliasLower = input.alias.toLowerCase();
-        if (aliasLower === "main" || aliasLower === "temp") {
-          return {
-            success: false,
-            error: `Cannot attach using reserved alias '${input.alias}'`,
-            code: "VALIDATION_ERROR",
-          };
-        }
-
-        let escapedPath: string;
-        let finalResolvedPath: string;
-        const allowedIoRoots = adapter.getAllowedIoRoots();
-
-        if (allowedIoRoots !== undefined) {
-          try {
-            assertSafeIoPath(input.filepath, allowedIoRoots);
-            // In attach, we need the raw path or resolved path? It should be passed to sqlite.
-            // If they passed a relative path, we resolve it.
-            const resolvedPath = input.filepath; // or path.resolve
-            escapedPath = resolvedPath.replace(/'/g, "''");
-            finalResolvedPath = resolvedPath;
-          } catch (error: unknown) {
-            return {
-              success: false,
-              error: error instanceof Error ? error.message : "Security error",
-              code: "SECURITY_ERROR",
-            };
-          }
-        } else {
-          // Security: validate filepath is within the same directory as the primary DB
-          const pathCheck = validateSameDirPath(
-            input.filepath,
-            adapter.getConfiguredPath(),
-          );
-          if (!pathCheck.valid) {
-            return {
-              success: false,
-              error: pathCheck.error,
-              code: "SECURITY_ERROR",
-            };
-          }
-
-          escapedPath = pathCheck.resolvedPath.replace(/'/g, "''");
-          finalResolvedPath = pathCheck.resolvedPath;
-        }
-        await adapter.rawQuery(
-          `ATTACH DATABASE '${escapedPath}' AS "${input.alias.replace(/"/g, '""')}"`,
-        );
-
-        return {
-          success: true,
-          message: `Database attached as '${input.alias}'`,
-          alias: input.alias,
-          filepath: finalResolvedPath.split(/[\\/]/).pop() ?? "",
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Detach an attached database
- */
-export function createDetachDatabaseTool(
-  adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_detach_database",
-    description:
-      "Detach a previously attached database by its schema alias. Cannot detach 'main' or 'temp'.",
-    group: "admin",
-    inputSchema: DetachDatabaseSchema,
-    outputSchema: DetachDatabaseOutputSchema,
-    requiredScopes: ["admin"],
-    annotations: admin("Detach Database"),
-    handler: async (_params: unknown, _context: RequestContext) => {
-      try {
-        const input = DetachDatabaseSchema.parse(_params);
-        //       const queryParams: unknown[] = [];
-
-        const aliasLower = input.alias.toLowerCase();
-        if (aliasLower === "main" || aliasLower === "temp") {
-          return {
-            success: false,
-            error: `Cannot detach reserved schema '${input.alias}'`,
-            code: "VALIDATION_ERROR",
-          };
-        }
-
-        await adapter.rawQuery(
-          `DETACH DATABASE "${input.alias.replace(/"/g, '""')}"`,
-        );
-
-        return {
-          success: true,
-          message: `Database '${input.alias}' detached`,
-          alias: input.alias,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handlePragmaTableInfo(adapter, params, context),
   };
 }

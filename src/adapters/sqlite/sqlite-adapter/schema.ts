@@ -1,7 +1,43 @@
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
+import { quoteIdentifier } from "../../../utils/index.js";
 import type { ColumnInfo } from "../../../types/index.js";
+
+async function resolveQualifiedDescribePragma(
+  adapter: SqliteAdapter,
+  tableName: string,
+  schemaPart: string,
+  tablePart: string,
+): Promise<string> {
+  try {
+    const mainCheck = await adapter.executeReadQuery(
+      "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+      [tableName],
+    );
+    if ((mainCheck.rows?.length ?? 0) === 0) {
+      return `PRAGMA ${quoteIdentifier(schemaPart)}.table_info(${quoteIdentifier(tablePart)})`;
+    }
+    return `PRAGMA table_info(${quoteIdentifier(tableName)})`;
+  } catch {
+    return `PRAGMA ${quoteIdentifier(schemaPart)}.table_info(${quoteIdentifier(tablePart)})`;
+  }
+}
+
+function buildDescribeColumnBase(row: Record<string, unknown>): ColumnInfo {
+  return {
+    name: rowString(row, "name"),
+    type: rowString(row, "type"),
+    nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+    primaryKey: rowNumber(row, "pk") > 0,
+    pkIndex: rowNumber(row, "pk"),
+    defaultValue: row["dflt_value"],
+  };
+}
+import { rowString, rowNumber, rowStringOrNull } from "../../../utils/row-accessors.js";
+import {
+  SQLITE_PRAGMA_NULLABLE,
+} from "../../../constants/sqlite-pragmas.js";
 
 export async function fallBackGetSchema(
   adapter: SqliteAdapter,
@@ -15,62 +51,139 @@ export async function fallBackListTables(
   adapter: SqliteAdapter,
 ): Promise<TableInfo[]> {
   const result = await adapter.executeReadQuery(
-    `SELECT name, type FROM sqlite_master
-           WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
-           ORDER BY name`,
+    `SELECT 
+       m.name as tableName, 
+       m.type as tableType, 
+       m.sql as sqlDef,
+       p.name as columnName, 
+       p.type as dataType, 
+       p."notnull", 
+       p.pk, 
+       p.dflt_value
+     FROM sqlite_master m
+     LEFT JOIN pragma_table_info(m.name) p
+     WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%'
+     ORDER BY m.name, p.cid`
   );
 
-  const tables: TableInfo[] = [];
+  const tableMap = new Map<string, TableInfo>();
+
   for (const row of result.rows ?? []) {
-    const name = row["name"] as string;
-    const type = row["type"] as "table" | "view";
-    const tableInfo = await adapter.describeTable(name);
-    tables.push({ ...tableInfo, type });
+    const name = rowString(row, "tableName");
+    const type = row["tableType"] === "view" ? "view" : "table";
+    const sqlDef = rowString(row, "sqlDef");
+    const columnName = rowStringOrNull(row, "columnName");
+
+    if (!tableMap.has(name)) {
+      const unquotedNoComments =
+        type === "table" && !sqlDef.toUpperCase().includes("VIRTUAL TABLE")
+          ? sqlDef.replace(
+              /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
+              " ",
+            )
+          : "";
+      const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+      const tableOptionsSuffix =
+        lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
+      tableMap.set(name, {
+        name,
+        type,
+        strict: /\bSTRICT\b/i.test(tableOptionsSuffix),
+        withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(tableOptionsSuffix),
+        columns: [],
+      });
+    }
+
+    if (columnName) {
+      const tableInfo = tableMap.get(name);
+      if (tableInfo?.columns) {
+        tableInfo.columns.push({
+          name: columnName,
+          type: rowString(row, "dataType") || "UNKNOWN",
+          nullable: row["notnull"] === SQLITE_PRAGMA_NULLABLE,
+  
+          primaryKey: rowNumber(row, "pk") > 0,
+          pkIndex: rowNumber(row, "pk"),
+          defaultValue: row["dflt_value"],
+        });
+      }
+    }
   }
-  return tables;
+
+  return Array.from(tableMap.values());
 }
 
 export async function fallBackDescribeTable(
   adapter: SqliteAdapter,
   tableName: string,
 ): Promise<TableInfo> {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(tableName)) {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_.]*$/.test(tableName)) {
     throw new DbMcpError(
       "Invalid table name",
       "SQLITE_INVALID_TABLE",
       ErrorCategory.VALIDATION,
     );
   }
-  const result = await adapter.executeReadQuery(
-    `PRAGMA table_info("${tableName}")`,
-  );
-  const columns: ColumnInfo[] = (result.rows ?? []).map((row) => ({
-    name: row["name"] as string,
-    type: row["type"] as string,
-    nullable: row["notnull"] === 0,
-    primaryKey: row["pk"] === 1,
-    defaultValue: row["dflt_value"],
-  }));
+
+  const safeTable = quoteIdentifier(tableName);
+  let pragmaQuery = `PRAGMA table_info(${safeTable})`;
+  const parts = tableName.split(".");
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    pragmaQuery = await resolveQualifiedDescribePragma(adapter, tableName, parts[0], parts[1]);
+  } else if (parts.length > 2) {
+    throw new DbMcpError(`Invalid table identifier: ${tableName}`, "INVALID_TABLE", ErrorCategory.VALIDATION);
+  }
+
+  const result = await adapter.executeReadQuery(pragmaQuery);
+  const rows = result.rows ?? [];
+  if (rows.length === 0) {
+    throw new DbMcpError(
+      `Table '${tableName}' does not exist`,
+      "TABLE_NOT_FOUND",
+      ErrorCategory.RESOURCE,
+      {
+        suggestion: "Table not found. Run sqlite_list_tables to see available tables.",
+        details: { resourceType: "table", resourceName: tableName }
+      }
+    );
+  }
+  const n = rows.length;
+  const columns: ColumnInfo[] = [];
+  for (let i = 0; i < n; i++) {
+    const row = rows[i];
+    if (row) {
+      columns.push({ ...buildDescribeColumnBase(row),
+
+
+
+
+        defaultValue: row["dflt_value"],
+      });
+    }
+  }
   const countResult = await adapter.executeReadQuery(
-    `SELECT COUNT(*) as count FROM "${tableName}"`,
+    `SELECT COUNT(*) as count FROM ${safeTable}`,
   );
-  const rowCount = (countResult.rows?.[0]?.["count"] as number) ?? 0;
+  const rowCount = rowNumber(countResult.rows?.[0], "count");
 
   let strict = false;
   try {
-    const listResult = await adapter.executeReadQuery(
-      `PRAGMA table_list("${tableName}")`,
-    );
+    let listQuery = `PRAGMA table_list(${safeTable})`;
+    if (parts.length === 2 && parts[0] && parts[1]) {
+        listQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_list(${quoteIdentifier(parts[1])})`;
+    }
+    const listResult = await adapter.executeReadQuery(listQuery);
     if (listResult.rows && listResult.rows.length > 0) {
       strict = listResult.rows[0]?.["strict"] === 1;
     }
   } catch {
     try {
+      const actualTable = parts.length === 2 && parts[1] ? parts[1] : tableName;
       const ddlResult = await adapter.executeReadQuery(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-        [tableName],
+        [actualTable],
       );
-      const ddl = (ddlResult.rows?.[0]?.["sql"] as string) ?? "";
+      const ddl = rowString(ddlResult.rows?.[0], "sql");
       if (/\)\s*STRICT/i.test(ddl)) {
         strict = true;
       }
@@ -92,38 +205,49 @@ export async function fallBackGetIndexes(
   adapter: SqliteAdapter,
   table?: string,
 ): Promise<IndexInfo[]> {
-  let sql = `SELECT name, tbl_name, sql FROM sqlite_master
-           WHERE type = 'index' AND sql IS NOT NULL`;
+  let sql = `SELECT 
+               m.name as indexName, 
+               m.tbl_name as tableName, 
+               m.sql as sqlDef,
+               p.name as columnName,
+               p.seqno as colSeq
+             FROM sqlite_master m
+             LEFT JOIN pragma_index_info(m.name) p
+             WHERE m.type = 'index' AND m.sql IS NOT NULL`;
   let params: unknown[] | undefined;
   if (table) {
-    sql += ` AND tbl_name = ?`;
+    sql += ` AND m.tbl_name = ?`;
     params = [table];
   }
+  
+  sql += ` ORDER BY m.name, p.seqno`;
+
   const result = await adapter.executeReadQuery(sql, params);
 
-  const indexes: IndexInfo[] = [];
-  for (const row of result.rows ?? []) {
-    const indexName = row["name"] as string;
-    const tableName = row["tbl_name"] as string;
-    const sqlDef = row["sql"] as string;
+  const indexMap = new Map<string, IndexInfo>();
 
-    let columns: string[];
-    try {
-      const indexInfo = await adapter.executeReadQuery(
-        `PRAGMA index_info("${indexName}")`,
-      );
-      columns = (indexInfo.rows ?? []).map((col) => col["name"] as string);
-    } catch {
-      columns = [];
+  for (const row of result.rows ?? []) {
+    const indexName = rowString(row, "indexName");
+    const tableName = rowString(row, "tableName");
+    const sqlDef = rowString(row, "sqlDef");
+    const columnName = rowStringOrNull(row, "columnName");
+
+    if (!indexMap.has(indexName)) {
+      indexMap.set(indexName, {
+        name: indexName,
+        tableName,
+        columns: [],
+        unique: sqlDef?.toUpperCase().includes("UNIQUE") ?? false,
+      });
     }
 
-    indexes.push({
-      name: indexName,
-      tableName,
-      columns,
-      unique: sqlDef?.toUpperCase().includes("UNIQUE") ?? false,
-    });
+    if (columnName) {
+      const indexInfo = indexMap.get(indexName);
+      if (indexInfo) {
+        indexInfo.columns.push(columnName);
+      }
+    }
   }
 
-  return indexes;
+  return Array.from(indexMap.values());
 }

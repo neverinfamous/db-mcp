@@ -26,72 +26,27 @@ import type { BackupManager, SnapshotQueryAdapter } from "./backup-manager.js";
 import type { AuditCategory } from "./types.js";
 import { getAuthContext } from "../auth/auth-context.js";
 import { getRequiredScope } from "../auth/scope-map.js";
+import { hasWriteScope } from "../auth/scopes/validation.js";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
+import { logger } from "../utils/logger/index.js";
 import { metrics } from "../observability/metrics.js";
 import { estimateTokens } from "../utils/index.js";
+import { isRecord } from "../utils/type-guards.js";
+import {
+  extractToolFailure,
+  estimateToolOutputTokens,
+  estimateThrownErrorTokens,
+  executeWithToolMetrics,
+  redactSensitiveKeys,
+  type ToolFailureResult,
+} from "./interceptor-helpers.js";
 
-/**
- * Keys that are always redacted from audit log args, regardless of the
- * global `redact` setting. Prevents credential echo (M-5 mitigation).
- */
-const SENSITIVE_KEY_PATTERN =
-  /^(password|passwd|token|secret|authorization|api_?key|credential|private_?key|access_?token|refresh_?token)$/i;
-
-/**
- * Values that match this pattern are redacted from strings (like SQL queries).
- */
-const SENSITIVE_VALUE_PATTERN =
-  /(?:sk-|Bearer |token\s*[:=]\s*|password\s*[:=]\s*|secret\s*[:=]\s*|apikey\s*[:=]\s*|api_key\s*[:=]\s*|AWS_SECRET_ACCESS_KEY\s*[:=]\s*|GITHUB_TOKEN\s*[:=]\s*|ghp_|gho_|ghu_|ghs_|xoxb-|xoxp-|xoxs-|AZURE_[A-Z_]*\s*[:=]\s*|DATABASE_URL\s*[:=]\s*|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,}|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{4,}/gi;
-
-/**
- * Recursively redact sensitive keys from args before logging.
- * Returns a new object with sensitive values replaced by '[REDACTED]'.
- * Handles nested objects and arrays up to a configurable depth limit.
- */
-function redactSensitiveKeys(value: unknown, depth = 0): unknown {
-  const MAX_DEPTH = 5;
-  if (depth > MAX_DEPTH || value === null || value === undefined) {
-    return value;
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveKeys(item, depth + 1));
-  }
-
-  if (typeof value === "string") {
-    const isSql =
-      /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-        value,
-      );
-    const scrubbed = isSql ? value.replace(/'(?:''|[^'])*'/g, "'***'") : value;
-    return scrubbed.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]");
-  }
-
-  if (typeof value === "object") {
-    const result: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
-        result[key] = "[REDACTED]";
-      } else if (typeof val === "object" && val !== null) {
-        result[key] = redactSensitiveKeys(val, depth + 1);
-      } else if (typeof val === "string") {
-        const isSql =
-          key.toLowerCase() === "sql" ||
-          key.toLowerCase() === "query" ||
-          /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-            val,
-          );
-        const scrubbed = isSql ? val.replace(/'(?:''|[^'])*'/g, "'***'") : val;
-        result[key] = scrubbed.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]");
-      } else {
-        result[key] = val;
-      }
-    }
-    return result;
-  }
-
-  return value;
-}
+export {
+  extractToolFailure,
+  estimateToolOutputTokens,
+  executeWithToolMetrics,
+  type ToolFailureResult,
+};
 
 /**
  * Audit interceptor interface — used by the registration layer.
@@ -112,7 +67,7 @@ export interface AuditInterceptor {
     args: unknown,
     requestId: string,
     fn: () => Promise<T>,
-    options?: { logAs?: string },
+    options?: { logAs?: string; skipSnapshot?: boolean },
   ): Promise<T>;
 
   /**
@@ -121,19 +76,262 @@ export interface AuditInterceptor {
   setQueryAdapter(adapter: SnapshotQueryAdapter): void;
 }
 
-/**
- * Write/admin scopes are always audited.
- * Read scope is audited only when `auditReads` is enabled.
- */
 const ALWAYS_AUDITED_SCOPES = new Set(["write", "admin"]);
+const ALWAYS_AUDITED_TOOLS = new Set(["execute_code", "sqlite_execute_code"]);
 
-/**
- * Map a scope string to an AuditCategory.
- */
+function isReadonlyCodeModeInvocation(
+  args: unknown,
+  scopes: string[] | undefined,
+): boolean {
+  if (scopes !== undefined && !hasWriteScope(scopes)) {
+    return true;
+  }
+  if (isRecord(args)) {
+    return (
+      args["readonly"] === true ||
+      args["readOnly"] === true ||
+      args["read_only"] === true
+    );
+  }
+  return false;
+}
+
 function scopeToCategory(scope: string): AuditCategory {
   if (scope === "admin") return "admin";
   if (scope === "read") return "read";
   return "write";
+}
+
+function estimateInputTokens(args: unknown): number | undefined {
+  if (args === null || args === undefined) return undefined;
+  try {
+    return estimateTokens(JSON.stringify(args), "json");
+  } catch {
+    return undefined;
+  }
+}
+
+async function tryCapturePreMutationSnapshot(
+  shouldAudit: boolean,
+  backupManager: BackupManager | undefined,
+  queryAdapter: SnapshotQueryAdapter | undefined,
+  toolName: string,
+  args: unknown,
+  requestId: string,
+  logAs: string | undefined,
+): Promise<string | undefined> {
+  if (
+    !shouldAudit ||
+    backupManager === undefined ||
+    queryAdapter === undefined ||
+    !backupManager.shouldSnapshot(toolName)
+  ) {
+    return undefined;
+  }
+  try {
+    return await backupManager.createSnapshot(
+      toolName,
+      isRecord(args) ? args : {},
+      requestId,
+      queryAdapter,
+      logAs,
+    );
+  } catch (err: unknown) {
+    logger.warning(`Unexpected error capturing pre-mutation snapshot for ${toolName}`, {
+      module: "AUDIT",
+      error: err instanceof Error ? err : new Error(String(err)),
+    });
+    return undefined;
+  }
+}
+
+interface AuditLogPayload {
+  auditLogger: AuditLogger;
+  requestId: string;
+  loggedToolName: string;
+  effectiveScope: string;
+  preserveIdentity: boolean;
+  durationMs: number;
+  success: boolean;
+  error: string | undefined;
+  tokenEstimate: number | undefined;
+  args: unknown;
+  backupRef: string | undefined;
+  authCtx: ReturnType<typeof getAuthContext>;
+}
+
+function emitAuditLogEntry(payload: AuditLogPayload): void {
+  const {
+    auditLogger,
+    requestId,
+    loggedToolName,
+    effectiveScope,
+    preserveIdentity,
+    durationMs,
+    success,
+    error,
+    tokenEstimate,
+    args,
+    backupRef,
+    authCtx,
+  } = payload;
+
+  // Mark local requestId BEFORE writing to SQLite so syncFromDb skips double-counting
+  if (auditLogger.config.enabled && !auditLogger.isStderrMode) {
+    metrics.trackLocalRequestId(requestId, loggedToolName);
+  }
+
+  if (effectiveScope === "read" && !preserveIdentity) {
+    auditLogger.log(
+      {
+        timestamp: new Date().toISOString(),
+        requestId,
+        tool: loggedToolName,
+        category: "read",
+        scope: effectiveScope,
+        durationMs,
+        success,
+        error,
+        tokenEstimate,
+      },
+      { preRedacted: true },
+    );
+    return;
+  }
+
+  auditLogger.log(
+    {
+      timestamp: new Date().toISOString(),
+      requestId,
+      tool: loggedToolName,
+      category: scopeToCategory(effectiveScope),
+      scope: effectiveScope,
+      user: authCtx?.claims?.sub ?? null,
+      scopes: authCtx?.scopes ?? [],
+      durationMs,
+      success,
+      error,
+      args: auditLogger.config.redact
+        ? undefined
+        : { ...(redactSensitiveKeys(args) ?? {}) },
+      backup: backupRef,
+      tokenEstimate,
+    },
+    { preRedacted: true },
+  );
+}
+
+interface AroundInvocationParams<T> {
+  auditLogger: AuditLogger;
+  backupManager: BackupManager | undefined;
+  queryAdapter: SnapshotQueryAdapter | undefined;
+  toolName: string;
+  args: unknown;
+  requestId: string;
+  fn: () => Promise<T>;
+  options: { logAs?: string; skipSnapshot?: boolean } | undefined;
+}
+
+function finalizeInvocationTelemetry(
+  payload: AuditLogPayload,
+  startTime: number,
+  inputTokenEstimate: number | undefined,
+  tokenEstimate: number | undefined,
+  shouldAudit: boolean,
+): void {
+  const durationMs = Math.round(performance.now() - startTime);
+  metrics.recordToolCall(
+    payload.loggedToolName,
+    durationMs,
+    payload.success,
+    inputTokenEstimate ?? 0,
+    tokenEstimate ?? 0,
+  );
+  if (shouldAudit) {
+    emitAuditLogEntry({
+      ...payload,
+      durationMs,
+    });
+  }
+}
+
+async function runAroundInvocation<T>(
+  params: AroundInvocationParams<T>,
+): Promise<T> {
+  const {
+    auditLogger,
+    backupManager,
+    queryAdapter,
+    toolName,
+    args,
+    requestId,
+    fn,
+    options,
+  } = params;
+  const scope = getRequiredScope(toolName);
+  const authCtx = getAuthContext();
+  const isCodeModeTool = ALWAYS_AUDITED_TOOLS.has(toolName);
+  const shouldAudit =
+    ALWAYS_AUDITED_SCOPES.has(scope) || isCodeModeTool || auditLogger.config.auditReads;
+  const effectiveScope =
+    isCodeModeTool && !isReadonlyCodeModeInvocation(args, authCtx?.scopes)
+      ? "write"
+      : scope;
+
+  const start = performance.now();
+  let success = true;
+  let error: string | undefined;
+  let tokenEstimate: number | undefined;
+
+  const inputTokenEstimate = estimateInputTokens(args);
+  const backupRef = await tryCapturePreMutationSnapshot(
+    shouldAudit && options?.skipSnapshot !== true,
+    backupManager,
+    queryAdapter,
+    toolName,
+    args,
+    requestId,
+    options?.logAs,
+  );
+
+  try {
+    const result = await fn();
+    const failure = extractToolFailure(result);
+    if (failure.failed) {
+      success = false;
+      error = failure.error ?? "Tool execution failed";
+    }
+    tokenEstimate = estimateToolOutputTokens(result);
+    return result;
+  } catch (err) {
+    success = false;
+    error = sanitizeErrorMessage(
+      err instanceof Error ? err.message : String(err),
+    );
+    tokenEstimate = estimateThrownErrorTokens(err);
+    throw err;
+  } finally {
+    finalizeInvocationTelemetry(
+      {
+        auditLogger,
+        requestId,
+        loggedToolName: options?.logAs ?? toolName,
+        effectiveScope,
+        preserveIdentity: isCodeModeTool,
+        durationMs: 0,
+        success,
+        error,
+        tokenEstimate,
+        args,
+        backupRef,
+        authCtx,
+      },
+      start,
+      inputTokenEstimate,
+      tokenEstimate,
+      shouldAudit,
+    );
+  }
 }
 
 /**
@@ -141,162 +339,35 @@ function scopeToCategory(scope: string): AuditCategory {
  *
  * @param auditLogger  The JSONL audit logger
  * @param backupManager Optional backup manager for pre-mutation snapshots
- * @param queryAdapter  Optional query adapter for snapshot DDL capture
  */
 export function createAuditInterceptor(
   auditLogger: AuditLogger,
   backupManager?: BackupManager,
 ): AuditInterceptor {
-  const auditReads = auditLogger.config.auditReads;
   let currentQueryAdapter: SnapshotQueryAdapter | undefined;
 
   return {
-    setQueryAdapter(adapter: SnapshotQueryAdapter) {
+    setQueryAdapter(adapter: SnapshotQueryAdapter): void {
       currentQueryAdapter = adapter;
     },
 
-    async around<T>(
+    around<T>(
       toolName: string,
       args: unknown,
       requestId: string,
       fn: () => Promise<T>,
-      options?: { logAs?: string },
+      options?: { logAs?: string; skipSnapshot?: boolean },
     ): Promise<T> {
-      const scope = getRequiredScope(toolName);
-
-      // Read-scoped tools are only audited when --audit-reads is enabled
-      if (!ALWAYS_AUDITED_SCOPES.has(scope) && !auditReads) {
-        return fn();
-      }
-
-      const isReadScope = scope === "read";
-      const authCtx = getAuthContext();
-      const start = performance.now();
-      let success = true;
-      let error: string | undefined;
-      let backupRef: string | undefined;
-      let tokenEstimate: number | undefined;
-
-      // Pre-mutation snapshot (before tool executes)
-      if (
-        backupManager !== undefined &&
-        currentQueryAdapter !== undefined &&
-        (
-          backupManager as { shouldSnapshot(t: string): boolean }
-        ).shouldSnapshot(toolName)
-      ) {
-        try {
-          backupRef = await (
-            backupManager as {
-              createSnapshot(
-                t: string,
-                a: unknown,
-                r: string,
-                qa: SnapshotQueryAdapter,
-                l?: string,
-              ): Promise<string | undefined>;
-            }
-          ).createSnapshot(
-            toolName,
-            args ?? {},
-            requestId,
-            currentQueryAdapter,
-            options?.logAs,
-          );
-        } catch {
-          // Snapshot failure must not block tool execution
-        }
-      }
-
-      try {
-        const result = await fn();
-
-        // Compute token estimate from result (~4 bytes per token)
-        if (typeof result === "object" && result !== null) {
-          try {
-            // Match registration layer exact payload token calculation (minified + _meta)
-            const json = JSON.stringify({
-              ...result,
-              _meta: { tokenEstimate: 0 },
-            });
-            tokenEstimate = estimateTokens(json, "json");
-          } catch {
-            // Serialization failure must not block tool execution
-          }
-        } else if (typeof result === "string") {
-          const isSql =
-            /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|PRAGMA)\b/i.test(
-              result,
-            );
-          tokenEstimate = estimateTokens(result, isSql ? "sql" : "text");
-        }
-
-        return result;
-      } catch (err) {
-        success = false;
-        error = sanitizeErrorMessage(
-          err instanceof Error ? err.message : String(err),
-        );
-
-        // Match registration layer raw exception fallback token calculation
-        const errorResult = {
-          success: false,
-          error: error,
-          code: "INTERNAL_ERROR",
-          category: "internal",
-          recoverable: false,
-        };
-        const enriched = JSON.stringify({
-          ...errorResult,
-          _meta: { tokenEstimate: 0 },
-        });
-        tokenEstimate = estimateTokens(enriched, "json");
-
-        throw err; // Re-throw — don't swallow
-      } finally {
-        const durationMs = Math.round(performance.now() - start);
-
-        // Record metrics
-        metrics.recordToolCall(
-          options?.logAs ?? toolName,
-          durationMs,
-          success,
-          tokenEstimate ?? 0,
-        );
-
-        if (isReadScope) {
-          // Compact read entries — omit args, user, scopes for ~100 byte entries
-          auditLogger.log({
-            timestamp: new Date().toISOString(),
-            requestId,
-            tool: options?.logAs ?? toolName,
-            category: "read",
-            scope,
-            durationMs,
-            success,
-            error,
-            tokenEstimate,
-          } as Parameters<typeof auditLogger.log>[0]);
-        } else {
-          auditLogger.log({
-            timestamp: new Date().toISOString(),
-            requestId,
-            tool: options?.logAs ?? toolName,
-            category: scopeToCategory(scope),
-            scope,
-            user: authCtx?.claims?.sub ?? null,
-            scopes: authCtx?.scopes ?? [],
-            durationMs,
-            success,
-            error,
-            args: auditLogger.config.redact
-              ? undefined
-              : (redactSensitiveKeys(args) as Record<string, unknown>),
-            backup: backupRef,
-            tokenEstimate,
-          });
-        }
-      }
+      return runAroundInvocation({
+        auditLogger,
+        backupManager,
+        queryAdapter: currentQueryAdapter,
+        toolName,
+        args,
+        requestId,
+        fn,
+        options,
+      });
     },
   };
 }

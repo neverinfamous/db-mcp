@@ -19,7 +19,12 @@ export type {
 } from "./database.js";
 
 // MCP Server types: transport, server config
-export type { TransportType, McpServerConfig } from "./server.js";
+export type {
+  TransportType,
+  AuditConfigLayer,
+  McpServerConfig,
+  McpServerConfigLayer,
+} from "./server.js";
 
 // OAuth & auth types: config, scopes, claims, request context
 export type {

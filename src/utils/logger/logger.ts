@@ -10,6 +10,12 @@
 
 import type { LogLevel, LogModule, LogContext } from "./types.js";
 import { ModuleLogger } from "./module-logger.js";
+import { redactString } from "../redaction.js";
+import {
+  sanitizeContext,
+  sanitizeMessage,
+  sanitizeStack,
+} from "./context-sanitizer.js";
 
 // =============================================================================
 // Severity Priority
@@ -29,114 +35,16 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
   debug: 7,
 };
 
-// =============================================================================
-// Sanitization
-// =============================================================================
-
 /**
- * Sensitive keys to redact from context objects
- * Includes OAuth 2.1 configuration fields that may contain sensitive data
+ * Context keys rendered separately (or intentionally dropped) by formatEntry,
+ * and therefore excluded from the serialized JSON context.
  */
-const SENSITIVE_KEYS = new Set([
-  // Authentication credentials
-  "password",
-  "secret",
-  "token",
-  "authorization",
-  "apikey",
-  "api_key",
-  "accesstoken",
-  "access_token",
-  "refreshtoken",
-  "refresh_token",
-  "credential",
-  "credentials",
-  "client_secret",
-  "clientsecret",
-  // OAuth 2.1 configuration (may expose auth infrastructure)
-  "issuer",
-  "audience",
-  "jwksuri",
-  "jwks_uri",
-  "authorizationserverurl",
-  "authorization_server_url",
-  "bearerformat",
-  "bearer_format",
-  "oauthconfig",
-  "oauth_config",
-  "oauth",
-  "scopes_supported",
-  "scopessupported",
+const FORMAT_EXCLUDED_CONTEXT_KEYS: ReadonlySet<string> = new Set([
+  "module",
+  "code",
+  "error",
+  "stack",
 ]);
-
-/**
- * Pre-computed array of sensitive keys for substring matching.
- * Avoids re-spreading the Set on every sanitizeContext call.
- */
-const SENSITIVE_KEYS_ARRAY = [...SENSITIVE_KEYS];
-
-/**
- * Sanitize context by redacting sensitive values
- */
-function sanitizeContext(context: LogContext): LogContext {
-  const result: LogContext = {};
-
-  for (const [key, value] of Object.entries(context)) {
-    // Skip internal fields
-    if (key === "error") continue;
-
-    const lowerKey = key.toLowerCase();
-    const isSensitive =
-      SENSITIVE_KEYS.has(lowerKey) ||
-      SENSITIVE_KEYS_ARRAY.some((k) => lowerKey.includes(k));
-
-    if (isSensitive && value !== undefined && value !== null) {
-      result[key] = "[REDACTED]";
-    } else if (
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value)
-    ) {
-      result[key] = sanitizeContext(value as LogContext);
-    } else {
-      result[key] = value;
-    }
-  }
-
-  return result;
-}
-
-/**
- * Pre-compiled regex patterns for log sanitization (L1 optimization).
- * Hoisted to module scope to avoid re-compilation per call.
- */
-const MESSAGE_CONTROL_CHAR_PATTERN = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
-  "g",
-);
-const STACK_CONTROL_CHAR_PATTERN = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x08)}${String.fromCharCode(0x0b)}${String.fromCharCode(0x0c)}${String.fromCharCode(0x0e)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
-  "g",
-);
-const STACK_NEWLINE_PATTERN = /\r\n|\r|\n/g;
-
-/**
- * Sanitize message to prevent log injection
- * Removes newlines, carriage returns, and all control characters
- */
-function sanitizeMessage(message: string): string {
-  return message.replace(MESSAGE_CONTROL_CHAR_PATTERN, " ");
-}
-
-/**
- * Sanitize stack trace to prevent log injection
- * Preserves structure but removes dangerous control characters
- */
-function sanitizeStack(stack: string): string {
-  return stack
-    .replace(STACK_NEWLINE_PATTERN, " \u2192 ") // Replace newlines with arrow separator
-    .replace(STACK_CONTROL_CHAR_PATTERN, ""); // Remove other control chars
-}
 
 // =============================================================================
 // Logger Class
@@ -200,6 +108,10 @@ export class Logger {
     this.includeStacks = include;
   }
 
+  isLevelEnabled(level: LogLevel): boolean {
+    return this.shouldLog(level);
+  }
+
   private shouldLog(level: LogLevel): boolean {
     return LEVEL_PRIORITY[level] <= LEVEL_PRIORITY[this.minLevel];
   }
@@ -227,18 +139,21 @@ export class Logger {
     }
 
     // Add sanitized message
-    parts.push(sanitizeMessage(message));
+    parts.push(redactString(sanitizeMessage(message)));
 
-    // Add context if present (excluding module, code, error which are handled separately)
+    // Add context if present (excluding module, code, error, stack handled separately)
     if (context) {
-      const { module, code, error, stack, ...restContext } = context;
-      void module;
-      void code;
-      void error;
-      void stack; // Intentionally unused - handled separately
-      if (Object.keys(restContext).length > 0) {
-        const sanitizedContext = sanitizeContext(restContext);
-        parts.push(JSON.stringify(sanitizedContext));
+      const sanitizedContext = sanitizeContext(
+        context,
+        true,
+        FORMAT_EXCLUDED_CONTEXT_KEYS,
+      );
+      if (sanitizedContext !== undefined) {
+        try {
+          parts.push(JSON.stringify(sanitizedContext));
+        } catch {
+          parts.push('"[UnserializableContext]"');
+        }
       }
     }
 
@@ -267,7 +182,13 @@ export class Logger {
     for (let i = 0; i < sanitizedInput.length; i++) {
       codes[i] = sanitizedInput.charCodeAt(i);
     }
-    const untaintedOutput: string = String.fromCharCode(...codes);
+    const CHUNK_SIZE = 32_768;
+    let untaintedOutput = "";
+    for (let offset = 0; offset < codes.length; offset += CHUNK_SIZE) {
+      untaintedOutput += String.fromCharCode(
+        ...codes.subarray(offset, offset + CHUNK_SIZE),
+      );
+    }
     // Write to stderr (stdout reserved for MCP protocol messages)
     console.error(untaintedOutput);
   }
@@ -302,7 +223,8 @@ export class Logger {
       const stack = context?.stack ?? context?.error?.stack;
       if (stack) {
         // Sanitize stack to remove newlines and control characters (prevents log injection)
-        const sanitizedStack = sanitizeStack(stack);
+        // and scrub embedded credentials/URLs before writing to stderr.
+        const sanitizedStack = redactString(sanitizeStack(stack));
         this.writeToStderr(`  Stack: ${sanitizedStack}`);
       }
     }
@@ -362,7 +284,7 @@ export class Logger {
   /**
    * Create a child logger (alias for forModule)
    */
-  child(module: string): ModuleLogger {
-    return new ModuleLogger(this, module as LogModule);
+  child(module: LogModule): ModuleLogger {
+    return new ModuleLogger(this, module);
   }
 }

@@ -29,6 +29,9 @@ function validateToolAnnotations(tool: ToolDefinition): string | null {
   if (tool.annotations.readOnlyHint === undefined) {
     return `Tool '${tool.name}' (group: ${tool.group}) has annotations but readOnlyHint is undefined`;
   }
+  if (tool.annotations.idempotentHint === undefined) {
+    return `Tool '${tool.name}' (group: ${tool.group}) has annotations but idempotentHint is undefined`;
+  }
   if (tool.annotations.sensitiveHint === undefined) {
     return `Tool '${tool.name}' (group: ${tool.group}) has annotations but sensitiveHint is undefined`;
   }
@@ -36,7 +39,7 @@ function validateToolAnnotations(tool: ToolDefinition): string | null {
 }
 
 // =============================================================================
-// Native Adapter (better-sqlite3) — All 139+ tools
+// Native Adapter (better-sqlite3) — All 178 tools
 // =============================================================================
 
 describe("Tool Annotation Invariants (Native)", () => {
@@ -56,7 +59,7 @@ describe("Tool Annotation Invariants (Native)", () => {
   });
 
   it("should have tool definitions", () => {
-    expect(tools.length).toBeGreaterThan(100);
+    expect(tools.length).toBe(178);
   });
 
   it("every tool must have annotations defined", () => {
@@ -129,7 +132,7 @@ describe("Tool Annotation Invariants (Native)", () => {
     /**
      * Groups where ALL tools should be readOnly (pure SELECT / analysis)
      */
-    const allReadOnlyGroups = ["stats", "introspection"];
+    const allReadOnlyGroups = ["stats", "introspection", "performance", "monitoring"];
 
     for (const group of allReadOnlyGroups) {
       it(`all ${group} tools should have readOnlyHint: true`, () => {
@@ -144,6 +147,10 @@ describe("Tool Annotation Invariants (Native)", () => {
             tool.annotations?.readOnlyHint,
             `${tool.name} should be readOnly`,
           ).toBe(true);
+          expect(
+            tool.annotations?.idempotentHint,
+            `${tool.name} idempotentHint should not be undefined`,
+          ).not.toBeUndefined();
         }
       });
     }
@@ -160,6 +167,7 @@ describe("Tool Annotation Invariants (Native)", () => {
       "transactions",
       "geo",
       "migration",
+      "schema",
     ];
 
     for (const group of mixedGroups) {
@@ -240,7 +248,7 @@ describe("Tool Annotation Invariants (WASM)", () => {
   });
 
   it("should have tool definitions", () => {
-    expect(tools.length).toBeGreaterThan(50);
+    expect(tools.length).toBe(158);
   });
 
   it("every WASM tool must have annotations defined", () => {
@@ -314,10 +322,28 @@ describe("Tool Annotation Invariants (Audit Tools)", () => {
       destructiveHint: true,
       sensitiveHint: true,
     },
+    {
+      name: "sqlite_audit_search",
+      readOnlyHint: true,
+      destructiveHint: false,
+      sensitiveHint: true,
+    },
   ];
 
-  it("should define exactly 5 audit tools", () => {
-    expect(expectedAuditTools).toHaveLength(5);
+  const expectedServerAdminTools = [
+    {
+      name: "sqlite_server_config",
+      readOnlyHint: false,
+      destructiveHint: false,
+      sensitiveHint: true,
+    },
+  ];
+
+  it("should define all 6 audit tools and server config tool", () => {
+    expect(expectedAuditTools).toHaveLength(6);
+    expect(expectedServerAdminTools).toHaveLength(1);
+    expect(expectedServerAdminTools[0]?.destructiveHint).toBe(false);
+    expect(expectedServerAdminTools[0]?.sensitiveHint).toBe(true);
   });
 
   it("audit tool names follow the sqlite_audit_ prefix convention", () => {

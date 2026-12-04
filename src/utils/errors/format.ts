@@ -6,42 +6,80 @@
  * extraction (memory-journal-mcp), and ErrorContext (postgres-mcp).
  */
 
+import { isUint8Array } from "node:util/types";
 import { ErrorCategory, type ErrorResponse } from "./categories.js";
 export type { ErrorResponse };
 import { DbMcpError } from "./base.js";
 import { findSuggestion } from "./suggestions.js";
+import { getErrnoCode, isRecord } from "../type-guards.js";
+import { SENSITIVE_KEY_REGEX } from "../redaction.js";
 
 /**
  * Sanitize error messages to prevent leaking physical paths or credentials
  */
 export function sanitizeErrorMessage(msg: string): string {
   if (!msg || typeof msg !== "string") return msg;
-  
-  // Fast path: if there are no characters commonly used in paths or URLs, skip regexes
-  if (
-    !msg.includes(":") &&
-    !msg.includes("/") &&
-    !msg.includes("\\") &&
-    !msg.includes("=")
-  ) {
-    return msg;
-  }
 
   return msg
-    .replace(/[a-zA-Z]:\\[^:\n]*\\/g, "<redacted_path>\\")
-    .replace(/(file:|sqlite:|\/)[^:\s]+(\/[^:\s]*)/g, "<redacted_path>")
     .replace(
-      /([a-zA-Z0-9+.-]+:\/\/[^:]+:)[^@\s]+(@)/g,
+      /(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]{1,32}:\/\/[^:\s/@]*:)[^@\s]+(@)/g,
       "$1<redacted_credential>$2",
     )
+    .replace(/\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g, "<redacted_path>")
+    .replace(/[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g, "<redacted_path>")
+    .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g, "<redacted_path>")
     .replace(
       /([?&](?:password|secret|key|token)=)[^&\s]+/gi,
       "$1<redacted_credential>",
     )
     .replace(
-      /(password|secret|key|token)[=:]\s*["']?[^"'\s,;]+["']?/gi,
+      /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi,
+      "<redacted_credential>",
+    )
+    .replace(
+      /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;}\]]+)/gi,
       "$1=<redacted_credential>",
     );
+}
+
+function sanitizeDetailsValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth = 0,
+): unknown {
+  if (typeof value === "string") {
+    return sanitizeErrorMessage(value);
+  }
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (isUint8Array(value)) {
+    return `[Uint8Array(${String(value.byteLength)} bytes)]`;
+  }
+  if (depth >= 8) {
+    return "[REDACTED_DEPTH]";
+  }
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => sanitizeDetailsValue(item, seen, depth + 1));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      out[k] =
+        SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null
+          ? "<redacted_credential>"
+          : sanitizeDetailsValue(v, seen, depth + 1);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 // =============================================================================
@@ -87,6 +125,7 @@ const CATEGORY_DEFAULT_CODES: Record<ErrorCategory, string> = {
   [ErrorCategory.INTERNAL]: "UNKNOWN_ERROR",
   [ErrorCategory.TIMEOUT]: "TIMEOUT_ERROR",
   [ErrorCategory.RATE_LIMIT]: "RATE_LIMIT_ERROR",
+  [ErrorCategory.CONFLICT]: "CONFLICT_ERROR",
 };
 
 // =============================================================================
@@ -101,32 +140,88 @@ const CATEGORY_DEFAULT_CODES: Record<ErrorCategory, string> = {
  * detects ZodError via `.issues` array presence.
  */
 function formatZodError(error: Error): string | null {
-  if (
-    !("issues" in error) ||
-    !Array.isArray((error as Record<string, unknown>)["issues"])
-  ) {
+  if (!("issues" in error) || !Array.isArray(error.issues)) {
     return null;
   }
 
-  const issues = (error as Record<string, unknown>)["issues"] as {
-    message?: string;
-    path?: unknown[];
-  }[];
+  const issues: unknown[] = error.issues;
 
-  return issues
+  const maxIssues = 3;
+  const formatted = issues
+    .slice(0, maxIssues)
     .map((issue) => {
+      const path = isRecord(issue) ? issue["path"] : undefined;
+      const message = isRecord(issue) ? issue["message"] : undefined;
       const pathStr =
-        Array.isArray(issue.path) && issue.path.length > 0
-          ? `${issue.path.join(".")}: `
+        Array.isArray(path) && path.length > 0
+          ? `${path.join(".")}: `
           : "";
-      return `${pathStr}${issue.message ?? "Unknown validation error"}`;
+      return `${pathStr}${typeof message === "string" ? message : "Unknown validation error"}`;
     })
     .join("; ");
+    
+  if (issues.length > maxIssues) {
+    return `${formatted}; ...and ${issues.length - maxIssues} more issues`;
+  }
+  
+  return formatted;
 }
 
 // =============================================================================
 // Primary Formatter
 // =============================================================================
+
+function mapErrnoToCategoryCode(
+  errnoCode: string | undefined,
+  defaultCategory: ErrorCategory,
+  defaultCode: string,
+): { category: ErrorCategory; code: string } {
+  if (errnoCode === "EACCES" || errnoCode === "EPERM") {
+    return { category: ErrorCategory.PERMISSION, code: "PERMISSION_DENIED" };
+  }
+  if (errnoCode === "ENOENT") {
+    return { category: ErrorCategory.VALIDATION, code: "NOT_FOUND" };
+  }
+  if (errnoCode === "EISDIR") {
+    return { category: ErrorCategory.VALIDATION, code: "IS_DIRECTORY" };
+  }
+  if (errnoCode === "EBUSY") {
+    return { category: ErrorCategory.CONFLICT, code: "RESOURCE_BUSY" };
+  }
+  return { category: defaultCategory, code: defaultCode };
+}
+
+function formatStandardError(error: Error): ErrorResponse {
+  const zodMessage = formatZodError(error);
+  if (zodMessage !== null) {
+    return {
+      success: false,
+      error: sanitizeErrorMessage(zodMessage),
+      code: "VALIDATION_ERROR",
+      category: ErrorCategory.VALIDATION,
+      suggestion:
+        findSuggestion(zodMessage)?.suggestion ??
+        "Check parameter names, types, and required fields against the tool schema.",
+      recoverable: false,
+      details: undefined,
+    };
+  }
+  const match = findSuggestion(error.message);
+  const defaultCategory = match?.category ?? ErrorCategory.INTERNAL;
+  const defaultCode = match?.code ?? CATEGORY_DEFAULT_CODES[defaultCategory];
+  const resolved = match
+    ? { category: defaultCategory, code: defaultCode }
+    : mapErrnoToCategoryCode(getErrnoCode(error), defaultCategory, defaultCode);
+  return {
+    success: false,
+    error: sanitizeErrorMessage(error.message),
+    code: resolved.code,
+    category: resolved.category,
+    suggestion: match?.suggestion,
+    recoverable: false,
+    details: undefined,
+  };
+}
 
 /**
  * Format any caught error into a structured handler error response.
@@ -161,41 +256,20 @@ export function formatHandlerError(
   if (error instanceof DbMcpError) {
     const res = error.toResponse();
     res.error = sanitizeErrorMessage(res.error);
+    if (res.suggestion !== undefined) {
+      res.suggestion = sanitizeErrorMessage(res.suggestion);
+    }
+    if (res.details !== undefined) {
+      const sanitized = sanitizeDetailsValue(res.details, new WeakSet());
+      res.details = isRecord(sanitized) ? sanitized : undefined;
+    }
     return res;
   }
 
-  // 2. ZodError — extract path + message for clear validation feedback
   if (error instanceof Error) {
-    const zodMessage = formatZodError(error);
-    if (zodMessage !== null) {
-      return {
-        success: false,
-        error: sanitizeErrorMessage(zodMessage),
-        code: "VALIDATION_ERROR",
-        category: ErrorCategory.VALIDATION,
-        suggestion: undefined,
-        recoverable: false,
-        details: undefined,
-      };
-    }
+    return formatStandardError(error);
   }
 
-  // 3. Standard Error — match against suggestion patterns
-  if (error instanceof Error) {
-    const match = findSuggestion(error.message);
-    const category = match?.category ?? ErrorCategory.INTERNAL;
-    return {
-      success: false,
-      error: sanitizeErrorMessage(error.message),
-      code: match?.code ?? CATEGORY_DEFAULT_CODES[category],
-      category,
-      suggestion: match?.suggestion,
-      recoverable: false,
-      details: undefined,
-    };
-  }
-
-  // 4. Non-Error value
   return {
     success: false,
     error: sanitizeErrorMessage(String(error)),

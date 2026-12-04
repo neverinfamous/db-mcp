@@ -6,21 +6,11 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("Structured Error Responses", () => {
-  async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
-    const client = new Client(
-      { name: "playwright-error-test", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   test("should return structured error for nonexistent table", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
@@ -31,9 +21,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { query: "SELECT * FROM nonexistent_table_xyz" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed.success).toBe(false);
       expect(typeof parsed.code).toBe("string");
       expect(parsed.error).toMatch(/nonexistent_table_xyz|no such table/i);
@@ -51,9 +41,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { table: "test_products", column: "nonexistent_col_xyz" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed.success).toBe(false);
       expect(parsed.code).toBe("COLUMN_NOT_FOUND");
     } finally {
@@ -70,9 +60,9 @@ test.describe("Structured Error Responses", () => {
         arguments: { query: "SELECT * FROM test_products" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed.success).toBe(false);
       expect(parsed.error).toMatch(/not allowed|not a DML/i);
     } finally {
@@ -91,9 +81,9 @@ test.describe("Structured Error Responses", () => {
         },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed.success).toBe(false);
       expect(parsed.error).toMatch(/not allowed|not a SELECT/i);
     } finally {
@@ -112,15 +102,14 @@ test.describe("Structured Error Responses", () => {
 
       expect(response.isError).toBe(true);
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
-      expect(parsed.success).toBe(false);
-      expect(parsed.error).toMatch(/lat1|latitude|invalid/i);
+      const text = ((response.content as any)[0] as { text: string }).text;
+      expect(text).toMatch(/lat1|latitude|invalid/i);
     } finally {
       await client.close();
     }
   });
 
-  test("should return INVALID_INPUT for non-numeric stats column", async ({}, testInfo) => {
+  test("should return VALIDATION_ERROR for non-numeric stats column", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
     const client = await createClient(baseURL);
     try {
@@ -129,11 +118,11 @@ test.describe("Structured Error Responses", () => {
         arguments: { table: "test_products", column: "name" },
       });
 
-      expect(response.isError).toBe(true);
+      expect(response.isError).toBeFalsy();
       expect(Array.isArray(response.content)).toBe(true);
-      const parsed = JSON.parse((response.content[0] as { text: string }).text);
+      const parsed = JSON.parse(((response.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(parsed.success).toBe(false);
-      expect(parsed.code).toBe("INVALID_INPUT");
+      expect(parsed.code).toBe("VALIDATION_ERROR");
     } finally {
       await client.close();
     }

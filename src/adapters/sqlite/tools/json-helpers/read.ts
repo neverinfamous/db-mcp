@@ -1,36 +1,340 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
-import { getUniqueColumnNames } from "./helpers.js";
-import { parseJsonValue } from "../../json-utils.js";
-import {
-  JsonSelectOutputSchema,
-  JsonSelectSchema,
-  JsonQuerySchema,
-  JsonValidatePathSchema,
-  AnalyzeJsonSchemaSchema,
-} from "../../schemas/json.js";
 /**
  * JSON Read Tools
  *
  * Read-only JSON operations: select, query, validate path, analyze schema.
  */
 
+import {
+  buildWhereClause,
+  getWhereClause,
+  type WhereCondition,
+} from "../../../../utils/where-clause.js";
+import { getUniqueColumnNames } from "./helpers.js";
+import { parseJsonValue, isJsonbSupported } from "../../json-utils.js";
+import {
+  INVALID_JSON_CORE_INPUT,
+  JsonSelectCodeModeValidationSchema,
+  JsonSelectOutputSchema,
+  JsonSelectSchema,
+  JsonSelectValidationSchema,
+  unwrapCleanJsonTupleOrMap,
+  type JsonSelectValidationInput,
+} from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
+import { preprocessJsonSelectInput } from "../../schemas/json/select-query-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
-  sanitizeIdentifier,
-  validateJsonPath,
-} from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+  formatHandlerError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
 import {
-  JsonQueryOutputSchema,
-  JsonValidatePathOutputSchema,
-  AnalyzeJsonSchemaOutputSchema,
-} from "../../schemas/json.js";
-import {} from "../../schemas/json.js";
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import { quoteTableColumn } from "../core/convenience.js";
+import { validateColumnExists } from "../column-validation.js";
+import { Buffer } from "node:buffer";
+import {
+  resolveDottedTableColumnParam,
+  resolveNormalizedConditions,
+  unwrapJsonTupleOrMapParams,
+} from "../json-operations/helpers.js";
+import {
+  validateJsonReadPath,
+  setOwnRowProperty,
+} from "./read-filters.js";
+
+export {
+  validateJsonReadPath,
+  escapeJsonKeyForPath,
+  setOwnRowProperty,
+  appendFilterPathCondition,
+  collectNestedObjects,
+} from "./read-filters.js";
+export {
+  createJsonQueryTool,
+  createJsonValidatePathTool,
+} from "./query.js";
+export {
+  inferStringFormat,
+  createAnalyzeJsonSchemaTool,
+} from "./analyze-schema.js";
+
+interface SelectProjection {
+  selectClause: string;
+  valAliases: string[];
+  typeAliases: string[];
+  fullColAlias: string;
+}
+
+async function parseJsonSelectParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<JsonSelectValidationInput> {
+  if (!isCodeMode) {
+    return JsonSelectValidationSchema.parse(params);
+  }
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    hasForbiddenCoreOwnKeys(params)
+  ) {
+    return JsonSelectCodeModeValidationSchema.parse(INVALID_JSON_CORE_INPUT);
+  }
+  const unwrapped = unwrapCleanJsonTupleOrMap(
+    params,
+    "select",
+    unwrapJsonTupleOrMapParams,
+  );
+  if (typeof unwrapped === "symbol") {
+    return JsonSelectCodeModeValidationSchema.parse(INVALID_JSON_CORE_INPUT);
+  }
+  const pre = preprocessJsonSelectInput(unwrapped, true);
+  if (typeof pre === "symbol") {
+    return JsonSelectCodeModeValidationSchema.parse(INVALID_JSON_CORE_INPUT);
+  }
+  const canResolveDotted =
+    (pre["table"] === undefined || typeof pre["table"] === "string") &&
+    (pre["column"] === undefined || typeof pre["column"] === "string") &&
+    (pre["schema"] === undefined || typeof pre["schema"] === "string");
+  const resolvedParams = canResolveDotted
+    ? await resolveDottedTableColumnParam(adapter, pre, "paths")
+    : pre;
+  return JsonSelectCodeModeValidationSchema.parse(resolvedParams);
+}
+
+function buildJsonSelectProjection(
+  paths: string[] | undefined,
+  safeColumn: string,
+  resolvedMainCol: string,
+  isValidExpr: string,
+  queryParams: unknown[],
+): SelectProjection {
+  const fullColAlias =
+    resolvedMainCol === "__proto__" ? "__val_full" : resolvedMainCol;
+  if (!paths || paths.length === 0) {
+    // Wrap with json() to ensure JSONB binary data is returned as readable text
+    // This handles both text JSON (no-op) and JSONB (converts to text)
+    // Protected against malformed JSON and corrupt/non-JSONB blobs
+    const safeFullAlias = quoteSingleIdentifier(fullColAlias);
+    return {
+      selectClause: `CASE WHEN ${isValidExpr} THEN json(${safeColumn}) WHEN typeof(${safeColumn}) = 'blob' THEN NULL ELSE ${safeColumn} END as ${safeFullAlias}`,
+      valAliases: [],
+      typeAliases: [],
+      fullColAlias,
+    };
+  }
+
+  const columnNames = getUniqueColumnNames(paths);
+  const valAliases = columnNames.map((col, i) => {
+    if (col !== "__proto__") return col;
+    let alias = `__val_${i}`;
+    while (columnNames.includes(alias)) {
+      alias += "_v";
+    }
+    return alias;
+  });
+  const typeAliases = paths.map((_, i) => {
+    let alias = `__type_${i}`;
+    while (columnNames.includes(alias) || valAliases.includes(alias)) {
+      alias += "_t";
+    }
+    return alias;
+  });
+  const extracts = paths.map((path, i) => {
+    validateJsonReadPath(path, "json_select");
+    queryParams.push(path, path, path, path, path, path, path, path);
+    const quotedColAlias = quoteSingleIdentifier(valAliases[i] ?? "value");
+    const quotedTypeAlias = quoteSingleIdentifier(
+      typeAliases[i] ?? `__type_${i}`,
+    );
+    return `CASE WHEN ${isValidExpr} THEN (CASE WHEN typeof(json_extract(${safeColumn}, ?)) = 'blob' THEN json(json_extract(${safeColumn}, ?)) WHEN json_type(${safeColumn}, ?) = 'integer' AND (json_extract(${safeColumn}, ?) > 9007199254740991 OR json_extract(${safeColumn}, ?) < -9007199254740991) THEN (${safeColumn} -> ?) ELSE json_extract(${safeColumn}, ?) END) ELSE NULL END as ${quotedColAlias}, CASE WHEN ${isValidExpr} THEN json_type(${safeColumn}, ?) ELSE NULL END as ${quotedTypeAlias}`;
+  });
+  return {
+    selectClause: extracts.join(", "),
+    valAliases,
+    typeAliases,
+    fullColAlias,
+  };
+}
+
+function parseJsonSelectRowPaths(
+  row: Record<string, unknown>,
+  columnNames: string[],
+  valAliases: string[],
+  typeAliases: string[],
+): Record<string, unknown> {
+  const parsedRow: Record<string, unknown> = {};
+  for (let i = 0; i < columnNames.length; i++) {
+    const colName = columnNames[i];
+    const valAlias = valAliases[i];
+    const typeAlias = typeAliases[i];
+    if (!colName || !valAlias || !typeAlias) continue;
+    const typeVal = row[typeAlias];
+    let val: unknown = row[valAlias];
+
+    if (Buffer.isBuffer(val) || val instanceof Uint8Array) {
+      val = Buffer.isBuffer(val)
+        ? val.toString("utf8")
+        : Buffer.from(val).toString("utf8");
+    }
+
+    if (typeVal === "true") {
+      val = true;
+    } else if (typeVal === "false") {
+      val = false;
+    } else if (typeVal !== "text") {
+      val = parseJsonValue(val);
+    }
+    setOwnRowProperty(parsedRow, colName, val);
+  }
+  return parsedRow;
+}
+
+function parseJsonSelectRows(
+  rows: Record<string, unknown>[] | undefined,
+  paths: string[] | undefined,
+  projection: SelectProjection,
+  resolvedMainCol: string,
+): Record<string, unknown>[] {
+  if (!rows) return [];
+  if (paths && paths.length > 0) {
+    const columnNames = getUniqueColumnNames(paths);
+    return rows.map((row) =>
+      parseJsonSelectRowPaths(
+        row,
+        columnNames,
+        projection.valAliases,
+        projection.typeAliases,
+      ),
+    );
+  }
+  return rows.map((row) => {
+    const parsedRow: Record<string, unknown> = {};
+    for (const key in row) {
+      if (!Object.hasOwn(row, key)) continue;
+      const cellVal = row[key];
+      const outKey =
+        key === projection.fullColAlias ? resolvedMainCol : key;
+      setOwnRowProperty(
+        parsedRow,
+        outKey,
+        Buffer.isBuffer(cellVal) || cellVal instanceof Uint8Array
+          ? null
+          : parseJsonValue(cellVal),
+      );
+    }
+    return parsedRow;
+  });
+}
+
+async function executeJsonSelectStatement(
+  adapter: SqliteAdapter,
+  input: JsonSelectValidationInput,
+  resolvedTarget: Awaited<ReturnType<typeof resolveConvenienceTableTarget>>,
+  resolvedMainCol: string,
+  normalizedConditions: WhereCondition[] | undefined,
+): Promise<Record<string, unknown>> {
+  const queryParams: unknown[] = [];
+  const safeColumn = quoteSingleIdentifier(resolvedMainCol);
+  const isValidExpr = isJsonbSupported()
+    ? `json_error_position(${safeColumn}) = 0`
+    : `json_valid(${safeColumn}) = 1`;
+
+  const projection = buildJsonSelectProjection(
+    input.paths,
+    safeColumn,
+    resolvedMainCol,
+    isValidExpr,
+    queryParams,
+  );
+
+  let sql = `SELECT ${projection.selectClause} FROM ${resolvedTarget.safeTable}`;
+  if (normalizedConditions || input.whereClause) {
+    const { sql: whereSql, params: whereParams } = buildWhereClause(
+      normalizedConditions,
+      getWhereClause(input),
+    );
+    if (whereSql !== "") {
+      sql += ` WHERE ${whereSql}`;
+      queryParams.push(...whereParams);
+    }
+  }
+  sql += ` LIMIT ${input.limit ?? 100} OFFSET ${input.offset ?? 0}`;
+
+  const result = await adapter.executeReadQuery(sql, queryParams);
+  const parsedRows = parseJsonSelectRows(
+    result.rows,
+    input.paths,
+    projection,
+    resolvedMainCol,
+  );
+  return { success: true, rowCount: parsedRows.length, rows: parsedRows };
+}
+
+async function handleJsonSelect(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: JsonSelectValidationInput;
+
+  try {
+    input = await parseJsonSelectParams(adapter, params, isCodeMode);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+
+  try {
+    const tableError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (tableError) return tableError;
+
+    const resolvedTarget = await resolveConvenienceTableTarget(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    quoteTableColumn(
+      input.column,
+      resolvedTarget.table,
+      resolvedTarget.schema,
+    );
+    const resolvedMainCol = await validateColumnExists(
+      adapter,
+      input.table,
+      input.column,
+      isCodeMode,
+    );
+    const normalizedConditions = await resolveNormalizedConditions(
+      adapter,
+      input.table,
+      resolvedTarget,
+      input.conditions,
+      isCodeMode,
+    );
+    return await executeJsonSelectStatement(
+      adapter,
+      input,
+      resolvedTarget,
+      resolvedMainCol,
+      normalizedConditions,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 /**
  * Select and extract JSON data
@@ -44,331 +348,7 @@ export function createJsonSelectTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: JsonSelectOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Select"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-
-      try {
-        input = JsonSelectSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
-
-        let selectClause: string;
-        if (input.paths && input.paths.length > 0) {
-          // Extract specific paths with meaningful column names
-          const columnNames = getUniqueColumnNames(input.paths);
-          const extracts = input.paths.map((path, i) => {
-            validateJsonPath(path);
-            return `json_extract("${input.column}", '${path}') as "${columnNames[i]}"`;
-          });
-          selectClause = extracts.join(", ");
-        } else {
-          // Wrap with json() to ensure JSONB binary data is returned as readable text
-          // This handles both text JSON (no-op) and JSONB (converts to text)
-          selectClause = `json("${input.column}") as "${input.column}"`;
-        }
-
-        let sql = `SELECT ${selectClause} FROM "${input.table}"`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${input.limit ?? 100}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const parsedRows =
-          result.rows?.map((row) => {
-            const parsedRow: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(row)) {
-              parsedRow[key] = parseJsonValue(value);
-            }
-            return parsedRow;
-          }) ?? [];
-
-        return {
-          success: true,
-          rowCount: parsedRows.length,
-          rows: parsedRows,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Query JSON with path-based filtering
- */
-export function createJsonQueryTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_json_query",
-    description: "Query JSON data with path-based filters and projections.",
-    group: "json",
-    inputSchema: JsonQuerySchema,
-    outputSchema: JsonQueryOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("JSON Query"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = JsonQuerySchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
-
-        // Build select clause with meaningful column names
-        let selectClause: string;
-        if (input.selectPaths && input.selectPaths.length > 0) {
-          const columnNames = getUniqueColumnNames(input.selectPaths);
-          const extracts = input.selectPaths.map((path, i) => {
-            validateJsonPath(path);
-            return `json_extract("${input.column}", '${path}') as "${columnNames[i]}"`;
-          });
-          selectClause = extracts.join(", ");
-        } else {
-          // Wrap with json() to ensure JSONB binary data is returned as text
-          selectClause = `json("${input.column}") as "${input.column}"`;
-        }
-
-        // Build where clause from filters
-        const conditions: string[] = [];
-        if (
-          input.filterPaths !== undefined &&
-          input.filterPaths !== null &&
-          typeof input.filterPaths === "object"
-        ) {
-          for (const [path, value] of Object.entries(
-            input.filterPaths as Record<string, unknown>,
-          )) {
-            validateJsonPath(path);
-            const valueStr =
-              typeof value === "string"
-                ? `'${value.replace(/'/g, "''")}'`
-                : JSON.stringify(value);
-            conditions.push(
-              `json_extract("${input.column}", '${path}') = ${valueStr}`,
-            );
-          }
-        }
-
-        let sql = `SELECT ${selectClause} FROM "${input.table}"`;
-        if (conditions.length > 0) {
-          sql += ` WHERE ${conditions.join(" AND ")}`;
-        }
-        sql += ` LIMIT ${input.limit ?? 100}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const parsedRows =
-          result.rows?.map((row) => {
-            const parsedRow: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(row)) {
-              parsedRow[key] = parseJsonValue(value);
-            }
-            return parsedRow;
-          }) ?? [];
-
-        return {
-          success: true,
-          rowCount: parsedRows.length,
-          rows: parsedRows,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Validate a JSON path syntax
- */
-export function createJsonValidatePathTool(): ToolDefinition {
-  return {
-    name: "sqlite_json_validate_path",
-    description: "Validate a JSON path syntax without executing a query.",
-    group: "json",
-    inputSchema: JsonValidatePathSchema,
-    outputSchema: JsonValidatePathOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Validate JSON Path"),
-    handler: (params: unknown, _context: RequestContext) => {
-      let input;
-      try {
-        input = JsonValidatePathSchema.parse(params);
-      } catch (error: unknown) {
-        return Promise.resolve(formatHandlerError(error));
-      }
-
-      const path = input.path;
-      const issues: string[] = [];
-
-      // Basic validation rules
-      if (!path.startsWith("$")) {
-        issues.push("Path must start with $");
-      }
-
-      // Check for valid path syntax
-      const validPattern = /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\[\d+\]|\[\*\])*$/;
-      if (!validPattern.test(path)) {
-        issues.push("Invalid path syntax. Use $.key, $[0], or $[*] patterns");
-      }
-
-      return Promise.resolve({
-        success: true,
-        path,
-        valid: issues.length === 0,
-        issues: issues.length > 0 ? issues : undefined,
-      });
-    },
-  };
-}
-
-/**
- * Analyze JSON schema from column data
- */
-export function createAnalyzeJsonSchemaTool(
-  adapter: SqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_json_analyze_schema",
-    description:
-      "Analyze JSON data in a column to infer its schema (types, nullability, counts).",
-    group: "json",
-    inputSchema: AnalyzeJsonSchemaSchema,
-    outputSchema: AnalyzeJsonSchemaOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Analyze JSON Schema"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      let input;
-      try {
-        input = AnalyzeJsonSchemaSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        // Validate names
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
-
-        // Sample rows - wrap column with json() to handle both text JSON and JSONB binary data
-        const sql = `SELECT json("${input.column}") as json_data FROM "${input.table}" LIMIT ${input.sampleSize}`;
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        // Infer schema
-        const properties: Record<
-          string,
-          { type: string; nullable: boolean; count: number; itemType?: string }
-        > = {};
-        let nullCount = 0;
-        let errorCount = 0;
-
-        const rows = result.rows ?? [];
-        for (let i = 0; i < rows.length; i++) {
-          if (i > 0 && i % 500 === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          }
-          const row = rows[i];
-          if (!row) continue;
-          const jsonData = row["json_data"];
-          if (jsonData === null || jsonData === undefined) {
-            nullCount++;
-            continue;
-          }
-
-          try {
-            const parsed: unknown =
-              typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
-
-            if (
-              typeof parsed === "object" &&
-              parsed !== null &&
-              !Array.isArray(parsed)
-            ) {
-              for (const [key, value] of Object.entries(
-                parsed as Record<string, unknown>,
-              )) {
-                properties[key] ??= {
-                  type: "unknown",
-                  nullable: false,
-                  count: 0,
-                };
-                properties[key].count++;
-
-                // Determine type
-                let valueType: string;
-                if (value === null) {
-                  valueType = "null";
-                  properties[key].nullable = true;
-                } else if (Array.isArray(value)) {
-                  valueType = "array";
-                  if (value.length > 0) {
-                    properties[key].itemType = typeof value[0];
-                  }
-                } else {
-                  valueType = typeof value;
-                }
-
-                // Set or merge type
-                if (properties[key].type === "unknown") {
-                  properties[key].type = valueType;
-                } else if (
-                  properties[key].type !== valueType &&
-                  valueType !== "null"
-                ) {
-                  properties[key].type = "mixed";
-                }
-              }
-            }
-          } catch {
-            errorCount++;
-          }
-        }
-
-        const sampleSize = result.rows?.length ?? 0;
-
-        // Mark missing properties as nullable
-        for (const prop of Object.values(properties)) {
-          if (prop.count < sampleSize - nullCount - errorCount) {
-            prop.nullable = true;
-          }
-        }
-
-        return {
-          success: true,
-          schema: {
-            type: "object",
-            properties,
-            sampleSize,
-            nullCount,
-            errorCount,
-          },
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleJsonSelect(adapter, params, context),
   };
 }

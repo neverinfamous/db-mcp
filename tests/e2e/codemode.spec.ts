@@ -6,7 +6,7 @@
  * readonly enforcement, and multi-step workflows.
  *
  * Replaces test-tools-codemode.md Phases 1-2, 9-12.
- * Native-only (code mode uses better-sqlite3 under the hood).
+ * Runs across both wasm and native Playwright projects.
  */
 
 import { test, expect } from "@playwright/test";
@@ -16,17 +16,9 @@ import {
   callToolAndParse,
   expectSuccess,
   expectHandlerError,
-  hasIsolatedVm,
 } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
-
-test.beforeEach(() => {
-  test.skip(
-    !hasIsolatedVm(),
-    "isolated-vm is not installed on this system, skipping Code Mode tests",
-  );
-});
 
 // =============================================================================
 // Phase 1: Sandbox Basics
@@ -127,7 +119,7 @@ test.describe("Code Mode: API Discoverability", () => {
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
       expect(Array.isArray(result.groups)).toBe(true);
-      expect((result.groups as string[]).length).toBe(isWasm ? 9 : 10);
+      expect((result.groups as string[]).length).toBe(isWasm ? 12 : 13);
     } finally {
       await client.close();
     }
@@ -156,7 +148,7 @@ test.describe("Code Mode: API Discoverability", () => {
       // Dynamic filtering removes 'transactions' in WASM
       const code = isWasm
         ? `
-          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration"];
+          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -165,7 +157,7 @@ test.describe("Code Mode: API Discoverability", () => {
           return results;
         `
         : `
-          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration"];
+          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration","schema","performance","monitoring"];
           const results = {};
           for (const g of groups) {
             const h = await sqlite[g].help();
@@ -188,6 +180,9 @@ test.describe("Code Mode: API Discoverability", () => {
             "geo",
             "introspection",
             "migration",
+            "schema",
+            "performance",
+            "monitoring",
           ]
         : [
             "core",
@@ -200,6 +195,9 @@ test.describe("Code Mode: API Discoverability", () => {
             "geo",
             "introspection",
             "migration",
+            "schema",
+            "performance",
+            "monitoring",
           ];
 
       for (const group of expectedGroups) {
@@ -207,6 +205,42 @@ test.describe("Code Mode: API Discoverability", () => {
           0,
         );
       }
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("method alias resolves: core.query() = core.readQuery()", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const p = await callToolAndParse(client, "sqlite_execute_code", {
+        code: `
+          const r1 = await sqlite.core.query("SELECT 1 AS num");
+          const r2 = await sqlite.core.readQuery("SELECT 1 AS num");
+          return { aliasRows: r1.rows, canonicalRows: r2.rows };
+        `,
+      });
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.aliasRows).toEqual(result.canonicalRows);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("top-level convenience alias: sqlite.listTables()", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const p = await callToolAndParse(client, "sqlite_execute_code", {
+        code: `
+          const tables = await sqlite.listTables();
+          return { success: true, tableCount: tables.tables?.length };
+        `,
+      });
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(typeof result.tableCount).toBe("number");
+      expect(result.tableCount as number).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -233,37 +267,45 @@ test.describe("Code Mode: Readonly", () => {
     }
   });
 
-  test("write operations blocked in readonly (native) or allowed (WASM)", async ({}, testInfo) => {
+  test("write operations and shorthand aliases blocked in readonly (Native & WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `return await sqlite.core.writeQuery("INSERT INTO test_products (name) VALUES ('blocked')");`,
+        code: `
+          const canonical = await sqlite.core.writeQuery("INSERT INTO test_products (name) VALUES ('blocked')");
+          const alias = await sqlite.core.exec("INSERT INTO test_products (name) VALUES ('blocked_alias')");
+          return { canonical, alias };
+        `,
         readonly: true,
       });
-      // Native: success: false with CODEMODE_READONLY_VIOLATION
-      // WASM: readonly not enforced in code mode — may succeed
-      expect(typeof p.success).toBe("boolean");
+      expectSuccess(p);
+      const res = p.result as Record<string, Record<string, unknown>>;
+      expect(res.canonical.success).toBe(false);
+      expect(res.canonical.code).toBe("CODEMODE_READONLY_VIOLATION");
+      expect(res.alias.success).toBe(false);
+      expect(res.alias.code).toBe("CODEMODE_READONLY_VIOLATION");
     } finally {
       await client.close();
     }
   });
 
-  test("create table blocked in readonly (native) or allowed (WASM)", async ({}, testInfo) => {
+  test("create table and alias blocked in readonly (Native & WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `return await sqlite.core.createTable({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });`,
+        code: `
+          const canonical = await sqlite.schema.createTable({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });
+          const alias = await sqlite.schema.create({ table: "_e2e_readonly_test", columns: [{name: "id", type: "INTEGER"}] });
+          return { canonical, alias };
+        `,
         readonly: true,
       });
-      // Native: success: false with CODEMODE_READONLY_VIOLATION
-      // WASM: readonly not enforced — may succeed
-      expect(typeof p.success).toBe("boolean");
-      // Cleanup in case WASM created it
-      if (p.success) {
-        await callToolAndParse(client, "sqlite_execute_code", {
-          code: `return await sqlite.core.dropTable({ table: "_e2e_readonly_test" });`,
-        });
-      }
+      expectSuccess(p);
+      const res = p.result as Record<string, Record<string, unknown>>;
+      expect(res.canonical.success).toBe(false);
+      expect(res.canonical.code).toBe("CODEMODE_READONLY_VIOLATION");
+      expect(res.alias.success).toBe(false);
+      expect(res.alias.code).toBe("CODEMODE_READONLY_VIOLATION");
     } finally {
       await client.close();
     }
@@ -284,131 +326,94 @@ test.describe("Code Mode: Readonly", () => {
 
   // Window function tools in readonly — these were previously blocked
   // by the fail-closed isWriteTool() guard due to missing annotations.
-  // Window functions are native-only (not available in WASM).
-  // On WASM: assert the function is unavailable (expected behavior).
-  // On Native: assert readonly execution succeeds.
+  // Both Native (sqlite_window_*) and WASM (sqlite_stats_window*)
+  // expose these via sqlite.stats.window* and succeed in readonly mode.
 
-  test("window row_number works in readonly (native) or unavailable (WASM)", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
+  test("window row_number works in readonly (native and WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `return await sqlite.stats.windowRowNumber({ table: "test_products", orderBy: "price DESC" });`,
         readonly: true,
       });
-      if (isWasm) {
-        expect(p.success).toBe(false);
-        expect(String(p.error)).toContain("is not a function");
-      } else {
-        expectSuccess(p);
-        const result = p.result as Record<string, unknown>;
-        expect(result.rowCount).toBeGreaterThan(0);
-      }
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.rowCount).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
   });
 
-  test("window rank works in readonly (native) or unavailable (WASM)", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
+  test("window rank works in readonly (native and WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `return await sqlite.stats.windowRank({ table: "test_products", orderBy: "price DESC" });`,
         readonly: true,
       });
-      if (isWasm) {
-        expect(p.success).toBe(false);
-        expect(String(p.error)).toContain("is not a function");
-      } else {
-        expectSuccess(p);
-        const result = p.result as Record<string, unknown>;
-        expect(result.rowCount).toBeGreaterThan(0);
-      }
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.rowCount).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
   });
 
-  test("window lag_lead works in readonly (native) or unavailable (WASM)", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
+  test("window lag_lead works in readonly (native and WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `return await sqlite.stats.windowLagLead({ table: "test_products", column: "price", orderBy: "id", direction: "lag" });`,
         readonly: true,
       });
-      if (isWasm) {
-        expect(p.success).toBe(false);
-        expect(String(p.error)).toContain("is not a function");
-      } else {
-        expectSuccess(p);
-        const result = p.result as Record<string, unknown>;
-        expect(result.rowCount).toBeGreaterThan(0);
-      }
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.rowCount).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
   });
 
-  test("window running_total works in readonly (native) or unavailable (WASM)", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
+  test("window running_total works in readonly (native and WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `return await sqlite.stats.windowRunningTotal({ table: "test_products", column: "price", orderBy: "id" });`,
         readonly: true,
       });
-      if (isWasm) {
-        expect(p.success).toBe(false);
-        expect(String(p.error)).toContain("is not a function");
-      } else {
-        expectSuccess(p);
-        const result = p.result as Record<string, unknown>;
-        expect(result.rowCount).toBeGreaterThan(0);
-      }
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.rowCount).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
   });
 
-  test("window moving_avg works in readonly (native) or unavailable (WASM)", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
+  test("window moving_avg works in readonly (native and WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `return await sqlite.stats.windowMovingAvg({ table: "test_products", column: "price", orderBy: "id", windowSize: 3 });`,
         readonly: true,
       });
-      if (isWasm) {
-        expect(p.success).toBe(false);
-        expect(String(p.error)).toContain("is not a function");
-      } else {
-        expectSuccess(p);
-        const result = p.result as Record<string, unknown>;
-        expect(result.rowCount).toBeGreaterThan(0);
-      }
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.rowCount).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
   });
 
-  test("window ntile works in readonly (native) or unavailable (WASM)", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
+  test("window ntile works in readonly (native and WASM)", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `return await sqlite.stats.windowNtile({ table: "test_products", orderBy: "price DESC", buckets: 4 });`,
         readonly: true,
       });
-      if (isWasm) {
-        expect(p.success).toBe(false);
-        expect(String(p.error)).toContain("is not a function");
-      } else {
-        expectSuccess(p);
-        const result = p.result as Record<string, unknown>;
-        expect(result.rowCount).toBeGreaterThan(0);
-      }
+      expectSuccess(p);
+      const result = p.result as Record<string, unknown>;
+      expect(result.rowCount).toBeGreaterThan(0);
     } finally {
       await client.close();
     }
@@ -504,32 +509,29 @@ test.describe("Code Mode: Workflows", () => {
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `
-          try { await sqlite.core.dropTable({ table: "_e2e_cm_etl" }); } catch (e) {}
-          await sqlite.core.createTable({ table: "_e2e_cm_etl", columns: [{ name: "id", type: "INTEGER", primaryKey: true }, { name: "raw", type: "TEXT" }, { name: "processed", type: "TEXT" }] });
+          try { await sqlite.schema.dropTable({ table: "_e2e_cm_etl" }); } catch (e) {}
+          await sqlite.schema.createTable({ table: "_e2e_cm_etl", columns: [{ name: "id", type: "INTEGER", primaryKey: true }, { name: "raw", type: "TEXT" }, { name: "processed", type: "TEXT" }] });
           for (let i = 1; i <= 5; i++) {
             await sqlite.core.writeQuery({ query: \`INSERT INTO _e2e_cm_etl (raw) VALUES ('item_\${i}')\` });
           }
           await sqlite.core.writeQuery("UPDATE _e2e_cm_etl SET processed = UPPER(raw)");
           const result = await sqlite.core.readQuery("SELECT * FROM _e2e_cm_etl");
-          await sqlite.core.dropTable({ table: "_e2e_cm_etl" });
+          await sqlite.schema.dropTable({ table: "_e2e_cm_etl" });
           return result;
         `,
       });
       expectSuccess(p);
       const result = p.result as Record<string, unknown>;
       const rows = result.rows as Record<string, unknown>[];
-      // Native: 5 rows with processed = UPPER(raw)
-      // WASM: writes may not persist in code mode — accept 0 rows too
+      // Expect all 5 transformed rows across both backends
       expect(Array.isArray(rows)).toBe(true);
-      if (rows.length > 0) {
-        expect(rows.length).toBe(5);
-        expect(rows[0].processed).toBe("ITEM_1");
-      }
+      expect(rows).toHaveLength(5);
+      expect(rows[0].processed).toBe("ITEM_1");
     } finally {
       // Cleanup in case DROP TABLE didn't run
       try {
         await callToolAndParse(client, "sqlite_execute_code", {
-          code: `await sqlite.core.dropTable({ table: "_e2e_cm_etl" }); return { cleaned: true };`,
+          code: `await sqlite.schema.dropTable({ table: "_e2e_cm_etl" }); return { cleaned: true };`,
         });
       } catch {
         /* ignore cleanup errors */
@@ -562,9 +564,9 @@ test.describe("Code Mode: Workflows", () => {
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `
-          const tables = await sqlite.core.listTables();
+          const tables = await sqlite.schema.listTables();
           const first = tables.tables[0].name;
-          const schema = await sqlite.core.describeTable(first);
+          const schema = await sqlite.schema.describeTable(first);
           const sample = await sqlite.core.readQuery({ query: \`SELECT * FROM \${first} LIMIT 3\` });
           return { table: first, columnCount: schema.columns?.length, sampleRows: sample.rows?.length };
         `,
@@ -584,7 +586,7 @@ test.describe("Code Mode: Workflows", () => {
     try {
       const p = await callToolAndParse(client, "sqlite_execute_code", {
         code: `
-          const tables = await sqlite.core.listTables();
+          const tables = await sqlite.schema.listTables();
           const counts = {};
           for (const t of tables.tables.slice(0, 5)) {
             const r = await sqlite.stats.statsCount({ table: t.name });
@@ -598,150 +600,6 @@ test.describe("Code Mode: Workflows", () => {
       expect(Object.keys(result).length).toBeLessThanOrEqual(5);
       for (const count of Object.values(result)) {
         expect(typeof count).toBe("number");
-      }
-    } finally {
-      await client.close();
-    }
-  });
-});
-
-// =============================================================================
-// API Discoverability: help(), method aliases, convenience aliases
-// =============================================================================
-
-test.describe("Code Mode: API Discoverability", () => {
-  test("sqlite.help() returns all expected groups", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: "return await sqlite.help();",
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      const groups = result.groups as string[];
-      expect(groups.length).toBe(isWasm ? 9 : 10);
-      const expected = isWasm
-        ? [
-            "core",
-            "json",
-            "text",
-            "stats",
-            "vector",
-            "admin",
-            "geo",
-            "introspection",
-            "migration",
-          ]
-        : [
-            "core",
-            "json",
-            "text",
-            "stats",
-            "vector",
-            "admin",
-            "transactions",
-            "geo",
-            "introspection",
-            "migration",
-          ];
-      for (const g of expected) {
-        expect(groups).toContain(g);
-      }
-      expect(
-        typeof result.totalMethods === "number" ||
-          result.totalMethods === undefined,
-      ).toBe(true);
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("sqlite.core.help() returns methods array", async ({}, testInfo) => {
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: "return await sqlite.core.help();",
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      expect(result.group).toBe("core");
-      const methods = result.methods as string[];
-      expect(Array.isArray(methods)).toBe(true);
-      expect(methods.length).toBeGreaterThan(0);
-      // Core should include these canonical methods
-      expect(methods).toContain("readQuery");
-      expect(methods).toContain("listTables");
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("method alias resolves: core.query() = core.readQuery()", async ({}, testInfo) => {
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `
-          const r1 = await sqlite.core.query("SELECT 1 AS num");
-          const r2 = await sqlite.core.readQuery("SELECT 1 AS num");
-          return { aliasRows: r1.rows, canonicalRows: r2.rows };
-        `,
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      expect(result.aliasRows).toEqual(result.canonicalRows);
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("top-level convenience alias: sqlite.listTables()", async ({}, testInfo) => {
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const p = await callToolAndParse(client, "sqlite_execute_code", {
-        code: `
-          const tables = await sqlite.listTables();
-          return { success: true, tableCount: tables.tables?.length };
-        `,
-      });
-      expectSuccess(p);
-      const result = p.result as Record<string, unknown>;
-      expect(typeof result.tableCount).toBe("number");
-      expect(result.tableCount as number).toBeGreaterThan(0);
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("all groups return >0 methods from help()", async ({}, testInfo) => {
-    const isWasm = testInfo.project.name === "wasm";
-    const client = await createClient(getBaseURL(testInfo));
-    try {
-      const code = isWasm
-        ? `
-          const groups = ["core","json","text","stats","vector","admin","geo","introspection","migration"];
-          const results = {};
-          for (const g of groups) {
-            const h = await sqlite[g].help();
-            results[g] = h.methods.length;
-          }
-          return results;
-        `
-        : `
-          const groups = ["core","json","text","stats","vector","admin","transactions","geo","introspection","migration"];
-          const results = {};
-          for (const g of groups) {
-            const h = await sqlite[g].help();
-            results[g] = h.methods.length;
-          }
-          return results;
-        `;
-      const p = await callToolAndParse(client, "sqlite_execute_code", { code });
-      expectSuccess(p);
-      const result = p.result as Record<string, number>;
-      expect(Object.keys(result).length).toBe(isWasm ? 9 : 10);
-      for (const [group, count] of Object.entries(result)) {
-        expect(count, `${group} should have >0 methods`).toBeGreaterThan(0);
       }
     } finally {
       await client.close();

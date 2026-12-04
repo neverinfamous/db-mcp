@@ -6,89 +6,49 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { type ChildProcess, spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
+import { startServer, stopServer } from "./helpers.js";
 
-const STATELESS_PORT = 3002;
-const STATELESS_BASE = `http://localhost:${STATELESS_PORT}`;
-
-let serverProcess: ChildProcess | null = null;
-
-async function startStatelessServer(): Promise<void> {
-  serverProcess = spawn(
-    "node",
-    [
-      "dist/cli.js",
-      "--transport",
-      "http",
-      "--port",
-      String(STATELESS_PORT),
-      "--sqlite",
-      "./test-e2e-stateless.db",
-      "--stateless",
-      "--tool-filter",
-      "starter",
-      "--no-auth-enforcement",
-    ],
-    {
-      cwd: process.cwd(),
-      stdio: "pipe",
-      env: {
-        ...process.env,
-        ALLOWED_IO_ROOTS: process.cwd(),
-      },
-    },
-  );
-
-  const maxAttempts = 30;
-  for (let i = 0; i < maxAttempts; i++) {
-    try {
-      const res = await fetch(`${STATELESS_BASE}/health`);
-      if (res.ok) return;
-    } catch {
-      // Server not ready yet
-    }
-    await delay(500);
-  }
-  throw new Error("Stateless server did not start within timeout");
-}
-
-function stopStatelessServer(): void {
-  if (serverProcess) {
-    serverProcess.kill("SIGTERM");
-    serverProcess = null;
-  }
-}
+const STATELESS_PORT = 3202;
+const STATELESS_BASE = `http://127.0.0.1:${STATELESS_PORT}`;
 
 test.describe("Stateless HTTP Mode", () => {
   test.beforeAll(async () => {
-    await startStatelessServer();
+    await startServer(STATELESS_PORT, ["--stateless"], "stateless");
   });
 
-  test.afterAll(() => {
-    stopStatelessServer();
+  test.afterAll(async () => {
+    await stopServer(STATELESS_PORT);
   });
 
-  test("POST /mcp should accept requests without session ID (stateless)", async () => {
-    const response = await fetch(`${STATELESS_BASE}/mcp`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
+  test("POST /mcp should handle consecutive requests without session ID (stateless)", async () => {
+    const initPayload = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "stateless-test", version: "1.0" },
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-03-26",
-          capabilities: {},
-          clientInfo: { name: "stateless-test", version: "1.0" },
-        },
-      }),
-    });
+    };
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    };
 
-    expect(response.status).toBe(200);
+    const first = await fetch(`${STATELESS_BASE}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(initPayload),
+    });
+    expect(first.status).toBe(200);
+
+    const second = await fetch(`${STATELESS_BASE}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ...initPayload, id: 2 }),
+    });
+    expect(second.status).toBe(200);
   });
 
   test("GET /mcp should return 405 (SSE not available in stateless)", async () => {
@@ -112,13 +72,7 @@ test.describe("Stateless HTTP Mode", () => {
     expect(response.status).toBe(204);
   });
 
-  test("GET /sse should return 404 (legacy SSE not available in stateless)", async () => {
-    const response = await fetch(`${STATELESS_BASE}/sse`);
 
-    expect(response.status).toBe(404);
-    const body = (await response.json()) as { error: string };
-    expect(body).toHaveProperty("error", "Not found");
-  });
 
   test("/health should still work in stateless mode", async () => {
     const response = await fetch(`${STATELESS_BASE}/health`);

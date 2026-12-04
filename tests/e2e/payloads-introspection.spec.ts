@@ -1,12 +1,10 @@
 /**
  * Payload Contract Tests: Introspection Tools
  *
- * Validates response shapes for all 8 introspection tools:
+ * Validates response shapes for the 10 introspection tools:
  * dependency_graph, topological_sort, cascade_simulator,
  * constraint_analysis, migration_risks, storage_analysis,
- * index_audit, query_plan.
- *
- * schema_snapshot is already covered in payloads-admin.spec.ts.
+ * index_audit, query_plan, schema_diff (plus schema_snapshot in payloads-admin.spec.ts).
  */
 
 import { test, expect } from "@playwright/test";
@@ -381,15 +379,189 @@ test.describe("Payload Contracts: Introspection", () => {
     }
   });
 
-  test("sqlite_query_plan rejects non-SELECT queries", async ({}, testInfo) => {
+  test("sqlite_query_plan rejects non-DML queries", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const payload = await callToolAndParse(client, "sqlite_query_plan", {
-        sql: "DELETE FROM test_products",
+        sql: "CREATE TABLE t (id INT)",
       });
 
       expect(payload.success).toBe(false);
       expect(typeof payload.error).toBe("string");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_schema_diff compares live schema against itself cleanly", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_schema_diff", {
+        baseline: "current",
+        target: "current",
+      });
+
+      expectSuccess(payload);
+      expect(payload.sections).toBeDefined();
+      const sections = payload.sections as Record<string, unknown>;
+      const tables = sections.tables as Record<string, unknown[]>;
+      expect(Array.isArray(tables.added)).toBe(true);
+      expect(Array.isArray(tables.removed)).toBe(true);
+      expect(Array.isArray(tables.modified)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+test.describe("Payload Contracts: Performance & Monitoring", () => {
+  test("sqlite_index_hit_rate returns { success, hitRates[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_index_hit_rate", {});
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.hitRates)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_detect_bloat_risk returns { success, database, tables[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(
+        client,
+        "sqlite_detect_bloat_risk",
+        {},
+      );
+
+      expectSuccess(payload);
+      const db = payload.database as Record<string, unknown>;
+      expect(typeof db.totalSizeBytes).toBe("number");
+      expect(typeof db.pageSize).toBe("number");
+      expect(typeof db.journalMode).toBe("string");
+      expect(Array.isArray(payload.tables)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_detect_schema_risks returns { success, tables[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(
+        client,
+        "sqlite_detect_schema_risks",
+        {},
+      );
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.tables)).toBe(true);
+      expect((payload.tables as unknown[]).length).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_active_locks returns { success, locks[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_active_locks", {});
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.locks)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_wal_size returns { success, walSizeBytes }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_wal_size", {});
+
+      expectSuccess(payload);
+      expect(typeof payload.walSizeBytes).toBe("number");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_memory_usage returns { success, estimatedMemoryBytes, pageSize }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_memory_usage", {});
+
+      expectSuccess(payload);
+      expect(typeof payload.estimatedMemoryBytes).toBe("number");
+      expect(typeof payload.pageSize).toBe("number");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_database_stats returns { success, stats }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_database_stats", {});
+
+      expectSuccess(payload);
+      const stats = payload.stats as Record<string, unknown>;
+      expect(typeof stats.version).toBe("string");
+      expect(typeof stats.dbSizeBytes).toBe("number");
+      expect(typeof stats.journalMode).toBe("string");
+      expect(Array.isArray(stats.compileOptions)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_explain_query returns { success, plan[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_explain_query", {
+        query: "SELECT * FROM test_products WHERE price > 10",
+      });
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.plan)).toBe(true);
+      expect((payload.plan as unknown[]).length).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_query_cost returns { success, estimatedRows, cost, plan[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_query_cost", {
+        query: "SELECT * FROM test_products WHERE price > 10",
+      });
+
+      expectSuccess(payload);
+      expect(typeof payload.estimatedRows).toBe("number");
+      expect(typeof payload.cost).toBe("number");
+      expect(Array.isArray(payload.plan)).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("sqlite_detect_query_anomalies returns { success, anomalies[] }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(
+        client,
+        "sqlite_detect_query_anomalies",
+        {
+          table: "test_orders",
+          column: "total_price",
+        },
+      );
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.anomalies)).toBe(true);
     } finally {
       await client.close();
     }

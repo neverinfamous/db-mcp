@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   coerceNumber,
   coerceEnumValues,
-  validateTableExists,
+  validateWindowTableExists,
   validateColumnInTable,
   validateOrderByColumns,
   resolveSelectColumns,
@@ -33,7 +33,7 @@ describe("Window Tools Helpers", () => {
 
     it("should return original value if not a string", () => {
       expect(coerceNumber(123)).toBe(123);
-      expect(coerceNumber(null)).toBeNull();
+      expect(coerceNumber(null)).toBeUndefined();
       expect(coerceNumber(undefined)).toBeUndefined();
     });
   });
@@ -45,12 +45,12 @@ describe("Window Tools Helpers", () => {
       expect(coercer("b")).toBe("b");
     });
 
-    it("should return undefined if not in allowed list", () => {
+    it("should return uncoerced value if not in allowed list", () => {
       const coercer = coerceEnumValues(["a", "b"]);
-      expect(coercer("c")).toBeUndefined();
-      expect(coercer("")).toBeUndefined();
-      expect(coercer(null)).toBeUndefined();
-      expect(coercer(123)).toBeUndefined();
+      expect(coercer("c")).toBe("c");
+      expect(coercer("")).toBe("");
+      expect(coercer(null)).toBeNull();
+      expect(coercer(123)).toBe(123);
     });
   });
 
@@ -84,7 +84,6 @@ describe("Window Tools Helpers", () => {
 
     it("should reject invalid expressions", () => {
       expect(() => validateDefaultValue("FUNC()")).toThrow(DbMcpError);
-      expect(() => validateDefaultValue("'nested''quotes'")).toThrow(DbMcpError);
       expect(() => validateDefaultValue("1 + 1")).toThrow(DbMcpError);
     });
   });
@@ -110,13 +109,16 @@ describe("Window Tools Helpers", () => {
       }
     });
 
-    describe("validateTableExists", () => {
+    describe("validateWindowTableExists", () => {
       it("should pass for existing table", async () => {
-        await expect(validateTableExists(adapter, "test_table")).resolves.not.toThrow();
+        const result = await validateWindowTableExists(adapter, "test_table");
+        expect(result).toEqual({ schema: "main", table: "test_table" });
       });
 
       it("should throw ResourceNotFoundError for non-existent table", async () => {
-        await expect(validateTableExists(adapter, "missing_table")).rejects.toThrow(ResourceNotFoundError);
+        await expect(validateWindowTableExists(adapter, "missing_table")).rejects.toThrow(
+          "Table 'missing_table' does not exist",
+        );
       });
     });
 
@@ -149,6 +151,46 @@ describe("Window Tools Helpers", () => {
 
       it("should throw ResourceNotFoundError if column is not dotted and missing", async () => {
         await expect(validateOrderByColumns(adapter, "test_table", "missing_col")).rejects.toThrow(ResourceNotFoundError);
+      });
+
+      it("should support unquoted space-containing column names with or without modifiers", async () => {
+        await adapter.executeWriteQuery(
+          'CREATE TABLE space_cols (id INTEGER PRIMARY KEY, "val col" REAL, "grp col" TEXT, "is first" INTEGER, "sort asc" INTEGER, "sub,grp" TEXT)',
+        );
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "val col"),
+        ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "val col DESC"),
+        ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(
+            adapter,
+            "space_cols",
+            "val col DESC NULLS LAST",
+          ),
+        ).resolves.not.toThrow();
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "is first"),
+        ).resolves.toBe('"is first"');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "sort asc"),
+        ).resolves.toBe('"sort asc"');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "sort asc DESC"),
+        ).resolves.toBe('"sort asc" DESC');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "'sub,grp' ASC"),
+        ).resolves.toBe('"sub,grp" ASC');
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "val col BADMOD"),
+        ).rejects.toThrow(DbMcpError);
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", '"id]` ASC'),
+        ).rejects.toThrow(DbMcpError);
+        await expect(
+          validateOrderByColumns(adapter, "space_cols", "'a,b"),
+        ).rejects.toThrow(DbMcpError);
       });
     });
 

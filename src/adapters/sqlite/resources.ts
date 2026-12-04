@@ -2,7 +2,7 @@
  * SQLite Resource Definitions
  *
  * MCP resources for schema introspection, data access, and metadata.
- * 7 resources total.
+ * 9 resources total.
  */
 
 import type { SqliteAdapter } from "./sqlite-adapter.js";
@@ -13,12 +13,40 @@ import {
   LOW_PRIORITY,
   ASSISTANT_FOCUSED,
 } from "../../utils/resource-annotations.js";
+import { ProtocolError } from "@modelcontextprotocol/server";
+import yaml from "yaml";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
-} from "./tools/core/tables.js";
+} from "./tools/schema/tables.js";
+import { collectShadowTablesInSchema } from "./tools/schema/system-filters.js";
+import { rowString } from "../../utils/row-accessors.js";
+import {
+  PRAGMA_GROUPS,
+  readMetaPragma,
+  readPragmaSetting,
+} from "./resources-meta-helpers.js";
+import {
+  parseTableReference,
+  sanitizePromptInjection,
+} from "../../utils/index.js";
+import { sanitizeErrorMessage } from "../../utils/errors/format.js";
+import { redactString } from "../../utils/redaction.js";
+
+function isVisibleUserObject(
+  name: string,
+  shadowTables: ReadonlySet<string>,
+): boolean {
+  return (
+    !name.toLowerCase().startsWith("sqlite_") &&
+    !isSpatialiteSystemTable(name) &&
+    !isSpatialiteSystemView(name) &&
+    !name.startsWith("_mcp_") &&
+    !shadowTables.has(name.toLowerCase())
+  );
+}
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -26,7 +54,7 @@ import {
 export function getResourceDefinitions(
   adapter: SqliteAdapter,
 ): ResourceDefinition[] {
-  return [
+  const definitions = [
     createSchemaResource(adapter),
     createTablesResource(adapter),
     createTableSchemaResource(adapter),
@@ -37,6 +65,26 @@ export function getResourceDefinitions(
     createCompileOptionsResource(adapter),
     createPragmaResource(adapter),
   ];
+
+  return definitions.map((def) => ({
+    ...def,
+    icons: [
+      {
+        src: "https://sqlite.org/images/sqlite370_banner.gif",
+        mimeType: "image/gif",
+      },
+    ],
+  }));
+}
+
+function formatResourceYaml(payload: Record<string, unknown>): string {
+  const body = yaml.stringify(payload);
+  const tokenEstimate = Math.ceil(body.length / 3);
+  const trimmed = body.trimEnd();
+  if (trimmed === "{}" || trimmed === "") {
+    return `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+  }
+  return `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
 }
 
 /**
@@ -48,35 +96,26 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
     uri: "sqlite://schema",
     description:
       "Get the full database schema including all tables, columns, and indexes",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: HIGH_PRIORITY,
     handler: async () => {
-      const rawSchema = await adapter.getSchema();
+      const [rawSchema, shadowTables] = await Promise.all([
+        adapter.getSchema(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
       const schema = {
         ...rawSchema,
-        tables: (rawSchema.tables ?? []).filter(
-          (t) =>
-            !isSpatialiteSystemTable(t.name) &&
-            !isSpatialiteSystemView(t.name) &&
-            !t.name.startsWith("_mcp_"),
+        tables: (rawSchema.tables ?? []).filter((t) =>
+          isVisibleUserObject(t.name, shadowTables),
         ),
         indexes: (rawSchema.indexes ?? []).filter(
           (idx) =>
             !isSpatialiteSystemIndex(idx.name) &&
-            !isSpatialiteSystemTable(idx.tableName) &&
-            !idx.tableName.startsWith("_mcp_"),
+            isVisibleUserObject(idx.tableName, shadowTables),
         ),
       };
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://schema",
-            mimeType: "application/json",
-            text: JSON.stringify(schema, null, 2),
-          },
-        ],
-      };
+      return formatResourceYaml(schema);
     },
   };
 }
@@ -89,25 +128,18 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_tables",
     uri: "sqlite://tables",
     description: "List all tables in the database",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
-      const tables = (await adapter.listTables()).filter(
-        (t) =>
-          !isSpatialiteSystemTable(t.name) &&
-          !isSpatialiteSystemView(t.name) &&
-          !t.name.startsWith("_mcp_"),
+      const [rawTables, shadowTables] = await Promise.all([
+        adapter.listTables(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
+      const tables = rawTables.filter((t) =>
+        isVisibleUserObject(t.name, shadowTables),
       );
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://tables",
-            mimeType: "application/json",
-            text: JSON.stringify(tables, null, 2),
-          },
-        ],
-      };
+      return formatResourceYaml({ tables });
     },
   };
 }
@@ -120,42 +152,59 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_table_schema",
     uri: "sqlite://table/{tableName}/schema",
     description: "Get the schema for a specific table",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async (uri: string) => {
       // Extract table name from URI
-      const regex = /sqlite:\/\/table\/([^/]+)\/schema/;
+      const regex = /^sqlite:\/\/table\/([^/]+)\/schema$/;
       const match = regex.exec(uri);
       if (!match?.[1]) {
-        throw new DbMcpError(
-          "Invalid table URI format",
-          "RESOURCE_INVALID_URI",
-          ErrorCategory.VALIDATION,
+        throw new ProtocolError(-32002, "Invalid table URI format");
+      }
+      let tableName: string;
+      try {
+        tableName = decodeURIComponent(match[1]);
+      } catch {
+        throw new ProtocolError(-32002, "Invalid table name encoding in URI");
+      }
+      const trimmedName = tableName.trim();
+      const parsedRef = parseTableReference(trimmedName);
+      const rawSchema = parsedRef.schema?.trim();
+      const resolvedSchema =
+        rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
+      const unquotedTable = parsedRef.table.trim();
+      const shadowTables = await collectShadowTablesInSchema(
+        adapter,
+        resolvedSchema,
+      );
+      if (
+        resolvedSchema.toLowerCase() === "temp" ||
+        unquotedTable.toLowerCase().startsWith("sqlite_") ||
+        !isVisibleUserObject(unquotedTable, shadowTables)
+      ) {
+        throw new ProtocolError(
+          -32002,
+          `Table not found or internal system table: ${tableName}`,
         );
       }
-      const tableName = decodeURIComponent(match[1]);
       try {
         const tableInfo = await adapter.describeTable(tableName);
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: "application/json",
-              text: JSON.stringify(tableInfo, null, 2),
-            },
-          ],
-        };
+        return formatResourceYaml({ ...tableInfo });
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        return {
-          contents: [
-            {
-              uri,
-              mimeType: "application/json",
-              text: JSON.stringify({ success: false, error: msg }, null, 2),
-            },
-          ],
-        };
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const cleaned = sanitizeErrorMessage(redactString(rawMsg));
+        const sanitized = sanitizePromptInjection(cleaned);
+        const safeMsg = typeof sanitized === "string" ? sanitized : cleaned;
+        const isResourceNotFound =
+          (error instanceof DbMcpError &&
+            (error.category === ErrorCategory.RESOURCE ||
+              error.code === "TABLE_NOT_FOUND" ||
+              error.code === "SQLITE_TABLE_NOT_FOUND")) ||
+          /\b(?:not found|does not exist)\b/i.test(safeMsg);
+        if (isResourceNotFound) {
+          throw new ProtocolError(-32002, safeMsg);
+        }
+        throw new ProtocolError(-32603, safeMsg);
       }
     },
   };
@@ -169,36 +218,34 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_indexes",
     uri: "sqlite://indexes",
     description: "List all indexes in the database",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
       // Use single cached query via SchemaManager (eliminates N+1)
-      const allRawIndexes = await adapter.getAllIndexes();
+      const [allRawIndexes, shadowTables] = await Promise.all([
+        adapter.getAllIndexes(),
+        collectShadowTablesInSchema(adapter, "main"),
+      ]);
 
       const indexes = allRawIndexes.filter(
         (idx) =>
           !isSpatialiteSystemIndex(idx.name) &&
-          !isSpatialiteSystemTable(idx.tableName) &&
-          !idx.tableName.startsWith("_mcp_"),
+          isVisibleUserObject(idx.tableName, shadowTables),
       );
 
-      // Group by table name for output format
-      const allIndexes: Record<string, unknown[]> = {};
+      // Group by table name for output format (Map prevents Object.prototype collisions)
+      const grouped = new Map<string, unknown[]>();
       for (const idx of indexes) {
-        const tableName = idx.tableName;
-        const arr = (allIndexes[tableName] ??= []);
-        arr.push(idx);
+        const list = grouped.get(idx.tableName);
+        if (list !== undefined) {
+          list.push(idx);
+        } else {
+          grouped.set(idx.tableName, [idx]);
+        }
       }
+      const allIndexes = Object.fromEntries(grouped);
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://indexes",
-            mimeType: "application/json",
-            text: JSON.stringify(allIndexes, null, 2),
-          },
-        ],
-      };
+      return formatResourceYaml(allIndexes);
     },
   };
 }
@@ -211,7 +258,7 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_views",
     uri: "sqlite://views",
     description: "List all views in the database",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: MEDIUM_PRIORITY,
     handler: async () => {
       const result = await adapter.executeReadQuery(
@@ -219,21 +266,18 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
       );
 
       const views = (result.rows ?? []).filter(
-        (row) =>
-          !isSpatialiteSystemTable(row["name"] as string) &&
-          !isSpatialiteSystemView(row["name"] as string) &&
-          !(row["name"] as string).startsWith("_mcp_"),
+        (row) => {
+          const name = rowString(row, "name");
+          return (
+            !name.toLowerCase().startsWith("sqlite_") &&
+            !isSpatialiteSystemTable(name) &&
+            !isSpatialiteSystemView(name) &&
+            !name.startsWith("_mcp_")
+          );
+        },
       );
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://views",
-            mimeType: "application/json",
-            text: JSON.stringify(views, null, 2),
-          },
-        ],
-      };
+      return formatResourceYaml({ views });
     },
   };
 }
@@ -246,19 +290,20 @@ function createHealthResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_health",
     uri: "sqlite://health",
     description: "Get database health and connection status",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: HIGH_PRIORITY,
     handler: async () => {
-      const health = await adapter.getHealth();
-      return {
-        contents: [
-          {
-            uri: "sqlite://health",
-            mimeType: "application/json",
-            text: JSON.stringify(health, null, 2),
-          },
-        ],
-      };
+      const rawHealth = await adapter.getHealth();
+      let safeHealth = rawHealth;
+      if (typeof rawHealth.error === "string") {
+        const cleaned = sanitizeErrorMessage(redactString(rawHealth.error));
+        const sanitized = sanitizePromptInjection(cleaned);
+        safeHealth = {
+          ...rawHealth,
+          error: typeof sanitized === "string" ? sanitized : cleaned,
+        };
+      }
+      return formatResourceYaml({ ...safeHealth });
     },
   };
 }
@@ -271,10 +316,9 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_meta",
     uri: "sqlite://meta",
     description: "Get database metadata and configuration",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: LOW_PRIORITY,
     handler: async () => {
-      // Get various pragma values
       const pragmas = [
         "database_list",
         "page_count",
@@ -285,38 +329,15 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
         "wal_autocheckpoint",
       ];
 
+      const entries = await Promise.all(
+        pragmas.map((pragma) => readMetaPragma(adapter, pragma)),
+      );
       const meta: Record<string, unknown> = {
         adapter: adapter.getInfo(),
+        ...Object.fromEntries(entries),
       };
 
-      for (const pragma of pragmas) {
-        try {
-          const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-          if (pragma === "database_list") {
-            meta[pragma] = (result.rows ?? []).map((r) => ({
-              ...r,
-              file:
-                typeof r["file"] === "string" && r["file"].length > 0
-                  ? "<redacted>"
-                  : "",
-            }));
-          } else {
-            meta[pragma] = result.rows?.[0] ?? null;
-          }
-        } catch {
-          meta[pragma] = null;
-        }
-      }
-
-      return {
-        contents: [
-          {
-            uri: "sqlite://meta",
-            mimeType: "application/json",
-            text: JSON.stringify(meta, null, 2),
-          },
-        ],
-      };
+      return formatResourceYaml(meta);
     },
   };
 }
@@ -331,7 +352,7 @@ function createCompileOptionsResource(
     name: "sqlite_compile_options",
     uri: "sqlite://compile_options",
     description: "SQLite compile-time build options",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: ASSISTANT_FOCUSED,
     handler: async () => {
       const result = await adapter.executeReadQuery("PRAGMA compile_options");
@@ -360,23 +381,11 @@ function createCompileOptionsResource(
         }
       }
 
-      return {
-        contents: [
-          {
-            uri: "sqlite://compile_options",
-            mimeType: "application/json",
-            text: JSON.stringify(
-              {
-                options,
-                count: options.length,
-                highlights,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
+      return formatResourceYaml({
+        options,
+        count: options.length,
+        highlights,
+      });
     },
   };
 }
@@ -389,82 +398,19 @@ function createPragmaResource(adapter: SqliteAdapter): ResourceDefinition {
     name: "sqlite_pragma",
     uri: "sqlite://pragma",
     description: "Runtime PRAGMA configuration snapshot",
-    mimeType: "application/json",
+    mimeType: "text/yaml",
     annotations: ASSISTANT_FOCUSED,
     handler: async () => {
-      // Group PRAGMAs by category
-      const pragmaGroups = {
-        storage: ["page_size", "page_count", "max_page_count", "auto_vacuum"],
-        performance: [
-          "cache_size",
-          "mmap_size",
-          "temp_store",
-          "journal_mode",
-          "synchronous",
-        ],
-        safety: ["foreign_keys", "secure_delete", "locking_mode"],
-        behavior: ["wal_autocheckpoint", "busy_timeout", "encoding"],
-      };
+      const queries = Object.entries(PRAGMA_GROUPS).flatMap(
+        ([category, pragmas]) =>
+          pragmas.map((pragma) => readPragmaSetting(adapter, category, pragma)),
+      );
+      const settings = Object.fromEntries(await Promise.all(queries));
 
-      const settings: Record<
-        string,
-        { value: unknown; category: string; description: string }
-      > = {};
-      const descriptions: Record<string, string> = {
-        page_size: "Database page size in bytes",
-        page_count: "Current number of pages",
-        max_page_count: "Maximum allowed number of pages",
-        auto_vacuum: "Auto-vacuum mode (0=none, 1=full, 2=incremental)",
-        cache_size: "Suggested max number of database disk pages in memory",
-        mmap_size: "Max bytes that can be memory-mapped",
-        temp_store:
-          "Where to store temporary tables (0=default, 1=file, 2=memory)",
-        journal_mode:
-          "Transaction journal mode (e.g., DELETE, TRUNCATE, PERSIST, MEMORY, WAL)",
-        synchronous: "Sync disk writes (0=OFF, 1=NORMAL, 2=FULL, 3=EXTRA)",
-        foreign_keys: "Foreign key constraint enforcement",
-        secure_delete: "Overwrite deleted content with zeros",
-        locking_mode: "Connection locking mode (NORMAL or EXCLUSIVE)",
-        wal_autocheckpoint: "WAL auto-checkpoint size in pages",
-        busy_timeout: "Milliseconds to wait for a lock",
-        encoding: "Text encoding used by the database",
-      };
-
-      for (const [category, pragmas] of Object.entries(pragmaGroups)) {
-        for (const pragma of pragmas) {
-          try {
-            const result = await adapter.executeReadQuery(`PRAGMA ${pragma}`);
-            settings[pragma] = {
-              value: result.rows?.[0]?.[pragma] ?? null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          } catch {
-            settings[pragma] = {
-              value: null,
-              category,
-              description: descriptions[pragma] ?? "",
-            };
-          }
-        }
-      }
-
-      return {
-        contents: [
-          {
-            uri: "sqlite://pragma",
-            mimeType: "application/json",
-            text: JSON.stringify(
-              {
-                settings,
-                settingsCount: Object.keys(settings).length,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      };
+      return formatResourceYaml({
+        settings,
+        settingsCount: Object.keys(settings).length,
+      });
     },
   };
 }

@@ -4,23 +4,108 @@
  * OAuth 2.1 component initialization and auth middleware application.
  */
 
-import { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
-import { AuthorizationServerDiscovery } from "../../auth/authorization-server-discovery.js";
-import { TokenValidator } from "../../auth/token-validator.js";
-import { createAuthMiddleware } from "../../auth/middleware/index.js";
-import { SUPPORTED_SCOPES } from "../../auth/scopes/index.js";
+import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  createAuthMiddleware,
+  extractBearerToken,
+  isPublicPath,
+} from "../../auth/middleware/index.js";
 import {
   scopesGrantToolAccess,
   hasAdminScope,
   hasReadScope,
+  isAuditResourceUri,
 } from "../../auth/scopes/index.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { ConfigurationError } from "../../utils/errors/classes.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { HttpTransportState } from "./types.js";
-import type { Response } from "express";
+import { setupOAuth } from "./oauth-setup.js";
+import type { RequestHandler, Response } from "express";
+import { isRecord } from "../../utils/type-guards.js";
 
 const logger = createModuleLogger("HTTP");
+
+interface JsonRpcBody {
+  method?: string | undefined;
+  params?: Record<string, unknown> | undefined;
+}
+
+function parseJsonRpcBody(body: unknown): JsonRpcBody | null {
+  if (!isRecord(body)) return null;
+  const rawMethod: unknown = body["method"];
+  if (rawMethod !== undefined && typeof rawMethod !== "string") {
+    return null;
+  }
+  const rawParams: unknown = body["params"];
+  if (rawParams !== undefined && !isRecord(rawParams)) {
+    return null;
+  }
+  return {
+    method: rawMethod,
+    params: rawParams,
+  };
+}
+
+function sendInvalidScopeParam(res: Response, paramName: string): void {
+  res.status(400).json({
+    error: "invalid_request",
+    error_description: `Invalid JSON-RPC params.${paramName}: expected string`,
+  });
+}
+
+export function createStaticBearerMiddleware(
+  authToken: string,
+  publicPaths: string[],
+): RequestHandler {
+  const expectedDigest = createHash("sha256").update(authToken).digest();
+
+  return (req, res, next) => {
+    const isPublic =
+      (req.method === "GET" || req.method === "HEAD") &&
+      isPublicPath(req.path, publicPaths);
+    if (isPublic) {
+      next();
+      return;
+    }
+
+    const token = extractBearerToken(req.headers.authorization);
+    if (token === null) {
+      res.setHeader(
+        "WWW-Authenticate",
+        'Bearer error="unauthorized", error_description="Bearer token required"',
+      );
+      res.status(401).json({
+        error: "unauthorized",
+        error_description: "Bearer token required",
+      });
+      return;
+    }
+
+    const actualDigest = createHash("sha256").update(token).digest();
+    if (!timingSafeEqual(actualDigest, expectedDigest)) {
+      res.setHeader(
+        "WWW-Authenticate",
+        'Bearer error="invalid_token", error_description="Invalid bearer token"',
+      );
+      res.status(401).json({
+        error: "invalid_token",
+        error_description: "Invalid bearer token",
+      });
+      return;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    req.auth = {
+      sub: "bearer-token",
+      scopes: ["admin"],
+      exp: nowSec + 3600,
+      iat: nowSec,
+    };
+    req.accessToken = token;
+    next();
+  };
+}
 
 // =============================================================================
 // Auth Middleware
@@ -33,38 +118,224 @@ const logger = createModuleLogger("HTTP");
  * Warns if no auth is configured.
  */
 export function applyAuthMiddleware(state: HttpTransportState): void {
-  // F-6: Warn when CORS wildcard is combined with auth — risky browser posture
   const corsOrigins = state.config.corsOrigins ?? [];
+  const corsOptOrigin = state.config.cors?.origin;
+  const hasWildcardCorsOption =
+    corsOptOrigin === "*" ||
+    corsOptOrigin === true ||
+    (Array.isArray(corsOptOrigin) && corsOptOrigin.includes("*"));
   const isPubliclyExposed =
-    state.config.oauth.enabled || state.config.noAuthEnforcement;
-  if (corsOrigins.includes("*") && isPubliclyExposed) {
+    state.config.oauth.enabled ||
+    Boolean(state.config.authToken) ||
+    state.config.noAuthEnforcement;
+  if ((corsOrigins.includes("*") || hasWildcardCorsOption) && isPubliclyExposed) {
     throw new ConfigurationError(
       "Security: CORS wildcard origin ('*') is forbidden when authentication is enabled or enforcement is explicitly disabled. " +
-        "Configure explicit origins via --cors-origins for production deployments.",
+        "Configure explicit origins via the corsOrigins config option for production deployments.",
     );
   }
 
+  const defaultPublicPaths = ["/health", "/"];
   if (
     state.config.oauth.enabled &&
     state.tokenValidator &&
     state.resourceServer &&
     state.app
   ) {
-    // Full OAuth 2.1 middleware
     const authMiddleware = createAuthMiddleware({
       tokenValidator: state.tokenValidator,
       resourceServer: state.resourceServer,
-      publicPaths: ["/health", ...(state.config.oauth.publicPaths ?? [])],
+      publicPaths: [
+        ...defaultPublicPaths,
+        ...(state.config.oauth.publicPaths ?? []),
+      ],
     });
-
     state.app.use(authMiddleware);
+  } else if (state.config.authToken && state.app) {
+    const publicPaths = [
+      ...defaultPublicPaths,
+      ...(state.config.oauth.publicPaths ?? []),
+    ];
+    state.app.use(
+      createStaticBearerMiddleware(state.config.authToken, publicPaths),
+    );
   } else if (state.app) {
     logger.warning(
       "No authentication configured for HTTP transport. " +
-        "Set --oauth-enabled for production deployments.",
+        "Set --oauth-enabled or MCP_AUTH_TOKEN for production deployments.",
       { code: "AUTH_NONE" },
     );
   }
+}
+
+function sendScopeDenied(
+  res: Response,
+  error: InsufficientScopeError,
+  payload: Record<string, unknown>,
+): void {
+  res.status(error.httpStatus);
+  if (error.wwwAuthenticate) {
+    res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
+  }
+  res.json(payload);
+}
+
+function enforceSubscriptionOrPromptScope(
+  res: Response,
+  rpcMethod: string | undefined,
+  body: JsonRpcBody | null,
+  scopes: string[],
+): boolean {
+  if (
+    rpcMethod === "resources/subscribe" ||
+    rpcMethod === "resources/unsubscribe"
+  ) {
+    const rawUri = body?.params?.["uri"];
+    if (rawUri !== undefined && typeof rawUri !== "string") {
+      sendInvalidScopeParam(res, "uri");
+      return false;
+    }
+    if (!hasReadScope(scopes)) {
+      const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
+      const error = new InsufficientScopeError(
+        `Resource subscription: ${resourceUri}`,
+        scopes,
+      );
+      logger.warning(`Insufficient scope for ${rpcMethod}: ${resourceUri}`, {
+        code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+        resourceUri,
+        rpcMethod,
+        providedScopes: scopes,
+      });
+      sendScopeDenied(res, error, {
+        error: "insufficient_scope",
+        error_description: `${rpcMethod} requires 'read' scope`,
+      });
+      return false;
+    }
+    return true;
+  }
+
+  if (rpcMethod === "prompts/get") {
+    const rawName = body?.params?.["name"];
+    if (rawName !== undefined && typeof rawName !== "string") {
+      sendInvalidScopeParam(res, "name");
+      return false;
+    }
+    if (!hasReadScope(scopes)) {
+      const promptName = typeof rawName === "string" ? rawName : "unknown";
+      const error = new InsufficientScopeError(
+        `Prompt access: ${promptName}`,
+        scopes,
+      );
+      logger.warning(`Insufficient scope for prompt: ${promptName}`, {
+        code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+        promptName,
+        providedScopes: scopes,
+      });
+      sendScopeDenied(res, error, {
+        error: "insufficient_scope",
+        error_description: `Access to prompt '${promptName}' requires 'read' scope`,
+      });
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function enforceRpcCallScope(
+  res: Response,
+  rpcMethod: string | undefined,
+  body: JsonRpcBody | null,
+  scopes: string[],
+): boolean {
+  if (rpcMethod === "tools/call") {
+    const rawName = body?.params?.["name"];
+    if (
+      rawName !== undefined &&
+      (typeof rawName !== "string" || rawName.trim() === "")
+    ) {
+      sendInvalidScopeParam(res, "name");
+      return false;
+    }
+    const toolName = typeof rawName === "string" ? rawName : undefined;
+    if (!toolName || scopesGrantToolAccess(scopes, toolName)) {
+      return true;
+    }
+    const error = new InsufficientScopeError(`Tool access: ${toolName}`, scopes);
+    logger.warning(`Insufficient scope for tool: ${toolName}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      toolName,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `Access to tool '${toolName}' denied`,
+      tool: toolName,
+    });
+    return false;
+  }
+
+  if (rpcMethod === "resources/read" || rpcMethod === "resources/directory/read") {
+    const rawUri = body?.params?.["uri"];
+    if (rawUri !== undefined && typeof rawUri !== "string") {
+      sendInvalidScopeParam(res, "uri");
+      return false;
+    }
+    const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
+    const requiredScope = isAuditResourceUri(resourceUri)
+      ? "admin"
+      : "read";
+    const hasAccess =
+      requiredScope === "admin"
+        ? hasAdminScope(scopes)
+        : hasReadScope(scopes);
+    if (hasAccess) return true;
+
+    const error = new InsufficientScopeError(
+      `Resource access: ${resourceUri}`,
+      scopes,
+    );
+    logger.warning(`Insufficient scope for resource: ${resourceUri}`, {
+      code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+      resourceUri,
+      requiredScope,
+      providedScopes: scopes,
+    });
+    sendScopeDenied(res, error, {
+      error: "insufficient_scope",
+      error_description: `Access to resource '${resourceUri}' requires '${requiredScope}' scope`,
+    });
+    return false;
+  }
+
+  if (rpcMethod === "skills/list" || rpcMethod === "skills/get") {
+    return enforceSkillMethodScope(res, rpcMethod, scopes);
+  }
+
+  return enforceSubscriptionOrPromptScope(res, rpcMethod, body, scopes);
+}
+
+function enforceSkillMethodScope(
+  res: Response,
+  rpcMethod: "skills/list" | "skills/get",
+  scopes: string[],
+): boolean {
+  if (hasReadScope(scopes)) {
+    return true;
+  }
+  const error = new InsufficientScopeError(`Skill access: ${rpcMethod}`, scopes);
+  logger.warning(`Insufficient scope for ${rpcMethod}`, {
+    code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
+    rpcMethod,
+    providedScopes: scopes,
+  });
+  sendScopeDenied(res, error, {
+    error: "insufficient_scope",
+    error_description: `${rpcMethod} requires 'read' scope`,
+  });
+  return false;
 }
 
 /**
@@ -78,18 +349,15 @@ export function applyScopeEnforcementMiddleware(
   if (!state.app) return;
 
   state.app.use((req, res, next) => {
-    interface JsonRpcBody {
-      method?: string;
-      params?: { name?: string; uri?: string };
-    }
-
-    const body = req.body as JsonRpcBody | null | undefined;
     if (req.method !== "POST") {
       next();
       return;
     }
 
-    const contentType = req.headers["content-type"]?.split(";")[0]?.trim();
+    const contentType = req.headers["content-type"]
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase();
     if (contentType !== "application/json") {
       res.status(400).json({
         error: "invalid_request",
@@ -98,8 +366,7 @@ export function applyScopeEnforcementMiddleware(
       return;
     }
 
-    // F-3: Prevent scope enforcement bypass via JSON-RPC batching
-    if (Array.isArray(body)) {
+    if (Array.isArray(req.body)) {
       res.status(400).json({
         error: "invalid_request",
         error_description: "Batch JSON-RPC requests are not supported",
@@ -107,218 +374,41 @@ export function applyScopeEnforcementMiddleware(
       return;
     }
 
-    // If req.auth is missing, it means auth is not configured (disabled).
-    // Simple bearer auth does set req.auth (with 'admin' scope) so it will bypass this.
-    // In the disabled case, scope enforcement does not apply.
     if (!req.auth) {
       next();
       return;
     }
 
-    const rpcMethod = body?.method;
+    const body = parseJsonRpcBody(req.body);
+    if (!body) {
+      res.status(400).json({
+        error: "invalid_request",
+        error_description: "Malformed JSON-RPC request payload",
+      });
+      return;
+    }
+    const rpcMethod = body.method;
 
-    if (rpcMethod === "tools/list") {
-      const originalJson = res.json;
-      const scopes = req.auth.scopes;
-
-      const isRecord = (val: unknown): val is Record<string, unknown> =>
-        typeof val === "object" && val !== null && !Array.isArray(val);
-
-      res.json = function (this: Response, data: unknown): Response {
-        if (
-          isRecord(data) &&
-          isRecord(data["result"]) &&
-          Array.isArray(data["result"]["tools"])
-        ) {
-          data["result"]["tools"] = data["result"]["tools"].filter(
-            (tool: unknown) => {
-              if (isRecord(tool) && typeof tool["name"] === "string") {
-                return scopesGrantToolAccess(scopes, tool["name"]);
-              }
-              return false;
-            },
-          );
-        }
-        return originalJson.call(this, data);
-      };
+    // List endpoints are filtered fail-closed at the MCP protocol handler layer (applyScopePatches)
+    // because @hono/node-server streams directly to ServerResponse without calling res.json.
+    if (
+      rpcMethod === "tools/list" ||
+      rpcMethod === "resources/list" ||
+      rpcMethod === "resources/templates/list" ||
+      rpcMethod === "prompts/list"
+    ) {
       next();
       return;
     }
 
-    // M-2: Enforce scopes on tools/call (existing), resources/read, and prompts/get
-    if (rpcMethod === "tools/call") {
-      // Tool scope enforcement (existing behavior)
-      const toolName = body?.params?.name;
-      if (!toolName) {
-        next();
-        return;
-      }
-
-      const hasAccess = scopesGrantToolAccess(req.auth.scopes, toolName);
-
-      if (!hasAccess) {
-        const error = new InsufficientScopeError(
-          `Tool access: ${toolName}`,
-          req.auth.scopes,
-        );
-
-        logger.warning(`Insufficient scope for tool: ${toolName}`, {
-          code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-          toolName,
-          providedScopes: req.auth.scopes,
-        });
-
-        res.status(error.httpStatus);
-        if (error.wwwAuthenticate) {
-          res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
-        }
-        res.json({
-          error: "insufficient_scope",
-          error_description: `Access to tool '${toolName}' denied`,
-          tool: toolName,
-        });
-        return;
-      }
-    } else if (rpcMethod === "resources/read") {
-      // M-2: Resource scope enforcement — audit resources require admin, others require read
-      const resourceUri = body?.params?.uri ?? "";
-      const requiredScope = resourceUri.startsWith("sqlite://audit")
-        ? "admin"
-        : "read";
-      const hasAccess =
-        requiredScope === "admin"
-          ? hasAdminScope(req.auth.scopes)
-          : hasReadScope(req.auth.scopes);
-
-      if (!hasAccess) {
-        const error = new InsufficientScopeError(
-          `Resource access: ${resourceUri}`,
-          req.auth.scopes,
-        );
-
-        logger.warning(`Insufficient scope for resource: ${resourceUri}`, {
-          code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-          resourceUri,
-          requiredScope,
-          providedScopes: req.auth.scopes,
-        });
-
-        res.status(error.httpStatus);
-        if (error.wwwAuthenticate) {
-          res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
-        }
-        res.json({
-          error: "insufficient_scope",
-          error_description: `Access to resource '${resourceUri}' requires '${requiredScope}' scope`,
-        });
-        return;
-      }
-    } else if (rpcMethod === "prompts/get") {
-      // M-2: Prompt scope enforcement — prompts require read scope
-      const hasAccess = hasReadScope(req.auth.scopes);
-
-      if (!hasAccess) {
-        const promptName = body?.params?.name ?? "unknown";
-        const error = new InsufficientScopeError(
-          `Prompt access: ${promptName}`,
-          req.auth.scopes,
-        );
-
-        logger.warning(`Insufficient scope for prompt: ${promptName}`, {
-          code: ERROR_CODES.AUTH.SCOPE_DENIED.full,
-          promptName,
-          providedScopes: req.auth.scopes,
-        });
-
-        res.status(error.httpStatus);
-        if (error.wwwAuthenticate) {
-          res.setHeader("WWW-Authenticate", error.wwwAuthenticate);
-        }
-        res.json({
-          error: "insufficient_scope",
-          error_description: `Access to prompt '${promptName}' requires 'read' scope`,
-        });
-        return;
-      }
+    if (enforceRpcCallScope(res, rpcMethod, body, req.auth.scopes)) {
+      next();
     }
-
-    next();
   });
 }
 
 // =============================================================================
-// OAuth Setup
+// OAuth Setup (extracted to oauth-setup.ts)
 // =============================================================================
 
-/**
- * Set up OAuth 2.1 components (resource server, discovery, token validator)
- */
-export async function setupOAuth(
-  state: HttpTransportState,
-  resourceUri: string,
-): Promise<void> {
-  logger.info("Setting up OAuth 2.1...", { code: "HTTP_OAUTH_SETUP" });
-
-  if (state.config.oauth.enabled && !state.config.oauth.audience) {
-    throw new ConfigurationError(
-      "Security: OAuth audience must be explicitly configured when OAuth is enabled.",
-    );
-  }
-
-  // Create Resource Server
-  state.resourceServer = new OAuthResourceServer({
-    resource: resourceUri,
-    authorizationServers: [state.config.oauth.authorizationServerUrl],
-    scopesSupported: [...SUPPORTED_SCOPES],
-  });
-
-  // Serve Protected Resource Metadata endpoint
-  state.app?.get(
-    "/.well-known/oauth-protected-resource",
-    state.resourceServer.getMetadataHandler(),
-  );
-
-  // Discover authorization server metadata
-  state.authServerDiscovery = new AuthorizationServerDiscovery({
-    authServerUrl: state.config.oauth.authorizationServerUrl,
-  });
-
-  try {
-    const metadata = await state.authServerDiscovery.discover();
-
-    // Create Token Validator
-    state.tokenValidator = new TokenValidator({
-      jwksUri: state.config.oauth.jwksUri ?? metadata.jwks_uri ?? "",
-      issuer: state.config.oauth.issuer ?? metadata.issuer,
-      audience: state.config.oauth.audience,
-      clockTolerance: state.config.oauth.clockTolerance,
-    });
-
-    logger.info("OAuth 2.1 setup complete", { code: "HTTP_OAUTH_READY" });
-  } catch (error: unknown) {
-    // F-2: If discovery fails, only proceed if explicit JWKS URI is provided.
-    // Never silently accept mismatched metadata — fail closed.
-    logger.warning(
-      "Authorization server discovery failed. OAuth validation disabled.",
-      {
-        code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full,
-        error: error instanceof Error ? error : undefined,
-      },
-    );
-
-    if (!state.config.oauth.jwksUri || !state.config.oauth.issuer) {
-      logger.error(
-        "OAuth discovery failed and explicit jwksUri/issuer were not provided. Hard failing to prevent spoofed token acceptance.",
-        { code: ERROR_CODES.AUTH.DISCOVERY_FAILED.full },
-      );
-      throw error;
-    }
-
-    state.tokenValidator = new TokenValidator({
-      jwksUri: state.config.oauth.jwksUri,
-      issuer: state.config.oauth.issuer,
-      audience: state.config.oauth.audience,
-      clockTolerance: state.config.oauth.clockTolerance,
-    });
-  }
-}
+export { setupOAuth };

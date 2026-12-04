@@ -17,7 +17,7 @@ import {
   InvalidTokenError,
   InsufficientScopeError,
 } from "../errors.js";
-import type { TokenValidator } from "../token-validator.js";
+import { TokenValidator } from "../token-validator.js";
 
 // =============================================================================
 // extractBearerToken
@@ -67,10 +67,11 @@ describe("createAuthenticatedContext", () => {
     valid: boolean;
     claims?: object;
     error?: string;
-  }): TokenValidator =>
-    ({
-      validate: vi.fn().mockResolvedValue(result),
-    }) as unknown as TokenValidator;
+  }): TokenValidator => {
+    const mock = Object.create(TokenValidator.prototype) as TokenValidator;
+    mock.validate = vi.fn().mockResolvedValue(result);
+    return mock;
+  };
 
   it("should return unauthenticated when no header", async () => {
     const validator = createMockValidator({ valid: true });
@@ -120,10 +121,11 @@ describe("validateAuth", () => {
     valid: boolean;
     claims?: object;
     error?: string;
-  }): TokenValidator =>
-    ({
-      validate: vi.fn().mockResolvedValue(result),
-    }) as unknown as TokenValidator;
+  }): TokenValidator => {
+    const mock = Object.create(TokenValidator.prototype) as TokenValidator;
+    mock.validate = vi.fn().mockResolvedValue(result);
+    return mock;
+  };
 
   it("should throw TokenMissingError when no token and required", async () => {
     const validator = createMockValidator({ valid: true });

@@ -86,6 +86,24 @@ describe("security-utils", () => {
       );
     });
 
+    it("should reject hidden intermediate subdirectories while allowing roots mounted under dotdirs", () => {
+      const hiddenSubdirTarget = join("/app/data", ".git", "backup.db");
+      expect(() => assertSafeIoPath(hiddenSubdirTarget, allowedRoots)).toThrow(
+        "Security: Cannot access hidden files or directories.",
+      );
+
+      const dotdirRoot = resolve("/home/user/.local/share/db-mcp");
+      const allowedUnderDotRoot = join(dotdirRoot, "backups", "safe.db");
+      expect(() =>
+        assertSafeIoPath(allowedUnderDotRoot, [dotdirRoot]),
+      ).not.toThrow();
+
+      const hiddenUnderDotRoot = join(dotdirRoot, ".git", "unsafe.db");
+      expect(() =>
+        assertSafeIoPath(hiddenUnderDotRoot, [dotdirRoot]),
+      ).toThrow("Security: Cannot access hidden files or directories.");
+    });
+
     it("should reject invalid extensions when validateExtension is true", () => {
       const targetPath = join("/app/data", "backup.exe");
       expect(() => assertSafeIoPath(targetPath, allowedRoots, true)).toThrow(
@@ -114,6 +132,22 @@ describe("security-utils", () => {
         IoPathError,
       );
     });
+
+    it("should reject Win32 ADS, device namespace, and UNC paths", () => {
+      for (const unsafePath of [
+        join("/app/data", "backup.db:stream.db"),
+        "C:\\app\\data\\backup.db:stream.db",
+        "\\\\.\\C:\\app\\data\\backup.db",
+        "\\\\?\\C:\\app\\data\\backup.db",
+        "//./backup.db",
+        "\\\\server\\share\\backup.db",
+        "//server/share/backup.db",
+      ]) {
+        expect(() => assertSafeIoPath(unsafePath, allowedRoots)).toThrow(
+          IoPathError,
+        );
+      }
+    });
   });
 
   describe("parseAllowedIoRoots", () => {
@@ -139,6 +173,26 @@ describe("security-utils", () => {
     it("should return undefined for empty string", () => {
       expect(parseAllowedIoRoots("")).toBeUndefined();
       expect(parseAllowedIoRoots(undefined)).toBeUndefined();
+    });
+  });
+
+  describe("sanitizePromptInjection performance", () => {
+    it("handles pathological repeated unclosed brackets linearly", async () => {
+      const { sanitizePromptInjection } = await import("../security-utils.js");
+      const payloads = [
+        "[".repeat(8000) + "unclosed](payload",
+        "[x](".repeat(4000),
+        "[".repeat(8000) + "][ref",
+      ];
+      const start = performance.now();
+      for (const p of payloads) {
+        const out = sanitizePromptInjection(p);
+        expect(typeof out).toBe("string");
+      }
+      expect(performance.now() - start).toBeLessThan(200);
+      expect(
+        sanitizePromptInjection("keep [a] redact ![alt](https://x) and [r][k] keep [1][2]"),
+      ).toBe("keep [a] redact (LINK REDACTED: alt) and (REF REDACTED: r) keep [1][2]");
     });
   });
 });

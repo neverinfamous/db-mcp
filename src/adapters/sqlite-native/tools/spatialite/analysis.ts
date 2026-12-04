@@ -8,30 +8,169 @@
  */
 
 import type {
-  ToolDefinition,
   RequestContext,
+  ToolDefinition,
 } from "../../../../types/index.js";
-import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
-import { readOnly, writeFs } from "../../../../utils/annotations.js";
-import {
-  validateIdentifier,
-  sanitizeIdentifier,
-} from "../../../../utils/index.js";
-import {
-  SpatialAnalysisSchema,
-  GeometryTransformSchema,
-  SpatialImportSchema,
-  VALID_ANALYSIS_TYPES,
-  VALID_FORMATS,
-  VALID_OPERATIONS,
-} from "./schemas.js";
-import { ensureSpatialite } from "./loader.js";
+import type { ErrorResponse } from "../../../../utils/errors/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   SpatialiteAnalyzeOutputSchema,
-  SpatialiteTransformOutputSchema,
-  SpatialiteImportOutputSchema,
 } from "../../../sqlite/schemas/index.js";
+import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
+import {
+  resolveSpatialAnalysisTargets,
+  type ResolvedSpatialTable,
+} from "./identifiers.js";
+import { deriveAnalysisTablesFromColumns } from "./fallback-rowid.js";
+import { requireSpatialiteLoaded } from "./loader.js";
+import {
+  SpatialAnalysisCodeModeValidationSchema,
+  SpatialAnalysisPreDeriveCodeModeSchema,
+  SpatialAnalysisPreDeriveSchema,
+  SpatialAnalysisSchema,
+  SpatialAnalysisValidationSchema,
+  VALID_ANALYSIS_TYPES,
+} from "./schemas.js";
+import {
+  applyAnalysisSchemaQualification,
+  executeSpatialAnalysisWithFallback,
+  formatSpatialAnalysisError,
+  reconcileUnqualifiedTempKey,
+} from "./analysis-helpers.js";
+
+async function resolveValidatedAnalysisRun(
+  adapter: NativeSqliteAdapter,
+  input: ReturnType<typeof SpatialAnalysisValidationSchema.parse>,
+  analysisType: string,
+  rawGeometryColumnProvided: boolean,
+  rawTargetGeometryColumnProvided: boolean,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  let srcTableInfo: ResolvedSpatialTable;
+  let tgtTableInfo: ResolvedSpatialTable | undefined;
+  let geomColInfo: { sqlIdent: string; colName: string };
+  let tgtGeomColInfo: { sqlIdent: string; colName: string } | undefined;
+
+  try {
+    ({ srcTableInfo, tgtTableInfo, geomColInfo, tgtGeomColInfo } =
+      await resolveSpatialAnalysisTargets(
+        adapter,
+        input,
+        analysisType,
+        rawGeometryColumnProvided,
+        rawTargetGeometryColumnProvided,
+        isCodeMode,
+      ));
+  } catch (e) {
+    return {
+      success: false,
+      error: e instanceof Error ? e.message : "Invalid identifier",
+      code: "VALIDATION_ERROR",
+      category: "validation" as const,
+      recoverable: false,
+    };
+  }
+
+  if (analysisType === "point_in_polygon" && !tgtTableInfo) {
+    return {
+      success: false,
+      error:
+        "Missing required parameter 'targetTable' for point in polygon analysis",
+      code: "VALIDATION_ERROR",
+      category: "validation" as const,
+      recoverable: false,
+    };
+  }
+
+  const effectiveTgtTable = tgtTableInfo ?? srcTableInfo;
+  const effectiveTgtGeom = tgtGeomColInfo ?? geomColInfo;
+  await reconcileUnqualifiedTempKey(
+    adapter,
+    srcTableInfo,
+    tgtTableInfo,
+    effectiveTgtTable,
+  );
+
+  const result = await executeSpatialAnalysisWithFallback(
+    adapter,
+    {
+      analysisType,
+      srcTable: srcTableInfo.sqlExpr,
+      tgtTable: effectiveTgtTable.sqlExpr,
+      geomCol: geomColInfo.sqlIdent,
+      tgtGeomCol: effectiveTgtGeom.sqlIdent,
+      sameTable: srcTableInfo.canonicalKey === effectiveTgtTable.canonicalKey,
+      excludeSelf: input.excludeSelf,
+      includeGeometry: input.includeGeometry,
+      limit: input.limit,
+    },
+    srcTableInfo,
+    effectiveTgtTable,
+    geomColInfo.colName,
+    effectiveTgtGeom.colName,
+    [],
+  );
+
+  return {
+    success: true,
+    analysisType,
+    rowCount: result.rows?.length ?? 0,
+    results: result.rows,
+  };
+}
+
+async function handleSpatialAnalysis(
+  adapter: NativeSqliteAdapter,
+  params: unknown,
+  _context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = _context.isCodeMode === true;
+    const prepared = isCodeMode
+      ? SpatialAnalysisPreDeriveCodeModeSchema.parse(params)
+      : SpatialAnalysisPreDeriveSchema.parse(params);
+    const aliased: Record<string, unknown> = { ...prepared };
+    if (isCodeMode) {
+      await deriveAnalysisTablesFromColumns(aliased, adapter);
+    }
+    const { rawGeometryColumnProvided, rawTargetGeometryColumnProvided } =
+      applyAnalysisSchemaQualification(aliased);
+    const input = isCodeMode
+      ? SpatialAnalysisCodeModeValidationSchema.parse(aliased)
+      : SpatialAnalysisValidationSchema.parse(aliased);
+
+    requireSpatialiteLoaded(adapter);
+
+    const analysisType = isCodeMode
+      ? unquoteIdentifier(input.analysisType.trim())
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, "_")
+      : input.analysisType.trim().toLowerCase();
+
+    if (!VALID_ANALYSIS_TYPES.some((type) => type === analysisType)) {
+      return {
+        success: false,
+        error: `Invalid analysisType: '${input.analysisType.substring(0, 50)}'. Must be one of: ${VALID_ANALYSIS_TYPES.join(", ")}`,
+        code: "VALIDATION_ERROR",
+        category: "validation" as const,
+        recoverable: false,
+      };
+    }
+
+    return await resolveValidatedAnalysisRun(
+      adapter,
+      input,
+      analysisType,
+      rawGeometryColumnProvided,
+      rawTargetGeometryColumnProvided,
+      isCodeMode,
+    );
+  } catch (error: unknown) {
+    return formatSpatialAnalysisError(error);
+  }
+}
 
 /**
  * Spatial analysis
@@ -42,486 +181,13 @@ export function createSpatialAnalysisTool(
   return {
     name: "sqlite_spatialite_analyze",
     description:
-      "Perform spatial analysis: nearest neighbor, point in polygon, distance matrix. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs.",
+      "Perform spatial analysis: nearest neighbor, point in polygon, distance matrix, spatial_extent. For point_in_polygon, sourceTable should contain POINTs and targetTable should contain POLYGONs.",
     group: "geo",
     inputSchema: SpatialAnalysisSchema,
     outputSchema: SpatialiteAnalyzeOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("SpatiaLite Analyze"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      try {
-        const input = SpatialAnalysisSchema.parse(params);
-
-        ensureSpatialite(adapter);
-
-        // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
-        if (
-          !(VALID_ANALYSIS_TYPES as readonly string[]).includes(
-            input.analysisType,
-          )
-        ) {
-          return {
-            success: false,
-            error: `Invalid analysisType: '${input.analysisType}'. Must be one of: ${VALID_ANALYSIS_TYPES.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
-
-        // Use canonical identifier validation (CWE-89 remediation)
-        try {
-          validateIdentifier(input.sourceTable);
-        } catch {
-          return {
-            success: false,
-            error: `Invalid source table name: '${input.sourceTable}'`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-        if (input.targetTable) {
-          try {
-            validateIdentifier(input.targetTable);
-          } catch {
-            return {
-              success: false,
-              error: `Invalid target table name: '${input.targetTable}'`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
-          }
-        }
-        // Validate geometry column name
-        try {
-          validateIdentifier(input.geometryColumn);
-        } catch {
-          return {
-            success: false,
-            error: `Invalid geometry column name: '${input.geometryColumn}'`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        let query: string;
-        switch (input.analysisType) {
-          case "spatial_extent": {
-            const geomCol = sanitizeIdentifier(input.geometryColumn);
-            const srcTable = sanitizeIdentifier(input.sourceTable);
-            query = `SELECT
-              MbrMinX(Extent(${geomCol})) as min_x,
-              MbrMinY(Extent(${geomCol})) as min_y,
-              MbrMaxX(Extent(${geomCol})) as max_x,
-              MbrMaxY(Extent(${geomCol})) as max_y,
-              COUNT(*) as feature_count
-            FROM ${srcTable}`;
-            break;
-          }
-
-          case "nearest_neighbor": {
-            if (!input.targetTable) {
-              return {
-                success: false,
-                error:
-                  "Missing required parameter 'targetTable' for nearest neighbor analysis",
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-            const geomCol = sanitizeIdentifier(input.geometryColumn);
-            const srcTable = sanitizeIdentifier(input.sourceTable);
-            const tgtTable = sanitizeIdentifier(input.targetTable);
-            // Exclude self-matches when tables are the same and excludeSelf is true
-            const sameTable = input.sourceTable === input.targetTable;
-            const selfFilter =
-              sameTable && input.excludeSelf ? "WHERE s.id != t.id" : "";
-            // Conditionally include WKT geometry based on includeGeometry param
-            const geomColumns = input.includeGeometry
-              ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${geomCol}) as target_geom`
-              : "";
-            query = `SELECT
-              s.id as source_id, t.id as target_id,
-              ST_Distance(s.${geomCol}, t.${geomCol}) as distance${geomColumns}
-            FROM ${srcTable} s, ${tgtTable} t
-            ${selfFilter}
-            ORDER BY distance LIMIT ${input.limit}`;
-            break;
-          }
-
-          case "point_in_polygon": {
-            if (!input.targetTable) {
-              return {
-                success: false,
-                error:
-                  "Missing required parameter 'targetTable' for point in polygon analysis",
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-            const geomCol = sanitizeIdentifier(input.geometryColumn);
-            const srcTable = sanitizeIdentifier(input.sourceTable);
-            const tgtTable = sanitizeIdentifier(input.targetTable);
-            // Conditionally include WKT geometry based on includeGeometry param
-            const geomCols = input.includeGeometry
-              ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${geomCol}) as target_geom`
-              : "";
-            query = `SELECT
-              s.id as source_id, t.id as target_id${geomCols}
-            FROM ${srcTable} s, ${tgtTable} t
-            WHERE ST_Within(s.${geomCol}, t.${geomCol})
-            LIMIT ${input.limit}`;
-            break;
-          }
-
-          case "distance_matrix": {
-            const dmTarget = input.targetTable ?? input.sourceTable;
-            const dmSameTable = dmTarget === input.sourceTable;
-            const dmFilter = dmSameTable ? "WHERE a.id < b.id" : "";
-            const geomCol = sanitizeIdentifier(input.geometryColumn);
-            const srcTable = sanitizeIdentifier(input.sourceTable);
-            const dmTgtTable = sanitizeIdentifier(dmTarget);
-            query = `SELECT a.id as id1, b.id as id2,
-              ST_Distance(a.${geomCol}, b.${geomCol}) as distance
-            FROM ${srcTable} a, ${dmTgtTable} b
-            ${dmFilter}
-            ORDER BY distance LIMIT ${input.limit}`;
-            break;
-          }
-
-          default:
-            // Unreachable — handler-level validation above catches invalid values
-            query = "SELECT 1";
-        }
-
-        const result = await adapter.executeReadQuery(query, queryParams);
-
-        return {
-          success: true,
-          analysisType: input.analysisType,
-          rowCount: result.rows?.length ?? 0,
-          results: result.rows,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Geometry transformation operations
- */
-export function createGeometryTransformTool(
-  adapter: NativeSqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_spatialite_transform",
-    description:
-      "Perform geometry operations: buffer, intersection, union, centroid, simplify.",
-    group: "geo",
-    inputSchema: GeometryTransformSchema,
-    outputSchema: SpatialiteTransformOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("SpatiaLite Transform"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      try {
-        const input = GeometryTransformSchema.parse(params);
-
-        ensureSpatialite(adapter);
-
-        // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
-        if (
-          !(VALID_OPERATIONS as readonly string[]).includes(input.operation)
-        ) {
-          return {
-            success: false,
-            error: `Invalid operation: '${input.operation}'. Must be one of: ${VALID_OPERATIONS.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
-
-        // M-1b: Use parameterized queries for WKT geometry strings (CWE-89 remediation)
-        let query: string;
-
-        switch (input.operation) {
-          case "buffer": {
-            const bufferGeom = `Buffer(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
-            // Auto-simplify buffer output with adaptive tolerance based on buffer distance
-            // Tolerance scales with distance (1% of buffer distance) for effective vertex reduction
-            // Use simplifyTolerance: 0 to disable, or specify custom tolerance
-            const defaultTolerance = Math.max(0.0001, input.distance * 0.01);
-            const tolerance = input.simplifyTolerance ?? defaultTolerance;
-            const finalGeom =
-              tolerance > 0
-                ? `Simplify(${bufferGeom}, ${String(tolerance)})`
-                : bufferGeom;
-            query = `SELECT AsText(${finalGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid, input.distance);
-            break;
-          }
-
-          case "intersection": {
-            const intersectionGeom = `Intersection(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
-            query = `SELECT AsText(${intersectionGeom}) as result`;
-            queryParams.push(
-              input.geometry1,
-              input.srid,
-              input.geometry2,
-              input.srid,
-            );
-            break;
-          }
-
-          case "union": {
-            const unionGeom = `GUnion(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
-            query = `SELECT AsText(${unionGeom}) as result`;
-            queryParams.push(
-              input.geometry1,
-              input.srid,
-              input.geometry2,
-              input.srid,
-            );
-            break;
-          }
-
-          case "difference": {
-            const differenceGeom = `Difference(GeomFromText(?, CAST(? AS INTEGER)), GeomFromText(?, CAST(? AS INTEGER)))`;
-            query = `SELECT AsText(${differenceGeom}) as result`;
-            queryParams.push(
-              input.geometry1,
-              input.srid,
-              input.geometry2,
-              input.srid,
-            );
-            break;
-          }
-
-          case "centroid": {
-            const centroidGeom = `Centroid(GeomFromText(?, CAST(? AS INTEGER)))`;
-            query = `SELECT AsText(${centroidGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid);
-            break;
-          }
-
-          case "envelope": {
-            const envelopeGeom = `Envelope(GeomFromText(?, CAST(? AS INTEGER)))`;
-            query = `SELECT AsText(${envelopeGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid);
-            break;
-          }
-
-          case "simplify": {
-            const simplifyGeom = `Simplify(GeomFromText(?, CAST(? AS INTEGER)), ?)`;
-            query = `SELECT AsText(${simplifyGeom}) as result`;
-            queryParams.push(input.geometry1, input.srid, input.distance);
-            break;
-          }
-
-          default:
-            // Unreachable — handler-level validation above catches invalid values
-            query = "SELECT 1";
-        }
-
-        const result = await adapter.executeReadQuery(query, queryParams);
-        const wktResult = result.rows?.[0]?.["result"] as string | undefined;
-
-        // Check for null result indicating invalid geometry input
-        if (wktResult === null || wktResult === undefined) {
-          return {
-            success: false,
-            error: `Invalid geometry: '${input.geometry1}' could not be parsed as WKT`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        return {
-          success: true,
-          operation: input.operation,
-          result: wktResult,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Import spatial data
- */
-export function createSpatialImportTool(
-  adapter: NativeSqliteAdapter,
-): ToolDefinition {
-  return {
-    name: "sqlite_spatialite_import",
-    description:
-      "Import geometry data from WKT or GeoJSON into a spatial table.",
-    group: "geo",
-    inputSchema: SpatialImportSchema,
-    outputSchema: SpatialiteImportOutputSchema,
-    requiredScopes: ["write"],
-    annotations: writeFs("SpatiaLite Import"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = SpatialImportSchema.parse(params);
-
-        ensureSpatialite(adapter);
-
-        // Handler-level enum validation (schema uses z.string() to avoid SDK raw MCP errors)
-        if (!(VALID_FORMATS as readonly string[]).includes(input.format)) {
-          return {
-            success: false,
-            error: `Invalid format: '${input.format}'. Must be one of: ${VALID_FORMATS.join(", ")}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            recoverable: false,
-          };
-        }
-
-        // Use canonical identifier validation (CWE-89 remediation)
-        try {
-          validateIdentifier(input.tableName);
-        } catch {
-          return {
-            success: false,
-            error: `Invalid table name: '${input.tableName}'`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        // M-1b: Use parameterized queries for all user data (CWE-89 remediation)
-        let wkt: string;
-        if (input.format === "geojson") {
-          // Parse GeoJSON and convert with SRID
-          try {
-            // Validate JSON to ensure it's valid GeoJSON
-            JSON.parse(input.data);
-
-            // Validate GeoJSON by attempting to parse it in SQLite
-            const geojsonCheck = await adapter.executeReadQuery(
-              `SELECT ST_IsValid(GeomFromGeoJSON(?)) as valid`,
-              [input.data],
-            );
-            const isValid = geojsonCheck.rows?.[0]?.["valid"];
-            if (isValid !== 1) {
-              return {
-                success: false,
-                error: `Invalid GeoJSON geometry: could not be parsed by SpatiaLite (must be a valid Geometry object)`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-
-            // Build INSERT with parameterized values
-            // Use SetSRID(GeomFromGeoJSON(...), srid) to ensure SRID is set correctly
-            const columns = ["geom"];
-            const placeholders = [`SetSRID(GeomFromGeoJSON(?), ?)`];
-            const insertParams: unknown[] = [input.data, input.srid];
-
-            if (input.additionalData) {
-              for (const [key, value] of Object.entries(input.additionalData)) {
-                if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
-                  return {
-                    success: false,
-                    error: `Invalid column name: '${key}'`,
-                    code: "VALIDATION_ERROR",
-                    category: "validation" as const,
-                    recoverable: false,
-                  };
-                }
-                columns.push(sanitizeIdentifier(key));
-                placeholders.push("?");
-                insertParams.push(value);
-              }
-            }
-
-            const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-            const insertResult = await adapter.executeWriteQuery(
-              sql,
-              insertParams,
-            );
-            return {
-              success: true,
-              message: "GeoJSON geometry imported",
-              rowsAffected: insertResult.rowsAffected ?? 1,
-            };
-          } catch (e) {
-            return {
-              success: false,
-              error: `Invalid GeoJSON: ${e instanceof Error ? e.message : String(e)}`,
-              code: "VALIDATION_ERROR",
-              category: "validation" as const,
-              recoverable: false,
-            };
-          }
-        } else {
-          wkt = input.data;
-        }
-
-        // Validate WKT by attempting to parse it
-        const wktCheck = await adapter.executeReadQuery(
-          `SELECT ST_IsValid(GeomFromText(?, CAST(? AS INTEGER))) as valid`,
-          [wkt, input.srid],
-        );
-        const isValid = wktCheck.rows?.[0]?.["valid"];
-        if (isValid !== 1) {
-          return {
-            success: false,
-            error: `Invalid WKT geometry: '${wkt}' could not be parsed`,
-            code: "VALIDATION_ERROR",
-            category: "validation" as const,
-            recoverable: false,
-          };
-        }
-
-        // Build INSERT with parameterized values
-        const columns = ["geom"];
-        const placeholders = [`GeomFromText(?, CAST(? AS INTEGER))`];
-        const insertParams: unknown[] = [wkt, input.srid];
-
-        if (input.additionalData) {
-          for (const [key, value] of Object.entries(input.additionalData)) {
-            if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
-              return {
-                success: false,
-                error: `Invalid column name: '${key}'`,
-                code: "VALIDATION_ERROR",
-                category: "validation" as const,
-                recoverable: false,
-              };
-            }
-            columns.push(sanitizeIdentifier(key));
-            placeholders.push("?");
-            insertParams.push(value);
-          }
-        }
-
-        const sql = `INSERT INTO ${sanitizeIdentifier(input.tableName)} (${columns.join(", ")}) VALUES (${placeholders.join(", ")})`;
-        const insertResult = await adapter.executeWriteQuery(sql, insertParams);
-
-        return {
-          success: true,
-          message: "WKT geometry imported",
-          rowsAffected: insertResult.rowsAffected ?? 1,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, _context: RequestContext) =>
+      handleSpatialAnalysis(adapter, params, _context),
   };
 }

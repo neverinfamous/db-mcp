@@ -18,6 +18,7 @@ import {
   JwksFetchError,
 } from "./errors.js";
 import { parseScopes } from "./scopes/index.js";
+import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
 import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 
@@ -58,15 +59,19 @@ export class TokenValidator {
     // F-5: Reject non-HTTPS JWKS URIs in production to prevent MITM
     // Allow http:// only with explicit ALLOW_HTTP_JWKS=true flag to prevent
     // accidental bypasses if NODE_ENV=development leaks into production.
-    if (
-      config.jwksUri &&
-      !config.jwksUri.startsWith("https://") &&
-      process.env["ALLOW_HTTP_JWKS"] !== "true"
-    ) {
-      const url = new URL(config.jwksUri);
-      const isLocalDev =
-        url.hostname === "localhost" || url.hostname === "127.0.0.1";
-      if (!isLocalDev) {
+    if (config.jwksUri && process.env["ALLOW_HTTP_JWKS"] !== "true") {
+      let url: URL;
+      try {
+        url = new URL(config.jwksUri);
+      } catch {
+        throw new ConfigurationError(
+          `Security: Invalid JWKS URI: ${config.jwksUri}.`,
+        );
+      }
+      if (
+        url.protocol !== "https:" &&
+        (url.protocol !== "http:" || !isLoopbackHost(url.hostname))
+      ) {
         throw new ConfigurationError(
           `Security: JWKS URI must use HTTPS in production. ` +
             `Got: ${config.jwksUri}. ` +
@@ -110,7 +115,7 @@ export class TokenValidator {
       // Extract and normalize claims
       const claims = this.extractClaims(payload);
 
-      logger.info(`Token validated for subject: ${claims.sub}`, {
+      logger.debug(`Token validated for subject: ${claims.sub}`, {
         code: "AUTH_TOKEN_VALID",
         sub: claims.sub,
         scopes: claims.scopes.length,
@@ -140,10 +145,18 @@ export class TokenValidator {
     });
 
     try {
-      // Create JWKS remote key set
-      this.jwks = jose.createRemoteJWKSet(new URL(this.jwksUri), {
+      const parsedJwks = new URL(this.jwksUri);
+      const isConfiguredLoopback = isLoopbackHost(parsedJwks.hostname);
+      const allowLoopback = isConfiguredLoopback;
+
+      // Create JWKS remote key set with SSRF-guarded fetch
+      this.jwks = jose.createRemoteJWKSet(parsedJwks, {
         cooldownDuration: 30000, // 30 seconds between retries
         cacheMaxAge: this.jwksCacheTtl * 1000,
+        [jose.customFetch]: createSsrfSafeFetch({
+          allowLoopback,
+          allowHttp: process.env["ALLOW_HTTP_JWKS"] === "true",
+        }),
       });
 
       this.jwksExpiry = Date.now() + this.jwksCacheTtl * 1000;
@@ -201,19 +214,51 @@ export class TokenValidator {
       }
     }
 
+    if (
+      typeof safePayload.exp !== "number" ||
+      !Number.isFinite(safePayload.exp) ||
+      safePayload.exp <= 0
+    ) {
+      throw new InvalidTokenError(
+        "Token is missing a valid expiration (exp) claim",
+      );
+    }
+
+    const rawSub =
+      typeof safePayload.sub === "string" && safePayload.sub.trim().length > 0
+        ? safePayload.sub
+        : undefined;
+    const clientId =
+      typeof safePayload["client_id"] === "string" &&
+      safePayload["client_id"].trim().length > 0
+        ? safePayload["client_id"]
+        : undefined;
+    const azp =
+      typeof safePayload["azp"] === "string" &&
+      safePayload["azp"].trim().length > 0
+        ? safePayload["azp"]
+        : undefined;
+    const principalSub =
+      rawSub ??
+      (clientId !== undefined
+        ? `client:${clientId}`
+        : azp !== undefined
+          ? `azp:${azp}`
+          : "unknown");
+
     return {
       // Include all other claims (prototype-polluting keys filtered above)
       ...safePayload,
       // Explicitly set authoritative fields last to prevent override via safePayload
-      sub: safePayload.sub ?? "unknown",
+      sub: principalSub,
       scopes,
-      exp: safePayload.exp ?? 0,
+      exp: safePayload.exp,
       iat: safePayload.iat ?? 0,
       iss: safePayload.iss,
       aud: safePayload.aud,
       nbf: safePayload.nbf ?? undefined,
       jti: safePayload.jti,
-      client_id: safePayload["client_id"] as string | undefined,
+      client_id: clientId,
     };
   }
 
@@ -221,6 +266,19 @@ export class TokenValidator {
    * Handle validation errors and convert to TokenValidationResult
    */
   private handleValidationError(error: unknown): TokenValidationResult {
+    if (error instanceof InvalidTokenError) {
+      logger.warning(`Token invalid: ${error.message}`, {
+        code: ERROR_CODES.AUTH.TOKEN_INVALID.full,
+        error,
+      });
+
+      return {
+        valid: false,
+        error: error.message,
+        errorCode: ERROR_CODES.AUTH.TOKEN_INVALID.full,
+      };
+    }
+
     // Handle jose-specific errors
     if (error instanceof jose.errors.JWTExpired) {
       logger.warning("Token has expired", {

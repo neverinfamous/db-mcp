@@ -1,151 +1,154 @@
-import { euclideanDistance, dotProduct, cosineSimilarity } from "./helpers.js";
-import { normalizeVector, parseVector } from "./helpers.js";
 /**
  * Vector Metadata Tool Implementations
  *
  * Count, stats, dimensions, normalize, and distance tools.
  */
 
+import {
+  euclideanDistance,
+  dotProduct,
+  cosineSimilarity,
+  normalizeVector,
+  vectorMagnitude,
+} from "./helpers.js";
+import { validateDimensions } from "./storage.js";
+import { resolveVectorMetadataTarget } from "./metadata-target.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
+import { unquoteIdentifier } from "../../../../utils/index.js";
 import {
-  VectorCountOutputSchema,
-  VectorStatsOutputSchema,
+  type ErrorResponse,
+  formatHandlerError,
+  ValidationError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import {
   VectorDimensionsOutputSchema,
   VectorNormalizeOutputSchema,
   VectorDistanceOutputSchema,
-} from "../../schemas/vector.js";
-import {
   VectorNormalizeSchema,
+  VectorNormalizeValidationSchema,
+  VectorNormalizeDirectValidationSchema,
   VectorDistanceSchema,
-  VectorCountSchema,
-  VectorStatsSchema,
+  VectorDistanceValidationSchema,
+  VectorDistanceDirectValidationSchema,
   VectorDimensionsSchema,
+  VectorDimensionsValidationSchema,
+  VectorDimensionsDirectValidationSchema,
+  VECTOR_DIMENSIONS_ALIASES,
+  extractDirectExplicitVectorSchema,
+  extractExplicitVectorSchema,
 } from "../../schemas/vector.js";
+import { unwrapVectorTupleOrMapParams } from "../../schemas/vector/helpers-unwrap.js";
+import { resolveVectorDatabaseNotFound } from "./table-resolution.js";
 
-/**
- * Count vectors
- */
-export function createVectorCountTool(adapter: SqliteAdapter): ToolDefinition {
+export {
+  createVectorCountTool,
+  createVectorStatsTool,
+} from "./metadata-table-tools.js";
+
+async function executeVectorDimensionsQuery(
+  adapter: SqliteAdapter,
+  input: ReturnType<typeof VectorDimensionsValidationSchema.parse>,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const {
+    resolvedTable,
+    rawVectorCol: resolvedRawCol,
+    pragmaRows,
+  } = await resolveVectorMetadataTarget(
+    adapter,
+    input.table,
+    input.vectorColumn,
+    "vector",
+    isCodeMode,
+  );
+  const rawVectorCol = resolvedRawCol ?? unquoteIdentifier(input.vectorColumn);
+
+  if (!pragmaRows || pragmaRows.length === 0) {
+    throw new ResourceNotFoundError(
+      `Table '${input.table}' not found`,
+      "TABLE_NOT_FOUND",
+      { resourceType: "table", resourceName: input.table },
+    );
+  }
+
+  const colExists = pragmaRows.some(
+    (r: unknown) =>
+      typeof r === "object" &&
+      r !== null &&
+      "name" in r &&
+      typeof r.name === "string" &&
+      r.name.toLowerCase() === rawVectorCol.toLowerCase(),
+  );
+  if (!colExists) {
+    throw new ResourceNotFoundError(
+      `Column '${rawVectorCol}' not found in table '${resolvedTable.table}'`,
+      "COLUMN_NOT_FOUND",
+      { resourceType: "column", resourceName: rawVectorCol },
+    );
+  }
+
+  const { expectedDims, uniform } = await validateDimensions(
+    adapter,
+    resolvedTable.table,
+    resolvedTable.safeTable,
+    rawVectorCol,
+  );
+
+  if (expectedDims === undefined) {
+    if (uniform === false) {
+      return {
+        success: true,
+        dimensions: null,
+        message: "Vectors found but they have mixed dimensions",
+      };
+    }
+    return {
+      success: true,
+      dimensions: null,
+      message: "No vectors found and no default dimensions specified in schema",
+    };
+  }
+
   return {
-    name: "sqlite_vector_count",
-    description: "Count vectors in a table.",
-    group: "vector",
-    inputSchema: VectorCountSchema,
-    outputSchema: VectorCountOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Count Vectors"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      try {
-        const input = VectorCountSchema.parse(params);
-
-        // Validate and quote table name
-        const table = sanitizeIdentifier(input.table);
-
-        let sql = `SELECT COUNT(*) as count FROM ${table}`;
-        if (input.dimensions !== undefined) {
-          sql += ` WHERE dimensions = ${input.dimensions}`;
-        }
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        return {
-          success: true,
-          count: result.rows?.[0]?.["count"] ?? 0,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    success: true,
+    dimensions: expectedDims,
   };
 }
 
-/**
- * Vector statistics
- */
-export function createVectorStatsTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_vector_stats",
-    description: "Get statistics about vectors in a table.",
-    group: "vector",
-    inputSchema: VectorStatsSchema,
-    outputSchema: VectorStatsOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Vector Stats"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = VectorStatsSchema.parse(params);
-        const queryParams: unknown[] = [];
-
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
-
-        // Get sample of vectors
-        const sql = `SELECT ${vectorColumn} FROM ${table} LIMIT ${input.sampleSize}`;
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const vectors: number[][] = [];
-        const rows = result.rows ?? [];
-
-        for (let i = 0; i < rows.length; i++) {
-          if (i > 0 && i % 500 === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          }
-
-          try {
-            const row = rows[i];
-            if (row) {
-              vectors.push(parseVector(row[input.vectorColumn]));
-            }
-          } catch {
-            // Skip invalid vectors
-          }
-        }
-
-        if (vectors.length === 0) {
-          return {
-            success: true,
-            sampleSize: 0,
-            message: "No valid vectors found",
-          };
-        }
-
-        const firstVector = vectors[0];
-        if (!firstVector) {
-          return {
-            success: true,
-            sampleSize: 0,
-            message: "No valid vectors found",
-          };
-        }
-
-        const dimensions = firstVector.length;
-        const magnitudes = vectors.map((v) =>
-          Math.sqrt(v.reduce((s, x) => s + x * x, 0)),
-        );
-
-        return {
-          success: true,
-          sampleSize: vectors.length,
-          dimensions,
-          magnitudeStats: {
-            min: Math.min(...magnitudes),
-            max: Math.max(...magnitudes),
-            avg: magnitudes.reduce((s, m) => s + m, 0) / magnitudes.length,
-          },
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
+async function handleVectorDimensions(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  const explicitSchema = isCodeMode
+    ? extractExplicitVectorSchema(
+        params,
+        (input) => unwrapVectorTupleOrMapParams(input, "dimensions", "table"),
+        VECTOR_DIMENSIONS_ALIASES,
+        true,
+      )
+    : extractDirectExplicitVectorSchema(params);
+  try {
+    const input = (
+      isCodeMode
+        ? VectorDimensionsValidationSchema
+        : VectorDimensionsDirectValidationSchema
+    ).parse(params);
+    return await executeVectorDimensionsQuery(adapter, input, isCodeMode);
+  } catch (error: unknown) {
+    return await resolveVectorDatabaseNotFound(
+      adapter,
+      explicitSchema,
+      error,
+    );
+  }
 }
 
 /**
@@ -162,44 +165,8 @@ export function createVectorDimensionsTool(
     outputSchema: VectorDimensionsOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Dimensions"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = VectorDimensionsSchema.parse(params);
-        const queryParams: unknown[] = [];
-
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
-
-        const sql = `SELECT ${vectorColumn} FROM ${table} LIMIT 1`;
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        if (!result.rows || result.rows.length === 0) {
-          return {
-            success: true,
-            dimensions: null,
-            message: "No vectors found",
-          };
-        }
-
-        const firstRow = result.rows[0];
-        if (!firstRow) {
-          return {
-            success: true,
-            dimensions: null,
-            message: "No vectors found",
-          };
-        }
-        const vector = parseVector(firstRow[input.vectorColumn]);
-
-        return {
-          success: true,
-          dimensions: vector.length,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleVectorDimensions(adapter, params, context),
   };
 }
 
@@ -215,10 +182,14 @@ export function createVectorNormalizeTool(): ToolDefinition {
     outputSchema: VectorNormalizeOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Normalize Vector"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = VectorNormalizeSchema.parse(params);
-        //       const queryParams: unknown[] = [];
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? VectorNormalizeValidationSchema
+            : VectorNormalizeDirectValidationSchema
+        ).parse(params);
 
         if (input.vector.length === 0) {
           throw new ValidationError(
@@ -228,14 +199,15 @@ export function createVectorNormalizeTool(): ToolDefinition {
 
         const normalized = normalizeVector(input.vector);
 
-        return Promise.resolve({
+        const originalMagnitude = vectorMagnitude(input.vector);
+        const result = {
           success: true,
           original: input.vector,
           normalized,
-          originalMagnitude: Math.sqrt(
-            input.vector.reduce((s, x) => s + x * x, 0),
-          ),
-        });
+          ...(Number.isFinite(originalMagnitude) ? { originalMagnitude } : {}),
+        };
+
+        return Promise.resolve(result);
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));
       }
@@ -255,10 +227,14 @@ export function createVectorDistanceTool(): ToolDefinition {
     outputSchema: VectorDistanceOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Vector Distance"),
-    handler: (params: unknown, _context: RequestContext) => {
+    handler: (params: unknown, context: RequestContext) => {
       try {
-        const input = VectorDistanceSchema.parse(params);
-        //       const queryParams: unknown[] = [];
+        const isCodeMode = context.isCodeMode === true;
+        const input = (
+          isCodeMode
+            ? VectorDistanceValidationSchema
+            : VectorDistanceDirectValidationSchema
+        ).parse(params);
 
         if (input.vector1.length === 0 || input.vector2.length === 0) {
           throw new ValidationError(
@@ -280,17 +256,27 @@ export function createVectorDistanceTool(): ToolDefinition {
             break;
           case "cosine":
             result = 1 - cosineSimilarity(input.vector1, input.vector2);
+            if (result < 0 || Object.is(result, -0) || result <= 1e-9) {
+              result = 0;
+            } else if (Math.abs(result - 2) <= 1e-9) {
+              result = 2;
+            } else if (Math.abs(result - 1) <= 1e-12) {
+              result = 1;
+            }
             break;
-          default:
-            throw new ValidationError(
-              `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`
-            );
+        }
+
+        if (!Number.isFinite(result)) {
+          throw new ValidationError(
+            "Distance calculation resulted in a non-finite value (e.g. overflow)",
+            "VECTOR_CALCULATION_ERROR",
+          );
         }
 
         return Promise.resolve({
           success: true,
           metric: input.metric,
-          distance: Math.round(result * 10000) / 10000,
+          distance: result,
         });
       } catch (error: unknown) {
         return Promise.resolve(formatHandlerError(error));

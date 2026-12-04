@@ -45,13 +45,13 @@ test.describe("OAuth 2.1 Discovery", () => {
       );
     });
 
-    test.afterAll(() => {
-      stopServer(OAUTH_PORT);
+    test.afterAll(async () => {
+      await stopServer(OAUTH_PORT);
     });
 
     test("/.well-known/oauth-protected-resource should return RFC 9728 metadata", async () => {
       const response = await fetch(
-        `http://localhost:${OAUTH_PORT}/.well-known/oauth-protected-resource`,
+        `http://127.0.0.1:${OAUTH_PORT}/.well-known/oauth-protected-resource`,
       );
 
       expect(response.status).toBe(200);
@@ -73,7 +73,7 @@ test.describe("OAuth 2.1 Discovery", () => {
 
     test("/.well-known/oauth-protected-resource should include scopes", async () => {
       const response = await fetch(
-        `http://localhost:${OAUTH_PORT}/.well-known/oauth-protected-resource`,
+        `http://127.0.0.1:${OAUTH_PORT}/.well-known/oauth-protected-resource`,
       );
 
       const body = (await response.json()) as Record<string, unknown>;
@@ -89,7 +89,7 @@ test.describe("OAuth 2.1 Discovery", () => {
 
     test("MCP endpoints should require authentication with OAuth enabled", async () => {
       // POST to /mcp without a token should be rejected
-      const response = await fetch(`http://localhost:${OAUTH_PORT}/mcp`, {
+      const response = await fetch(`http://127.0.0.1:${OAUTH_PORT}/mcp`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

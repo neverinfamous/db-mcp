@@ -4,6 +4,38 @@
 
 export type ContentType = "json" | "sql" | "text";
 
+const precomputedTokenEstimates = new WeakMap<object, number>();
+
+/** Cache a precomputed output token estimate keyed by response object identity. */
+export function recordPrecomputedTokenEstimate(
+  target: object,
+  estimate: number,
+): void {
+  precomputedTokenEstimates.set(target, estimate);
+}
+
+/** Retrieve a previously recorded output token estimate for a response object. */
+export function getPrecomputedTokenEstimate(
+  target: object,
+): number | undefined {
+  return precomputedTokenEstimates.get(target);
+}
+
+/** Patch a trailing `"tokenEstimate":0` (or `": 0"`) placeholder in one serialization pass. */
+export function replaceTrailingTokenEstimate(
+  serialized: string,
+  placeholder: string,
+  replacement: string,
+): string {
+  const idx = serialized.lastIndexOf(placeholder);
+  if (idx === -1) return serialized;
+  return (
+    serialized.slice(0, idx) +
+    replacement +
+    serialized.slice(idx + placeholder.length)
+  );
+}
+
 /**
  * Estimates the number of tokens in a given string based on its content type.
  * Replaces the naive Math.ceil(length / 4) heuristic which significantly

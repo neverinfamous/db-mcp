@@ -13,15 +13,15 @@ import { test, expect } from "@playwright/test";
 import { startServer, stopServer } from "./helpers.js";
 
 const STREAM_PORT = 3004;
-const STREAM_BASE = `http://localhost:${STREAM_PORT}`;
+const STREAM_BASE = `http://127.0.0.1:${STREAM_PORT}`;
 
 test.describe("HTTP/SSE Streaming", () => {
   test.beforeAll(async () => {
     await startServer(STREAM_PORT, [], "streaming");
   });
 
-  test.afterAll(() => {
-    stopServer(STREAM_PORT);
+  test.afterAll(async () => {
+    await stopServer(STREAM_PORT);
   });
 
   test.describe("Streamable HTTP (GET /mcp)", () => {
@@ -54,12 +54,12 @@ test.describe("HTTP/SSE Streaming", () => {
       const sessionId = initResponse.headers.get("mcp-session-id");
       expect(sessionId).toBeDefined();
 
-      // Open SSE stream with session ID — use raw fetch with AbortController
+      // Open SSE stream with session ID — verify 200 SSE headers, then abort stream cleanly
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 3000);
-
+      let sseResponse: Response | undefined;
       try {
-        const sseResponse = await fetch(`${STREAM_BASE}/mcp`, {
+        sseResponse = await fetch(`${STREAM_BASE}/mcp`, {
           headers: {
             "mcp-session-id": sessionId!,
             Accept: "text/event-stream",
@@ -67,57 +67,17 @@ test.describe("HTTP/SSE Streaming", () => {
           signal: controller.signal,
         });
 
-        // Server should accept the SSE connection
         expect(sseResponse.status).toBe(200);
         expect(sseResponse.headers.get("content-type")).toContain(
           "text/event-stream",
         );
-      } catch (error) {
-        // AbortError is expected when we timeout the long-lived SSE stream
-        if (error instanceof Error && error.name !== "AbortError") {
-          throw error;
-        }
       } finally {
         clearTimeout(timeout);
+        controller.abort();
+        await sseResponse?.body?.cancel().catch(() => {});
       }
     });
   });
 
-  test.describe("Legacy SSE (GET /sse)", () => {
-    test("should return text/event-stream from /sse endpoint", async () => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
 
-      try {
-        const response = await fetch(`${STREAM_BASE}/sse`, {
-          headers: { Accept: "text/event-stream" },
-          signal: controller.signal,
-        });
-
-        expect(response.status).toBe(200);
-        expect(response.headers.get("content-type")).toContain(
-          "text/event-stream",
-        );
-
-        // Read the first chunk of SSE data — should contain the endpoint event
-        const reader = response.body!.getReader();
-        const decoder = new TextDecoder();
-
-        const { value } = await reader.read();
-        const text = decoder.decode(value);
-
-        // Legacy SSE sends an 'endpoint' event with the message URL
-        expect(text).toContain("event: endpoint");
-        expect(text).toContain("/messages?sessionId=");
-
-        reader.releaseLock();
-      } catch (error) {
-        if (error instanceof Error && error.name !== "AbortError") {
-          throw error;
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-    });
-  });
 });

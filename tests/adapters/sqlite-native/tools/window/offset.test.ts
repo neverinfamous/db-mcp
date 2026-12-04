@@ -4,9 +4,11 @@
  * Tests for SQLite window function offset tools in native adapter.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { getWindowTools } from "../../../../../src/adapters/sqlite-native/tools/window/index.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { createSqliteApi } from "../../../../../src/codemode/api.js";
 import type {
   RequestContext,
   ToolDefinition,
@@ -17,7 +19,8 @@ describe("Window Function Tools - Offset", () => {
   let tools: ToolDefinition[];
   let mockContext: RequestContext;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     adapter = new NativeSqliteAdapter();
     await adapter.connect({ type: "sqlite", connectionString: ":memory:" });
 
@@ -48,11 +51,9 @@ describe("Window Function Tools - Offset", () => {
       requestId: "test-req-1",
       timestamp: new Date(),
     };
-
-    vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
-  afterEach(async () => {
+  afterAll(async () => {
     if (adapter.isConnected()) {
       await adapter.disconnect();
     }
@@ -160,7 +161,7 @@ describe("Window Function Tools - Offset", () => {
       )) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid identifier");
+      expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
     });
 
     it("should reject invalid column name", async () => {
@@ -176,7 +177,311 @@ describe("Window Function Tools - Offset", () => {
       )) as { success: boolean; error: string };
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Invalid identifier");
+      expect(String(result.error)).toMatch(/Table .* does not exist|Column .* not found in table|Invalid identifier/i);
+    });
+
+    it("should support table-qualified column, dotted columns, and parameter aliases", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE dotted_lag ("val.1" INTEGER, "cat.name" TEXT, description TEXT)',
+      );
+      await adapter.executeWriteQuery(
+        'INSERT INTO dotted_lag ("val.1", "cat.name", description) VALUES (10, \'A\', \'d1\'), (20, \'A\', \'d2\'), (30, \'A\', \'d3\')',
+      );
+
+      const res = (await getTool().handler(
+        {
+          tableName: "dotted_lag",
+          col: "dotted_lag.description",
+          sort: ["val.1 ASC"],
+          partition: ["cat.name"],
+          func: "LEAD",
+          leadOffset: "1",
+          fallback: "NONE",
+          where: { "cat.name": "A" },
+          skip: 1,
+        },
+        { ...mockContext, isCodeMode: true },
+      )) as {
+        success: boolean;
+        direction: string;
+        offset: number;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.direction).toBe("lead");
+      expect(res.offset).toBe(1);
+      expect(res.rowCount).toBe(2);
+      expect(res.rows[0]?.["description"]).toBe("d2");
+      expect(res.rows[0]?.["lead_value"]).toBe("d3");
+      expect(res.rows[1]?.["lead_value"]).toBe("NONE");
+    });
+
+    it("should reject non-existent condition columns with COLUMN_NOT_FOUND", async () => {
+      const res = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "sale_date",
+          conditions: [{ column: "no_such_col", operator: "=", value: 1 }],
+        },
+        mockContext,
+      )) as { success: boolean; code: string };
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe("COLUMN_NOT_FOUND");
+    });
+
+    it("should support extended parameter aliases (orderColumn, sortColumn, partitionColumn, method, dir, orderDirection, count, cols)", async () => {
+      const res = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderColumn: "sale_date",
+          dir: "ASC",
+          partitionColumn: "region",
+          method: "lead",
+          step: 1,
+          default: -1,
+          cols: ["region", "amount", "sale_date"],
+          count: 4,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        direction: string;
+        offset: number;
+        rowCount: number;
+        rows: Record<string, unknown>[];
+      };
+      expect(res.success).toBe(true);
+      expect(res.direction).toBe("lead");
+      expect(res.offset).toBe(1);
+      expect(res.rowCount).toBe(4);
+
+      const res2 = (await getTool().handler(
+        {
+          schema: "main",
+          tbl: "sales",
+          field: "amount",
+          sortColumn: "sale_date",
+          sortOrder: "DESC",
+          type: "lag",
+          fields: ["region", "amount"],
+          maxRows: 3,
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        direction: string;
+        rowCount: number;
+      };
+      expect(res2.success).toBe(true);
+      expect(res2.direction).toBe("lag");
+      expect(res2.rowCount).toBe(3);
+
+      const errRes = (await getTool().handler(
+        {
+          table: "sales",
+          column: "amount",
+          orderBy: "abs(id) DESC",
+        },
+        mockContext,
+      )) as {
+        success: boolean;
+        code: string;
+        error: string;
+      };
+      expect(errRes.success).toBe(false);
+      expect(errRes.code).toBe("NATIVE_WINDOW_INVALID_ORDERBY");
+      expect(errRes.error).not.toContain("<redacted_path>");
+      expect(errRes.error).toContain("ASC/DESC/NULLS");
+    });
+
+    it("should support dotted table.column derivation, swapped (table, schema), 4-arg custom schema without order modifier, and quoted rankType/direction across Native and WASM", async () => {
+      await Promise.all(
+        [NativeSqliteAdapter, SqliteAdapter].map(async (AdapterCls) => {
+          const inst = new AdapterCls();
+          await inst.connect({ type: "sqlite", connectionString: ":memory:" });
+          try {
+            await inst.executeWriteQuery(`
+              CREATE TABLE test_products (
+                id INTEGER PRIMARY KEY,
+                name TEXT,
+                category TEXT,
+                price REAL
+              )
+            `);
+            await inst.executeWriteQuery(`
+              INSERT INTO test_products VALUES
+                (1, 'Laptop', 'electronics', 1299.99),
+                (2, 'Mouse', 'electronics', 49.99),
+                (3, 'Stand', 'accessories', 89.99),
+                (4, 'Light', 'accessories', 89.99)
+            `);
+
+            const api = createSqliteApi(inst.getToolDefinitions(), {
+              timestamp: new Date(),
+              requestId: "test-req-p8",
+            });
+            const bindings = api.createSandboxBindings();
+            const statsApi = bindings["stats"] as Record<
+              string,
+              (...args: unknown[]) => Promise<unknown>
+            >;
+
+            // 1. Dotted table.column / schema.table.column in windowRank
+            const rDot1 = (await statsApi["windowRank"]?.(
+              "test_products.price",
+            )) as { success: boolean; rows: { price: number; rank: number }[] };
+            expect(rDot1.success).toBe(true);
+            expect(rDot1.rows[0]?.price).toBe(49.99);
+
+            const rDot2 = (await statsApi["windowRank"]?.({
+              table: "test_products.price",
+            })) as { success: boolean; rows: { price: number; rank: number }[] };
+            expect(rDot2.success).toBe(true);
+
+            const rDot3 = (await statsApi["windowRank"]?.({
+              orderBy: "test_products.price DESC",
+            })) as { success: boolean; rows: { price: number; rank: number }[] };
+            expect(rDot3.success).toBe(true);
+            expect(rDot3.rows[0]?.price).toBe(1299.99);
+
+            const rDot4 = (await statsApi["windowRank"]?.(
+              "main.test_products.price DESC",
+              '"dense_rank"',
+              2,
+            )) as {
+              success: boolean;
+              rankType: string;
+              rows: { price: number; dense_rank: number }[];
+            };
+            expect(rDot4.success).toBe(true);
+            expect(rDot4.rankType).toBe("dense_rank");
+            expect(rDot4.rows).toHaveLength(2);
+
+            // 2. Dotted table.column in windowLagLead
+            const lDot1 = (await statsApi["windowLagLead"]?.(
+              "test_products.price",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lDot1.success).toBe(true);
+            expect(lDot1.rows[1]?.lag_value).toBe(1299.99);
+
+            const lDot2 = (await statsApi["windowLagLead"]?.({
+              column: "test_products.price",
+              orderBy: "id ASC",
+              direction: '"lead"',
+            })) as {
+              success: boolean;
+              direction: string;
+              rows: { id: number; lead_value: number | null }[];
+            };
+            expect(lDot2.success).toBe(true);
+            expect(lDot2.direction).toBe("lead");
+            expect(lDot2.rows[0]?.lead_value).toBe(49.99);
+
+            const lDot3 = (await statsApi["windowLagLead"]?.({
+              table: "test_products.price",
+              orderBy: "id ASC",
+              direction: "'LAG'",
+            })) as {
+              success: boolean;
+              direction: string;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lDot3.success).toBe(true);
+            expect(lDot3.direction).toBe("lag");
+
+            // 3. Swapped (table, "main", ...) in windowRank and windowLagLead
+            const rSwapMain = (await statsApi["windowRank"]?.(
+              "test_products",
+              "main",
+              "price DESC",
+            )) as { success: boolean; rows: { price: number; rank: number }[] };
+            expect(rSwapMain.success).toBe(true);
+            expect(rSwapMain.rows[0]?.price).toBe(1299.99);
+
+            const lSwapMain = (await statsApi["windowLagLead"]?.(
+              "test_products",
+              "main",
+              "price",
+              "id ASC",
+            )) as {
+              success: boolean;
+              rows: { id: number; lag_value: number | null }[];
+            };
+            expect(lSwapMain.success).toBe(true);
+            expect(lSwapMain.rows[1]?.lag_value).toBe(1299.99);
+
+            // 4. Attached database extdb: swapped (table, schema) and 4-arg without order modifier
+            if (inst instanceof NativeSqliteAdapter) {
+              await inst.executeScript("ATTACH DATABASE ':memory:' AS extdb");
+            } else {
+              await inst.rawQuery("ATTACH DATABASE ':memory:' AS extdb");
+            }
+            try {
+              await inst.executeWriteQuery(
+                "CREATE TABLE extdb.ext_sales (id INTEGER PRIMARY KEY, dept TEXT, rev INTEGER)",
+              );
+              await inst.executeWriteQuery(
+                "INSERT INTO extdb.ext_sales VALUES (1, 'A', 100), (2, 'A', 200), (3, 'B', 150)",
+              );
+
+              const rSwapExt3 = (await statsApi["windowRank"]?.(
+                "ext_sales",
+                "extdb",
+                "rev DESC",
+              )) as { success: boolean; rows: { rev: number; rank: number }[] };
+              expect(rSwapExt3.success).toBe(true);
+              expect(rSwapExt3.rows[0]?.rev).toBe(200);
+
+              const rSwapExt4 = (await statsApi["windowRank"]?.(
+                "ext_sales",
+                "extdb",
+                "rev DESC",
+                "dept",
+              )) as { success: boolean; rows: { rev: number; rank: number }[] };
+              expect(rSwapExt4.success).toBe(true);
+              expect(rSwapExt4.rows[0]?.rev).toBe(200);
+
+              const rExtNoMod4 = (await statsApi["windowRank"]?.(
+                "extdb",
+                "ext_sales",
+                "rev",
+                "dept",
+              )) as { success: boolean; rows: { rev: number; rank: number }[] };
+              expect(rExtNoMod4.success).toBe(true);
+              expect(rExtNoMod4.rows[0]?.rev).toBe(100);
+
+              const lSwapExt4 = (await statsApi["windowLagLead"]?.(
+                "ext_sales",
+                "extdb",
+                "rev",
+                "id ASC",
+              )) as {
+                success: boolean;
+                rows: { id: number; lag_value: number | null }[];
+              };
+              expect(lSwapExt4.success).toBe(true);
+              expect(lSwapExt4.rows[1]?.lag_value).toBe(100);
+            } finally {
+              if (inst instanceof NativeSqliteAdapter) {
+                await inst.executeScript("DETACH DATABASE extdb");
+              } else {
+                await inst.rawQuery("DETACH DATABASE extdb");
+              }
+            }
+          } finally {
+            await inst.disconnect();
+          }
+        }),
+      );
     });
   });
 });

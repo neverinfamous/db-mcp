@@ -18,9 +18,6 @@ export interface OAuthConfig {
   /** Authorization server URL */
   authorizationServerUrl?: string;
 
-  /** Token validation endpoint */
-  tokenEndpoint?: string;
-
   /** JWKS URI for token verification */
   jwksUri?: string;
 
@@ -113,4 +110,9 @@ export interface RequestContext {
    * Whether the request is originating from Code Mode execution
    */
   isCodeMode?: boolean;
+
+  /**
+   * Whether the request is restricted to read-only operations
+   */
+  readonly?: boolean;
 }

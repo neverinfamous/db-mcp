@@ -21,10 +21,12 @@ vi.mock("jose", async (importOriginal) => {
 });
 
 import * as jose from "jose";
+import * as ssrfGuard from "../../src/auth/jwks-ssrf-guard.js";
 import {
   TokenValidator,
   createTokenValidator,
 } from "../../src/auth/token-validator.js";
+import { ConfigurationError } from "../../src/auth/errors.js";
 import { ERROR_CODES } from "../../src/utils/logger/index.js";
 
 const mockJwtVerify = jose.jwtVerify as unknown as ReturnType<typeof vi.fn>;
@@ -71,6 +73,73 @@ describe("TokenValidator", () => {
         jwksCacheTtl: 1800,
       });
       expect(custom).toBeInstanceOf(TokenValidator);
+    });
+
+    it("should allow configured IPv6 [::1] HTTP and HTTPS localhost JWKS in production", async () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("ALLOW_HTTP_JWKS", "false");
+      try {
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "http://[::1]:8080/.well-known/jwks.json",
+              issuer: "http://[::1]:8080",
+              audience: "db-mcp",
+            }),
+        ).not.toThrow();
+
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "ftp://localhost:8080/.well-known/jwks.json",
+              issuer: "ftp://localhost:8080",
+              audience: "db-mcp",
+            }),
+        ).toThrow(ConfigurationError);
+
+        const httpsLocalValidator = new TokenValidator({
+          jwksUri: "https://localhost:8443/.well-known/jwks.json",
+          issuer: "https://localhost:8443",
+          audience: "db-mcp",
+        });
+        mockJwtVerify.mockResolvedValueOnce({
+          payload: {
+            sub: "user-local",
+            scope: "read",
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            iat: Math.floor(Date.now() / 1000),
+            iss: "https://localhost:8443",
+            aud: "db-mcp",
+          },
+          protectedHeader: { alg: "RS256" },
+        });
+        const res = await httpsLocalValidator.validate("local.jwt.token");
+        expect(res.valid).toBe(true);
+        const jwksOpts = mockCreateRemoteJWKSet.mock.calls.at(-1)?.[1] as
+          | Record<symbol, unknown>
+          | undefined;
+        expect(typeof jwksOpts?.[jose.customFetch]).toBe("function");
+
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "HTTPS://auth.example.com/.well-known/jwks.json",
+              issuer: "https://auth.example.com",
+              audience: "db-mcp",
+            }),
+        ).not.toThrow();
+
+        expect(
+          () =>
+            new TokenValidator({
+              jwksUri: "not-a-valid-url",
+              issuer: "https://auth.example.com",
+              audience: "db-mcp",
+            }),
+        ).toThrow(ConfigurationError);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 
@@ -198,7 +267,7 @@ describe("TokenValidator", () => {
       expect(result.claims?.scopes).toEqual(["read", "full"]);
     });
 
-    it("should default missing claims gracefully", async () => {
+    it("should reject tokens missing a valid exp claim", async () => {
       const payload = {}; // no sub, exp, iat
 
       mockJwtVerify.mockResolvedValueOnce({
@@ -208,11 +277,45 @@ describe("TokenValidator", () => {
 
       const result = await validator.validate("minimal.jwt.token");
 
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("exp");
+    });
+
+    it("should default optional claims when exp is valid", async () => {
+      const futureExp = Math.floor(Date.now() / 1000) + 3600;
+      const payload = { exp: futureExp };
+
+      mockJwtVerify.mockResolvedValueOnce({
+        payload,
+        protectedHeader: { alg: "RS256" },
+      });
+
+      const result = await validator.validate("valid-exp-minimal.jwt.token");
+
       expect(result.valid).toBe(true);
       expect(result.claims?.sub).toBe("unknown");
-      expect(result.claims?.exp).toBe(0);
+      expect(result.claims?.exp).toBe(futureExp);
       expect(result.claims?.iat).toBe(0);
       expect(result.claims?.scopes).toEqual([]);
+    });
+
+    it("isolates principal sub for M2M client_credentials tokens without sub via client_id / azp", async () => {
+      const futureExp = Math.floor(Date.now() / 1000) + 3600;
+      mockJwtVerify.mockResolvedValueOnce({
+        payload: { exp: futureExp, client_id: "svc-alpha" },
+        protectedHeader: { alg: "RS256" },
+      });
+      const resClient = await validator.validate("m2m-client-token");
+      expect(resClient.valid).toBe(true);
+      expect(resClient.claims?.sub).toBe("client:svc-alpha");
+
+      mockJwtVerify.mockResolvedValueOnce({
+        payload: { exp: futureExp, azp: "svc-beta" },
+        protectedHeader: { alg: "RS256" },
+      });
+      const resAzp = await validator.validate("m2m-azp-token");
+      expect(resAzp.valid).toBe(true);
+      expect(resAzp.claims?.sub).toBe("azp:svc-beta");
     });
   });
 
@@ -275,6 +378,37 @@ describe("TokenValidator", () => {
     it("should create a TokenValidator instance", () => {
       const tv = createTokenValidator(config);
       expect(tv).toBeInstanceOf(TokenValidator);
+    });
+
+    it("does not enable loopback SSRF bypass for remote JWKS URLs even when NODE_ENV=development or ALLOW_HTTP_JWKS=true", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      vi.stubEnv("ALLOW_HTTP_JWKS", "true");
+      const safeFetchSpy = vi.spyOn(ssrfGuard, "createSsrfSafeFetch");
+      try {
+        const remoteValidator = new TokenValidator({
+          jwksUri: "https://remote.example.com/.well-known/jwks.json",
+          issuer: "https://remote.example.com",
+          audience: "db-mcp",
+        });
+        mockJwtVerify.mockResolvedValueOnce({
+          payload: {
+            sub: "user-remote",
+            scope: "read",
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            iat: Math.floor(Date.now() / 1000),
+            iss: "https://remote.example.com",
+            aud: "db-mcp",
+          },
+          protectedHeader: { alg: "RS256" },
+        });
+        const res = await remoteValidator.validate("remote.jwt.token");
+        expect(res.valid).toBe(true);
+        expect(safeFetchSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ allowLoopback: false }),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 });

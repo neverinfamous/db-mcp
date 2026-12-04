@@ -1,8 +1,6 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
 import {
-  VALID_NORMALIZE_MODES,
-  VALID_VALIDATE_PATTERNS,
-  validateColumnExists,
+  extractRowId,
+  truncateSurrogateSafe,
 } from "./helpers.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -10,17 +8,93 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
-  ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
-import { stripAccents, VALIDATION_PATTERNS } from "./formatting.js";
-import { TextNormalizeSchema, TextValidateSchema } from "../../schemas/text.js";
+import { executeRegexSafely } from "./regex.js";
 import {
+  TextNormalizeSchema,
+  TextNormalizeValidationSchema,
+  TextNormalizeCodeModeValidationSchema,
+  TextValidateSchema,
+  TextValidateValidationSchema,
+  TextValidateCodeModeValidationSchema,
   TextNormalizeOutputSchema,
   TextValidateOutputSchema,
 } from "../../schemas/text.js";
+import {
+  decodeCellText,
+  fetchTargetColumnRows,
+  resolveNormalizedUnicodeMode,
+  applyUnicodeNormalization,
+  resolveValidatePatternChoice,
+  resolveValidateRegexSpec,
+} from "./validate-helpers.js";
+
+async function handleTextNormalize(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    const input = isCodeMode
+      ? TextNormalizeCodeModeValidationSchema.parse(params)
+      : TextNormalizeValidationSchema.parse(params);
+
+    const normalizedMode = resolveNormalizedUnicodeMode(input.mode);
+    const {
+      colName,
+      valueAlias: normAlias,
+      rawRows,
+    } = await fetchTargetColumnRows(
+      adapter,
+      params,
+      isCodeMode,
+      input,
+      "__mcp_norm_value__",
+    );
+
+    const rows: {
+      rowid: number | string;
+      original?: string | null;
+      normalized: string | null;
+      matches: boolean;
+    }[] = [];
+
+    for (let i = 0; i < rawRows.length; i++) {
+      const row = rawRows[i];
+      if (!row) continue;
+      const rowid = extractRowId(row, i);
+      const rawOriginal =
+        row[normAlias] !== undefined ? row[normAlias] : row[colName];
+      const original = decodeCellText(rawOriginal);
+      if (original === null) {
+        rows.push({ rowid, normalized: null, matches: true });
+        continue;
+      }
+      const normalized = applyUnicodeNormalization(original, normalizedMode);
+      const matches = original === normalized;
+      rows.push({
+        rowid,
+        ...(matches
+          ? {}
+          : { original: truncateSurrogateSafe(original, 100, "...") }),
+        normalized: truncateSurrogateSafe(normalized, 100, "..."),
+        matches,
+      });
+    }
+
+    return {
+      success: true,
+      rowCount: rows.length,
+      rows,
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 /**
  * Normalize text (Unicode normalization or accent stripping)
@@ -37,79 +111,125 @@ export function createTextNormalizeTool(
     outputSchema: TextNormalizeOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Normalize"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      try {
-        const input = TextNormalizeSchema.parse(params);
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        const normalizedMode = input.mode?.toLowerCase() ?? "";
-        if (
-          !VALID_NORMALIZE_MODES.includes(
-            normalizedMode as (typeof VALID_NORMALIZE_MODES)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid mode '${input.mode ?? ""}'. Must be one of: ${VALID_NORMALIZE_MODES.join(", ")}`,
-          );
-        }
-
-        // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${input.limit}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const rows = (result.rows ?? []).map((row) => {
-          const rawRowid = row["id"];
-          const rowid =
-            typeof rawRowid === "number"
-              ? rawRowid
-              : typeof rawRowid === "string"
-                ? parseInt(rawRowid, 10) || 0
-                : 0;
-          const rawOriginal = row["value"];
-          const original =
-            typeof rawOriginal === "string"
-              ? rawOriginal
-              : JSON.stringify(rawOriginal ?? "");
-          let normalized: string;
-
-          if (normalizedMode === "strip_accents") {
-            normalized = stripAccents(original);
-          } else {
-            normalized = original.normalize(
-              normalizedMode.toUpperCase() as "NFC" | "NFD" | "NFKC" | "NFKD",
-            );
-          }
-
-          return { rowid, normalized };
-        });
-
-        return {
-          success: true,
-          rowCount: rows.length,
-          rows,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleTextNormalize(adapter, params, context),
   };
+}
+
+function collectValidateResults(
+  rawRows: Record<string, unknown>[],
+  values: (string | null)[],
+  matchResults: boolean[],
+  existingColumns: ReadonlySet<string>,
+): {
+  invalidRows: { value: string | null; rowid?: number | string }[];
+  validCount: number;
+} {
+  const invalidRows: { value: string | null; rowid?: number | string }[] = [];
+  let validCount = 0;
+
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i];
+    const value = values[i];
+    if (!row || value === undefined) continue;
+
+    if (matchResults[i]) {
+      validCount++;
+      continue;
+    }
+
+    const displayValue =
+      value === null ? null : truncateSurrogateSafe(value, 100, "...");
+    const syntheticRowidKey = existingColumns.has("__mcp_rowid__")
+      ? "__mcp_internal_rowid_99__"
+      : "__mcp_rowid__";
+    const hasRowid =
+      row[syntheticRowidKey] !== undefined ||
+      (!existingColumns.has("__mcp_rowid__") && row["__rowid"] !== undefined);
+    invalidRows.push(
+      hasRowid
+        ? { value: displayValue, rowid: extractRowId(row, i) }
+        : { value: displayValue },
+    );
+  }
+
+  return { invalidRows, validCount };
+}
+
+async function handleTextValidate(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    const input = isCodeMode
+      ? TextValidateCodeModeValidationSchema.parse(params)
+      : TextValidateValidationSchema.parse(params);
+
+    const inputPattern = resolveValidatePatternChoice(input.pattern);
+    let patternStr = "";
+    let flagsStr = "";
+    const resolvePattern = (): void => {
+      ({ patternStr, flagsStr } = resolveValidateRegexSpec(
+        inputPattern,
+        input.pattern,
+        input.customPattern,
+        input.customFlags,
+      ));
+    };
+
+    const {
+      colName,
+      valueAlias: valAlias,
+      existingColumns,
+      rawRows,
+    } = await fetchTargetColumnRows(
+      adapter,
+      params,
+      isCodeMode,
+      input,
+      "__mcp_val_value__",
+      resolvePattern,
+    );
+
+    const values = rawRows.map((row) =>
+      decodeCellText(
+        row[valAlias] !== undefined ? row[valAlias] : row[colName],
+        2,
+      ),
+    );
+    const matchResults = executeRegexSafely(
+      patternStr,
+      values,
+      "match",
+      0,
+      values.length,
+      flagsStr,
+    ).map((x) => x === true);
+
+    const { invalidRows, validCount } = collectValidateResults(
+      rawRows,
+      values,
+      matchResults,
+      existingColumns,
+    );
+
+    const totalInvalid = invalidRows.length;
+    const truncated = totalInvalid > input.maxInvalid;
+    return {
+      success: true,
+      totalRows: rawRows.length,
+      validCount,
+      invalidCount: totalInvalid,
+      invalidRows: truncated
+        ? invalidRows.slice(0, input.maxInvalid)
+        : invalidRows,
+      ...(truncated ? { truncated: true } : {}),
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 /**
@@ -125,120 +245,7 @@ export function createTextValidateTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: TextValidateOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Text Validate"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = TextValidateSchema.parse(params);
-        const queryParams: unknown[] = [];
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        if (
-          !input.pattern ||
-          !VALID_VALIDATE_PATTERNS.includes(
-            input.pattern as (typeof VALID_VALIDATE_PATTERNS)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid pattern '${input.pattern ?? ""}'. Must be one of: ${VALID_VALIDATE_PATTERNS.join(", ")}`,
-          );
-        }
-
-        // Validate and quote identifiers, then verify column exists
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-        await validateColumnExists(adapter, input.table, input.column);
-
-        // Get validation pattern
-        let pattern: RegExp;
-        if (input.pattern === "custom") {
-          if (!input.customPattern) {
-            throw new ValidationError(
-              "customPattern is required when pattern='custom'",
-              "VALIDATION_ERROR",
-              { details: { parameter: "customPattern" } },
-            );
-          }
-          // Normalize pattern: handle common JSON double-escaping issues
-          // e.g., "\." in JSON becomes "\." in JavaScript string, but some clients
-          // may send "\\\." which becomes "\\" - normalize excessive backslashes
-          const normalizedPattern = input.customPattern.replace(/\\\\/g, "\\");
-          try {
-            pattern = new RegExp(normalizedPattern);
-          } catch {
-            throw new ValidationError(
-              `Invalid regex pattern: ${input.customPattern} (normalized to: ${normalizedPattern})`,
-            );
-          }
-        } else {
-          const foundPattern = VALIDATION_PATTERNS[input.pattern];
-          if (!foundPattern) {
-            throw new ValidationError(`Unknown pattern: ${input.pattern}`);
-          }
-          pattern = foundPattern;
-        }
-
-        let sql = `SELECT rowid as id, ${column} as value FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${input.limit}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const invalidRows: { value: string | null; rowid?: number }[] = [];
-        let validCount = 0;
-
-        for (const row of result.rows ?? []) {
-          const rawValue = row["value"];
-          // Handle null/empty values with user-friendly display
-          const value =
-            rawValue === null || rawValue === undefined
-              ? ""
-              : typeof rawValue === "string"
-                ? rawValue
-                : JSON.stringify(rawValue);
-          // Display actual value: null for null/undefined, otherwise the value (truncated if long)
-          const displayValue =
-            rawValue === null || rawValue === undefined
-              ? null
-              : value.length > 100
-                ? value.slice(0, 100) + "..."
-                : value;
-          if (pattern.test(value)) {
-            validCount++;
-          } else {
-            const rowid = row["id"];
-            if (typeof rowid === "number") {
-              invalidRows.push({ value: displayValue, rowid });
-            } else {
-              invalidRows.push({ value: displayValue });
-            }
-          }
-        }
-
-        const totalInvalid = invalidRows.length;
-        const maxInvalid = input.maxInvalid;
-        const truncated = totalInvalid > maxInvalid;
-
-        return {
-          success: true,
-          totalRows: result.rows?.length ?? 0,
-          validCount,
-          invalidCount: totalInvalid,
-          invalidRows: truncated
-            ? invalidRows.slice(0, maxInvalid)
-            : invalidRows,
-          ...(truncated ? { truncated: true } : {}),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleTextValidate(adapter, params, context),
   };
 }

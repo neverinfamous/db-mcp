@@ -6,7 +6,13 @@
  */
 
 import type { Database as BetterSqliteDb } from "better-sqlite3";
-import { ValidationError } from "../../utils/errors/classes.js";
+import { ValidationError } from "../../utils/errors/index.js";
+
+const VALID_TRANSACTION_MODES = new Set([
+  "DEFERRED",
+  "IMMEDIATE",
+  "EXCLUSIVE",
+]);
 
 /**
  * Transaction-related helpers. Callers catch thrown errors via `instanceof Error`
@@ -16,8 +22,19 @@ import { ValidationError } from "../../utils/errors/classes.js";
 /**
  * Begin a transaction
  */
-export function beginTransaction(db: BetterSqliteDb): void {
-  db.exec("BEGIN TRANSACTION");
+export function beginTransaction(db: BetterSqliteDb, mode?: string): void {
+  let modeStr = "";
+  if (mode !== undefined) {
+    const normalizedMode = mode.trim().toUpperCase();
+    if (!VALID_TRANSACTION_MODES.has(normalizedMode)) {
+      throw new ValidationError(
+        `Invalid transaction mode '${mode}'. Must be one of: DEFERRED, IMMEDIATE, EXCLUSIVE`,
+        "VALIDATION_ERROR",
+      );
+    }
+    modeStr = ` ${normalizedMode}`;
+  }
+  db.exec(`BEGIN${modeStr} TRANSACTION`);
 }
 
 /**
@@ -38,38 +55,44 @@ export function rollbackTransaction(db: BetterSqliteDb): void {
  * Create a savepoint
  */
 export function savepoint(db: BetterSqliteDb, name: string): void {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
-    throw new ValidationError(
-      "Invalid savepoint name. Must start with a letter/underscore and contain only alphanumeric chars.",
-      "INVALID_SAVEPOINT_NAME",
-    );
-  }
-  // Name is validated to be safe (no quotes or special chars)
-  db.exec(`SAVEPOINT "${name}"`);
+  // Quote and escape double quotes
+  const escapedName = name.replace(/"/g, '""');
+  db.exec(`SAVEPOINT "${escapedName}"`);
 }
 
 /**
  * Release a savepoint
  */
 export function releaseSavepoint(db: BetterSqliteDb, name: string): void {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
-    throw new ValidationError(
-      "Invalid savepoint name. Must start with a letter/underscore and contain only alphanumeric chars.",
-      "INVALID_SAVEPOINT_NAME",
-    );
-  }
-  db.exec(`RELEASE SAVEPOINT "${name}"`);
+  const escapedName = name.replace(/"/g, '""');
+  db.exec(`RELEASE SAVEPOINT "${escapedName}"`);
 }
 
 /**
  * Rollback to a savepoint
  */
 export function rollbackToSavepoint(db: BetterSqliteDb, name: string): void {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)) {
-    throw new ValidationError(
-      "Invalid savepoint name. Must start with a letter/underscore and contain only alphanumeric chars.",
-      "INVALID_SAVEPOINT_NAME",
-    );
+  const escapedName = name.replace(/"/g, '""');
+  db.exec(`ROLLBACK TO SAVEPOINT "${escapedName}"`);
+}
+
+/** Execute a commit/rollback boundary cleanly with schema cache invalidation. */
+export function executeNativeTransactionBoundary(
+  db: BetterSqliteDb,
+  op: (d: BetterSqliteDb) => void,
+  invalidateAll: () => void,
+  resetDdlFlag: () => void,
+): void {
+  const wasInTransaction = db.inTransaction;
+  try {
+    op(db);
+    resetDdlFlag();
+    invalidateAll();
+  } catch (error: unknown) {
+    if (wasInTransaction && !db.inTransaction) {
+      resetDdlFlag();
+      invalidateAll();
+    }
+    throw error;
   }
-  db.exec(`ROLLBACK TO SAVEPOINT "${name}"`);
 }

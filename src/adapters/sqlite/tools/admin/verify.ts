@@ -11,22 +11,316 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
-import { adminFs, readOnly } from "../../../../utils/annotations.js";
+import { adminFs } from "../../../../utils/annotations.js";
 import {
-  sanitizeIdentifier,
   validateSameDirPath,
   assertSafeIoPath,
 } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ValidationError,
+  PermissionError,
 } from "../../../../utils/errors/index.js";
-import { isSpatialiteSystemIndex } from "../core/index.js";
+import { rowNumber } from "../../../../utils/row-accessors.js";
 import {
+  VerifyBackupCodeModeValidationSchema,
   VerifyBackupOutputSchema,
-  IndexStatsOutputSchema,
+  VerifyBackupSchema,
+  VerifyBackupValidationSchema,
 } from "../../schemas/admin.js";
-import { VerifyBackupSchema, IndexStatsSchema } from "../../schemas/admin.js";
+import {
+  assertNoActiveTransaction,
+  runAttachedForeignKeyCheck,
+  runAttachedIntegrityCheck,
+} from "./backup/attached-check.js";
+import {
+  isSameFileOrRealpath,
+  assertPathNotSameAsAttachedDbs,
+} from "./backup/restore-helpers.js";
+
+export { createIndexStatsTool } from "./index-stats.js";
+
+type VerifyPathResolution =
+  | {
+      ok: true;
+      escapedPath: string;
+      resolvedPath: string;
+      fileStat: fs.Stats | undefined;
+    }
+  | { ok: false; errorResponse: Record<string, unknown> };
+
+function validateVerifyFileStats(
+  resolvedPath: string,
+  backupPath: string,
+): { ok: true; fileStat: fs.Stats | undefined } | { ok: false; errorResponse: Record<string, unknown> } {
+  // [INVARIANT] Single-shot pre-flight checks keep sync `node:fs` (`existsSync`/`statSync`)
+  // because `verify.test.ts` mocks `fs.existsSync`/`fs.statSync` directly.
+  if (!fs.existsSync(resolvedPath)) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(`Backup file not found: ${backupPath}`, "FILE_NOT_FOUND"),
+        ),
+        backupPath,
+      },
+    };
+  }
+  const fileStat = fs.statSync(resolvedPath, { throwIfNoEntry: false });
+  if (!fileStat) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(`Backup file not found: ${backupPath}`, "FILE_NOT_FOUND"),
+        ),
+        backupPath,
+      },
+    };
+  }
+  if (fileStat.isDirectory()) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(
+            `Backup path must be a file, not a directory: ${backupPath}`,
+            "FILE_NOT_FOUND",
+          ),
+        ),
+        backupPath,
+      },
+    };
+  }
+  if (!fileStat.isFile()) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(
+            `Backup path must be a regular file: ${backupPath}`,
+            "VALIDATION_ERROR",
+          ),
+        ),
+        backupPath,
+      },
+    };
+  }
+  return { ok: true, fileStat };
+}
+
+function resolveVerifyAllowedPath(
+  adapter: SqliteAdapter,
+  backupPath: string,
+): { ok: true; resolvedPath: string } | { ok: false; errorResponse: Record<string, unknown> } {
+  const allowedIoRoots = adapter.getAllowedIoRoots();
+  if (allowedIoRoots !== undefined) {
+    try {
+      assertSafeIoPath(backupPath, allowedIoRoots);
+      return { ok: true, resolvedPath: nodePath.resolve(backupPath) };
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        errorResponse: {
+          ...formatHandlerError(
+            new PermissionError(
+              error instanceof Error ? error.message : "Security error",
+              "SECURITY_ERROR",
+            ),
+          ),
+          backupPath,
+        },
+      };
+    }
+  }
+
+  const unresolvedTarget = nodePath.resolve(backupPath);
+  const pathCheck = validateSameDirPath(backupPath, adapter.getConfiguredPath());
+  if (!pathCheck.valid) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(new PermissionError(pathCheck.error, "SECURITY_ERROR")),
+        backupPath,
+      },
+    };
+  }
+  // [INVARIANT] Live `fs.lstatSync` is contractually asserted by restore-verify hardening tests.
+  const rawLstats = fs.lstatSync(unresolvedTarget, { throwIfNoEntry: false });
+  const realLstats = fs.lstatSync(pathCheck.resolvedPath, {
+    throwIfNoEntry: false,
+  });
+  if (rawLstats?.isSymbolicLink() || realLstats?.isSymbolicLink()) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new PermissionError(
+            "Security error: Symbolic links are not permitted as backup paths.",
+            "SECURITY_ERROR",
+          ),
+        ),
+        backupPath,
+      },
+    };
+  }
+  return { ok: true, resolvedPath: pathCheck.resolvedPath };
+}
+
+function resolveVerifyBackupPath(
+  adapter: SqliteAdapter,
+  backupPath: string,
+): VerifyPathResolution {
+  const allowedCheck = resolveVerifyAllowedPath(adapter, backupPath);
+  if (!allowedCheck.ok) {
+    return allowedCheck;
+  }
+  const { resolvedPath } = allowedCheck;
+
+  const statCheck = validateVerifyFileStats(resolvedPath, backupPath);
+  if (!statCheck.ok) {
+    return statCheck;
+  }
+
+  const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+  if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
+    return {
+      ok: false,
+      errorResponse: {
+        ...formatHandlerError(
+          new ValidationError(
+            "Cannot verify the currently active database file as a backup. Use sqlite_integrity_check instead.",
+            "INVALID_SOURCE",
+          ),
+        ),
+        backupPath,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    escapedPath: resolvedPath.replace(/'/g, "''"),
+    resolvedPath,
+    fileStat: statCheck.fileStat,
+  };
+}
+
+async function attachAndVerifyBackup(
+  adapter: SqliteAdapter,
+  backupPath: string,
+  escapedPath: string,
+): Promise<unknown> {
+  const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
+  try {
+    await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS ${alias}`);
+  } catch (error: unknown) {
+    return {
+      ...formatHandlerError(
+        new ValidationError(
+          error instanceof Error ? error.message : String(error),
+          "ATTACH_FAILED",
+        ),
+      ),
+      backupPath,
+    };
+  }
+
+  try {
+    let pageCount = 0;
+    let pageSize = 0;
+    try {
+      const pageCountResult = await adapter.executeQuery(`PRAGMA ${alias}.page_count`);
+      const pageSizeResult = await adapter.executeQuery(`PRAGMA ${alias}.page_size`);
+      pageCount = rowNumber(pageCountResult.rows?.[0], "page_count");
+      pageSize = rowNumber(pageSizeResult.rows?.[0], "page_size");
+    } catch {
+      // Corrupt page 1 or unreadable header; integrity_check below will capture the error
+    }
+
+    const { isOk, messages } = await runAttachedIntegrityCheck(adapter, alias, 10);
+    const fkMessages = await runAttachedForeignKeyCheck(adapter, alias, 10);
+    const allOk = isOk && fkMessages.length === 0;
+    const combinedMessages = [...(isOk ? [] : messages), ...fkMessages];
+    return {
+      success: true,
+      valid: allOk,
+      pageCount,
+      pageSize,
+      integrity: allOk ? "ok" : "errors_found",
+      messages: allOk ? undefined : combinedMessages,
+      backupPath,
+    };
+  } finally {
+    try {
+      await adapter.rawQuery(`DETACH DATABASE ${alias}`);
+    } catch {
+      // Intentionally ignore detach errors
+    }
+  }
+}
+
+async function handleVerifyBackup(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input;
+  try {
+    // [INVARIANT] Gate Code Mode container/quote/snake_case heuristics
+    // behind context.isCodeMode === true so direct MCP calls validate literally.
+    input = isCodeMode
+      ? VerifyBackupCodeModeValidationSchema.parse(params)
+      : VerifyBackupValidationSchema.parse(params);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), backupPath: "" };
+  }
+
+  try {
+    // WASM mode: backup/restore/verify are not available since file system
+    // ATTACH succeeds silently in WASM (creates empty DB), giving false positives.
+    if (!adapter.isNativeBackend()) {
+      return {
+        ...formatHandlerError(
+          new ValidationError(
+            "Verify backup not available: file system access is not supported in WASM mode.",
+          ),
+        ),
+        wasmLimitation: true,
+        backupPath: input.backupPath,
+      };
+    }
+
+    const resolved = resolveVerifyBackupPath(adapter, input.backupPath);
+    if (!resolved.ok) {
+      return resolved.errorResponse;
+    }
+
+    assertNoActiveTransaction(adapter, "verify");
+    await assertPathNotSameAsAttachedDbs(
+      adapter,
+      resolved.resolvedPath,
+      "Cannot verify the currently active database file as a backup. Use sqlite_integrity_check instead.",
+    );
+
+    if (resolved.fileStat?.size === 0) {
+      return {
+        success: true,
+        valid: false,
+        pageCount: 0,
+        pageSize: 0,
+        integrity: "errors_found" as const,
+        messages: ["Backup database file is empty (0 bytes)"],
+        backupPath: input.backupPath,
+      };
+    }
+
+    return await attachAndVerifyBackup(adapter, input.backupPath, resolved.escapedPath);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), backupPath: input.backupPath };
+  }
+}
 
 export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
   return {
@@ -37,237 +331,7 @@ export function createVerifyBackupTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VerifyBackupOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("Verify Backup"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        // removed unused
-        const input = VerifyBackupSchema.parse(params);
-        // WASM mode: backup/restore/verify are not available since file system
-        // ATTACH succeeds silently in WASM (creates empty DB), giving false positives.
-        if (!adapter.isNativeBackend()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                "Verify backup not available: file system access is not supported in WASM mode.",
-              ),
-            ),
-            wasmLimitation: true,
-            backupPath: input.backupPath,
-          };
-        }
-
-        if (!input.backupPath?.trim()) {
-          return {
-            ...formatHandlerError(
-              new ValidationError("backupPath is required"),
-            ),
-            backupPath: "",
-          };
-        }
-
-        let escapedPath: string;
-        const allowedIoRoots = adapter.getAllowedIoRoots();
-
-        if (allowedIoRoots !== undefined) {
-          try {
-            assertSafeIoPath(input.backupPath, allowedIoRoots);
-            const resolvedPath = nodePath.resolve(input.backupPath);
-            if (!fs.existsSync(resolvedPath)) {
-              return {
-                ...formatHandlerError(
-                  new ValidationError(
-                    `Backup file not found: ${input.backupPath}`,
-                    "FILE_NOT_FOUND",
-                  ),
-                ),
-                backupPath: input.backupPath,
-              };
-            }
-            escapedPath = resolvedPath.replace(/'/g, "''");
-          } catch (error: unknown) {
-            return {
-              success: false,
-              error: error instanceof Error ? error.message : "Security error",
-              code: "SECURITY_ERROR",
-              backupPath: input.backupPath,
-            };
-          }
-        } else {
-          // Pre-validate file exists (ATTACH silently creates empty DB for nonexistent files)
-          const resolvedPath = nodePath.resolve(input.backupPath);
-
-          // Security: validate backupPath is within the same directory as the primary DB
-          const pathCheck = validateSameDirPath(
-            input.backupPath,
-            adapter.getConfiguredPath(),
-          );
-          if (!pathCheck.valid) {
-            return {
-              ...formatHandlerError(new ValidationError(pathCheck.error)),
-              backupPath: input.backupPath,
-            };
-          }
-
-          if (!fs.existsSync(resolvedPath)) {
-            return {
-              ...formatHandlerError(
-                new ValidationError(
-                  `Backup file not found: ${input.backupPath}`,
-                  "FILE_NOT_FOUND",
-                ),
-              ),
-              backupPath: input.backupPath,
-            };
-          }
-
-          escapedPath = resolvedPath.replace(/'/g, "''");
-        }
-
-        // Attach backup database temporarily
-        try {
-          await adapter.rawQuery(
-            `ATTACH DATABASE '${escapedPath}' AS backup_verify`,
-          );
-        } catch (error: unknown) {
-          return {
-            ...formatHandlerError(
-              new ValidationError(
-                error instanceof Error ? error.message : String(error),
-                "ATTACH_FAILED",
-              ),
-            ),
-            backupPath: input.backupPath,
-          };
-        }
-
-        try {
-          // Get page info
-          const pageCountResult = await adapter.executeReadQuery(
-            "PRAGMA backup_verify.page_count",
-          );
-          const pageSizeResult = await adapter.executeReadQuery(
-            "PRAGMA backup_verify.page_size",
-          );
-
-          const pageCount =
-            (pageCountResult.rows?.[0]?.["page_count"] as number) ?? 0;
-          const pageSize =
-            (pageSizeResult.rows?.[0]?.["page_size"] as number) ?? 0;
-
-          const integrityResult = await adapter.executeReadQuery(
-            "PRAGMA backup_verify.integrity_check(10)",
-          );
-
-          const messages = (integrityResult.rows ?? []).map(
-            (r) => r["integrity_check"],
-          ) as string[];
-          const isOk = messages.length === 1 && messages[0] === "ok";
-
-          return {
-            success: true,
-            valid: isOk,
-            pageCount,
-            pageSize,
-            integrity: isOk ? "ok" : "errors_found",
-            messages: isOk ? undefined : messages,
-          };
-        } finally {
-          // Always detach; swallow errors to avoid overriding verification result
-          try {
-            await adapter.rawQuery("DETACH DATABASE backup_verify");
-          } catch {
-            // Intentionally ignore detach errors
-          }
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
-  };
-}
-
-/**
- * Get index statistics
- */
-export function createIndexStatsTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_index_stats",
-    description: "Get detailed statistics for database indexes.",
-    group: "admin",
-    inputSchema: IndexStatsSchema,
-    outputSchema: IndexStatsOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Index Statistics"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const queryParams: unknown[] = [];
-        const input = IndexStatsSchema.parse(params);
-
-        // Query for indexes
-        let sql = `
-          SELECT name, tbl_name as "table", sql
-          FROM sqlite_master
-          WHERE type = 'index' AND sql IS NOT NULL
-        `;
-
-        if (input.table) {
-          // Validate table name using centralized utility
-          sanitizeIdentifier(input.table);
-          sql += ` AND "tbl_name" = ?`;
-          queryParams.push(input.table);
-        }
-        sql += " ORDER BY tbl_name, name";
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        const indexes: {
-          name: string;
-          table: string;
-          unique: boolean;
-          partial: boolean;
-          columns: { name: string; seqno: number }[];
-        }[] = [];
-
-        for (const row of result.rows ?? []) {
-          const indexName = row["name"] as string;
-          const tableName = row["table"] as string;
-          const sqlDef = (row["sql"] as string) ?? "";
-
-          // Filter out SpatiaLite system indexes if requested (default: true)
-          if (input.excludeSystemIndexes) {
-            if (isSpatialiteSystemIndex(indexName)) {
-              continue;
-            }
-          }
-
-          // Check if unique from CREATE statement
-          const unique = sqlDef.toUpperCase().includes("UNIQUE");
-          const partial = sqlDef.toUpperCase().includes("WHERE");
-
-          // Get column info
-          const indexInfoResult = await adapter.executeReadQuery(
-            `PRAGMA index_info("${indexName}")`,
-          );
-          const columns = (indexInfoResult.rows ?? []).map((col) => ({
-            name: col["name"] as string,
-            seqno: col["seqno"] as number,
-          }));
-
-          indexes.push({
-            name: indexName,
-            table: tableName,
-            unique,
-            partial,
-            columns,
-          });
-        }
-
-        return {
-          success: true,
-          indexes,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handleVerifyBackup(adapter, params, context),
   };
 }

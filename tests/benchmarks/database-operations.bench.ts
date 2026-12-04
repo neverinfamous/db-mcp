@@ -1,379 +1,240 @@
 /**
  * db-mcp - Database Operations Performance Benchmarks
  *
- * SQLite-specific benchmarks replacing postgres-mcp's connection-pool.bench.ts.
- * Measures SQLite adapter overhead, query framework cost, schema operations,
- * and JSON utility performance using mocked internals.
+ * Measures real SQLite adapter (Native better-sqlite3 & WASM sql.js) query
+ * execution, schema introspection, SchemaManager cache behavior, and JSON
+ * query overhead against real temp-directory SQLite databases.
  *
- * Run: npm run bench
+ * Run: pnpm run bench
  */
 
-import { describe, bench, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { test } from "vitest";
+import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sqlite-adapter.js";
+import { SqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
+import { SchemaManager } from "../../src/adapters/sqlite/schema-manager.js";
+import { logger } from "../../src/utils/logger/index.js";
 
-// Suppress logger output
-vi.mock("../../src/utils/logger/index.js", () => ({
-  logger: {
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  },
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    notice: vi.fn(),
-    critical: vi.fn(),
-    alert: vi.fn(),
-    emergency: vi.fn(),
-    setLevel: vi.fn(),
-    setMcpServer: vi.fn(),
-  }),
-  ERROR_CODES: {
-    AUTH: {
-      TOKEN_MISSING: { full: "AUTH_TOKEN_MISSING" },
-      TOKEN_INVALID: { full: "AUTH_TOKEN_INVALID" },
-      TOKEN_EXPIRED: { full: "AUTH_TOKEN_EXPIRED" },
-      SIGNATURE_INVALID: { full: "AUTH_SIGNATURE_INVALID" },
-      SCOPE_DENIED: { full: "AUTH_SCOPE_DENIED" },
-      DISCOVERY_FAILED: { full: "AUTH_DISCOVERY_FAILED" },
-      JWKS_FETCH_FAILED: { full: "AUTH_JWKS_FETCH_FAILED" },
-      REGISTRATION_FAILED: { full: "AUTH_REGISTRATION_FAILED" },
-    },
-  },
-}));
-
-// ---------------------------------------------------------------------------
-// Simulated SQLite Database Operations
-// ---------------------------------------------------------------------------
-
-// Simulated PRAGMA parsing (replicates adapter overhead without actual SQLite)
-const PRAGMA_MAP = new Map<string, unknown>([
-  ["journal_mode", "wal"],
-  ["foreign_keys", 1],
-  ["busy_timeout", 5000],
-  ["cache_size", -2000],
-  ["synchronous", 1],
-  ["temp_store", 2],
-  ["mmap_size", 268435456],
-  ["wal_autocheckpoint", 1000],
-  ["page_size", 4096],
-  ["auto_vacuum", 0],
-]);
-
-// Simulated table metadata
-const TABLE_METADATA = [
-  { name: "users", type: "table", sql: "CREATE TABLE users ..." },
-  { name: "orders", type: "table", sql: "CREATE TABLE orders ..." },
-  { name: "products", type: "table", sql: "CREATE TABLE products ..." },
-  { name: "categories", type: "table", sql: "CREATE TABLE categories ..." },
-  { name: "reviews", type: "table", sql: "CREATE TABLE reviews ..." },
-  { name: "tags", type: "table", sql: "CREATE TABLE tags ..." },
-  { name: "product_tags", type: "table", sql: "CREATE TABLE product_tags ..." },
-  { name: "order_items", type: "table", sql: "CREATE TABLE order_items ..." },
-];
-
-// Simulated column info (PRAGMA table_info result)
-const COLUMN_INFO = [
-  { cid: 0, name: "id", type: "INTEGER", notnull: 0, pk: 1 },
-  { cid: 1, name: "name", type: "TEXT", notnull: 1, pk: 0 },
-  { cid: 2, name: "email", type: "TEXT", notnull: 1, pk: 0 },
-  { cid: 3, name: "created_at", type: "TEXT", notnull: 0, pk: 0 },
-  { cid: 4, name: "status", type: "TEXT", notnull: 0, pk: 0 },
-  { cid: 5, name: "bio", type: "TEXT", notnull: 0, pk: 0 },
-];
-
-// ---------------------------------------------------------------------------
-// 1. PRAGMA Operations
-// ---------------------------------------------------------------------------
-describe("PRAGMA Operations", () => {
-  bench(
-    "PRAGMA lookup (Map.get)",
-    () => {
-      PRAGMA_MAP.get("journal_mode");
-      PRAGMA_MAP.get("foreign_keys");
-      PRAGMA_MAP.get("busy_timeout");
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
-
-  bench(
-    "PRAGMA full scan (10 settings)",
-    () => {
-      const settings: Record<string, unknown> = {};
-      for (const [key, value] of PRAGMA_MAP) {
-        settings[key] = value;
-      }
-      void settings;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "PRAGMA result serialization",
-    () => {
-      const result = Object.fromEntries(PRAGMA_MAP);
-      void JSON.stringify(result);
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-});
-
-// ---------------------------------------------------------------------------
-// 2. Table Listing & Metadata
-// ---------------------------------------------------------------------------
-describe("Table Listing & Metadata", () => {
-  bench(
-    "filter user tables (exclude sqlite_%)",
-    () => {
-      const allTables = [
-        ...TABLE_METADATA,
-        {
-          name: "sqlite_sequence",
-          type: "table",
-          sql: "CREATE TABLE sqlite_sequence ...",
-        },
-        {
-          name: "sqlite_stat1",
-          type: "table",
-          sql: "CREATE TABLE sqlite_stat1 ...",
-        },
-      ];
-      const userTables = allTables.filter((t) => !t.name.startsWith("sqlite_"));
-      void userTables.length;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "column info extraction (6 columns)",
-    () => {
-      const columns = COLUMN_INFO.map((col) => ({
-        name: col.name,
-        type: col.type,
-        nullable: col.notnull === 0,
-        primaryKey: col.pk === 1,
-      }));
-      void columns;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "generate CREATE TABLE DDL from column info",
-    () => {
-      const parts = COLUMN_INFO.map(
-        (col) =>
-          `"${col.name}" ${col.type}${col.pk ? " PRIMARY KEY" : ""}${col.notnull ? " NOT NULL" : ""}`,
-      );
-      const ddl = `CREATE TABLE "users" (${parts.join(", ")})`;
-      void ddl;
-    },
-    { iterations: 5000, warmupIterations: 50 },
-  );
-});
-
-// ---------------------------------------------------------------------------
-// 3. Query Result Processing
-// ---------------------------------------------------------------------------
-describe("Query Result Processing", () => {
-  // Simulated query results of various sizes
-  const smallResult = {
-    columns: ["id", "name", "email"],
-    rows: [
-      [1, "Alice", "alice@example.com"],
-      [2, "Bob", "bob@example.com"],
-    ],
-  };
-
-  const mediumResult = {
-    columns: ["id", "name", "email", "status", "created_at"],
-    rows: Array.from({ length: 100 }, (_, i) => [
-      i + 1,
-      `User ${String(i)}`,
-      `user${String(i)}@example.com`,
-      "active",
-      "2025-01-01T00:00:00Z",
-    ]),
-  };
-
-  bench(
-    "small result → JSON serialization (2 rows)",
-    () => {
-      void JSON.stringify(smallResult);
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "medium result → JSON serialization (100 rows)",
-    () => {
-      void JSON.stringify(mediumResult);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
-
-  bench(
-    "result → column-keyed objects (2 rows)",
-    () => {
-      const objects = smallResult.rows.map((row) => {
-        const obj: Record<string, unknown> = {};
-        for (let i = 0; i < smallResult.columns.length; i++) {
-          const col = smallResult.columns[i];
-          if (col !== undefined) {
-            obj[col] = row[i];
-          }
-        }
-        return obj;
-      });
-      void objects;
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
-
-  bench(
-    "result → column-keyed objects (100 rows)",
-    () => {
-      const objects = mediumResult.rows.map((row) => {
-        const obj: Record<string, unknown> = {};
-        for (let i = 0; i < mediumResult.columns.length; i++) {
-          const col = mediumResult.columns[i];
-          if (col !== undefined) {
-            obj[col] = row[i];
-          }
-        }
-        return obj;
-      });
-      void objects;
-    },
-    { iterations: 500, warmupIterations: 10 },
-  );
-});
-
-// ---------------------------------------------------------------------------
-// 4. JSON Path Validation (SQLite JSON operations)
-// ---------------------------------------------------------------------------
-describe("JSON Path Validation", () => {
-  const validPaths = [
-    "$.name",
-    "$.address.city",
-    "$.tags[0]",
-    "$.nested.deep.value",
+function createSeedSql(): string[] {
+  const statements = [
+    "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)",
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, total REAL NOT NULL, status TEXT NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id))",
+    "CREATE INDEX idx_users_status ON users(status)",
+    "CREATE INDEX idx_orders_user ON orders(user_id)",
   ];
-  const invalidPaths = ["name", "..invalid", "$[", "$."];
-
-  bench(
-    "validate JSON path (4 valid paths)",
-    () => {
-      for (const path of validPaths) {
-        const isValid = path.startsWith("$") && !/[;'"\\]/.test(path);
-        void isValid;
-      }
-    },
-    { iterations: 10000, warmupIterations: 100 },
+  const userValues: string[] = [];
+  for (let i = 1; i <= 200; i++) {
+    userValues.push(
+      `(${String(i)}, 'User ${String(i)}', 'user${String(i)}@example.com', '${i % 3 === 0 ? "inactive" : "active"}', '2026-01-01T00:00:00Z')`,
+    );
+  }
+  statements.push(
+    `INSERT INTO users (id, name, email, status, created_at) VALUES ${userValues.join(", ")}`,
   );
-
-  bench(
-    "validate JSON path (4 invalid paths)",
-    () => {
-      for (const path of invalidPaths) {
-        const isValid = path.startsWith("$") && !/[;'"\\]/.test(path);
-        void isValid;
-      }
-    },
-    { iterations: 10000, warmupIterations: 100 },
+  const orderValues: string[] = [];
+  for (let i = 1; i <= 400; i++) {
+    const uid = ((i - 1) % 200) + 1;
+    orderValues.push(
+      `(${String(i)}, ${String(uid)}, ${((i % 50) + 9.99).toFixed(2)}, 'paid')`,
+    );
+  }
+  statements.push(
+    `INSERT INTO orders (id, user_id, total, status) VALUES ${orderValues.join(", ")}`,
   );
+  statements.push("ANALYZE");
+  return statements;
+}
 
-  bench(
-    "JSON.parse() small payload",
-    () => {
-      void JSON.parse('{"name":"Alice","age":30,"active":true}');
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
+async function setupNativeAdapter(dbPath: string): Promise<NativeSqliteAdapter> {
+  const adapter = new NativeSqliteAdapter();
+  await adapter.connect({ type: "sqlite", connectionString: dbPath });
+  for (const sql of createSeedSql()) {
+    await adapter.executeWriteQuery(sql);
+  }
+  return adapter;
+}
 
-  bench(
-    "JSON.parse() medium payload (100 items)",
-    () => {
-      const json = JSON.stringify(
-        Array.from({ length: 100 }, (_, i) => ({
-          id: i,
-          name: `item_${String(i)}`,
-          value: Math.random(),
-        })),
-      );
-      void JSON.parse(json);
-    },
-    { iterations: 1000, warmupIterations: 10 },
-  );
+// ---------------------------------------------------------------------------
+// 1. Native vs WASM Adapter Query Execution
+// ---------------------------------------------------------------------------
+test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
+  logger.setLevel("emergency");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-bench-"));
+  const nativePath = path.join(tempDir, `native-${crypto.randomUUID()}.db`);
+  const wasmPath = path.join(tempDir, `wasm-${crypto.randomUUID()}.db`);
+  let nativeAdapter: NativeSqliteAdapter | undefined;
+  let memoryAdapter: NativeSqliteAdapter | undefined;
+  let wasmAdapter: SqliteAdapter | undefined;
+
+  try {
+    nativeAdapter = await setupNativeAdapter(nativePath);
+    memoryAdapter = await setupNativeAdapter(":memory:");
+    wasmAdapter = new SqliteAdapter();
+    await wasmAdapter.connect({ type: "sqlite", connectionString: wasmPath });
+    for (const sql of createSeedSql()) {
+      await wasmAdapter.executeWriteQuery(sql);
+    }
+
+    const preNative = await nativeAdapter.executeReadQuery(
+      "SELECT id, name, email FROM users WHERE id = ?",
+      [42],
+    );
+    const preMemory = await memoryAdapter.executeReadQuery(
+      "SELECT id, name, email FROM users WHERE id = ?",
+      [42],
+    );
+    const preWasm = await wasmAdapter.executeReadQuery(
+      "SELECT id, name, email FROM users WHERE id = ?",
+      [42],
+    );
+    if (
+      (preNative.rows?.length ?? 0) !== 1 ||
+      (preMemory.rows?.length ?? 0) !== 1 ||
+      (preWasm.rows?.length ?? 0) !== 1
+    ) {
+      throw new Error("Pre-flight database read check failed");
+    }
+
+    let writeCounter = 10_000;
+
+    await bench.compare(
+      bench("native: parameterized point read (cached stmt)", async () => {
+        if (!nativeAdapter) return;
+        const res = await nativeAdapter.executeReadQuery(
+          "SELECT id, name, email FROM users WHERE id = ?",
+          [42],
+        );
+        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+      }),
+      bench("native (:memory:): parameterized point read (cached stmt)", async () => {
+        if (!memoryAdapter) return;
+        const res = await memoryAdapter.executeReadQuery(
+          "SELECT id, name, email FROM users WHERE id = ?",
+          [42],
+        );
+        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+      }),
+      bench("native: range read (100 rows)", async () => {
+        if (!nativeAdapter) return;
+        await nativeAdapter.executeReadQuery(
+          "SELECT id, name, email, status, created_at FROM users WHERE status = ? LIMIT 100",
+          ["active"],
+        );
+      }),
+      bench("native: parameterized write (UPDATE)", async () => {
+        if (!nativeAdapter) return;
+        writeCounter++;
+        await nativeAdapter.executeWriteQuery(
+          "UPDATE users SET name = ? WHERE id = ?",
+          [`User ${String(writeCounter)}`, (writeCounter % 200) + 1],
+        );
+      }),
+      bench("wasm: parameterized point read", async () => {
+        if (!wasmAdapter) return;
+        const res = await wasmAdapter.executeReadQuery(
+          "SELECT id, name, email FROM users WHERE id = ?",
+          [42],
+        );
+        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+      }),
+      { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    if (nativeAdapter) await nativeAdapter.disconnect();
+    if (memoryAdapter) await memoryAdapter.disconnect();
+    if (wasmAdapter) await wasmAdapter.disconnect();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    logger.setLevel("info");
+  }
 });
 
 // ---------------------------------------------------------------------------
-// 5. Schema Cache Operations
+// 2. Schema Introspection & SchemaManager Cache
 // ---------------------------------------------------------------------------
-describe("Schema Cache Operations", () => {
-  const schemaCache = new Map<
-    string,
-    { data: unknown; timestamp: number; version: number }
-  >();
-  const CACHE_TTL = 30000;
+test("Schema Introspection & SchemaManager Cache", async ({ bench }) => {
+  logger.setLevel("emergency");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-schema-bench-"));
+  const dbPath = path.join(tempDir, `schema-${crypto.randomUUID()}.db`);
+  let adapter: NativeSqliteAdapter | undefined;
 
-  // Pre-populate cache
-  schemaCache.set("tables", {
-    data: TABLE_METADATA,
-    timestamp: Date.now(),
-    version: 1,
-  });
-  schemaCache.set("columns:users", {
-    data: COLUMN_INFO,
-    timestamp: Date.now(),
-    version: 1,
-  });
+  try {
+    adapter = await setupNativeAdapter(dbPath);
+    const schemaManager = new SchemaManager(adapter);
+    const tables = await schemaManager.listTables();
+    if (tables.length < 2) {
+      throw new Error("Pre-flight listTables() check failed");
+    }
 
-  bench(
-    "cache check (hit + freshness validation)",
-    () => {
-      const entry = schemaCache.get("tables");
-      if (entry && Date.now() - entry.timestamp < CACHE_TTL) {
-        void entry.data;
-      }
-    },
-    { iterations: 50000, warmupIterations: 500 },
-  );
+    await bench.compare(
+      bench("SchemaManager.listTables() (cache hit)", async () => {
+        await schemaManager.listTables();
+      }),
+      bench("SchemaManager.describeTable('users') (cache hit)", async () => {
+        await schemaManager.describeTable("users");
+      }),
+      bench("SchemaManager.getAllIndexes() (cache hit)", async () => {
+        await schemaManager.getAllIndexes();
+      }),
+      bench("SchemaManager clearTableCache + describeTable (miss)", async () => {
+        schemaManager.clearTableCache("users");
+        await schemaManager.describeTable("users");
+      }),
+      { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    if (adapter) await adapter.disconnect();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    logger.setLevel("info");
+  }
+});
 
-  bench(
-    "cache invalidation (delete pattern)",
-    () => {
-      schemaCache.set("temp", {
-        data: null,
-        timestamp: Date.now(),
-        version: 1,
-      });
-      schemaCache.delete("temp");
-    },
-    { iterations: 10000, warmupIterations: 100 },
-  );
+// ---------------------------------------------------------------------------
+// 3. Real SQLite JSON Query Execution
+// ---------------------------------------------------------------------------
+test("Real SQLite JSON Operations", async ({ bench }) => {
+  logger.setLevel("emergency");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-json-bench-"));
+  const dbPath = path.join(tempDir, `json-${crypto.randomUUID()}.db`);
+  let adapter: NativeSqliteAdapter | undefined;
 
-  bench(
-    "cache full refresh (8 tables)",
-    () => {
-      for (const table of TABLE_METADATA) {
-        schemaCache.set(`columns:${table.name}`, {
-          data: COLUMN_INFO,
-          timestamp: Date.now(),
-          version: schemaCache.get(`columns:${table.name}`)?.version ?? 0 + 1,
-        });
-      }
-    },
-    { iterations: 3000, warmupIterations: 30 },
-  );
+  try {
+    adapter = new NativeSqliteAdapter();
+    await adapter.connect({ type: "sqlite", connectionString: dbPath });
+    await adapter.executeWriteQuery(
+      "CREATE TABLE docs (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)",
+    );
+    await adapter.executeWriteQuery(
+      `INSERT INTO docs (id, payload) VALUES (1, '{"user":{"name":"Alice","role":"admin"},"tags":["sqlite","mcp"]}')`,
+    );
+
+    const preJson = await adapter.executeReadQuery(
+      "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
+    );
+    if (preJson.rows?.[0]?.["name"] !== "Alice") {
+      throw new Error("Pre-flight JSON query failed");
+    }
+
+    await bench.compare(
+      bench("json_valid(payload) query", async () => {
+        if (!adapter) return;
+        await adapter.executeReadQuery(
+          "SELECT json_valid(payload) AS valid FROM docs WHERE id = 1",
+        );
+      }),
+      bench("json_extract(payload, '$.user.name') query", async () => {
+        if (!adapter) return;
+        await adapter.executeReadQuery(
+          "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
+        );
+      }),
+      { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },
+    );
+  } finally {
+    if (adapter) await adapter.disconnect();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    logger.setLevel("info");
+  }
 });

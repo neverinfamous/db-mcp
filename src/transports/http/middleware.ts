@@ -6,10 +6,8 @@
  */
 
 import cors from "cors";
-import rateLimit from "express-rate-limit";
-import RedisStore from "rate-limit-redis";
-import { createClient } from "redis";
-import type { Request, Response, RequestHandler } from "express";
+import rateLimit, { type Store } from "express-rate-limit";
+import type { Request, Response } from "express";
 import {
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   DEFAULT_RATE_LIMIT_MAX,
@@ -17,6 +15,8 @@ import {
   type HttpTransportState,
 } from "./types.js";
 import { logger } from "../../utils/logger/index.js";
+import { isRecord } from "../../utils/type-guards.js";
+import { createLazyRedisStore } from "./redis-store.js";
 
 // Removed manual getClientIp parsing. We rely natively on Express's req.ip
 // which respects the explicit 'trust proxy' configuration in transport.ts.
@@ -65,6 +65,161 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
 }
 
 // =============================================================================
+// Host Validation (DNS Rebinding Protection)
+// =============================================================================
+
+/**
+ * Strictly extract and lowercase the hostname from an HTTP `Host` header,
+ * rejecting missing, malformed, or delimiter-injected values.
+ */
+export function parseHostHeaderHostname(
+  hostHeader: string | undefined,
+): string | undefined {
+  if (!hostHeader) return undefined;
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (trimmed === "" || /[@/?#\\\s]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx <= 1) return undefined;
+    const rest = trimmed.slice(closeIdx + 1);
+    if (rest !== "" && !/^:\d+$/.test(rest)) return undefined;
+    return trimmed.slice(1, closeIdx);
+  }
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx === -1) return trimmed;
+  if (colonIdx === 0) return undefined;
+  const port = trimmed.slice(colonIdx + 1);
+  return /^\d+$/.test(port) ? trimmed.slice(0, colonIdx) : undefined;
+}
+
+function extractForwardedHostname(req: Request): string | undefined | null {
+  const rawForwarded = req.headers["x-forwarded-host"];
+  const forwardedHeader = Array.isArray(rawForwarded)
+    ? rawForwarded[0]
+    : rawForwarded;
+  if (forwardedHeader === undefined) return null;
+  const firstToken = forwardedHeader.split(",")[0]?.trim();
+  return parseHostHeaderHostname(firstToken);
+}
+
+function isAllowedHostValue(
+  host: string,
+  allowedHosts: readonly string[],
+): boolean {
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+    return true;
+  }
+  return allowedHosts.length > 0 && allowedHosts.includes(host);
+}
+
+function isTrustProxyFn(
+  fn: unknown,
+): fn is (addr: string, hopIndex: number) => boolean {
+  return typeof fn === "function";
+}
+
+function isTrustedProxyRequest(
+  req: Request,
+  state: HttpTransportState,
+): boolean {
+  const rawReqApp: unknown = "app" in req ? req.app : undefined;
+  const reqAppGet = isRecord(rawReqApp) ? rawReqApp["get"] : undefined;
+  const getSetting = (key: string): unknown =>
+    typeof reqAppGet === "function" && isRecord(rawReqApp)
+      ? Reflect.apply(reqAppGet, rawReqApp, [key])
+      : typeof state.app?.get === "function"
+        ? state.app.get(key)
+        : undefined;
+
+  const trustProxySetting: unknown =
+    getSetting("trust proxy") ?? state.config.trustedProxyIps;
+  if (
+    trustProxySetting === undefined ||
+    trustProxySetting === false ||
+    trustProxySetting === 0 ||
+    trustProxySetting === "" ||
+    (Array.isArray(trustProxySetting) && trustProxySetting.length === 0)
+  ) {
+    return false;
+  }
+
+  const trustProxyFn: unknown = getSetting("trust proxy fn");
+  if (!isTrustProxyFn(trustProxyFn)) {
+    return false;
+  }
+
+  const remoteAddress = req.socket?.remoteAddress;
+  if (typeof remoteAddress !== "string" || remoteAddress === "") {
+    return false;
+  }
+
+  return trustProxyFn(remoteAddress, 0);
+}
+
+/**
+ * Validates the Host header to prevent DNS rebinding attacks.
+ */
+export function setupHostValidation(state: HttpTransportState): void {
+  if (!state.app) return;
+
+  const allowedHosts = process.env["ALLOWED_HOSTS"]
+    ? process.env["ALLOWED_HOSTS"]
+        .split(",")
+        .map((h) => h.trim().toLowerCase())
+        .filter((h) => h.length > 0)
+    : [];
+
+  state.app.use((req: Request, res: Response, next: () => void) => {
+    const parsedRawHost = parseHostHeaderHostname(req.headers.host);
+    if (parsedRawHost === undefined) {
+      logger.warn("Rejected request with missing or malformed Host header", {
+        module: "HTTP",
+        code: "AUTH_HOST_REJECTED",
+      });
+      res.status(403).json({
+        error: "forbidden",
+        error_description: "Missing or malformed Host header.",
+      });
+      return;
+    }
+
+    let host = parsedRawHost;
+    if (isTrustedProxyRequest(req, state)) {
+      const forwardedHost = extractForwardedHostname(req);
+      if (forwardedHost === undefined) {
+        logger.warn("Rejected request with malformed X-Forwarded-Host header", {
+          module: "HTTP",
+          code: "AUTH_HOST_REJECTED",
+        });
+        res.status(403).json({
+          error: "forbidden",
+          error_description: "Malformed X-Forwarded-Host header.",
+        });
+        return;
+      }
+      if (forwardedHost !== null) {
+        host = forwardedHost;
+      }
+    }
+
+    if (isAllowedHostValue(host, allowedHosts)) {
+      next();
+      return;
+    }
+
+    logger.warn(`Rejected request with unrecognized host: ${host}`, {
+      module: "HTTP",
+      code: "AUTH_HOST_REJECTED",
+    });
+    res.status(403).json({
+      error: "forbidden",
+      error_description:
+        "Unrecognized Host header. Configure ALLOWED_HOSTS to allow this domain.",
+    });
+  });
+}
+
+// =============================================================================
 // CORS
 // =============================================================================
 
@@ -72,22 +227,40 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
  * Check if an origin matches a CORS pattern.
  * Supports exact matches and wildcard subdomain patterns (e.g., "*.example.com").
  */
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function matchesCorsOrigin(origin: string, pattern: string): boolean {
+  if (hasControlChar(origin)) return false;
   if (pattern === "*") return true;
   if (pattern.startsWith("*.")) {
-    // Wildcard subdomain: "*.example.com" matches "https://app.example.com"
-    const domain = pattern.slice(1); // ".example.com"
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return false;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return false;
+    }
+    const hostname = parsed.hostname.toLowerCase();
     // Enforce HTTPS for wildcard subdomain patterns to prevent protocol downgrade,
-    // but exempt localhost/127.0.0.1 for development workflows (e.g., Playwright E2E)
+    // but exempt localhost/127.0.0.1/::1 for development workflows (e.g., Playwright E2E)
     const isLocalDev =
-      origin === "http://localhost" ||
-      origin.startsWith("http://localhost:") ||
-      origin === "http://127.0.0.1" ||
-      origin.startsWith("http://127.0.0.1:") ||
-      origin === "http://[::1]" ||
-      origin.startsWith("http://[::1]:");
-    if (!isLocalDev && !origin.startsWith("https://")) return false;
-    return origin.endsWith(domain) && origin.length > domain.length;
+      parsed.protocol === "http:" &&
+      (hostname === "localhost" ||
+        hostname === "127.0.0.1" ||
+        hostname === "[::1]" ||
+        hostname === "::1");
+    if (!isLocalDev && parsed.protocol !== "https:") return false;
+
+    const domain = pattern.slice(1).toLowerCase(); // ".example.com"
+    return hostname.endsWith(domain) && hostname.length > domain.length;
   }
   return origin === pattern;
 }
@@ -97,6 +270,18 @@ export function matchesCorsOrigin(origin: string, pattern: string): boolean {
  */
 export function setupCors(state: HttpTransportState): void {
   if (!state.app) return;
+
+  // Additional CORS config runs first (with preflightContinue) so OPTIONS
+  // preflight requests receive configured Access-Control-Allow-* headers too.
+  // Default origin to false so an omitted cors.origin never falls back to cors()'s '*'.
+  if (state.config.cors) {
+    const corsMiddleware = cors({
+      ...state.config.cors,
+      origin: state.config.cors.origin ?? false,
+      preflightContinue: true,
+    });
+    state.app.use((req, res, next) => corsMiddleware(req, res, next));
+  }
 
   const corsOrigins = state.config.corsOrigins ?? [];
   const isWildcard = corsOrigins.includes("*");
@@ -118,12 +303,18 @@ export function setupCors(state: HttpTransportState): void {
       res.setHeader("Access-Control-Allow-Credentials", "true");
     }
 
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-    res.setHeader(
-      "Access-Control-Allow-Headers",
-      "Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, mcp-protocol-version",
-    );
-    res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+    if (!state.config.cors?.methods) {
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    }
+    if (!state.config.cors?.allowedHeaders) {
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, mcp-protocol-version",
+      );
+    }
+    if (!state.config.cors?.exposedHeaders) {
+      res.setHeader("Access-Control-Expose-Headers", "mcp-session-id");
+    }
 
     // Handle OPTIONS preflight requests
     if (req.method === "OPTIONS") {
@@ -135,11 +326,6 @@ export function setupCors(state: HttpTransportState): void {
 
     next();
   });
-
-  // Additional CORS config if provided
-  if (state.config.cors) {
-    state.app.use(cors(state.config.cors) as RequestHandler);
-  }
 }
 
 // =============================================================================
@@ -153,30 +339,46 @@ export function setupRateLimiting(state: HttpTransportState): void {
   if (!state.app) return;
 
   const windowMs = DEFAULT_RATE_LIMIT_WINDOW_MS;
-  const parsedMax = process.env["MCP_RATE_LIMIT_MAX"]
-    ? parseInt(process.env["MCP_RATE_LIMIT_MAX"], 10)
-    : DEFAULT_RATE_LIMIT_MAX;
-  const safeParsedMax = Number.isNaN(parsedMax)
-    ? DEFAULT_RATE_LIMIT_MAX
-    : parsedMax;
+  const rawRateLimitMax = process.env["MCP_RATE_LIMIT_MAX"]?.trim();
+  let safeParsedMax = DEFAULT_RATE_LIMIT_MAX;
+  if (rawRateLimitMax !== undefined && rawRateLimitMax !== "") {
+    if (/^[1-9]\d*$/.test(rawRateLimitMax)) {
+      const candidate = Number(rawRateLimitMax);
+      if (Number.isSafeInteger(candidate)) {
+        safeParsedMax = candidate;
+      } else {
+        logger.warn("MCP_RATE_LIMIT_MAX exceeds safe integer bounds; using default", {
+          module: "HTTP",
+          defaultValue: DEFAULT_RATE_LIMIT_MAX,
+        });
+      }
+    } else {
+      logger.warn("Invalid MCP_RATE_LIMIT_MAX; expected positive integer, using default", {
+        module: "HTTP",
+        defaultValue: DEFAULT_RATE_LIMIT_MAX,
+      });
+    }
+  }
   // L-4: Clamp max requests to a safe range (1 to 10000)
   const maxRequests = Math.max(1, Math.min(safeParsedMax, 10000));
   // M-4: Warning: The default express-rate-limit in-memory store is per-process.
-  let store;
-  if (process.env["REDIS_URL"]) {
-    const redisClient = createClient({ url: process.env["REDIS_URL"] });
-    redisClient.connect().catch((err: unknown) => {
-      logger.error("Redis connection failed", {
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
-    });
-    store = new RedisStore({
-      sendCommand: (...args: string[]) => redisClient.sendCommand(args),
-    });
+  let store: Store | undefined;
+  const redisUrl = process.env["REDIS_URL"];
+  if (redisUrl !== undefined && redisUrl !== "") {
+    const lazyRedis = createLazyRedisStore(redisUrl);
+    store = lazyRedis.store;
+    state.cleanupRateLimitStore = lazyRedis.cleanup;
     logger.info("Configured RedisStore for rate limiting", { module: "HTTP" });
-  } else if (process.env["NODE_ENV"] === "production") {
-    logger.error(
-      "CRITICAL SECURITY WARNING: Using default in-memory rate limit store in production. In multi-instance deployments, rate limits will not be synchronized across instances (leading to amplification attacks). Configure REDIS_URL for production clusters or ensure your proxy handles rate limiting.",
+  } else if (
+    process.env["NODE_ENV"] === "production" &&
+    process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
+  ) {
+    throw new Error(
+      "CRITICAL: REDIS_URL is required for distributed rate limiting in production to prevent amplification attacks.",
+    );
+  } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+    logger.warn(
+      "SECURITY WARNING: Using in-memory rate limit store due to FORCE_IN_MEMORY_RATE_LIMIT=true. In multi-instance deployments, rate limits will not be synchronized.",
       { module: "HTTP" },
     );
   }
@@ -187,7 +389,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
     standardHeaders: true,
     legacyHeaders: false,
     ...(store ? { store } : {}),
-    skip: (req) => req.path === "/health",
+    skip: (req) =>
+      (req.method === "GET" || req.method === "HEAD") &&
+      (req.path === "/health" || req.path === "/metrics"),
     handler: (_req, res, _next, options) => {
       res.status(options.statusCode).json({
         success: false,

@@ -11,6 +11,7 @@ import {
   createOAuthResourceServer,
 } from "../oauth-resource-server.js";
 import type { ResourceServerConfig } from "../types.js";
+import type { Request, Response } from "express";
 
 describe("OAuthResourceServer", () => {
   let config: ResourceServerConfig;
@@ -196,11 +197,11 @@ describe("OAuthResourceServer", () => {
   describe("getMetadataHandler()", () => {
     it("should serve metadata json via express handler", () => {
       const handler = server.getMetadataHandler();
-      const req = {} as any;
+      const req = {} as Request;
       const res = {
         setHeader: vi.fn(),
         json: vi.fn(),
-      } as any;
+      } as unknown as Response;
       
       handler(req, res, () => {});
       

@@ -1,0 +1,388 @@
+import {
+  formatSafeRowCells,
+  formatStatTable,
+  buildStatWhereClause,
+  resolveDottedTableAndColumn,
+  validateTableExists,
+} from "../helpers.js";
+import {
+  resolveDottedWithOptionalSchema,
+  resolveExplicitStatsSchemaTarget,
+} from "../basic-count-target.js";
+import { pickSafeWindowAlias, getWindowColumnList } from "./helpers.js";
+import { resolveOrderOnlyWindowClauses } from "./resolution.js";
+import type { SqliteAdapter } from "../../../sqlite-adapter.js";
+import type {
+  RequestContext,
+  ToolDefinition,
+} from "../../../../../types/index.js";
+import { readOnly } from "../../../../../utils/annotations.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
+import { splitTrailingOrderByModifier } from "../../../../../utils/sql-comments.js";
+import {
+  formatHandlerError,
+  ResourceNotFoundError,
+  ValidationError,
+  type ErrorResponse,
+} from "../../../../../utils/errors/index.js";
+import { isRecord } from "../../../../../utils/type-guards.js";
+import { INVALID_STATS_INPUT } from "../../../schemas/stats/basic-count-direct-preprocess.js";
+import {
+  WindowRowNumberCodeModePostPreprocessSchema,
+  WindowRowNumberCodeModeValidationSchema,
+  WindowRowNumberSchema,
+  WindowRowNumberValidationSchema,
+  preprocessWindowRowNumberDirectBase,
+  preprocessWindowRowNumberInput,
+  preprocessWindowRowNumberPreSplit,
+  splitRowNumberDottedRef,
+  type WindowRowNumberInput,
+} from "../../../schemas/stats/advanced.js";
+import { WindowRowNumberOutputSchema } from "../../../schemas/native.js";
+
+async function splitRowNumberOrderRefWithDb(
+  adapter: SqliteAdapter,
+  rawVal: string,
+  schemaHint: unknown,
+  allowSwapped: boolean,
+): Promise<{ table: string; column: string } | null> {
+  const trimmed = rawVal.trim();
+  const modSplit = splitTrailingOrderByModifier(trimmed);
+  const modSuffix =
+    modSplit.modifier !== "" ? modSplit.modifier.trimStart() : undefined;
+  const baseRef = modSuffix !== undefined ? modSplit.base.trim() : trimmed;
+  const dbSplit = await resolveDottedWithOptionalSchema(
+    adapter,
+    baseRef,
+    schemaHint,
+    allowSwapped,
+  );
+  if (dbSplit !== null) {
+    return {
+      table: dbSplit.table,
+      column: modSuffix ? `${dbSplit.column} ${modSuffix}` : dbSplit.column,
+    };
+  }
+  return allowSwapped ? splitRowNumberDottedRef(rawVal) : null;
+}
+
+async function parseDirectRowNumberInput(
+  adapter: SqliteAdapter,
+  params: unknown,
+): Promise<WindowRowNumberInput> {
+  let candidateParams: unknown = params;
+  const directPre = preprocessWindowRowNumberDirectBase(params);
+  if (
+    isRecord(directPre) &&
+    directPre["table"] === undefined &&
+    typeof directPre["orderBy"] === "string" &&
+    directPre["orderBy"].includes(".") &&
+    !directPre["orderBy"].includes(",")
+  ) {
+    const schemaHint =
+      typeof directPre["schema"] === "string" &&
+      directPre["schema"].trim() !== ""
+        ? directPre["schema"]
+        : undefined;
+    const split = await splitRowNumberOrderRefWithDb(
+      adapter,
+      directPre["orderBy"],
+      schemaHint,
+      false,
+    );
+    if (split !== null) {
+      candidateParams = {
+        ...directPre,
+        table: split.table,
+        orderBy: split.column,
+      };
+    }
+  }
+  return WindowRowNumberValidationSchema.parse(candidateParams);
+}
+
+async function parseRowNumberInput(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<{
+  input: WindowRowNumberInput;
+  unsplitTableCandidate: string | undefined;
+}> {
+  if (!isCodeMode) {
+    return {
+      input: await parseDirectRowNumberInput(adapter, params),
+      unsplitTableCandidate: undefined,
+    };
+  }
+
+  const pre = preprocessWindowRowNumberPreSplit(params);
+  if (pre === INVALID_STATS_INPUT || !isRecord(pre)) {
+    WindowRowNumberCodeModeValidationSchema.parse(params);
+    throw new ValidationError(
+      "Invalid windowRowNumber parameters",
+      "VALIDATION_ERROR",
+    );
+  }
+
+  const rec: Record<string, unknown> = { ...pre };
+  let unsplitTableCandidate: string | undefined;
+  const isOrderUnset =
+    rec["orderBy"] === undefined ||
+    rec["orderBy"] === null ||
+    (typeof rec["orderBy"] === "string" && rec["orderBy"].trim() === "");
+
+  if (typeof rec["table"] === "string" && isOrderUnset) {
+    const split = await splitRowNumberOrderRefWithDb(
+      adapter,
+      rec["table"],
+      rec["schema"],
+      true,
+    );
+    if (split !== null) {
+      unsplitTableCandidate = rec["table"];
+      rec["table"] = split.table;
+      rec["orderBy"] = split.column;
+    }
+  } else if (
+    typeof rec["orderBy"] === "string" &&
+    (rec["table"] === undefined ||
+      rec["table"] === null ||
+      (typeof rec["table"] === "string" && rec["table"].trim() === ""))
+  ) {
+    const split = await splitRowNumberOrderRefWithDb(
+      adapter,
+      rec["orderBy"],
+      rec["schema"],
+      true,
+    );
+    if (split !== null) {
+      rec["table"] = split.table;
+      rec["orderBy"] = split.column;
+    }
+  }
+
+  const expanded = preprocessWindowRowNumberInput(rec);
+  return {
+    input: WindowRowNumberCodeModePostPreprocessSchema.parse(expanded),
+    unsplitTableCandidate,
+  };
+}
+
+async function resolveRowNumberSchemaOrDotted(
+  adapter: SqliteAdapter,
+  input: WindowRowNumberInput,
+  unsplitTableCandidate: string | undefined,
+  isCodeMode: boolean,
+): Promise<string | undefined> {
+  if (input.schema !== undefined) {
+    try {
+      const explicitTarget = await resolveExplicitStatsSchemaTarget(
+        adapter,
+        input.schema,
+        input.table,
+        input.orderBy,
+        isCodeMode,
+      );
+      input.table = explicitTarget.effectiveTable;
+      if (explicitTarget.effectiveColumn !== undefined) {
+        input.orderBy = explicitTarget.effectiveColumn;
+      }
+      return undefined;
+    } catch (schemaErr: unknown) {
+      if (
+        isCodeMode &&
+        unsplitTableCandidate !== undefined &&
+        schemaErr instanceof ResourceNotFoundError &&
+        schemaErr.code === "TABLE_NOT_FOUND"
+      ) {
+        let unsplitExists = false;
+        try {
+          await resolveExplicitStatsSchemaTarget(
+            adapter,
+            input.schema,
+            unsplitTableCandidate,
+            "*",
+            true,
+          );
+          unsplitExists = true;
+        } catch {
+          // ignore
+        }
+        if (unsplitExists) {
+          throw new ValidationError(
+            "orderBy: Invalid input: expected string, received undefined",
+            "VALIDATION_ERROR",
+          );
+        }
+      }
+      throw schemaErr;
+    }
+  }
+  if (isCodeMode && input.table.includes(".")) {
+    const exists = await validateTableExists(adapter, input.table).then(
+      () => true,
+      () => false,
+    );
+    if (!exists) {
+      const rawOrder = input.orderBy.trim();
+      const modSplit = splitTrailingOrderByModifier(rawOrder);
+      const modSuffix =
+        modSplit.modifier !== "" ? modSplit.modifier.trimStart() : undefined;
+      const baseOrder = modSuffix !== undefined ? modSplit.base.trim() : rawOrder;
+      const recomb = await resolveDottedTableAndColumn(
+        adapter,
+        `${input.table}.${baseOrder}`,
+      );
+      if (recomb !== null) {
+        input.table = recomb.table;
+        input.orderBy = modSuffix
+          ? `${recomb.column} ${modSuffix}`
+          : recomb.column;
+      }
+    }
+  }
+  return unsplitTableCandidate;
+}
+
+function buildRowNumberFinalSql(
+  input: WindowRowNumberInput,
+  table: string,
+  columnList: string,
+  overClause: string,
+  whereSql: string,
+  partitionExpr: string,
+  orderByExpr: string,
+  projectedColumns: string[] | undefined,
+): string {
+  const internalAlias = pickSafeWindowAlias(
+    "_mcp_row_number_",
+    projectedColumns,
+  );
+  const qInternalAlias = quoteSingleIdentifier(internalAlias);
+  let sql = `SELECT ${columnList}, ROW_NUMBER() ${overClause} as ${qInternalAlias} FROM ${table}`;
+  if (whereSql !== "") sql += ` WHERE ${whereSql}`;
+  const outerOrderBy = partitionExpr
+    ? `ORDER BY ${partitionExpr}, ${orderByExpr}`
+    : `ORDER BY ${orderByExpr}`;
+  sql += ` ${outerOrderBy}`;
+  if (input.limit) sql += ` LIMIT ${input.limit}`;
+  if (input.offset !== undefined && input.offset > 0) {
+    sql += ` OFFSET ${input.offset}`;
+  }
+
+  if ((projectedColumns ?? []).length === 0) {
+    return sql.replace(`as ${qInternalAlias}`, "as row_number");
+  }
+  const uniqueProjectedCols = [
+    ...new Set(
+      (projectedColumns ?? []).filter(
+        (col) => col.toLowerCase() !== "row_number",
+      ),
+    ),
+  ];
+  const outerCols = uniqueProjectedCols
+    .map((col) => {
+      const qc = quoteSingleIdentifier(col);
+      return `CASE WHEN typeof(${qc}) = 'integer' AND (${qc} > 9007199254740991 OR ${qc} < -9007199254740991) THEN CAST(${qc} AS TEXT) ELSE ${qc} END AS ${qc}`;
+    })
+    .concat([`${qInternalAlias} AS "row_number"`])
+    .join(", ");
+  return `SELECT ${outerCols} FROM (${sql})`;
+}
+
+async function executeWindowRowNumber(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const parsed = await parseRowNumberInput(adapter, params, isCodeMode);
+  const input = parsed.input;
+  const unsplitTableCandidate = await resolveRowNumberSchemaOrDotted(
+    adapter,
+    input,
+    parsed.unsplitTableCandidate,
+    isCodeMode,
+  );
+
+  const { tableCheck, orderByExpr, partitionExpr } =
+    await resolveOrderOnlyWindowClauses(
+      adapter,
+      input,
+      unsplitTableCandidate,
+      isCodeMode,
+    );
+
+  const table = formatStatTable(input.table, tableCheck);
+  const partitionSql = partitionExpr ? `PARTITION BY ${partitionExpr}` : "";
+  const overClause = `OVER (${partitionSql ? partitionSql + " " : ""}ORDER BY ${orderByExpr})`;
+  const { columnList, hint, projectedColumns } = await getWindowColumnList(
+    adapter,
+    input.table,
+    input.selectColumns,
+    tableCheck.table,
+    undefined,
+    tableCheck.schema,
+    isCodeMode,
+  );
+
+  const queryParams: unknown[] = [];
+  const { whereSql, whereParams } = await buildStatWhereClause(
+    adapter,
+    input.table,
+    tableCheck.table,
+    input,
+    isCodeMode,
+  );
+  if (whereSql !== "") queryParams.push(...whereParams);
+
+  const finalSql = buildRowNumberFinalSql(
+    input,
+    table,
+    columnList,
+    overClause,
+    whereSql,
+    partitionExpr,
+    orderByExpr,
+    projectedColumns,
+  );
+  const result = await adapter.executeReadQuery(finalSql, queryParams);
+  return {
+    success: true,
+    rowCount: result.rows?.length ?? 0,
+    rows: result.rows?.map((row) => formatSafeRowCells(row)) ?? [],
+    ...(hint ? { hint } : {}),
+  };
+}
+
+async function handleWindowRowNumber(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    return await executeWindowRowNumber(
+      adapter,
+      params,
+      context.isCodeMode === true,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
+
+export function createWindowRowNumberTool(
+  adapter: SqliteAdapter,
+): ToolDefinition {
+  return {
+    name: "sqlite_stats_windowRowNumber",
+    description: "Calculate row number over a partition.",
+    group: "stats",
+    inputSchema: WindowRowNumberSchema,
+    outputSchema: WindowRowNumberOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Window Row Number"),
+    handler: (params: unknown, context: RequestContext) =>
+      handleWindowRowNumber(adapter, params, context),
+  };
+}

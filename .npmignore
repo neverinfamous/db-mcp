@@ -43,6 +43,8 @@ test-database/*.db-journal
 
 # Test artifacts
 coverage/
+.eslintcache
+.test-output/
 
 # Extensions (user provides these)
 extensions/

@@ -1,13 +1,11 @@
-/* eslint-disable @typescript-eslint/no-deprecated -- Intentional: SSEServerTransport provides backward compatibility for MCP 2024-11-05 clients */
 /**
  * HTTP Transport Types
  *
  * Shared interfaces and constants for the HTTP transport module.
  */
 
-import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
 import type { AuthorizationServerDiscovery } from "../../auth/authorization-server-discovery.js";
 import type { TokenValidator } from "../../auth/token-validator.js";
@@ -52,7 +50,7 @@ export interface HttpTransportConfig {
   /** Port to listen on */
   port: number;
 
-  /** Host to bind to (default: '0.0.0.0') */
+  /** Host to bind to (default: '127.0.0.1') */
   host?: string;
 
   /**
@@ -64,6 +62,9 @@ export interface HttpTransportConfig {
 
   /** Explicitly bypass auth requirement */
   noAuthEnforcement?: boolean;
+
+  /** Static bearer token for simple HTTP authentication */
+  authToken?: string;
 
   /** Enable Prometheus metrics export at /metrics */
   metricsExport?: "prometheus";
@@ -85,8 +86,11 @@ export interface HttpTransportConfig {
     /** JWKS URI (auto-discovered if not provided) */
     jwksUri?: string;
 
-    /** Clock tolerance in seconds (default: 60) */
+    /** Clock tolerance in seconds (default: 30) */
     clockTolerance?: number;
+
+    /** JWKS cache TTL in seconds */
+    jwksCacheTtl?: number;
 
     /** Paths that bypass authentication */
     publicPaths?: string[];
@@ -145,6 +149,9 @@ export interface HttpTransportConfig {
 
   /** Maximum number of concurrent stateful sessions (default: 1000) */
   maxSessions?: number;
+
+  /** Optional factory to create an isolated McpServer per stateful HTTP session */
+  serverFactory?: (() => McpServer) | undefined;
 }
 
 // =============================================================================
@@ -161,13 +168,11 @@ export interface HttpTransportState {
   httpServer: http.Server | null;
 
   // Streamable HTTP session storage (stateful mode)
-  transports: Map<string, StreamableHTTPServerTransport>;
-
-  // Legacy SSE session storage
-  sseTransports: Map<string, SSEServerTransport>;
+  transports: Map<string, NodeStreamableHTTPServerTransport>;
+  sessionServers?: Map<string, McpServer>;
 
   // Single transport for stateless mode
-  statelessTransport: StreamableHTTPServerTransport | null;
+  statelessTransport: NodeStreamableHTTPServerTransport | null;
 
   // Session ownership — maps sessionId → authenticated subject (req.auth.sub).
   // Used to verify that only the client that created a session can use it (H-2).
@@ -186,4 +191,7 @@ export interface HttpTransportState {
 
   // Reference to the MCP server for stateful connections
   mcpServer: McpServer | null;
+
+  // Optional rate-limit store cleanup (e.g., closing lazy Redis connection)
+  cleanupRateLimitStore?: (() => Promise<void>) | undefined;
 }

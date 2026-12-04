@@ -11,14 +11,20 @@ import {
   createAuthServerDiscovery,
 } from "../authorization-server-discovery.js";
 
-// Track fetch calls for assertions
-const mockFetch = vi.fn();
+const mockFetch = vi.hoisted(() => vi.fn());
+
+vi.mock("../jwks-ssrf-guard.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../jwks-ssrf-guard.js")>();
+  return {
+    ...actual,
+    createSsrfSafeFetch: vi.fn(() => mockFetch),
+  };
+});
 
 describe("AuthorizationServerDiscovery", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // @ts-expect-error - mock global fetch
-    globalThis.fetch = mockFetch;
+    mockFetch.mockReset();
   });
 
   afterEach(() => {

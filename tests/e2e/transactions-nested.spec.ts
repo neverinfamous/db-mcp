@@ -115,7 +115,8 @@ test.describe("Transactions: Nested Savepoints", () => {
       });
       expect((final.rows as Record<string, unknown>[])[0].cnt).toBe(2);
     } finally {
-      // Clean up rows for next test
+      // Rollback any open transaction before row cleanup
+      await callToolAndParse(client, "sqlite_transaction_rollback", {});
       await callToolAndParse(client, "sqlite_write_query", {
         query: "DELETE FROM _e2e_txn_nested",
       });
@@ -177,7 +178,8 @@ test.describe("Transactions: Nested Savepoints", () => {
       // Commit
       await callToolAndParse(client, "sqlite_transaction_commit", {});
     } finally {
-      // Clean up
+      // Rollback any open transaction before row cleanup
+      await callToolAndParse(client, "sqlite_transaction_rollback", {});
       await callToolAndParse(client, "sqlite_write_query", {
         query: "DELETE FROM _e2e_txn_nested",
       });

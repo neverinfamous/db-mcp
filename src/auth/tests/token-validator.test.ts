@@ -11,6 +11,7 @@ import type { TokenValidatorConfig } from "../types.js";
 
 // Mock jose to avoid real JWKS fetching
 vi.mock("jose", () => ({
+  customFetch: Symbol("customFetch"),
   createRemoteJWKSet: vi.fn(() => vi.fn()),
   jwtVerify: vi.fn(),
   errors: {
@@ -84,7 +85,7 @@ describe("TokenValidator", () => {
       mockVerify.mockResolvedValueOnce({
         payload: mockPayload,
         protectedHeader: { alg: "RS256" },
-      } as never);
+      } as Awaited<ReturnType<typeof jwtVerify>>);
 
       const validator = new TokenValidator(config);
       const result = await validator.validate("valid-jwt-token");
@@ -98,9 +99,8 @@ describe("TokenValidator", () => {
     it("should return invalid for expired tokens", async () => {
       const { jwtVerify, errors } = await import("jose");
       const mockVerify = vi.mocked(jwtVerify);
-      const JWTExpired = errors.JWTExpired as unknown as new () => Error;
 
-      mockVerify.mockRejectedValueOnce(new JWTExpired());
+      mockVerify.mockRejectedValueOnce(new errors.JWTExpired("Token expired"));
 
       const validator = new TokenValidator(config);
       const result = await validator.validate("expired-token");
@@ -112,10 +112,10 @@ describe("TokenValidator", () => {
     it("should handle signature verification failure", async () => {
       const { jwtVerify, errors } = await import("jose");
       const mockVerify = vi.mocked(jwtVerify);
-      const JWSSignatureVerificationFailed =
-        errors.JWSSignatureVerificationFailed as unknown as new () => Error;
 
-      mockVerify.mockRejectedValueOnce(new JWSSignatureVerificationFailed());
+      mockVerify.mockRejectedValueOnce(
+        new errors.JWSSignatureVerificationFailed("Invalid signature"),
+      );
 
       const validator = new TokenValidator(config);
       const result = await validator.validate("bad-sig-token");
@@ -135,7 +135,7 @@ describe("TokenValidator", () => {
           iat: Math.floor(Date.now() / 1000),
         },
         protectedHeader: { alg: "RS256" },
-      } as never);
+      } as Awaited<ReturnType<typeof jwtVerify>>);
 
       const validator = new TokenValidator(config);
       const result = await validator.validate("scope-token");

@@ -55,10 +55,9 @@ describe("parseToolFilter", () => {
     it("should expand meta-groups", () => {
       const config = parseToolFilter("starter");
 
-      // starter = core + json + text
+      // starter = core + json
       expect(config.enabledGroups.has("core")).toBe(true);
       expect(config.enabledGroups.has("json")).toBe(true);
-      expect(config.enabledGroups.has("text")).toBe(true);
     });
   });
 
@@ -81,11 +80,10 @@ describe("parseToolFilter", () => {
 
   describe("mixed mode", () => {
     it("should allow whitelist with exclusions", () => {
-      const config = parseToolFilter("starter,-text");
+      const config = parseToolFilter("starter,-json");
 
       expect(config.enabledGroups.has("core")).toBe(true);
-      expect(config.enabledGroups.has("json")).toBe(true);
-      expect(config.enabledGroups.has("text")).toBe(false);
+      expect(config.enabledGroups.has("json")).toBe(false);
     });
   });
 
@@ -126,7 +124,7 @@ describe("parseToolFilter", () => {
 
   describe("rules tracking", () => {
     it("should track all applied rules", () => {
-      const config = parseToolFilter("core,-text,+sqlite_backup");
+      const config = parseToolFilter("core,-json,+sqlite_backup");
 
       expect(config.rules.length).toBe(3);
       expect(config.rules[0]).toEqual({
@@ -136,7 +134,7 @@ describe("parseToolFilter", () => {
       });
       expect(config.rules[1]).toEqual({
         type: "exclude",
-        target: "text",
+        target: "json",
         isGroup: true,
       });
       expect(config.rules[2]).toEqual({

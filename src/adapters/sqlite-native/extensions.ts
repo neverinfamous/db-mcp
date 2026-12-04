@@ -32,8 +32,8 @@ function findProjectRoot(startDir: string): string {
 
 /** Absolute path to the extensions directory (computed once at module load). */
 const __moduleFilename = fileURLToPath(import.meta.url);
-const PROJECT_ROOT = findProjectRoot(path.dirname(__moduleFilename));
-const EXTENSIONS_DIR = path.join(PROJECT_ROOT, "extensions");
+export const PROJECT_ROOT = findProjectRoot(path.dirname(__moduleFilename));
+export const EXTENSIONS_DIR = path.join(PROJECT_ROOT, "extensions");
 
 // =============================================================================
 // Extension Loader
@@ -49,14 +49,14 @@ function tryLoadExtension(
   envVar: string,
   candidates: string[],
   log: ModuleLogger,
-): void {
+): boolean {
   for (const extPath of candidates) {
     try {
       db.loadExtension(extPath);
       log.info(`Loaded ${name} extension from ${extPath}`, {
         code: "SQLITE_EXTENSION",
       });
-      return;
+      return true;
     } catch {
       // Try next path
     }
@@ -64,6 +64,7 @@ function tryLoadExtension(
   log.warning(`${name} extension not available. Set ${envVar} env var.`, {
     code: "SQLITE_EXTENSION",
   });
+  return false;
 }
 
 // =============================================================================
@@ -97,17 +98,39 @@ export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
 
   // On Windows, SpatiaLite DLL has many dependencies (libgeos, libproj, etc.)
   // These must be in PATH for Windows to find them when loading the extension.
-  // Prepend the extension directory to PATH before attempting to load.
+  // Temporarily prepend the extension directory to PATH and restore afterward.
   const envSpatialitePath = process.env["SPATIALITE_PATH"];
+  const prevPath = process.env["PATH"];
+  let modifiedPath = false;
   if (envSpatialitePath && process.platform === "win32") {
     const spatialiteExtDir = path.dirname(envSpatialitePath);
-    const currentPath = process.env["PATH"] ?? "";
+    const currentPath = prevPath ?? "";
     if (!currentPath.includes(spatialiteExtDir)) {
-      process.env["PATH"] = spatialiteExtDir + ";" + currentPath;
+      process.env["PATH"] =
+        currentPath !== ""
+          ? `${spatialiteExtDir};${currentPath}`
+          : spatialiteExtDir;
+      modifiedPath = true;
     }
   }
 
-  tryLoadExtension(db, "SpatiaLite", "SPATIALITE_PATH", spatialitePaths, log);
+  try {
+    if (
+      tryLoadExtension(db, "SpatiaLite", "SPATIALITE_PATH", spatialitePaths, log)
+    ) {
+      // [INVARIANT] Upstream mod_spatialite triggers (GeometryConstraints, MakePoint) are not marked SQLITE_INNOCUOUS.
+      // Enable trusted_schema ONLY after mod_spatialite loads cleanly on this Native connection.
+      db.pragma("trusted_schema = ON");
+    }
+  } finally {
+    if (modifiedPath) {
+      if (prevPath === undefined) {
+        delete process.env["PATH"];
+      } else {
+        process.env["PATH"] = prevPath;
+      }
+    }
+  }
 }
 
 /**

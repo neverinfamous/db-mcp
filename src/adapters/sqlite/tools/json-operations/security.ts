@@ -1,8 +1,3 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
-import {
-  JsonSecurityScanOutputSchema,
-  JsonSecurityScanSchema,
-} from "../../schemas/json.js";
 /**
  * JSON Security Scan Tool
  *
@@ -12,58 +7,189 @@ import {
  * function set (SQLite lacks jsonb_each_text and POSIX regex operators).
  */
 
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
+import {
+  INVALID_JSON_CORE_INPUT,
+  JsonSecurityScanCodeModeValidationSchema,
+  JsonSecurityScanOutputSchema,
+  JsonSecurityScanSchema,
+  JsonSecurityScanValidationSchema,
+  prepareJsonSecurityScanForShift,
+  unwrapCleanJsonTupleOrMap,
+  type JsonSecurityScanInput,
+} from "../../schemas/json.js";
+import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError } from "../../../../utils/errors/index.js";
+import {
+  formatHandlerError,
+  type ErrorResponse,
+} from "../../../../utils/errors/index.js";
+import {
+  resolveAttachedSchemaPositionalShift,
+  resolveDottedTableColumnParam,
+  resolveValidatedColumnAndConditions,
+  unwrapJsonTupleOrMapParams,
+} from "./helpers.js";
+import {
+  resolveConvenienceTableTarget,
+  validateConvenienceTableExists,
+} from "../core/convenience-schemas.js";
+import {
+  scanSecurityRowsInBatches,
+  type SecurityIssueRecord,
+} from "./security-helpers.js";
 
-// ---------------------------------------------------------------------------
-// Detection patterns (ported from postgres-mcp for cross-server parity)
-// ---------------------------------------------------------------------------
+async function parseJsonSecurityParams(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<JsonSecurityScanInput> {
+  if (!isCodeMode) {
+    return JsonSecurityScanValidationSchema.parse(params);
+  }
+  if (
+    typeof params === "object" &&
+    params !== null &&
+    hasForbiddenCoreOwnKeys(params)
+  ) {
+    return JsonSecurityScanCodeModeValidationSchema.parse(
+      INVALID_JSON_CORE_INPUT,
+    );
+  }
+  const unwrapped = unwrapCleanJsonTupleOrMap(
+    params,
+    "securityScan",
+    unwrapJsonTupleOrMapParams,
+  );
+  if (typeof unwrapped === "symbol") {
+    return JsonSecurityScanCodeModeValidationSchema.parse(unwrapped);
+  }
+  const pre = prepareJsonSecurityScanForShift(unwrapped, true);
+  if (typeof pre === "symbol") {
+    return JsonSecurityScanCodeModeValidationSchema.parse(pre);
+  }
+  const shifted = await resolveAttachedSchemaPositionalShift(
+    adapter,
+    pre,
+    "sampleSize",
+  );
+  const dotted = await resolveDottedTableColumnParam(
+    adapter,
+    shifted,
+    "sampleSize",
+  );
+  return JsonSecurityScanCodeModeValidationSchema.parse(dotted);
+}
 
-/**
- * Sensitive key names that may indicate PII or credential storage.
- * Matched case-insensitively against JSON object keys.
- */
-const SENSITIVE_KEYS = new Set([
-  "password",
-  "secret",
-  "token",
-  "api_key",
-  "apikey",
-  "auth",
-  "credential",
-  "ssn",
-  "credit_card",
-  "cvv",
-]);
+async function resolveSecurityValidExpr(
+  adapter: SqliteAdapter,
+  column: string,
+): Promise<string> {
+  const health =
+    typeof adapter.getHealth === "function"
+      ? await adapter.getHealth()
+      : { version: "3.46.0" };
+  const version = health.version || "0.0.0";
+  const match = /^(\d+)\.(\d+)/.exec(version);
+  if (match) {
+    const major = parseInt(match[1] || "0", 10);
+    const minor = parseInt(match[2] || "0", 10);
+    if (major > 3 || (major === 3 && minor >= 45)) {
+      return `typeof(${column}) IN ('text', 'blob') AND COALESCE(json_valid(${column}, 9), 0) != 0`;
+    }
+  }
+  return `typeof(${column}) IN ('text', 'blob') AND json_valid(${column}) != 0`;
+}
 
-/**
- * SQL injection patterns — matches common attack vectors in string values.
- * Equivalent to the postgres-mcp `~*` regex, translated to JS RegExp.
- */
-const SQL_INJECTION_PATTERN =
-  /\bSELECT\s+.+\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+.+\bSET\b|\bDELETE\s+FROM\b|\bDROP\s+(?:TABLE|DATABASE|INDEX)\b|\bUNION\s+(?:ALL\s+)?SELECT\b|--\s*$|;\s*(?:SELECT|INSERT|UPDATE|DELETE)\b|'\s*OR\s+\d+\s*=\s*\d+/i;
+async function handleJsonSecurityScan(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  let input: JsonSecurityScanInput;
+  try {
+    input = await parseJsonSecurityParams(adapter, params, isCodeMode);
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 
-/**
- * XSS patterns — matches common cross-site scripting attack vectors.
- * Equivalent to the postgres-mcp `~*` regex, translated to JS RegExp.
- */
-const XSS_PATTERN =
-  /<script|javascript:|on(?:click|load|error|mouseover)\s*=|<iframe|<object|<embed|<svg[^>]+on|<img[^>]+onerror/i;
+  try {
+    const tableError = await validateConvenienceTableExists(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    if (tableError) return tableError;
 
-/**
- * Command injection patterns — matches common shell/template injection vectors.
- */
-const CMD_INJECTION_PATTERN = /\$\{.*?\}/;
+    const resolvedTarget = await resolveConvenienceTableTarget(
+      adapter,
+      input.table,
+      isCodeMode,
+    );
+    const { safeColumn: column, normalizedConditions } =
+      await resolveValidatedColumnAndConditions(
+        adapter,
+        input.table,
+        resolvedTarget,
+        input.column,
+        input.conditions,
+        isCodeMode,
+      );
 
-// ---------------------------------------------------------------------------
-// Tool factory
-// ---------------------------------------------------------------------------
+    const isValidExpr = await resolveSecurityValidExpr(adapter, column);
+    const queryParams: unknown[] = [];
+    let sql = `SELECT CASE WHEN ${isValidExpr} THEN json(${column}) ELSE NULL END as json_data, CASE WHEN ${isValidExpr} THEN 1 ELSE 0 END as is_valid, ${column} as raw_data, typeof(${column}) as raw_type FROM ${resolvedTarget.safeTable}`;
+    if (normalizedConditions || input.whereClause) {
+      const { sql: whereSql, params: whereParams } = buildWhereClause(
+        normalizedConditions,
+        getWhereClause(input),
+      );
+      if (whereSql !== "") {
+        sql += ` WHERE ${whereSql}`;
+        queryParams.push(...whereParams);
+      }
+    }
+    sql += ` LIMIT ${input.sampleSize}`;
+
+    const result = await adapter.executeReadQuery(sql, queryParams);
+    const rows = result.rows ?? [];
+    const issues = await scanSecurityRowsInBatches(rows);
+
+    const hasCriticalIssue = issues.some(
+      (i) =>
+        i.type === "sql_injection_pattern" ||
+        i.type === "cmd_injection_pattern" ||
+        i.type === "xss_pattern",
+    );
+
+    const response: {
+      success: boolean;
+      scannedRows: number;
+      issues?: SecurityIssueRecord[];
+      riskLevel: "low" | "medium" | "high";
+    } = {
+      success: true,
+      scannedRows: rows.length,
+      riskLevel:
+        issues.length === 0
+          ? "low"
+          : hasCriticalIssue || issues.length >= 3
+            ? "high"
+            : "medium",
+    };
+    if (issues.length > 0) response.issues = issues;
+
+    return response;
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 /**
  * Create the sqlite_json_security_scan tool.
@@ -84,159 +210,7 @@ export function createJsonSecurityScanTool(
     outputSchema: JsonSecurityScanOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("JSON Security Scan"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
-
-      try {
-        input = JsonSecurityScanSchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      try {
-        const table = sanitizeIdentifier(input.table);
-        const column = sanitizeIdentifier(input.column);
-
-        // Build query — wrap column with json() to handle both text and JSONB
-        const queryParams: unknown[] = [];
-        let sql = `SELECT json(${column}) as json_data FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-        sql += ` LIMIT ${input.sampleSize}`;
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-        const rows = result.rows ?? [];
-
-        // Accumulate issues per (type, key) pair
-        const issueMap = new Map<
-          string,
-          { type: string; key: string; count: number }
-        >();
-
-        for (let i = 0; i < rows.length; i++) {
-          // Yield to event loop every 500 rows for large scans
-          if (i > 0 && i % 500 === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          }
-
-          const row = rows[i];
-          if (!row) continue;
-          const jsonData = row["json_data"];
-          if (jsonData === null || jsonData === undefined) continue;
-
-          let parsed: unknown;
-          try {
-            parsed =
-              typeof jsonData === "string" ? JSON.parse(jsonData) : jsonData;
-          } catch {
-            // Skip unparseable rows
-            continue;
-          }
-
-          // Only scan objects (not arrays or primitives)
-          if (
-            typeof parsed !== "object" ||
-            parsed === null ||
-            Array.isArray(parsed)
-          ) {
-            continue;
-          }
-
-          for (const [key, value] of Object.entries(
-            parsed as Record<string, unknown>,
-          )) {
-            // 1. Sensitive key detection
-            if (SENSITIVE_KEYS.has(key.toLowerCase())) {
-              const mapKey = `sensitive_key:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "sensitive_key",
-                  key,
-                  count: 1,
-                });
-              }
-            }
-
-            // Only test string values for injection/XSS patterns
-            if (typeof value !== "string") continue;
-
-            // 2. SQL injection pattern detection
-            if (SQL_INJECTION_PATTERN.test(value)) {
-              const mapKey = `sql_injection_pattern:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "sql_injection_pattern",
-                  key,
-                  count: 1,
-                });
-              }
-            }
-
-            // 3. XSS pattern detection
-            if (XSS_PATTERN.test(value)) {
-              const mapKey = `xss_pattern:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "xss_pattern",
-                  key,
-                  count: 1,
-                });
-              }
-            }
-
-            // 4. Command injection pattern detection
-            if (CMD_INJECTION_PATTERN.test(value)) {
-              const mapKey = `cmd_injection_pattern:${key}`;
-              const existing = issueMap.get(mapKey);
-              if (existing) {
-                existing.count++;
-              } else {
-                issueMap.set(mapKey, {
-                  type: "cmd_injection_pattern",
-                  key,
-                  count: 1,
-                });
-              }
-            }
-          }
-        }
-
-        const issues = [...issueMap.values()];
-
-        const response: {
-          success: boolean;
-          scannedRows: number;
-          issues?: { type: string; key: string; count: number }[];
-          riskLevel: "low" | "medium" | "high";
-        } = {
-          success: true,
-          scannedRows: rows.length,
-          riskLevel:
-            issues.length === 0 ? "low" : issues.length < 3 ? "medium" : "high",
-        };
-        if (issues.length > 0) response.issues = issues;
-
-        return response;
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleJsonSecurityScan(adapter, params, context),
   };
 }

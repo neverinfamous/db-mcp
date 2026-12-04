@@ -15,17 +15,32 @@ import type {
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { formatHandlerError } from "../../../../../utils/errors/index.js";
+import {
+  type ErrorResponse,
+  formatHandlerError,
+} from "../../../../../utils/errors/index.js";
 import type { SchemaSnapshotShape } from "../../../schemas/introspection.js";
 import {
+  SchemaSnapshotCodeModeValidationSchema,
   SchemaSnapshotOutputSchema,
   SchemaSnapshotSchema,
+  SchemaSnapshotValidationSchema,
 } from "../../../schemas/introspection.js";
+import { isMappableIntrospectionContainer } from "../../../schemas/introspection/dependencies-preprocess.js";
+import { mapStrictAliases } from "../graph/helpers.js";
+import { isUniqueIndexSql } from "../diagnostics/helpers.js";
 import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
   isSpatialiteSystemIndex,
-} from "../../core/tables.js";
+  isSpatialiteSystemTrigger,
+} from "../../schema/system-filters.js";
+import { rowString, rowNumber } from "../../../../../utils/row-accessors.js";
+import {
+  loadSnapshotVirtualAndShadowTables,
+  fetchSafeTableColumns,
+  fetchMissingTableColumns,
+} from "./snapshot-columns.js";
 
 // =============================================================================
 // Types
@@ -42,6 +57,144 @@ export interface CaptureSnapshotOptions {
   compact?: boolean | undefined;
   /** Exclude SpatiaLite system objects (default: true) */
   excludeSystemTables?: boolean | undefined;
+}
+
+function isInternalName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith("sqlite_") || lower.startsWith("_mcp_");
+}
+
+function formatSnapshotTableEntries(
+  tablesList: string[],
+  columnsByTable: Map<string, Record<string, unknown>[]>,
+  compact: boolean,
+): Record<string, unknown>[] {
+  return tablesList.map((tableName) => {
+    const tableEntry: Record<string, unknown> = { name: tableName };
+    const cols = columnsByTable.get(tableName) ?? [];
+    if (compact) {
+      tableEntry["columnCount"] = cols.length;
+      return tableEntry;
+    }
+    const columns = cols.map((c) => {
+      const dflt = c["dflt_value"];
+      return {
+        name: rowString(c, "name"),
+        type: typeof c["type"] === "string" ? c["type"] : "UNKNOWN",
+        nullable: rowNumber(c, "notnull") === 0,
+        primaryKey: rowNumber(c, "pk") > 0,
+        ...(dflt !== null && dflt !== undefined ? { defaultValue: dflt } : {}),
+      };
+    });
+    tableEntry["columnCount"] = columns.length;
+    tableEntry["columns"] = columns;
+    return tableEntry;
+  });
+}
+
+async function captureSnapshotTables(
+  adapter: SqliteAdapter,
+  excludeSystem: boolean,
+  shadowTables: Set<string>,
+  virtualTableNames: Set<string>,
+  compact: boolean,
+): Promise<Record<string, unknown>[]> {
+  const tablesResult = await adapter.executeReadQuery(
+    `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_mcp\\_%' ESCAPE '\\' ORDER BY name`,
+  );
+  const tablesList = (tablesResult.rows ?? [])
+    .map((r) => rowString(r, "name"))
+    .filter(
+      (n) =>
+        !isInternalName(n) &&
+        !(excludeSystem && isSpatialiteSystemTable(n)) &&
+        !shadowTables.has(n),
+    );
+
+  const columnsByTable = new Map<string, Record<string, unknown>[]>();
+  const safeTables = tablesList.filter((t) => !virtualTableNames.has(t));
+  await fetchSafeTableColumns(adapter, safeTables, columnsByTable);
+
+  const missingTables = tablesList.filter((t) => !columnsByTable.has(t));
+  if (missingTables.length > 0) {
+    await fetchMissingTableColumns(
+      adapter,
+      missingTables,
+      virtualTableNames,
+      columnsByTable,
+    );
+  }
+  return formatSnapshotTableEntries(tablesList, columnsByTable, compact);
+}
+
+async function captureSnapshotViews(
+  adapter: SqliteAdapter,
+  excludeSystem: boolean,
+): Promise<{ name: string; sql: string }[]> {
+  const viewsResult = await adapter.executeReadQuery(
+    `SELECT name, sql FROM sqlite_master WHERE type='view' ORDER BY name`,
+  );
+  const views: { name: string; sql: string }[] = [];
+  for (const v of viewsResult.rows ?? []) {
+    const name = rowString(v, "name");
+    if (isInternalName(name)) continue;
+    if (excludeSystem && isSpatialiteSystemView(name)) continue;
+    views.push({ name, sql: rowString(v, "sql") });
+  }
+  return views;
+}
+
+async function captureSnapshotIndexes(
+  adapter: SqliteAdapter,
+  excludeSystem: boolean,
+  shadowTables: Set<string>,
+): Promise<{ name: string; table: string; unique: boolean; sql: string }[]> {
+  const indexResult = await adapter.executeReadQuery(
+    `SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY tbl_name, name`,
+  );
+  const indexes: { name: string; table: string; unique: boolean; sql: string }[] = [];
+  for (const idx of indexResult.rows ?? []) {
+    const name = rowString(idx, "name");
+    const table = rowString(idx, "tbl_name");
+    if (isInternalName(name) || isInternalName(table) || shadowTables.has(table)) {
+      continue;
+    }
+    if (
+      excludeSystem &&
+      (isSpatialiteSystemIndex(name) || isSpatialiteSystemTable(table))
+    ) {
+      continue;
+    }
+    const sql = rowString(idx, "sql");
+    indexes.push({ name, table, unique: isUniqueIndexSql(sql), sql });
+  }
+  return indexes;
+}
+
+async function captureSnapshotTriggers(
+  adapter: SqliteAdapter,
+  excludeSystem: boolean,
+  shadowTables: Set<string>,
+): Promise<{ name: string; table: string; sql: string }[]> {
+  const trigResult = await adapter.executeReadQuery(
+    `SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' ORDER BY tbl_name, name`,
+  );
+  const triggers: { name: string; table: string; sql: string }[] = [];
+  for (const t of trigResult.rows ?? []) {
+    const name = rowString(t, "name");
+    const table = rowString(t, "tbl_name");
+    if (isInternalName(name) || isInternalName(table) || shadowTables.has(table)) {
+      continue;
+    }
+    if (
+      excludeSystem &&
+      (isSpatialiteSystemTrigger(name) || isSpatialiteSystemTable(table))
+    ) {
+      continue;
+    }
+    triggers.push({ name, table, sql: rowString(t, "sql") });
+  }
+  return triggers;
 }
 
 // =============================================================================
@@ -71,133 +224,89 @@ export async function captureSchemaSnapshot(
   const snapshot: Record<string, unknown> = {};
   const stats = { tables: 0, views: 0, indexes: 0, triggers: 0 };
 
+  const needsTableDiscovery =
+    sections.includes("tables") ||
+    sections.includes("indexes") ||
+    sections.includes("triggers");
+  const { virtualTableNames, shadowTables } = needsTableDiscovery
+    ? await loadSnapshotVirtualAndShadowTables(adapter)
+    : { virtualTableNames: new Set<string>(), shadowTables: new Set<string>() };
+
   if (sections.includes("tables")) {
-    // Prefer schema manager if available, fallback to raw query
-    const adapterUnknown = adapter as unknown as Record<string, unknown>;
-    const _schemaManager =
-      "schemaManager" in adapterUnknown
-        ? (adapterUnknown["schemaManager"] as {
-            getRawTableNames: () => Promise<string[]>;
-          })
-        : undefined;
-    let tablesList: string[];
-
-    if (
-      _schemaManager &&
-      typeof _schemaManager.getRawTableNames === "function"
-    ) {
-      tablesList = await _schemaManager.getRawTableNames();
-    } else {
-      const tablesResult = await adapter.executeReadQuery(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_mcp_%' ORDER BY name`,
-      );
-      tablesList = (tablesResult.rows ?? []).map((r) => r["name"] as string);
-    }
-
-    // Filter SpatiaLite system tables
-    if (excludeSystem) {
-      tablesList = tablesList.filter((n) => !isSpatialiteSystemTable(n));
-    }
-
-    // Always filter out FTS shadow tables
-    tablesList = tablesList.filter((n) => !n.includes("_fts_"));
-
-    const tables = [];
-    for (const tableName of tablesList) {
-      const tableEntry: Record<string, unknown> = {
-        name: tableName,
-      };
-
-      if (!compact) {
-        try {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${tableName}")`,
-          );
-          const columns = (colResult.rows ?? []).map((c) => ({
-            name: c["name"] as string,
-            type: (c["type"] as string) || "TEXT",
-            nullable: (c["notnull"] as number) === 0,
-            primaryKey: (c["pk"] as number) > 0,
-            defaultValue: c["dflt_value"] ?? undefined,
-          }));
-          tableEntry["columnCount"] = columns.length;
-          tableEntry["columns"] = columns;
-        } catch {
-          tableEntry["columnCount"] = 0;
-        }
-      } else {
-        try {
-          const colResult = await adapter.executeReadQuery(
-            `PRAGMA table_info("${tableName}")`,
-          );
-          tableEntry["columnCount"] = colResult.rows?.length ?? 0;
-        } catch {
-          tableEntry["columnCount"] = 0;
-        }
-      }
-
-      tables.push(tableEntry);
-    }
+    const tables = await captureSnapshotTables(
+      adapter,
+      excludeSystem,
+      shadowTables,
+      virtualTableNames,
+      compact,
+    );
     snapshot["tables"] = tables;
     stats.tables = tables.length;
   }
-
   if (sections.includes("views")) {
-    const viewsResult = await adapter.executeReadQuery(
-      `SELECT name, sql FROM sqlite_master WHERE type='view' ORDER BY name`,
-    );
-    let views = (viewsResult.rows ?? []).map((v) => ({
-      name: v["name"] as string,
-      sql: v["sql"] as string,
-    }));
-    if (excludeSystem) {
-      views = views.filter((v) => !isSpatialiteSystemView(v.name));
-    }
-    views = views.filter((v) => !v.name.includes("_fts_"));
+    const views = await captureSnapshotViews(adapter, excludeSystem);
     snapshot["views"] = views;
     stats.views = views.length;
   }
-
   if (sections.includes("indexes")) {
-    const indexResult = await adapter.executeReadQuery(
-      `SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY tbl_name, name`,
+    const indexes = await captureSnapshotIndexes(
+      adapter,
+      excludeSystem,
+      shadowTables,
     );
-    let indexes = (indexResult.rows ?? []).map((idx) => ({
-      name: idx["name"] as string,
-      table: idx["tbl_name"] as string,
-      unique: ((idx["sql"] as string) || "").includes("UNIQUE"),
-      sql: idx["sql"] as string,
-    }));
-    if (excludeSystem) {
-      indexes = indexes.filter(
-        (idx) =>
-          !isSpatialiteSystemIndex(idx.name) &&
-          !isSpatialiteSystemTable(idx.table),
-      );
-    }
-    indexes = indexes.filter((idx) => !idx.table.includes("_fts_"));
     snapshot["indexes"] = indexes;
     stats.indexes = indexes.length;
   }
-
   if (sections.includes("triggers")) {
-    const trigResult = await adapter.executeReadQuery(
-      `SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' ORDER BY tbl_name, name`,
+    const triggers = await captureSnapshotTriggers(
+      adapter,
+      excludeSystem,
+      shadowTables,
     );
-    let triggers = (trigResult.rows ?? []).map((t) => ({
-      name: t["name"] as string,
-      table: t["tbl_name"] as string,
-      sql: t["sql"] as string,
-    }));
-    if (excludeSystem) {
-      triggers = triggers.filter((t) => !isSpatialiteSystemTable(t.table));
-    }
-    triggers = triggers.filter((t) => !t.table.includes("_fts_"));
     snapshot["triggers"] = triggers;
     stats.triggers = triggers.length;
   }
 
   return { snapshot, stats };
+}
+
+async function handleSchemaSnapshot(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    // [INVARIANT] Gate Code Mode alias/container/boolean/section coercions behind
+    // context.isCodeMode === true so Direct MCP validates literal inputs strictly.
+    const isCodeMode = context.isCodeMode === true;
+    const rawParams = params === undefined ? {} : params;
+    const input = isCodeMode
+      ? SchemaSnapshotCodeModeValidationSchema.parse(
+          isMappableIntrospectionContainer(rawParams)
+            ? mapStrictAliases(rawParams, {
+                section: "sections",
+                excludeSystem: "excludeSystemTables",
+                exclude_system: "excludeSystemTables",
+                exclude_system_tables: "excludeSystemTables",
+              })
+            : rawParams,
+        )
+      : SchemaSnapshotValidationSchema.parse(params);
+    const { snapshot, stats } = await captureSchemaSnapshot(adapter, {
+      sections: input.sections,
+      compact: input.compact,
+      excludeSystemTables: input.excludeSystemTables,
+    });
+
+    return {
+      success: true,
+      snapshot,
+      stats,
+      generatedAt: new Date().toISOString(),
+    };
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
 }
 
 // =============================================================================
@@ -216,24 +325,7 @@ export function createSchemaSnapshotTool(
     outputSchema: SchemaSnapshotOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Schema Snapshot"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = SchemaSnapshotSchema.parse(params);
-        const { snapshot, stats } = await captureSchemaSnapshot(adapter, {
-          sections: input.sections,
-          compact: input.compact,
-          excludeSystemTables: input.excludeSystemTables,
-        });
-
-        return {
-          success: true,
-          snapshot,
-          stats,
-          generatedAt: new Date().toISOString(),
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleSchemaSnapshot(adapter, params, context),
   };
 }

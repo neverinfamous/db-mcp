@@ -7,52 +7,122 @@
  */
 
 import { expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TestInfo } from "@playwright/test";
-import { type ChildProcess, spawn } from "node:child_process";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import * as fs from "node:fs";
+import { buildServerConfig } from "./server-config.js";
 
-/**
- * Check if isolated-vm is available on this system.
- */
-export function hasIsolatedVm(): boolean {
-  return true; // Bypass to test node:vm fallback
+interface PooledClientEntry {
+  rawClient: Client;
+  transport: StreamableHTTPClientTransport;
+  proxyClient: Client;
 }
 
-/**
- * Create an MCP SDK client connected via Legacy SSE transport.
- * Retries up to 3 times with exponential backoff if the connection
- * fails (typically from transient 429 rate limiting).
- */
-export async function createClient(baseURL: string): Promise<Client> {
+const clientPool = new Map<string, PooledClientEntry>();
+
+async function connectRawClient(
+  baseURL: string,
+): Promise<{ rawClient: Client; transport: StreamableHTTPClientTransport }> {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
-      const client = new Client(
+      const transport = new StreamableHTTPClientTransport(
+        new URL(`${baseURL}/mcp`),
+      );
+      const rawClient = new Client(
         { name: "playwright-payload-test", version: "1.0.0" },
         { capabilities: {} },
       );
-      console.log("Connecting...");
-      await client.connect(transport);
-      console.log("Connected!");
-      return client;
+      await rawClient.connect(transport);
+      return { rawClient, transport };
     } catch (error) {
-      fs.appendFileSync(
-        "test-connect-error.log",
-        String(attempt) +
-          " : " +
-          (error instanceof Error ? error.stack : String(error)) +
-          "\n",
-      );
       if (attempt === maxAttempts) throw error;
-      const backoffMs = attempt * 2000;
+      const backoffMs = attempt * 500;
       await delay(backoffMs);
     }
   }
   throw new Error("unreachable");
+}
+
+/**
+ * Create (or reuse) an MCP SDK client connected via Streamable HTTP transport.
+ * Reuses a pooled session per baseURL to eliminate redundant session handshakes
+ * across consecutive tests, automatically reconnecting if a raw HTTP test
+ * invalidated the active server transport.
+ */
+export async function createClient(baseURL: string): Promise<Client> {
+  const existing = clientPool.get(baseURL);
+  if (existing !== undefined) {
+    return existing.proxyClient;
+  }
+
+  let { rawClient, transport } = await connectRawClient(baseURL);
+
+  const proxyClient = new Proxy(rawClient, {
+    get(_target, prop, _receiver) {
+      if (prop === "close") {
+        // Keep pooled session alive across tests; stopServer cleans up dedicated servers
+        return async () => {};
+      }
+      const value = Reflect.get(rawClient, prop, rawClient) as unknown;
+      if (
+        typeof value === "function" &&
+        (prop === "callTool" ||
+          prop === "listTools" ||
+          prop === "readResource" ||
+          prop === "listResources" ||
+          prop === "listResourceTemplates" ||
+          prop === "getPrompt" ||
+          prop === "listPrompts")
+      ) {
+        return async (...fnArgs: unknown[]) => {
+          try {
+            return await (
+              value as (...a: unknown[]) => Promise<unknown>
+            ).apply(rawClient, fnArgs);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            const isTransportDisconnect =
+              msg.includes("No valid session ID") ||
+              msg.includes("Session not found") ||
+              msg.includes("Not connected") ||
+              msg.includes("fetch failed") ||
+              msg.includes("SSE error");
+            if (!isTransportDisconnect) {
+              throw err;
+            }
+            // Reconnect once if a previous raw HTTP test closed the server's active transport
+            await transport.terminateSession().catch(() => {});
+            await rawClient.close().catch(() => {});
+            const reconnected = await connectRawClient(baseURL);
+            rawClient = reconnected.rawClient;
+            transport = reconnected.transport;
+            const entry = clientPool.get(baseURL);
+            if (entry !== undefined) {
+              entry.rawClient = rawClient;
+              entry.transport = transport;
+            }
+            const retryFn = Reflect.get(rawClient, prop, rawClient) as (
+              ...a: unknown[]
+            ) => Promise<unknown>;
+            return await retryFn.apply(rawClient, fnArgs);
+          }
+        };
+      }
+      if (typeof value === "function") {
+        return value.bind(rawClient);
+      }
+      return value;
+    },
+  });
+
+  clientPool.set(baseURL, { rawClient, transport, proxyClient });
+  return proxyClient;
 }
 
 /**
@@ -71,11 +141,13 @@ export async function callToolAndParse(
   name: string,
   args: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
-  console.log("Calling tool:", name);
   const response = await client.callTool({ name, arguments: args });
-  console.log("Tool returned!");
   const text = (response.content as { type: string; text: string }[])[0].text;
-  return JSON.parse(text) as Record<string, unknown>;
+  const jsonStr = text.replace(
+    /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+    "$1",
+  );
+  return JSON.parse(jsonStr) as Record<string, unknown>;
 }
 
 /**
@@ -122,84 +194,152 @@ export async function callToolRaw(
 }
 
 // =============================================================================
-// Server Process Management
+// In-Process Server Management (Pre-Bundled dist/ Loader)
 // =============================================================================
 
+let lastStartedHttpServer: http.Server | undefined;
+const origListen = http.Server.prototype.listen;
+http.Server.prototype.listen = function (
+  this: http.Server,
+  ...listenArgs: unknown[]
+) {
+  lastStartedHttpServer = this;
+  return origListen.apply(this, listenArgs as Parameters<typeof origListen>);
+};
+
+interface DbMcpServerLike {
+  registerAdapter(adapter: unknown, config: Record<string, unknown>): Promise<void>;
+  start(): Promise<void>;
+  shutdown(): Promise<void>;
+}
+
 interface ManagedServer {
-  process: ChildProcess;
+  dbMcpServer: DbMcpServerLike;
+  httpServer?: http.Server;
   port: number;
 }
 
 const managedServers = new Map<number, ManagedServer>();
+let startMutex: Promise<void> = Promise.resolve();
+
+let cachedDistModules:
+  | {
+      createServer: (config: Record<string, unknown>) => DbMcpServerLike;
+      NativeSqliteAdapter: new () => unknown;
+    }
+  | undefined;
+
+async function getDistModules(): Promise<{
+  createServer: (config: Record<string, unknown>) => DbMcpServerLike;
+  NativeSqliteAdapter: new () => unknown;
+}> {
+  if (cachedDistModules !== undefined) {
+    return cachedDistModules;
+  }
+  process.env["LOG_LEVEL"] = "error";
+  const distDir = path.join(process.cwd(), "dist");
+  const indexUrl = pathToFileURL(path.join(distDir, "index.js")).href;
+  const nativeChunk = fs
+    .readdirSync(distDir)
+    .find((f) => f.startsWith("sqlite-native-") && f.endsWith(".js"));
+  if (nativeChunk === undefined) {
+    throw new Error("Could not find sqlite-native-*.js chunk in dist/");
+  }
+  const nativeUrl = pathToFileURL(path.join(distDir, nativeChunk)).href;
+
+  const [indexMod, nativeMod] = await Promise.all([
+    import(indexUrl) as Promise<{
+      createServer: (config: Record<string, unknown>) => DbMcpServerLike;
+    }>,
+    import(nativeUrl) as Promise<{
+      NativeSqliteAdapter: new () => unknown;
+    }>,
+  ]);
+
+  cachedDistModules = {
+    createServer: indexMod.createServer,
+    NativeSqliteAdapter: nativeMod.NativeSqliteAdapter,
+  };
+  return cachedDistModules;
+}
 
 /**
- * Start a db-mcp server as a child process with custom CLI args.
- * Waits for /health to become reachable before returning.
- *
- * @param port - Port to start the server on
- * @param args - Additional CLI args (e.g., ['--stateless', '--auth-token', 'secret'])
- * @param dbSuffix - Database file suffix to avoid collisions (default: port number)
+ * Start a db-mcp server in-process using pre-bundled dist/ chunks.
  */
 export async function startServer(
   port: number,
   args: string[] = [],
-  dbSuffix?: string,
+  _dbSuffix?: string,
 ): Promise<void> {
-  const suffix = dbSuffix ?? String(port);
-  const serverProcess = spawn(
-    "node",
-    [
-      "dist/cli.js",
-      "--transport",
-      "http",
-      "--port",
-      String(port),
-      "--sqlite",
-      `./test-e2e-${suffix}.db`,
-      "--tool-filter",
-      "starter",
-      ...(args.includes("--auth-token") ||
-      args.includes("--oauth-enabled") ||
-      args.includes("--no-auth-enforcement")
-        ? []
-        : ["--no-auth-enforcement"]),
-      ...args,
-    ],
-    {
-      cwd: process.cwd(),
-      stdio: "pipe",
-      env: {
-        ...process.env,
-        MCP_RATE_LIMIT_MAX: args.some((a) => a === "--rate-limit-max")
-          ? undefined
-          : "10000",
-        ALLOWED_IO_ROOTS: process.cwd(),
-      },
-    },
-  );
-
-  managedServers.set(port, { process: serverProcess, port });
-
-  const maxAttempts = 60;
-  for (let i = 0; i < maxAttempts; i++) {
-    try {
-      const res = await fetch(`http://localhost:${port}/health`);
-      if (res.ok) return;
-    } catch {
-      // Server not ready yet
+  const run = async (): Promise<void> => {
+    if (managedServers.has(port)) {
+      await stopServer(port, true);
     }
-    await delay(500);
-  }
-  throw new Error(`Server on port ${port} did not start within timeout`);
+
+    const { createServer, NativeSqliteAdapter } = await getDistModules();
+    const { config, rateLimitMax } = buildServerConfig(port, args);
+
+    const prevRateLimit = process.env["MCP_RATE_LIMIT_MAX"];
+    const prevForceInMem = process.env["FORCE_IN_MEMORY_RATE_LIMIT"];
+    process.env["MCP_RATE_LIMIT_MAX"] = rateLimitMax;
+    process.env["FORCE_IN_MEMORY_RATE_LIMIT"] = "true";
+
+    try {
+      const dbMcpServer = createServer(config);
+      const dbConfigs = config["databases"] as Record<string, unknown>[];
+      for (const dbCfg of dbConfigs) {
+        await dbMcpServer.registerAdapter(new NativeSqliteAdapter(), dbCfg);
+      }
+      lastStartedHttpServer = undefined;
+      await dbMcpServer.start();
+      managedServers.set(port, {
+        dbMcpServer,
+        httpServer: lastStartedHttpServer,
+        port,
+      });
+    } finally {
+      if (prevRateLimit === undefined) {
+        delete process.env["MCP_RATE_LIMIT_MAX"];
+      } else {
+        process.env["MCP_RATE_LIMIT_MAX"] = prevRateLimit;
+      }
+      if (prevForceInMem === undefined) {
+        delete process.env["FORCE_IN_MEMORY_RATE_LIMIT"];
+      } else {
+        process.env["FORCE_IN_MEMORY_RATE_LIMIT"] = prevForceInMem;
+      }
+    }
+  };
+
+  const next = startMutex.then(run, run);
+  startMutex = next.catch(() => {});
+  await next;
 }
 
 /**
  * Stop a managed server by port number.
  */
-export function stopServer(port: number): void {
+export async function stopServer(port: number, _force = true): Promise<void> {
+  for (const url of [`http://127.0.0.1:${port}`, `http://localhost:${port}`]) {
+    const entry = clientPool.get(url);
+    if (entry !== undefined) {
+      clientPool.delete(url);
+      await entry.transport.terminateSession().catch(() => {});
+      await entry.rawClient.close().catch(() => {});
+    }
+  }
   const server = managedServers.get(port);
-  if (server) {
-    server.process.kill("SIGTERM");
+  if (server !== undefined) {
     managedServers.delete(port);
+    // Destroy keep-alive sockets without closing the listening server so
+    // dbMcpServer.shutdown() -> HttpTransport.stop() -> httpServer.close()
+    // resolves immediately and finishes closing adapters, AuditLogger, and SystemDb.
+    server.httpServer?.closeAllConnections();
+    await server.dbMcpServer.shutdown().catch(() => {});
+    if (server.httpServer?.listening) {
+      await new Promise<void>((resolve) => {
+        server.httpServer?.close(() => resolve());
+      });
+    }
   }
 }

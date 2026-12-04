@@ -21,11 +21,11 @@ import { resolveAliases } from "../../types.js";
  * Throws a high-signal error instead of letting raw SQLite
  * "no such table" errors propagate.
  */
-export async function validateTableExists(
+export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
   table: string,
 ): Promise<ErrorResponse | null> {
-  const tableSql = `SELECT 1 FROM pragma_table_list(?) WHERE type IN ('table', 'view') LIMIT 1`;
+  const tableSql = `SELECT 1 FROM pragma_table_list WHERE type IN ('table', 'view', 'virtual') AND LOWER(name) = LOWER(?) LIMIT 1`;
   const result = await adapter.executeReadQuery(tableSql, [table]);
 
   if (!result.rows || result.rows.length === 0) {
@@ -52,5 +52,5 @@ export async function validateTableExists(
  * - Alias: tableName/name → table
  */
 export function preprocessTableParams(input: unknown): unknown {
-  return resolveAliases(input, { table: "tableName", name: "table" });
+  return resolveAliases(input, { tableName: "table", name: "table" });
 }

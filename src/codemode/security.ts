@@ -12,31 +12,96 @@ import {
   type ExecutionRecord,
   type SandboxResult,
 } from "./types.js";
-import { createClient, type RedisClientType } from "redis";
-import { SENSITIVE_KEY_PATTERN, redactObject } from "../utils/redaction.js";
-import { InternalError } from "../utils/errors/classes.js";
+import { redactString } from "../utils/redaction.js";
+import { stripJsComments } from "./comment-stripper.js";
+import {
+  sanitizeCodeModeErrorText,
+  sanitizeCodeModeLogList,
+  sanitizeCodeModeResultCore,
+} from "./security-sanitize.js";
+import {
+  checkRedisRateLimitCount,
+  connectCodeModeRedisClient,
+  toRedactedError,
+  type LazyRedisClient,
+} from "./security-redis.js";
 
 /**
  * Security manager for Code Mode executions
  */
 export class CodeModeSecurityManager {
   private readonly config: SecurityConfig;
-  private readonly rateLimitMap = new Map<
-    string,
-    { count: number; resetTime: number }
-  >();
-  private redisClient?: RedisClientType;
+  private readonly redisUrl: string | undefined;
+  private readonly rateLimitMap = new Map<string, { count: number; resetTime: number }>();
+  private readonly validationCache = new Map<string, ValidationResult>();
+  private static readonly MAX_VALIDATION_CACHE_SIZE = 256;
+  private redisClient?: LazyRedisClient | undefined;
+  private redisInitPromise?: Promise<void> | undefined;
+  private lastRedisRetryAt = 0;
+  private closed = false;
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
+  private static readonly REDIS_RETRY_COOLDOWN_MS = 10_000;
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
-    setInterval(() => this.cleanupRateLimits(), 5 * 60 * 1000).unref();
-    if (process.env["REDIS_URL"]) {
-      this.redisClient = createClient({ url: process.env["REDIS_URL"] });
-      this.redisClient.connect().catch((err: unknown) => {
-        logger.error("Redis connection failed in CodeModeSecurityManager", {
-          error: err instanceof Error ? err : new Error(String(err)),
-        });
-      });
+    const redisUrl = process.env["REDIS_URL"];
+    this.redisUrl = redisUrl !== undefined && redisUrl !== "" ? redisUrl : undefined;
+    if (
+      this.redisUrl === undefined &&
+      process.env["NODE_ENV"] === "production" &&
+      process.env["FORCE_IN_MEMORY_RATE_LIMIT"] !== "true"
+    ) {
+      throw new Error(
+        "CRITICAL: REDIS_URL is required for Code Mode rate limiting in production to prevent amplification attacks.",
+      );
+    }
+
+    this.cleanupTimer = setInterval(() => this.cleanupRateLimits(), 5 * 60 * 1000);
+    this.cleanupTimer.unref();
+
+    if (this.redisUrl !== undefined) {
+      this.initRedisClient();
+    } else if (process.env["FORCE_IN_MEMORY_RATE_LIMIT"] === "true") {
+      logger.warn(
+        "SECURITY WARNING: Using in-memory rate limit store for Code Mode due to FORCE_IN_MEMORY_RATE_LIMIT=true.",
+        { module: "CODEMODE" },
+      );
+    }
+  }
+
+  private initRedisClient(): void {
+    if (this.closed || this.redisUrl === undefined || this.redisClient !== undefined || this.redisInitPromise !== undefined) {
+      return;
+    }
+    this.lastRedisRetryAt = Date.now();
+    this.redisInitPromise = connectCodeModeRedisClient(
+      this.redisUrl,
+      () => this.closed,
+      (client) => {
+        this.redisClient = client;
+      },
+    ).finally(() => {
+      this.redisInitPromise = undefined;
+    });
+  }
+
+  private maybeRetryRedis(): void {
+    if (
+      this.closed ||
+      this.redisUrl === undefined ||
+      this.redisInitPromise !== undefined ||
+      Date.now() - this.lastRedisRetryAt <
+        CodeModeSecurityManager.REDIS_RETRY_COOLDOWN_MS
+    ) {
+      return;
+    }
+    if (this.redisClient !== undefined && !this.redisClient.isOpen) {
+      const stale = this.redisClient;
+      this.redisClient = undefined;
+      void Promise.resolve(stale.disconnect?.()).catch(() => undefined);
+    }
+    if (this.redisClient === undefined) {
+      this.initRedisClient();
     }
   }
 
@@ -59,19 +124,30 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    // Check for Unicode escape sequences which could bypass pattern matching
-    const hasUnicodeEscapes =
-      /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
-    if (hasUnicodeEscapes) {
-      errors.push("Unicode escape sequences in identifiers are not allowed");
-      return { valid: false, errors };
+    const cached = this.validationCache.get(code);
+    if (cached !== undefined) {
+      this.validationCache.delete(code);
+      this.validationCache.set(code, cached);
+      return { valid: cached.valid, errors: [...cached.errors] };
     }
 
-    // Check for blocked patterns
-    const strippedCode = code
-      .normalize("NFKC")
-      .replace(/\/\*[\s\S]*?\*\//g, " ") // block comments
-      .replace(/\/\/[^\n]*/g, " "); // line comments
+    if (code.includes("\\")) {
+      // Check for Unicode escape sequences which could bypass pattern matching
+      const hasUnicodeEscapes =
+        /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
+      if (hasUnicodeEscapes) {
+        errors.push("Unicode escape sequences in identifiers are not allowed");
+        const denied: ValidationResult = { valid: false, errors };
+        this.cacheValidationResult(code, denied);
+        return { valid: false, errors: [...errors] };
+      }
+    }
+
+    // Normalize non-ASCII and strip comments before testing blocked patterns
+    const normalizedCode = /[\u0080-\uffff]/.test(code)
+      ? code.normalize("NFKC")
+      : code;
+    const strippedCode = stripJsComments(normalizedCode);
 
     for (const pattern of this.config.blockedPatterns) {
       if (pattern.test(strippedCode)) {
@@ -80,10 +156,22 @@ export class CodeModeSecurityManager {
       }
     }
 
-    return {
+    const result: ValidationResult = {
       valid: errors.length === 0,
       errors,
     };
+    this.cacheValidationResult(code, result);
+    return { valid: result.valid, errors: [...errors] };
+  }
+
+  private cacheValidationResult(code: string, result: ValidationResult): void {
+    if (this.validationCache.size >= CodeModeSecurityManager.MAX_VALIDATION_CACHE_SIZE) {
+      const oldestKey = this.validationCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.validationCache.delete(oldestKey);
+      }
+    }
+    this.validationCache.set(code, result);
   }
 
   /**
@@ -91,18 +179,18 @@ export class CodeModeSecurityManager {
    * @returns true if within limits, false if rate limited
    */
   async checkRateLimit(clientId: string): Promise<boolean> {
+    this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
-        const windowMs = 60000;
-        const key = `codemode:rl:${clientId}`;
-        const current = await this.redisClient.incr(key);
-        if (current === 1) {
-          await this.redisClient.pExpire(key, windowMs);
-        }
-        return current <= this.config.maxExecutionsPerMinute;
-      } catch (err) {
+        return await checkRedisRateLimitCount(
+          this.redisClient,
+          clientId,
+          this.config.maxExecutionsPerMinute,
+        );
+      } catch (err: unknown) {
         logger.error("Redis rate limit error, falling back to memory", {
-          error: err instanceof Error ? err : new Error(String(err)),
+          module: "CODEMODE",
+          error: toRedactedError(err),
         });
       }
     }
@@ -114,13 +202,17 @@ export class CodeModeSecurityManager {
 
     if (!existing || now >= existing.resetTime) {
       if (this.rateLimitMap.size > 10000) {
-        // Evict oldest 1000 items instead of clearing the whole map
-        const keysToEvict = Array.from(this.rateLimitMap.keys()).slice(0, 1000);
-        for (const key of keysToEvict) {
+        // Evict oldest 1000 items without copying all keys to an intermediate array
+        let evicted = 0;
+        for (const key of this.rateLimitMap.keys()) {
           this.rateLimitMap.delete(key);
+          if (++evicted >= 1000) break;
         }
       }
-      // Start new window
+      // Start new window and move refreshed entry to newest LRU position
+      if (existing) {
+        this.rateLimitMap.delete(clientId);
+      }
       this.rateLimitMap.set(clientId, {
         count: 1,
         resetTime: now + windowMs,
@@ -148,14 +240,19 @@ export class CodeModeSecurityManager {
    * Get remaining rate limit for a client
    */
   async getRateLimitRemaining(clientId: string): Promise<number> {
+    this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
         const key = `codemode:rl:${clientId}`;
         const current = await this.redisClient.get(key);
-        const count = current ? parseInt(current, 10) : 0;
+        const parsed = current ? Number.parseInt(current, 10) : 0;
+        const count = Number.isNaN(parsed) ? 0 : parsed;
         return Math.max(0, this.config.maxExecutionsPerMinute - count);
-      } catch {
-        // Fall back to memory
+      } catch (err: unknown) {
+        logger.debug("Redis rate limit remaining check failed, falling back to memory", {
+          module: "CODEMODE",
+          error: toRedactedError(err),
+        });
       }
     }
 
@@ -167,36 +264,41 @@ export class CodeModeSecurityManager {
   }
 
   /**
+   * Sanitize and truncate result if too large, returning exact serialized
+   * byte count when computed so downstream token estimation avoids re-stringifying.
+   */
+  sanitizeResultWithMeta(
+    result: unknown,
+    skipPreStringify = false,
+  ): { result: unknown; serializedBytes?: number } {
+    return sanitizeCodeModeResultCore(
+      result,
+      this.config.maxResultSize,
+      skipPreStringify,
+      true,
+    );
+  }
+
+  /** Fast string sanitizer for sandbox error envelopes without JSON re-serialization. */
+  sanitizeErrorText(error: string): string {
+    return sanitizeCodeModeErrorText(error, this.config.maxResultSize);
+  }
+
+  /** Fast log array sanitizer avoiding JSON stringify/byte-length when well under maxResultSize. */
+  sanitizeLogList(logs: readonly string[]): string[] {
+    return sanitizeCodeModeLogList(logs, this.config.maxResultSize);
+  }
+
+  /**
    * Sanitize and truncate result if too large
    */
   sanitizeResult(result: unknown): unknown {
-    if (result === undefined) {
-      return undefined;
-    }
-
-    try {
-      const redactedResult = redactObject(result, 0, 15);
-      const serialized = JSON.stringify(redactedResult);
-
-      if (serialized === undefined) {
-        throw new InternalError("Not serializable");
-      }
-
-      if (serialized.length > this.config.maxResultSize) {
-        return {
-          _truncated: true,
-          _originalSize: serialized.length,
-          _maxSize: this.config.maxResultSize,
-          preview: serialized.substring(0, 1000) + "...",
-        };
-      }
-      return redactedResult;
-    } catch {
-      return {
-        _error: "Result could not be serialized",
-        _type: typeof result,
-      };
-    }
+    return sanitizeCodeModeResultCore(
+      result,
+      this.config.maxResultSize,
+      false,
+      false,
+    ).result;
   }
 
   /**
@@ -217,18 +319,15 @@ export class CodeModeSecurityManager {
     };
 
     if (result.success) {
-      // L-6: Redact common credential patterns from code preview before logging
-      // to prevent leaking embedded secrets (e.g., `const key = "sk-live-..."`)
-      const safePreview = codePreview
-        .substring(0, 50)
-        .replace(SENSITIVE_KEY_PATTERN, "[REDACTED]");
+      // codePreview is already redacted by createExecutionRecord
+      const safePreview = codePreview.substring(0, 50);
       logger.info(`Code execution completed: ${safePreview}...`, logContext);
     } else {
       const safeError = result.error
-        ? result.error.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]")
+        ? redactString(result.error)
         : "unknown error";
       const safeStack = result.stack
-        ? result.stack.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]")
+        ? redactString(result.stack)
         : undefined;
 
       logger.warning(`Code execution failed: ${safeError}`, {
@@ -248,14 +347,18 @@ export class CodeModeSecurityManager {
     readonly: boolean,
     clientId?: string,
   ): ExecutionRecord {
+    const previewSlice = code.length > 512 ? code.slice(0, 512) : code;
+    const redactedCode = redactString(previewSlice);
     return {
       id: crypto.randomUUID(),
       clientId,
       timestamp: new Date(),
-      codePreview: (code.length > 200
-        ? code.substring(0, 200) + "..."
-        : code
-      ).replace(SENSITIVE_KEY_PATTERN, "[REDACTED]"),
+      codePreview:
+        redactedCode.length > 200
+          ? redactedCode.substring(0, 200) + "..."
+          : code.length > 512
+            ? redactedCode + "..."
+            : redactedCode,
       result,
       readonly,
     };
@@ -269,6 +372,38 @@ export class CodeModeSecurityManager {
     for (const [clientId, entry] of this.rateLimitMap) {
       if (now >= entry.resetTime) {
         this.rateLimitMap.delete(clientId);
+      }
+    }
+  }
+
+  /**
+   * Release rate-limit cleanup timer and any open Redis connection.
+   */
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.cleanupTimer !== null) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
+    if (this.redisInitPromise) {
+      await this.redisInitPromise;
+      this.redisInitPromise = undefined;
+    }
+    if (this.redisClient !== undefined) {
+      const client = this.redisClient;
+      this.redisClient = undefined;
+      if (client.isOpen) {
+        try {
+          await client.quit();
+        } catch (err: unknown) {
+          logger.warning("Error closing Redis client in CodeModeSecurityManager", {
+            module: "CODEMODE",
+            error: toRedactedError(err),
+          });
+          await Promise.resolve(client.disconnect?.()).catch(() => undefined);
+        }
+      } else {
+        await Promise.resolve(client.disconnect?.()).catch(() => undefined);
       }
     }
   }

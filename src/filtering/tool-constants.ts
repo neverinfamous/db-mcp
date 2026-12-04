@@ -4,28 +4,31 @@
  * Defines the tool groups and meta-groups used for filtering.
  *
  * GROUP TOOLS (adapter-registered, accessible via Code Mode sqlite.help()):
- *   core: 25 tools (core/queries.ts, core/tables.ts, core/indexes.ts, core/convenience.ts, core/triggers.ts, core/constraints.ts, core/datetime.ts, core/alter-table.ts, core/versioning.ts)
+ *   core: 13 tools (core/queries.ts, core/datetime.ts, core/versioning.ts)
+ *   schema: 16 tools (core/tables.ts, core/indexes.ts, core/triggers.ts, core/constraints.ts, core/alter-table.ts, virtual/views.ts, virtual/extensions.ts)
+ *   performance: 6 tools (performance/explain.ts, stats/anomaly-detection.ts, stats/schema-risks.ts)
+ *   monitoring: 5 tools (monitoring/locks.ts, monitoring/stats.ts)
  *   json: 25 tools (json-operations/crud+query+transform+security+diff.ts, json-helpers/read+write.ts)
  *   text: 15 WASM / 20 Native (text/regex+formatting+search+validate+sentiment.ts, fts.ts)
- *   stats: 17 WASM / 23 Native (stats/basic+advanced.ts, inference/, anomaly-detection.ts, schema-risks.ts, native: window.ts)
+ *   stats: 20 tools (14 core stats + 6 Native window_* / 6 WASM stats_window*)
  *   vector: 11 tools (vector/storage+search+metadata.ts)
- *   admin: 30 WASM / 31 Native (admin/backup+verify+pragma+reindex+wal.ts, virtual/views+vtable+extensions+analysis.ts; dump.ts is NATIVE ONLY)
+ *   admin: 26 tools (admin/backup+verify+pragma+reindex+wal.ts, virtual/vtable+extensions+analysis.ts)
  *   transactions: 8 Native (native: transactions.ts)
  *   geo: 4 WASM / 11 Native (geo.ts, native: spatialite/tools+analysis.ts)
  *   introspection: 10 tools (introspection/graph/tools.ts, analysis/constraints+risks+snapshot+diff.ts, diagnostics/storage+indexes+query-plan.ts)
  *   migration: 6 tools (migration/tracking.ts) — opt-in
  *   codemode: 1 tool (codemode.ts)
- *   Subtotal: 143 WASM / 170 Native (excluding Code Mode)
+ *   Subtotal: 157 WASM / 177 Native (excluding Code Mode)
  *
  * AUDIT & ADMIN TOOLS (server-level, MCP-only — NOT exposed in Code Mode):
- *   7 tools (server/registration/audit-tools.ts, admin-tools.ts)
+ *   7 tools (server/registration/audit-tools/*, admin-tools.ts)
  *
  * TOOL COUNT TAXONOMY:
- *   Group tools:  170 Native / 143 WASM  (10 groups excluding Code Mode)
- *   Audit tools:    7 Native /   7 WASM  (MCP-only)
- *   Inventory:    177 Native / 150 WASM  (Group + Audit)
- *   Built-in:       4 /   4              (server_info, health, adapters, execute_code)
- *   MCP total:    181 Native / 154 WASM  (tools/list response)
+ *   Group tools:     177 Native / 157 WASM  (13 domain groups excluding Code Mode)
+ *   Code Mode:         1 Native /   1 WASM  (sqlite_execute_code)
+ *   Audit & Admin:     7 Native /   7 WASM  (MCP-only)
+ *   Server Built-in:   3 Native /   3 WASM  (server_info, server_health, list_adapters)
+ *   MCP total:       188 Native / 168 WASM  (tools/list response)
  */
 
 import type { ToolGroup, MetaGroup } from "../types/index.js";
@@ -45,6 +48,9 @@ export const ALL_TOOL_GROUPS: ToolGroup[] = [
   "introspection",
   "migration",
   "codemode",
+  "performance",
+  "schema",
+  "monitoring",
 ];
 
 /**
@@ -55,25 +61,13 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
   core: [
     "read_query",
     "write_query",
-    "list_tables",
-    "describe_table",
-    "create_table",
-    "drop_table",
-    "get_indexes",
-    "create_index",
-    "drop_index",
     "upsert",
     "batch_insert",
     "count",
     "exists",
     "truncate",
-    "list_triggers",
-    "create_trigger",
-    "drop_trigger",
-    "list_constraints",
     "date_add",
     "date_diff",
-    "alter_table",
     "enable_versioning",
     "disable_versioning",
     "check_version",
@@ -150,11 +144,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "stats_outliers",
     "stats_regression",
     "stats_hypothesis",
-    // Anomaly Detection (3 WASM)
-    "stats_detect_anomalies",
-    "stats_detect_bloat",
-    "stats_detect_schema_risks",
-    // Window Tools (6 Native-only)
+    // Window Tools (6 Native window_*; 6 WASM stats_window* in WASM_WINDOW_TOOLS)
     "window_row_number",
     "window_rank",
     "window_lag_lead",
@@ -178,7 +168,7 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "vector_distance",
   ],
   admin: [
-    // Admin Tools (12: backup.ts, verify.ts, pragma.ts)
+    // Admin Tools (11: backup.ts, verify.ts, pragma.ts)
     "backup",
     "analyze",
     "integrity_check",
@@ -186,16 +176,11 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "restore",
     "verify_backup",
     "index_stats",
-    "pragma_compile_options",
     "pragma_database_list",
     "pragma_optimize",
     "pragma_settings",
     "pragma_table_info",
-    // Virtual Table Tools (13: views.ts, vtable.ts, extensions.ts, analysis.ts)
-    "generate_series",
-    "create_view",
-    "list_views",
-    "drop_view",
+    // Virtual Table & Extension Tools (9: vtable.ts, extensions.ts, analysis.ts)
     "dbstat",
     "vacuum",
     "list_virtual_tables",
@@ -262,32 +247,78 @@ export const TOOL_GROUPS: Record<ToolGroup, string[]> = {
     "migration_status",
   ],
   codemode: ["execute_code"],
+  performance: [
+    "explain_query",
+    "query_cost",
+    "index_hit_rate",
+    "detect_query_anomalies",
+    "detect_bloat_risk",
+    "detect_schema_risks",
+  ],
+  schema: [
+    "create_table",
+    "list_tables",
+    "describe_table",
+    "drop_table",
+    "get_indexes",
+    "create_index",
+    "drop_index",
+    "list_triggers",
+    "create_trigger",
+    "drop_trigger",
+    "list_constraints",
+    "alter_table",
+    "generate_series",
+    "create_view",
+    "list_views",
+    "drop_view",
+  ],
+  monitoring: [
+    "active_locks",
+    "wal_size",
+    "memory_usage",
+    "database_stats",
+    "pragma_compile_options",
+  ],
 };
+
+/**
+ * WASM SQLite `OVER (...)` window tools exposed on WASM (`SqliteAdapter`) under the `stats` group.
+ * Kept separate from `TOOL_GROUPS.stats` so `TOOL_GROUPS` remains the 178-tool Native superset.
+ */
+export const WASM_WINDOW_TOOLS = [
+  "stats_windowRowNumber",
+  "stats_windowRank",
+  "stats_windowLagLead",
+  "stats_windowRunningTotal",
+  "stats_windowMovingAvg",
+  "stats_windowNtile",
+] as const;
 
 /**
  * Meta-groups that expand to multiple tool groups.
  * These provide shortcuts for common use cases.
  */
 export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
-  // General development - Core + JSON + Text (65 WASM / 70 Native)
-  starter: ["core", "json", "text", "codemode"],
+  // General development - Core + Schema + JSON (+ Code Mode = 55)
+  starter: ["core", "schema", "json", "codemode"],
 
-  // Data analysis - Core + JSON + Stats (67 WASM / 73 Native)
-  analytics: ["core", "json", "stats", "codemode"],
+  // Data analysis - Core + Stats (+ Code Mode = 34)
+  analytics: ["core", "stats", "codemode"],
 
-  // Search workloads - Core + Text + Vector (51 WASM / 56 Native)
+  // Search workloads - Core + Text + Vector (+ Code Mode = 40 WASM / 45 Native)
   search: ["core", "text", "vector", "codemode"],
 
-  // Geospatial workloads - Core + Geo + Vector (40 WASM / 47 Native)
+  // Geospatial workloads - Core + Geo + Vector (+ Code Mode = 29 WASM / 36 Native)
   spatial: ["core", "geo", "vector", "codemode"],
 
-  // Schema development - Core + Introspection + Migration (41 tools)
-  "dev-schema": ["core", "introspection", "migration", "codemode"],
+  // Schema development - Core + Schema + Introspection + Migration (+ Code Mode = 46)
+  "dev-schema": ["core", "schema", "introspection", "migration", "codemode"],
 
-  // Bare minimum - Core (25 tools)
+  // Bare minimum - Core (+ Code Mode = 14)
   minimal: ["core", "codemode"],
 
-  // All group tools enabled (171 Native / 144 WASM — see TOOL COUNT TAXONOMY above)
+  // All group tools enabled (178 Native / 158 WASM — see TOOL COUNT TAXONOMY above)
   full: [
     "core",
     "json",
@@ -300,5 +331,8 @@ export const META_GROUPS: Record<MetaGroup, ToolGroup[]> = {
     "introspection",
     "migration",
     "codemode",
+    "performance",
+    "schema",
+    "monitoring",
   ],
 };

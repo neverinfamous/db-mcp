@@ -15,7 +15,7 @@ import {
 import type { RequestContext } from "../../src/types/index.js";
 
 /** Type for a mock notification function */
-type MockNotificationFn = ReturnType<typeof vi.fn<[], Promise<void>>>;
+type MockNotificationFn = ReturnType<any>;
 
 /** Type for a mock server with notification method */
 interface MockServer {
@@ -108,8 +108,10 @@ describe("Progress Utilities", () => {
     });
 
     it("should not send when context is undefined", async () => {
-      await sendProgress(undefined, 50, 100, "Processing...");
-      // No error thrown, just returns
+      await expect(
+        sendProgress(undefined, 50, 100, "Processing..."),
+      ).resolves.toBeUndefined();
+      expect(mockServer.notification).not.toHaveBeenCalled();
     });
 
     it("should not send when progressToken is undefined", async () => {

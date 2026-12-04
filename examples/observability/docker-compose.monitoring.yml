@@ -1,0 +1,161 @@
+# Optional Monitoring Sidecar for db-mcp
+#
+# Standalone local development observability stack (db-mcp + Prometheus + Grafana).
+# Grafana auto-provisions the Prometheus datasource and db-mcp dashboard.
+#
+# SECURITY WARNING: This file enables `--no-auth-enforcement` and uses an ephemeral
+# `/tmp/test.db` workspace on port 3120. Never pass `-f` with `docker-compose.prod.yml`
+# (the `db-mcp` service definition would overwrite production auth and volumes).
+#
+# Usage (standalone — create external network once, then build db-mcp from source):
+#   docker network create unified-database-ecosystem-net
+#   docker compose -f examples/observability/docker-compose.monitoring.yml up -d
+#
+# Datadog Agent Note:
+#   Docker Autodiscovery v2 labels on `db-mcp` are the single Datadog source
+#   (`reported_hostname: db-mcp-host`, `env:development`); never pair with static
+#   `openmetrics.d/conf.yaml`. Override `WINDOWS_HOST_IP` or `DD_REPORTED_HOSTNAME`
+#   if needed, or set `"openmetrics_endpoint": "http://db-mcp:3100/metrics"` when
+#   scraping a containerized HTTP server instead of the host stdio listener.
+#
+# Access (loopback-bound):
+#   - db-mcp:     http://127.0.0.1:3120/health
+#   - Metrics:    http://127.0.0.1:3120/metrics
+#   - Prometheus: http://127.0.0.1:9099
+#   - Grafana:    http://127.0.0.1:3011 (admin/admin)
+
+services:
+  db-mcp:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: db-mcp-monitoring
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - NODE_ENV=development
+      - MCP_ALLOW_INSECURE_NON_LOOPBACK=true
+      - ALLOWED_HOSTS=localhost,127.0.0.1,db-mcp,db-mcp-monitoring,host.docker.internal,${WINDOWS_HOST_IP:-host.docker.internal}
+      - LOG_LEVEL=debug
+    command: >
+      --transport http --port 3100
+      --metrics-export prometheus
+      --no-auth-enforcement
+      --allowed-io-roots /tmp
+      --sqlite /tmp/test.db
+      --audit-log /tmp/audit.db
+      --audit-reads
+    labels:
+      tags.datadoghq.com/env: development
+      tags.datadoghq.com/service: db-mcp
+      tags.datadoghq.com/version: 6.0.0
+      com.datadoghq.ad.check_names: '["openmetrics"]'
+      com.datadoghq.ad.init_configs: '[{}]'
+      com.datadoghq.ad.instances: |-
+        [{
+          "reported_hostname": "${DD_REPORTED_HOSTNAME:-db-mcp-host}",
+          "openmetrics_endpoint": "http://${WINDOWS_HOST_IP:-host.docker.internal}:3130/metrics",
+          "namespace": "db_mcp",
+          "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
+          "max_returned_metrics": 10000,
+          "send_monotonic_counter": true,
+          "timeout": 10,
+          "min_collection_interval": 15,
+          "tags": ["service:db-mcp", "env:development"]
+        }]
+      com.datadoghq.ad.logs: '[{"source":"db_mcp","service":"db-mcp"}]'
+    ports:
+      - "127.0.0.1:3120:3100"
+    networks:
+      - db-mcp-net
+      - unified-database-ecosystem-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:3100/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    extra_hosts:
+      - "host.docker.internal:${WINDOWS_HOST_IP:-host-gateway}"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9099:9090"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      db-mcp:
+        condition: service_healthy
+    networks:
+      - db-mcp-net
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana-dashboard.json:/var/lib/grafana/dashboards/db-mcp.json:ro
+    ports:
+      - "127.0.0.1:3011:3000"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "curl", "-s", "--fail", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks:
+      - db-mcp-net
+
+
+
+volumes:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  db-mcp-net:
+    driver: bridge
+  unified-database-ecosystem-net:
+    external: true

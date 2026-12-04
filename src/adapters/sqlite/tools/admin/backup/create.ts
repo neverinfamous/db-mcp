@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
@@ -10,16 +11,341 @@ import {
   ValidationError,
 } from "../../../../../utils/errors/index.js";
 import {
-  validateSameDirPath,
-  assertSafeIoPath,
-} from "../../../../../utils/index.js";
-import { BackupOutputSchema } from "../../../schemas/admin.js";
-import { BackupSchema, VacuumIntoCopySchema } from "../../../schemas/admin.js";
-import { VacuumIntoCopyOutputSchema } from "../../../schemas/admin.js";
+  BackupCodeModeValidationSchema,
+  BackupOutputSchema,
+  BackupSchema,
+  BackupValidationSchema,
+} from "../../../schemas/admin.js";
 import {
   sendProgress,
   buildProgressContext,
 } from "../../../../../utils/progress-utils.js";
+import { rowString } from "../../../../../utils/row-accessors.js";
+import { getErrnoCode } from "../../../../../utils/type-guards.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
+import { assertNoActiveTransaction } from "./attached-check.js";
+import {
+  isSameFileOrRealpath,
+  resolveSafeOutputPath,
+} from "./vacuum-into.js";
+
+export { resolveSafeOutputPath, createVacuumIntoTool } from "./vacuum-into.js";
+
+interface BackupCapableDb {
+  inTransaction?: boolean;
+  backup: (targetPath: string) => Promise<unknown>;
+}
+
+function isBackupCapableDb(db: unknown): db is BackupCapableDb {
+  return (
+    typeof db === "object" &&
+    db !== null &&
+    "backup" in db &&
+    typeof db.backup === "function"
+  );
+}
+
+function backupValidationError(
+  message: string,
+  targetPath: string,
+  code?: string,
+  suggestion?: string,
+): Record<string, unknown> {
+  const err = new ValidationError(
+    message,
+    code,
+    suggestion !== undefined ? { suggestion } : undefined,
+  );
+  return { ...formatHandlerError(err), path: targetPath };
+}
+
+async function checkBackupNotAttached(
+  adapter: SqliteAdapter,
+  resolvedPath: string,
+  targetPath: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const dbListResult = await adapter.executeQuery("PRAGMA database_list");
+    for (const row of dbListResult.rows ?? []) {
+      const attachedFile = rowString(row, "file");
+      if (attachedFile && isSameFileOrRealpath(resolvedPath, attachedFile)) {
+        return backupValidationError(
+          "Cannot backup to a currently attached database file. Detach it first or specify a different target path.",
+          targetPath,
+        );
+      }
+    }
+  } catch {
+    // Ignore if PRAGMA database_list is unavailable
+  }
+  return undefined;
+}
+
+async function checkBackupFilesystemTarget(
+  resolvedPath: string,
+  targetPath: string,
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    const fs = await import("node:fs/promises");
+    const dir = nodePath.dirname(resolvedPath);
+    try {
+      const dirStats = await fs.stat(dir);
+      if (!dirStats.isDirectory()) throw new Error("Parent is not a directory");
+    } catch {
+      return backupValidationError(
+        "Target parent directory does not exist",
+        targetPath,
+        "DIRECTORY_NOT_FOUND",
+        "Create the target directory before initiating the backup.",
+      );
+    }
+
+    const stats = await fs.stat(resolvedPath);
+    if (stats.isDirectory()) {
+      return backupValidationError(
+        "Target path is a directory. Backup requires a file path.",
+        targetPath,
+        "IS_DIRECTORY",
+      );
+    }
+    if (!stats.isFile()) {
+      return backupValidationError(
+        "Target path must be a regular file.",
+        targetPath,
+        "VALIDATION_ERROR",
+      );
+    }
+  } catch (e: unknown) {
+    if (e instanceof Error && getErrnoCode(e) !== "ENOENT") {
+      return { ...formatHandlerError(e), path: targetPath };
+    }
+  }
+  return undefined;
+}
+
+async function validateBackupTarget(
+  adapter: SqliteAdapter,
+  targetPath: string,
+): Promise<
+  | { ok: true; resolvedPath: string; escapedPath: string }
+  | { ok: false; errorResponse: Record<string, unknown> }
+> {
+  const pathOutcome = resolveSafeOutputPath(adapter, targetPath);
+  if ("error" in pathOutcome) {
+    return {
+      ok: false,
+      errorResponse: { ...pathOutcome.error, path: targetPath },
+    };
+  }
+  const { resolvedPath } = pathOutcome;
+
+  const configuredPath = nodePath.resolve(adapter.getConfiguredPath());
+  if (isSameFileOrRealpath(resolvedPath, configuredPath)) {
+    return {
+      ok: false,
+      errorResponse: backupValidationError(
+        "Cannot backup to the currently active database file.",
+        targetPath,
+      ),
+    };
+  }
+
+  if (/\.(sql|csv|tsv)$/i.test(resolvedPath)) {
+    return {
+      ok: false,
+      errorResponse: backupValidationError(
+        "Target file must be a SQLite database file (.db, .sqlite, or .sqlite3).",
+        targetPath,
+        "INVALID_DATABASE_FILE",
+        "Specify a target path ending in .db, .sqlite, or .sqlite3, or use sqlite_dump for SQL text exports.",
+      ),
+    };
+  }
+
+  const attachedErr = await checkBackupNotAttached(
+    adapter,
+    resolvedPath,
+    targetPath,
+  );
+  if (attachedErr !== undefined) {
+    return { ok: false, errorResponse: attachedErr };
+  }
+
+  const fsErr = await checkBackupFilesystemTarget(resolvedPath, targetPath);
+  if (fsErr !== undefined) {
+    return { ok: false, errorResponse: fsErr };
+  }
+
+  return {
+    ok: true,
+    resolvedPath,
+    escapedPath: resolvedPath.replace(/'/g, "''"),
+  };
+}
+
+async function unlinkBackupSidecars(resolvedPath: string): Promise<void> {
+  const fs = await import("node:fs/promises");
+  const candidates = [`${resolvedPath}-wal`, `${resolvedPath}-shm`];
+  await Promise.all(
+    candidates.map(async (candidate) => {
+      try {
+        await fs.unlink(candidate);
+      } catch (e: unknown) {
+        if (getErrnoCode(e) !== "ENOENT") {
+          throw e;
+        }
+      }
+    }),
+  );
+}
+
+async function runAtomicBackupToTarget(
+  resolvedPath: string,
+  writeTempFile: (tempPath: string) => Promise<void>,
+): Promise<void> {
+  const fs = await import("node:fs/promises");
+  const tempPath = `${resolvedPath}.tmp-${randomBytes(6).toString("hex")}`;
+  try {
+    await writeTempFile(tempPath);
+    await fs.chmod(tempPath, 0o600);
+    await unlinkBackupSidecars(resolvedPath);
+    await fs.rename(tempPath, resolvedPath);
+  } catch (err: unknown) {
+    try {
+      await fs.unlink(tempPath);
+    } catch {
+      // Best-effort cleanup of temp backup artifact
+    }
+    throw err;
+  }
+}
+
+async function runVacuumFallbackAtomic(
+  adapter: SqliteAdapter,
+  resolvedPath: string,
+): Promise<void> {
+  await runAtomicBackupToTarget(resolvedPath, async (tempPath) => {
+    const escapedTempPath = tempPath.replace(/'/g, "''");
+    await adapter.rawQuery(`VACUUM INTO '${escapedTempPath}'`);
+  });
+}
+
+async function performBackupWrite(
+  adapter: SqliteAdapter,
+  resolvedPath: string,
+): Promise<void> {
+  const hasGetDatabase =
+    "getDatabase" in adapter && typeof adapter.getDatabase === "function";
+  if (!hasGetDatabase) {
+    await runVacuumFallbackAtomic(adapter, resolvedPath);
+    return;
+  }
+
+  const db: unknown = adapter.getDatabase();
+  let journalMode = "delete";
+  try {
+    const modeResult = await adapter.executeQuery("PRAGMA journal_mode");
+    journalMode = rowString(
+      modeResult.rows?.[0],
+      "journal_mode",
+      "delete",
+    ).toLowerCase();
+  } catch {
+    // ignore
+  }
+
+  if (journalMode === "wal" || !isBackupCapableDb(db)) {
+    await runVacuumFallbackAtomic(adapter, resolvedPath);
+    return;
+  }
+
+  try {
+    await runAtomicBackupToTarget(resolvedPath, async (tempPath) => {
+      await db.backup(tempPath);
+    });
+  } catch (backupErr: unknown) {
+    if (
+      backupErr instanceof Error &&
+      backupErr.message.includes("incompatible source and target databases")
+    ) {
+      await runVacuumFallbackAtomic(adapter, resolvedPath);
+      return;
+    }
+    throw backupErr;
+  }
+}
+
+async function handleBackup(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  let input;
+  try {
+    // [INVARIANT] Gate Code Mode container/quote/snake_case heuristics
+    // behind context.isCodeMode === true so direct MCP calls validate literally.
+    input = isCodeMode
+      ? BackupCodeModeValidationSchema.parse(params)
+      : BackupValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_backup", context.readonly);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), path: "" };
+  }
+
+  if (!adapter.isNativeBackend()) {
+    return {
+      ...backupValidationError(
+        "Backup not available: file system access is not supported in WASM mode.",
+        input.targetPath,
+      ),
+      wasmLimitation: true,
+    };
+  }
+
+  let targetResult: Awaited<ReturnType<typeof validateBackupTarget>>;
+  try {
+    assertNoActiveTransaction(adapter, "backup");
+    targetResult = await validateBackupTarget(adapter, input.targetPath);
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), path: input.targetPath };
+  }
+  if (!targetResult.ok) {
+    return targetResult.errorResponse;
+  }
+
+  const start = Date.now();
+  try {
+    const progress = buildProgressContext(context);
+    await sendProgress(
+      progress,
+      1,
+      2,
+      `Creating backup at ${nodePath.basename(targetResult.resolvedPath)}...`,
+    );
+    await performBackupWrite(adapter, targetResult.resolvedPath);
+    await sendProgress(progress, 2, 2, "Backup complete");
+    const duration = Date.now() - start;
+
+    let sizeBytes: number | undefined;
+    try {
+      const { stat } = await import("node:fs/promises");
+      sizeBytes = (await stat(targetResult.resolvedPath)).size;
+    } catch {
+      // File size retrieval is best-effort
+    }
+
+    return {
+      success: true,
+      message: `Database backed up to '${input.targetPath}'`,
+      path: input.targetPath,
+      sizeBytes,
+      durationMs: duration,
+    };
+  } catch (error: unknown) {
+    return { ...formatHandlerError(error), path: input.targetPath };
+  }
+}
 
 /**
  * Backup database
@@ -33,197 +359,7 @@ export function createBackupTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: BackupOutputSchema,
     requiredScopes: ["admin"],
     annotations: adminFs("Database Backup"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
-      try {
-        input = BackupSchema.parse(params);
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), path: "" };
-      }
-
-      if (!adapter.isNativeBackend()) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "Backup not available: file system access is not supported in WASM mode.",
-            ),
-          ),
-          wasmLimitation: true,
-          path: input.targetPath,
-        };
-      }
-
-      if (!input.targetPath?.trim()) {
-        return {
-          ...formatHandlerError(new ValidationError("targetPath is required")),
-          path: "",
-        };
-      }
-
-      let resolvedPath: string;
-      const allowedIoRoots = adapter.getAllowedIoRoots();
-
-      if (allowedIoRoots !== undefined) {
-        try {
-          assertSafeIoPath(input.targetPath, allowedIoRoots);
-          resolvedPath = nodePath.resolve(input.targetPath);
-        } catch (error: unknown) {
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : "Security error",
-            code: "SECURITY_ERROR",
-            path: input.targetPath,
-          };
-        }
-      } else {
-        // Security: validate targetPath is within the same directory as the primary DB
-        const pathCheck = validateSameDirPath(
-          input.targetPath,
-          adapter.getConfiguredPath(),
-        );
-        // Hard reject any path traversal attempts (F04 defense in depth)
-        if (input.targetPath.includes("..") || !pathCheck.valid) {
-          return {
-            success: false,
-            error: !pathCheck.valid
-              ? pathCheck.error
-              : "Invalid path: must not contain '..'",
-            code: "SECURITY_ERROR",
-            path: input.targetPath,
-          };
-        }
-        resolvedPath = pathCheck.resolvedPath;
-      }
-      const escapedPath = resolvedPath.replace(/'/g, "''");
-      const sql = `VACUUM INTO '${escapedPath}'`;
-
-      const start = Date.now();
-      try {
-        const progress = buildProgressContext(_context);
-        await sendProgress(
-          progress,
-          1,
-          2,
-          `Creating backup at ${nodePath.basename(resolvedPath)}...`,
-        );
-        await adapter.executeQuery(sql);
-        await sendProgress(progress, 2, 2, "Backup complete");
-        const duration = Date.now() - start;
-
-        return {
-          success: true,
-          message: `Database backed up to '${input.targetPath}'`,
-          path: input.targetPath,
-          durationMs: duration,
-        };
-      } catch (error: unknown) {
-        return { ...formatHandlerError(error), path: input.targetPath };
-      }
-    },
-  };
-}
-
-/**
- * VACUUM INTO — create a compacted copy of the database
- */
-export function createVacuumIntoTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_vacuum_into",
-    description:
-      "Create a compacted, defragmented copy of the database at the specified path using VACUUM INTO. Does not modify the original database. The output path must be within the same directory as the primary database.",
-    group: "admin",
-    inputSchema: VacuumIntoCopySchema,
-    outputSchema: VacuumIntoCopyOutputSchema,
-    requiredScopes: ["admin"],
-    annotations: adminFs("VACUUM INTO"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      let input;
-      try {
-        input = VacuumIntoCopySchema.parse(params);
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-
-      if (!adapter.isNativeBackend()) {
-        return {
-          ...formatHandlerError(
-            new ValidationError(
-              "VACUUM INTO is not available in WASM mode (no file system access).",
-            ),
-          ),
-          success: false,
-          wasmLimitation: true,
-          outputPath: input.outputPath,
-        };
-      }
-
-      if (!input.outputPath?.trim()) {
-        return {
-          ...formatHandlerError(new ValidationError("outputPath is required")),
-        };
-      }
-
-      let resolvedPath: string;
-      const allowedIoRoots = adapter.getAllowedIoRoots();
-
-      if (allowedIoRoots !== undefined) {
-        try {
-          assertSafeIoPath(input.outputPath, allowedIoRoots);
-          resolvedPath = nodePath.resolve(input.outputPath);
-        } catch (error: unknown) {
-          return {
-            success: false,
-            error: error instanceof Error ? error.message : "Security error",
-            code: "SECURITY_ERROR",
-            outputPath: input.outputPath,
-          };
-        }
-      } else {
-        // Security: validate outputPath is within the same directory as the primary DB
-        const pathCheck = validateSameDirPath(
-          input.outputPath,
-          adapter.getConfiguredPath(),
-        );
-        // Hard reject any path traversal attempts (F04 defense in depth)
-        if (input.outputPath.includes("..") || !pathCheck.valid) {
-          return {
-            success: false,
-            error: !pathCheck.valid
-              ? pathCheck.error
-              : "Invalid path: must not contain '..'",
-            code: "SECURITY_ERROR",
-          };
-        }
-        resolvedPath = pathCheck.resolvedPath;
-      }
-      const escapedPath = resolvedPath.replace(/'/g, "''");
-      const sql = `VACUUM INTO '${escapedPath}'`;
-
-      const start = Date.now();
-      try {
-        await adapter.executeQuery(sql);
-        const duration = Date.now() - start;
-
-        // Try to get file size
-        let sizeBytes: number | undefined;
-        try {
-          const { stat } = await import("node:fs/promises");
-          const stats = await stat(resolvedPath);
-          sizeBytes = stats.size;
-        } catch {
-          // File size retrieval is best-effort
-        }
-
-        return {
-          success: true,
-          message: `Database compacted to '${input.outputPath}'`,
-          outputPath: input.outputPath,
-          sizeBytes,
-          durationMs: duration,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handleBackup(adapter, params, context),
   };
 }

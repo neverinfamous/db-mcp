@@ -18,21 +18,23 @@ export interface SandboxOptions {
   memoryLimitMb?: number;
   /** Execution timeout in milliseconds (default: 30000) */
   timeoutMs?: number;
-  /** CPU time limit in milliseconds (default: 10000) */
+  /**
+   * @deprecated Unused by isolated-vm sandbox execution; retained for config compatibility.
+   */
   cpuLimitMs?: number;
-  /** Whether to hard-fail if isolated-vm is missing rather than fallback to node:vm (default: true) */
-  strictIsolation?: boolean;
 }
 
 /**
  * Options for the sandbox pool
  */
 export interface PoolOptions {
-  /** Minimum instances to keep warm (default: 2) */
+  /** Maximum warm idle instances retained in pool (default: 2) */
   minInstances?: number;
   /** Maximum instances in pool (default: 10) */
   maxInstances?: number;
-  /** Idle timeout before disposing instance (default: 60000ms) */
+  /**
+   * @deprecated Unused by SandboxPool; retained for config compatibility.
+   */
   idleTimeoutMs?: number;
 }
 
@@ -43,7 +45,6 @@ export const DEFAULT_SANDBOX_OPTIONS: Required<SandboxOptions> = {
   memoryLimitMb: 128,
   timeoutMs: 5000,
   cpuLimitMs: 10000,
-  strictIsolation: true,
 };
 
 /**
@@ -116,16 +117,19 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
   maxResultSize: 10 * 1024 * 1024, // 10MB
   blockedPatterns: [
     /\brequire\s*\(/, // No require()
-    /\bimport\s*\(/, // No dynamic import()
+    /(?<!\.\s*)\bimport\s*\(/, // No dynamic import() (allow obj.import() method calls)
     /\bprocess\./, // No process access
     /\bglobal\./, // No global access
     /\bglobalThis\./, // No globalThis access
-    /\beval\s*\(/, // No eval()
-    /\bFunction\s*\(/, // No Function constructor
+    /\beval\b/, // No eval() or indirect eval
+    /\bFunction\b/, // No Function constructor
     /\b__proto__\b/, // No prototype pollution
-    /\bconstructor\.constructor/, // No constructor chaining
+    /\bconstructor\s*\.\s*constructor/, // No constructor chaining
+    /(?:\b\w+|\)|\])\s*\.\s*constructor\s*(?:\(|`)/, // Block constructor execution bypass
     /\[['"]constructor['"]\]/i, // No bracket-notation constructor access
-    /\[.*(?:constructor|proto).*\]/i, // No bracket-notation dynamic property access
+    /(?!\b(?:return|throw|new|await|typeof|void|delete|yield|in|instanceof|case|of|default)\b)(?:\b[A-Za-z_$][\w$]*|\)|\])[ \t]*\[[^[\]+]*\+[^[\]]*\]/, // Block string concatenation inside brackets (e.g. obj[a + b])
+    /\[[ \t]*`(?:[^`[\]$]|\$(?!\{))*\$\{[^`[\]]*`[ \t]*\]/, // Block template literal interpolation inside brackets
+    /\[[^[\]]*(?:constructor|proto)/i, // No bracket-notation dynamic property access
     /\bWebAssembly\b/, // No WebAssembly access
     /\bSharedArrayBuffer\b/, // No SharedArrayBuffer access
     /\bReflect\s*\./i, // No Reflect API access (getPrototypeOf, ownKeys, construct, etc.)
@@ -177,6 +181,16 @@ export interface ExecutionRecord {
 // =============================================================================
 // API Types
 // =============================================================================
+
+/**
+ * Function type for API bindings injected into the sandbox
+ */
+export type ApiBindingFn = (...args: unknown[]) => Promise<unknown>;
+
+/**
+ * Map of API bindings injected into the sandbox
+ */
+export type ApiBindings = Record<string, Record<string, ApiBindingFn> | ApiBindingFn>;
 
 /**
  * Tool group API interface - each group exposes its tools as methods

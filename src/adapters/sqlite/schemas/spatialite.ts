@@ -1,7 +1,3 @@
-/**
- * SpatiaLite Tool Output Schemas (7 tools — Native only)
- */
-
 import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
@@ -31,6 +27,7 @@ export const SpatialiteCreateTableOutputSchema = z
     alreadyExists: z.boolean().optional(),
     geometryColumn: z.string().optional(),
     geometryType: z.string().optional(),
+    dimension: z.string().optional(),
     srid: z.number().optional(),
   })
   .extend(ErrorFieldsMixin.shape);

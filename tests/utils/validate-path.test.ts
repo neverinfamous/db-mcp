@@ -171,4 +171,23 @@ describe("validateSameDirPath — edge cases", () => {
     // needs to handle the trailing-sep case.
     expect(result.valid).toBe(true);
   });
+
+  it("should reject Win32 ADS, device namespace, and UNC paths", () => {
+    for (const unsafePath of [
+      join(DB_DIR, "backup.db:stream.db"),
+      "C:\\data\\databases\\backup.db:stream.db",
+      "\\\\.\\C:\\data\\databases\\backup.db",
+      "\\\\?\\C:\\data\\databases\\backup.db",
+      "//./backup.db",
+      "\\\\server\\share\\backup.db",
+      "//server/share/backup.db",
+      join(DB_DIR, "con ", "backup.db"),
+      join(DB_DIR, "sub.", "backup.db"),
+      join(DB_DIR, "nul."),
+      join(DB_DIR, "backup.db "),
+    ]) {
+      const result = validateSameDirPath(unsafePath, DB_PATH);
+      expect(result.valid).toBe(false);
+    }
+  });
 });

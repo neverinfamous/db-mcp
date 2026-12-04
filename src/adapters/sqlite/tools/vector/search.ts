@@ -1,182 +1,343 @@
-import { buildWhereClause } from "../../../../utils/where-clause.js";
-import {
-  cosineSimilarity,
-  euclideanDistance,
-  dotProduct,
-  parseVector,
-} from "./helpers.js";
 /**
- * Vector Search Tool Implementations
+ * Vector Search & Get Tool Implementations
  *
- * Similarity search and vector retrieval by ID.
+ * Similarity search (`sqlite_vector_search`) and vector retrieval by ID (`sqlite_vector_get`).
  */
 
+import {
+  parseVector,
+  getVectorSelectExpression,
+} from "./helpers.js";
+import {
+  resolveVectorTableTarget,
+  resolveVectorColumn,
+  resolveVectorDatabaseNotFound,
+} from "./storage.js";
+import {
+  checkColumnsExist,
+  runGetLookup,
+  tryApplySwappedTarget,
+  tryApplyCustomGetColumns,
+  type VectorGetMutableState,
+} from "./get-helpers.js";
+import {
+  omitVectorColumns,
+  createVectorSearchTool,
+} from "./search-query.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../types/index.js";
 import { readOnly } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
-import { formatHandlerError, ValidationError, ResourceNotFoundError } from "../../../../utils/errors/index.js";
+import { quoteSingleIdentifier } from "../../../../utils/index.js";
 import {
-  VectorSearchOutputSchema,
+  type ErrorResponse,
+  ValidationError,
+  ResourceNotFoundError,
+} from "../../../../utils/errors/index.js";
+import {
+  extractDirectExplicitVectorSchema,
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_GET_ALIASES,
+  VectorGetSchema,
+  VectorGetValidationSchema,
+  VectorGetDirectValidationSchema,
   VectorGetOutputSchema,
 } from "../../schemas/vector.js";
-import { VectorSearchSchema, VectorGetSchema } from "../../schemas/vector.js";
 
-/**
- * Vector similarity search
- */
-export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
-    name: "sqlite_vector_search",
-    description:
-      "Find similar vectors using cosine, euclidean, or dot product similarity.",
-    group: "vector",
-    inputSchema: VectorSearchSchema,
-    outputSchema: VectorSearchOutputSchema,
-    requiredScopes: ["read"],
-    annotations: readOnly("Vector Search"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      const queryParams: unknown[] = [];
-      try {
-        const input = VectorSearchSchema.parse(params);
+export { createVectorSearchTool };
 
-        if (input.queryVector.length === 0) {
-          throw new ValidationError(
-            "queryVector is required and must be a non-empty array of numbers",
-          );
-        }
+type ReadQueryResult = Awaited<ReturnType<SqliteAdapter["executeReadQuery"]>>;
 
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const vectorColumn = sanitizeIdentifier(input.vectorColumn);
+function isMissingExpectedGetColumns(
+  firstRow: Record<string, unknown> | undefined,
+  state: VectorGetMutableState,
+): boolean {
+  if (firstRow === undefined) return true;
+  const hasVec = Object.keys(firstRow).some(
+    (k) =>
+      k !== state.vectorAlias &&
+      k.toLowerCase() === state.rawVectorCol.toLowerCase(),
+  );
+  if (!hasVec) return true;
 
-        // Build select clause
-        // Determine if vector column should be included in final results
-        // Exclude by default to prevent massive payload bloat, unless explicitly requested
-        const includeVectorInResults =
-          input.returnColumns?.includes(input.vectorColumn) ?? false;
+  const isRowidCol =
+    ["rowid", "_rowid_", "oid"].includes(state.rawIdCol.toLowerCase()) &&
+    String(state.lookupId).toLowerCase() !== state.rawIdCol.toLowerCase();
+  if (isRowidCol) return false;
 
-        let selectCols = "*";
-        if (input.returnColumns && input.returnColumns.length > 0) {
-          const quotedCols = input.returnColumns.map((c) =>
-            sanitizeIdentifier(c),
-          );
-          selectCols = quotedCols.join(", ");
-        }
+  return !Object.keys(firstRow).some(
+    (k) =>
+      k !== state.vectorAlias &&
+      k.toLowerCase() === state.rawIdCol.toLowerCase(),
+  );
+}
 
-        // Always fetch vector column for similarity calculation, but may remove from results
-        let sql = `SELECT ${selectCols}, ${vectorColumn} FROM ${table}`;
-        if (input.conditions || input.whereClause) {
-          const { sql: whereSql, params: whereParams } = buildWhereClause(
-            input.conditions,
-            input.whereClause,
-          );
-          if (whereSql !== "") {
-            sql += ` WHERE ${whereSql}`;
-            queryParams.push(...whereParams);
-          }
-        }
-
-        const result = await adapter.executeReadQuery(sql, queryParams);
-
-        // Calculate similarities in JavaScript
-        const queryVector = input.queryVector;
-        let skipped = 0;
-        const scored: (Record<string, unknown> & { _similarity: number })[] =
-          [];
-        const rows = result.rows ?? [];
-
-        for (let i = 0; i < rows.length; i++) {
-          // Yield event loop every 500 rows to prevent blocking
-          if (i > 0 && i % 500 === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 0));
-          }
-
-          const row = rows[i];
-          if (!row) continue;
-          try {
-            const storedVector = parseVector(row[input.vectorColumn]);
-            let score: number;
-
-            switch (input.metric) {
-              case "euclidean":
-                // Invert so lower distance = higher score
-                score = 1 / (1 + euclideanDistance(queryVector, storedVector));
-                break;
-              case "dot":
-                score = dotProduct(queryVector, storedVector);
-                break;
-              case "cosine":
-                score = cosineSimilarity(queryVector, storedVector);
-                break;
-              default:
-                throw new ValidationError(
-                  `Invalid metric '${input.metric}'. Valid values: cosine, euclidean, dot`
-                );
-            }
-
-            scored.push({
-              ...row,
-              _similarity: Math.round(score * 10000) / 10000,
-            });
-          } catch {
-            skipped++;
-          }
-        }
-
-        // Sort by similarity (descending) and limit
-        scored.sort((a, b) => b._similarity - a._similarity);
-        const limited = scored.slice(0, input.limit);
-
-        // Apply returnColumns filtering (payload optimization)
-        // If returnColumns specified, only include those columns plus _similarity
-        const results = limited.map((row) => {
-          // Cast row for proper indexing since it's a spread of result row + _similarity
-          const rowData = row;
-          if (input.returnColumns && input.returnColumns.length > 0) {
-            // Build filtered result with only requested columns
-            const filtered: Record<string, unknown> = {};
-            for (const col of input.returnColumns) {
-              if (col in rowData) {
-                filtered[col] = rowData[col];
-              }
-            }
-            filtered["_similarity"] = row._similarity;
-            return filtered;
-          }
-          // No returnColumns specified: include all except vector column (for cleaner output)
-          if (!includeVectorInResults) {
-            return Object.fromEntries(
-              Object.entries(rowData).filter(
-                ([key]) => key !== input.vectorColumn,
-              ),
-            );
-          }
-          return row;
-        });
-
-        const response: Record<string, unknown> = {
-          success: true,
-          metric: input.metric,
-          count: results.length,
-          rows: results,
-        };
-
-        if (skipped > 0) {
-          response["skipped"] = skipped;
-          response["warning"] =
-            `${skipped} vector(s) skipped due to dimension mismatch or parse errors`;
-        }
-
-        return response;
-      } catch (error: unknown) {
-        return formatHandlerError(error);
+async function runGetQueryWithFallback(
+  adapter: SqliteAdapter,
+  state: VectorGetMutableState,
+  isCodeMode: boolean,
+): Promise<ReadQueryResult> {
+  try {
+    let result = await runGetLookup(adapter, state);
+    if (!isCodeMode || !isMissingExpectedGetColumns(result.rows?.[0], state)) {
+      return result;
+    }
+    if (
+      state.resolvedTable.schema === undefined &&
+      (await tryApplySwappedTarget(adapter, state))
+    ) {
+      return await runGetLookup(adapter, state);
+    }
+    if (await tryApplyCustomGetColumns(adapter, state)) {
+      result = await runGetLookup(adapter, state);
+      if (
+        (!result.rows || result.rows.length === 0) &&
+        (await tryApplyCustomGetColumns(adapter, state))
+      ) {
+        return await runGetLookup(adapter, state);
       }
-    },
+    }
+    return result;
+  } catch (error: unknown) {
+    // [INVARIANT] Only apply positional swap / custom-column heuristics in Code Mode;
+    // direct MCP calls supply explicit named fields, so missing columns must report
+    // VALIDATION_ERROR / COLUMN_NOT_FOUND rather than swapping `id` into column slots.
+    const recovered =
+      isCodeMode &&
+      ((await tryApplySwappedTarget(adapter, state)) ||
+        (await tryApplyCustomGetColumns(adapter, state)));
+    if (!recovered) {
+      try {
+        await checkColumnsExist(adapter, state);
+      } catch (innerError: unknown) {
+        if (
+          innerError instanceof ValidationError ||
+          (innerError instanceof ResourceNotFoundError &&
+            innerError.code === "COLUMN_NOT_FOUND")
+        ) {
+          throw innerError;
+        }
+      }
+      throw error;
+    }
+    try {
+      const result = await runGetLookup(adapter, state);
+      if (
+        (!result.rows || result.rows.length === 0) &&
+        (await tryApplyCustomGetColumns(adapter, state))
+      ) {
+        return await runGetLookup(adapter, state);
+      }
+      return result;
+    } catch (retryError: unknown) {
+      try {
+        await checkColumnsExist(adapter, state);
+      } catch (innerError: unknown) {
+        if (
+          innerError instanceof ValidationError ||
+          (innerError instanceof ResourceNotFoundError &&
+            innerError.code === "COLUMN_NOT_FOUND")
+        ) {
+          throw innerError;
+        }
+      }
+      throw retryError;
+    }
+  }
+}
+
+async function recoverGetUnsafeIntRow(
+  adapter: SqliteAdapter,
+  row: Record<string, unknown>,
+  state: VectorGetMutableState,
+): Promise<Record<string, unknown>> {
+  const unsafeIntCols = Object.entries(row)
+    .filter(
+      ([k, v]) =>
+        k !== state.vectorAlias &&
+        k.toLowerCase() !== state.rawVectorCol.toLowerCase() &&
+        typeof v === "number" &&
+        Number.isInteger(v) &&
+        !Number.isSafeInteger(v),
+    )
+    .map(([k]) => k);
+  if (unsafeIntCols.length === 0) return row;
+
+  try {
+    const selectTextCols = unsafeIntCols
+      .map(
+        (col, idx) =>
+          `CAST(${quoteSingleIdentifier(col)} AS TEXT) AS __mcp_u_${String(idx)}`,
+      )
+      .join(", ");
+    const whereExpr = state.matchedByCastInt
+      ? `${state.idColumn} = CAST(? AS INTEGER)`
+      : `${state.idColumn} = ?`;
+    const textRes = await adapter.executeReadQuery(
+      `SELECT ${selectTextCols} FROM ${state.table} WHERE ${whereExpr} LIMIT 1`,
+      [state.matchedParam],
+    );
+    const textRow = textRes.rows?.[0];
+    if (!textRow) return row;
+
+    const updated: Record<string, unknown> = { ...row };
+    for (let idx = 0; idx < unsafeIntCols.length; idx++) {
+      const colName = unsafeIntCols[idx];
+      const textVal = textRow[`__mcp_u_${String(idx)}`];
+      if (colName !== undefined && typeof textVal === "string") {
+        updated[colName] = textVal;
+      }
+    }
+    return updated;
+  } catch {
+    return row;
+  }
+}
+
+async function prepareVectorGetState(
+  adapter: SqliteAdapter,
+  input: ReturnType<typeof VectorGetValidationSchema.parse>,
+  isCodeMode: boolean,
+): Promise<VectorGetMutableState> {
+  if (typeof input.id === "number" && !Number.isFinite(input.id)) {
+    throw new ValidationError("id must be a finite number", "VALIDATION_ERROR");
+  }
+
+  const resolvedTable = await resolveVectorTableTarget(
+    adapter,
+    input.table,
+    isCodeMode,
+  );
+  const table = resolvedTable.safeTable;
+  const idColumn = await resolveVectorColumn(
+    adapter,
+    resolvedTable,
+    input.idColumn,
+  );
+  const vectorColumn = await resolveVectorColumn(
+    adapter,
+    resolvedTable,
+    input.vectorColumn,
+  );
+  const rawIdCol = unquoteIdentifier(idColumn);
+  const rawVectorCol = unquoteIdentifier(vectorColumn);
+
+  if (rawIdCol.toLowerCase() === rawVectorCol.toLowerCase()) {
+    throw new ValidationError(
+      "idColumn and vectorColumn cannot refer to the same column",
+      "INVALID_IDENTIFIER",
+    );
+  }
+
+  const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
+  return {
+    resolvedTable,
+    table,
+    idColumn,
+    vectorColumn,
+    rawIdCol,
+    rawVectorCol,
+    vectorAlias,
+    sql: `SELECT *, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias} FROM ${table} WHERE ${idColumn} = ? LIMIT 1`,
+    lookupId: input.id,
+    matchedParam: input.id,
+    matchedByCastInt: false,
   };
+}
+
+async function executeVectorGetQuery(
+  adapter: SqliteAdapter,
+  state: VectorGetMutableState,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const result = await runGetQueryWithFallback(adapter, state, isCodeMode);
+  const row = result.rows?.[0];
+  if (!row) {
+    await checkColumnsExist(adapter, state);
+    throw new ResourceNotFoundError(
+      "Vector not found",
+      "VECTOR_NOT_FOUND",
+      { resourceType: "vector", resourceName: String(state.lookupId) },
+    );
+  }
+
+  const hasIdKey = Object.keys(row).some(
+    (k) =>
+      k !== state.vectorAlias &&
+      k.toLowerCase() === state.rawIdCol.toLowerCase(),
+  );
+  if (
+    !hasIdKey &&
+    (!["rowid", "_rowid_", "oid"].includes(state.rawIdCol.toLowerCase()) ||
+      String(state.lookupId).toLowerCase() === state.rawIdCol.toLowerCase())
+  ) {
+    await checkColumnsExist(adapter, state);
+  }
+
+  const hasVectorKey = Object.keys(row).some(
+    (k) =>
+      k !== state.vectorAlias &&
+      k.toLowerCase() === state.rawVectorCol.toLowerCase(),
+  );
+  const rawVector = row[state.vectorAlias];
+  if (!hasVectorKey || rawVector === undefined || rawVector === null) {
+    const availableCols = Object.keys(row)
+      .filter((k) => k !== state.vectorAlias)
+      .join(", ");
+    throw new ValidationError(
+      `Column '${state.rawVectorCol}' not found or contains NULL. Available columns: ${availableCols}`,
+    );
+  }
+  const vectorData = parseVector(rawVector);
+  const rowForMetadata = await recoverGetUnsafeIntRow(adapter, row, state);
+  const metadata = omitVectorColumns(
+    rowForMetadata,
+    state.vectorAlias,
+    state.rawVectorCol,
+  );
+
+  return {
+    success: true,
+    id: state.lookupId,
+    dimensions: vectorData.length,
+    vector: vectorData,
+    metadata,
+  };
+}
+
+async function handleVectorGet(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  let explicitSchema: string | undefined;
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    explicitSchema = isCodeMode
+      ? extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "get", "table"),
+          VECTOR_GET_ALIASES,
+          true,
+        )
+      : extractDirectExplicitVectorSchema(params);
+    const input = (
+      isCodeMode ? VectorGetValidationSchema : VectorGetDirectValidationSchema
+    ).parse(params);
+
+    const state = await prepareVectorGetState(adapter, input, isCodeMode);
+    return await executeVectorGetQuery(adapter, state, isCodeMode);
+  } catch (error: unknown) {
+    return await resolveVectorDatabaseNotFound(
+      adapter,
+      explicitSchema,
+      error,
+    );
+  }
 }
 
 /**
@@ -191,53 +352,7 @@ export function createVectorGetTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: VectorGetOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Get Vector"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = VectorGetSchema.parse(params);
-        //       const queryParams: unknown[] = [];
-
-        // Validate and quote identifiers
-        const table = sanitizeIdentifier(input.table);
-        const idColumn = sanitizeIdentifier(input.idColumn);
-        // Keep vectorColumn raw for JS object access, but validate
-        sanitizeIdentifier(input.vectorColumn);
-
-        const sql = `SELECT * FROM ${table} WHERE ${idColumn} = ?`;
-
-        const result = await adapter.executeReadQuery(sql, [input.id]);
-
-        if (!result.rows || result.rows.length === 0) {
-          throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
-        }
-
-        const row = result.rows[0];
-        if (!row) {
-          throw new ResourceNotFoundError("Vector not found", "VECTOR_NOT_FOUND", { resourceType: "vector", resourceName: String(input.id) });
-        }
-
-        // Check if the vector column exists in the row data
-        const rawVector = row[input.vectorColumn];
-        if (rawVector === undefined || rawVector === null) {
-          throw new ValidationError(
-            `Column '${input.vectorColumn}' not found or contains NULL. Available columns: ${Object.keys(row).join(", ")}`
-          );
-        }
-        const vectorData = parseVector(rawVector);
-
-        const metadata = Object.fromEntries(
-          Object.entries(row).filter(([key]) => key !== input.vectorColumn),
-        );
-
-        return {
-          success: true,
-          id: input.id,
-          dimensions: vectorData.length,
-          vector: vectorData,
-          metadata,
-        };
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleVectorGet(adapter, params, context),
   };
 }

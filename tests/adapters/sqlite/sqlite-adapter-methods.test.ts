@@ -100,7 +100,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     expect(caps.fullTextSearch).toBe(false);
     expect(caps.vector).toBe(true);
     expect(caps.geospatial).toBe(false);
-    expect(caps.transactions).toBe(true);
+    expect(caps.transactions).toBe(false);
     expect(caps.connectionPooling).toBe(true);
   });
 
@@ -276,7 +276,9 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     adapter = createSqliteAdapter();
     await adapter.connect({ type: "sqlite" });
     await adapter.disconnect();
-    await adapter.disconnect();
+    await expect(adapter.disconnect()).resolves.toBeUndefined();
+    const health = await adapter.getHealth();
+    expect(health.connected).toBe(false);
   });
 
   it("ensureConnected should throw if db is null but connected is true", async () => {
@@ -297,7 +299,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     adapter.getToolDefinitions = () => [
       ...originalGetTools(),
       {
-        name: "sqlite_geo_spatial_query",
+        name: "sqlite_spatialite_query",
         group: "geo",
         handler: vi.fn(),
         description: "",
@@ -316,7 +318,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     let names = tools.map((t) => t.name);
 
     expect(names).toContain("sqlite_vector_search");
-    expect(names).not.toContain("sqlite_geo_spatial_query"); // filtered out (geo=false)
+    expect(names).not.toContain("sqlite_spatialite_query"); // filtered out (geo=false)
     expect(names).not.toContain("sqlite_fts_search"); // filtered out (fts=false)
 
     const originalCaps = adapter.getCapabilities.bind(adapter);
@@ -332,7 +334,7 @@ describe("SqliteAdapter - connected (in-memory)", () => {
     names = tools.map((t) => t.name);
 
     expect(names).not.toContain("sqlite_vector_search"); // filtered out (vector=false)
-    expect(names).toContain("sqlite_geo_spatial_query"); // included (geo=true)
+    expect(names).toContain("sqlite_spatialite_query"); // included (geo=true)
     expect(names).toContain("sqlite_fts_search"); // included (fts=true)
     expect(names).not.toContain("sqlite_transaction_begin"); // filtered out (transactions=false)
   });

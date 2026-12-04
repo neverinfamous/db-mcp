@@ -1,25 +1,344 @@
-import { buildWhereClause } from "../../../../../utils/where-clause.js";
 import {
-  validateColumnExists,
   validateNumericColumn,
-  VALID_TEST_TYPES,
+  formatStatTable,
+  buildStatWhereClause,
 } from "../helpers.js";
+import { assertGroupByDynamicNumericColumn } from "../basic-count-target.js";
+import { resolveHypothesisInputAndTarget } from "./hypothesis-resolution.js";
+import { runOneSampleTTest } from "./hypothesis-ttest-one.js";
+import { runTwoSampleTTest } from "./hypothesis-ttest-two.js";
+import { runGroupedOrCrossAliasedTwoSampleTTest } from "./hypothesis-ttest-grouped.js";
+import { runChiSquareTest } from "./hypothesis-chi-square.js";
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
 import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
 import { readOnly } from "../../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../../../utils/index.js";
 import {
-  formatHandlerError,
   DbMcpError,
-  ErrorCategory,
-  ValidationError,
+  formatHandlerError,
+  type ErrorResponse,
 } from "../../../../../utils/errors/index.js";
-import { HypothesisSchema } from "../../../schemas/stats.js";
-import { StatsHypothesisOutputSchema } from "../../../schemas/stats.js";
-import { tDistPValue } from "../math-helpers.js";
+import {
+  HypothesisSchema,
+  StatsHypothesisOutputSchema,
+} from "../../../schemas/stats.js";
+
+async function runExplicitTwoColumnTTest(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  tableCheck: { schema: string; table: string },
+  safeTable: string,
+  safeColumn: string,
+  safeColumn2: string,
+  resolvedColumn: string,
+  effectiveColumn: string,
+  resolvedColumn2: string,
+  effectiveColumn2: string | undefined,
+  whereSql: string,
+  conditions: string,
+  whereParams: unknown[],
+): Promise<Record<string, unknown>> {
+  try {
+    return await runTwoSampleTTest(
+      adapter,
+      safeTable,
+      safeColumn,
+      safeColumn2,
+      effectiveColumn2,
+      conditions,
+      whereParams,
+    );
+  } catch (err: unknown) {
+    if (err instanceof DbMcpError && err.code === "STATS_INSUFFICIENT_SAMPLE") {
+      await assertGroupByDynamicNumericColumn(
+        adapter,
+        effectiveTable,
+        tableCheck,
+        resolvedColumn,
+        effectiveColumn,
+        safeTable,
+        safeColumn,
+        whereSql,
+        whereParams,
+      );
+      await assertGroupByDynamicNumericColumn(
+        adapter,
+        effectiveTable,
+        tableCheck,
+        resolvedColumn2,
+        effectiveColumn2 ?? resolvedColumn2,
+        safeTable,
+        safeColumn2,
+        whereSql,
+        whereParams,
+      );
+    }
+    throw err;
+  }
+}
+
+async function executeTwoSampleHypothesis(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  tableCheck: { schema: string; table: string },
+  safeTable: string,
+  safeColumn: string,
+  safeColumn2: string,
+  safeGroupColumn: string,
+  resolvedColumn: string,
+  effectiveColumn: string,
+  resolvedColumn2: string | undefined,
+  effectiveColumn2: string | undefined,
+  resolvedGroupColumn: string | undefined,
+  effectiveGroupColumn: string | undefined,
+  whereSql: string,
+  conditions: string,
+  whereParams: unknown[],
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  if (resolvedColumn2 !== undefined) {
+    return runExplicitTwoColumnTTest(
+      adapter,
+      effectiveTable,
+      tableCheck,
+      safeTable,
+      safeColumn,
+      safeColumn2,
+      resolvedColumn,
+      effectiveColumn,
+      resolvedColumn2,
+      effectiveColumn2,
+      whereSql,
+      conditions,
+      whereParams,
+    );
+  }
+
+  if (resolvedGroupColumn !== undefined && effectiveGroupColumn !== undefined) {
+    return runGroupedOrCrossAliasedTwoSampleTTest({
+      adapter,
+      effectiveTable,
+      tableCheck,
+      safeTable,
+      safeColumn,
+      resolvedColumn,
+      requestedColumn: effectiveColumn,
+      safeGroupColumn,
+      resolvedGroup: resolvedGroupColumn,
+      requestedGroup: effectiveGroupColumn,
+      whereSql,
+      conditions,
+      whereParams,
+      isCodeMode,
+    });
+  }
+
+  return runTwoSampleTTest(
+    adapter,
+    safeTable,
+    safeColumn,
+    "",
+    undefined,
+    conditions,
+    whereParams,
+  );
+}
+
+async function runOneSampleHypothesis(
+  adapter: SqliteAdapter,
+  effectiveTable: string,
+  tableCheck: { schema: string; table: string },
+  safeTable: string,
+  safeColumn: string,
+  resolvedColumn: string,
+  effectiveColumn: string,
+  expectedMean: number,
+  rawExpectedMeanInput: unknown,
+  whereSql: string,
+  conditions: string,
+  whereParams: unknown[],
+): Promise<Record<string, unknown>> {
+  try {
+    return await runOneSampleTTest(
+      adapter,
+      safeTable,
+      safeColumn,
+      effectiveColumn,
+      expectedMean,
+      rawExpectedMeanInput,
+      conditions,
+      whereParams,
+    );
+  } catch (err: unknown) {
+    if (err instanceof DbMcpError && err.code === "STATS_INSUFFICIENT_SAMPLE") {
+      await assertGroupByDynamicNumericColumn(
+        adapter,
+        effectiveTable,
+        tableCheck,
+        resolvedColumn,
+        effectiveColumn,
+        safeTable,
+        safeColumn,
+        whereSql,
+        whereParams,
+      );
+    }
+    throw err;
+  }
+}
+
+async function validateHypothesisTestColumns(
+  adapter: SqliteAdapter,
+  testType: string,
+  effectiveTable: string,
+  resolvedColumn: string,
+  resolvedColumn2: string | undefined,
+  isCodeMode: boolean,
+): Promise<void> {
+  // Only validate numeric column for t-tests — chi-square operates on categorical data
+  if (testType === "chi_square") return;
+  await validateNumericColumn(adapter, effectiveTable, resolvedColumn, isCodeMode);
+  if (testType === "ttest_two" && resolvedColumn2 !== undefined) {
+    await validateNumericColumn(adapter, effectiveTable, resolvedColumn2, isCodeMode);
+  }
+}
+
+function dispatchHypothesisTest(
+  adapter: SqliteAdapter,
+  resolved: Awaited<ReturnType<typeof resolveHypothesisInputAndTarget>>,
+  safeTable: string,
+  safeColumn: string,
+  safeColumn2: string,
+  safeGroupColumn: string,
+  whereSql: string,
+  conditions: string,
+  whereParams: unknown[],
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  if (resolved.input.testType === "ttest_one") {
+    return runOneSampleHypothesis(
+      adapter,
+      resolved.effectiveTable,
+      resolved.tableCheck,
+      safeTable,
+      safeColumn,
+      resolved.resolvedColumn,
+      resolved.effectiveColumn,
+      resolved.input.expectedMean ?? 0,
+      resolved.rawExpectedMeanInput,
+      whereSql,
+      conditions,
+      whereParams,
+    );
+  }
+  if (resolved.input.testType === "ttest_two") {
+    return executeTwoSampleHypothesis(
+      adapter,
+      resolved.effectiveTable,
+      resolved.tableCheck,
+      safeTable,
+      safeColumn,
+      safeColumn2,
+      safeGroupColumn,
+      resolved.resolvedColumn,
+      resolved.effectiveColumn,
+      resolved.resolvedColumn2,
+      resolved.effectiveColumn2,
+      resolved.resolvedGroupColumn,
+      resolved.effectiveGroupColumn,
+      whereSql,
+      conditions,
+      whereParams,
+      isCodeMode,
+    );
+  }
+  return runChiSquareTest(
+    adapter,
+    safeTable,
+    safeColumn,
+    safeGroupColumn,
+    resolved.effectiveColumn,
+    resolved.effectiveGroupColumn,
+    conditions,
+    whereParams,
+  );
+}
+
+async function executeHypothesisToolQuery(
+  adapter: SqliteAdapter,
+  params: unknown,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const resolved = await resolveHypothesisInputAndTarget(
+    adapter,
+    params,
+    isCodeMode,
+  );
+
+  const safeTable = formatStatTable(
+    resolved.effectiveTable,
+    resolved.tableCheck,
+  );
+  const safeColumn = quoteSingleIdentifier(resolved.resolvedColumn);
+  const safeColumn2 =
+    resolved.resolvedColumn2 !== undefined
+      ? quoteSingleIdentifier(resolved.resolvedColumn2)
+      : "";
+  const safeGroupColumn =
+    resolved.resolvedGroupColumn !== undefined
+      ? quoteSingleIdentifier(resolved.resolvedGroupColumn)
+      : "";
+
+  await validateHypothesisTestColumns(
+    adapter,
+    resolved.input.testType,
+    resolved.effectiveTable,
+    resolved.resolvedColumn,
+    resolved.resolvedColumn2,
+    isCodeMode,
+  );
+
+  const { whereSql, whereParams } = await buildStatWhereClause(
+    adapter,
+    resolved.effectiveTable,
+    resolved.tableCheck.table,
+    resolved.input,
+    isCodeMode,
+  );
+  const conditions = whereSql !== "" ? ` AND (${whereSql})` : "";
+
+  return await dispatchHypothesisTest(
+    adapter,
+    resolved,
+    safeTable,
+    safeColumn,
+    safeColumn2,
+    safeGroupColumn,
+    whereSql,
+    conditions,
+    whereParams,
+    isCodeMode,
+  );
+}
+
+async function handleHypothesisTool(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  try {
+    return await executeHypothesisToolQuery(
+      adapter,
+      params,
+      context.isCodeMode === true,
+    );
+  } catch (error: unknown) {
+    return formatHandlerError(error);
+  }
+}
 
 /**
  * Hypothesis testing (t-test, chi-square)
@@ -34,238 +353,7 @@ export function createHypothesisTool(adapter: SqliteAdapter): ToolDefinition {
     outputSchema: StatsHypothesisOutputSchema,
     requiredScopes: ["read"],
     annotations: readOnly("Hypothesis Testing"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = HypothesisSchema.parse(params);
-
-        // Handler-side enum validation (schema uses z.string() to prevent raw MCP -32602)
-        if (
-          !input.testType ||
-          !VALID_TEST_TYPES.includes(
-            input.testType as (typeof VALID_TEST_TYPES)[number],
-          )
-        ) {
-          throw new ValidationError(
-            `Invalid testType '${input.testType ?? ""}'. Must be one of: ${VALID_TEST_TYPES.join(", ")}`,
-          );
-        }
-
-        await validateColumnExists(adapter, input.table, input.column);
-
-        sanitizeIdentifier(input.table);
-        sanitizeIdentifier(input.column);
-
-        // Only validate numeric column for t-tests — chi-square operates on categorical data
-        if (input.testType !== "chi_square") {
-          await validateNumericColumn(adapter, input.table, input.column);
-        }
-
-        if (input.conditions || input.whereClause) {
-          // validateWhereClause() removed
-        }
-
-        const conditions = input.conditions
-          ? ` AND ${buildWhereClause(input.conditions, input.whereClause).sql}`
-          : "";
-
-        if (input.testType === "ttest_one") {
-          const expectedMean = input.expectedMean ?? 0;
-
-          const statsResult = await adapter.executeReadQuery(
-            `SELECT COUNT(*) as n, AVG("${input.column}") as mean,
-                    SUM(("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions})) *
-                        ("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}))) /
-                    (COUNT(*) - 1) as variance
-             FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}`,
-          );
-
-          const n = Number(statsResult.rows?.[0]?.["n"] ?? 0);
-          const mean = Number(statsResult.rows?.[0]?.["mean"] ?? 0);
-          const variance = Number(statsResult.rows?.[0]?.["variance"] ?? 0);
-          const stdDev = Math.sqrt(variance);
-          const df = n - 1;
-
-          if (n < 2) {
-            throw new DbMcpError(
-              "Insufficient sample size for t-test",
-              "STATS_INSUFFICIENT_SAMPLE",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const tStatistic = (mean - expectedMean) / (stdDev / Math.sqrt(n));
-
-          if (!Number.isFinite(tStatistic)) {
-            throw new DbMcpError(
-              `Cannot compute t-statistic: stdDev=${stdDev.toFixed(4)}, n=${n}. ` +
-                `This may indicate zero variance, non-numeric data, or that column "${input.column}" does not exist.`,
-              "STATS_COMPUTATION_FAILED",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const pValue = tDistPValue(tStatistic, df);
-
-          return {
-            success: true,
-            testType: "ttest_one",
-            statistic: tStatistic,
-            pValue,
-            degreesOfFreedom: df,
-            significant: pValue < 0.05,
-            details: {
-              sampleMean: mean,
-              sampleStdDev: stdDev,
-              sampleSize: n,
-              expectedMean,
-            },
-          };
-        } else if (input.testType === "ttest_two") {
-          if (!input.column2) {
-            throw new DbMcpError(
-              "column2 is required for two-sample t-test",
-              "STATS_MISSING_COLUMN",
-              ErrorCategory.VALIDATION,
-            );
-          }
-          await validateColumnExists(adapter, input.table, input.column2);
-          sanitizeIdentifier(input.column2);
-
-          const statsResult = await adapter.executeReadQuery(
-            `SELECT
-               COUNT("${input.column}") as n1, AVG("${input.column}") as mean1,
-               SUM(("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions})) *
-                   ("${input.column}" - (SELECT AVG("${input.column}") FROM "${input.table}" WHERE "${input.column}" IS NOT NULL${conditions}))) /
-               (COUNT("${input.column}") - 1) as var1,
-               COUNT("${input.column2}") as n2, AVG("${input.column2}") as mean2,
-               SUM(("${input.column2}" - (SELECT AVG("${input.column2}") FROM "${input.table}" WHERE "${input.column2}" IS NOT NULL${conditions})) *
-                   ("${input.column2}" - (SELECT AVG("${input.column2}") FROM "${input.table}" WHERE "${input.column2}" IS NOT NULL${conditions}))) /
-               (COUNT("${input.column2}") - 1) as var2
-             FROM "${input.table}" WHERE 1=1${conditions}`,
-          );
-
-          const n1 = Number(statsResult.rows?.[0]?.["n1"] ?? 0);
-          const n2 = Number(statsResult.rows?.[0]?.["n2"] ?? 0);
-          const mean1 = Number(statsResult.rows?.[0]?.["mean1"] ?? 0);
-          const mean2 = Number(statsResult.rows?.[0]?.["mean2"] ?? 0);
-          const var1 = Number(statsResult.rows?.[0]?.["var1"] ?? 0);
-          const var2 = Number(statsResult.rows?.[0]?.["var2"] ?? 0);
-
-          if (n1 < 2 || n2 < 2) {
-            throw new DbMcpError(
-              "Insufficient sample size for t-test",
-              "STATS_INSUFFICIENT_SAMPLE",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const tStatistic = (mean1 - mean2) / Math.sqrt(var1 / n1 + var2 / n2);
-
-          if (!Number.isFinite(tStatistic)) {
-            throw new DbMcpError(
-              `Cannot compute t-statistic: var1=${var1.toFixed(4)}, var2=${var2.toFixed(4)}. ` +
-                `This may indicate zero variance or non-numeric data.`,
-              "STATS_COMPUTATION_FAILED",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const dfNum = Math.pow(var1 / n1 + var2 / n2, 2);
-          const dfDen =
-            Math.pow(var1 / n1, 2) / (n1 - 1) +
-            Math.pow(var2 / n2, 2) / (n2 - 1);
-          const df = Number.isFinite(dfNum / dfDen)
-            ? dfNum / dfDen
-            : n1 + n2 - 2;
-          const pValue = tDistPValue(tStatistic, df);
-
-          return {
-            success: true,
-            testType: "ttest_two",
-            statistic: tStatistic,
-            pValue,
-            degreesOfFreedom: df,
-            significant: pValue < 0.05,
-            details: {
-              group1: { mean: mean1, variance: var1, n: n1 },
-              group2: { mean: mean2, variance: var2, n: n2 },
-            },
-          };
-        } else {
-          // Chi-square test
-          if (!input.groupColumn) {
-            throw new DbMcpError(
-              "groupColumn is required for chi-square test",
-              "STATS_MISSING_COLUMN",
-              ErrorCategory.VALIDATION,
-            );
-          }
-          await validateColumnExists(adapter, input.table, input.groupColumn);
-          sanitizeIdentifier(input.groupColumn);
-
-          const freqResult = await adapter.executeReadQuery(
-            `SELECT "${input.column}" as col1, "${input.groupColumn}" as col2, COUNT(*) as observed
-             FROM "${input.table}"
-             WHERE "${input.column}" IS NOT NULL AND "${input.groupColumn}" IS NOT NULL${conditions}
-             GROUP BY "${input.column}", "${input.groupColumn}"`,
-          );
-
-          const rowTotals = new Map<string, number>();
-          const colTotals = new Map<string, number>();
-          let grandTotal = 0;
-
-          for (const row of freqResult.rows ?? []) {
-            const col1 = String(row["col1"]);
-            const col2 = String(row["col2"]);
-            const observed = Number(row["observed"]);
-
-            rowTotals.set(col1, (rowTotals.get(col1) ?? 0) + observed);
-            colTotals.set(col2, (colTotals.get(col2) ?? 0) + observed);
-            grandTotal += observed;
-          }
-
-          let chiSquare = 0;
-          for (const row of freqResult.rows ?? []) {
-            const col1 = String(row["col1"]);
-            const col2 = String(row["col2"]);
-            const observed = Number(row["observed"]);
-            const expected =
-              ((rowTotals.get(col1) ?? 0) * (colTotals.get(col2) ?? 0)) /
-              grandTotal;
-            if (expected > 0) {
-              chiSquare += Math.pow(observed - expected, 2) / expected;
-            }
-          }
-
-          const df = (rowTotals.size - 1) * (colTotals.size - 1);
-
-          if (df === 0) {
-            throw new DbMcpError(
-              `Insufficient categories for chi-square test: "${input.column}" has ${rowTotals.size} category(s), "${input.groupColumn}" has ${colTotals.size} category(s). Both columns must have at least 2 distinct values.`,
-              "STATS_INSUFFICIENT_CATEGORIES",
-              ErrorCategory.VALIDATION,
-            );
-          }
-
-          const pValue = Math.exp(-chiSquare / 2);
-
-          return {
-            success: true,
-            testType: "chi_square",
-            statistic: chiSquare,
-            pValue,
-            degreesOfFreedom: df,
-            significant: pValue < 0.05,
-            details: {
-              grandTotal,
-              rowCategories: rowTotals.size,
-              colCategories: colTotals.size,
-            },
-          };
-        }
-      } catch (error: unknown) {
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleHypothesisTool(adapter, params, context),
   };
 }

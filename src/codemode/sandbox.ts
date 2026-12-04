@@ -1,32 +1,307 @@
-/**
- * db-mcp - Code Mode Sandbox
- *
- * Sandboxed execution environment using isolated-vm.
- * Provides true V8 isolate separation for maximum security.
- */
-
 import type ivm from "isolated-vm";
 import * as acorn from "acorn";
 import {
   DEFAULT_SANDBOX_OPTIONS,
-  DEFAULT_POOL_OPTIONS,
   type SandboxOptions,
-  type PoolOptions,
   type SandboxResult,
+  type ApiBindings,
 } from "./types.js";
-import { transformAutoReturn } from "./auto-return.js";
 import {
   ValidationError,
-  RateLimitError,
-  InternalError,
 } from "../utils/errors/classes.js";
+import {
+  applyAutoReturnAt,
+  extractLastExpressionStartFromAst,
+} from "./auto-return.js";
+import type { PrewarmedIsolate } from "./sandbox-ivm-prewarm.js";
+import { SandboxPool } from "./sandbox-pool.js";
+import {
+  disposePrewarmedIsolate,
+  executeIsolatedVm,
+} from "./sandbox-ivm.js";
 
-/**
- * A sandboxed execution context using isolated-vm
- */
+export { SandboxPool };
+
 const GROUP_NAME_REGEX = /^[a-zA-Z0-9_]+$/;
-const astCache = new Map<string, acorn.Node>();
+const astCache = new Map<string, string>();
 const MAX_AST_CACHE_SIZE = 500;
+
+const FORBIDDEN_IDENTIFIERS = new Set([
+  "process",
+  "require",
+  "global",
+  "globalThis",
+  "eval",
+  "Function",
+  "Reflect",
+  "WebAssembly",
+  "SharedArrayBuffer",
+]);
+
+const FORBIDDEN_MEMBER_PROPS = new Set([
+  "constructor",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
+
+function evalTemplateLiteralString(
+  expr: object,
+  depth: number,
+): string | undefined {
+  const quasis: unknown = Reflect.get(expr, "quasis");
+  const expressions: unknown = Reflect.get(expr, "expressions");
+  if (!Array.isArray(quasis) || !Array.isArray(expressions)) {
+    return undefined;
+  }
+  let combined = "";
+  for (let i = 0; i < quasis.length; i++) {
+    const quasi: unknown = quasis[i];
+    if (typeof quasi !== "object" || quasi === null) return undefined;
+    const valObj: unknown = Reflect.get(quasi, "value");
+    if (typeof valObj !== "object" || valObj === null) return undefined;
+    const cooked: unknown = Reflect.get(valObj, "cooked");
+    const raw: unknown = Reflect.get(valObj, "raw");
+    const part =
+      typeof cooked === "string"
+        ? cooked
+        : typeof raw === "string"
+          ? raw
+          : undefined;
+    if (part === undefined) return undefined;
+    combined += part;
+    if (i < expressions.length) {
+      const sub = tryEvalStaticString(expressions[i], depth + 1);
+      if (sub === undefined) return undefined;
+      combined += sub;
+    }
+  }
+  return combined;
+}
+
+function tryEvalConcatCall(expr: object, depth: number): string | undefined {
+  const callee: unknown = Reflect.get(expr, "callee");
+  if (
+    typeof callee !== "object" ||
+    callee === null ||
+    Reflect.get(callee, "type") !== "MemberExpression" ||
+    Reflect.get(callee, "computed") !== false
+  ) {
+    return undefined;
+  }
+  const calleeProp: unknown = Reflect.get(callee, "property");
+  if (
+    typeof calleeProp !== "object" ||
+    calleeProp === null ||
+    Reflect.get(calleeProp, "type") !== "Identifier" ||
+    Reflect.get(calleeProp, "name") !== "concat"
+  ) {
+    return undefined;
+  }
+  const base = tryEvalStaticString(Reflect.get(callee, "object"), depth + 1);
+  const callArgs: unknown = Reflect.get(expr, "arguments");
+  if (base === undefined || !Array.isArray(callArgs)) return undefined;
+  let out = base;
+  for (const arg of callArgs) {
+    const piece = tryEvalStaticString(arg, depth + 1);
+    if (piece === undefined) return undefined;
+    out += piece;
+  }
+  return out;
+}
+
+function tryEvalStaticString(expr: unknown, depth = 0): string | undefined {
+  if (depth > 16 || typeof expr !== "object" || expr === null) {
+    return undefined;
+  }
+  const nodeType: unknown = Reflect.get(expr, "type");
+  if (nodeType === "Literal") {
+    const val: unknown = Reflect.get(expr, "value");
+    return typeof val === "string" ? val : undefined;
+  }
+  if (nodeType === "TemplateLiteral") {
+    return evalTemplateLiteralString(expr, depth);
+  }
+  if (nodeType === "BinaryExpression" && Reflect.get(expr, "operator") === "+") {
+    const left = tryEvalStaticString(Reflect.get(expr, "left"), depth + 1);
+    const right = tryEvalStaticString(Reflect.get(expr, "right"), depth + 1);
+    return left !== undefined && right !== undefined ? left + right : undefined;
+  }
+  if (nodeType === "CallExpression") {
+    return tryEvalConcatCall(expr, depth);
+  }
+  return undefined;
+}
+
+function validateMemberExpression(node: object): void {
+  if (!("property" in node) || typeof node.property !== "object" || node.property === null) {
+    return;
+  }
+  const computed = "computed" in node && node.computed === true;
+  const prop = node.property;
+  if (
+    !computed &&
+    "type" in prop &&
+    prop.type === "Identifier" &&
+    "name" in prop &&
+    typeof prop.name === "string" &&
+    FORBIDDEN_MEMBER_PROPS.has(prop.name)
+  ) {
+    throw new ValidationError(`Property access to '${prop.name}' is forbidden.`);
+  }
+  if (computed) {
+    const staticKey = tryEvalStaticString(prop);
+    if (staticKey !== undefined && FORBIDDEN_MEMBER_PROPS.has(staticKey)) {
+      throw new ValidationError(`Property access to '${staticKey}' is forbidden.`);
+    }
+  }
+}
+
+function validateObjectPatternProperty(node: object): void {
+  if (!("key" in node) || typeof node.key !== "object" || node.key === null) {
+    return;
+  }
+  const key = node.key;
+  const computed = "computed" in node && node.computed === true;
+  if (
+    !computed &&
+    "type" in key &&
+    key.type === "Identifier" &&
+    "name" in key &&
+    typeof key.name === "string" &&
+    FORBIDDEN_MEMBER_PROPS.has(key.name)
+  ) {
+    throw new ValidationError(`Destructuring property '${key.name}' is forbidden.`);
+  }
+  if (!computed) {
+    if (
+      "type" in key &&
+      key.type === "Literal" &&
+      "value" in key &&
+      typeof key.value === "string" &&
+      FORBIDDEN_MEMBER_PROPS.has(key.value)
+    ) {
+      throw new ValidationError(`Destructuring property '${key.value}' is forbidden.`);
+    }
+    return;
+  }
+  const staticKey = tryEvalStaticString(key);
+  if (staticKey === undefined || FORBIDDEN_MEMBER_PROPS.has(staticKey)) {
+    throw new ValidationError(
+      staticKey !== undefined
+        ? `Destructuring property '${staticKey}' is forbidden.`
+        : "Computed destructuring property keys are not allowed.",
+    );
+  }
+}
+
+function validateAst(
+  node: unknown,
+  parentType?: string,
+  parentKey?: string,
+  parentComputed = false,
+): void {
+  if (node === null || node === undefined || typeof node !== "object") return;
+  const nodeType =
+    "type" in node && typeof node.type === "string" ? node.type : "";
+  if (nodeType === "WithStatement") {
+    throw new ValidationError("'with' statements are forbidden in sandbox code.");
+  }
+  if (nodeType === "ImportExpression" || nodeType === "MetaProperty") {
+    throw new ValidationError(`'${nodeType}' is forbidden in sandbox code.`);
+  }
+  if (nodeType === "MemberExpression") {
+    validateMemberExpression(node);
+  }
+  if (parentType === "ObjectPattern" && nodeType === "Property") {
+    validateObjectPatternProperty(node);
+  }
+  const isComputed = "computed" in node && node.computed === true;
+  const isNonComputedPropertyKey =
+    !parentComputed &&
+    ((parentType === "MemberExpression" && parentKey === "property") ||
+      (parentType === "Property" && parentKey === "key") ||
+      (parentType === "MethodDefinition" && parentKey === "key"));
+  if (
+    nodeType === "Identifier" &&
+    !isNonComputedPropertyKey &&
+    "name" in node &&
+    typeof node.name === "string" &&
+    FORBIDDEN_IDENTIFIERS.has(node.name)
+  ) {
+    throw new ValidationError(`Access to '${node.name}' is forbidden.`);
+  }
+  for (const key of Object.keys(node)) {
+    if (key === "loc" || key === "start" || key === "end") continue;
+    const value: unknown = Reflect.get(node, key);
+    if (Array.isArray(value)) {
+      for (const item of value) validateAst(item, nodeType, key, isComputed);
+    } else {
+      validateAst(value, nodeType, key, isComputed);
+    }
+  }
+}
+
+export function validateGroupNames(apiBindings: ApiBindings): string | undefined {
+  for (const groupName of Object.keys(apiBindings)) {
+    if (
+      !GROUP_NAME_REGEX.test(groupName) ||
+      groupName === "__proto__" ||
+      groupName === "constructor" ||
+      groupName === "prototype"
+    ) {
+      return `Security Error: Invalid tool group name '${groupName}'`;
+    }
+  }
+  return undefined;
+}
+
+export function validateAndTransformSandboxCode(
+  code: string,
+): { error?: string; transformedCode?: string } {
+  const cached = astCache.get(code);
+  if (cached !== undefined) {
+    astCache.delete(code);
+    astCache.set(code, cached);
+    return { transformedCode: cached };
+  }
+  try {
+    const trimmed = code.trimEnd();
+    const wrappedCode = `async function __wrapper() {\n${trimmed}\n}`;
+    const ast = acorn.parse(wrappedCode, {
+      ecmaVersion: "latest",
+      sourceType: "script",
+    });
+    validateAst(ast);
+    const exprStart = trimmed ? extractLastExpressionStartFromAst(ast) : null;
+    const transformedCode = trimmed
+      ? applyAutoReturnAt(code, trimmed, exprStart)
+      : code;
+    if (astCache.size >= MAX_AST_CACHE_SIZE) {
+      const firstKey = astCache.keys().next().value;
+      if (firstKey !== undefined) astCache.delete(firstKey);
+    }
+    astCache.set(code, transformedCode);
+    return { transformedCode };
+  } catch (e: unknown) {
+    return {
+      error:
+        "Code validation failed: " + (e instanceof Error ? e.message : String(e)),
+    };
+  }
+}
+
+async function loadIvmLibrary(): Promise<typeof ivm | null> {
+  try {
+    await SandboxPool.initialize();
+    return SandboxPool.getIvmLib();
+  } catch {
+    return null;
+  }
+}
+
 export class CodeModeSandbox {
   private readonly options: Required<SandboxOptions>;
   private disposed = false;
@@ -36,9 +311,6 @@ export class CodeModeSandbox {
     this.options = options;
   }
 
-  /**
-   * Create a new sandbox instance
-   */
   static create(options?: SandboxOptions): CodeModeSandbox {
     const opts: Required<SandboxOptions> = {
       ...DEFAULT_SANDBOX_OPTIONS,
@@ -47,15 +319,15 @@ export class CodeModeSandbox {
     return new CodeModeSandbox(opts);
   }
 
-  /**
-   * Execute code in the sandbox
-   */
   async execute(
     code: string,
-    apiBindings: Record<string, unknown>,
+    apiBindings: ApiBindings,
     timeoutMs?: number,
+    prewarmed?: PrewarmedIsolate,
+    preTransformed = false,
   ): Promise<SandboxResult> {
     if (this.disposed) {
+      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
       return {
         success: false,
         error: "Sandbox has been disposed",
@@ -63,380 +335,57 @@ export class CodeModeSandbox {
       };
     }
 
-    for (const groupName of Object.keys(apiBindings)) {
-      if (
-        !GROUP_NAME_REGEX.test(groupName) ||
-        groupName === "__proto__" ||
-        groupName === "constructor" ||
-        groupName === "prototype"
-      ) {
-        return {
-          success: false,
-          error: `Security Error: Invalid tool group name '${groupName}'`,
-          metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
-        };
-      }
-    }
-
-    try {
-      const wrappedCode = `async function __wrapper() { ${code} }`;
-      if (!astCache.has(wrappedCode)) {
-        const ast = acorn.parse(wrappedCode, {
-          ecmaVersion: "latest",
-          sourceType: "script",
-        });
-        const validateAst = (node: unknown): void => {
-          if (node === null || node === undefined || typeof node !== "object")
-            return;
-          const n = node as Record<string, unknown>;
-          if (n["type"] === "WithStatement") {
-            throw new ValidationError(
-              "'with' statements are forbidden in sandbox code.",
-            );
-          }
-          if (
-            n["type"] === "MemberExpression" &&
-            n["object"] !== null &&
-            n["object"] !== undefined &&
-            typeof n["object"] === "object" &&
-            (n["object"] as Record<string, unknown>)["type"] === "Identifier"
-          ) {
-            const objName = (n["object"] as Record<string, unknown>)[
-              "name"
-            ] as string;
-            if (
-              ["process", "require", "global", "globalThis"].includes(objName)
-            ) {
-              throw new ValidationError(`Access to '${objName}' is forbidden.`);
-            }
-          }
-          for (const key in n) {
-            if (key !== "loc" && key !== "start" && key !== "end") {
-              validateAst(n[key]);
-            }
-          }
-        };
-        validateAst(ast);
-        if (astCache.size >= MAX_AST_CACHE_SIZE) {
-          const firstKey = astCache.keys().next().value;
-          if (firstKey) astCache.delete(firstKey);
-        }
-        astCache.set(wrappedCode, ast);
-      }
-    } catch (e: unknown) {
+    const groupError = validateGroupNames(apiBindings);
+    if (groupError !== undefined) {
+      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
       return {
         success: false,
-        error:
-          "Code validation failed: " +
-          (e instanceof Error ? e.message : String(e)),
+        error: groupError,
         metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
       };
     }
 
-    const effectiveTimeout = timeoutMs ?? this.options.timeoutMs;
-    let ivmLib: typeof ivm | null = null;
-    try {
-      await SandboxPool.initialize();
-      ivmLib = SandboxPool.getIvmLib();
-    } catch {
-      // Fallback to node:vm if isolated-vm is broken/missing
-    }
-
-    if (!ivmLib) {
-      if (this.options.strictIsolation) {
+    let transformedCode: string | undefined;
+    if (preTransformed) {
+      transformedCode = code;
+    } else {
+      const validation = validateAndTransformSandboxCode(code);
+      if (validation.error !== undefined || validation.transformedCode === undefined) {
+        if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
         return {
           success: false,
-          error: "Security Error: isolated-vm native bindings failed to load. Code Mode strict isolation is enabled and node:vm fallback is prohibited.",
+          error: validation.error ?? "Code validation failed",
           metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
         };
       }
-      const vm = await import("node:vm");
-      const logs: string[] = [];
-      interface SandboxEnv {
-        console: {
-          log: (...args: unknown[]) => void;
-          error: (...args: unknown[]) => void;
-          warn: (...args: unknown[]) => void;
-          info: (...args: unknown[]) => void;
-          debug: (...args: unknown[]) => void;
-        };
-        sqlite: Record<string, unknown>;
-      }
+      transformedCode = validation.transformedCode;
+    }
 
-      const sandboxEnv: SandboxEnv = {
-        console: {
-          log: (...args: unknown[]) => logs.push(args.map(String).join(" ")),
-          error: (...args: unknown[]) =>
-            logs.push("[ERROR] " + args.map(String).join(" ")),
-          warn: (...args: unknown[]) =>
-            logs.push("[WARN] " + args.map(String).join(" ")),
-          info: (...args: unknown[]) =>
-            logs.push("[INFO] " + args.map(String).join(" ")),
-          debug: (...args: unknown[]) =>
-            logs.push("[DEBUG] " + args.map(String).join(" ")),
-        },
-        sqlite: {},
-      };
-
-      for (const [groupName, groupValue] of Object.entries(apiBindings)) {
-        if (typeof groupValue === "object" && groupValue !== null) {
-          const groupMethods: Record<string, unknown> = {};
-          sandboxEnv.sqlite[groupName] = groupMethods;
-          for (const [methodName, methodFn] of Object.entries(groupValue)) {
-            if (typeof methodFn === "function") {
-              groupMethods[methodName] = methodFn;
-            }
-          }
-        } else if (typeof groupValue === "function") {
-          sandboxEnv.sqlite[groupName] = groupValue;
-        }
-      }
-
-      const context = vm.createContext(sandboxEnv);
-      vm.runInContext(
-        `
-        const proxyHandler = {
-          get(target, prop, receiver) {
-            if (typeof prop === "string" && !(prop in target)) {
-              const camelProp = prop.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
-              if (camelProp in target) {
-                return Reflect.get(target, camelProp, receiver);
-              }
-            }
-            return Reflect.get(target, prop, receiver);
-          }
-        };
-        sqlite = new Proxy(sqlite, proxyHandler);
-        for (const key of Object.keys(sqlite)) {
-          if (typeof sqlite[key] === "object" && sqlite[key] !== null) {
-            sqlite[key] = new Proxy(sqlite[key], proxyHandler);
-          }
-        }
-      `,
-        context,
-      );
-      const startTime = performance.now();
-      let result: unknown;
-      let success = true;
-      let errorMsg: string | undefined;
-
-      try {
-        const wrappedCode = `(async () => { ${transformAutoReturn(code)} })()`;
-        result = await vm.runInContext(wrappedCode, context, {
-          timeout: effectiveTimeout,
-        });
-      } catch (error: unknown) {
-        success = false;
-        errorMsg = error instanceof Error ? error.message : String(error);
-      }
-      const endTime = performance.now();
-
-      this.accumulatedLogs.push(...logs);
-
+    const effectiveTimeout = timeoutMs ?? this.options.timeoutMs;
+    const ivmLib = await loadIvmLibrary();
+    if (ivmLib === null) {
+      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
       return {
-        success,
-        ...(success ? { result } : { error: errorMsg }),
-        logs,
-        metrics: {
-          wallTimeMs: Math.round(endTime - startTime),
-          cpuTimeMs: Math.round(endTime - startTime),
-          memoryUsedMb: 0,
-        },
+        success: false,
+        error:
+          "Security Error: isolated-vm native bindings failed to load. Code Mode requires isolated-vm for secure execution.",
+        metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
       };
     }
 
-    const isolate = new ivmLib.Isolate({
-      memoryLimit: this.options.memoryLimitMb,
-    });
+    const rawResult = await executeIsolatedVm(
+      ivmLib,
+      transformedCode,
+      apiBindings,
+      effectiveTimeout,
+      this.options.memoryLimitMb,
+      { prewarmed, preTransformed: true },
+    );
 
-    let context: ivm.Context | undefined;
-    let logRef: ivm.Reference<unknown> | undefined;
-    let script: ivm.Script | undefined;
-    const refCleanup: ivm.Reference<unknown>[] = [];
-    const logs: string[] = [];
-
-    const startTime = performance.now();
-    let result: unknown;
-    let success = true;
-    let errorMsg: string | undefined;
-
-    try {
-      context = isolate.createContextSync();
-      const jail = context.global;
-      jail.setSync("global", jail.derefInto());
-
-      logRef = new ivmLib.Reference((level: string, ...args: unknown[]) => {
-        const msg = args
-          .map((a) =>
-            typeof a === "object" && a !== null ? JSON.stringify(a) : String(a),
-          )
-          .join(" ");
-        logs.push(level === "LOG" ? msg : `[${level}] ${msg}`);
-      });
-
-      context.global.setSync("logRef", logRef);
-      const setupScript = `
-        globalThis.console = {
-          log: (...args) => logRef.applyIgnored(undefined, ['LOG', ...args], { arguments: { copy: true } }),
-          error: (...args) => logRef.applyIgnored(undefined, ['ERROR', ...args], { arguments: { copy: true } }),
-          warn: (...args) => logRef.applyIgnored(undefined, ['WARN', ...args], { arguments: { copy: true } }),
-          info: (...args) => logRef.applyIgnored(undefined, ['INFO', ...args], { arguments: { copy: true } }),
-          debug: (...args) => logRef.applyIgnored(undefined, ['DEBUG', ...args], { arguments: { copy: true } })
-        };
-        globalThis.sqlite = {};
-      `;
-      context.evalSync(setupScript);
-
-      let rpcCount = 0;
-      // Security (CWE-400): Limit host tool calls per execution to prevent
-      // malicious code from flooding the host via rapid RPC requests.
-      const MAX_RPC_CALLS = 100;
-
-      // Inject apiBindings
-      let batchedScript = "";
-      for (const [groupName, groupValue] of Object.entries(apiBindings)) {
-        if (typeof groupValue === "object" && groupValue !== null) {
-          batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}] = {};\n`;
-          for (const [methodName, methodFn] of Object.entries(groupValue)) {
-            if (typeof methodFn === "function") {
-              const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
-                if (++rpcCount > MAX_RPC_CALLS) {
-                  throw new RateLimitError(
-                    `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
-                  );
-                }
-                try {
-                  return await (
-                    methodFn as (...args: unknown[]) => Promise<unknown>
-                  )(...args);
-                } catch (e) {
-                  throw new InternalError(
-                    e instanceof Error ? e.message : String(e),
-                    "RPC_EXECUTION_ERROR",
-                    {
-                      cause: e instanceof Error ? e : undefined,
-                    },
-                  );
-                }
-              });
-              refCleanup.push(fnRef);
-              const refName = `fnRef_${groupName}_${methodName}`;
-              context.global.setSync(refName, fnRef);
-              batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}][${JSON.stringify(methodName)}] = async (...args) => {
-                  return await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-                };\n`;
-            }
-          }
-        } else if (typeof groupValue === "function") {
-          const fnRef = new ivmLib.Reference(async (...args: unknown[]) => {
-            if (++rpcCount > MAX_RPC_CALLS) {
-              throw new RateLimitError(
-                `QuotaExceededError: Maximum number of host tool calls (${MAX_RPC_CALLS}) exceeded (attempted call ${rpcCount}).`,
-              );
-            }
-            try {
-              return await (
-                groupValue as (...args: unknown[]) => Promise<unknown>
-              )(...args);
-            } catch (e) {
-              throw new InternalError(
-                e instanceof Error ? e.message : String(e),
-                "RPC_EXECUTION_ERROR",
-                {
-                  cause: e instanceof Error ? e : undefined,
-                },
-              );
-            }
-          });
-          refCleanup.push(fnRef);
-          const refName = `fnRef_${groupName}`;
-          context.global.setSync(refName, fnRef);
-          batchedScript += `globalThis.sqlite[${JSON.stringify(groupName)}] = async (...args) => {
-              return await globalThis[${JSON.stringify(refName)}].apply(undefined, args, { arguments: { copy: true }, result: { promise: true, copy: true } });
-            };\n`;
-        }
-      }
-      
-      if (batchedScript.length > 0) {
-        context.evalSync(batchedScript);
-      }
-
-      context.evalSync(`
-        const proxyHandler = {
-          get(target, prop, receiver) {
-            if (typeof prop === "string" && !(prop in target)) {
-              const camelProp = prop.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
-              if (camelProp in target) {
-                return Reflect.get(target, camelProp, receiver);
-              }
-            }
-            return Reflect.get(target, prop, receiver);
-          }
-        };
-        globalThis.sqlite = new Proxy(globalThis.sqlite, proxyHandler);
-        for (const key of Object.keys(globalThis.sqlite)) {
-          if (typeof globalThis.sqlite[key] === "object" && globalThis.sqlite[key] !== null) {
-            globalThis.sqlite[key] = new Proxy(globalThis.sqlite[key], proxyHandler);
-          }
-        }
-      `);
-
-      const wrappedCode = `(async () => { ${transformAutoReturn(code)} })()`;
-      script = isolate.compileScriptSync(wrappedCode, {
-        filename: `code-mode.js`,
-      });
-      result = await script.run(context, {
-        timeout: effectiveTimeout,
-        promise: true,
-        copy: true,
-      });
-    } catch (error: unknown) {
-      success = false;
-      errorMsg = error instanceof Error ? error.message : String(error);
-    } finally {
-      // Cleanup references and isolate robustly
-      for (const ref of refCleanup) {
-        try {
-          ref.release();
-        } catch {
-          /* ignore */
-        }
-      }
-      try {
-        logRef?.release();
-      } catch {
-        /* ignore */
-      }
-      try {
-        script?.release();
-      } catch {
-        /* ignore */
-      }
-      try {
-        context?.release();
-      } catch {
-        /* ignore */
-      }
-      try {
-        isolate.dispose();
-      } catch {
-        /* ignore */
-      }
-    }
-
-    const endTime = performance.now();
-
-    this.accumulatedLogs.push(...logs);
-
+    this.accumulatedLogs.push(...rawResult.logs);
     return {
-      success,
-      ...(success ? { result } : { error: errorMsg }),
-      logs,
-      metrics: {
-        wallTimeMs: Math.round(endTime - startTime),
-        cpuTimeMs: Math.round(endTime - startTime), // ivm doesn't easily expose this per run without cpuTime
-        memoryUsedMb: 0, // ivm doesn't easily expose this per run
-      },
+      ...rawResult,
+      logs: [...this.accumulatedLogs],
     };
   }
 
@@ -455,103 +404,5 @@ export class CodeModeSandbox {
   dispose(): void {
     this.disposed = true;
     this.accumulatedLogs = [];
-  }
-}
-
-/**
- * Pool of sandbox instances for reuse
- */
-export class SandboxPool {
-  private readonly options: Required<PoolOptions>;
-  private readonly sandboxOptions: Required<SandboxOptions>;
-  private inUseCount = 0;
-  private readonly idlePool: CodeModeSandbox[] = [];
-  private static ivmPromise: Promise<typeof ivm> | null = null;
-  private static cachedIvmLib: typeof ivm | null = null;
-
-  constructor(poolOptions?: PoolOptions, sandboxOptions?: SandboxOptions) {
-    this.options = { ...DEFAULT_POOL_OPTIONS, ...poolOptions };
-    this.sandboxOptions = { ...DEFAULT_SANDBOX_OPTIONS, ...sandboxOptions };
-  }
-
-  static getIvmLib(): typeof ivm {
-    if (!SandboxPool.cachedIvmLib) {
-      throw new InternalError(
-        "ivmLib not initialized",
-        "IVMLIB_NOT_INITIALIZED",
-      );
-    }
-    return SandboxPool.cachedIvmLib;
-  }
-
-  static async initialize(): Promise<void> {
-    SandboxPool.ivmPromise ??= import("isolated-vm")
-      .then((m) => m.default)
-      .catch(() => null as unknown as typeof ivm);
-    const lib = await SandboxPool.ivmPromise;
-    if (lib !== null) {
-      SandboxPool.cachedIvmLib = lib;
-    }
-  }
-
-  async initialize(): Promise<void> {
-    await SandboxPool.initialize();
-  }
-
-  async execute(
-    code: string,
-    apiBindings: Record<string, unknown>,
-    timeoutMs?: number,
-  ): Promise<SandboxResult> {
-    if (!SandboxPool.cachedIvmLib) {
-      await SandboxPool.initialize();
-    }
-
-    if (this.inUseCount >= this.options.maxInstances) {
-      throw new InternalError(
-        `Sandbox pool exhausted (max ${this.options.maxInstances})`,
-        "POOL_EXHAUSTED",
-      );
-    }
-
-    this.inUseCount++;
-    let sandbox = this.idlePool.pop();
-
-    if (sandbox === undefined) {
-      sandbox = CodeModeSandbox.create(this.sandboxOptions);
-    } else {
-      sandbox.clearConsoleOutput();
-    }
-
-    try {
-      return await sandbox.execute(code, apiBindings, timeoutMs);
-    } finally {
-      this.inUseCount--;
-      if (this.idlePool.length < 4 && sandbox.isHealthy()) {
-        this.idlePool.push(sandbox);
-      } else {
-        sandbox.dispose();
-      }
-    }
-  }
-
-  cleanup(): void {
-    for (const sandbox of this.idlePool) {
-      sandbox.dispose();
-    }
-    this.idlePool.length = 0;
-  }
-
-  getStats(): { available: number; inUse: number; max: number; idle: number } {
-    return {
-      available: Math.max(0, this.options.maxInstances - this.inUseCount),
-      inUse: this.inUseCount,
-      max: this.options.maxInstances,
-      idle: this.idlePool.length,
-    };
-  }
-
-  dispose(): void {
-    this.cleanup();
   }
 }

@@ -145,33 +145,10 @@ Start by examining the schema of ${tableName}.`,
   };
 }
 
-/**
- * Hybrid search workflow prompt - FTS5 + Vector search
- */
-export function createHybridSearchWorkflowPrompt(): PromptDefinition {
-  return {
-    name: "sqlite_hybrid_search_workflow",
-    description: "Hybrid keyword + semantic search implementation workflow",
-    arguments: [
-      {
-        name: "use_case",
-        description:
-          "Use case for search (e.g., 'product_search', 'document_retrieval')",
-        required: true,
-      },
-    ],
-    handler: (args: Record<string, string>) => {
-      const useCase = (args["use_case"] ?? "content")
-        .replace(/[^a-zA-Z0-9_]/g, "")
-        .slice(0, 50);
+function buildHybridSearchWorkflowText(useCase: string): string {
+  return `# Hybrid Search Workflow: ${useCase}
 
-      return Promise.resolve({
-        messages: [
-          {
-            role: "user" as const,
-            content: {
-              type: "text" as const,
-              text: `# Hybrid Search Workflow: ${useCase}
+> **Backend Requirement:** FTS5 full-text search tools (\`sqlite_fts_*\`) require the **Native (\`--sqlite-native\`)** backend. Ensure both the \`text\` and \`vector\` tool groups are enabled.
 
 Implement a hybrid search combining FTS5 keyword search with vector/semantic search.
 
@@ -244,7 +221,37 @@ LIMIT 20;
 3. Implement the hybrid search function
 4. Tune weights based on evaluation
 
-Start by creating the FTS5 table for '${useCase}'.`,
+Start by creating the FTS5 table for '${useCase}'.`;
+}
+
+/**
+ * Hybrid search workflow prompt - FTS5 + Vector search
+ */
+export function createHybridSearchWorkflowPrompt(): PromptDefinition {
+  return {
+    name: "sqlite_hybrid_search_workflow",
+    description: "Hybrid keyword + semantic search implementation workflow",
+    arguments: [
+      {
+        name: "use_case",
+        description:
+          "Use case for search (e.g., 'product_search', 'document_retrieval')",
+        required: true,
+      },
+    ],
+    handler: (args: Record<string, string>) => {
+      const sanitizedUseCase = (args["use_case"] ?? "content")
+        .replace(/[^a-zA-Z0-9_]/g, "")
+        .slice(0, 50);
+      const useCase = sanitizedUseCase.length > 0 ? sanitizedUseCase : "content";
+
+      return Promise.resolve({
+        messages: [
+          {
+            role: "user" as const,
+            content: {
+              type: "text" as const,
+              text: buildHybridSearchWorkflowText(useCase),
             },
           },
         ],
@@ -284,7 +291,7 @@ You are guiding an interactive demo of the SQLite MCP Server capabilities.
 ## MCP Overview
 
 **Prompts**: Pre-written templates that structure AI conversations (like this one)
-**Tools**: SQL operations (read_query, write_query, create_table, etc.)
+**Tools**: SQL operations (sqlite_read_query, sqlite_write_query, sqlite_create_table, etc.)
 
 ## Demo Workflow
 
@@ -292,7 +299,7 @@ You are guiding an interactive demo of the SQLite MCP Server capabilities.
 Describe a business problem for "${topic}":
 - Include a protagonist who needs data analysis
 - Add an approaching deadline
-- Explain why Claude is helping
+- Explain why the AI assistant is helping
 
 ### 2. Setup Data
 Create 2-3 relevant tables using \`sqlite_create_table\`:

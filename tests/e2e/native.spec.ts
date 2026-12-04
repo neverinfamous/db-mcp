@@ -7,21 +7,11 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { createClient } from "./helpers.js";
 
 test.describe.configure({ mode: "serial" });
 
 test.describe("Native-Only Tools (via MCP SDK Client)", () => {
-  async function createClient(baseURL: string) {
-    const transport = new SSEClientTransport(new URL(`${baseURL}/sse`));
-    const client = new Client(
-      { name: "playwright-native-test", version: "1.0.0" },
-      { capabilities: {} },
-    );
-    await client.connect(transport);
-    return client;
-  }
 
   test("should begin and rollback transaction (admin: transactions)", async ({}, testInfo) => {
     const baseURL = testInfo.project.use.baseURL as string;
@@ -33,7 +23,7 @@ test.describe("Native-Only Tools (via MCP SDK Client)", () => {
       });
 
       expect(beginResponse.isError).toBeUndefined();
-      const beginParsed = JSON.parse((beginResponse.content[0] as any).text);
+      const beginParsed = JSON.parse(((beginResponse.content as any)[0] as { text: string }).text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
       expect(beginParsed).toHaveProperty("success", true);
       expect(beginParsed).toHaveProperty("mode");
 

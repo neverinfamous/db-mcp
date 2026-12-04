@@ -1,41 +1,151 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/server";
+import {
+  ServerConfigOutputSchema,
+  ServerConfigSchema,
+  ServerConfigValidationSchema,
+} from "../schemas/audit-admin.js";
 import { logger } from "../../utils/logger/index.js";
 import type { LogLevel } from "../../utils/logger/types.js";
 import {
   registerToolScopes,
   scopesGrantToolAccess,
 } from "../../auth/scopes/enforcement.js";
+import { registerToolScope } from "../../auth/scope-map.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { formatHandlerError } from "../../utils/errors/index.js";
 import { toSDK } from "../../utils/annotations.js";
+import { sanitizePromptInjection } from "../../utils/index.js";
+import type { AuditInterceptor } from "../../audit/interceptor.js";
+import { withToolMetrics } from "./metrics-wrapper.js";
+
+const VALID_LOG_LEVEL_MAP = new Map<string, LogLevel>([
+  ["debug", "debug"],
+  ["info", "info"],
+  ["notice", "notice"],
+  ["warning", "warning"],
+  ["error", "error"],
+  ["critical", "critical"],
+  ["alert", "alert"],
+  ["emergency", "emergency"],
+]);
+
+interface AdminTextResponse {
+  [key: string]: unknown;
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+  structuredContent?: Record<string, unknown>;
+}
+
+function formatTextResponse(
+  payload: Record<string, unknown>,
+  isError = false,
+): AdminTextResponse {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    structuredContent: { ...payload },
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+function handleSetServerConfig(
+  setting: "logLevel" | undefined,
+  value: string | undefined,
+): AdminTextResponse {
+  if (setting !== "logLevel" || !value) {
+    return formatTextResponse(
+      {
+        success: false,
+        error: "Missing setting or value for set action",
+        code: "INVALID_CONFIG",
+        category: "validation",
+        suggestion:
+          'Provide setting: "logLevel" and a valid level value (e.g., "info", "debug", "warning", "error").',
+        recoverable: false,
+      },
+      true,
+    );
+  }
+
+  const resolvedLevel = VALID_LOG_LEVEL_MAP.get(value.toLowerCase());
+  if (resolvedLevel === undefined) {
+    const sanitized = sanitizePromptInjection(value);
+    const safeValue = typeof sanitized === "string" ? sanitized : "";
+    return formatTextResponse(
+      {
+        success: false,
+        error: `Invalid log level: ${safeValue}. Must be one of: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}`,
+        code: "INVALID_CONFIG",
+        category: "validation",
+        suggestion: `Provide a valid logLevel value: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
+        recoverable: false,
+      },
+      true,
+    );
+  }
+
+  logger.setLevel(resolvedLevel);
+  logger.info(
+    `Log level dynamically changed to ${resolvedLevel} via sqlite_server_config tool`,
+    { module: "SERVER" },
+  );
+
+  return formatTextResponse({
+    success: true,
+    message: `Log level successfully updated to ${resolvedLevel}`,
+  });
+}
+
+function handleServerConfigArgs(args: unknown): AdminTextResponse {
+  const authCtx = getAuthContext();
+  if (
+    authCtx &&
+    !scopesGrantToolAccess(authCtx.scopes, "sqlite_server_config")
+  ) {
+    throw new InsufficientScopeError(["admin"], authCtx.scopes);
+  }
+  try {
+    const parsed = ServerConfigValidationSchema.parse(args ?? {});
+
+    if (parsed.action === "get") {
+      return formatTextResponse({
+        success: true,
+        config: { logLevel: logger.getLevel() },
+      });
+    }
+    return handleSetServerConfig(parsed.setting, parsed.value);
+  } catch (error) {
+    const structured = formatHandlerError(error);
+    const sanitized = sanitizePromptInjection(structured);
+    const safeStructured =
+      typeof sanitized === "object" && sanitized !== null
+        ? { ...sanitized }
+        : { ...structured };
+    return {
+      content: [
+        { type: "text", text: JSON.stringify(safeStructured, null, 2) },
+      ],
+      isError: true,
+      structuredContent: safeStructured,
+    };
+  }
+}
 
 /**
  * Register administrative tools
  */
-export function registerAdminTools(server: McpServer): void {
+export function registerAdminTools(
+  server: McpServer,
+  getAuditInterceptor?: () => AuditInterceptor | null,
+): void {
   server.registerTool(
     "sqlite_server_config",
     {
       title: "Server Configuration",
       description:
         "Get or update runtime configuration values for the server. Currently supports updating the log level.",
-      inputSchema: z.object({
-        action: z
-          .enum(["get", "set"])
-          .describe("Whether to get or set the configuration value"),
-        setting: z
-          .enum(["logLevel"])
-          .optional()
-          .describe("The setting to modify"),
-        value: z
-          .string()
-          .optional()
-          .describe(
-            "The new value for the setting (e.g., 'debug', 'info', 'warning')",
-          ),
-      }),
+      inputSchema: ServerConfigSchema,
+      outputSchema: ServerConfigOutputSchema,
       annotations: toSDK({
         readOnlyHint: false,
         destructiveHint: false,
@@ -44,152 +154,13 @@ export function registerAdminTools(server: McpServer): void {
         sensitiveHint: true,
       }),
     },
-    (args: unknown) => {
-      const authCtx = getAuthContext();
-      if (
-        authCtx &&
-        !scopesGrantToolAccess(authCtx.scopes, "sqlite_server_config")
-      ) {
-        throw new InsufficientScopeError(["admin"], authCtx.scopes);
-      }
-      try {
-        const parsed = z
-          .object({
-            action: z.enum(["get", "set"]),
-            setting: z.enum(["logLevel"]).optional(),
-            value: z.string().optional(),
-          })
-          .parse(args ?? {});
-
-        const { action, setting, value } = parsed;
-
-        if (action === "get") {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: JSON.stringify(
-                  {
-                    success: true,
-                    config: {
-                      logLevel: logger.getLevel(),
-                    },
-                  },
-                  null,
-                  2,
-                ),
-              },
-            ],
-          };
-        }
-
-        if (action === "set") {
-          if (setting === "logLevel" && value) {
-            const validLevels = [
-              "debug",
-              "info",
-              "notice",
-              "warning",
-              "error",
-              "critical",
-              "alert",
-              "emergency",
-            ];
-            if (!validLevels.includes(value.toLowerCase())) {
-              return {
-                content: [
-                  {
-                    type: "text" as const,
-                    text: JSON.stringify(
-                      {
-                        success: false,
-                        error: `Invalid log level: ${value}. Must be one of: ${validLevels.join(", ")}`,
-                        code: "INVALID_CONFIG",
-                        category: "validation",
-                      },
-                      null,
-                      2,
-                    ),
-                  },
-                ],
-                isError: true,
-              };
-            }
-
-            logger.setLevel(value.toLowerCase() as LogLevel);
-            logger.info(
-              `Log level dynamically changed to ${value} via sqlite_server_config tool`,
-              {
-                module: "SERVER",
-              },
-            );
-
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text: JSON.stringify(
-                    {
-                      success: true,
-                      message: `Log level successfully updated to ${value}`,
-                    },
-                    null,
-                    2,
-                  ),
-                },
-              ],
-            };
-          }
-
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: JSON.stringify(
-                  {
-                    success: false,
-                    error: "Missing setting or value for set action",
-                    code: "INVALID_CONFIG",
-                    category: "validation",
-                  },
-                  null,
-                  2,
-                ),
-              },
-            ],
-            isError: true,
-          };
-        }
-
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify({ 
-                success: false, 
-                error: "Invalid action",
-                code: "INVALID_CONFIG",
-                category: "validation"
-              }),
-            },
-          ],
-          isError: true,
-        };
-      } catch (error) {
-        const structured = formatHandlerError(error);
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify(structured, null, 2),
-            },
-          ],
-          isError: true,
-          structuredContent: structured as unknown as Record<string, unknown>,
-        };
-      }
-    },
+    withToolMetrics(
+      "sqlite_server_config",
+      handleServerConfigArgs,
+      getAuditInterceptor,
+    ),
   );
 
   registerToolScopes(new Map([["sqlite_server_config", ["admin"]]]));
+  registerToolScope("sqlite_server_config", "admin");
 }

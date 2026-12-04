@@ -1,263 +1,165 @@
 import type { NativeSqliteAdapter } from "../../native-sqlite-adapter.js";
 import {
-  validateIdentifier,
-  sanitizeIdentifier,
+  parseTableReference,
+  quoteIdentifier,
+  quoteSingleIdentifier,
+  unquoteIdentifier,
 } from "../../../../utils/index.js";
 import {
-  ResourceNotFoundError,
-  ValidationError,
-} from "../../../../utils/errors/index.js";
-import { DbMcpError } from "../../../../utils/errors/base.js";
-import { ErrorCategory } from "../../../../utils/errors/categories.js";
+  splitSqlByUnquotedComma,
+  tokenizeSqlSpaceAware,
+} from "../../../../utils/sql-comments.js";
+import { ValidationError } from "../../../../utils/errors/index.js";
+import { quoteTableColumn } from "../../../sqlite/tools/core/convenience.js";
+import {
+  coerceEnumValues,
+  coerceNumber,
+  loadWindowTableMetadataForCheck,
+  validateColumnInTable,
+  validateWindowTableExists,
+  type WindowTableMetadata,
+} from "./table-column-validation.js";
+import {
+  hasMatchingOuterDelimiters,
+  resolveSelectColumns,
+  validateOrderByColumns,
+  validatePartitionByColumns,
+} from "./clause-validation.js";
+import {
+  buildNormalizedWindowWhere,
+  formatWindowResultRows,
+  isNumericType,
+  NUMERIC_TYPES,
+  preParseLagLeadTargetSplit,
+  splitWindowTargetWithOuterUnwrap,
+  validateNumericColumn,
+} from "./helpers-conditions.js";
 
-/**
- * Coerce string-typed numbers to actual numbers.
- * Returns the original string for non-numeric strings so Zod validation fails.
- */
-export const coerceNumber = (val: unknown): unknown => {
-  if (typeof val === "string") {
-    if (val.trim() === "") return undefined;
-    const num = Number(val);
-    return isNaN(num) ? val : num;
-  }
-  return val;
+export {
+  buildNormalizedWindowWhere,
+  coerceNumber,
+  coerceEnumValues,
+  formatWindowResultRows,
+  isNumericType,
+  loadWindowTableMetadataForCheck,
+  NUMERIC_TYPES,
+  preParseLagLeadTargetSplit,
+  splitWindowTargetWithOuterUnwrap,
+  validateNumericColumn,
+  validateWindowTableExists,
+  validateColumnInTable,
+  validateOrderByColumns,
+  validatePartitionByColumns,
+  resolveSelectColumns,
+  type WindowTableMetadata,
 };
 
-/**
- * Create a coercer for optional enum params with defaults.
- * Returns `undefined` for any value NOT in the allowed set,
- * so `.optional().default()` kicks in.
- * Prevents raw MCP -32602 for invalid enum values.
- */
-export const coerceEnumValues =
-  (allowed: readonly string[]) =>
-  (val: unknown): unknown =>
-    typeof val === "string" && allowed.includes(val) ? val : undefined;
-
-/** Valid direction values for handler-side validation (required enum). */
-export const VALID_DIRECTIONS = ["lag", "lead"] as const;
-
-/**
- * Validate table exists in database (format + existence check)
- */
-export async function validateTableExists(
-  adapter: NativeSqliteAdapter,
-  table: string,
-): Promise<void> {
-  // Use canonical identifier validation (CWE-89 remediation)
-  validateIdentifier(table);
-
-  // validateIdentifier confirms name is [a-zA-Z_][a-zA-Z0-9_]* — safe for string literal
-  const result = await adapter.executeReadQuery(
-    `SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name='${table}'`,
-  );
-  if (!result.rows || result.rows.length === 0) {
-    throw new ResourceNotFoundError(
-      `Table '${table}' does not exist`,
-      "TABLE_NOT_FOUND",
-      {
-        suggestion:
-          "Table not found. Run sqlite_list_tables to see available tables.",
-        resourceType: "table",
-        resourceName: table,
-      },
-    );
+export function finalizeWindowSql(
+  innerSql: string,
+  projectedColumns: string[] | undefined,
+  internalAlias: string,
+  outAlias: string,
+): string {
+  const qInternal = quoteSingleIdentifier(internalAlias);
+  const qOut = quoteSingleIdentifier(outAlias);
+  const cols = projectedColumns ?? [];
+  const outLower = outAlias.toLowerCase();
+  if (!cols.some((col) => col.toLowerCase() === outLower)) {
+    return innerSql.replace(`as ${qInternal}`, `as ${qOut}`);
   }
-}
-
-/**
- * Validate column exists in table
- */
-export async function validateColumnInTable(
-  adapter: NativeSqliteAdapter,
-  table: string,
-  column: string,
-): Promise<void> {
-  // Use canonical identifier validation (CWE-89 remediation)
-  validateIdentifier(column);
-
-  // validateIdentifier confirms names are [a-zA-Z_][a-zA-Z0-9_]* — safe for string literal
-  const tableInfo = await adapter.executeReadQuery(
-    `SELECT name FROM pragma_table_info('${table}') WHERE name='${column}'`,
-  );
-  if (!tableInfo.rows || tableInfo.rows.length === 0) {
-    throw new ResourceNotFoundError(
-      `Column '${column}' not found in table '${table}'`,
-      "COLUMN_NOT_FOUND",
-      {
-        suggestion:
-          "Column not found. Use sqlite_describe_table to see available columns.",
-        resourceType: "column",
-        resourceName: column,
-      },
-    );
-  }
-}
-
-/**
- * Validate that column names referenced in an ORDER BY clause exist in the table.
- * Handles multi-column ordering (comma-separated), directional keywords (ASC/DESC),
- * and gracefully skips expression-like tokens (containing parens, dots, etc.).
- */
-export async function validateOrderByColumns(
-  adapter: NativeSqliteAdapter,
-  table: string,
-  orderBy: string,
-): Promise<void> {
-  const parts = orderBy.split(",");
-  for (const part of parts) {
-    const tokens = part.trim().split(/\s+/);
-    const firstToken = tokens[0];
-    if (!firstToken) continue;
-    const colName = firstToken.replace(/^"|"$/g, "");
-    // Reject expression-like tokens instead of skipping them (CWE-89 remediation)
-    if (/[;()+*/]/.test(colName)) {
-      throw new DbMcpError(
-        `Invalid ORDER BY expression: '${colName}' contains disallowed characters. Only column names with optional ASC/DESC are permitted.`,
-        "NATIVE_WINDOW_INVALID_ORDERBY",
-        ErrorCategory.VALIDATION,
-      );
-    }
-    if (/^(ASC|DESC)$/i.test(colName)) continue;
-    // Allow dotted references (table.column) by validating each segment
-    if (colName.includes(".")) {
-      for (const segment of colName.split(".")) {
-        validateIdentifier(segment);
-      }
-      continue;
-    }
-    await validateColumnInTable(adapter, table, colName);
-  }
-}
-
-/**
- * Helper to format column selection and omit long content columns by default
- */
-export async function resolveSelectColumns(
-  adapter: NativeSqliteAdapter,
-  table: string,
-  selectColumns: string[] | undefined,
-  rankCol?: string,
-): Promise<{ columnList: string; hint?: string }> {
-  if (selectColumns && selectColumns.length > 0) {
-    // Use canonical sanitization instead of manual quoting (CWE-89 remediation)
-    return {
-      columnList: selectColumns.map((c) => sanitizeIdentifier(c)).join(", "),
-    };
-  }
-
-  // PRAGMA arguments need string values, not double-quoted identifiers
-  // validateIdentifier already confirmed table is safe
-  const tableInfo = await adapter.executeReadQuery(
-    `PRAGMA table_info('${table}')`,
-  );
-
-  const TEXT_TYPES = new Set([
-    "text",
-    "blob",
-    "clob",
-    "varchar",
-    "nvarchar",
-    "char",
-  ]);
-  const LONG_CONTENT_PATTERNS = [
-    "description",
-    "body",
-    "bio",
-    "content",
-    "notes",
-    "summary",
-    "comment",
-    "details",
-    "html",
-    "markdown",
-    "text",
-    "message",
-    "payload",
-    "raw",
-    "data",
-    "log",
-    "blob",
+  const uniqueProjectedCols = [
+    ...new Set(cols.filter((col) => col.toLowerCase() !== outLower)),
   ];
-
-  const excluded: string[] = [];
-  const included: string[] = [];
-
-  for (const c of tableInfo.rows ?? []) {
-    const colName = c["name"] as string;
-    const colType = ((c["type"] as string) ?? "").toLowerCase();
-    const nameLower = colName.toLowerCase();
-
-    const isText = [...TEXT_TYPES].some(
-      (t) => colType === t || colType.startsWith(t),
-    );
-    const isRankCol = rankCol ? nameLower === rankCol.toLowerCase() : false;
-    const isLongContent = LONG_CONTENT_PATTERNS.some(
-      (p) =>
-        nameLower === p ||
-        nameLower.endsWith(`_${p}`) ||
-        nameLower.startsWith(`${p}_`),
-    );
-
-    if (isText && !isRankCol && isLongContent) {
-      excluded.push(colName);
-    } else {
-      included.push(colName);
-    }
-  }
-
-  if (included.length > 10) {
-    throw new ValidationError(
-      `Table '${table}' has too many columns (${included.length} remaining after text filtering). You must explicitly provide 'selectColumns' to prevent context window bloat.`,
-      "INVALID_INPUT",
-    );
-  }
-
-  if (excluded.length > 0 && included.length > 0) {
-    return {
-      columnList: included.map((c) => sanitizeIdentifier(c)).join(", "),
-      hint: `Excluded ${excluded.length} long-content column(s) (${excluded.join(", ")}) to reduce payload. Use selectColumns to override.`,
-    };
-  }
-
-  return { columnList: "*" };
+  return `SELECT ${uniqueProjectedCols
+    .map((col) => quoteSingleIdentifier(col))
+    .concat([`${qInternal} AS ${qOut}`])
+    .join(", ")} FROM (${innerSql})`;
 }
 
 /**
  * Sanitize a PARTITION BY expression by validating each column reference.
  * Only allows comma-separated column names (no expressions).
  */
-export function sanitizePartitionBy(partitionBy: string): string {
-  const columns = partitionBy
-    .split(",")
+export function sanitizePartitionBy(
+  partitionBy: string,
+  resolvedTableName?: string,
+): string {
+  const columns = splitSqlByUnquotedComma(partitionBy)
     .map((c) => c.trim())
     .filter(Boolean);
+
+  const sanitized: string[] = [];
   for (const col of columns) {
-    validateIdentifier(col);
+    if (resolvedTableName !== undefined) {
+      sanitized.push(quoteTableColumn(col, resolvedTableName));
+      continue;
+    }
+    const isQuoted = hasMatchingOuterDelimiters(col);
+    if (isQuoted) {
+      sanitized.push(quoteSingleIdentifier(unquoteIdentifier(col)));
+    } else {
+      const colName = col.replace(/^["'`[]|["'`\]]$/g, "");
+      if (colName.includes(".")) {
+        const segments = colName.split(".");
+        for (const segment of segments) {
+          quoteIdentifier(segment.replace(/^["'`[]|["'`\]]$/g, ""));
+        }
+        sanitized.push(segments.map((s) => quoteIdentifier(s.replace(/^["'`[]|["'`\]]$/g, ""))).join("."));
+      } else {
+        quoteIdentifier(colName);
+        sanitized.push(quoteIdentifier(colName));
+      }
+    }
   }
-  return columns.map((c) => sanitizeIdentifier(c)).join(", ");
+  return sanitized.join(", ");
 }
 
 /**
  * Sanitize an ORDER BY expression by validating each column reference.
- * Preserves ASC/DESC direction keywords.
+ * Preserves ASC/DESC and NULLS FIRST/LAST direction keywords.
  */
-export function sanitizeOrderByExpr(orderBy: string): string {
-  const parts = orderBy.split(",");
+export function sanitizeOrderByExpr(
+  orderBy: string,
+  resolvedTableName?: string,
+): string {
+  const parts = splitSqlByUnquotedComma(orderBy);
   const sanitized: string[] = [];
   for (const part of parts) {
-    const tokens = part.trim().split(/\s+/);
+    const tokens = tokenizeSqlSpaceAware(part.trim());
     const colToken = tokens[0];
     if (!colToken) continue;
-    const colName = colToken.replace(/^"|"$/g, "");
-    validateIdentifier(colName);
-    const direction = tokens[1];
-    if (direction && /^(ASC|DESC)$/i.test(direction)) {
-      sanitized.push(
-        `${sanitizeIdentifier(colName)} ${direction.toUpperCase()}`,
-      );
+
+    let sanitizedColName: string;
+    if (resolvedTableName !== undefined) {
+      sanitizedColName = quoteTableColumn(colToken, resolvedTableName);
+    } else if (hasMatchingOuterDelimiters(colToken)) {
+      sanitizedColName = quoteSingleIdentifier(unquoteIdentifier(colToken));
     } else {
-      sanitized.push(sanitizeIdentifier(colName));
+      const colName = colToken.replace(/^["'`[]|["'`\]]$/g, "");
+      if (colName.includes(".")) {
+        const segments = colName.split(".");
+        for (const segment of segments) {
+          quoteIdentifier(segment.replace(/^["'`[]|["'`\]]$/g, ""));
+        }
+        sanitizedColName = segments.map((s) => quoteIdentifier(s.replace(/^["'`[]|["'`\]]$/g, ""))).join(".");
+      } else {
+        quoteIdentifier(colName);
+        sanitizedColName = quoteIdentifier(colName);
+      }
+    }
+
+    const keywords: string[] = [];
+    for (let i = 1; i < tokens.length; i++) {
+      const token = tokens[i]?.toUpperCase();
+      if (token && ["ASC", "DESC", "NULLS", "FIRST", "LAST"].includes(token)) {
+        keywords.push(token);
+      }
+    }
+
+    if (keywords.length > 0) {
+      sanitized.push(`${sanitizedColName} ${keywords.join(" ")}`);
+    } else {
+      sanitized.push(sanitizedColName);
     }
   }
   return sanitized.join(", ");
@@ -271,15 +173,111 @@ export function validateDefaultValue(value: string): void {
   // Allow numeric literals (integers and decimals, optionally negative)
   if (/^-?\d+(\.\d+)?$/.test(value)) return;
 
-  // Allow simple single-quoted string literals (no nested quotes or special chars)
-  if (/^'[^']*'$/.test(value)) return;
+  // Allow single-quoted string literals (supports '' for escaped quotes)
+  if (/^'(?:[^']|'')*'$/.test(value)) return;
 
-  // Allow NULL keyword
-  if (/^NULL$/i.test(value)) return;
+  // Allow NULL, TRUE, FALSE keywords
+  if (/^(NULL|TRUE|FALSE)$/i.test(value)) return;
 
-  throw new DbMcpError(
-    `Invalid default value: '${value}'. Only numeric literals, single-quoted strings, or NULL are permitted.`,
+  throw new ValidationError(
+    `Invalid default value: '${value}'. Only numeric literals, single-quoted strings, or NULL/TRUE/FALSE are permitted.`,
     "NATIVE_WINDOW_INVALID_DEFAULT",
-    ErrorCategory.VALIDATION,
   );
 }
+
+export function pickSafeWindowAlias(
+  baseAlias: string,
+  projectedColumns?: string[],
+): string {
+  const usedLower = new Set(
+    (projectedColumns ?? []).map((c) => c.toLowerCase()),
+  );
+  let candidate = baseAlias;
+  let suffix = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    candidate = `${baseAlias}${String(suffix++)}`;
+  }
+  return candidate;
+}
+
+export async function tryValidateWindowTable(
+  adapter: NativeSqliteAdapter,
+  candidate: string,
+): Promise<{ schema?: string; table: string } | undefined> {
+  try {
+    return await validateWindowTableExists(adapter, candidate);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function resolveNativeWindowSplitTableOrSwapped(
+  adapter: NativeSqliteAdapter,
+  tableRef: string,
+): Promise<
+  | { resolvedTable: string; tableCheck: { schema?: string; table: string } }
+  | undefined
+> {
+  const direct = await tryValidateWindowTable(adapter, tableRef);
+  if (direct) return { resolvedTable: tableRef, tableCheck: direct };
+  if (tableRef.includes(".")) {
+    const pSub = parseTableReference(tableRef);
+    if (pSub.schema && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pSub.table)) {
+      const swPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pSub.schema)
+        ? pSub.schema
+        : quoteSingleIdentifier(pSub.schema);
+      const swappedSub = `${pSub.table}.${swPart}`;
+      const swappedCheck = await tryValidateWindowTable(adapter, swappedSub);
+      if (swappedCheck)
+        return { resolvedTable: swappedSub, tableCheck: swappedCheck };
+    }
+  }
+  return undefined;
+}
+
+export async function tryResolveNativeWindowDottedSwappedOrSchemaCol(
+  adapter: NativeSqliteAdapter,
+  rawTable: string,
+  otherCol: string,
+): Promise<
+  | {
+      tableCheck: { schema?: string; table: string };
+      resolvedTable: string;
+      swappedCol?: string;
+    }
+  | undefined
+> {
+  const parsedFailed = parseTableReference(rawTable);
+  if (
+    parsedFailed.schema === undefined ||
+    parsedFailed.schema === "" ||
+    !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.table)
+  ) {
+    return undefined;
+  }
+  const swappedPart = /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(parsedFailed.schema)
+    ? parsedFailed.schema
+    : quoteSingleIdentifier(parsedFailed.schema);
+  const swappedSchemaTable = `${parsedFailed.table}.${swappedPart}`;
+  const swappedCheck = await tryValidateWindowTable(
+    adapter,
+    swappedSchemaTable,
+  );
+  if (swappedCheck) {
+    return { tableCheck: swappedCheck, resolvedTable: swappedSchemaTable };
+  }
+  const cleanOtherSchema = unquoteIdentifier(otherCol.trim());
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(cleanOtherSchema)) {
+    const otherSchemaTable = `${cleanOtherSchema}.${swappedPart}`;
+    const otherCheck = await tryValidateWindowTable(adapter, otherSchemaTable);
+    if (otherCheck) {
+      return {
+        tableCheck: otherCheck,
+        resolvedTable: otherSchemaTable,
+        swappedCol: parsedFailed.table,
+      };
+    }
+  }
+  return undefined;
+}
+

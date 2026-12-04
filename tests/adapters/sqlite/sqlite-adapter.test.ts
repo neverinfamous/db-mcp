@@ -4,11 +4,12 @@
  * Tests for the SQLite adapter core functionality.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   createTestAdapter,
   type TestAdapter,
 } from "../../utils/test-adapter.js";
+import { SqliteAdapter } from "../../../src/adapters/sqlite/sqlite-adapter.js";
 
 describe("SqliteAdapter", () => {
   let adapter: TestAdapter;
@@ -22,6 +23,7 @@ describe("SqliteAdapter", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await adapter.disconnect();
   });
 
@@ -212,8 +214,8 @@ describe("SqliteAdapter", () => {
       const tools = adapter.getToolDefinitions();
 
       expect(tools.length).toBeGreaterThan(0);
-      // Native adapter has 106 tools, WASM has 102
-      expect(tools.length).toBeGreaterThanOrEqual(102);
+      // Native adapter has 178 tools, WASM has 158
+      expect(tools.length).toBeGreaterThanOrEqual(158);
     });
 
     it("should have required tool properties", () => {
@@ -264,6 +266,71 @@ describe("SqliteAdapter", () => {
       const schemas = await adapter.listSchemas();
 
       expect(schemas).toEqual(["main"]);
+    });
+  });
+
+  describe("getAvailableToolDefinitions", () => {
+    it("should filter all 7 sqlite_spatialite_* tools when geospatial capability is false", () => {
+      const wasmAdapter = new SqliteAdapter();
+      const baseTools = wasmAdapter.getToolDefinitions();
+      const syntheticSpatialiteTools = [
+        "sqlite_spatialite_load",
+        "sqlite_spatialite_create_table",
+        "sqlite_spatialite_query",
+        "sqlite_spatialite_analyze",
+        "sqlite_spatialite_index",
+        "sqlite_spatialite_transform",
+        "sqlite_spatialite_import",
+      ].map((name) => ({
+        name,
+        description: name,
+        group: "geo" as const,
+        inputSchema: {} as never,
+        handler: vi.fn(),
+      }));
+
+      vi.spyOn(wasmAdapter, "getToolDefinitions").mockReturnValueOnce([
+        ...baseTools,
+        ...syntheticSpatialiteTools,
+      ]);
+      vi.spyOn(wasmAdapter, "getCapabilities").mockReturnValueOnce({
+        ...wasmAdapter.getCapabilities(),
+        geospatial: false,
+      });
+
+      const availableNames = new Set(
+        wasmAdapter.getAvailableToolDefinitions().map((t) => t.name),
+      );
+
+      for (const tool of syntheticSpatialiteTools) {
+        expect(availableNames.has(tool.name)).toBe(false);
+      }
+      expect(availableNames.has("sqlite_geo_distance")).toBe(true);
+    });
+
+    it("excludes R-Tree shadow tables from listTables() and getSchema()", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE places (id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE VIRTUAL TABLE places_rtree USING rtree(id, minX, maxX, minY, maxY)",
+      );
+
+      const tables = await adapter.listTables();
+      const schema = await adapter.getSchema();
+      const listedNames = tables.map((t) => t.name);
+      const schemaNames = (schema.tables ?? []).map((t) => t.name);
+
+      expect(listedNames).toContain("places");
+      expect(schemaNames).toContain("places");
+      for (const shadow of [
+        "places_rtree_node",
+        "places_rtree_parent",
+        "places_rtree_rowid",
+      ]) {
+        expect(listedNames).not.toContain(shadow);
+        expect(schemaNames).not.toContain(shadow);
+      }
     });
   });
 });

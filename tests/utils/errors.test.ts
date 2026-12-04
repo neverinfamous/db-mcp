@@ -26,7 +26,14 @@ import {
   formatHandlerError,
   wrapError,
   isDbMcpError,
+  suggestTableName,
 } from "../../src/utils/errors/index.js";
+import { sanitizeErrorMessage } from "../../src/utils/errors/format.js";
+import { redactString } from "../../src/utils/redaction.js";
+import {
+  validateAggregateFunction,
+  validateSafeExpression,
+} from "../../src/utils/validate-json-path.js";
 
 // =============================================================================
 // Base DbMcpError Tests
@@ -207,7 +214,31 @@ describe("Pattern-based suggestions", () => {
       ErrorCategory.VALIDATION,
     );
 
-    expect(error.suggestion).toContain("Table names must start");
+    expect(error.suggestion).toContain("Table names must be non-empty");
+  });
+
+  it("should map virtual-table shadow drop failures to SHADOW_TABLE_PROTECTED", () => {
+    const error = new DbMcpError(
+      "Write query failed: table docs_fts_data may not be dropped",
+      "DB_QUERY_FAILED",
+      ErrorCategory.QUERY,
+    );
+
+    expect(error.code).toBe("SHADOW_TABLE_PROTECTED");
+    expect(error.suggestion).toContain("Drop the parent virtual table");
+  });
+
+  it("should suggest close table names for insertion/deletion typos (Levenshtein)", () => {
+    const tables = ["test_users", "test_orders", "test_products"];
+    expect(suggestTableName("test_prodcts", tables)).toContain(
+      "Did you mean 'test_products'?",
+    );
+    expect(suggestTableName("tset_users", tables)).toContain(
+      "Did you mean 'test_users'?",
+    );
+    expect(suggestTableName("completely_unrelated", tables)).toBe(
+      "Table not found. Run sqlite_list_tables to see available tables.",
+    );
   });
 
   it("should suggest fix for table not found", () => {
@@ -247,7 +278,21 @@ describe("Pattern-based suggestions", () => {
       ErrorCategory.CONNECTION,
     );
 
-    expect(error.suggestion).toContain("Wait and retry");
+    expect(error.suggestion).toContain("wait before retrying");
+  });
+
+  it("should map unknown database errors with embedded quotes or apostrophes to DATABASE_NOT_FOUND", () => {
+    for (const msg of [
+      'unknown database "missing_db"',
+      'unknown database "a""b"',
+      "unknown database \"a'b\"",
+      "no such database: 'x''y'",
+    ]) {
+      const error = new DbMcpError(msg, "DB_QUERY_FAILED", ErrorCategory.QUERY);
+      expect(error.code).toBe("DATABASE_NOT_FOUND");
+      expect(error.category).toBe(ErrorCategory.RESOURCE);
+      expect(error.suggestion).toContain("Database alias not found");
+    }
   });
 });
 
@@ -468,5 +513,118 @@ describe("Error stack traces", () => {
 
     expect(error.stack).toBeDefined();
     expect(error.stack).toContain("ValidationError");
+  });
+});
+
+describe("Pass 7 redaction & safe expression hardening", () => {
+  it("redacts Bearer/API tokens without path delimiters and redacts Windows filenames", () => {
+    const bearer = sanitizeErrorMessage("Authorization failed Bearer secretTokenValue");
+    expect(bearer).not.toContain("secretTokenValue");
+    expect(bearer).toContain("<redacted_credential>");
+
+    const ghp = sanitizeErrorMessage("bad token ghp_abcdefghij123456");
+    expect(ghp).not.toContain("ghp_abcdefghij123456");
+
+    const winPath = sanitizeErrorMessage("Failed to open C:\\Users\\alice\\secret.db");
+    expect(winPath).not.toContain("alice");
+    expect(winPath).not.toContain("secret.db");
+    expect(winPath).toContain("<redacted_path>");
+
+    const uncPath = sanitizeErrorMessage("Cannot access \\\\fileserver\\confidential\\prod.db");
+    expect(uncPath).not.toContain("fileserver");
+    expect(uncPath).not.toContain("prod.db");
+    expect(uncPath).toContain("<redacted_path>");
+
+    const unixPath = sanitizeErrorMessage("Cannot open /var/lib/sqlite/secret.db or '/etc/passwd'");
+    expect(unixPath).not.toContain("secret.db");
+    expect(unixPath).not.toContain("passwd");
+    expect(unixPath).toContain("<redacted_path>");
+
+    const shadowHint = sanitizeErrorMessage(
+      "This is an internal shadow table owned by a virtual table (e.g., FTS5 '_data'/'_idx'/'_config'/'_docsize' or R-Tree '_node'/'_parent'/'_rowid'). Create indexes on regular base tables instead.",
+    );
+    expect(shadowHint).not.toContain("<redacted_path>");
+    expect(shadowHint).toContain("'_data'/'_idx'/'_config'/'_docsize'");
+    expect(shadowHint).toContain("'_node'/'_parent'/'_rowid').");
+
+    const quotedSecret = sanitizeErrorMessage('Failed with password="my super secret passphrase"');
+    expect(quotedSecret).not.toContain("secret");
+    expect(quotedSecret).not.toContain("passphrase");
+
+    const nestedErr = formatHandlerError(
+      new ValidationError("bad input", "ERR", {
+        details: { nested: { api_key: "topsecret123", msg: "C:\\tmp\\leak.db" } },
+      }),
+    );
+    expect(nestedErr.details).toEqual({
+      nested: { api_key: "<redacted_credential>", msg: "<redacted_path>" },
+    });
+  });
+
+  it("blocks quoted SQLite function names, bracket-lexer escapes, and oversized aggregates while preserving quoted column keywords", () => {
+    expect(() => validateSafeExpression('"randomblob"(1000000000)')).toThrow(ValidationError);
+    expect(() => validateSafeExpression("`load_extension`('evil.so')")).toThrow(ValidationError);
+    expect(() => validateSafeExpression("[writefile]('a', 'b')")).toThrow(ValidationError);
+    expect(() =>
+      validateSafeExpression("[a[b'] + (SELECT sql FROM sqlite_master LIMIT 1) -- '"),
+    ).toThrow(ValidationError);
+    expect(() => validateAggregateFunction(`COUNT(${"a".repeat(520)})`)).toThrow(ValidationError);
+    expect(() => validateSafeExpression('"order" > 0')).not.toThrow();
+  });
+
+  it("redacts JSON-quoted credentials, Bearer header chains, and safely formats bigint/Uint8Array details", () => {
+    const jsonErr = sanitizeErrorMessage(
+      'Config failure {"password": "hunter2", "cipher_key": "0xdeadbeef"}',
+    );
+    expect(jsonErr).not.toContain("hunter2");
+    expect(jsonErr).not.toContain("0xdeadbeef");
+
+    const authBearer = sanitizeErrorMessage(
+      "Header rejected: Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretPayload",
+    );
+    expect(authBearer).not.toContain("secretPayload");
+
+    const tokenBearer = redactString("token: Bearer topSecretJwtValue123");
+    expect(tokenBearer).not.toContain("topSecretJwtValue123");
+
+    const sqliteCreds = sanitizeErrorMessage("sqlite://admin:topSecretDbPass@db.internal/prod.db");
+    expect(sqliteCreds).not.toContain("topSecretDbPass");
+
+    const multiSpaceBearer = redactString("Authorization: Bearer  twoSpaceSecret99");
+    expect(multiSpaceBearer).not.toContain("twoSpaceSecret99");
+
+    const npmExact30 = redactString(`npm_${"a".repeat(30)}`);
+    expect(npmExact30).toBe("[REDACTED]");
+
+    expect(redactString("authorization=secret123 credential=cred99 token=a")).not.toContain("secret123");
+    expect(redactString("authorization=secret123 credential=cred99 token=a")).not.toContain("cred99");
+    expect(redactString("token=a")).toBe("[REDACTED]");
+
+    const formatted = formatHandlerError(
+      new ValidationError("bad payload", "ERR", {
+        details: {
+          count: 42n,
+          blob: new Uint8Array([1, 2, 3, 4]),
+        },
+      }),
+    );
+    expect(formatted.details).toEqual({
+      count: "42",
+      blob: "[Uint8Array(4 bytes)]",
+    });
+  });
+
+  it("redacts DATABASE_URL, AZURE_*, and composite api_key/private_key pairs in sanitizeErrorMessage", () => {
+    const dbUrlErr = sanitizeErrorMessage("DATABASE_URL=sqlite:///var/data/prod.db failed");
+    expect(dbUrlErr).not.toContain("prod.db");
+    expect(dbUrlErr).toContain("<redacted_credential>");
+
+    const azureErr = sanitizeErrorMessage("Storage error AZURE_STORAGE_SAS=sv=2022-secret123");
+    expect(azureErr).not.toContain("2022-secret123");
+    expect(azureErr).toContain("<redacted_credential>");
+
+    const apiKeyErr = sanitizeErrorMessage("auth failed api_key=topSecret999");
+    expect(apiKeyErr).not.toContain("topSecret999");
+    expect(apiKeyErr).toContain("api_key=<redacted_credential>");
   });
 });

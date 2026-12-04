@@ -73,11 +73,80 @@ describe("Core Tools - Constraints", () => {
       expect(res.foreignKeys).toHaveLength(1);
       expect(res.foreignKeys[0]).toMatchObject({
         table: "parent",
-        from: "parent_id",
-        to: "id",
+        columns: ["parent_id"],
+        referencedColumns: ["id"],
         onDelete: "CASCADE",
         onUpdate: "RESTRICT",
       });
+    });
+
+    it("should group composite foreign keys into a single entry", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE cparent (a INTEGER, b INTEGER, PRIMARY KEY (a, b))",
+      );
+      await adapter.executeWriteQuery(`
+        CREATE TABLE cchild (
+          id INTEGER PRIMARY KEY,
+          pa INTEGER,
+          pb INTEGER,
+          solo INTEGER REFERENCES cparent,
+          FOREIGN KEY (pa, pb) REFERENCES cparent(a, b) ON DELETE CASCADE
+        )
+      `);
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        table: "cchild",
+      })) as {
+        success: boolean;
+        foreignKeys: {
+          columns: string[];
+          referencedColumns: (string | null)[];
+          onDelete: string;
+        }[];
+      };
+      expect(res.success).toBe(true);
+      expect(res.foreignKeys).toHaveLength(2);
+      const composite = res.foreignKeys.find((fk) => fk.columns.length === 2);
+      expect(composite).toMatchObject({
+        columns: ["pa", "pb"],
+        referencedColumns: ["a", "b"],
+        onDelete: "CASCADE",
+      });
+      const solo = res.foreignKeys.find((fk) => fk.columns[0] === "solo");
+      expect(solo?.referencedColumns).toEqual([null]);
+    });
+
+    it("should flag partial unique indexes and expose index origin without duplicate payloads", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_origin (id INTEGER PRIMARY KEY, code TEXT, email TEXT UNIQUE, active INTEGER)",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE UNIQUE INDEX idx_code_active ON test_origin(code) WHERE active = 1",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE test_text_pk (k TEXT PRIMARY KEY)",
+      );
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        table: "test_origin",
+      })) as Record<string, unknown> & {
+        uniqueIndexes: {
+          name: string;
+          columns: string[];
+          origin: string;
+          partial: boolean;
+        }[];
+      };
+      expect(res["uniqueConstraints"]).toBeUndefined();
+      const partialIdx = res.uniqueIndexes.find((i) => i.name === "idx_code_active");
+      expect(partialIdx).toMatchObject({ origin: "c", partial: true, columns: ["code"] });
+      const emailIdx = res.uniqueIndexes.find((i) => i.columns[0] === "email");
+      expect(emailIdx).toMatchObject({ origin: "u", partial: false });
+
+      const pkRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "test_text_pk",
+      })) as { uniqueIndexes: { origin: string; partial: boolean }[] };
+      expect(pkRes.uniqueIndexes).toEqual([
+        expect.objectContaining({ origin: "pk", partial: false }),
+      ]);
     });
 
     it("should list unique index constraints", async () => {
@@ -134,6 +203,193 @@ describe("Core Tools - Constraints", () => {
       })) as { success: boolean; checkConstraints: string[] };
       expect(res.success).toBe(true);
       expect(res.checkConstraints).toContain("(val > 0) AND (val < 10)");
+    });
+
+    it("should ignore CHECK keywords inside comments and string literals", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE test_check_comments (
+          id INTEGER PRIMARY KEY,
+          -- CHECK (id > 100)
+          /* CHECK (id < 0) */
+          note TEXT DEFAULT 'CHECK (fake > 0)' CHECK (length(note) > 0)
+        )
+      `);
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        name: "test_check_comments",
+      })) as { success: boolean; checkConstraints: string[] };
+      expect(res.success).toBe(true);
+      expect(res.checkConstraints).toEqual(["length(note) > 0"]);
+    });
+
+    it("should validate invalid table identifiers and nonexistent schemas cleanly", async () => {
+      for (const invalid of ["", "   ", '""', ".", "main.", "bad\x00tbl"]) {
+        const res = (await tools.get("sqlite_list_constraints")?.({
+          table: invalid,
+        })) as { success: boolean; code: string };
+        expect(res.success).toBe(false);
+        expect(res.code).toBe("VALIDATION_ERROR");
+      }
+
+      const missingSchema = (await tools.get("sqlite_list_constraints")?.({
+        table: "nonexistent_schema.some_table",
+      })) as {
+        success: boolean;
+        code: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingSchema.success).toBe(false);
+      expect(missingSchema.code).toBe("DATABASE_NOT_FOUND");
+      expect(missingSchema.details?.resourceName).toBe(
+        "nonexistent_schema",
+      );
+    });
+
+    it("should resolve unquoted dotted and leading-dot table names and views", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "dot.constraints" (id INTEGER PRIMARY KEY, val INTEGER CHECK (val > 0))',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE TABLE ".lead_constraints" (id INTEGER PRIMARY KEY)',
+      );
+      await adapter.executeWriteQuery(
+        'CREATE VIEW v_constraints AS SELECT id FROM ".lead_constraints"',
+      );
+
+      const dotRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "dot.constraints",
+      })) as {
+        success: boolean;
+        primaryKey: string[];
+        checkConstraints: string[];
+      };
+      expect(dotRes.success).toBe(true);
+      expect(dotRes.primaryKey).toEqual(["id"]);
+      expect(dotRes.checkConstraints).toEqual(["val > 0"]);
+
+      const leadRes = (await tools.get("sqlite_list_constraints")?.({
+        table: ".lead_constraints",
+      })) as { success: boolean; primaryKey: string[] };
+      expect(leadRes.success).toBe(true);
+      expect(leadRes.primaryKey).toEqual(["id"]);
+
+      const viewRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "v_constraints",
+      })) as { success: boolean; primaryKey: string[] };
+      expect(viewRes.success).toBe(true);
+      expect(viewRes.primaryKey).toEqual([]);
+    });
+
+    it("should parse CHECK constraints containing bracket-quoted identifiers without false ]] escaping", async () => {
+      await adapter.executeWriteQuery(`
+        CREATE TABLE test_bracket_check (
+          [col] TEXT,
+          [b] INTEGER,
+          CHECK ([col] != ']'),
+          CHECK ([b] > 0)
+        )
+      `);
+      const res = (await tools.get("sqlite_list_constraints")?.({
+        table: "test_bracket_check",
+      })) as { success: boolean; checkConstraints: string[] };
+      expect(res.success).toBe(true);
+      expect(res.checkConstraints).toEqual(["[col] != ']'", "[b] > 0"]);
+    });
+
+    it("should support explicit schema parameter and aliases for temp vs main disambiguation", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE shadow_c (id INTEGER PRIMARY KEY, main_val INTEGER CHECK (main_val > 0))",
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TEMP TABLE shadow_c (temp_id INTEGER PRIMARY KEY, temp_val INTEGER CHECK (temp_val < 0))",
+      );
+
+      const mainRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "shadow_c",
+        schema: "main",
+      })) as {
+        success: boolean;
+        primaryKey: string[];
+        checkConstraints: string[];
+      };
+      expect(mainRes.success).toBe(true);
+      expect(mainRes.primaryKey).toEqual(["id"]);
+      expect(mainRes.checkConstraints).toEqual(["main_val > 0"]);
+
+      const tempRes = (await tools.get("sqlite_list_constraints")?.({
+        tableName: "shadow_c",
+        database: "temp",
+      })) as {
+        success: boolean;
+        primaryKey: string[];
+        checkConstraints: string[];
+      };
+      expect(tempRes.success).toBe(true);
+      expect(tempRes.primaryKey).toEqual(["temp_id"]);
+      expect(tempRes.checkConstraints).toEqual(["temp_val < 0"]);
+
+      const conflictRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "temp.shadow_c",
+        schema: "main",
+      })) as { success: boolean; code: string };
+      expect(conflictRes.success).toBe(false);
+      expect(conflictRes.code).toBe("VALIDATION_ERROR");
+
+      const missingDbRes = (await tools.get("sqlite_list_constraints")?.({
+        table: "shadow_c",
+        schema: "nonexistent_db",
+      })) as { success: boolean; code: string };
+      expect(missingDbRes.success).toBe(false);
+      expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
+    });
+
+    it("should gate Map, Set, Array tuples, 1-element field wrappers, snake_case aliases, and swapped schema/table behind isCodeMode", async () => {
+      await adapter.executeWriteQuery(
+        "CREATE TABLE unwrap_c (id INTEGER PRIMARY KEY, val INTEGER CHECK (val > 0))",
+      );
+
+      const codeModePayloads = [
+        new Map<string, unknown>([
+          ["target", ["unwrap_c"]],
+          ["schema", new Set(["main"])],
+        ]),
+        new Set(["main", "unwrap_c"]),
+        ["unwrap_c", "main"],
+        { table: ["unwrap_c"], tableName: "   ", name: "" },
+        { table: "", table_name: "unwrap_c" },
+        { table: "main", schema: "unwrap_c" },
+      ];
+
+      for (const payload of codeModePayloads) {
+        const directRes = (await tools.get("sqlite_list_constraints")?.(
+          payload,
+        )) as {
+          success: boolean;
+          code?: string;
+        };
+        expect(directRes.success).toBe(false);
+        expect(["VALIDATION_ERROR", "DATABASE_NOT_FOUND"]).toContain(
+          directRes.code,
+        );
+      }
+
+      const lcDef = adapter
+        .getToolDefinitions()
+        .find((t) => t.name === "sqlite_list_constraints");
+      const cmCtx = {
+        scopes: ["read", "write", "admin"],
+        isCodeMode: true,
+      } as never;
+
+      for (const payload of codeModePayloads) {
+        const res = (await lcDef?.handler(payload, cmCtx)) as {
+          success: boolean;
+          primaryKey: string[];
+          checkConstraints: string[];
+        };
+        expect(res.success).toBe(true);
+        expect(res.primaryKey).toEqual(["id"]);
+        expect(res.checkConstraints).toEqual(["val > 0"]);
+      }
     });
   });
 });

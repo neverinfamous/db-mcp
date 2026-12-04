@@ -49,17 +49,13 @@ test.describe("Errors: Core", () => {
     }
   });
 
-  test("drop_table on nonexistent table (no ifExists) → structured error or safe no-op", async ({}, testInfo) => {
+  test("drop_table on nonexistent table (no ifExists) → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_drop_table", {
         table: "_e2e_nonexistent_xyz",
       });
-      // Some handlers use IF EXISTS internally — accept either structured error or success
-      expect(typeof p.success).toBe("boolean");
-      if (p.success === false) {
-        expect(typeof p.error).toBe("string");
-      }
+      expectHandlerError(p);
     } finally {
       await client.close();
     }
@@ -149,17 +145,14 @@ test.describe("Errors: JSON", () => {
     }
   });
 
-  test("json_validate_path with invalid path → valid: false or handler error", async ({}, testInfo) => {
+  test("json_validate_path with invalid path → { success: true, valid: false }", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_json_validate_path", {
         path: "no-dollar-sign",
       });
-      // Server may return { success: true, valid: false } or { success: false, error: "..." }
-      expect(typeof p.success).toBe("boolean");
-      if (p.success) {
-        expect(p.valid).toBe(false);
-      }
+      expect(p.success).toBe(true);
+      expect(p.valid).toBe(false);
     } finally {
       await client.close();
     }
@@ -226,14 +219,23 @@ test.describe("Errors: Text", () => {
       });
       const text = response.content[0]?.text;
       expect(text).toBeDefined();
-      // We just verify an error occurred — either raw MCP or structured
+      expect(text!.length).toBeGreaterThan(0);
+      // Verify an error occurred — either structured JSON failure or raw SDK Zod error
+      let parsed: Record<string, unknown> | undefined;
       try {
-        const parsed = JSON.parse(text);
-        expect(parsed.success).toBe(false);
+        parsed = JSON.parse(
+          text!.replace(
+            /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
+            "$1",
+          ),
+        ) as Record<string, unknown>;
       } catch {
         // Raw MCP error string is also acceptable for invalid enum
-        expect(text).toContain("error");
+        expect(text!.toLowerCase()).toContain("error");
+        return;
       }
+      expect(parsed.success).toBe(false);
+      expect(typeof parsed.error).toBe("string");
     } finally {
       await client.close();
     }
@@ -272,7 +274,7 @@ test.describe("Errors: Stats", () => {
     }
   });
 
-  test("stats_basic on non-numeric column → INVALID_INPUT", async ({}, testInfo) => {
+  test("stats_basic on non-numeric column → VALIDATION_ERROR", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_stats_basic", {
@@ -280,7 +282,7 @@ test.describe("Errors: Stats", () => {
         column: "name",
       });
       expectHandlerError(p);
-      expect(p.code).toBe("INVALID_INPUT");
+      expect(p.code).toBe("VALIDATION_ERROR");
     } finally {
       await client.close();
     }
@@ -409,11 +411,11 @@ test.describe("Errors: Geo", () => {
 // =============================================================================
 
 test.describe("Errors: Introspection", () => {
-  test("query_plan with non-SELECT → structured error", async ({}, testInfo) => {
+  test("query_plan with non-DML → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
       const p = await callToolAndParse(client, "sqlite_query_plan", {
-        sql: "DELETE FROM test_products WHERE id = 1",
+        sql: "CREATE TABLE t (id INT)",
       });
       expectHandlerError(p);
     } finally {
@@ -469,23 +471,13 @@ test.describe("Errors: Migration", () => {
 // =============================================================================
 
 test.describe("Errors: Admin", () => {
-  test("drop_view on nonexistent view → error or no-op", async ({}, testInfo) => {
+  test("drop_view on nonexistent view → structured error", async ({}, testInfo) => {
     const client = await createClient(getBaseURL(testInfo));
     try {
-      const response = await callToolRaw(client, "sqlite_drop_view", {
+      const p = await callToolAndParse(client, "sqlite_drop_view", {
         viewName: "_e2e_nonexistent_view_xyz",
       });
-      const text = response.content[0]?.text;
-      expect(text).toBeDefined();
-      // Handler may: (1) return {success: true, message: "did not exist"},
-      // (2) return {success: false, error: "..."}, or (3) raw MCP error
-      try {
-        const parsed = JSON.parse(text);
-        expect(typeof parsed.success).toBe("boolean");
-      } catch {
-        // Raw error string is acceptable
-        expect(text.length).toBeGreaterThan(0);
-      }
+      expectHandlerError(p);
     } finally {
       await client.close();
     }

@@ -10,7 +10,7 @@
  * inherit. Override only if the adapter needs custom behavior.
  */
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 import type {
   DatabaseConfig,
@@ -99,7 +99,7 @@ export abstract class DatabaseAdapter extends EventEmitter {
    */
   abstract executeReadQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult>;
 
   /**
@@ -110,10 +110,10 @@ export abstract class DatabaseAdapter extends EventEmitter {
    */
   abstract executeWriteQuery(
     sql: string,
-    params?: unknown[],
+    params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult>;
 
-  abstract executeQuery(sql: string, params?: unknown[]): Promise<QueryResult>;
+  abstract executeQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult>;
 
   /**
    * Execute a SQL script containing multiple statements (for migrations).

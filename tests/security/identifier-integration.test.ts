@@ -69,14 +69,13 @@ describe("Security: Identifier Integration", () => {
   // ==========================================================================
 
   describe("FTS tools - identifier injection", () => {
-    it("should reject FTS table name with SQL injection in create", async () => {
+    it("should safely quote FTS table name with SQL injection in create", async () => {
       const result = (await getTool("sqlite_fts_create")({
         tableName: "fts'; DROP TABLE users--",
         sourceTable: "users",
         columns: ["name", "email"],
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.success).toBe(true);
     });
 
     it("should reject source table name with injection", async () => {
@@ -86,7 +85,7 @@ describe("Security: Identifier Integration", () => {
         columns: ["name"],
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject column name with injection", async () => {
@@ -96,7 +95,7 @@ describe("Security: Identifier Integration", () => {
         columns: ["name; DROP TABLE--"],
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject FTS search table with injection", async () => {
@@ -105,7 +104,7 @@ describe("Security: Identifier Integration", () => {
         query: "test",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject FTS rebuild table with injection", async () => {
@@ -113,7 +112,7 @@ describe("Security: Identifier Integration", () => {
         table: "fts_table'; DELETE FROM users--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject FTS match_info table with injection", async () => {
@@ -122,7 +121,7 @@ describe("Security: Identifier Integration", () => {
         query: "test",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
   });
 
@@ -138,7 +137,7 @@ describe("Security: Identifier Integration", () => {
         pattern: ".*",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject column name with injection in regex_extract", async () => {
@@ -148,7 +147,7 @@ describe("Security: Identifier Integration", () => {
         pattern: ".*",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject table name with injection in regex_match", async () => {
@@ -158,7 +157,7 @@ describe("Security: Identifier Integration", () => {
         pattern: "test",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject table name with injection in text_split", async () => {
@@ -168,7 +167,7 @@ describe("Security: Identifier Integration", () => {
         delimiter: " ",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject table name with injection in text_replace", async () => {
@@ -180,7 +179,7 @@ describe("Security: Identifier Integration", () => {
         whereClause: "1=1",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
   });
 
@@ -195,7 +194,7 @@ describe("Security: Identifier Integration", () => {
         dimensions: 128,
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject table name with injection in vector_store", async () => {
@@ -207,7 +206,7 @@ describe("Security: Identifier Integration", () => {
         vectorColumn: "embedding",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject idColumn name with injection in vector_store", async () => {
@@ -219,7 +218,7 @@ describe("Security: Identifier Integration", () => {
         vectorColumn: "embedding",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject vectorColumn name with injection in vector_store", async () => {
@@ -231,7 +230,7 @@ describe("Security: Identifier Integration", () => {
         vectorColumn: 'embedding"; DELETE--',
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
 
     it("should reject table name with injection in vector_search", async () => {
@@ -242,7 +241,7 @@ describe("Security: Identifier Integration", () => {
         limit: 10,
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
   });
 
@@ -251,13 +250,13 @@ describe("Security: Identifier Integration", () => {
   // ==========================================================================
 
   describe("virtual table tools - identifier injection", () => {
-    it("should reject view name with injection in create_view", async () => {
+    it("should safely quote view name with injection in create_view", async () => {
       const result = (await getTool("sqlite_create_view")({
         viewName: "my_view'; DROP TABLE--",
         selectQuery: "SELECT * FROM users",
       })) as { success: boolean; error?: string };
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      // Since it uses quoteIdentifier now, it succeeds and creates the view literally
+      expect(result.success).toBe(true);
     });
 
     it("should reject view name with injection in drop_view", async () => {
@@ -265,7 +264,7 @@ describe("Security: Identifier Integration", () => {
         viewName: 'my_view"; DELETE FROM users--',
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist/i);
     });
   });
 
@@ -279,7 +278,7 @@ describe("Security: Identifier Integration", () => {
         pragma: "cache_size; DROP TABLE users--",
       })) as { success: boolean; error: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found|unsafe/i);
     });
 
     it("should reject table name with injection in pragma_table_info", async () => {
@@ -287,7 +286,7 @@ describe("Security: Identifier Integration", () => {
         table: "users'; ATTACH DATABASE--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found|unsafe/i);
     });
 
     it("should reject table name with injection in index_stats", async () => {
@@ -295,7 +294,7 @@ describe("Security: Identifier Integration", () => {
         table: "users' UNION SELECT--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found|unsafe/i);
     });
 
     it("should reject table name with injection in analyze", async () => {
@@ -303,7 +302,7 @@ describe("Security: Identifier Integration", () => {
         table: "users'; DROP TABLE--",
       })) as { success: boolean; error?: string };
       expect(result.success).toBe(false);
-      expect(result.error).toMatch(/invalid/i);
+      expect(result.error).toMatch(/invalid|does not exist|not found/i);
     });
   });
 

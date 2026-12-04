@@ -69,7 +69,9 @@ export interface ColumnInfo {
   type: string;
   nullable?: boolean;
   primaryKey?: boolean;
+  pkIndex?: number;
   defaultValue?: unknown;
+  generated?: boolean;
 }
 
 /**
@@ -80,6 +82,7 @@ export interface TableInfo {
   schema?: string;
   type: "table" | "view" | "materialized_view";
   strict?: boolean;
+  withoutRowid?: boolean;
   rowCount?: number;
   columns?: ColumnInfo[];
 }

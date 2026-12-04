@@ -1,26 +1,23 @@
 /**
  * HTTP Transport
  *
- * Dual-protocol HTTP transport with OAuth 2.1 integration.
- * Supports both Streamable HTTP (MCP 2025-03-26) and Legacy SSE
- * (MCP 2024-11-05) simultaneously, with security headers, CORS,
- * rate limiting, and body size enforcement.
+ * HTTP transport with OAuth 2.1 integration.
+ * Supports Streamable HTTP (MCP 2025-03-26), with security headers,
+ * CORS, rate limiting, and body size enforcement.
  *
  * Modes:
  * - Stateful (default): Multi-session management with SSE streaming
  * - Stateless (opt-in): Lightweight serverless-compatible mode
  */
 
-import express, { type RequestHandler } from "express";
-import type { Request, Response } from "express";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { localhostHostValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { oauthErrorHandler } from "../../auth/middleware/index.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import { DbMcpError } from "../../utils/errors/base.js";
 import { ErrorCategory } from "../../utils/errors/categories.js";
 import {
-  DEFAULT_MAX_BODY_BYTES,
   HTTP_REQUEST_TIMEOUT_MS,
   HTTP_KEEP_ALIVE_TIMEOUT_MS,
   HTTP_HEADERS_TIMEOUT_MS,
@@ -28,14 +25,14 @@ import {
   type HttpTransportState,
 } from "./types.js";
 import {
-  setupSecurityHeaders,
-  setupCors,
-  setupRateLimiting,
-} from "./middleware.js";
+  configureBaseHttpMiddleware,
+  configureJsonBodyParser,
+  registerPublicStatusEndpoints,
+  registerAuthContextMiddleware,
+} from "./transport-helpers.js";
 import {
   setupStatelessEndpoints,
   setupStatefulEndpoints,
-  setupLegacySSEEndpoints,
 } from "./session.js";
 import {
   applyAuthMiddleware,
@@ -43,21 +40,106 @@ import {
   applyScopeEnforcementMiddleware,
 } from "./oauth.js";
 import type { OAuthResourceServer } from "../../auth/oauth-resource-server.js";
-import { runWithAuthContext } from "../../auth/auth-context.js";
-import type { AuthenticatedContext } from "../../auth/middleware/index.js";
+import { hasReadScope } from "../../auth/scopes/index.js";
+import { isLoopbackHost } from "../../auth/jwks-ssrf-guard.js";
 import { metrics } from "../../observability/metrics.js";
 
 const logger = createModuleLogger("HTTP");
+
+/**
+ * Fail closed when attempting to bind an unauthenticated HTTP transport
+ * to a non-loopback interface unless explicitly opted in.
+ */
+export function assertHttpBindIsSafe(host: string, hasAuth: boolean): void {
+  if (
+    !isLoopbackHost(host) &&
+    !hasAuth &&
+    process.env["MCP_ALLOW_INSECURE_NON_LOOPBACK"] !== "true"
+  ) {
+    throw new DbMcpError(
+      `Security: Refusing to bind unauthenticated HTTP transport to non-loopback address '${host}'. ` +
+        `Configure OAuth (--oauth-enabled), set MCP_AUTH_TOKEN, bind to 127.0.0.1, or set MCP_ALLOW_INSECURE_NON_LOOPBACK=true to explicitly allow.`,
+      "AUTH_REQUIRED",
+      ErrorCategory.CONFIGURATION,
+    );
+  }
+}
+
+/**
+ * Register the Prometheus `/metrics` endpoint on the Express app, enforcing
+ * `read` scope when OAuth/auth context is attached.
+ */
+export function registerPrometheusMetricsEndpoint(
+  state: HttpTransportState,
+): void {
+  if (!state.app || state.config.metricsExport !== "prometheus") return;
+  state.app.get("/metrics", (req, res) => {
+    if (req.auth !== undefined && !hasReadScope(req.auth.scopes)) {
+      res.setHeader(
+        "WWW-Authenticate",
+        'Bearer error="insufficient_scope", scope="read"',
+      );
+      res.status(403).json({
+        error: "insufficient_scope",
+        error_description: "Access to '/metrics' requires 'read' scope",
+      });
+      return;
+    }
+    res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    res.send(metrics.toPrometheus());
+  });
+}
 
 // =============================================================================
 // HTTP Transport
 // =============================================================================
 
+function handleTerminalHttpError(
+  err: unknown,
+  _req: Request,
+  res: Response,
+  _next: NextFunction,
+): void {
+  if (res.headersSent) return;
+  const errType =
+    typeof err === "object" && err !== null && "type" in err
+      ? err.type
+      : undefined;
+  const status =
+    typeof err === "object" && err !== null && "status" in err
+      ? err.status
+      : undefined;
+  if (
+    errType === "entity.parse.failed" ||
+    (err instanceof SyntaxError && status === 400)
+  ) {
+    res.status(400).json({
+      error: "invalid_request",
+      error_description: "Malformed JSON request body",
+    });
+    return;
+  }
+  if (errType === "entity.too.large" || status === 413) {
+    res.status(413).json({
+      error: "payload_too_large",
+      error_description: "Request body exceeds maximum allowed size",
+    });
+    return;
+  }
+  logger.error("Unhandled HTTP transport error", {
+    code: ERROR_CODES.SERVER.TRANSPORT_ERROR.full,
+    error: err instanceof Error ? err : new Error(String(err)),
+  });
+  res.status(500).json({
+    error: "internal_error",
+    error_description: "Internal server error",
+  });
+}
+
 /**
  * HTTP Transport for MCP with OAuth 2.1 integration.
  *
- * Supports both Streamable HTTP (MCP 2025-03-26) and Legacy SSE
- * (MCP 2024-11-05) protocols simultaneously.
+ * Supports Streamable HTTP (MCP 2025-03-26).
  *
  * Modes:
  * - Stateful (default): Multi-session management with SSE streaming for notifications
@@ -69,6 +151,9 @@ export class HttpTransport {
 
   /** Sweep timer for session timeout cleanup */
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** In-flight stop promise so concurrent shutdown signals are idempotent */
+  private stopPromise: Promise<void> | null = null;
 
   constructor(config: HttpTransportConfig) {
     this.state = {
@@ -82,7 +167,7 @@ export class HttpTransport {
       app: null,
       httpServer: null,
       transports: new Map(),
-      sseTransports: new Map(),
+      sessionServers: new Map(),
       sessionOwners: new Map(),
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
@@ -109,185 +194,81 @@ export class HttpTransport {
       stateless: this.state.config.stateless,
     });
 
-    this.state.mcpServer = server;
+    try {
+      this.state.mcpServer = server;
+      this.state.app = express();
 
-    // Create Express app
-    this.state.app = express();
+      configureBaseHttpMiddleware(this.state);
 
-    // DNS rebinding protection — reject requests with unrecognized Host headers
-    this.state.app.use(localhostHostValidation());
+      const resourceUri =
+        this.state.config.resourceUri ??
+        `http://localhost:${String(this.state.config.port)}`;
 
-    // Configure trust proxy (requires explicitly defined downstream IPs)
-    if (this.state.config.trustedProxyIps !== undefined) {
       if (
-        Array.isArray(this.state.config.trustedProxyIps) &&
-        this.state.config.trustedProxyIps.length === 0
+        !this.state.config.oauth.enabled &&
+        !this.state.config.authToken &&
+        !this.state.config.noAuthEnforcement
       ) {
         throw new DbMcpError(
-          "trustedProxyIps cannot be an empty array if specified",
-          "CONFIG_ERROR",
+          "HTTP transport is enabled without authentication. You must configure OAuth (--oauth-enabled), set MCP_AUTH_TOKEN, or explicitly bypass this check with --no-auth-enforcement.",
+          "AUTH_REQUIRED",
           ErrorCategory.CONFIGURATION,
         );
       }
-      this.state.app.set("trust proxy", this.state.config.trustedProxyIps);
-    } else {
-      this.state.app.set("trust proxy", false);
-    }
 
-    // Security headers on all responses
-    setupSecurityHeaders(this.state);
-
-    // Configure CORS
-    setupCors(this.state);
-
-    // Rate limiting
-    setupRateLimiting(this.state);
-
-    // Body size enforcement via express.json limit
-    const maxBodyBytes =
-      this.state.config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-    this.state.app.use(
-      express.json({ limit: maxBodyBytes }) as unknown as RequestHandler,
-    );
-
-    // Determine resource URI
-    const resourceUri =
-      this.state.config.resourceUri ??
-      `http://localhost:${String(this.state.config.port)}`;
-
-    // Enforce authentication if HTTP is enabled and auth is not explicitly bypassed
-    if (
-      !this.state.config.oauth.enabled &&
-      !this.state.config.noAuthEnforcement
-    ) {
-      throw new DbMcpError(
-        "HTTP transport is enabled without authentication. You must configure OAuth (--oauth-enabled) or explicitly bypass this check with --no-auth-enforcement.",
-        "AUTH_REQUIRED",
-        ErrorCategory.CONFIGURATION,
+      assertHttpBindIsSafe(
+        this.state.config.host ?? "127.0.0.1",
+        this.state.config.oauth.enabled || Boolean(this.state.config.authToken),
       );
-    }
 
-    // Set up OAuth if enabled
-    if (this.state.config.oauth.enabled) {
-      if (
-        resourceUri.startsWith("http://") &&
-        !resourceUri.includes("localhost") &&
-        !resourceUri.includes("127.0.0.1")
-      ) {
-        logger.warning(
-          "Security Warning (F09): OAuth is enabled but resource URI is not using HTTPS. A TLS-terminating reverse proxy is required in production.",
-        );
-      }
-      await setupOAuth(this.state, resourceUri);
-    }
-
-    // Health check endpoint (always public, but detail is auth-gated)
-    this.state.app.get("/health", (req, res) => {
-      // Base response — always public for load balancer health probes
-      const response: Record<string, unknown> = {
-        status: "healthy",
-        timestamp: new Date().toISOString(),
-      };
-
-      // Detailed fields only for authenticated clients
-      if (req.auth) {
-        response["oauth"] = this.state.config.oauth.enabled;
-        response["mode"] = this.state.config.stateless
-          ? "stateless"
-          : "stateful";
-        response["activeSessions"] = this.state.transports.size;
-      }
-
-      res.json(response);
-    });
-
-    // Root endpoint - helpful information for browser visitors
-    this.state.app.get("/", (_req, res) => {
-      res.json({
-        name: "db-mcp",
-        description: "SQLite MCP Server with dual HTTP transport",
-        mode: this.state.config.stateless ? "stateless" : "stateful",
-        endpoints: {
-          "POST /mcp": "JSON-RPC requests (Streamable HTTP, MCP 2025-03-26)",
-          "GET /mcp":
-            this.state.config.stateless === true
-              ? "Not available in stateless mode"
-              : "SSE stream for server-to-client notifications",
-          "DELETE /mcp": "Session termination",
-          "GET /sse": "Legacy SSE connection (MCP 2024-11-05)",
-          "POST /messages": "Legacy SSE message endpoint",
-          "GET /health": "Health check",
-        },
-        documentation: "https://github.com/neverinfamous/db-mcp",
-      });
-    });
-
-    // Apply auth middleware before MCP endpoints
-    applyAuthMiddleware(this.state);
-    applyScopeEnforcementMiddleware(this.state);
-
-    if (this.state.config.metricsExport === "prometheus") {
-      this.state.app.get("/metrics", (_req, res) => {
-        res.set("Content-Type", "text/plain");
-        res.send(metrics.toPrometheus());
-      });
-    }
-
-    // Bind authenticated context to AsyncLocalStorage for audit identity capture.
-    // Must be AFTER auth middleware (which sets req.auth) and BEFORE endpoint
-    const oauthEnabled = this.state.config.oauth?.enabled ?? false;
-    let lastNoAuthWarning = 0;
-    // lgtm[js/missing-rate-limiting]
-    this.state.app.use((req, _res, next) => {
-      const implicitAdmin = !req.auth && !oauthEnabled;
-      if (implicitAdmin) {
-        const now = Date.now();
-        if (now - lastNoAuthWarning > 60000) {
-          logger.warning(
-            "No-auth mode is granting implicit 'admin' scope. This is expected for local dev but dangerous in production.",
-            { module: "HTTP", ip: req.ip },
-          );
-          lastNoAuthWarning = now;
+      if (this.state.config.oauth.enabled) {
+        let isNonLoopbackHttp: boolean;
+        try {
+          const parsedUri = new URL(resourceUri);
+          isNonLoopbackHttp =
+            parsedUri.protocol === "http:" &&
+            !isLoopbackHost(parsedUri.hostname);
+        } catch {
+          isNonLoopbackHttp = resourceUri.startsWith("http://");
         }
+        if (isNonLoopbackHttp) {
+          logger.warning(
+            "Security Warning (F09): OAuth is enabled but resource URI is not using HTTPS. A TLS-terminating reverse proxy is required in production.",
+          );
+        }
+        await setupOAuth(this.state, resourceUri);
       }
-      const authCtx: AuthenticatedContext = {
-        authenticated: !!req.auth || !oauthEnabled,
-        claims: req.auth,
-        scopes: req.auth?.scopes ?? (implicitAdmin ? ["admin"] : []),
-        clientIp: req.ip,
-      };
-      runWithAuthContext(authCtx, () => {
-        next();
+
+      registerPublicStatusEndpoints(this.state);
+      applyAuthMiddleware(this.state);
+      configureJsonBodyParser(this.state);
+      applyScopeEnforcementMiddleware(this.state);
+      registerPrometheusMetricsEndpoint(this.state);
+      registerAuthContextMiddleware(this.state);
+
+      if (this.state.config.stateless) {
+        await setupStatelessEndpoints(this.state);
+      } else {
+        this.sweepTimer = setupStatefulEndpoints(this.state);
+      }
+
+      this.state.app.use(oauthErrorHandler);
+      this.state.app.use(handleTerminalHttpError);
+      this.state.app.use((_req: Request, res: Response) => {
+        res.status(404).json({ error: "Not found" });
       });
-    });
 
-    // Set up MCP endpoints based on mode
-    if (this.state.config.stateless) {
-      await setupStatelessEndpoints(this.state);
-    } else {
-      this.sweepTimer = setupStatefulEndpoints(this.state);
+      logger.info("HTTP transport initialized", {
+        code: "HTTP_INIT_COMPLETE",
+        port: this.state.config.port,
+        oauth: this.state.config.oauth.enabled,
+        mode: this.state.config.stateless ? "stateless" : "stateful",
+        resourceUri,
+      });
+    } catch (error: unknown) {
+      await this.stop().catch(() => undefined);
+      throw error;
     }
-
-    // Legacy SSE endpoints (always available in stateful mode)
-    if (!this.state.config.stateless) {
-      setupLegacySSEEndpoints(this.state);
-    }
-
-    // Error handler
-    this.state.app.use(oauthErrorHandler);
-
-    // 404 handler for unknown paths (must be last)
-    this.state.app.use((_req: Request, res: Response) => {
-      res.status(404).json({ error: "Not found" });
-    });
-
-    logger.info("HTTP transport initialized", {
-      code: "HTTP_INIT_COMPLETE",
-      port: this.state.config.port,
-      oauth: this.state.config.oauth.enabled,
-      mode: this.state.config.stateless ? "stateless" : "stateful",
-      resourceUri,
-    });
   }
 
   /**
@@ -302,16 +283,25 @@ export class HttpTransport {
       );
     }
 
-    return new Promise((resolve, reject) => {
-      try {
-        this.state.httpServer =
+    this.stopPromise = null;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const httpServer =
           this.state.app?.listen(
             this.state.config.port,
             this.state.config.host ?? "127.0.0.1",
             () => {
+              httpServer?.off("error", onStartError);
+              httpServer?.on("error", (error: Error) => {
+                logger.error("HTTP server runtime error", {
+                  code: "HTTP_SERVER_ERROR",
+                  error,
+                });
+              });
               // Set HTTP server timeouts to prevent slowloris-style DoS attacks
               if (this.state.httpServer) {
                 this.state.httpServer.setTimeout(HTTP_REQUEST_TIMEOUT_MS);
+                this.state.httpServer.requestTimeout = HTTP_REQUEST_TIMEOUT_MS;
                 this.state.httpServer.keepAliveTimeout =
                   HTTP_KEEP_ALIVE_TIMEOUT_MS;
                 this.state.httpServer.headersTimeout = HTTP_HEADERS_TIMEOUT_MS;
@@ -328,64 +318,75 @@ export class HttpTransport {
             },
           ) ?? null;
 
-        this.state.httpServer?.on("error", (error) => {
+        this.state.httpServer = httpServer;
+
+        const onStartError = (error: Error): void => {
           logger.error("Failed to start HTTP server", {
             code: ERROR_CODES.SERVER.START_FAILED.full,
             error,
           });
           reject(error);
-        });
-      } catch (error: unknown) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
+        };
+
+        httpServer?.once("error", onStartError);
+      });
+    } catch (error: unknown) {
+      await this.stop().catch(() => undefined);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
 
   /**
-   * Stop the server and close all active sessions
+   * Stop the server and close all active sessions (idempotent for concurrent signals)
    */
   async stop(): Promise<void> {
+    this.stopPromise ??= this.performStop();
+    return this.stopPromise;
+  }
+
+  private clearSessionState(): void {
+    this.state.transports.clear();
+    this.state.sessionOwners.clear();
+    this.state.sessionLastActivity.clear();
+    this.state.sessionCreatedAt.clear();
+    this.state.sessionLocks.clear();
+    this.state.app = null;
+    this.state.mcpServer = null;
+  }
+
+  private async performStop(): Promise<void> {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = null;
     }
 
     // Close all active Streamable HTTP transports
-    for (const [sessionId, transport] of this.state.transports) {
-      try {
-        logger.debug("Closing transport", {
-          code: "HTTP_SESSION_CLEANUP",
-          sessionId,
-        });
-        await transport.close();
-      } catch (error: unknown) {
-        logger.error("Error closing transport", {
-          code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
-          sessionId,
-          error: error instanceof Error ? error : undefined,
-        });
-      }
+    await Promise.allSettled(
+      [...this.state.transports.entries()].map(
+        async ([sessionId, transport]) => {
+          try {
+            logger.debug("Closing transport", {
+              code: "HTTP_SESSION_CLEANUP",
+              sessionId,
+            });
+            await transport.close();
+          } catch (error: unknown) {
+            logger.error("Error closing transport", {
+              code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
+              sessionId,
+              error: error instanceof Error ? error : undefined,
+            });
+          }
+        },
+      ),
+    );
+    if (this.state.sessionServers && this.state.sessionServers.size > 0) {
+      await Promise.allSettled(
+        [...this.state.sessionServers.values()].map((s) => s.close()),
+      );
+      this.state.sessionServers.clear();
     }
-    this.state.transports.clear();
-    this.state.sessionOwners.clear();
-
-    // Close all active SSE transports
-    for (const [sessionId, transport] of this.state.sseTransports) {
-      try {
-        logger.debug("Closing SSE transport", {
-          code: "SSE_SESSION_CLEANUP",
-          sessionId,
-        });
-        await transport.close();
-      } catch (error: unknown) {
-        logger.error("Error closing SSE transport", {
-          code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
-          sessionId,
-          error: error instanceof Error ? error : undefined,
-        });
-      }
-    }
-    this.state.sseTransports.clear();
+    this.clearSessionState();
 
     // Close stateless transport if in use
     if (this.state.statelessTransport) {
@@ -399,13 +400,29 @@ export class HttpTransport {
       }
     }
 
+    if (this.state.cleanupRateLimitStore) {
+      try {
+        await this.state.cleanupRateLimitStore();
+      } catch (error: unknown) {
+        logger.error("Error cleaning up rate limit store", {
+          code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
+          error: error instanceof Error ? error : undefined,
+        });
+      } finally {
+        this.state.cleanupRateLimitStore = undefined;
+      }
+    }
+
     return new Promise((resolve, reject) => {
-      if (!this.state.httpServer) {
+      const server = this.state.httpServer;
+      if (!server?.listening) {
+        this.state.httpServer = null;
         resolve();
         return;
       }
 
-      this.state.httpServer.close((error) => {
+      this.state.httpServer = null;
+      server.close((error) => {
         if (error) {
           logger.error("Error stopping HTTP server", {
             code: ERROR_CODES.SERVER.SHUTDOWN_FAILED.full,
@@ -417,6 +434,7 @@ export class HttpTransport {
           resolve();
         }
       });
+      server.closeIdleConnections();
     });
   }
 

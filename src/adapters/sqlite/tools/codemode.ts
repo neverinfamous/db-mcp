@@ -10,11 +10,7 @@
  */
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../types/index.js";
-import {
-  createSqliteApi,
-  toolNameToMethodName,
-  type SqliteApi,
-} from "../../../codemode/api.js";
+import { runInReadonlyContext } from "../../../codemode/readonly-context.js";
 import { CodeModeSecurityManager } from "../../../codemode/security.js";
 import {
   createSandboxPool,
@@ -32,8 +28,21 @@ import {
 } from "../../../utils/errors/index.js";
 import {
   ExecuteCodeSchema,
+  ExecuteCodeValidationSchema,
   ExecuteCodeOutputSchema,
 } from "../schemas/codemode.js";
+import { hasWriteScope } from "../../../auth/scopes/validation.js";
+import { redactString } from "../../../utils/redaction.js";
+import { registerCodeModeShutdownHook } from "../../../codemode/shutdown-registry.js";
+import {
+  estimateResultTokens,
+  formatExecuteCodeOutcome,
+  rollbackLeakedTransaction,
+  scheduleLateDrainRollback,
+  tryGetTransactionState,
+  type ExecutionAbortState,
+} from "./codemode-execution-guard.js";
+import { buildCachedExecutionBindings } from "./codemode-bindings-cache.js";
 
 // =============================================================================
 // Module State
@@ -42,11 +51,22 @@ import {
 /** Shared sandbox pool (lazy-initialized) */
 let pool: ISandboxPool | null = null;
 
-/** Shared security manager — honor MCP_CODEMODE_RATE_LIMIT env var for tests */
-const codemodeRateLimit = Number(process.env["MCP_CODEMODE_RATE_LIMIT"]) || 60;
-const security = new CodeModeSecurityManager({
-  maxExecutionsPerMinute: codemodeRateLimit,
-});
+/** Shared security manager (lazy-initialized) */
+let security: CodeModeSecurityManager | null = null;
+
+function getCodeModeRateLimit(): number {
+  const raw = Number(process.env["MCP_CODEMODE_RATE_LIMIT"]);
+  return Number.isFinite(raw) && raw >= 1
+    ? Math.min(Math.floor(raw), 10_000)
+    : 60;
+}
+
+function getCodeModeSecurity(): CodeModeSecurityManager {
+  security ??= new CodeModeSecurityManager({
+    maxExecutionsPerMinute: getCodeModeRateLimit(),
+  });
+  return security;
+}
 
 /** Stable process-level identifier for STDIO mode where each agent has its own process */
 const processId = crypto.randomUUID();
@@ -63,6 +83,212 @@ export function getCodeModeTools(adapter: SqliteAdapter): ToolDefinition[] {
   return [createExecuteCodeTool(adapter)];
 }
 
+function createCodeModeValidationResponse(
+  error: string,
+  suggestion: string,
+): Record<string, unknown> {
+  return {
+    success: false,
+    error,
+    code: "CODEMODE_VALIDATION_FAILED",
+    category: "validation",
+    suggestion,
+    recoverable: false,
+    metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+  };
+}
+
+function handleExecuteCodeFailure(
+  adapter: SqliteAdapter,
+  wasInTransaction: boolean,
+  abortState: ExecutionAbortState,
+  error: unknown,
+): ReturnType<typeof formatHandlerError> {
+  rollbackLeakedTransaction(
+    adapter,
+    wasInTransaction,
+    "Code Mode leaked an active transaction on error. Automatically rolling back.",
+  );
+  scheduleLateDrainRollback(adapter, abortState, wasInTransaction);
+
+  const errorMsg = redactString(
+    error instanceof Error ? error.message : String(error),
+  );
+  const safeError =
+    error instanceof Error
+      ? (() => {
+          const e = new Error(errorMsg);
+          e.name = error.name;
+          if (error.stack !== undefined) {
+            e.stack = redactString(error.stack);
+          }
+          return e;
+        })()
+      : undefined;
+  logger.error(`Code execution error: ${errorMsg}`, {
+    module: "CODEMODE" as const,
+    operation: "executeCode",
+    ...(safeError !== undefined ? { error: safeError } : {}),
+  });
+
+  if (
+    error instanceof Error &&
+    /script execution timed out/i.test(error.message)
+  ) {
+    return formatHandlerError(
+      new TimeoutError("Code execution timed out", "CODEMODE_TIMEOUT", {
+        suggestion:
+          "Reduce code complexity or increase the timeout parameter (max 30000ms). Break complex logic into smaller execute_code calls.",
+        cause: error,
+      }),
+    );
+  }
+
+  return formatHandlerError(error);
+}
+
+type CodeModePreparedRequest =
+  | {
+      ok: true;
+      code: string;
+      timeoutMs: number;
+      isReadonly: boolean;
+      clientId: string;
+    }
+  | { ok: false; response: Record<string, unknown> };
+
+async function prepareValidatedCodeModeRequest(
+  params: unknown,
+  context: RequestContext,
+): Promise<CodeModePreparedRequest> {
+  const parsed = ExecuteCodeValidationSchema.parse(params);
+  const { code, timeout: timeoutMs, readonly: requestedReadonly } = parsed;
+
+  // Force readonly if client is authenticated but lacks write scope
+  const clientScopes = context.auth?.scopes ?? [];
+  const canWrite = !context.auth || hasWriteScope(clientScopes);
+  const isReadonly = requestedReadonly || !canWrite;
+
+  if (timeoutMs < 500 || timeoutMs > 30000) {
+    return {
+      ok: false,
+      response: createCodeModeValidationResponse(
+        `Timeout must be between 500 and 30000 ms, got ${timeoutMs}`,
+        "Provide a timeout value between 500 and 30000 milliseconds.",
+      ),
+    };
+  }
+
+  const sec = getCodeModeSecurity();
+  const rateLimit = getCodeModeRateLimit();
+  const clientId = context.auth?.sub ?? context.clientIp ?? processId;
+  if (!(await sec.checkRateLimit(clientId))) {
+    throw new RateLimitError(
+      `Rate limit exceeded. Maximum ${String(rateLimit)} executions per minute.`,
+      "CODEMODE_RATE_LIMITED",
+      {
+        suggestion:
+          "Wait before retrying. Combine multiple operations into fewer execute_code calls.",
+        limit: rateLimit,
+      },
+    );
+  }
+
+  const validation = sec.validateCode(code);
+  if (!validation.valid) {
+    return {
+      ok: false,
+      response: createCodeModeValidationResponse(
+        `Code validation failed: ${validation.errors.join("; ")}`,
+        "Review blocked patterns: require(), process., eval(), Function(), import(). Use sqlite.* API instead.",
+      ),
+    };
+  }
+
+  return { ok: true, code, timeoutMs, isReadonly, clientId };
+}
+
+async function handleExecuteCode(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  let wasInTransaction = false;
+  const abortState: ExecutionAbortState = { aborted: false, inFlight: 0 };
+  try {
+    const prepared = await prepareValidatedCodeModeRequest(params, context);
+    if (!prepared.ok) {
+      return prepared.response;
+    }
+    const { code, timeoutMs, isReadonly, clientId } = prepared;
+
+    if (!pool) {
+      initializePool();
+    }
+    wasInTransaction = tryGetTransactionState(adapter);
+    const bindings = buildCachedExecutionBindings(
+      adapter,
+      context,
+      isReadonly,
+      abortState,
+    );
+    if (!pool) {
+      throw new DbMcpError(
+        "Sandbox pool not initialized",
+        "CODEMODE_POOL_UNINITIALIZED",
+        ErrorCategory.INTERNAL,
+      );
+    }
+
+    const activePool = pool;
+    const result = await (isReadonly
+      ? runInReadonlyContext(() =>
+          activePool.execute(code, bindings, timeoutMs),
+        )
+      : activePool.execute(code, bindings, timeoutMs)
+    ).finally(() => {
+      abortState.aborted = true;
+    });
+
+    const sec = getCodeModeSecurity();
+    const sanitizedOutcome = result.success
+      ? sec.sanitizeResultWithMeta(result.result, true)
+      : { result: undefined };
+    const sanitizedResult = sanitizedOutcome.result;
+    sec.auditLog(
+      sec.createExecutionRecord(code, result, isReadonly, clientId),
+    );
+    const tokenEstimate =
+      sanitizedOutcome.serializedBytes !== undefined
+        ? Math.ceil(sanitizedOutcome.serializedBytes / 4)
+        : estimateResultTokens(sanitizedResult);
+
+    rollbackLeakedTransaction(
+      adapter,
+      wasInTransaction,
+      "Code Mode leaked an active transaction. Automatically rolling back.",
+    );
+    scheduleLateDrainRollback(adapter, abortState, wasInTransaction);
+
+    if (
+      !result.success &&
+      typeof result.error === "string" &&
+      /script execution timed out/i.test(result.error)
+    ) {
+      return formatHandlerError(
+        new TimeoutError("Code execution timed out", "CODEMODE_TIMEOUT", {
+          suggestion:
+            "Reduce code complexity or increase the timeout parameter (max 30000ms). Break complex logic into smaller execute_code calls.",
+        }),
+      );
+    }
+
+    return formatExecuteCodeOutcome(sec, result, sanitizedResult, tokenEstimate);
+  } catch (error: unknown) {
+    return handleExecuteCodeFailure(adapter, wasInTransaction, abortState, error);
+  }
+}
+
 /**
  * Create the sqlite_execute_code tool definition
  */
@@ -70,12 +296,12 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_execute_code",
     description:
-      "Execute JS in a sandbox using the sqlite.* API (e.g. sqlite.core.listTables()). " +
+      "Execute JS in a sandbox using the sqlite.* API (e.g. sqlite.schema.listTables()). " +
       "Use sqlite.help() for docs. WARNING: Code can modify the DB unless readonly: true is passed.",
     group: "codemode",
     inputSchema: ExecuteCodeSchema,
     outputSchema: ExecuteCodeOutputSchema,
-    requiredScopes: ["admin"],
+    requiredScopes: ["read"],
     annotations: {
       title: "Execute Code (Sandbox)",
       readOnlyHint: false,
@@ -84,260 +310,16 @@ function createExecuteCodeTool(adapter: SqliteAdapter): ToolDefinition {
       openWorldHint: true,
       sensitiveHint: true,
     },
-    handler: async (
-      params: unknown,
-      _context: RequestContext,
-    ): Promise<unknown> => {
-      try {
-        const parsed = ExecuteCodeSchema.parse(params);
-        const { code, timeout: timeoutMs, readonly: isReadonly } = parsed;
-
-        // Validate timeout range (handler-level since schema refinements leak)
-        if (timeoutMs < 500 || timeoutMs > 30000) {
-          return {
-            success: false,
-            error: `Timeout must be between 500 and 30000 ms, got ${timeoutMs}`,
-            code: "CODEMODE_VALIDATION_FAILED",
-            category: "validation",
-            suggestion:
-              "Provide a timeout value between 500 and 30000 milliseconds.",
-            recoverable: false,
-            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
-          };
-        }
-
-        // Validate code
-        const validation = security.validateCode(code);
-        if (!validation.valid) {
-          return {
-            success: false,
-            error: `Code validation failed: ${validation.errors.join("; ")}`,
-            code: "CODEMODE_VALIDATION_FAILED",
-            category: "validation",
-            suggestion:
-              "Review blocked patterns: require(), process., eval(), Function(), import(). Use sqlite.* API instead.",
-            recoverable: false,
-            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
-          };
-        }
-
-        // Check rate limit
-        const clientId = _context.auth?.sub ?? _context.clientIp ?? processId;
-        if (!(await security.checkRateLimit(clientId))) {
-          throw new RateLimitError(
-            `Rate limit exceeded. Maximum ${String(codemodeRateLimit)} executions per minute.`,
-            "CODEMODE_RATE_LIMITED",
-            {
-              suggestion:
-                "Wait before retrying. Combine multiple operations into fewer execute_code calls.",
-              limit: codemodeRateLimit,
-            },
-          );
-        }
-
-        // Initialize pool lazily
-        if (!pool) {
-          initializePool();
-        }
-
-        // Build API bindings from adapter's tool definitions
-        // Use capability-filtered tools if available to accurately reflect runtime
-        const allTools =
-          "getAvailableToolDefinitions" in adapter &&
-          typeof adapter.getAvailableToolDefinitions === "function"
-            ? adapter.getAvailableToolDefinitions()
-            : adapter.getToolDefinitions();
-        const api = createSqliteApi(allTools, _context);
-        const bindings = api.createSandboxBindings();
-
-        // If readonly, wrap write methods with guards that return
-        // structured errors instead of executing
-        if (isReadonly) {
-          wrapReadonlyGuards(api, allTools, bindings);
-        }
-
-        // Execute in sandbox
-        if (!pool) {
-          throw new DbMcpError(
-            "Sandbox pool not initialized",
-            "CODEMODE_POOL_UNINITIALIZED",
-            ErrorCategory.INTERNAL,
-          );
-        }
-        const result = await pool.execute(code, bindings, timeoutMs);
-
-        // Sanitize result
-        const sanitizedResult = result.success
-          ? security.sanitizeResult(result.result)
-          : undefined;
-
-        // Audit log
-        const record = security.createExecutionRecord(
-          code,
-          result,
-          isReadonly,
-          clientId,
-        );
-        security.auditLog(record);
-
-        // Compute token estimate from result (~4 bytes per token)
-        let tokenEstimate = 0;
-        if (sanitizedResult !== undefined) {
-          try {
-            const json = JSON.stringify(sanitizedResult);
-            tokenEstimate = Math.ceil(Buffer.byteLength(json, "utf8") / 4);
-          } catch {
-            // Serialization failure — leave at 0
-          }
-        }
-
-        // Check for sandbox timeout
-        if (
-          !result.success &&
-          typeof result.error === "string" &&
-          /script execution timed out/i.test(result.error)
-        ) {
-          return formatHandlerError(
-            new TimeoutError("Code execution timed out", "CODEMODE_TIMEOUT", {
-              suggestion:
-                "Reduce code complexity or increase the timeout parameter (max 30000ms). Break complex logic into smaller execute_code calls.",
-            }),
-          );
-        }
-
-        return {
-          success: result.success,
-          result: sanitizedResult,
-          error: result.error
-            ? (security.sanitizeResult(result.error) as string)
-            : undefined,
-          consoleOutput: result.logs
-            ? (security.sanitizeResult(result.logs) as string[])
-            : undefined,
-          metrics: {
-            ...result.metrics,
-            tokenEstimate,
-          },
-        };
-      } catch (error: unknown) {
-        const errorMsg = error instanceof Error ? error.message : String(error);
-        logger.error(`Code execution error: ${errorMsg}`, {
-          module: "CODEMODE" as const,
-          operation: "executeCode",
-          error: error instanceof Error ? error : undefined,
-        });
-
-        // Detect sandbox timeout errors and wrap as TimeoutError
-        if (
-          error instanceof Error &&
-          /script execution timed out/i.test(error.message)
-        ) {
-          return formatHandlerError(
-            new TimeoutError("Code execution timed out", "CODEMODE_TIMEOUT", {
-              suggestion:
-                "Reduce code complexity or increase the timeout parameter (max 30000ms). Break complex logic into smaller execute_code calls.",
-              cause: error,
-            }),
-          );
-        }
-
-        return formatHandlerError(error);
-      }
-    },
+    handler: (params: unknown, context: RequestContext): Promise<unknown> =>
+      handleExecuteCode(adapter, params, context),
   };
-}
-
-// =============================================================================
-// Readonly Guards
-// =============================================================================
-
-/**
- * Check if a tool is a write tool (not read-safe).
- *
- * Fail-closed: tools are assumed to be write tools UNLESS explicitly
- * annotated with `readOnlyHint: true`. This prevents unannotated tools
- * from bypassing the readonly guard.
- */
-function isWriteTool(tool: ToolDefinition): boolean {
-  // Only explicitly read-only tools are exempt
-  if (tool.annotations?.readOnlyHint === true) return false;
-  // Everything else (readOnlyHint: false, undefined, or missing annotations) is a write tool
-  return true;
-}
-
-/**
- * Create a readonly guard stub that returns a structured error.
- */
-function createReadonlyGuard(
-  methodName: string,
-): (...args: unknown[]) => Promise<unknown> {
-  return () =>
-    Promise.resolve({
-      success: false,
-      error: `Method '${methodName}' is not available in readonly mode. Set readonly: false to use write operations.`,
-      code: "CODEMODE_READONLY_VIOLATION",
-      category: "permission",
-      suggestion:
-        "Remove readonly: true or set readonly: false to access write operations.",
-      recoverable: false,
-    });
-}
-
-/**
- * Wrap write methods in the API with readonly guards.
- * Methods are kept in help() output for discoverability but return
- * structured errors when invoked in readonly mode.
- */
-function wrapReadonlyGuards(
-  api: SqliteApi,
-  allTools: ToolDefinition[],
-  bindings: Record<string, unknown>,
-): void {
-  const writeTools = allTools.filter(isWriteTool);
-
-  for (const tool of writeTools) {
-    // Defense-in-depth: warn about unannotated tools that are blocked
-    if (!tool.annotations) {
-      logger.warn(
-        `Tool '${tool.name}' has no annotations — blocked in readonly mode (add annotations)`,
-        {
-          module: "CODEMODE" as const,
-          operation: "readonlyGuard",
-        },
-      );
-    }
-
-    const methodName = toolNameToMethodName(tool.name, tool.group);
-    const guard = createReadonlyGuard(methodName);
-
-    // Replace on the group API object
-    const groupApi = api[tool.group as keyof SqliteApi];
-    if (
-      groupApi !== undefined &&
-      typeof groupApi === "object" &&
-      methodName in groupApi
-    ) {
-      (groupApi as Record<string, unknown>)[methodName] = guard;
-    }
-
-    // Replace on top-level bindings if aliased there
-    if (methodName in bindings) {
-      bindings[methodName] = guard;
-    }
-  }
 }
 
 // =============================================================================
 // Pool Management
 // =============================================================================
 
-/**
- * Initialize the sandbox pool.
- * Reads CODEMODE_ISOLATION env var to select sandbox mode.
- */
 function initializePool(): void {
-  // isolate mode provides true C++ V8 isolate separation where host prototypes
-  // are inaccessible by design. It is vastly superior to worker mode for untrusted code.
   const mode: SandboxMode = "isolate";
 
   logger.info("Code Mode isolation using 'isolate' (true V8 separation).", {
@@ -346,9 +328,14 @@ function initializePool(): void {
   });
 
   setDefaultSandboxMode(mode);
-  const strictIsolation = process.env["CODE_MODE_STRICT_ISOLATION"] !== "false";
-  pool = createSandboxPool(mode, undefined, { timeoutMs: 30000, strictIsolation });
-  pool.initialize();
+  pool = createSandboxPool(mode, undefined, { timeoutMs: 30000 });
+  void Promise.resolve(pool.initialize()).catch((err: unknown) => {
+    logger.warn("Code Mode sandbox pool pre-warm failed", {
+      module: "CODEMODE" as const,
+      operation: "initialize",
+      error: new Error(redactString(err instanceof Error ? err.message : String(err))),
+    });
+  });
 
   logger.info(`Code Mode initialized with ${mode} sandbox`, {
     module: "CODEMODE" as const,
@@ -369,3 +356,17 @@ export function cleanupCodeMode(): void {
     });
   }
 }
+
+/**
+ * Close the shared CodeModeSecurityManager (timer + optional Redis client).
+ */
+export async function closeCodeModeSecurity(): Promise<void> {
+  const current = security;
+  security = null;
+  if (current) {
+    await current.close();
+  }
+}
+
+registerCodeModeShutdownHook("cleanupCodeMode", cleanupCodeMode);
+registerCodeModeShutdownHook("closeCodeModeSecurity", closeCodeModeSecurity);

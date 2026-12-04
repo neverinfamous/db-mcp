@@ -141,9 +141,30 @@ describe("JSON Utilities", () => {
       // The function normalizes what it can, unusual types return as-is
       expect(result.normalized).toContain("normal");
     });
+
+    it("should preserve __proto__ keys without dropping them or mutating prototype", () => {
+      const result = normalizeJson('{"z":1,"__proto__":{"b":2,"a":1}}');
+      expect(result.normalized).toBe('{"__proto__":{"a":1,"b":2},"z":1}');
+      expect(result.wasModified).toBe(true);
+    });
+
+    it("should preserve 64-bit integers, high-precision decimals, and extreme exponents", () => {
+      const result = normalizeJson(
+        '{"z":1,"big":9007199254740993,"dec":9007199254740993.5,"exp":1e500,"negExp":-1e500}',
+      );
+      expect(result.normalized).toBe(
+        '{"big":9007199254740993,"dec":9007199254740993.5,"exp":1e500,"negExp":-1e500,"z":1}',
+      );
+      expect(result.wasModified).toBe(true);
+    });
   });
 
   describe("JSONB Support Detection", () => {
+    beforeEach(() => {
+      // Reset cache before each test for isolate: false determinism
+      setJsonbSupported(false);
+    });
+
     afterEach(() => {
       // Reset cache
       setJsonbSupported(false);
@@ -251,8 +272,9 @@ describe("JSON Utilities", () => {
       expect(detectJsonStorageFormat('{"key":"value"}')).toBe("text");
     });
 
-    it("should return unknown for number", () => {
-      expect(detectJsonStorageFormat(42)).toBe("unknown");
+    it("should return text for number and boolean", () => {
+      expect(detectJsonStorageFormat(42)).toBe("text");
+      expect(detectJsonStorageFormat(true)).toBe("text");
     });
 
     it("should return unknown for null", () => {

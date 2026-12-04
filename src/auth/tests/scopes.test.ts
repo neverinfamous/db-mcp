@@ -4,7 +4,7 @@
  * Tests for OAuth scope definitions, hierarchy, and enforcement utilities.
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   SCOPES,
   parseScopes,
@@ -21,8 +21,18 @@ import {
   scopesGrantToolAccess,
   getRequiredScopeForGroup,
   getAccessibleToolGroups,
+  clearToolScopes,
   TOOL_GROUP_SCOPES,
+  isAuditResourceUri,
 } from "../scopes/index.js";
+
+beforeEach(() => {
+  clearToolScopes();
+});
+
+afterEach(() => {
+  clearToolScopes();
+});
 
 // =============================================================================
 // parseScopes
@@ -209,15 +219,15 @@ describe("TOOL_GROUP_SCOPES", () => {
 
   it("should map admin groups to admin", () => {
     expect(TOOL_GROUP_SCOPES["admin"]).toBe(SCOPES.ADMIN);
-    expect(TOOL_GROUP_SCOPES["codemode"]).toBe(SCOPES.ADMIN);
   });
 });
 
 describe("getScopeForToolGroup", () => {
-  it("should return correct scope for each group", () => {
+  it("should return correct scope for each group and fail closed on unknown groups", () => {
     expect(getScopeForToolGroup("core")).toBe("read");
     expect(getScopeForToolGroup("migration")).toBe("write");
     expect(getScopeForToolGroup("admin")).toBe("admin");
+    expect(getScopeForToolGroup("unknown" as unknown as Parameters<typeof getScopeForToolGroup>[0])).toBe("admin");
   });
 });
 
@@ -271,7 +281,6 @@ describe("getRequiredScopeForGroup", () => {
 
   it("should return admin for admin groups", () => {
     expect(getRequiredScopeForGroup("admin")).toBe("admin");
-    expect(getRequiredScopeForGroup("codemode")).toBe("admin");
   });
 });
 
@@ -323,5 +332,16 @@ describe("getScopeDisplayName", () => {
   it("should return unknown scopes as-is", () => {
     expect(getScopeDisplayName("custom_scope")).toBe("custom_scope");
     expect(getScopeDisplayName("db:mydb")).toBe("db:mydb");
+  });
+});
+
+describe("isAuditResourceUri", () => {
+  it("matches only delimiter-bounded sqlite://audit URIs (L1)", () => {
+    expect(isAuditResourceUri("sqlite://audit")).toBe(true);
+    expect(isAuditResourceUri("SQLITE://AUDIT?limit=10")).toBe(true);
+    expect(isAuditResourceUri("sqlite://audit/entries")).toBe(true);
+    expect(isAuditResourceUri("sqlite://audit#tail")).toBe(true);
+    expect(isAuditResourceUri("sqlite://audit-summary")).toBe(false);
+    expect(isAuditResourceUri("sqlite://audits")).toBe(false);
   });
 });

@@ -165,14 +165,14 @@ describe("CodeModeSandbox", () => {
 
     it("should block access to dangerous globals", async () => {
       const result = await sandbox.execute("return typeof process;", {});
-      expect(result.success).toBe(true);
-      expect(result.result).toBe("undefined");
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Access to 'process' is forbidden");
     });
 
     it("should block access to require", async () => {
       const result = await sandbox.execute("return typeof require;", {});
-      expect(result.success).toBe(true);
-      expect(result.result).toBe("undefined");
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("Access to 'require' is forbidden");
     });
 
     it("should reject invalid tool group names in bindings", async () => {
@@ -203,6 +203,39 @@ describe("CodeModeSandbox", () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain("Access to 'require' is forbidden");
+    });
+
+    it("should block forbidden identifiers in computed keys while allowing non-computed property names", async () => {
+      for (const expr of [
+        "const obj = {}; return obj[globalThis];",
+        "const obj = {}; return obj[process];",
+        "return { [globalThis]: 1 };",
+        "class C { [globalThis]() {} } return 1;",
+      ]) {
+        const blocked = await sandbox.execute(expr, {});
+        expect(blocked.success).toBe(false);
+        expect(blocked.error).toMatch(/Access to '(globalThis|process)' is forbidden/);
+      }
+
+      const allowed = await sandbox.execute(
+        "const obj = { process: 1 }; class C { process() { return 2; } } return obj.process + new C().process();",
+        {},
+      );
+      expect(allowed.success).toBe(true);
+      expect(allowed.result).toBe(3);
+    });
+
+    it("should block forbidden member properties accessed via zero-expression template literals", async () => {
+      for (const expr of [
+        "const obj = {}; return obj[`__defineSetter__`];",
+        "const obj = {}; return obj[`__lookupGetter__`];",
+        "const obj = {}; return obj[`constructor`];",
+        "const obj = {}; return obj[`__proto__`];",
+      ]) {
+        const blocked = await sandbox.execute(expr, {});
+        expect(blocked.success).toBe(false);
+        expect(blocked.error).toMatch(/Property access to '[^']+' is forbidden/);
+      }
     });
 
     it("should provide access to safe builtins", async () => {
@@ -238,6 +271,26 @@ describe("CodeModeSandbox", () => {
       expect(result.metrics.wallTimeMs).toBeGreaterThanOrEqual(0);
       expect(result.metrics.cpuTimeMs).toBeGreaterThanOrEqual(0);
       expect(result.metrics.memoryUsedMb).toBeGreaterThanOrEqual(0);
+    });
+
+    it("should seal console/RPC on throw and ignore user-overridden JSON globals on egress", async () => {
+      const overrideRes = await sandbox.execute(
+        "JSON.stringify = () => '{\"hijacked\":true}'; JSON.parse = () => ({ hijacked: true }); return { ok: 42 };",
+        {},
+      );
+      expect(overrideRes.success).toBe(true);
+      expect(overrideRes.result).toEqual({ ok: 42 });
+
+      const rpcSpy = vi.fn().mockResolvedValue({ ok: true });
+      const throwRes = await sandbox.execute(
+        'Promise.resolve().then(() => Promise.resolve()).then(() => { console.log("post-throw"); return sqlite.ping(); }).catch(() => {}); throw new Error("boom");',
+        { ping: rpcSpy },
+      );
+      expect(throwRes.success).toBe(false);
+      expect(throwRes.error).toContain("boom");
+      await new Promise((r) => setTimeout(r, 10));
+      expect(sandbox.getConsoleOutput()).not.toContain("post-throw");
+      expect(rpcSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -288,6 +341,17 @@ describe("CodeModeSandbox", () => {
       const output2 = sandbox.getConsoleOutput();
       expect(output1).toEqual(output2);
       expect(output1).not.toBe(output2);
+    });
+
+    it("should safely format circular objects and BigInt values in console output", async () => {
+      const result = await sandbox.execute(
+        "const circular = { name: 'loop' }; circular.self = circular; console.log(circular, 42n); return 'ok';",
+        {},
+      );
+      expect(result.success).toBe(true);
+      expect(result.result).toBe("ok");
+      const output = sandbox.getConsoleOutput();
+      expect(output.length).toBeGreaterThan(0);
     });
   });
 
@@ -424,6 +488,111 @@ describe("SandboxPool", () => {
       expect(stats.available).toBe(10);
       expect(stats.inUse).toBe(0);
       expect(stats.max).toBe(10);
+    });
+  });
+
+  describe("console & egress non-JSON resilience", () => {
+    it("should safely log functions, symbols, and bigints without crashing", async () => {
+      const sandbox = CodeModeSandbox.create({ timeoutMs: 2000 });
+      try {
+        const result = await sandbox.execute(
+          'console.log(() => {}, Symbol("x"), 42n); return "ok";',
+          {},
+        );
+        expect(result.success).toBe(true);
+        expect(result.result).toBe("ok");
+        expect(result.logs[0]).toContain("[Function]");
+        expect(result.logs[0]).toContain("Symbol(x)");
+        expect(result.logs[0]).toContain("42n");
+      } finally {
+        sandbox.dispose();
+      }
+    });
+
+    it("should handle undefined/function/Symbol/BigInt return values safely", async () => {
+      const sandbox = CodeModeSandbox.create({ timeoutMs: 2000 });
+      try {
+        const fnRes = await sandbox.execute("return () => 1;", {});
+        expect(fnRes.success).toBe(true);
+        expect(fnRes.result).toBeUndefined();
+
+        const symRes = await sandbox.execute('return Symbol("s");', {});
+        expect(symRes.success).toBe(true);
+        expect(symRes.result).toBeUndefined();
+
+        const bigRes = await sandbox.execute("return { big: 42n };", {});
+        expect(bigRes.success).toBe(true);
+        expect(bigRes.result).toEqual({ big: "42" });
+      } finally {
+        sandbox.dispose();
+      }
+    });
+
+    it("times out unsettled async promises via host wall-clock guard", async () => {
+      const shortSandbox = CodeModeSandbox.create({ timeoutMs: 500 });
+      try {
+        const res = await shortSandbox.execute("await new Promise(() => {});", {});
+        expect(res.success).toBe(false);
+        expect(res.error).toContain("timed out");
+      } finally {
+        shortSandbox.dispose();
+      }
+    }, 5000);
+
+    it("blocks ObjectPattern destructuring of forbidden keys like constructor", async () => {
+      const testSandbox = CodeModeSandbox.create({ timeoutMs: 2000 });
+      try {
+        const res = await testSandbox.execute(
+          "const { constructor: F } = () => {}; return F('return 1')();",
+          {},
+        );
+        expect(res.success).toBe(false);
+        expect(res.error).toContain("constructor");
+
+        const literalKeyRes = await testSandbox.execute(
+          'const { ["constructor"]: G } = () => {}; return G;',
+          {},
+        );
+        expect(literalKeyRes.success).toBe(false);
+        expect(literalKeyRes.error).toContain("constructor");
+
+        const concatDestructRes = await testSandbox.execute(
+          'const { ["con" + "structor"]: H } = () => {}; return H;',
+          {},
+        );
+        expect(concatDestructRes.success).toBe(false);
+        expect(concatDestructRes.error).toContain("constructor");
+
+        const methodDestructRes = await testSandbox.execute(
+          'const { ["con".concat("structor")]: I } = () => {}; return I;',
+          {},
+        );
+        expect(methodDestructRes.success).toBe(false);
+        expect(methodDestructRes.error).toContain("constructor");
+
+        const dynamicPropRes = await testSandbox.execute(
+          'const k = "con".concat("structor"); return typeof (() => {})[k];',
+          {},
+        );
+        expect(dynamicPropRes.success).toBe(true);
+        expect(dynamicPropRes.result).toBe("undefined");
+
+        const importExprRes = await testSandbox.execute(
+          'return await import("node:fs");',
+          {},
+        );
+        expect(importExprRes.success).toBe(false);
+        expect(importExprRes.error).toContain("ImportExpression");
+
+        const metaPropRes = await testSandbox.execute(
+          "return import.meta;",
+          {},
+        );
+        expect(metaPropRes.success).toBe(false);
+        expect(metaPropRes.error).toMatch(/MetaProperty|outside a module/i);
+      } finally {
+        testSandbox.dispose();
+      }
     });
   });
 });

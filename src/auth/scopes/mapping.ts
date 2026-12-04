@@ -1,6 +1,6 @@
 import type { ToolGroup } from "../../types/index.js";
 import { SCOPES, type StandardScope } from "./constants.js";
-import { TOOL_GROUPS } from "../../filtering/tool-constants.js";
+import { ALL_TOOL_GROUPS, TOOL_GROUPS } from "../../filtering/tool-constants.js";
 
 /**
  * Declarative mapping from tool group to required minimum scope.
@@ -17,14 +17,17 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
   migration: SCOPES.WRITE,
   transactions: SCOPES.WRITE,
   admin: SCOPES.ADMIN,
-  codemode: SCOPES.ADMIN,
+  codemode: SCOPES.READ,
+  performance: SCOPES.READ,
+  schema: SCOPES.WRITE,
+  monitoring: SCOPES.READ,
 };
 
 /**
  * Get the required scope for a tool group.
  */
 export function getScopeForToolGroup(group: ToolGroup): StandardScope {
-  return TOOL_GROUP_SCOPES[group] ?? SCOPES.READ;
+  return TOOL_GROUP_SCOPES[group] ?? SCOPES.ADMIN;
 }
 
 // Derived arrays for backward compatibility
@@ -36,9 +39,9 @@ const groupsForScope = (maxScope: StandardScope): ToolGroup[] => {
     full: 3,
   };
   const maxLevel = hierarchy[maxScope];
-  return (Object.entries(TOOL_GROUP_SCOPES) as [ToolGroup, StandardScope][])
-    .filter(([, scope]) => hierarchy[scope] <= maxLevel)
-    .map(([group]) => group);
+  return ALL_TOOL_GROUPS.filter(
+    (group) => hierarchy[TOOL_GROUP_SCOPES[group]] <= maxLevel,
+  );
 };
 
 /**
@@ -76,30 +79,48 @@ function withSqlitePrefix(names: Iterable<string>): ReadonlySet<string> {
 
 /**
  * Admin tools: derived from all tools in groups that require admin scope.
- * Automatically includes new tools added to admin/codemode groups.
+ * Automatically includes new tools added to the admin group.
  *
- * Includes both bare (`execute_code`) and prefixed (`sqlite_execute_code`)
+ * [INVARIANT]: Static ADMIN_TOOLS intentionally fails closed for all `TOOL_GROUPS.admin`
+ * and DDL tools until `DbMcpServer.registerAdapter()` populates per-tool
+ * `ToolDefinition.requiredScopes` via `registerToolScopes()`.
+ *
+ * Includes both bare (`server_config`) and prefixed (`sqlite_server_config`)
  * names so that the live HTTP scope enforcement middleware matches regardless
  * of how the JSON-RPC `tools/call` body names the tool.
  */
 const adminToolNames: string[] = [];
-for (const [group, scope] of Object.entries(TOOL_GROUP_SCOPES)) {
-  if (scope === SCOPES.ADMIN) {
-    const tools = TOOL_GROUPS[group as ToolGroup];
-    adminToolNames.push(...tools);
+for (const group of ALL_TOOL_GROUPS) {
+  if (TOOL_GROUP_SCOPES[group] === SCOPES.ADMIN) {
+    adminToolNames.push(...TOOL_GROUPS[group]);
   }
 }
-// Audit tools are registered outside TOOL_GROUPS but require admin scope.
-// Without this, write-scoped tokens could invoke destructive audit operations.
+// Audit and config tools require admin scope.
+// Passing bare names lets withSqlitePrefix generate both bare and sqlite_-prefixed entries
+// without double-prefixing `sqlite_sqlite_audit_*`.
 adminToolNames.push(
-  "sqlite_audit_list_backups",
-  "sqlite_audit_get_backup",
-  "sqlite_audit_cleanup",
-  "sqlite_audit_diff_backup",
-  "sqlite_audit_restore_backup",
-  "drop_table", // explicitly admin since it is destructive, despite being in core
+  "audit_list_backups",
+  "audit_get_backup",
+  "audit_cleanup",
+  "audit_diff_backup",
+  "audit_restore_backup",
+  "audit_search",
+  "server_config",
+  "drop_table", // explicitly admin since it is destructive (schema group)
   "enable_versioning", // admin scope needed for DDL
   "disable_versioning", // admin scope needed for DDL
+  "create_table", // admin scope needed for DDL
+  "alter_table", // admin scope needed for DDL
+  "create_index", // admin scope needed for DDL
+  "drop_index", // admin scope needed for DDL
+  "create_trigger", // admin scope needed for DDL
+  "drop_trigger", // admin scope needed for DDL
+  "create_view", // admin scope needed for DDL
+  "drop_view", // admin scope needed for DDL
+  "spatialite_load",
+  "migration_apply",
+  "migration_rollback",
+  "fts_rebuild",
 );
 export const ADMIN_TOOLS: ReadonlySet<string> =
   withSqlitePrefix(adminToolNames);
@@ -111,6 +132,10 @@ export const ADMIN_TOOLS: ReadonlySet<string> =
  * Sourced from actual tool names in TOOL_GROUPS (tool-constants.ts).
  */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
+  // Built-in server tools
+  "server_info",
+  "server_health",
+  "list_adapters",
   // Core read operations
   "read_query",
   "list_tables",
@@ -120,6 +145,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "exists",
   "list_triggers",
   "list_constraints",
+  "list_views",
+  "generate_series",
   "date_add",
   "date_diff",
   "check_version",
@@ -145,7 +172,6 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "regex_match",
   "text_split",
   "text_concat",
-  "text_replace",
   "text_trim",
   "text_case",
   "text_substring",
@@ -158,6 +184,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "fts_search",
   "fts_match_info",
   "fts_headline",
+  "hybrid_search",
   // Stats (all read-only)
   "stats_basic",
   "stats_count",
@@ -172,9 +199,6 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "stats_outliers",
   "stats_regression",
   "stats_hypothesis",
-  "stats_detect_anomalies",
-  "stats_detect_bloat",
-  "stats_detect_schema_risks",
   "stats_sample",
   "window_row_number",
   "window_rank",
@@ -182,6 +206,12 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "window_running_total",
   "window_moving_avg",
   "window_ntile",
+  "stats_windowRowNumber",
+  "stats_windowRank",
+  "stats_windowLagLead",
+  "stats_windowRunningTotal",
+  "stats_windowMovingAvg",
+  "stats_windowNtile",
   // Vector read operations
   "vector_search",
   "vector_get",
@@ -195,6 +225,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "geo_nearby",
   "geo_bounding_box",
   "geo_cluster",
+  "spatialite_query",
+  "spatialite_analyze",
+  "spatialite_transform",
   // Introspection (all read-only)
   "dependency_graph",
   "topological_sort",
@@ -206,6 +239,26 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "storage_analysis",
   "index_audit",
   "query_plan",
+  // Migration (read-only status/history)
+  "migration_history",
+  "migration_status",
+  // Performance (all read-only)
+  "explain_query",
+  "query_cost",
+  "index_hit_rate",
+  "detect_query_anomalies",
+  "detect_bloat_risk",
+  "detect_schema_risks",
+  // Monitoring (all read-only)
+  "active_locks",
+  "wal_size",
+  "memory_usage",
+  "database_stats",
+  "pragma_compile_options",
+  // Transactions (read-only status check)
+  "transaction_status",
+  // Codemode
+  "execute_code",
 ]);
 
 /**
@@ -217,15 +270,9 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = withSqlitePrefix([
 export const WRITE_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   // Core write operations
   "write_query",
-  "create_table",
-  "create_index",
-  "drop_index",
   "upsert",
   "batch_insert",
   "truncate",
-  "create_trigger",
-  "drop_trigger",
-  "alter_table",
   "conditional_update",
   // JSON write operations
   "json_insert",
@@ -238,31 +285,22 @@ export const WRITE_TOOLS: ReadonlySet<string> = withSqlitePrefix([
   "jsonb_convert",
   "json_normalize_column",
   // Text write operations
+  "text_replace",
   "fts_create",
-  "fts_rebuild",
   // Vector write operations
   "vector_create_table",
   "vector_store",
   "vector_batch_store",
   "vector_delete",
   // Geo write operations
-  "spatialite_load",
   "spatialite_create_table",
-  "spatialite_query",
-  "spatialite_analyze",
   "spatialite_index",
-  "spatialite_transform",
   "spatialite_import",
   // Migration (write scope group)
   "migration_init",
   "migration_record",
-  "migration_apply",
-  "migration_rollback",
-  "migration_history",
-  "migration_status",
   // Transactions (write scope group)
   "transaction_begin",
-  "transaction_status",
   "transaction_commit",
   "transaction_rollback",
   "transaction_savepoint",

@@ -98,17 +98,21 @@ export class OAuthResourceServer {
    * @returns WWW-Authenticate header value
    */
   getWWWAuthenticateHeader(error?: string, errorDescription?: string): string {
-    const parts = [`Bearer realm="${this.config.resource}"`];
+    const safeResource = this.config.resource.replace(/[\r\n"]+/g, "");
+    const parts = [`Bearer realm="${safeResource}"`];
 
     if (error) {
-      parts.push(`error="${error}"`);
+      parts.push(`error="${error.replace(/[\r\n"]+/g, "")}"`);
     }
 
     if (errorDescription) {
-      // Sanitize: strip quotes to prevent attribute breakout (CWE-113),
+      // Sanitize: strip CR/LF and quotes to prevent header injection/breakout (CWE-113),
       // truncate to prevent excessive header length,
       // use generic text to avoid leaking internal infrastructure details (CWE-209)
-      const safe = errorDescription.replace(/"/g, "'").substring(0, 200);
+      const safe = errorDescription
+        .replace(/[\r\n]+/g, " ")
+        .replace(/"/g, "'")
+        .substring(0, 200);
       parts.push(`error_description="${safe}"`);
     }
 
@@ -138,7 +142,7 @@ export class OAuthResourceServer {
 
   /**
    * Check if a scope is supported by this resource server.
-   * Validates standard scopes and dynamic patterns (db:*, table:*:*).
+   * Validates standard scopes (`read`, `write`, `admin`, `full`) and configured scopes.
    */
   isScopeSupported(scope: string): boolean {
     // Check standard base scopes

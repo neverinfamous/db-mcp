@@ -5,8 +5,7 @@ import {
 } from "../../src/transports/http/sessions/stateful.js";
 import type { HttpTransportState } from "../../src/transports/http/types.js";
 import { SESSION_SWEEP_INTERVAL_MS } from "../../src/transports/http/types.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 
 // Mock the Express app
 const mockApp = {
@@ -27,7 +26,7 @@ describe("Session Timeout Enforcement", () => {
   let timer: ReturnType<typeof setInterval>;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
 
     state = {
       config: {
@@ -37,7 +36,7 @@ describe("Session Timeout Enforcement", () => {
       app: mockApp as any,
       httpServer: null,
       transports: new Map(),
-      sseTransports: new Map(),
+      
       sessionOwners: new Map(),
       sessionLastActivity: new Map(),
       sessionCreatedAt: new Map(),
@@ -65,7 +64,7 @@ describe("Session Timeout Enforcement", () => {
     // Setup a mock transport
     const mockTransport = {
       close: vi.fn(),
-    } as unknown as StreamableHTTPServerTransport;
+    } as unknown as NodeStreamableHTTPServerTransport;
     state.transports.set(sessionId, mockTransport);
 
     // Simulate activity just now
@@ -89,7 +88,7 @@ describe("Session Timeout Enforcement", () => {
     const sessionId = "test-session-2";
     const mockTransport = {
       close: vi.fn(),
-    } as unknown as StreamableHTTPServerTransport;
+    } as unknown as NodeStreamableHTTPServerTransport;
     state.transports.set(sessionId, mockTransport);
 
     touchSession(state, sessionId);
@@ -110,7 +109,7 @@ describe("Session Timeout Enforcement", () => {
     const sessionId = "test-session-3";
     const mockTransport = {
       close: vi.fn(),
-    } as unknown as StreamableHTTPServerTransport;
+    } as unknown as NodeStreamableHTTPServerTransport;
     state.transports.set(sessionId, mockTransport);
 
     touchSession(state, sessionId);
@@ -134,17 +133,19 @@ describe("Session Timeout Enforcement", () => {
     expect(mockTransport.close).toHaveBeenCalled();
   });
 
-  it("should expire idle SSE sessions", () => {
-    const sessionId = "test-sse-1";
-    const mockSseTransport = {
+  it("evicts sessions exceeding SESSION_ABSOLUTE_TTL_MS even if a lock is held", () => {
+    const sessionId = "test-session-abs-locked";
+    const mockTransport = {
       close: vi.fn(),
-    } as unknown as SSEServerTransport;
-    state.sseTransports.set(sessionId, mockSseTransport);
-
+    } as unknown as NodeStreamableHTTPServerTransport;
+    state.transports.set(sessionId, mockTransport);
+    state.sessionCreatedAt.set(sessionId, Date.now());
     touchSession(state, sessionId);
+    state.sessionLocks.set(sessionId, 1);
 
-    vi.advanceTimersByTime(31 * 60 * 1000);
-
-    expect(mockSseTransport.close).toHaveBeenCalled();
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000 + SESSION_SWEEP_INTERVAL_MS);
+    expect(mockTransport.close).toHaveBeenCalled();
+    expect(state.transports.has(sessionId)).toBe(false);
   });
+
 });

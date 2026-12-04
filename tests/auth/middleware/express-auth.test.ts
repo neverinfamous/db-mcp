@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createAuthMiddleware } from "../../../src/auth/middleware/express-auth.js";
+import { createAuthMiddleware, isPublicPath } from "../../../src/auth/middleware/express-auth.js";
+import { OAuthResourceServer } from "../../../src/auth/oauth-resource-server.js";
 import type {
   TokenValidator,
   TokenValidationResult,
 } from "../../../src/auth/token-validator.js";
-import type { OAuthResourceServer } from "../../../src/auth/oauth-resource-server.js";
 import type { Request, Response, NextFunction } from "express";
 
 describe("createAuthMiddleware", () => {
@@ -30,6 +30,7 @@ describe("createAuthMiddleware", () => {
     } as unknown as OAuthResourceServer;
 
     mockRequest = {
+      method: "GET",
       path: "/api/tools",
       headers: {},
     };
@@ -95,6 +96,25 @@ describe("createAuthMiddleware", () => {
 
     expect(mockNext).toHaveBeenCalled();
     expect(mockTokenValidator.validate).not.toHaveBeenCalled();
+  });
+
+  it("should require authentication for non-GET/HEAD methods on public paths", async () => {
+    mockRequest.method = "POST";
+    mockRequest.path = "/health";
+    const middleware = createAuthMiddleware({
+      tokenValidator: mockTokenValidator,
+      resourceServer: mockResourceServer,
+      publicPaths: ["/health"],
+    });
+
+    await middleware(
+      mockRequest as Request,
+      mockResponse as Response,
+      mockNext,
+    );
+
+    expect(mockNext).not.toHaveBeenCalled();
+    expect(mockResponse.status).toHaveBeenCalledWith(401);
   });
 
   it("should return 401 with WWW-Authenticate header when token is missing", async () => {
@@ -199,5 +219,23 @@ describe("createAuthMiddleware", () => {
     expect((mockRequest as any).accessToken).toBe("valid-token");
     expect(mockResponse.status).not.toHaveBeenCalled();
     expect(mockNext).toHaveBeenCalled();
+  });
+
+  it("normalizes dot segments in isPublicPath and strips CR/LF from WWW-Authenticate headers", () => {
+    expect(isPublicPath("/.well-known/../mcp", ["/public/*"])).toBe(false);
+    expect(isPublicPath("/public/../admin", ["/public/*"])).toBe(false);
+    expect(isPublicPath("/.well-known/oauth-protected-resource", [])).toBe(true);
+
+    const rs = new OAuthResourceServer({
+      resource: "https://api.example.com\r\nX-Injected: 1",
+      authorizationServers: ["https://auth.example.com"],
+      scopesSupported: ["read"],
+    });
+    const header = rs.getWWWAuthenticateHeader(
+      "invalid_token\r\n",
+      'bad "token"\r\nX-Evil: yes',
+    );
+    expect(header).not.toMatch(/[\r\n]/);
+    expect(header).not.toContain('"token"');
   });
 });

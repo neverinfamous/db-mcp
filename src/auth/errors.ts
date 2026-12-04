@@ -40,6 +40,10 @@ export class OAuthError extends DbMcpError {
 // Authentication Errors (401)
 // =============================================================================
 
+function sanitizeRealm(realm: string): string {
+  return realm.replace(/[\r\n"]+/g, "");
+}
+
 /**
  * Token is missing from the request
  */
@@ -50,7 +54,7 @@ export class TokenMissingError extends OAuthError {
       ERROR_CODES.AUTH.TOKEN_MISSING.full,
       401,
       undefined,
-      `Bearer realm="${realm}"`,
+      `Bearer realm="${sanitizeRealm(realm)}"`,
     );
     this.name = "TokenMissingError";
   }
@@ -195,5 +199,5 @@ export function getWWWAuthenticateHeader(
   error: OAuthError,
   realm = "db-mcp",
 ): string {
-  return error.wwwAuthenticate ?? `Bearer realm="${realm}"`;
+  return error.wwwAuthenticate ?? `Bearer realm="${sanitizeRealm(realm)}"`;
 }

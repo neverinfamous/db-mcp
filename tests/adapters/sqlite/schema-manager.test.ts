@@ -5,7 +5,11 @@
  */
 
 import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
-import { SchemaManager } from "../../../src/adapters/sqlite/schema-manager.js";
+import {
+  parseCacheTtlMs,
+  SchemaManager,
+} from "../../../src/adapters/sqlite/schema-manager.js";
+import { metrics } from "../../../src/observability/metrics.js";
 import type { QueryResult } from "../../../src/types/index.js";
 
 describe("SchemaManager", () => {
@@ -30,9 +34,17 @@ describe("SchemaManager", () => {
   describe("clearCache", () => {
     it("should clear cached metadata", async () => {
       // First, populate cache by listing tables
-      mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ name: "users", type: "table" }],
-      } as QueryResult);
+      const mockListTables = async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        return { rows: [] };
+      };
+
+      mockExecuteReadQuery.mockImplementation(mockListTables);
 
       await schemaManager.listTables();
       expect(mockExecuteReadQuery).toHaveBeenCalled();
@@ -42,9 +54,7 @@ describe("SchemaManager", () => {
 
       // Reset mock to verify it's called again
       mockExecuteReadQuery.mockClear();
-      mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ name: "users", type: "table" }],
-      } as QueryResult);
+      mockExecuteReadQuery.mockImplementation(mockListTables);
 
       await schemaManager.listTables();
       expect(mockExecuteReadQuery).toHaveBeenCalled();
@@ -54,45 +64,21 @@ describe("SchemaManager", () => {
   describe("listTables", () => {
     it("should list tables from sqlite_master", async () => {
       mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("SELECT name, type FROM sqlite_master")) {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
           return {
             rows: [
-              { name: "users", type: "table" },
-              { name: "products", type: "table" },
-            ],
+              { name: "users", type: "table", sql: "" },
+              { name: "products", type: "table", sql: "" }
+            ]
           };
         }
-        if (sql.includes('PRAGMA table_info("users")')) {
+        if (sql.includes("pragma_table_info")) {
           return {
             rows: [
-              {
-                name: "id",
-                type: "INTEGER",
-                notnull: 1,
-                pk: 1,
-                dflt_value: null,
-              },
-              {
-                name: "name",
-                type: "TEXT",
-                notnull: 0,
-                pk: 0,
-                dflt_value: null,
-              },
-            ],
-          };
-        }
-        if (sql.includes('PRAGMA table_info("products")')) {
-          return {
-            rows: [
-              {
-                name: "id",
-                type: "INTEGER",
-                notnull: 1,
-                pk: 1,
-                dflt_value: null,
-              },
-            ],
+              { tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null },
+              { tableName: "users", columnName: "name", dataType: "TEXT", notnull: 0, pk: 0, dflt_value: null },
+              { tableName: "products", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }
+            ]
           };
         }
         return { rows: [] };
@@ -106,26 +92,25 @@ describe("SchemaManager", () => {
     });
 
     it("should skip FTS5 virtual tables", async () => {
-      mockExecuteReadQuery.mockResolvedValueOnce({
-        rows: [
-          { name: "articles", type: "table" },
-          { name: "articles_fts", type: "table" }, // FTS5 virtual
-          { name: "articles_fts_config", type: "table" }, // FTS5 shadow
-        ],
-      } as QueryResult);
-
-      // Only articles is processed
-      mockExecuteReadQuery.mockResolvedValueOnce({
-        rows: [
-          {
-            name: "id",
-            type: "INTEGER",
-            notnull: 1,
-            pk: 1,
-            dflt_value: null,
-          },
-        ],
-      } as QueryResult);
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return {
+            rows: [
+              { name: "articles", type: "table", sql: "" },
+              { name: "articles_fts", type: "table", sql: "CREATE VIRTUAL TABLE articles_fts USING fts5" },
+              { name: "articles_fts_config", type: "table", sql: "" }
+            ]
+          };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return {
+            rows: [
+              { tableName: "articles", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }
+            ]
+          };
+        }
+        return { rows: [] };
+      });
 
       const tables = await schemaManager.listTables();
 
@@ -134,19 +119,15 @@ describe("SchemaManager", () => {
     });
 
     it("should use cache on subsequent calls", async () => {
-      mockExecuteReadQuery
-        .mockResolvedValueOnce({ rows: [{ name: "users", type: "table" }] })
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              name: "id",
-              type: "INTEGER",
-              notnull: 1,
-              pk: 1,
-              dflt_value: null,
-            },
-          ],
-        });
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        return { rows: [] };
+      });
 
       await schemaManager.listTables();
       const callCount = mockExecuteReadQuery.mock.calls.length;
@@ -197,10 +178,84 @@ describe("SchemaManager", () => {
       ).rejects.toThrowError("Table 'nonexistent' does not exist");
     });
 
-    it("should throw for invalid table name", async () => {
+    it("should throw for non-existent table with special characters", async () => {
+      mockExecuteReadQuery.mockResolvedValue({
+        rows: [],
+      } as QueryResult);
+
       await expect(
         schemaManager.describeTable("invalid-name!"),
-      ).rejects.toThrowError("Invalid table name");
+      ).rejects.toThrowError("Table 'invalid-name!' does not exist");
+    });
+
+    it("should filter out hidden === 1 internal columns while keeping generated columns", async () => {
+      mockExecuteReadQuery.mockResolvedValueOnce({
+        rows: [
+          {
+            name: "title",
+            type: "",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 0,
+          },
+          {
+            name: "fts_tbl",
+            type: "",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 1,
+          },
+          {
+            name: "rank",
+            type: "",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 1,
+          },
+          {
+            name: "gen_col",
+            type: "TEXT",
+            notnull: 0,
+            pk: 0,
+            dflt_value: null,
+            hidden: 2,
+          },
+        ],
+      } as QueryResult);
+
+      const tableInfo = await schemaManager.describeTable("fts_tbl");
+      expect(tableInfo.columns?.map((c) => c.name)).toEqual(["title", "gen_col"]);
+    });
+
+    it("should clear schema-qualified cache entries when clearTableCache is called", async () => {
+      mockExecuteReadQuery.mockResolvedValue({
+        rows: [
+          {
+            name: "id",
+            type: "INTEGER",
+            notnull: 1,
+            pk: 1,
+            dflt_value: null,
+            hidden: 0,
+          },
+        ],
+      } as QueryResult);
+
+      await schemaManager.describeTable('"temp"."test_users"');
+      const initialCalls = mockExecuteReadQuery.mock.calls.length;
+      expect(initialCalls).toBeGreaterThan(0);
+
+      // Cached call should not invoke executeReadQuery
+      await schemaManager.describeTable('"temp"."test_users"');
+      expect(mockExecuteReadQuery).toHaveBeenCalledTimes(initialCalls);
+
+      // After clearTableCache, should re-query
+      schemaManager.clearTableCache('"temp"."test_users"');
+      await schemaManager.describeTable('"temp"."test_users"');
+      expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(initialCalls);
     });
   });
 
@@ -210,24 +265,18 @@ describe("SchemaManager", () => {
         .mockResolvedValueOnce({
           rows: [
             {
-              name: "idx_users_email",
-              tbl_name: "users",
+              indexName: "idx_users_email",
+              tableName: "users",
               sql: "CREATE INDEX idx_users_email ON users(email)",
+              columnName: "email",
             },
             {
-              name: "idx_products_sku",
-              tbl_name: "products",
+              indexName: "idx_products_sku",
+              tableName: "products",
               sql: "CREATE UNIQUE INDEX idx_products_sku ON products(sku)",
+              columnName: "sku",
             },
           ],
-        } as QueryResult)
-        // PRAGMA index_info for idx_users_email
-        .mockResolvedValueOnce({
-          rows: [{ name: "email" }],
-        } as QueryResult)
-        // PRAGMA index_info for idx_products_sku
-        .mockResolvedValueOnce({
-          rows: [{ name: "sku" }],
         } as QueryResult);
 
       const indexes = await schemaManager.getAllIndexes();
@@ -241,7 +290,7 @@ describe("SchemaManager", () => {
 
     it("should use cache on subsequent calls", async () => {
       mockExecuteReadQuery.mockResolvedValue({
-        rows: [{ name: "idx_test", tbl_name: "test", sql: "CREATE INDEX..." }],
+        rows: [{ indexName: "idx_test", tableName: "test", sql: "CREATE INDEX...", columnName: "col" }],
       });
 
       await schemaManager.getAllIndexes();
@@ -257,15 +306,15 @@ describe("SchemaManager", () => {
       mockExecuteReadQuery
         .mockResolvedValueOnce({
           rows: [
-            { name: "idx_users_email", tbl_name: "users", sql: "CREATE INDEX" },
+            { indexName: "idx_users_email", tableName: "users", sql: "CREATE INDEX", columnName: "email" },
             {
-              name: "idx_products_sku",
-              tbl_name: "products",
+              indexName: "idx_products_sku",
+              tableName: "products",
               sql: "CREATE INDEX",
+              columnName: "sku",
             },
           ],
-        })
-        .mockResolvedValue({ rows: [{ name: "col" }] });
+        });
 
       const indexes = await schemaManager.getTableIndexes("users");
 
@@ -276,28 +325,18 @@ describe("SchemaManager", () => {
 
   describe("getSchema", () => {
     it("should return full schema with tables and indexes", async () => {
-      mockExecuteReadQuery
-        // listTables query
-        .mockResolvedValueOnce({
-          rows: [{ name: "users", type: "table" }],
-        })
-        // PRAGMA table_info
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              name: "id",
-              type: "INTEGER",
-              notnull: 1,
-              pk: 1,
-              dflt_value: null,
-            },
-          ],
-        })
-        // getAllIndexes query
-        .mockResolvedValueOnce({
-          rows: [{ name: "idx_users", tbl_name: "users", sql: "CREATE INDEX" }],
-        })
-        .mockResolvedValueOnce({ rows: [{ name: "id" }] });
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "users", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        if (sql.includes("pragma_index_info")) {
+          return { rows: [{ indexName: "idx_users", tableName: "users", sql: "CREATE INDEX", columnName: "id" }] };
+        }
+        return { rows: [] };
+      });
 
       const schema = await schemaManager.getSchema();
 
@@ -308,81 +347,111 @@ describe("SchemaManager", () => {
 
   describe("cache expiration", () => {
     it("should expire and re-fetch cache after TTL", async () => {
-      const originalDateNow = Date.now;
       let currentTime = 1000000;
 
       // Mock Date.now
       vi.spyOn(Date, "now").mockImplementation(() => currentTime);
+      try {
+        mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+          if (sql.includes("WHERE type IN ('table', 'view')")) {
+            return { rows: [{ name: "users", type: "table", sql: "" }] };
+          }
+          if (sql.includes("pragma_table_info")) {
+            return { rows: [{ tableName: "users", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+          }
+          return { rows: [] };
+        });
 
-      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
-        if (sql.includes("SELECT name, type FROM sqlite_master")) {
-          return { rows: [{ name: "users", type: "table" }] };
+        // First call - populates cache
+        await schemaManager.listTables();
+        const callCount1 = mockExecuteReadQuery.mock.calls.length;
+        expect(callCount1).toBeGreaterThan(0);
+
+        // Second call within TTL - uses cache
+        mockExecuteReadQuery.mockClear();
+        await schemaManager.listTables();
+        expect(mockExecuteReadQuery).not.toHaveBeenCalled();
+
+        // Advance time past TTL (default is 30000ms)
+        currentTime += 31000;
+
+        const cacheBefore = metrics.getCacheSnapshot();
+        // Third call after TTL - re-fetches and records both eviction and miss
+        const callCount2 = mockExecuteReadQuery.mock.calls.length;
+        await schemaManager.listTables();
+        expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(
+          callCount2,
+        );
+        const cacheAfter = metrics.getCacheSnapshot();
+        expect(cacheAfter.evictions).toBeGreaterThanOrEqual(cacheBefore.evictions + 1);
+        expect(cacheAfter.misses).toBeGreaterThanOrEqual(cacheBefore.misses + 1);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("guards METADATA_CACHE_TTL_MS parsing and expires immediately when TTL is 0", async () => {
+      expect(parseCacheTtlMs(undefined)).toBe(30000);
+      expect(parseCacheTtlMs("abc")).toBe(30000);
+      expect(parseCacheTtlMs("-5")).toBe(30000);
+      expect(parseCacheTtlMs("0")).toBe(0);
+
+      const prevTtl = process.env["METADATA_CACHE_TTL_MS"];
+      process.env["METADATA_CACHE_TTL_MS"] = "0";
+      try {
+        const zeroTtlManager = new SchemaManager({
+          executeReadQuery: mockExecuteReadQuery,
+        });
+        mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+          if (sql.includes("WHERE type IN ('table', 'view')")) {
+            return { rows: [{ name: "users", type: "table", sql: "" }] };
+          }
+          if (sql.includes("pragma_table_info")) {
+            return {
+              rows: [
+                {
+                  tableName: "users",
+                  columnName: "id",
+                  dataType: "INTEGER",
+                  notnull: 1,
+                  pk: 1,
+                  dflt_value: null,
+                },
+              ],
+            };
+          }
+          return { rows: [] };
+        });
+
+        await zeroTtlManager.listTables();
+        const firstCalls = mockExecuteReadQuery.mock.calls.length;
+        const cacheBefore = metrics.getCacheSnapshot();
+        await zeroTtlManager.listTables();
+        expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(firstCalls);
+        const cacheAfter = metrics.getCacheSnapshot();
+        expect(cacheAfter.evictions).toBeGreaterThanOrEqual(cacheBefore.evictions + 1);
+        expect(cacheAfter.misses).toBeGreaterThanOrEqual(cacheBefore.misses + 1);
+      } finally {
+        if (prevTtl === undefined) {
+          delete process.env["METADATA_CACHE_TTL_MS"];
+        } else {
+          process.env["METADATA_CACHE_TTL_MS"] = prevTtl;
         }
-        if (sql.includes('PRAGMA table_info("users")')) {
-          return {
-            rows: [
-              {
-                name: "id",
-                type: "INTEGER",
-                notnull: 1,
-                pk: 1,
-                dflt_value: null,
-              },
-            ],
-          };
-        }
-        return { rows: [] };
-      });
-
-      // First call - populates cache
-      await schemaManager.listTables();
-      const callCount1 = mockExecuteReadQuery.mock.calls.length;
-      expect(callCount1).toBeGreaterThan(0);
-
-      // Second call within TTL - uses cache
-      mockExecuteReadQuery.mockClear();
-      await schemaManager.listTables();
-      expect(mockExecuteReadQuery).not.toHaveBeenCalled();
-
-      // Advance time past TTL (default is 30000ms)
-      currentTime += 31000;
-
-      // Third call after TTL - re-fetches
-      const callCount2 = mockExecuteReadQuery.mock.calls.length;
-      await schemaManager.listTables();
-      expect(mockExecuteReadQuery.mock.calls.length).toBeGreaterThan(
-        callCount2,
-      );
-
-      // Restore
-      Date.now = originalDateNow;
-      vi.restoreAllMocks();
+      }
     });
   });
 
   describe("error handling", () => {
-    it("should skip table when describeTable fails", async () => {
-      mockExecuteReadQuery
-        .mockResolvedValueOnce({
-          rows: [
-            { name: "good_table", type: "table" },
-            { name: "bad_table", type: "table" },
-          ],
-        })
-        // good_table PRAGMA succeeds
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              name: "id",
-              type: "INTEGER",
-              notnull: 1,
-              pk: 1,
-              dflt_value: null,
-            },
-          ],
-        })
-        // bad_table PRAGMA fails
-        .mockRejectedValueOnce(new Error("PRAGMA failed"));
+    it("should list tables successfully", async () => {
+      mockExecuteReadQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes("WHERE type IN ('table', 'view')")) {
+          return { rows: [{ name: "good_table", type: "table", sql: "" }] };
+        }
+        if (sql.includes("pragma_table_info")) {
+          return { rows: [{ tableName: "good_table", columnName: "id", dataType: "INTEGER", notnull: 1, pk: 1, dflt_value: null }] };
+        }
+        return { rows: [] };
+      });
 
       const tables = await schemaManager.listTables();
       expect(tables.length).toBe(1);
@@ -406,16 +475,14 @@ describe("SchemaManager", () => {
       expect(tableInfo.rowCount).toBeUndefined();
     });
 
-    it("should return empty columns when PRAGMA index_info fails", async () => {
+    it("should handle missing columns (empty columns) from sqlite query", async () => {
       mockExecuteReadQuery
         // getAllIndexes query
         .mockResolvedValueOnce({
           rows: [
-            { name: "idx_test", tbl_name: "test", sql: "CREATE UNIQUE INDEX" },
+            { indexName: "idx_test", tableName: "test", sql: "CREATE UNIQUE INDEX", columnName: null },
           ],
-        })
-        // PRAGMA index_info fails
-        .mockRejectedValueOnce(new Error("PRAGMA index_info failed"));
+        });
 
       const indexes = await schemaManager.getAllIndexes();
       expect(indexes.length).toBe(1);

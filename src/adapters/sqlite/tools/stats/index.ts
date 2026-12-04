@@ -27,16 +27,27 @@ import {
   createHypothesisTool,
 } from "./inference/index.js";
 import {
-  createDetectAnomaliesTool,
-  createDetectBloatTool,
-} from "./anomaly-detection.js";
-import { createDetectSchemaRisksTool } from "./schema-risks.js";
+  createWindowRankTool,
+  createWindowLagLeadTool,
+  createWindowRowNumberTool,
+  createWindowRunningTotalTool,
+  createWindowMovingAvgTool,
+  createWindowNtileTool
+} from "./window.js";
+
+export interface StatsToolOptions {
+  /** Include WASM `sqlite_stats_window*` tools (default: true for WASM; Native uses `getWindowTools`). */
+  includeWindowTools?: boolean;
+}
 
 /**
  * Get all statistics tools
  */
-export function getStatsTools(adapter: SqliteAdapter): ToolDefinition[] {
-  return [
+export function getStatsTools(
+  adapter: SqliteAdapter,
+  options: StatsToolOptions = {},
+): ToolDefinition[] {
+  const tools: ToolDefinition[] = [
     createBasicStatsTool(adapter),
     createCountTool(adapter),
     createGroupByStatsTool(adapter),
@@ -51,11 +62,21 @@ export function getStatsTools(adapter: SqliteAdapter): ToolDefinition[] {
     createOutlierTool(adapter),
     createRegressionTool(adapter),
     createHypothesisTool(adapter),
-    // Anomaly detection suite
-    createDetectAnomaliesTool(adapter),
-    createDetectBloatTool(adapter),
-    createDetectSchemaRisksTool(adapter),
     // Sampling
     createSampleTool(adapter),
   ];
+
+  if (options.includeWindowTools !== false) {
+    tools.push(
+      // Window functions (WASM / fallback)
+      createWindowRankTool(adapter),
+      createWindowLagLeadTool(adapter),
+      createWindowRowNumberTool(adapter),
+      createWindowRunningTotalTool(adapter),
+      createWindowMovingAvgTool(adapter),
+      createWindowNtileTool(adapter),
+    );
+  }
+
+  return tools;
 }

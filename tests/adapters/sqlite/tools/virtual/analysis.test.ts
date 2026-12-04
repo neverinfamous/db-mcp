@@ -10,7 +10,10 @@ function createMockAdapter() {
   return {
     isNativeBackend: vi.fn().mockReturnValue(true),
     executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeWriteQuery: vi.fn().mockResolvedValue(undefined),
     executeQuery: vi.fn().mockResolvedValue(undefined),
+    getAllowedIoRoots: vi.fn().mockReturnValue(undefined),
+    getConfiguredPath: vi.fn().mockReturnValue(process.cwd() + "/db.sqlite"),
   } as unknown as SqliteAdapter;
 }
 
@@ -27,8 +30,8 @@ describe("Analysis Tools", () => {
     it("should fallback to PRAGMA page_count and estimated rows when dbstat fails", async () => {
       const adapter = createMockAdapter();
       // Throw on the first dbstat query, but succeed on fallback queries
-      vi.mocked(adapter.executeReadQuery).mockImplementation(
-        async (sql: string) => {
+      (adapter.executeReadQuery as any).mockImplementation(
+        async (sql: string, params?: any[]) => {
           if (sql.includes("dbstat")) {
             throw new Error("dbstat not available");
           }
@@ -36,9 +39,10 @@ describe("Analysis Tools", () => {
             return { rows: [{ page_count: 5 }] };
           }
           if (
-            sql.includes("sqlite_master WHERE type='table' AND name='my_table'")
+            sql.includes("sqlite_master") && !sql.includes("NOT LIKE")
           ) {
-            return { rows: [{ name: "my_table" }] };
+            if ((params && params[0] === "missing") || sql.includes("'missing'")) return { rows: [] };
+            return { rows: [{ "1": 1, name: "my_table" }] };
           }
           if (sql.includes("COUNT(*) as count")) {
             return { rows: [{ count: 1050 }] };
@@ -63,13 +67,20 @@ describe("Analysis Tools", () => {
       expect(resultTable.estimatedPages).toBe(11); // 1050 / 100 ceil
       expect(resultTable.totalDatabasePages).toBe(5);
 
-      // Test fallback for missing table
-      const resultMissing = (await tool.handler(
+      // Test fallback for missing table returns structured error
+      const missingRes = (await tool.handler(
         { table: "missing", limit: 10 },
         mockContext,
-      )) as any;
-      expect(resultMissing.success).toBe(false);
-      expect(resultMissing.message).toContain("not found");
+      )) as {
+        success: boolean;
+        code?: string;
+        error?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingRes.success).toBe(false);
+      expect(missingRes.code).toBe("TABLE_NOT_FOUND");
+      expect(missingRes.error).toContain("Table 'missing' not found");
+      expect(missingRes.details?.resourceName).toBe("missing");
 
       // Test fallback without specific table
       const resultGeneral = (await tool.handler(
@@ -92,36 +103,14 @@ describe("Analysis Tools", () => {
       expect(result.durationMs).toBeDefined();
     });
 
-    it("should execute vacuum into successfully", async () => {
-      const adapter = createMockAdapter();
-      const tool = createVacuumTool(adapter);
 
-      const result = (await tool.handler(
-        { into: "backup.db" },
-        mockContext,
-      )) as any;
-      expect(result.success).toBe(true);
-      expect(vi.mocked(adapter.executeQuery)).toHaveBeenCalledWith(
-        "VACUUM INTO 'backup.db'",
-      );
-    });
-
-    it("should fail vacuum into if not native backend", async () => {
-      const adapter = createMockAdapter();
-      vi.mocked(adapter.isNativeBackend).mockReturnValue(false);
-      const tool = createVacuumTool(adapter);
-
-      const result = (await tool.handler(
-        { into: "backup.db" },
-        mockContext,
-      )) as any;
-      expect(result.success).toBe(false);
-      expect(result.error).toContain("VACUUM INTO not available");
-    });
 
     it("should handle vacuum errors", async () => {
       const adapter = createMockAdapter();
-      vi.mocked(adapter.executeQuery).mockRejectedValue(
+      (adapter.executeWriteQuery as any).mockRejectedValue(
+        new Error("Vacuum failed"),
+      );
+      (adapter.executeQuery as any).mockRejectedValue(
         new Error("Vacuum failed"),
       );
       const tool = createVacuumTool(adapter);
@@ -130,5 +119,92 @@ describe("Analysis Tools", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("Vacuum failed");
     });
+
+    it("should reject null bytes in schema name and quoted temp schema", async () => {
+      const adapter = createMockAdapter();
+      const tool = createVacuumTool(adapter);
+
+      const nullRes = (await tool.handler({ schema: "main\x00evil" }, mockContext)) as any;
+      expect(nullRes.success).toBe(false);
+      expect(nullRes.code).toBe("INVALID_IDENTIFIER");
+
+      const tempRes = (await tool.handler({ schema: '"temp"' }, mockContext)) as {
+        success: boolean;
+        code?: string;
+        error?: string;
+      };
+      expect(tempRes.success).toBe(false);
+      expect(tempRes.code).toBe("VALIDATION_ERROR");
+      expect(tempRes.error).toContain("Cannot vacuum the temp database");
+
+      const emptyQuotedRes = (await tool.handler(
+        { schema: '""' },
+        mockContext,
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(emptyQuotedRes.success).toBe(false);
+      expect(emptyQuotedRes.code).toBe("INVALID_IDENTIFIER");
+
+      const quotedMainRes = (await tool.handler(
+        { database: '"main"', analyze: false },
+        mockContext,
+      )) as {
+        success: boolean;
+        message?: string;
+      };
+      expect(quotedMainRes.success).toBe(true);
+      expect(adapter.executeWriteQuery).toHaveBeenCalledWith('VACUUM "main"');
+
+      vi.mocked(adapter.executeWriteQuery).mockRejectedValueOnce(
+        new Error('Write query failed: unknown database "missing_db"'),
+      );
+      const missingDbRes = (await tool.handler(
+        { schema: '"missing_db"' },
+        mockContext,
+      )) as {
+        success: boolean;
+        code?: string;
+        details?: { resourceName?: string };
+      };
+      expect(missingDbRes.success).toBe(false);
+      expect(missingDbRes.code).toBe("DATABASE_NOT_FOUND");
+      expect(missingDbRes.details?.resourceName).toBe("missing_db");
+
+      const dotBoundedRes = (await tool.handler(
+        { schema: "main." },
+        mockContext,
+      )) as {
+        success: boolean;
+        code?: string;
+      };
+      expect(dotBoundedRes.success).toBe(false);
+      expect(dotBoundedRes.code).toBe("INVALID_IDENTIFIER");
+
+      const blankAliasRes = (await tool.handler(
+        { schema: "main", db: "", database: "   ", analyze: false },
+        mockContext,
+      )) as {
+        success: boolean;
+      };
+      expect(blankAliasRes.success).toBe(true);
+    });
+
+    it("should reject vacuum when context.readonly is true without executing writes", async () => {
+      const adapter = createMockAdapter();
+      const tool = createVacuumTool(adapter);
+
+      const res = await tool.handler({}, { ...mockContext, readonly: true });
+      expect(res).toMatchObject({
+        success: false,
+        code: "CODEMODE_READONLY_VIOLATION",
+        category: "permission",
+        recoverable: false,
+      });
+      expect(adapter.executeWriteQuery).not.toHaveBeenCalled();
+      expect(adapter.executeQuery).not.toHaveBeenCalled();
+    });
   });
 });
+

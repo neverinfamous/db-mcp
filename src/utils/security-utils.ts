@@ -7,10 +7,12 @@ import {
   sep,
   parse as pathParse,
 } from "node:path";
-import { realpathSync, existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { DbMcpError } from "./errors/base.js";
 import { ErrorCategory } from "./errors/categories.js";
 import { ConfigurationError } from "./errors/classes.js";
+import { logger } from "./logger/index.js";
+import { getUnsafeWin32PathReason, resolveRealpath } from "./validate-path.js";
 
 /**
  * Thrown when a path validation fails the security boundaries.
@@ -22,6 +24,128 @@ export class IoPathError extends DbMcpError {
       recoverable: false,
     });
     this.name = "IoPathError";
+  }
+}
+
+const VALID_IO_EXTENSIONS = [
+  ".db",
+  ".sqlite",
+  ".sqlite3",
+  ".sql",
+  ".csv",
+  ".tsv",
+];
+
+function assertValidIoPathSyntax(
+  targetPath: string,
+  validateExtension: boolean,
+): void {
+  if (targetPath.includes("\x00")) {
+    throw new IoPathError("Security: path must not contain null bytes.");
+  }
+
+  if (targetPath.startsWith("file:") || targetPath.includes("?")) {
+    throw new IoPathError(
+      "Security: SQLite URIs and query parameters are not allowed.",
+    );
+  }
+
+  const unsafeWin32Reason = getUnsafeWin32PathReason(targetPath);
+  if (unsafeWin32Reason !== undefined) {
+    throw new IoPathError(unsafeWin32Reason);
+  }
+
+  const segments = targetPath.replace(/\\/g, "/").split("/");
+  if (segments.some((s) => s === "..")) {
+    throw new IoPathError("Security: Path traversal (..) detected.");
+  }
+
+  const base = segments[segments.length - 1];
+  if (!base) {
+    throw new IoPathError("Security: Invalid path structure.");
+  }
+  if (base.startsWith(".")) {
+    throw new IoPathError("Security: Cannot access hidden files or dotfiles.");
+  }
+
+  if (
+    validateExtension &&
+    !VALID_IO_EXTENSIONS.some((ext) => base.toLowerCase().endsWith(ext))
+  ) {
+    throw new IoPathError(
+      `Security: Invalid file extension. Allowed extensions are: ${VALID_IO_EXTENSIONS.join(", ")}`,
+    );
+  }
+}
+
+function resolveIterativeRealpath(resolved: string): string {
+  let currentDir = resolved;
+  let existingRealPath = "";
+
+  while (currentDir !== pathParse(currentDir).root) {
+    try {
+      existingRealPath = resolveRealpath(currentDir);
+      break;
+    } catch {
+      currentDir = dirname(currentDir);
+    }
+  }
+
+  if (!existingRealPath) {
+    try {
+      existingRealPath = resolveRealpath(currentDir);
+    } catch {
+      existingRealPath = currentDir;
+    }
+  }
+
+  const remainder = relative(currentDir, resolved);
+  return remainder ? join(existingRealPath, remainder) : existingRealPath;
+}
+
+function assertWithinIoRoots(
+  finalTargetPath: string,
+  targetPath: string,
+  allowedRoots: string[],
+): void {
+  if (allowedRoots.length === 0) {
+    throw new IoPathError(
+      "No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths to enable filesystem operations.",
+    );
+  }
+
+  const safeRoots = allowedRoots.map((root) => {
+    try {
+      return resolveRealpath(resolve(root));
+    } catch {
+      return resolve(root);
+    }
+  });
+
+  const matchingRels: string[] = [];
+  for (const root of safeRoots) {
+    let rel = relative(root, finalTargetPath);
+    if (isAbsolute(rel) && process.platform === "win32") {
+      rel = relative(root.toLowerCase(), finalTargetPath.toLowerCase());
+    }
+    if (rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel)) {
+      matchingRels.push(rel);
+    }
+  }
+
+  if (matchingRels.length === 0) {
+    throw new IoPathError(
+      `Directory path escapes allowed sandbox boundaries: ${targetPath}`,
+    );
+  }
+
+  const hasNonHiddenRootPath = matchingRels.some(
+    (rel) => !rel.split(/[\\/]/).some((segment) => segment.startsWith(".")),
+  );
+  if (!hasNonHiddenRootPath) {
+    throw new IoPathError(
+      "Security: Cannot access hidden files or directories.",
+    );
   }
 }
 
@@ -41,107 +165,12 @@ export function assertSafeIoPath(
   allowedRoots: string[],
   validateExtension = true,
 ): void {
-  // 1. Initial basic check for null bytes, schemes, traversal strings
-  if (targetPath.includes("\x00")) {
-    throw new IoPathError("Security: path must not contain null bytes.");
-  }
+  assertValidIoPathSyntax(targetPath, validateExtension);
 
-  if (targetPath.startsWith("file:") || targetPath.includes("?")) {
-    throw new IoPathError(
-      "Security: SQLite URIs and query parameters are not allowed.",
-    );
-  }
-
-  const normalized = targetPath.replace(/\\/g, "/");
-  const segments = normalized.split("/");
-  if (segments.some((s) => s === "..")) {
-    throw new IoPathError("Security: Path traversal (..) detected.");
-  }
-
-  const base = segments[segments.length - 1];
-  if (!base) {
-    throw new IoPathError("Security: Invalid path structure.");
-  }
-
-  if (base.startsWith(".")) {
-    throw new IoPathError("Security: Cannot access hidden files or dotfiles.");
-  }
-
-  if (validateExtension) {
-    const validExtensions = [
-      ".db",
-      ".sqlite",
-      ".sqlite3",
-      ".sql",
-      ".csv",
-      ".tsv",
-    ];
-    const hasValidExt = validExtensions.some((ext) =>
-      base.toLowerCase().endsWith(ext),
-    );
-    if (!hasValidExt) {
-      throw new IoPathError(
-        `Security: Invalid file extension. Allowed extensions are: ${validExtensions.join(", ")}`,
-      );
-    }
-  }
-
-  // 2. Resolve realpath iteratively to defeat symlink traversal
   const resolved = resolve(targetPath);
-  let currentDir = resolved;
-  let existingRealPath = "";
+  const finalTargetPath = resolveIterativeRealpath(resolved);
+  assertWithinIoRoots(finalTargetPath, targetPath, allowedRoots);
 
-  while (currentDir !== pathParse(currentDir).root) {
-    try {
-      existingRealPath = realpathSync(currentDir);
-      break;
-    } catch {
-      currentDir = dirname(currentDir);
-    }
-  }
-
-  if (!existingRealPath) {
-    try {
-      existingRealPath = realpathSync(currentDir); // root resolution
-    } catch {
-      existingRealPath = currentDir;
-    }
-  }
-
-  const remainder = relative(currentDir, resolved);
-  const finalTargetPath = remainder
-    ? join(existingRealPath, remainder)
-    : existingRealPath;
-
-  // 3. Define safe boundaries
-  if (allowedRoots.length === 0) {
-    throw new IoPathError(
-      "No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths to enable filesystem operations.",
-    );
-  }
-
-  const safeRoots: string[] = [];
-  for (const root of allowedRoots) {
-    try {
-      safeRoots.push(realpathSync(resolve(root)));
-    } catch {
-      safeRoots.push(resolve(root));
-    }
-  }
-
-  // 4. Verify target is within at least one root
-  const isAllowed = safeRoots.some((root) => {
-    const rel = relative(root, finalTargetPath);
-    return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
-  });
-
-  if (!isAllowed) {
-    throw new IoPathError(
-      `Directory path escapes allowed sandbox boundaries: ${targetPath}`,
-    );
-  }
-
-  // 5. Ensure the target file itself is not a symlink (if it exists)
   let isSymlink = false;
   try {
     const stats = lstatSync(resolved);
@@ -187,7 +216,7 @@ export function parseAllowedIoRoots(
         Array.isArray(parsed) &&
         parsed.every((p) => typeof p === "string" && isAbsolute(p))
       ) {
-        paths = parsed as string[];
+        paths = parsed.filter((p): p is string => typeof p === "string");
       } else {
         throw new ConfigurationError("Must be an array of absolute paths");
       }
@@ -215,7 +244,7 @@ export function parseAllowedIoRoots(
   for (const p of paths) {
     try {
       if (!existsSync(p)) {
-        console.warn(`\n[WARN] ALLOWED_IO_ROOTS path does not exist: ${p}\n`);
+        logger.warning(`ALLOWED_IO_ROOTS path does not exist: ${p}`);
       }
     } catch {
       // ignore
@@ -224,3 +253,7 @@ export function parseAllowedIoRoots(
 
   return paths;
 }
+
+
+export { sanitizePromptInjection } from "./prompt-injection.js";
+

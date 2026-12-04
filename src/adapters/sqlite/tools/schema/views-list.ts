@@ -1,0 +1,260 @@
+/**
+ * List Views Tool
+ */
+
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import {
+  parseTableReference,
+  quoteSingleIdentifier,
+  needsQuoting,
+  unquoteIdentifier,
+} from "../../../../utils/identifiers.js";
+import {
+  formatHandlerError,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  ListViewsOutputSchema,
+  ListViewsSchema,
+  ListViewsValidationSchema,
+  ListViewsCodeModeValidationSchema,
+} from "../../schemas/schema.js";
+import {
+  isSpatialiteSystemView,
+  matchSqlWildcard,
+} from "./system-filters.js";
+import {
+  getMasterTableForSchema,
+  resolveListViewsScope,
+} from "./view-helpers.js";
+
+interface ListedViewEntry {
+  name: string;
+  sql: string | null;
+  _schemaName: string;
+  _raw: string;
+  _bareName: string;
+  _schemaRaw: string;
+  _schemaFormatted: string;
+}
+
+function mapViewRowsToEntries(
+  rows: Record<string, unknown>[],
+): ListedViewEntry[] {
+  return rows.map((row) => {
+    const schemaName =
+      typeof row["schema_name"] === "string" ? row["schema_name"] : "main";
+    const rawName = typeof row["name"] === "string" ? row["name"] : "";
+    const formattedSchema =
+      schemaName.length > 0 &&
+      schemaName.toLowerCase() !== "temp" &&
+      (schemaName.includes(".") || needsQuoting(schemaName))
+        ? quoteSingleIdentifier(schemaName)
+        : schemaName;
+    const formattedName =
+      rawName.length === 0
+        ? '""'
+        : rawName.includes(".") || needsQuoting(rawName)
+          ? quoteSingleIdentifier(rawName)
+          : rawName;
+
+    return {
+      name:
+        schemaName === "main"
+          ? formattedName
+          : `${formattedSchema}.${formattedName}`,
+      sql: typeof row["sql"] === "string" ? row["sql"] : null,
+      _schemaName: schemaName,
+      _raw: schemaName === "main" ? rawName : `${schemaName}.${rawName}`,
+      _bareName: rawName,
+      _schemaRaw: `${schemaName}.${rawName}`,
+      _schemaFormatted: `${formattedSchema}.${formattedName}`,
+    };
+  });
+}
+
+function addQualifiedCandidatePatterns(
+  candidatePatterns: Set<string>,
+  patSource: string,
+): void {
+  try {
+    const parsedPat = parseTableReference(patSource);
+    if (
+      parsedPat.schema === undefined ||
+      parsedPat.schema.length === 0 ||
+      parsedPat.table.length === 0
+    ) {
+      return;
+    }
+    candidatePatterns.add(`${parsedPat.schema}.${parsedPat.table}`);
+    const cleanPatSchema = unquoteIdentifier(parsedPat.schema.trim()).trim();
+    const cleanPatTable = unquoteIdentifier(parsedPat.table.trim()).trim();
+    if (cleanPatSchema.length > 0 && cleanPatTable.length > 0) {
+      candidatePatterns.add(`${cleanPatSchema}.${cleanPatTable}`);
+    }
+  } catch {
+    // ignore unparseable pattern
+  }
+}
+
+function filterViewsByPattern(
+  views: ListedViewEntry[],
+  effectivePattern: string,
+  hasExplicitSchema: boolean,
+  dbNames: string[],
+  isCodeMode: boolean,
+): ListedViewEntry[] {
+  const trimmedPattern = effectivePattern.trim();
+  const candidatePatterns = new Set<string>([effectivePattern]);
+  if (trimmedPattern.length > 0) {
+    candidatePatterns.add(trimmedPattern);
+    const unquotedPat = unquoteIdentifier(trimmedPattern);
+    if (unquotedPat.length > 0) {
+      candidatePatterns.add(unquotedPat);
+    }
+    addQualifiedCandidatePatterns(candidatePatterns, trimmedPattern);
+    addQualifiedCandidatePatterns(candidatePatterns, unquotedPat);
+  }
+
+  const matchers = Array.from(candidatePatterns).map((pat) => {
+    if (pat.includes("%") || pat.includes("_") || pat.includes("*")) {
+      return (v: ListedViewEntry) =>
+        matchSqlWildcard(v.name, pat) ||
+        matchSqlWildcard(v._raw, pat) ||
+        matchSqlWildcard(v._bareName, pat) ||
+        matchSqlWildcard(v._schemaRaw, pat) ||
+        matchSqlWildcard(v._schemaFormatted, pat);
+    }
+    const term = pat.toLowerCase();
+    return (v: ListedViewEntry) =>
+      v.name.toLowerCase() === term ||
+      v._raw.toLowerCase() === term ||
+      v._bareName.toLowerCase() === term ||
+      v._schemaRaw.toLowerCase() === term ||
+      v._schemaFormatted.toLowerCase() === term;
+  });
+
+  const matchedViews = views.filter((v) => matchers.some((m) => m(v)));
+  if (isCodeMode && matchedViews.length === 0 && !hasExplicitSchema) {
+    const unquotedPat = unquoteIdentifier(trimmedPattern).trim();
+    const parsedPat = parseTableReference(trimmedPattern);
+    const matchedDb =
+      parsedPat.schema === undefined
+        ? dbNames.find((n) => n.toLowerCase() === unquotedPat.toLowerCase())
+        : undefined;
+    if (matchedDb !== undefined) {
+      return views.filter(
+        (v) => v._schemaName.toLowerCase() === matchedDb.toLowerCase(),
+      );
+    }
+  }
+  return matchedViews;
+}
+
+async function handleListViews(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<unknown> {
+  const isCodeMode = context.isCodeMode === true;
+  try {
+    // [INVARIANT] Gate Code Mode positional/container/swapping/snake_case/coercion
+    // heuristics behind context.isCodeMode === true so direct MCP calls validate literally.
+    const input = isCodeMode
+      ? ListViewsCodeModeValidationSchema.parse(params)
+      : ListViewsValidationSchema.parse(params);
+    if (input.pattern?.includes("\x00")) {
+      return {
+        ...formatHandlerError(
+          new ValidationError(
+            "Invalid pattern: pattern cannot contain null bytes",
+            "VALIDATION_ERROR",
+          ),
+        ),
+        count: 0,
+        views: [],
+      };
+    }
+
+    const { dbNames, effectivePattern } = await resolveListViewsScope(
+      adapter,
+      input.schema,
+      input.pattern,
+      isCodeMode,
+    );
+
+    const unionParts = dbNames.map((dbName) => {
+      const master = getMasterTableForSchema(dbName);
+      const schemaLabel =
+        dbName.toLowerCase() === "temp"
+          ? "temp"
+          : dbName.toLowerCase() === "main"
+            ? "main"
+            : dbName.replace(/'/g, "''");
+      return `SELECT '${schemaLabel}' as schema_name, name, sql FROM ${master} WHERE type = 'view'`;
+    });
+
+    const sql = `SELECT schema_name, name, sql FROM (\n  ${unionParts.join("\n  UNION ALL\n  ")}\n) ORDER BY schema_name, name`;
+    const result = await adapter.executeQuery(sql, []);
+    let views = mapViewRowsToEntries(result.rows ?? []);
+
+    if (input.excludeSystemViews) {
+      views = views.filter(
+        (v) =>
+          !v._bareName.toLowerCase().startsWith("sqlite_") &&
+          !v._bareName.toLowerCase().startsWith("_mcp_") &&
+          !isSpatialiteSystemView(v._bareName) &&
+          !isSpatialiteSystemView(v.name),
+      );
+    }
+
+    if (effectivePattern) {
+      views = filterViewsByPattern(
+        views,
+        effectivePattern,
+        input.schema !== undefined,
+        dbNames,
+        isCodeMode,
+      );
+    }
+
+    const totalCount = views.length;
+    const offset = input.offset ?? 0;
+    const limit = input.limit ?? 100;
+    views = views.slice(offset, offset + limit);
+
+    return {
+      success: true,
+      count: totalCount,
+      views: views.map(({ name, sql }) => ({ name, sql })),
+    };
+  } catch (error: unknown) {
+    return {
+      ...formatHandlerError(error),
+      count: 0,
+      views: [],
+    };
+  }
+}
+
+/**
+ * List views
+ */
+export function createListViewsTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_list_views",
+    description: "List all views in the database.",
+    group: "schema",
+    inputSchema: ListViewsSchema,
+    outputSchema: ListViewsOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("List Views"),
+    handler: (params: unknown, context: RequestContext) =>
+      handleListViews(adapter, params, context),
+  };
+}

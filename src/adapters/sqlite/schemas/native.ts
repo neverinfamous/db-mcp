@@ -1,12 +1,8 @@
-/**
- * Transaction and Window Function Tool Output Schemas (Native only)
- */
-
 import { z } from "zod";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 
 // =============================================================================
-// Transaction Tool Output Schemas (7 tools - Native only)
+// Transaction Tool Output Schemas (8 tools - Native only)
 // =============================================================================
 
 /**
@@ -136,11 +132,14 @@ export const WindowRowNumberOutputSchema = z
 /**
  * Result item with rank values
  */
+const RankValueSchema = z.union([z.number(), z.string(), z.null()]).optional();
+
 const RankResultSchema = z
   .object({
-    rank: z.number().optional(),
-    dense_rank: z.number().optional(),
-    percent_rank: z.number().optional(),
+    rank: RankValueSchema,
+    dense_rank: RankValueSchema,
+    percent_rank: RankValueSchema,
+    cume_dist: RankValueSchema,
   })
   .loose();
 
@@ -186,7 +185,7 @@ export const WindowLagLeadOutputSchema = z
  */
 const RunningTotalResultSchema = z
   .object({
-    running_total: z.number(),
+    running_total: z.union([z.number(), z.string(), z.null()]),
   })
   .loose();
 
@@ -208,7 +207,7 @@ export const WindowRunningTotalOutputSchema = z
  */
 const MovingAvgResultSchema = z
   .object({
-    moving_avg: z.number(),
+    moving_avg: z.union([z.number(), z.string(), z.null()]),
   })
   .loose();
 
@@ -220,6 +219,8 @@ export const WindowMovingAvgOutputSchema = z
     success: z.boolean(),
     valueColumn: z.string().optional(),
     windowSize: z.number().optional(),
+    preceding: z.number().optional(),
+    following: z.number().optional(),
     rowCount: z.number().optional(),
     rows: z.array(MovingAvgResultSchema).optional(),
     hint: z.string().optional(),

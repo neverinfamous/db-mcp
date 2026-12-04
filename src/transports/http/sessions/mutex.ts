@@ -6,7 +6,10 @@ export class Mutex {
     return new Promise((resolve) => {
       const lock = (): void => {
         this.locked = true;
+        let released = false;
         resolve(() => {
+          if (released) return;
+          released = true;
           this.locked = false;
           if (this.queue.length > 0) {
             const next = this.queue.shift();

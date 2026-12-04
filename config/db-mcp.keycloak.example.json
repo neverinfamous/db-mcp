@@ -1,6 +1,6 @@
 {
   "name": "db-mcp",
-  "version": "1.0.0",
+  "version": "6.0.0",
   "transport": "http",
   "port": 3000,
   "oauth": {
@@ -12,11 +12,12 @@
     "clockTolerance": 60,
     "publicPaths": ["/health", "/.well-known/*"]
   },
-  "databases": {
-    "demo": {
+  "databases": [
+    {
       "type": "sqlite",
-      "path": "./data/demo.db"
+      "connectionString": "/app/data/demo.db"
     }
-  },
+  ],
+  "allowedIoRoots": ["/app/data"],
   "toolFilter": "core,monitoring"
 }

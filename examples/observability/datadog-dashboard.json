@@ -1,0 +1,512 @@
+{
+  "title": "db-mcp Overview",
+  "description": "Self-contained observability dashboard for db-mcp — tool performance, token analytics, cache health, and Node.js runtime.",
+  "layout_type": "ordered",
+  "reflow_type": "fixed",
+  "notify_list": [],
+  "template_variables": [
+    {
+      "name": "tool",
+      "prefix": "tool",
+      "default": "*",
+      "available_values": []
+    }
+  ],
+  "widgets": [
+    {
+      "id": 1,
+      "definition": {
+        "type": "note",
+        "content": "## 🔧 Tool Performance",
+        "background_color": "vivid_blue",
+        "font_size": "18",
+        "text_align": "left",
+        "vertical_align": "center",
+        "show_tick": false,
+        "tick_pos": "50%",
+        "tick_edge": "bottom",
+        "has_padding": true
+      },
+      "layout": { "x": 0, "y": 0, "width": 12, "height": 1 }
+    },
+    {
+      "id": 2,
+      "definition": {
+        "title": "Tool Call Rate",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "min", "max", "value", "sum"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "formula": "query1" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_tool_calls.count{$tool} by {tool}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 1, "width": 6, "height": 3 }
+    },
+    {
+      "id": 3,
+      "definition": {
+        "title": "Tool Error Rate",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "min", "max", "value", "sum"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "formula": "query1" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_tool_errors.count{$tool} by {tool}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "warm",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 1, "width": 6, "height": 3 }
+    },
+    {
+      "id": 4,
+      "definition": {
+        "title": "Latency Percentiles (P50 / P95 / P99 ms)",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "min", "max", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "P50", "formula": "p50" },
+              { "alias": "P95", "formula": "p95" },
+              { "alias": "P99", "formula": "p99" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "p50",
+                "query": "avg:db_mcp.db_mcp_tool_latency_ms_p50{$tool} by {tool}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "p95",
+                "query": "avg:db_mcp.db_mcp_tool_latency_ms_p95{$tool} by {tool}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "p99",
+                "query": "avg:db_mcp.db_mcp_tool_latency_ms_p99{$tool} by {tool}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ],
+        "markers": [
+          {
+            "value": "y = 1000",
+            "display_type": "error dashed",
+            "label": "1s SLO"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 4, "width": 6, "height": 3 }
+    },
+    {
+      "id": 5,
+      "definition": {
+        "title": "Success Rate",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "(1 - (default_zero(errors) / (default_zero(calls) + 0.0000001))) * 100"
+              }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "calls",
+                "query": "sum:db_mcp.db_mcp_tool_calls.count{$tool}.as_count()",
+                "aggregator": "sum"
+              },
+              {
+                "data_source": "metrics",
+                "name": "errors",
+                "query": "sum:db_mcp.db_mcp_tool_errors.count{$tool}.as_count()",
+                "aggregator": "sum"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              { "comparator": ">=", "value": 99, "palette": "white_on_green" },
+              { "comparator": ">=", "value": 95, "palette": "white_on_yellow" },
+              { "comparator": "<", "value": 95, "palette": "white_on_red" }
+            ]
+          }
+        ],
+        "autoscale": false,
+        "precision": 1,
+        "custom_unit": "%"
+      },
+      "layout": { "x": 6, "y": 4, "width": 3, "height": 3 }
+    },
+    {
+      "id": 6,
+      "definition": {
+        "title": "Uptime",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [{ "formula": "query1 / 3600" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "avg:db_mcp.db_mcp_uptime_seconds{*}",
+                "aggregator": "last"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "autoscale": false,
+        "precision": 1,
+        "custom_unit": "hrs"
+      },
+      "layout": { "x": 9, "y": 4, "width": 3, "height": 3 }
+    },
+    {
+      "id": 7,
+      "definition": {
+        "type": "note",
+        "content": "## 🪙 Token Analytics (gen_ai.*)",
+        "background_color": "vivid_purple",
+        "font_size": "18",
+        "text_align": "left",
+        "vertical_align": "center",
+        "show_tick": false,
+        "tick_pos": "50%",
+        "tick_edge": "bottom",
+        "has_padding": true
+      },
+      "layout": { "x": 0, "y": 7, "width": 12, "height": 1 }
+    },
+    {
+      "id": 8,
+      "definition": {
+        "title": "Token Usage (Input vs Output)",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "sum", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "Input Tokens", "formula": "query1" },
+              { "alias": "Output Tokens", "formula": "query2" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.gen_ai_usage_prompt_tokens.count{$tool} by {tool}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "sum:db_mcp.gen_ai_usage_completion_tokens.count{$tool} by {tool}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "purple",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 8, "width": 8, "height": 3 }
+    },
+    {
+      "id": 9,
+      "definition": {
+        "title": "Avg Tokens/Call",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [{ "formula": "default_zero(completion_tokens) / (default_zero(calls) + 0.0000001)" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "completion_tokens",
+                "query": "sum:db_mcp.gen_ai_usage_completion_tokens.count{$tool}.as_count()",
+                "aggregator": "sum"
+              },
+              {
+                "data_source": "metrics",
+                "name": "calls",
+                "query": "sum:db_mcp.db_mcp_tool_calls.count{$tool}.as_count()",
+                "aggregator": "sum"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "autoscale": true,
+        "precision": 0
+      },
+      "layout": { "x": 8, "y": 8, "width": 4, "height": 3 }
+    },
+    {
+      "id": 10,
+      "definition": {
+        "type": "note",
+        "content": "## ⚙️ Infrastructure",
+        "background_color": "vivid_green",
+        "font_size": "18",
+        "text_align": "left",
+        "vertical_align": "center",
+        "show_tick": false,
+        "tick_pos": "50%",
+        "tick_edge": "bottom",
+        "has_padding": true
+      },
+      "layout": { "x": 0, "y": 11, "width": 12, "height": 1 }
+    },
+    {
+      "id": 11,
+      "definition": {
+        "title": "Cache Hit Ratio",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [
+              {
+                "formula": "(default_zero(hits) / (default_zero(hits) + default_zero(misses) + 0.0000001)) * 100"
+              }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "hits",
+                "query": "sum:db_mcp.db_mcp_cache_hits.count{*}.as_count()",
+                "aggregator": "sum"
+              },
+              {
+                "data_source": "metrics",
+                "name": "misses",
+                "query": "sum:db_mcp.db_mcp_cache_misses.count{*}.as_count()",
+                "aggregator": "sum"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              { "comparator": ">=", "value": 80, "palette": "white_on_green" },
+              { "comparator": ">=", "value": 50, "palette": "white_on_yellow" },
+              { "comparator": "<", "value": 50, "palette": "white_on_red" }
+            ]
+          }
+        ],
+        "autoscale": false,
+        "precision": 1,
+        "custom_unit": "%"
+      },
+      "layout": { "x": 0, "y": 12, "width": 3, "height": 3 }
+    },
+    {
+      "id": 12,
+      "definition": {
+        "title": "HTTP Errors",
+        "title_size": "16",
+        "title_align": "left",
+        "type": "query_value",
+        "requests": [
+          {
+            "formulas": [{ "formula": "default_zero(query1)" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_http_errors.count{*}.as_count()",
+                "aggregator": "sum"
+              }
+            ],
+            "response_format": "scalar",
+            "conditional_formats": [
+              { "comparator": "<=", "value": 0, "palette": "white_on_green" },
+              { "comparator": ">", "value": 0, "palette": "white_on_red" }
+            ]
+          }
+        ],
+        "autoscale": true,
+        "precision": 0
+      },
+      "layout": { "x": 3, "y": 12, "width": 3, "height": 3 }
+    },
+    {
+      "id": 13,
+      "definition": {
+        "title": "Node.js Memory",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "min", "max", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "Heap Used", "formula": "query1" },
+              { "alias": "RSS", "formula": "query2" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "avg:db_mcp.nodejs_heap_size_used_bytes{*}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "avg:db_mcp.nodejs_rss_bytes{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "cool",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 12, "width": 6, "height": 3 }
+    },
+    {
+      "id": 14,
+      "definition": {
+        "title": "Cache Evictions & Items",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "Evictions", "formula": "query1" },
+              { "alias": "Cached Items", "formula": "query2" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_cache_evictions.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "avg:db_mcp.db_mcp_cache_items{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 15, "width": 6, "height": 3 }
+    },
+    {
+      "id": 15,
+      "definition": {
+        "title": "Node.js Active Handles",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": false,
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "alias": "Active Handles", "formula": "default_zero(query1)" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "avg:db_mcp.nodejs_active_handles_total{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 15, "width": 6, "height": 3 }
+    }
+  ]
+}

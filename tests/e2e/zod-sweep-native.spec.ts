@@ -31,7 +31,7 @@ async function assertZodHandlerError(baseURL: string, toolName: string) {
     // The response must be valid JSON (not a raw exception string)
     let parsed: Record<string, unknown>;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(text.replace(/[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/, '$1'));
     } catch {
       throw new Error(
         `${toolName}: raw MCP error, not structured JSON. Got: ${text.slice(0, 200)}`,
@@ -40,11 +40,11 @@ async function assertZodHandlerError(baseURL: string, toolName: string) {
 
     // Check: must be { success: false, error: "..." }
     expect(
-      parsed.success,
+      parsed['success'],
       `${toolName}: expected success: false, got: ${JSON.stringify(parsed, null, 2)}`,
     ).toBe(false);
     expect(
-      typeof parsed.error,
+      typeof parsed['error'],
       `${toolName}: missing error string in: ${JSON.stringify(parsed, null, 2)}`,
     ).toBe("string");
   } finally {
@@ -53,7 +53,7 @@ async function assertZodHandlerError(baseURL: string, toolName: string) {
 }
 
 // =============================================================================
-// FTS5 Group (4 tools with required params)
+// FTS5 Group (5 tools with required params)
 // =============================================================================
 
 test.describe("Zod Sweep Native: FTS5", () => {
@@ -62,6 +62,7 @@ test.describe("Zod Sweep Native: FTS5", () => {
     "sqlite_fts_search",
     "sqlite_fts_rebuild",
     "sqlite_fts_match_info",
+    "sqlite_fts_headline",
   ];
 
   for (const tool of tools) {

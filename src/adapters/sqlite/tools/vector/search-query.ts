@@ -1,0 +1,425 @@
+/**
+ * Vector Search Query Tool Implementation
+ *
+ * Similarity search (`sqlite_vector_search`) and vector column filtering helper.
+ */
+
+import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
+import { getVectorSelectExpression } from "./helpers.js";
+import {
+  resolveVectorConditions,
+  resolveVectorDatabaseNotFound,
+  verifyVectorColumnsExist,
+} from "./storage.js";
+import {
+  recoverUnsafeIntTextColumns,
+  projectSearchResultRow,
+} from "./get-helpers.js";
+import {
+  buildVectorScoreFn, resolveSearchReturnColumns, scoreVectorSearchRows,
+  resolveSearchTargetAndDims, resolveUnshadowedVectorRowid, type ScoredSearchEntry,
+} from "./search-query-helpers.js";
+import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers.js";
+import type {
+  ToolDefinition,
+  RequestContext,
+} from "../../../../types/index.js";
+import { readOnly } from "../../../../utils/annotations.js";
+import {
+  type ErrorResponse,
+  ValidationError,
+} from "../../../../utils/errors/index.js";
+import {
+  extractDirectExplicitVectorSchema,
+  extractExplicitVectorSchema,
+  unwrapVectorTupleOrMapParams,
+  VECTOR_SEARCH_ALIASES,
+  VectorSearchSchema,
+  VectorSearchValidationSchema,
+  VectorSearchDirectValidationSchema,
+  VectorSearchOutputSchema,
+} from "../../schemas/vector.js";
+
+/**
+ * Return a copy of `row` without the internal vector alias column and the
+ * user-facing vector column (matched case-insensitively, first match only).
+ */
+export function omitVectorColumns(
+  row: Record<string, unknown>,
+  vectorAlias: string,
+  vectorColumn: string,
+): Record<string, unknown> {
+  const expectedVectorCol = unquoteIdentifier(vectorColumn).toLowerCase();
+  const vectorKey = Object.keys(row).find(
+    (k) => k !== vectorAlias && k.toLowerCase() === expectedVectorCol,
+  );
+  return Object.fromEntries(
+    Object.entries(row).filter(([k]) => k !== vectorAlias && k !== vectorKey),
+  );
+}
+
+async function buildVectorSearchWhereClause(
+  adapter: SqliteAdapter,
+  resolvedTable: { safeTable: string; schema?: string; table: string },
+  tableExists: boolean,
+  input: ReturnType<typeof VectorSearchValidationSchema.parse>,
+  queryParams: unknown[],
+): Promise<string> {
+  if (!input.conditions && !input.whereClause) {
+    return "";
+  }
+  const normalizedConditions = input.conditions
+    ? await resolveVectorConditions(adapter, resolvedTable, input.conditions)
+    : undefined;
+  if (tableExists && normalizedConditions && normalizedConditions.length > 0) {
+    const condColsToVerify = normalizedConditions
+      .filter((cond) => !cond.isExpression)
+      .map((cond) => ({
+        rawCol: unquoteIdentifier(cond.column),
+        allowRowid: true,
+      }));
+    if (condColsToVerify.length > 0) {
+      await verifyVectorColumnsExist(adapter, resolvedTable, condColsToVerify);
+    }
+  }
+  const { sql: whereSql, params: whereParams } = buildWhereClause(
+    normalizedConditions,
+    getWhereClause(input),
+  );
+  if (whereSql === "") {
+    return "";
+  }
+  queryParams.push(...whereParams);
+  return ` WHERE ${whereSql}`;
+}
+
+function formatVectorSearchResponse(
+  metric: string,
+  limited: (Record<string, unknown> & {
+    _similarity: number;
+    _distance?: number;
+  })[],
+  resolvedReturnCols: string[] | undefined,
+  includeVector: boolean,
+  explicitVectorInWildcard: boolean,
+  vectorAlias: string,
+  rawVectorCol: string,
+  skipped: number,
+): Record<string, unknown> {
+  const results = limited.map((row) =>
+    projectSearchResultRow(
+      row,
+      resolvedReturnCols,
+      includeVector,
+      explicitVectorInWildcard,
+      vectorAlias,
+      rawVectorCol,
+    ),
+  );
+
+  const response: Record<string, unknown> = {
+    success: true,
+    metric,
+    count: results.length,
+    rows: results,
+  };
+  if (skipped > 0) {
+    response["skipped"] = skipped;
+    response["warning"] =
+      `${skipped} vector(s) skipped due to dimension mismatch or parse errors`;
+  }
+  return response;
+}
+
+const VECTOR_SEARCH_CHUNK_SIZE = 1000;
+
+interface VectorSearchChunkAcc {
+  topScored: ScoredSearchEntry[];
+  skipped: number;
+}
+
+function compareScoredEntries(a: ScoredSearchEntry, b: ScoredSearchEntry): number {
+  if (b.rawSimilarity !== a.rawSimilarity) {
+    return b.rawSimilarity - a.rawSimilarity;
+  }
+  if (a.rawDistance !== b.rawDistance) {
+    return a.rawDistance - b.rawDistance;
+  }
+  return b.similarity - a.similarity;
+}
+
+interface VectorSearchScanPlan {
+  table: string;
+  baseSelectClause: string;
+  whereClausePart: string;
+  baseSql: string;
+  queryParams: unknown[];
+  vectorAlias: string;
+  input: ReturnType<typeof VectorSearchValidationSchema.parse>;
+  ridCol: string | undefined;
+}
+
+interface VectorScanCursor {
+  useKeyset: boolean;
+  lastRowid: number | bigint | string | undefined;
+  scannedSoFar: number;
+}
+
+function buildVectorChunkSql(
+  plan: VectorSearchScanPlan,
+  keysetBaseSql: string,
+  cursor: VectorScanCursor,
+): { chunkSql: string; chunkParams: unknown[] } {
+  const { whereClausePart, baseSql, queryParams, ridCol } = plan;
+  if (!cursor.useKeyset || ridCol === undefined) {
+    return {
+      chunkSql: `${baseSql} LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)} OFFSET ${String(cursor.scannedSoFar)}`,
+      chunkParams: queryParams,
+    };
+  }
+  if (cursor.lastRowid !== undefined) {
+    const connector = whereClausePart !== "" ? " AND" : " WHERE";
+    const isStrOrBig =
+      typeof cursor.lastRowid === "bigint" || typeof cursor.lastRowid === "string";
+    const cmp = isStrOrBig ? `${ridCol} > CAST(? AS INTEGER)` : `${ridCol} > ?`;
+    return {
+      chunkSql: `${keysetBaseSql}${connector} ${cmp} ORDER BY ${ridCol} ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+      chunkParams: [...queryParams, isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid],
+    };
+  }
+  return {
+    chunkSql: `${keysetBaseSql} ORDER BY ${ridCol} ASC LIMIT ${String(VECTOR_SEARCH_CHUNK_SIZE)}`,
+    chunkParams: queryParams,
+  };
+}
+
+async function fetchVectorChunkRows(
+  adapter: SqliteAdapter,
+  plan: VectorSearchScanPlan,
+  keysetBaseSql: string,
+  cursor: VectorScanCursor,
+): Promise<Record<string, unknown>[]> {
+  const { chunkSql, chunkParams } = buildVectorChunkSql(
+    plan,
+    keysetBaseSql,
+    cursor,
+  );
+  try {
+    const result = await adapter.executeReadQuery(chunkSql, chunkParams);
+    return result.rows ?? [];
+  } catch (err: unknown) {
+    if (cursor.useKeyset && cursor.lastRowid === undefined) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : "";
+      if (
+        (msg.includes("no such column") || msg.includes("not found")) &&
+        (msg.includes("rowid") || msg.includes("oid"))
+      ) {
+        cursor.useKeyset = false;
+        return fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
+      }
+    }
+    throw err;
+  }
+}
+
+async function runNextVectorChunk(
+  adapter: SqliteAdapter,
+  plan: VectorSearchScanPlan,
+  scoreFn: ReturnType<typeof buildVectorScoreFn>,
+  keysetBaseSql: string,
+  acc: VectorSearchChunkAcc,
+  cursor: VectorScanCursor,
+): Promise<void> {
+  const { vectorAlias, input } = plan;
+  const rawRows = await fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
+
+  if (rawRows.length === 0) {
+    return;
+  }
+
+  const lastRow = rawRows[rawRows.length - 1];
+  const nextRowid = lastRow?.["__mcp_scan_rowid__"];
+
+  const kthBest =
+    acc.topScored.length >= input.limit
+      ? acc.topScored[input.limit - 1]
+      : undefined;
+  const effectiveMinSim =
+    kthBest !== undefined
+      ? Math.max(input.minSimilarity ?? -Infinity, kthBest.similarity)
+      : input.minSimilarity;
+
+  const chunkResult = await scoreVectorSearchRows(
+    rawRows,
+    vectorAlias,
+    input.queryVector,
+    scoreFn,
+    effectiveMinSim,
+    input.maxDistance,
+  );
+  if (cursor.useKeyset) {
+    for (const row of rawRows) {
+      if ("__mcp_scan_rowid__" in row) {
+        Reflect.deleteProperty(row, "__mcp_scan_rowid__");
+      }
+    }
+  }
+  acc.skipped += chunkResult.skipped;
+  for (const item of chunkResult.scored) {
+    item.index = cursor.scannedSoFar + item.index;
+    acc.topScored.push(item);
+  }
+  acc.topScored.sort(compareScoredEntries);
+  if (acc.topScored.length > input.limit) {
+    acc.topScored.length = input.limit;
+  }
+
+  cursor.scannedSoFar += rawRows.length;
+  if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) {
+    return;
+  }
+  if (
+    cursor.useKeyset &&
+    (typeof nextRowid === "number" ||
+      typeof nextRowid === "bigint" ||
+      (typeof nextRowid === "string" && /^-?\d+$/.test(nextRowid)))
+  ) {
+    cursor.lastRowid = nextRowid;
+  } else {
+    cursor.useKeyset = false;
+  }
+  return runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, cursor);
+}
+
+async function executeChunkedVectorScan(
+  adapter: SqliteAdapter,
+  plan: VectorSearchScanPlan,
+): Promise<VectorSearchChunkAcc> {
+  const { table, baseSelectClause, whereClausePart, input, ridCol } = plan;
+  const acc: VectorSearchChunkAcc = { topScored: [], skipped: 0 };
+  const scoreFn = buildVectorScoreFn(input.metric);
+  const keysetBaseSql =
+    ridCol !== undefined
+      ? `SELECT CASE WHEN typeof(${ridCol}) != 'integer' THEN NULL WHEN ${ridCol} > 9007199254740991 OR ${ridCol} < -9007199254740991 THEN CAST(${ridCol} AS TEXT) ELSE ${ridCol} END AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`
+      : "";
+  await runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, {
+    useKeyset: ridCol !== undefined,
+    lastRowid: undefined,
+    scannedSoFar: 0,
+  });
+  return acc;
+}
+
+function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
+  limited: (Record<string, unknown> & { _similarity: number; _distance?: number })[];
+  scoredRowIndices: WeakMap<Record<string, unknown>, number>;
+  scoredRowIds: WeakMap<Record<string, unknown>, number | bigint | string>;
+} {
+  const scoredRowIndices = new WeakMap<Record<string, unknown>, number>();
+  const scoredRowIds = new WeakMap<Record<string, unknown>, number | bigint | string>();
+  const limited = topScored.map((entry) => {
+    const scoredRow: Record<string, unknown> & {
+      _similarity: number;
+      _distance?: number;
+    } = {
+      ...entry.row,
+      _similarity: entry.similarity,
+      _distance: entry.distance,
+    };
+    scoredRowIndices.set(scoredRow, entry.index);
+    if (entry.rowid !== undefined) {
+      scoredRowIds.set(scoredRow, entry.rowid);
+    }
+    return scoredRow;
+  });
+  return { limited, scoredRowIndices, scoredRowIds };
+}
+
+async function executeVectorSearchQuery(
+  adapter: SqliteAdapter,
+  input: ReturnType<typeof VectorSearchValidationSchema.parse>,
+  isCodeMode: boolean,
+): Promise<Record<string, unknown>> {
+  const queryParams: unknown[] = [];
+  const { resolvedTable, table, vectorColumn, rawVectorCol, tableExists } =
+    await resolveSearchTargetAndDims(
+      adapter, input.table, input.vectorColumn, input.queryVector, input.metric, isCodeMode,
+    );
+  const { selectCols, resolvedReturnCols, explicitVectorInWildcard } =
+    await resolveSearchReturnColumns(adapter, resolvedTable, input.returnColumns, tableExists, rawVectorCol);
+  const ridCol = await resolveUnshadowedVectorRowid(adapter, resolvedTable);
+
+  const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
+  const baseSelectClause = `${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias}`;
+  const whereClausePart = await buildVectorSearchWhereClause(
+    adapter, resolvedTable, tableExists, input, queryParams,
+  );
+  const baseSql = `SELECT ${baseSelectClause} FROM ${table}${whereClausePart}`;
+  const acc = await executeChunkedVectorScan(adapter, {
+    table, baseSelectClause, whereClausePart, baseSql, queryParams, vectorAlias, input, ridCol,
+  });
+  const { limited, scoredRowIndices, scoredRowIds } = buildScoredLimitedRows(acc.topScored);
+
+  await recoverUnsafeIntTextColumns(
+    adapter, table, whereClausePart, queryParams, limited, scoredRowIndices,
+    vectorAlias, rawVectorCol.toLowerCase(), baseSelectClause, scoredRowIds, ridCol,
+  );
+
+  return formatVectorSearchResponse(
+    input.metric, limited, resolvedReturnCols, input.includeVector,
+    explicitVectorInWildcard, vectorAlias, rawVectorCol, acc.skipped,
+  );
+}
+
+async function handleVectorSearch(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  let explicitSchema: string | undefined;
+  try {
+    const isCodeMode = context.isCodeMode === true;
+    explicitSchema = isCodeMode
+      ? extractExplicitVectorSchema(
+          params,
+          (p) => unwrapVectorTupleOrMapParams(p, "search", "table"),
+          VECTOR_SEARCH_ALIASES,
+          true,
+        )
+      : extractDirectExplicitVectorSchema(params);
+    const input = (
+      isCodeMode ? VectorSearchValidationSchema : VectorSearchDirectValidationSchema
+    ).parse(params);
+    if (input.queryVector.length === 0) {
+      throw new ValidationError(
+        "queryVector is required and must be a non-empty array of numbers",
+      );
+    }
+    return await executeVectorSearchQuery(adapter, input, isCodeMode);
+  } catch (error: unknown) {
+    return await resolveVectorDatabaseNotFound(
+      adapter,
+      explicitSchema,
+      error,
+    );
+  }
+}
+
+/**
+ * Vector similarity search
+ */
+export function createVectorSearchTool(adapter: SqliteAdapter): ToolDefinition {
+  return {
+    name: "sqlite_vector_search",
+    description:
+      "Find similar vectors using cosine, euclidean, or dot product similarity.",
+    group: "vector",
+    inputSchema: VectorSearchSchema,
+    outputSchema: VectorSearchOutputSchema,
+    requiredScopes: ["read"],
+    annotations: readOnly("Vector Search"),
+    handler: (params: unknown, context: RequestContext) =>
+      handleVectorSearch(adapter, params, context),
+  };
+}

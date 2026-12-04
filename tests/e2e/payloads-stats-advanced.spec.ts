@@ -221,4 +221,21 @@ test.describe("Payload Contracts: Stats Inference", () => {
       await client.close();
     }
   });
+
+  test("sqlite_stats_sample returns { success, rows[], method, sampleSize }", async ({}, testInfo) => {
+    const client = await createClient(getBaseURL(testInfo));
+    try {
+      const payload = await callToolAndParse(client, "sqlite_stats_sample", {
+        table: "test_measurements",
+        sampleSize: 5,
+      });
+
+      expectSuccess(payload);
+      expect(Array.isArray(payload.rows)).toBe(true);
+      expect((payload.rows as unknown[]).length).toBeLessThanOrEqual(5);
+      expect((payload.rows as unknown[]).length).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  });
 });

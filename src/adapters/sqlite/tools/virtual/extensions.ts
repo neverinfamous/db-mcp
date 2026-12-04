@@ -10,88 +10,280 @@ import type {
   RequestContext,
 } from "../../../../types/index.js";
 import { idempotent } from "../../../../utils/annotations.js";
-import { sanitizeIdentifier } from "../../../../utils/index.js";
 import {
   formatHandlerError,
   ExtensionNotAvailableError,
+  ValidationError,
+  type ErrorResponse,
 } from "../../../../utils/errors/index.js";
 import { isModuleAvailable } from "./analysis.js";
 import {
+  CreateRtreeTableCodeModeValidationSchema,
   CreateRtreeTableSchema,
+  CreateRtreeTableValidationSchema,
+  CreateSeriesTableCodeModeValidationSchema,
   CreateSeriesTableSchema,
-} from "../../schemas/virtual.js";
-import {
+  CreateSeriesTableValidationSchema,
   CreateRtreeTableOutputSchema,
   CreateSeriesTableOutputSchema,
 } from "../../schemas/virtual.js";
+import {
+  validateSingleColumnIdentifier,
+  resolveTargetTableName,
+} from "./extensions-helpers.js";
+
+export * from "./extensions-helpers.js";
+
+function buildRtreeColumns(
+  rawIdColumn: string,
+  idColumn: string,
+  dimensions: number,
+): { sqlColumns: string[]; resultColumns: string[] } {
+  const sqlColumns = [idColumn];
+  const resultColumns = [rawIdColumn];
+  const dimNames = ["X", "Y", "Z", "W", "V"];
+  for (let i = 0; i < dimensions; i++) {
+    const dim = dimNames[i] ?? `D${i}`;
+    const minCol = `min${dim}`;
+    const maxCol = `max${dim}`;
+    if (
+      rawIdColumn.toLowerCase() === minCol.toLowerCase() ||
+      rawIdColumn.toLowerCase() === maxCol.toLowerCase()
+    ) {
+      throw new ValidationError(
+        `Write query failed: duplicate column name: ${rawIdColumn}`,
+        "DUPLICATE_COLUMN",
+        {
+          suggestion:
+            "A column with this name already exists in the table definition. Ensure all column names are unique.",
+        },
+      );
+    }
+    sqlColumns.push(minCol, maxCol);
+    resultColumns.push(minCol, maxCol);
+  }
+  return { sqlColumns, resultColumns };
+}
+
+async function handleRtreeTable(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  try {
+    // [INVARIANT] Gate Code Mode container/quote/snake_case/coercion/swapping/
+    // outer-quoted splitting/dotted-column derivation heuristics behind context.isCodeMode === true.
+    const input = isCodeMode
+      ? CreateRtreeTableCodeModeValidationSchema.parse(params)
+      : CreateRtreeTableValidationSchema.parse(params);
+
+    validateSingleColumnIdentifier(input.idColumn);
+
+    const {
+      safeTableName,
+      displayTable,
+      actualTableName,
+      effectiveSchema,
+      shiftedIdColumn,
+    } = await resolveTargetTableName(adapter, input, {
+      rawParams: params,
+      isRtree: true,
+      isCodeMode,
+    });
+
+    const { rawColumnName: rawIdColumn, safeColumnName: idColumn } =
+      validateSingleColumnIdentifier(shiftedIdColumn ?? input.idColumn, {
+        actualTableName,
+        effectiveSchema,
+      });
+
+    const { sqlColumns, resultColumns } = buildRtreeColumns(
+      rawIdColumn,
+      idColumn,
+      input.dimensions,
+    );
+
+    const rtreeAvailable = await isModuleAvailable(adapter, "rtree");
+    if (!rtreeAvailable) {
+      throw new ExtensionNotAvailableError("rtree", {
+        suggestion:
+          "R-Tree extension not available. Use a SQLite build with R-Tree support.",
+        wasmLimitation: true,
+      });
+    }
+
+    const sql = `CREATE VIRTUAL TABLE ${safeTableName} USING rtree(${sqlColumns.join(", ")})`;
+    await adapter.executeWriteQuery(sql);
+
+    return {
+      success: true,
+      message: `Created R-Tree table '${displayTable}' with ${input.dimensions} dimensions`,
+      sql,
+      columns: resultColumns,
+    };
+  } catch (error: unknown) {
+    return {
+      ...formatHandlerError(error),
+    };
+  }
+}
 
 export function createRtreeTableTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_create_rtree_table",
     description:
-      "Create an R-Tree virtual table for spatial indexing. Supports 2-5 dimensions.",
+      "Create an R-Tree virtual table for spatial indexing. Supports 1-5 dimensions.",
     group: "admin",
     inputSchema: CreateRtreeTableSchema,
     outputSchema: CreateRtreeTableOutputSchema,
-    requiredScopes: ["write"],
+    requiredScopes: ["admin"],
     annotations: idempotent("Create R-Tree Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = CreateRtreeTableSchema.parse(params);
-
-        // Validate table name
-        sanitizeIdentifier(input.tableName);
-
-        // Validate dimensions range (handler-level since schema refinements leak)
-        if (input.dimensions < 2 || input.dimensions > 5) {
-          return {
-            success: false,
-            error: `Dimensions must be between 2 and 5, got ${input.dimensions}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            message: "",
-            sql: "",
-            columns: [],
-          };
-        }
-
-        // Check if rtree module is available
-        const rtreeAvailable = await isModuleAvailable(adapter, "rtree");
-        if (!rtreeAvailable) {
-          throw new ExtensionNotAvailableError("rtree", {
-            suggestion:
-              "R-Tree extension not available. Use a SQLite build with R-Tree support.",
-            wasmLimitation: true,
-          });
-        }
-
-        // Build column list based on dimensions
-        const columns = [input.idColumn];
-        const dimNames = ["X", "Y", "Z", "W", "V"];
-        for (let i = 0; i < input.dimensions; i++) {
-          const dim = dimNames[i] ?? `D${i}`;
-          columns.push(`min${dim}`, `max${dim}`);
-        }
-
-        const sql = `CREATE VIRTUAL TABLE "${input.tableName}" USING rtree(${columns.join(", ")})`;
-        await adapter.executeWriteQuery(sql);
-
-        return {
-          success: true,
-          message: `Created R-Tree table '${input.tableName}' with ${input.dimensions} dimensions`,
-          sql,
-          columns,
-        };
-      } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-          sql: "",
-          columns: [],
-        };
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleRtreeTable(adapter, params, context),
   };
+}
+
+const MAX_SERIES_LENGTH = 100000;
+
+function validateSeriesLength(start: number, stop: number, step: number): void {
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(stop) ||
+    !Number.isSafeInteger(step)
+  ) {
+    throw new ValidationError(
+      "Series start, stop, and step must be safe integers.",
+      "VALIDATION_ERROR",
+    );
+  }
+  const diff = BigInt(stop) - BigInt(start);
+  const stepBig = BigInt(step);
+  const sameDirection =
+    (diff >= 0n && stepBig > 0n) || (diff <= 0n && stepBig < 0n);
+  const estimatedLength = sameDirection ? Number(diff / stepBig + 1n) : 0;
+  if (estimatedLength > MAX_SERIES_LENGTH) {
+    throw new ValidationError(
+      `Series length ${estimatedLength} exceeds maximum allowed of ${MAX_SERIES_LENGTH}`,
+      "VALIDATION_ERROR",
+      {
+        suggestion: `Reduce the range between start and stop, or increase the step size to keep the series under ${MAX_SERIES_LENGTH} rows.`,
+      },
+    );
+  }
+}
+
+async function populateSeriesTable(
+  adapter: SqliteAdapter,
+  qualifiedTableName: string,
+  columnName: string,
+  start: number,
+  stop: number,
+  step: number,
+): Promise<void> {
+  // Insert values using a recursive CTE to avoid massive VALUES clauses
+  const operator = step > 0 ? "<=" : ">=";
+  try {
+    await adapter.executeWriteQuery(
+      `
+      WITH RECURSIVE
+        cnt(x) AS (
+           SELECT ${start} WHERE ${start} ${operator} ${stop}
+           UNION ALL
+           SELECT x + (${step}) FROM cnt
+            WHERE x + (${step}) ${operator} ${stop}
+        )
+      INSERT OR IGNORE INTO ${qualifiedTableName} (${columnName})
+      SELECT x FROM cnt LIMIT ${MAX_SERIES_LENGTH};
+      `,
+    );
+  } catch (error) {
+    try {
+      await adapter.executeWriteQuery(`DROP TABLE IF EXISTS ${qualifiedTableName}`);
+    } catch {
+      // Ignore rollback errors to ensure we throw the original insertion error
+    }
+    throw error;
+  }
+}
+
+async function countSeriesRows(
+  adapter: SqliteAdapter,
+  qualifiedTableName: string,
+): Promise<number> {
+  const countSql = `SELECT COUNT(*) as cnt FROM ${qualifiedTableName}`;
+  let countResult: { rows?: Record<string, unknown>[] } | undefined;
+  try {
+    countResult = await adapter.executeReadQuery(countSql);
+    if (!countResult?.rows || countResult.rows.length === 0) {
+      countResult = await adapter.executeWriteQuery(countSql);
+    }
+  } catch {
+    countResult = await adapter.executeWriteQuery(countSql);
+  }
+  return typeof countResult.rows?.[0]?.["cnt"] === "number"
+    ? countResult.rows[0]["cnt"]
+    : 0;
+}
+
+async function handleSeriesTable(
+  adapter: SqliteAdapter,
+  params: unknown,
+  context: RequestContext,
+): Promise<Record<string, unknown> | ErrorResponse> {
+  const isCodeMode = context.isCodeMode === true;
+  try {
+    // [INVARIANT] Gate Code Mode container/quote/snake_case/coercion/swapping/
+    // outer-quoted splitting/dotted-column derivation heuristics behind context.isCodeMode === true.
+    const input = isCodeMode
+      ? CreateSeriesTableCodeModeValidationSchema.parse(params)
+      : CreateSeriesTableValidationSchema.parse(params);
+
+    validateSingleColumnIdentifier(input.columnName);
+
+    const {
+      safeTableName,
+      qualifiedTableName,
+      displayTable,
+      actualTableName,
+      effectiveSchema,
+      shiftedColumnName,
+    } = await resolveTargetTableName(adapter, input, {
+      rawParams: params,
+      isRtree: false,
+      isCodeMode,
+    });
+
+    const { safeColumnName: columnName } = validateSingleColumnIdentifier(
+      shiftedColumnName ?? input.columnName,
+      { actualTableName, effectiveSchema },
+    );
+
+    validateSeriesLength(input.start, input.stop, input.step);
+
+    await adapter.executeWriteQuery(
+      `CREATE TABLE ${safeTableName} (${columnName} INTEGER PRIMARY KEY) STRICT`,
+    );
+    await populateSeriesTable(
+      adapter,
+      qualifiedTableName,
+      columnName,
+      input.start,
+      input.stop,
+      input.step,
+    );
+    const rowCount = await countSeriesRows(adapter, qualifiedTableName);
+
+    return {
+      success: true,
+      message: `Created series table '${displayTable}' with ${rowCount} rows`,
+      rowCount,
+    };
+  } catch (error: unknown) {
+    return {
+      ...formatHandlerError(error),
+    };
+  }
 }
 
 /**
@@ -105,75 +297,9 @@ export function createSeriesTableTool(adapter: SqliteAdapter): ToolDefinition {
     group: "admin",
     inputSchema: CreateSeriesTableSchema,
     outputSchema: CreateSeriesTableOutputSchema,
-    requiredScopes: ["write"],
+    requiredScopes: ["admin"],
     annotations: idempotent("Create Series Table"),
-    handler: async (params: unknown, _context: RequestContext) => {
-      try {
-        const input = CreateSeriesTableSchema.parse(params);
-
-        // Validate and quote identifiers
-        const tableName = sanitizeIdentifier(input.tableName);
-        const columnName = sanitizeIdentifier(input.columnName);
-
-        const MAX_SERIES_LENGTH = 100000;
-        const estimatedLength =
-          Math.abs((input.stop - input.start) / input.step) + 1;
-        if (estimatedLength > MAX_SERIES_LENGTH) {
-          return {
-            success: false,
-            error: `Series length ${estimatedLength} exceeds maximum allowed of ${MAX_SERIES_LENGTH}`,
-            code: "VALIDATION_ERROR",
-            category: "validation",
-            message: "",
-            rowCount: 0,
-          };
-        }
-
-        // Create table
-        await adapter.executeWriteQuery(
-          `CREATE TABLE IF NOT EXISTS ${tableName} (${columnName} INTEGER PRIMARY KEY)`,
-        );
-
-        // Insert series using generate_series if available, otherwise loop
-        try {
-          await adapter.executeWriteQuery(
-            `INSERT OR IGNORE INTO ${tableName} (${columnName}) SELECT value FROM generate_series(${input.start}, ${input.stop}, ${input.step})`,
-          );
-        } catch {
-          // Fallback: insert values manually
-          const values: number[] = [];
-          for (let v = input.start; v <= input.stop; v += input.step) {
-            values.push(v);
-          }
-          if (values.length > 0) {
-            const insertValues = values.map((v) => `(${v})`).join(",");
-            await adapter.executeWriteQuery(
-              `INSERT OR IGNORE INTO ${tableName} (${columnName}) VALUES ${insertValues}`,
-            );
-          }
-        }
-
-        // Count rows
-        const countResult = await adapter.executeReadQuery(
-          `SELECT COUNT(*) as cnt FROM ${tableName}`,
-        );
-        const rowCount =
-          typeof countResult.rows?.[0]?.["cnt"] === "number"
-            ? countResult.rows[0]["cnt"]
-            : 0;
-
-        return {
-          success: true,
-          message: `Created series table '${input.tableName}' with ${rowCount} rows`,
-          rowCount,
-        };
-      } catch (error: unknown) {
-        return {
-          ...formatHandlerError(error),
-          message: "",
-          rowCount: 0,
-        };
-      }
-    },
+    handler: (params: unknown, context: RequestContext) =>
+      handleSeriesTable(adapter, params, context),
   };
 }

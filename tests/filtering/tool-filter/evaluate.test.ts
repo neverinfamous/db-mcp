@@ -151,11 +151,11 @@ describe("edge cases", () => {
     // Start with all, exclude starter meta-group
     const config = parseToolFilter("-starter");
 
-    // core, json, text should be excluded
     expect(config.enabledGroups.has("core")).toBe(false);
     expect(config.enabledGroups.has("json")).toBe(false);
-    expect(config.enabledGroups.has("text")).toBe(false);
+    
     // Other groups should remain
+    expect(config.enabledGroups.has("text")).toBe(true);
     expect(config.enabledGroups.has("vector")).toBe(true);
     expect(config.enabledGroups.has("geo")).toBe(true);
   });

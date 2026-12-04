@@ -15,7 +15,7 @@ Thank you for your interest in contributing to db-mcp! This project is built by 
 ### Prerequisites
 
 - **Node.js 24+** (see `engines` in `package.json`)
-- **npm** (comes with Node.js)
+- **pnpm** (`corepack enable` or `npm install -g pnpm`)
 - **Git** (for version control)
 - **Docker** (optional, for container testing)
 
@@ -29,7 +29,7 @@ cd db-mcp
 # Install dependencies
 pnpm install
 
-# Build TypeScript
+# Build TypeScript (native addon + tsup bundle + declaration types)
 pnpm run build
 
 # Run the test suite
@@ -43,10 +43,10 @@ pnpm run check   # Runs ESLint + TypeScript strict-mode type checking
 
 ```bash
 # Connect to a local SQLite instance via stdio
-node dist/cli.js --transport stdio --sqlite-native ./test.db
+node dist/cli.js --transport stdio --sqlite-native ./data/test.db
 
-# HTTP transport (for testing with an MCP client)
-node dist/cli.js --transport http --port 3000 --sqlite-native ./test.db
+### HTTP Server (requires an auth flag — use --no-auth-enforcement only for local dev)
+node dist/cli.js --transport http --port 3000 --sqlite-native ./data/test.db --allowed-io-roots $(pwd)/data --no-auth-enforcement
 ```
 
 > **Database path required.** The server requires a valid SQLite database path. For local testing, you can use a `.env` file or pass the string directly.
@@ -57,8 +57,8 @@ node dist/cli.js --transport http --port 3000 --sqlite-native ./test.db
 # Build the Docker image locally
 docker build -f Dockerfile -t db-mcp-dev .
 
-# Run with a connection string
-docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
+# Run with a connection string (FORCE_IN_MEMORY_RATE_LIMIT=true opts out of REDIS_URL for single-container Code Mode)
+docker run --rm -i -e FORCE_IN_MEMORY_RATE_LIMIT=true db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
 ```
 
 ## 📋 What We're Looking For
@@ -68,13 +68,13 @@ We especially welcome contributions in these areas:
 ### 🎯 High Priority
 
 - **Bug fixes** and stability improvements
-- **Performance improvements** (faster tool dispatch, reduced overhead, connection pool tuning)
+- **Performance improvements** (faster tool dispatch, reduced overhead, query/schema cache tuning)
 - **New tools** that extend SQLite capabilities within existing groups
 - **Better error messages** with actionable remediation hints
 
 ### 🔍 Medium Priority
 
-- **Enhanced Code Mode** worker-thread operations and sandbox capabilities
+- **Enhanced Code Mode** `isolated-vm` V8 isolate operations and sandbox capabilities
 - **Additional SpatiaLite** advanced spatial/math tool coverage
 - **New SQLite extensions integrations** (e.g., pgvector equivalent, full-text search improvements)
 - **Documentation improvements** and Playwright end-to-end examples
@@ -98,7 +98,7 @@ pnpm test
 pnpm run test:coverage
 
 # Run a specific test file
-pnpm dlx vitest run src/__tests__/your-test-file.test.ts
+pnpm exec vitest run tests/your-test-file.test.ts
 
 # Run benchmarks
 pnpm run bench
@@ -117,7 +117,7 @@ pnpm run typecheck   # TypeScript strict-mode type checking
 
 ### End-to-End Tests
 
-The Playwright E2E suite validates HTTP and SSE transport parity:
+The Playwright E2E suite validates Streamable HTTP transport and MCP API parity:
 
 ```bash
 pnpm run test:e2e
@@ -137,7 +137,7 @@ Add your local build to `~/.cursor/mcp.json`:
         "--transport",
         "stdio",
         "--sqlite-native",
-        "./test.db"
+        "./data/test.db"
       ]
     }
   }
@@ -149,7 +149,7 @@ Add your local build to `~/.cursor/mcp.json`:
 ```bash
 # Build and run locally
 docker build -f Dockerfile -t db-mcp-dev .
-docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
+docker run --rm -i -e FORCE_IN_MEMORY_RATE_LIMIT=true db-mcp-dev --transport stdio --sqlite-native /app/data/test.db
 ```
 
 ## 📝 Coding Standards
@@ -158,7 +158,6 @@ docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.d
 
 - **Strict mode** — `tsconfig.json` enforces strict TypeScript
 - **ESLint** — Run `pnpm run lint` to check, `pnpm run lint:fix` to auto-fix (when available)
-- **Prettier** — Formatting is handled automatically during the release workflow
 - **Type safety** — Avoid `any`; use proper types and Zod schemas
 - **Modularity** — Keep files under ~500 lines; split into sub-modules when approaching the limit
 - **Error handling** — Use structured `{success, error, code, category, suggestion, recoverable}` responses in tool handlers
@@ -167,7 +166,7 @@ docker run --rm -i db-mcp-dev --transport stdio --sqlite-native /app/data/test.d
 
 All files and directories use **kebab-case** (lowercase with dashes):
 
-- ✅ `database-adapter.ts`, `tool-filter.ts`, `pool-manager/`
+- ✅ `database-adapter.ts`, `tool-filter.ts`, `server-instructions/`
 - ❌ `DatabaseAdapter.ts`, `toolFilter.ts`
 
 ### Structured Error Handling
@@ -179,24 +178,24 @@ Every tool must return structured error responses — never raw exceptions:
   "success": false,
   "error": "Descriptive message with context",
   "code": "MODULE_ERROR_CODE",
-  "category": "VALIDATION_ERROR",
+  "category": "validation",
   "suggestion": "Actionable remediation hint",
   "recoverable": true
 }
 ```
 
-Error logic should leverage the `SqliteMcpError` hierarchy (e.g., `ValidationError`, `QueryError`). Our Auto-refinement system automatically maps generic codes to specific ones (e.g., `QUERY_ERROR` → `TABLE_NOT_FOUND`) and populates suggestions. Catch at the handler boundary and return `formatHandlerError(error)` to ensure a highly-compliant JSON payload. Always propagate stack traces — don't swallow errors.
+Error logic should leverage the `DbMcpError` hierarchy (e.g., `ValidationError`, `QueryError`). Our Auto-refinement system automatically maps generic codes to specific ones (e.g., `QUERY_ERROR` → `TABLE_NOT_FOUND`) and populates suggestions. Catch at the handler boundary and return `formatHandlerError(error)` to ensure a highly-compliant JSON payload. Always propagate stack traces — don't swallow errors.
 
 ### Input Validation
 
 - All parameters are validated via **Zod schemas** with explicit coercion controls (e.g., `z.preprocess(coerceNumber, z.number().optional())` instead of aggressive `z.coerce.number()`)
-- Output schemas are strictly defined to guarantee AI agents receive deterministic P154-compliant structures (using `openWorldHint: false`)
+- Output schemas are strictly defined on adapter and server/audit tools to guarantee AI agents receive deterministic MCP output structures extending `ErrorFieldsMixin.shape` (`ErrorResponseFields`), with `openWorldHint: false` on database tools and `openWorldHint: true` on filesystem-touching tools and `sqlite_execute_code`
 - Invalid inputs must return structured errors, automatically handled by `formatHandlerError()` without raw Zod validation messages
 - SQL injection is prevented via **parameter binding** — never interpolate user input into SQL strings
 
 ### Logging
 
-Use the centralized logger with structured payloads. Include: `module`, `operation`, `entityId`, `context`, and `stack` (for errors). Severity levels: `error`, `warning`, `info`, `debug`.
+Use the centralized logger with structured payloads. Include: `module`, `operation`, `entityId`, `context`, and `stack` (for errors). Severity levels (RFC 5424): `emergency`, `alert`, `critical`, `error`, `warning`, `notice`, `info`, `debug`.
 
 ### Docker Considerations
 
@@ -207,22 +206,22 @@ Use the centralized logger with structured payloads. Include: `module`, `operati
 
 ## 🔧 Adding or Modifying Tools
 
-db-mcp organizes tools into groups covering: `core`, `json`, `text`, `stats`, `vector`, `admin`, `transactions`, `geo`, `introspection`, `migration`, and `codemode`. When adding a new tool:
+db-mcp organizes tools into 14 groups covering: `core`, `json`, `text`, `stats`, `vector`, `admin`, `schema`, `transactions`, `geo`, `introspection`, `performance`, `monitoring`, `migration`, and `codemode`. When adding a new tool:
 
-1. **Define the tool input and output schemas** using Zod in the appropriate group under `src/adapters/sqlite/schemas/`
-2. **Implement the handler** in the corresponding adapter directory under `src/adapters/sqlite/tools/`
+1. **Define the tool input and output schemas** using Zod in the appropriate group under `src/adapters/sqlite/schemas/` (Native-only `transactions` and `spatialite` input schemas live in `src/adapters/sqlite-native/tools/`)
+2. **Implement the handler** in the corresponding adapter directory under `src/adapters/sqlite/tools/` (or `src/adapters/sqlite-native/tools/` for Native-only `transactions`, `spatialite/`, and `window/` tools)
 3. **Add structured error handling** by letting the handler return `formatHandlerError()` when exceptions are caught
 4. **Write meaningful Vitest tests** and update E2E spec files if making systemic changes
-5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/`)
-6. **Update the tool reference documentation** in `test-server/tool-reference.md` and the filtering constants in `src/filtering/tool-constants.ts`
+5. **Add the tool to the group's help resource** (the markdown file under `src/constants/server-instructions/markdown/*.md`, then run `pnpm run generate:instructions`)
+6. **Regenerate the tool reference documentation** by running `pnpm run generate:docs` (updates `test-server/tool-reference.md`) and update the filtering constants in `src/filtering/tool-constants.ts`
 7. **Verify OAuth Scope** — ensure the new tool aligns with its group's defined OAuth 2.1 scope (`read`, `write`, or `admin`)
-8. **Update `UNRELEASED.md`** with your change (see [Changelog](#-changelog) below)
+8. **Document releases** — significant user-facing changes belong in git commit history (`feat`/`fix` scopes) and release notes under `releases/`
 
 ## 🐛 Bug Reports
 
 When reporting bugs, please include:
 
-1. **Environment details** (OS, Node.js version, npm version)
+1. **Environment details** (OS, Node.js version, pnpm version)
 2. **Steps to reproduce** the issue
 3. **Expected vs actual behavior**
 4. **SQLite version** and relevant extensions enabled
@@ -251,7 +250,7 @@ Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
 - [ ] **Test** your changes (`pnpm run check && pnpm test`)
 - [ ] **Update documentation** if you changed APIs or behavior
 - [ ] **Add examples** for new features
-- [ ] **Update `UNRELEASED.md`** with your change
+- [ ] **Document releases** in commit messages / release notes (`releases/`)
 - [ ] **Check** that existing functionality still works
 
 ### PR Description Should Include
@@ -270,25 +269,19 @@ Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
 
 ### What CI Will Check
 
-| Workflow        | What It Does                                 |
-| --------------- | -------------------------------------------- |
-| **Lint & Test** | ESLint, TypeScript strict-mode, Vitest suite |
-| **CodeQL**      | Static analysis for security vulnerabilities |
-| **E2E**         | Playwright end-to-end transport parity tests |
+| Workflow             | What It Does                                                |
+| -------------------- | ----------------------------------------------------------- |
+| **Lint & Test**      | ESLint, TypeScript strict-mode, Vitest suite                |
+| **CodeQL**           | Static analysis for security vulnerabilities                |
+| **Secrets Scanning** | TruffleHog and Gitleaks secret detection                    |
+| **Security Update**  | Trivy Docker container image vulnerability scan             |
+| **E2E**              | Playwright end-to-end transport parity tests                |
 
 All checks must pass before merge. Security steps **hard-fail on fixable issues** — this is intentional.
 
 ## 📄 Changelog
 
-Log all changes in **[`UNRELEASED.md`](UNRELEASED.md)** at the project root using [Keep a Changelog](https://keepachangelog.com/) format. Use the appropriate header:
-
-- `### Added` — new features or tools
-- `### Changed` — changes to existing functionality
-- `### Fixed` — bug fixes
-- `### Removed` — removed features
-- `### Security` — vulnerability fixes
-
-> **Do not edit `CHANGELOG.md` directly** — it is assembled automatically during the release process.
+See **[`CHANGELOG.md`](CHANGELOG.md)** (which directs to git commit history and release notes under `releases/`). Use conventional commits (`feat`, `fix`, `docs`, `security`) so changes are captured cleanly.
 
 ## 🎯 Development Tips
 
@@ -296,7 +289,7 @@ Log all changes in **[`UNRELEASED.md`](UNRELEASED.md)** at the project root usin
 
 - **Test with a real SQLite database** — behaviour varies across versions and extension states
 - **Check tool responses** — Ensure JSON responses are well-formed
-- **Output schemas** — All tools have Zod output schemas; error responses must pass validation
+- **Output schemas** — All adapter and server/audit tools define Zod output schemas; error responses must pass validation
 - **Dual-schema pattern** — Relaxed schemas for SDK validation, strict schemas inside handlers
 
 ### Architecture Overview
@@ -304,15 +297,16 @@ Log all changes in **[`UNRELEASED.md`](UNRELEASED.md)** at the project root usin
 ```
 src/
 ├── adapters/       # SQLite queries, handlers, Zod schemas, prompts, and resources
-├── audit/          # JSONL audit trail with session token estimates, pre-mutation snapshots, interceptor
+├── audit/          # SQLite SystemDb / stderr JSONL audit trail with session token estimates, pre-mutation snapshots, interceptor
 ├── auth/           # Transport-agnostic OAuth 2.1, scopes, RFC 6750 enforcement
-├── cli.ts          # CLI argument parsing, server bootstrap, and entry point
-├── codemode/       # Sandboxed JavaScript execution (Code Mode — VM & Worker Isolate)
+├── cli/            # CLI commands (start, init, doctor, auth, config), env & config loaders
+├── cli.ts          # CLI binary entrypoint
+├── codemode/       # Sandboxed JavaScript execution (Code Mode — isolated-vm V8 Isolate)
 ├── constants/      # Help content generation and dynamic server instructions
 ├── filtering/      # Tool filter parsing, group resolution
-├── pool/           # Connection pool management
+├── observability/  # Prometheus metrics & SystemDb historical telemetry
 ├── server/         # MCP server setup, handler registration
-├── transports/     # HTTP/SSE/stdio transport layer
+├── transports/     # Streamable HTTP transport (stdio lives in server/transports.ts)
 ├── types/          # Core TypeScript types (errors, schema, mcp, oauth)
 ├── utils/          # Logging, sanitization, validation, errors helpers
 └── index.ts        # Public API exports
@@ -320,22 +314,22 @@ src/
 
 ### Available Scripts
 
-| Script                   | Purpose                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `pnpm run build`         | Production build via tsc                             |
-| `pnpm run dev`           | Watch mode (incremental builds)                      |
-| `pnpm run check`         | **Quality gate** — lint + typecheck (run before PRs) |
-| `pnpm run lint`          | ESLint only                                          |
-| `pnpm run typecheck`     | TypeScript strict-mode type checking                 |
-| `pnpm test`              | Run all unit tests (Vitest)                          |
-| `pnpm run test:coverage` | Tests with V8 coverage report                        |
-| `pnpm run test:e2e`      | Playwright end-to-end tests (HTTP/SSE transport)     |
-| `pnpm run bench`         | Performance benchmarks (tinybench via Vitest)        |
-| `pnpm run bench:verbose` | Benchmarks with detailed timings                     |
+| Script                   | Purpose                                                          |
+| ------------------------ | ---------------------------------------------------------------- |
+| `pnpm run build`         | Production build (`build:native`, `tsup` bundle, `tsgo` types)   |
+| `pnpm run dev`           | Watch mode (incremental builds)                                  |
+| `pnpm run check`         | **Quality gate** — lint + typecheck (run before PRs)             |
+| `pnpm run lint`          | ESLint only                                                      |
+| `pnpm run typecheck`     | TypeScript strict-mode type checking                             |
+| `pnpm test`              | Run all unit tests (Vitest)                                      |
+| `pnpm run test:coverage` | Tests with V8 coverage report                                    |
+| `pnpm run test:e2e`      | Playwright end-to-end tests (Streamable HTTP transport)          |
+| `pnpm run bench`         | Performance benchmarks (tinybench via Vitest)                    |
+| `pnpm run bench:verbose` | Benchmarks with detailed timings                                 |
 
 ### Benchmarks
 
-If your change touches a hot path (tool dispatch, schema parsing, auth, Code Mode, connection pool), run benchmarks to verify you haven't introduced a regression:
+If your change touches a hot path (tool dispatch, schema parsing, auth, Code Mode, database operations), run benchmarks to verify you haven't introduced a regression:
 
 ```bash
 pnpm run bench
@@ -371,7 +365,6 @@ When contributing code, follow these security practices:
 Contributors are recognized in:
 
 - **Release notes** — Major contributions highlighted
-- **README** — Contributor acknowledgments
 - **Git history** — Your commits are permanent record
 
 Thank you for helping make db-mcp better for the developer community! 🚀

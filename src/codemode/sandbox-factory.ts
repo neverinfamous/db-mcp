@@ -33,7 +33,7 @@ export interface ISandbox {
  * Unified sandbox pool interface
  */
 export interface ISandboxPool {
-  initialize(): void;
+  initialize(): Promise<void>;
   execute(
     code: string,
     apiBindings: Record<string, unknown>,

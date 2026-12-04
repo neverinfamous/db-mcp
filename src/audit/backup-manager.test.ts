@@ -93,17 +93,19 @@ describe("BackupManager", () => {
       expect(manager.shouldSnapshot("sqlite_drop_table")).toBe(true);
       expect(manager.shouldSnapshot("sqlite_drop_index")).toBe(true);
       expect(manager.shouldSnapshot("sqlite_drop_view")).toBe(true);
-      expect(manager.shouldSnapshot("sqlite_import_csv")).toBe(true);
+      expect(manager.shouldSnapshot("sqlite_create_csv_table")).toBe(true);
       expect(manager.shouldSnapshot("sqlite_backup")).toBe(true);
     });
 
-    it("returns false for non-destructive tools", () => {
+    it("returns false for non-destructive tools and inherited keys", () => {
       const config = makeConfig();
       const manager = new BackupManager(config, auditLogPath);
 
       expect(manager.shouldSnapshot("sqlite_read_query")).toBe(false);
       expect(manager.shouldSnapshot("sqlite_write_query")).toBe(false);
       expect(manager.shouldSnapshot("sqlite_create_table")).toBe(false);
+      expect(manager.shouldSnapshot("sqlite_import_csv")).toBe(false);
+      expect(manager.shouldSnapshot("toString")).toBe(false);
     });
 
     it("returns false when disabled", () => {
@@ -191,6 +193,37 @@ describe("BackupManager", () => {
         expect(snapshot?.metadata.tool).toBe("sqlite_drop_table");
         expect(snapshot?.metadata.target).toBe("test_table");
         expect(snapshot?.metadata.type).toBe("ddl");
+      }
+    });
+
+    it("resolves tableName and alias keys for sqlite_create_csv_table", async () => {
+      const config = makeConfig();
+      const manager = new BackupManager(config, auditLogPath);
+      const adapter = createMockAdapter();
+
+      const primaryFile = await manager.createSnapshot(
+        "sqlite_create_csv_table",
+        { tableName: "imported_csv" },
+        "req-csv-1",
+        adapter,
+      );
+      const aliasFile = await manager.createSnapshot(
+        "sqlite_create_csv_table",
+        { table: "alias_csv" },
+        "req-csv-2",
+        adapter,
+      );
+
+      await manager.flush();
+
+      expect(primaryFile).toBeDefined();
+      expect(aliasFile).toBeDefined();
+      if (primaryFile && aliasFile) {
+        const primarySnap = await manager.getSnapshot(primaryFile);
+        const aliasSnap = await manager.getSnapshot(aliasFile);
+        expect(primarySnap?.metadata.tool).toBe("sqlite_create_csv_table");
+        expect(primarySnap?.metadata.target).toBe("imported_csv");
+        expect(aliasSnap?.metadata.target).toBe("alias_csv");
       }
     });
   });
