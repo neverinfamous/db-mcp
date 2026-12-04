@@ -66,7 +66,7 @@ The project has a robust testing framework located in `test-server/` (generated 
 <!-- BEGIN: REPO_TREE -->
 ```text
 db-mcp/
-├── .github/ (19 files)                    # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
+├── .github/ (20 files)                    # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
 ├── config/                                # Sample environment and OAuth identity templates
 │   ├── db-mcp.keycloak.example.json       # Example Keycloak OAuth 2.1 client configuration
 │   └── README.md                          # Configuration folder usage notes
