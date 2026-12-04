@@ -133,7 +133,6 @@ export async function connectSqliteDatabase(
   }
 
   let db: Database | undefined;
-  let connected = false;
 
   try {
     const sqlJsInstance = await getSqlJs();
@@ -166,13 +165,10 @@ export async function connectSqliteDatabase(
     runSqliteInitializationSql(db, config.initializationSql);
 
     const schemaManager = new SchemaManager(adapter);
-    connected = true;
 
     return { db, sqlJsInstance, schemaManager };
   } catch (error: unknown) {
-    if (!connected) {
-      closeSqliteDbSafely(db);
-    }
+    closeSqliteDbSafely(db);
     const message = redactString(
       error instanceof Error ? error.message : String(error),
     );

@@ -258,7 +258,6 @@ function isGroupObjectOptionConditions(
 
 function normalizeStringFields(
   safe: Record<string, unknown>,
-  isCodeMode: boolean,
 ): boolean {
   for (const field of GROUP_OBJECT_SINGLE_STRING_FIELDS) {
     const raw = safe[field];
@@ -273,24 +272,22 @@ function normalizeStringFields(
       defineProp(safe, field, unwrapped);
       continue;
     }
-    if (isCodeMode) {
-      const items = unwrapCleanListContainer(raw);
-      if (typeof items === "symbol") {
-        return false;
-      }
-      if (items !== undefined) {
-        if (items.length === 1 && typeof items[0] === "string") {
-          defineProp(safe, field, items[0]);
-        } else if (
-          field === "table" &&
-          items.length === 2 &&
-          typeof items[0] === "string" &&
-          typeof items[1] === "string" &&
-          safe["schema"] === undefined
-        ) {
-          defineProp(safe, "schema", items[0]);
-          defineProp(safe, "table", items[1]);
-        }
+    const items = unwrapCleanListContainer(raw);
+    if (typeof items === "symbol") {
+      return false;
+    }
+    if (items !== undefined) {
+      if (items.length === 1 && typeof items[0] === "string") {
+        defineProp(safe, field, items[0]);
+      } else if (
+        field === "table" &&
+        items.length === 2 &&
+        typeof items[0] === "string" &&
+        typeof items[1] === "string" &&
+        safe["schema"] === undefined
+      ) {
+        defineProp(safe, "schema", items[0]);
+        defineProp(safe, "table", items[1]);
       }
     }
   }
@@ -415,7 +412,7 @@ export const preprocessJsonGroupObjectInput = (
     }
   }
 
-  if (!normalizeStringFields(safe, isCodeMode)) {
+  if (!normalizeStringFields(safe)) {
     return INVALID_JSON_CORE_INPUT;
   }
 

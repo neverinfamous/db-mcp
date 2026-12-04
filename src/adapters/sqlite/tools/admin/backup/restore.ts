@@ -111,7 +111,6 @@ async function executeRestoreTransaction(
     );
 
     await adapter.rawQuery("COMMIT", undefined);
-    transactionActive = false;
   } catch (err) {
     if (transactionActive) {
       await adapter.rawQuery("ROLLBACK", undefined).catch(() => {

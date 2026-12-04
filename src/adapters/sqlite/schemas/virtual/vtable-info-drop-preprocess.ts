@@ -140,7 +140,7 @@ const coerceDropBooleanField = (rawVal: unknown): unknown => {
     unwrapped === null ||
     typeof unwrapped === "symbol" ||
     typeof unwrapped === "function" ||
-    (typeof unwrapped === "object" && unwrapped !== null)
+    typeof unwrapped === "object"
   ) {
     return INVALID_ADMIN_INPUT;
   }

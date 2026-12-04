@@ -58,7 +58,7 @@ interface SnapshotRecord {
 }
 
 function isSnapshotRecord(obj: unknown): obj is SnapshotRecord {
-  return typeof obj === "object" && obj !== null;
+  return Boolean(obj) && typeof obj === "object";
 }
 
 async function applyRestoreDdlStatements(

@@ -330,7 +330,7 @@ export function detectJsonStorageFormat(
 }
 
 function isAlreadyParsedJsonValue(val: unknown): val is JsonValue {
-  return typeof val === "object" && val !== null && !(val instanceof Buffer);
+  return Boolean(val) && typeof val === "object" && !(val instanceof Buffer);
 }
 
 function isParsedJsonValue(val: unknown): val is JsonValue {

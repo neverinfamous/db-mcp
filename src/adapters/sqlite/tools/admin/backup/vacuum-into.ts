@@ -77,7 +77,7 @@ function resolveAllowedRootsOutputPath(
   try {
     assertSafeIoPath(targetPath, allowedIoRoots);
     const resolvedOutput = nodePath.resolve(targetPath);
-    let realParentCandidate = resolvedOutput;
+    let realParentCandidate: string;
     try {
       const parentReal = fsSync.realpathSync(nodePath.dirname(resolvedOutput));
       realParentCandidate = nodePath.join(

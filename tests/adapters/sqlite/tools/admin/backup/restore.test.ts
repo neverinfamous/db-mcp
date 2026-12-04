@@ -8,14 +8,35 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "node:fs";
 
-// Mock fs.existsSync
+// Mock fs.existsSync and fs.statSync (delegating to existsSync for mocked /tmp/*.db paths)
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const existsSyncMock = vi.fn();
+  const statSyncMock = vi.fn((p: fs.PathLike, opts?: fs.StatSyncOptions) => {
+    const str = String(p).replace(/\\/g, "/");
+    if (str.endsWith("/tmp/backup.db") || str.endsWith("/tmp/missing.db") || str.endsWith("/tmp/empty.db")) {
+      if (existsSyncMock(p)) {
+        return {
+          isFile: () => true,
+          isDirectory: () => false,
+          size: 4096,
+          dev: 1,
+          ino: 100,
+        };
+      }
+      if (opts?.throwIfNoEntry === false) {
+        return undefined;
+      }
+      throw Object.assign(new Error(`ENOENT: ${str}`), { code: "ENOENT" });
+    }
+    return actual.statSync(p, opts);
+  });
   return {
     ...actual,
     default: {
       ...actual,
-      existsSync: vi.fn(),
+      existsSync: existsSyncMock,
+      statSync: statSyncMock,
     },
   };
 });
@@ -537,20 +558,16 @@ describe("restore - successful flow", () => {
 
   it("should reject 0-byte empty backup file with CORRUPT_BACKUP", async () => {
     vi.mocked(fs.existsSync).mockReturnValue(true);
-    const statSpy = vi.spyOn(fs, "statSync").mockReturnValue({
+    vi.mocked(fs.statSync).mockReturnValueOnce({
       isDirectory: () => false,
       isFile: () => true,
       size: 0,
     } as any);
-    try {
-      const adapter = createMockAdapter(true);
-      const tool = createRestoreTool(adapter);
-      const result = (await tool.handler({ sourcePath: "/tmp/empty.db" }, ctx)) as any;
-      expect(result.success).toBe(false);
-      expect(result.code).toBe("CORRUPT_BACKUP");
-    } finally {
-      statSpy.mockRestore();
-    }
+    const adapter = createMockAdapter(true);
+    const tool = createRestoreTool(adapter);
+    const result = (await tool.handler({ sourcePath: "/tmp/empty.db" }, ctx)) as any;
+    expect(result.success).toBe(false);
+    expect(result.code).toBe("CORRUPT_BACKUP");
   });
 
   it("should handle unquoted FTS5 content=, USING csv in quoted table names, FTS4 shadow tables, dotted main. triggers, and main. DDL qualification", async () => {

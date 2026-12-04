@@ -79,6 +79,11 @@ function validateCsvPathSyntax(rawFilePath: string): void {
     );
   }
 
+  const unsafeWin32Reason = getUnsafeWin32PathReason(rawFilePath);
+  if (unsafeWin32Reason !== undefined) {
+    throw new ValidationError(unsafeWin32Reason, "SECURITY_ERROR");
+  }
+
   if (!path.isAbsolute(rawFilePath)) {
     const examplePath = path.resolve(rawFilePath);
     throw new ValidationError(
@@ -88,11 +93,6 @@ function validateCsvPathSyntax(rawFilePath: string): void {
         suggestion: `Provide an absolute file path (e.g., '${examplePath}').`,
       },
     );
-  }
-
-  const unsafeWin32Reason = getUnsafeWin32PathReason(rawFilePath);
-  if (unsafeWin32Reason !== undefined) {
-    throw new ValidationError(unsafeWin32Reason, "SECURITY_ERROR");
   }
 }
 

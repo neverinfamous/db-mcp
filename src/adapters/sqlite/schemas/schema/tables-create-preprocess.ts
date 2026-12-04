@@ -285,7 +285,6 @@ export const coerceForeignKeysField = (val: unknown): unknown => {
   if (isMapLike(val)) return [mapToRecord(val)];
   if (
     typeof val === "object" &&
-    val !== null &&
     !Array.isArray(val) &&
     !isNonPlainObject(val)
   ) {

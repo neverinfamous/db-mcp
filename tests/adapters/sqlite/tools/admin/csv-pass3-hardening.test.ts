@@ -28,6 +28,7 @@ import { wrapReadonlyGuards } from "../../../../../src/adapters/sqlite/tools/cod
 import { cleanupCodeMode, getCodeModeTools } from "../../../../../src/adapters/sqlite/tools/codemode.js";
 import { validateCsvFilePathSecurity } from "../../../../../src/adapters/sqlite/tools/virtual/vtable/csv-path-security.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { isCsvModuleAvailable } from "../../../../../src/adapters/sqlite/tools/virtual/analysis.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
@@ -316,6 +317,7 @@ describe("CSV Pass 3 Hardening & Security Parity", () => {
       expect(symRes["code"]).toBe("SECURITY_ERROR");
 
       // CSV SQL identifier injection safely quoted (canary table survives) & null/invalid identifiers rejected
+      const { available: nativeCsvAvailable } = await isCsvModuleAvailable(nativeAdapter);
       await nativeAdapter.executeWriteQuery('CREATE TABLE IF NOT EXISTS "temp"."p3_canary" (id INTEGER)');
       try {
         const quotedInj = parseMcpText(
@@ -324,8 +326,13 @@ describe("CSV Pass 3 Hardening & Security Parity", () => {
             arguments: { tableName: 'evil"); DROP TABLE temp.p3_canary; --', schema: "temp", filePath: sampleCsvPath },
           }),
         );
-        expect(quotedInj["success"]).toBe(true);
-        expect(String(quotedInj["sql"])).toContain('"temp"."evil""); DROP TABLE temp.p3_canary; --"');
+        if (nativeCsvAvailable) {
+          expect(quotedInj["success"]).toBe(true);
+          expect(String(quotedInj["sql"])).toContain('"temp"."evil""); DROP TABLE temp.p3_canary; --"');
+        } else {
+          expect(quotedInj["success"]).toBe(false);
+          expect(quotedInj["code"]).toBe("EXTENSION_MISSING");
+        }
         const canary = await nativeAdapter.executeReadQuery("SELECT name FROM temp.sqlite_master WHERE name = 'p3_canary'");
         expect(canary.rows).toHaveLength(1);
         await nativeAdapter.executeWriteQuery('DROP TABLE IF EXISTS "temp"."evil""); DROP TABLE temp.p3_canary; --"');
@@ -350,8 +357,9 @@ describe("CSV Pass 3 Hardening & Security Parity", () => {
   });
 
   it("enforces readonly guards and sqlite_execute_code({ readonly: true }) across Native & WASM", async () => {
+    const { available: nativeCsvAvailable } = await isCsvModuleAvailable(nativeAdapter);
     for (const [label, adapter, expectAnalyzeSuccess] of [
-      ["native", nativeAdapter, true],
+      ["native", nativeAdapter, nativeCsvAvailable],
       ["wasm", wasmAdapter, false],
     ] as const) {
       const origRoots = adapter.getAllowedIoRoots.bind(adapter);
@@ -411,8 +419,13 @@ describe("CSV Pass 3 Hardening & Security Parity", () => {
         { timestamp: new Date(), requestId: "p3-ro-analyze" },
       )) as { success: boolean; result?: Record<string, unknown> };
       expect(roAnalyze.success).toBe(true);
-      expect(roAnalyze.result?.["success"]).toBe(true);
-      expect(roAnalyze.result?.["columns"]).toHaveLength(3);
+      if (nativeCsvAvailable) {
+        expect(roAnalyze.result?.["success"]).toBe(true);
+        expect(roAnalyze.result?.["columns"]).toHaveLength(3);
+      } else {
+        expect(roAnalyze.result?.["success"]).toBe(false);
+        expect(roAnalyze.result?.["code"]).toBe("EXTENSION_MISSING");
+      }
 
       const roCreate = (await execTool?.handler(
         {

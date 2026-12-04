@@ -113,7 +113,7 @@ function readErrorResponse(error: unknown): Record<string, unknown> {
 function validateReadOnlyPragma(sqlWithoutComments: string): Record<string, unknown> | null {
   // Assignment form (PRAGMA [schema.]name = ...) is always mutating
   if (
-    /^PRAGMA\s+(?:(?:[a-zA-Z_0-9_]+|["'`[][^"'`\]]+["'`\]])\s*\.\s*)?(?:[a-zA-Z_0-9_]+|["'`[][^"'`\]]+["'`\]])\s*=/i.test(
+    /^PRAGMA\s+(?:(?:[a-zA-Z0-9_]+|["'`[][^"'`\]]+["'`\]])\s*\.\s*)?(?:[a-zA-Z0-9_]+|["'`[][^"'`\]]+["'`\]])\s*=/i.test(
       sqlWithoutComments,
     )
   ) {
@@ -125,7 +125,7 @@ function validateReadOnlyPragma(sqlWithoutComments: string): Record<string, unkn
   }
 
   const match =
-    /^PRAGMA\s+(?:(?:[a-zA-Z_0-9_]+|["'`[][^"'`\]]+["'`\]])\s*\.\s*)?(?:([a-zA-Z_0-9_]+)|["'`[]([^"'`\]]+)["'`\]])(\s*\()?/i.exec(
+    /^PRAGMA\s+(?:(?:[a-zA-Z0-9_]+|["'`[][^"'`\]]+["'`\]])\s*\.\s*)?(?:([a-zA-Z0-9_]+)|["'`[]([^"'`\]]+)["'`\]])(\s*\()?/i.exec(
       sqlWithoutComments,
     );
   if (!match) {

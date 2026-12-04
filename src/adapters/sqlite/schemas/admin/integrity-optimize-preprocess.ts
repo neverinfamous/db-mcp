@@ -92,7 +92,7 @@ export const coerceIntegrityMaxErrors = (rawVal: unknown): unknown => {
   if (
     typeof val === "symbol" ||
     typeof val === "function" ||
-    (typeof val === "object" && val !== null)
+    typeof val === "object"
   ) {
     return INVALID_ADMIN_INPUT;
   }
@@ -130,7 +130,7 @@ export const coerceOptimizeBoolean = (rawVal: unknown): unknown => {
   if (
     typeof val === "symbol" ||
     typeof val === "function" ||
-    (typeof val === "object" && val !== null)
+    typeof val === "object"
   ) {
     return INVALID_ADMIN_INPUT;
   }

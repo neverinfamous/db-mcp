@@ -25,6 +25,7 @@ import {
 } from "../../../../../src/adapters/sqlite/schemas/virtual/csv.js";
 import { normalizeDelimiterValue } from "../../../../../src/adapters/sqlite/schemas/virtual/csv-fields.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
+import { isCsvModuleAvailable } from "../../../../../src/adapters/sqlite/tools/virtual/analysis.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
 import { createSqliteApi } from "../../../../../src/codemode/api.js";
@@ -378,6 +379,7 @@ describe("CSV Pass 2 Code Mode & Schema Hardening", () => {
 
     const nativeApi = createSqliteApi(nativeAdapter.getToolDefinitions()).admin;
     const wasmApi = createSqliteApi(wasmAdapter.getToolDefinitions()).admin;
+    const { available: nativeCsvAvailable } = await isCsvModuleAvailable(nativeAdapter);
 
     // 1. Native Direct MCP + Code Mode analyze TSV with space-padded quoted tab; WASM fails cleanly
     const nativeMcpAnalyze = parseMcpText(
@@ -391,9 +393,14 @@ describe("CSV Pass 2 Code Mode & Schema Hardening", () => {
       sample_rows: 2,
     })) as Record<string, unknown>;
     for (const res of [nativeMcpAnalyze, nativeCmAnalyze]) {
-      expect(res["success"]).toBe(true);
-      expect(res["rowCount"]).toBe(2);
-      expect(res["columns"]).toHaveLength(2);
+      if (nativeCsvAvailable) {
+        expect(res["success"]).toBe(true);
+        expect(res["rowCount"]).toBe(2);
+        expect(res["columns"]).toHaveLength(2);
+      } else {
+        expect(res["success"]).toBe(false);
+        expect(res["code"]).toBe("EXTENSION_MISSING");
+      }
     }
 
     const wasmMcpAnalyze = parseMcpText(
@@ -430,11 +437,16 @@ describe("CSV Pass 2 Code Mode & Schema Hardening", () => {
       schema: ".lead_csv",
       filePath: sampleCsvPath,
     })) as Record<string, unknown>;
-    expect(cmLeadDot["success"]).toBe(true);
-    expect(cmLeadDot["sql"]).toContain('"temp".".lead_csv"');
-    expect(
-      ((await nativeApi.dropVirtualTable('temp.".lead_csv"')) as Record<string, unknown>)["success"],
-    ).toBe(true);
+    if (nativeCsvAvailable) {
+      expect(cmLeadDot["success"]).toBe(true);
+      expect(cmLeadDot["sql"]).toContain('"temp".".lead_csv"');
+      expect(
+        ((await nativeApi.dropVirtualTable('temp.".lead_csv"')) as Record<string, unknown>)["success"],
+      ).toBe(true);
+    } else {
+      expect(cmLeadDot["success"]).toBe(false);
+      expect(cmLeadDot["code"]).toBe("EXTENSION_MISSING");
+    }
 
     // 3. Direct MCP and Code Mode parity for valid create+drop + WASM extension-absent + security paths
     const cmCreate = (await nativeApi.createCsv(
@@ -444,14 +456,19 @@ describe("CSV Pass 2 Code Mode & Schema Hardening", () => {
       "yes",
       ",",
     )) as Record<string, unknown>;
-    expect(cmCreate["success"]).toBe(true);
-    const dropRes = parseMcpText(
-      await nativeMcp.client.callTool({
-        name: "sqlite_drop_virtual_table",
-        arguments: { tableName: "temp.p9_hardened" },
-      }),
-    );
-    expect(dropRes["success"]).toBe(true);
+    if (nativeCsvAvailable) {
+      expect(cmCreate["success"]).toBe(true);
+      const dropRes = parseMcpText(
+        await nativeMcp.client.callTool({
+          name: "sqlite_drop_virtual_table",
+          arguments: { tableName: "temp.p9_hardened" },
+        }),
+      );
+      expect(dropRes["success"]).toBe(true);
+    } else {
+      expect(cmCreate["success"]).toBe(false);
+      expect(cmCreate["code"]).toBe("EXTENSION_MISSING");
+    }
 
     const wasmMcpCreate = parseMcpText(
       await wasmMcp.client.callTool({

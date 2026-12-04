@@ -83,7 +83,6 @@ async function normalizeTableParamSwap(
   }
 
   if (
-    !isCodeMode ||
     typeof rec["table"] !== "string" ||
     rec["schema"] !== undefined
   ) {

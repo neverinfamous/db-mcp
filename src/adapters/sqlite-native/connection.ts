@@ -168,7 +168,6 @@ export async function connectNativeDb(
 
   const sqliteConfig = config;
   let db: BetterSqliteDb | undefined;
-  let connected = false;
 
   try {
     // SECURITY: operator-controlled only, never from user input
@@ -190,12 +189,9 @@ export async function connectNativeDb(
     runInitializationSql(db, sqliteConfig.initializationSql, log);
 
     const schemaManager = new SchemaManager(adapter);
-    connected = true;
     return { db, schemaManager, sqliteConfig };
   } catch (error: unknown) {
-    if (!connected) {
-      closeNativeDbSafely(db);
-    }
+    closeNativeDbSafely(db);
     const encKey =
       sqliteConfig.options?.encryptionKey ?? sqliteConfig.encryptionKey;
     const message = sanitizeNativeError(error, encKey);

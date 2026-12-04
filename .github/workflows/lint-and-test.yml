@@ -67,6 +67,11 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Install SQLite CLI & SpatiaLite extension and seed test database
+        run: |
+          sudo apt-get update && sudo apt-get install -y sqlite3 libsqlite3-mod-spatialite
+          mkdir -p data && sqlite3 data/test.db < test-server/test-database.sql
+
       - name: Run tests
         run: pnpm run test
 

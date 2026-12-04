@@ -39,11 +39,7 @@ const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SCHEMA_ALIAS_KEYS = ["schema", "database", "db", "alias"] as const;
 
 function isCleanMetadataBlob(val: unknown): boolean {
-  return (
-    typeof val === "object" &&
-    val !== null &&
-    (Buffer.isBuffer(val) || val instanceof Uint8Array)
-  );
+  return Buffer.isBuffer(val) || val instanceof Uint8Array;
 }
 
 function isCanonicalArrayIndex(key: string, length: number): boolean {
