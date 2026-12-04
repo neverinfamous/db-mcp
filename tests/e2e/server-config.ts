@@ -17,7 +17,7 @@ export function buildServerConfig(
   };
   const config: Record<string, unknown> = {
     name: "db-mcp",
-    version: "5.0.1",
+    version: "6.0.0",
     transport: "http",
     port,
     host: "127.0.0.1",

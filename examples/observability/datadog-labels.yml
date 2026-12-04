@@ -28,7 +28,7 @@ services:
     labels:
       tags.datadoghq.com/env: development
       tags.datadoghq.com/service: db-mcp
-      tags.datadoghq.com/version: 5.0.1
+      tags.datadoghq.com/version: 6.0.0
       com.datadoghq.ad.check_names: '["openmetrics"]'
       com.datadoghq.ad.init_configs: '[{}]'
       com.datadoghq.ad.instances: |-
