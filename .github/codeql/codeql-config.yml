@@ -6,3 +6,5 @@ paths-ignore:
   - "data/**"
   - "tests/**"
   - "test-server/**"
+  - "**/*.test.ts"
+  - "**/__tests__/**"
