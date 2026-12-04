@@ -10,7 +10,7 @@ RUN apk add --no-cache python3 make g++ && \
     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main curl openssl musl musl-utils nghttp2 brotli-libs
 
 # Pin pnpm version for reproducible builds
-RUN npm install -g pnpm@12.23.0 && pnpm config set store-dir /app/.pnpm-store
+RUN npm install -g pnpm@12.26.0 && pnpm config set store-dir /app/.pnpm-store
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -45,7 +45,7 @@ WORKDIR /app
 
 # Install runtime dependencies with security fixes
 RUN apk add --no-cache ca-certificates && \
-    apk add --no-cache --upgrade --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main curl libcurl openssl libssl3 libcrypto3 zlib musl musl-utils nghttp2 brotli-libs && \
+    apk add --no-cache --upgrade --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main busybox curl libcurl openssl libssl3 libcrypto3 zlib musl musl-utils nghttp2 brotli-libs && \
     apk upgrade --no-cache
 
 
@@ -55,7 +55,7 @@ RUN apk add --no-cache ca-certificates && \
 # - protobufjs/cli is removed defensively if present (historical CVE mitigation)
 # - Active runtime transitive packages are patched via pnpm overrides (qs, js-yaml, hono, proxy-addr, ip-address)
 # - Build/dev-only packages are patched via pnpm overrides and pruned before the runtime stage (esbuild, vite, @vitest/mocker, minimatch, brace-expansion; legacy override pins: diff, @isaacs/brace-expansion, tar, fast-uri)
-# - Alpine base packages (openssl, curl, zlib, musl, brotli-libs) are upgraded to edge for latest CVE fixes
+# - Alpine base packages (busybox, openssl, curl, zlib, musl, brotli-libs) are upgraded to edge for latest CVE fixes
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx && \
     rm -rf /root/.npm /app/.pnpm-store
 COPY --from=builder /app/dist ./dist

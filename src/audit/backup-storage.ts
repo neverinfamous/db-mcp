@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { lstat, readFile, readdir, mkdir, unlink } from "node:fs/promises";
+import { lstat, open, readdir, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
@@ -63,17 +63,24 @@ export async function readSnapshotFile(
   filename: string,
 ): Promise<SnapshotContent | null> {
   const filePath = join(snapshotDir, filename);
-  const st = await lstat(filePath);
-  if (st.isSymbolicLink() || !st.isFile()) {
-    return null;
+  const handle = await open(filePath, "r");
+
+  let raw: Buffer;
+  try {
+    const st = await handle.stat();
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return null;
+    }
+    if (
+      typeof st.size === "number" &&
+      st.size > MAX_SNAPSHOT_DECOMPRESSED_BYTES
+    ) {
+      return null;
+    }
+    raw = await handle.readFile();
+  } finally {
+    await handle.close();
   }
-  if (
-    typeof st.size === "number" &&
-    st.size > MAX_SNAPSHOT_DECOMPRESSED_BYTES
-  ) {
-    return null;
-  }
-  const raw = await readFile(filePath);
 
   // Gzip files start with 0x1f 0x8b magic bytes
   if (raw[0] === 0x1f && raw[1] === 0x8b) {

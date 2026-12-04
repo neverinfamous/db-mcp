@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from "child_process";
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -136,11 +136,15 @@ try {
   }
 
   // Compare with existing file to avoid unnecessary writes
-  if (existsSync(DASHBOARD_FILE)) {
+  try {
     const existing = readFileSync(DASHBOARD_FILE, "utf-8");
     if (existing === output) {
       console.log("  → Dashboard unchanged, skipping write.");
       process.exit(0);
+    }
+  } catch (readErr) {
+    if (readErr?.code !== "ENOENT") {
+      throw readErr;
     }
   }
 

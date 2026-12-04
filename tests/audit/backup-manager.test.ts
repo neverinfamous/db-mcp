@@ -25,6 +25,7 @@ vi.mock("node:fs/promises", () => ({
   readdir: vi.fn(),
   unlink: vi.fn(),
   readFile: vi.fn(),
+  open: vi.fn(),
   stat: vi.fn(),
   lstat: vi.fn(),
   mkdtemp: vi.fn(),
@@ -45,6 +46,14 @@ describe("BackupManager", () => {
       isSymbolicLink: () => false,
       isFile: () => true,
     } as never);
+    vi.mocked(fs.open).mockImplementation(async (p) => {
+      const st = await fs.lstat(p as string);
+      return {
+        stat: () => Promise.resolve(st),
+        readFile: () => fs.readFile(p as string),
+        close: () => Promise.resolve(),
+      } as never;
+    });
     vi.mocked(fs.mkdtemp).mockResolvedValue(join(snapshotDir, ".tmp-abc123"));
     vi.mocked(fs.rm).mockResolvedValue(undefined as never);
   });

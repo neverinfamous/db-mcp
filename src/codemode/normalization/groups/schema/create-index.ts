@@ -24,8 +24,9 @@ const isColumnsArg = (v: unknown): boolean =>
 const isIndexLike = (s: string): boolean => {
   const base =
     stripOuterQuotes(s).split(".").pop()?.replace(/^["'`[]|["'`\]]$/g, "").trim() ?? "";
-  return /^(?:idx|ix|uq|uniq|unique|index|fk|pk)[_-]|[_-](?:idx|ix|uq|uniq|unique|index)$/i.test(
-    base,
+  return (
+    /^(?:idx|ix|uq|uniq|unique|index|fk|pk)[_-]/i.test(base) ||
+    /[_-](?:idx|ix|uq|uniq|unique|index)$/i.test(base)
   );
 };
 

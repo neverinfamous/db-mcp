@@ -66,8 +66,7 @@ export function configureJsonBodyParser(state: HttpTransportState): void {
   if (!app) return;
 
   const maxBodyBytes = state.config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-  const jsonMiddleware = express.json({ limit: maxBodyBytes });
-  app.use((req, res, next) => jsonMiddleware(req, res, next));
+  app.use(express.json({ limit: maxBodyBytes }));
 }
 
 /** Register public `/health` and `/` endpoints on the Express app. */

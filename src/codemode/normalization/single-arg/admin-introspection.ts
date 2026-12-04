@@ -329,7 +329,7 @@ function normalizeQueryPlanOrAuditArgs(
       if (
         arg.length === 1 &&
         typeof arg[0] === "string" &&
-        !/^\s*(?:\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/\s*|--[^\r\n]*(?:\r?\n|$)\s*|;\s*)*(?:EXPLAIN(?:\s+QUERY\s+PLAN)?\s+)?(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(
+        !/^\s*(?:\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/\s*|--[^\r\n]*\r?\n\s*|;\s*)*(?:EXPLAIN(?:\s+QUERY\s+PLAN)?\s+)?(?:SELECT|WITH|UPDATE|DELETE|INSERT|REPLACE|VALUES)\b/i.test(
           arg[0],
         )
       ) {

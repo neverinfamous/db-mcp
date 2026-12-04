@@ -155,7 +155,7 @@ function renderGroupSection(
   let out = `## ${group} (${countSummary})\n\n| MCP Tool Name | Code Mode Name | Description |\n| :--- | :--- | :--- |\n`;
   for (const t of actualGroupTools) {
     const cmName = `${BT}sqlite.${group}.${toolNameToMethodName(t.name, group)}${BT}`;
-    let desc = (t.description ?? "").replace(/\n/g, " ").replace(/\|/g, "\\|");
+    let desc = (t.description ?? "").replace(/\n/g, " ").replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
     if (!wasmToolNames.has(t.name) && group !== "stats") desc += " _(Native only)_";
     out += `| ${BT}${t.name}${BT} | ${cmName} | ${desc} |\n`;
   }
@@ -184,7 +184,7 @@ function renderToolReferenceMarkdown(meta: DocToolMetadata, taxonomyBlock: strin
     content += `## Server Management & Audit Tools (${meta.auditTools.length} tools)\n\n> These tools manage runtime configuration and pre-mutation DDL snapshots. They are not exposed in Code Mode.\n\n`;
     content += `| MCP Tool Name | Code Mode Name | Description |\n| :--- | :--- | :--- |\n`;
     for (const t of meta.auditTools) {
-      content += `| ${BT}${t.name}${BT} | — | ${t.description.replace(/\n/g, " ").replace(/\|/g, "\\|")} |\n`;
+      content += `| ${BT}${t.name}${BT} | — | ${t.description.replace(/\n/g, " ").replace(/\\/g, "\\\\").replace(/\|/g, "\\|")} |\n`;
     }
   }
   return content;

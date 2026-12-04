@@ -30,14 +30,8 @@ flowchart LR
         DP["docker-publish"]
     end
 
-    subgraph Agentic["Agentic Workflows (Copilot)"]
-        DDD["docs-drift-detector"]
-        WDD["wiki-drift-detector"]
-    end
-
     subgraph Maintenance["Maintenance"]
         DPD["dockerfile-patch-drift"]
-        AM["agentics-maintenance"]
     end
 
     Push --> GK
@@ -56,19 +50,15 @@ flowchart LR
     PR --> SS
     PR --> SU
     PR --> DPD
-    PR --> DDD
-    PR --> WDD
 
     Sched --> CQL
     Sched --> SU
     Sched --> DPD
-    Sched --> AM
 
     Manual --> E2E
     Manual --> CQL
     Manual --> SU
     Manual --> DPD
-    Manual --> AM
 ```
 
 ---
@@ -103,16 +93,6 @@ flowchart LR
 | File                                                     | Trigger                   | Purpose                                                                                             |
 | -------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------- |
 | [dockerfile-patch-drift.yml](dockerfile-patch-drift.yml) | schedule / PR / dispatch  | Checks `package.json` dependency overrides against npm registry and verifies Dockerfile npm cleanup |
-| [agentics-maintenance.yml](agentics-maintenance.yml)     | daily schedule / dispatch / workflow_call | Auto-generated `gh-aw` maintenance workflow for expiring safe outputs and agentic workflow upkeep   |
-
-### Agentic Workflows (GitHub Copilot)
-
-These are AI-powered workflows using [GitHub Copilot Coding Agent](https://docs.github.com/en/copilot/using-github-copilot/using-copilot-coding-agent-to-work-on-tasks/about-assigning-tasks-to-copilot). Each `.md` file contains the agent prompt; the corresponding `.lock.yml` is the auto-generated compiled workflow (**do not edit `.lock.yml` files**).
-
-| Prompt                                           | Lock File                                                    | Schedule             | Purpose                                                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------- |
-| [docs-drift-detector.md](docs-drift-detector.md) | [docs-drift-detector.lock.yml](docs-drift-detector.lock.yml) | PR (on code changes) | Audits README, DOCKER_README, CONTRIBUTING for drift against code changes                |
-| [wiki-drift-detector.md](wiki-drift-detector.md) | [wiki-drift-detector.lock.yml](wiki-drift-detector.lock.yml) | PR (on code changes) | Audits Wiki documentation for drift against code changes                                 |
 
 ---
 
@@ -146,12 +126,9 @@ For manual feature releases, the maintainer runs `/bump-deploy` locally which pu
 | `DOCKER_PASSWORD`     | gatekeeper → docker-publish     | Docker Hub login (mapped to `DOCKER_TOKEN` input) |
 | `DOCKERHUB_DESC_TOKEN`| docker-publish                  | Docker Hub README sync         |
 | `GITLEAKS_LICENSE`    | secrets-scanning                | Gitleaks Enterprise license    |
-| `COPILOT_GITHUB_TOKEN`| docs/wiki drift detectors       | Copilot CLI agentic analysis   |
 
 ---
 
 ## Editing Guidelines
 
 - **YAML workflows** — edit directly, commit to `main` or via PR
-- **Agentic `.md` prompts** — edit the `.md` file, then run `gh aw compile` to regenerate the `.lock.yml`
-- **`.lock.yml` files** — **never edit manually**; always regenerate via `gh aw compile`

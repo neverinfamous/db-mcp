@@ -143,7 +143,7 @@ function renderCodeMapSections(): {
     const prompts = extractPrompts()
     let promptsMd = '| Prompt | Description |\n| ------ | ----------- |\n'
     for (const p of prompts) {
-        const safeDesc = p.description.replace(/\n/g, ' ').replace(/\|/g, '\\|')
+        const safeDesc = p.description.replace(/\n/g, ' ').replace(/\\/g, '\\\\').replace(/\|/g, '\\|')
         promptsMd += `| \`${p.name}\` | ${safeDesc.substring(0, 80)}${safeDesc.length > 80 ? '...' : ''} |\n`
     }
 
@@ -162,12 +162,16 @@ function updateCodeMap(argv: readonly string[]): number {
     }
 
     const codeMapPath = path.join(ROOT, 'test-server/code-map.md')
-    if (!fs.existsSync(codeMapPath)) {
-        console.error('code-map.md not found at', codeMapPath)
-        return 1
+    let original: string
+    try {
+        original = fs.readFileSync(codeMapPath, 'utf-8')
+    } catch (err: unknown) {
+        if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
+            console.error('code-map.md not found at', codeMapPath)
+            return 1
+        }
+        throw err
     }
-
-    const original = fs.readFileSync(codeMapPath, 'utf-8')
     let content = original
     if (!content.startsWith(AUTO_GEN_HEADER)) {
         content = `${AUTO_GEN_HEADER}\n\n${content}`

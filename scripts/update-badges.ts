@@ -187,22 +187,38 @@ function updateDocFiles(
 
   for (const file of TARGET_DOC_FILES) {
     const filePath = path.join(rootDir, file);
-    const fileStat = fs.lstatSync(filePath, { throwIfNoEntry: false });
-    if (fileStat === undefined) continue;
-    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-      console.error(`Failed updating ${file}: target is a symlink or non-regular file.`);
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    let fd: number;
+    try {
+      fd = fs.openSync(filePath, openFlags);
+    } catch (err: unknown) {
+      if (isEnoentError(err)) continue;
+      if (err instanceof Error && "code" in err && err.code === "ELOOP") {
+        console.error(`Failed updating ${file}: target is a symlink or non-regular file.`);
+        failed = true;
+        continue;
+      }
+      console.error(`Failed to read ${file}: ${err instanceof Error ? err.message : String(err)}`);
       failed = true;
       continue;
     }
 
     let rawContent: string;
     try {
-      rawContent = fs.readFileSync(filePath, "utf-8");
+      const fileStat = fs.fstatSync(fd);
+      if (!fileStat.isFile()) {
+        console.error(`Failed updating ${file}: target is a symlink or non-regular file.`);
+        failed = true;
+        continue;
+      }
+      rawContent = fs.readFileSync(fd, "utf-8");
     } catch (err: unknown) {
       if (isEnoentError(err)) continue;
       console.error(`Failed to read ${file}: ${err instanceof Error ? err.message : String(err)}`);
       failed = true;
       continue;
+    } finally {
+      fs.closeSync(fd);
     }
 
     const result = applyBadgesToContent(rawContent, applyOpts);
@@ -212,11 +228,18 @@ function updateDocFiles(
     }
 
     if (result.changed) {
+      const tmpPath = `${filePath}.tmp.${String(process.pid)}`;
       try {
-        fs.writeFileSync(filePath, result.content, "utf-8");
+        fs.writeFileSync(tmpPath, result.content, { encoding: "utf-8", flag: "wx" });
+        fs.renameSync(tmpPath, filePath);
         updatedFiles.push(file);
         console.log(`Updated badges in ${file}`);
       } catch (err: unknown) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore cleanup errors if temp file was never created
+        }
         console.error(`Failed to write ${file}: ${err instanceof Error ? err.message : String(err)}`);
         failed = true;
       }

@@ -54,19 +54,32 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
 function readOptionalJsonFile(
   filePath: string,
 ): { status: "ok"; text: string } | { status: "missing" } | { status: "invalid"; error: string } {
-  const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
-  if (st === undefined) return { status: "missing" };
-  if (st.isSymbolicLink() || !st.isFile()) {
-    return { status: "invalid", error: `Refusing to read symlink or non-regular JSON file: ${filePath}` };
-  }
-  if (st.size > MAX_BADGE_JSON_BYTES) {
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd: number;
+  try {
+    fd = fs.openSync(filePath, openFlags);
+  } catch (err: unknown) {
+    if (isEnoentError(err)) return { status: "missing" };
+    if (err instanceof Error && "code" in err && err.code === "ELOOP") {
+      return { status: "invalid", error: `Refusing to read symlink or non-regular JSON file: ${filePath}` };
+    }
     return {
       status: "invalid",
-      error: `Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`,
+      error: `Failed to read ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
   try {
-    const raw = fs.readFileSync(filePath, "utf-8");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      return { status: "invalid", error: `Refusing to read symlink or non-regular JSON file: ${filePath}` };
+    }
+    if (st.size > MAX_BADGE_JSON_BYTES) {
+      return {
+        status: "invalid",
+        error: `Refusing to read oversized JSON file (${String(st.size)} bytes): ${filePath}`,
+      };
+    }
+    const raw = fs.readFileSync(fd, "utf-8");
     return { status: "ok", text: raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw };
   } catch (err: unknown) {
     if (isEnoentError(err)) return { status: "missing" };
@@ -74,6 +87,8 @@ function readOptionalJsonFile(
       status: "invalid",
       error: `Failed to read ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
     };
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
