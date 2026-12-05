@@ -72,7 +72,7 @@ db-mcp/
 │   └── README.md                          # Configuration folder usage notes
 ├── examples/ (9 files)                    # Observability and deployment configuration examples
 ├── extensions/ (31 files)                 # SpatiaLite and SQLite native extension builds/assets
-├── releases/ (12 files)                   # Release notes archive
+├── releases/ (13 files)                   # Release notes archive
 ├── scripts/                               # Build, doc generation, dashboard, and check utilities
 │   ├── backup-dashboard.mjs               # Exports Datadog dashboard JSON via pup CLI
 │   ├── build-native.ts                    # Cross-platform native better-sqlite3 rebuild helper
