@@ -242,8 +242,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   if (!parsed.target || parsed.target === 'lint') {
     console.log('Running lint...')
     const eslintArgs = parsed.noCache
-      ? ['exec', 'eslint', 'src', '--concurrency', 'auto', '--no-cache']
-      : ['exec', 'eslint', 'src', '--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache']
+      ? ['exec', 'eslint', 'src', 'scripts/', 'test-server/scripts/', '--concurrency', 'auto', '--no-cache']
+      : ['exec', 'eslint', 'src', 'scripts/', 'test-server/scripts/', '--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache']
     const passed = runCommand('pnpm', eslintArgs)
     console.log('Checking file lengths (<= 500 lines)...')
     const lengthResult = checkFileLengths()

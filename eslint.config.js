@@ -20,9 +20,7 @@ export default tseslint.config(
       "examples",
       "extensions",
       "releases",
-      "scripts",
       "skills",
-      "test-server",
       "tests",
       ".github",
     ],
@@ -224,6 +222,34 @@ export default tseslint.config(
       "@typescript-eslint/no-unsafe-call": "off",
       "@typescript-eslint/no-unsafe-return": "off",
       "@typescript-eslint/no-unsafe-argument": "off",
+    },
+  },
+  // Scripts configuration (strict unused/any rules while permitting CLI console output)
+  {
+    files: [
+      "scripts/**/*.ts",
+      "scripts/**/*.mjs",
+      "test-server/scripts/**/*.ts",
+      "test-server/scripts/**/*.mjs",
+    ],
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_",
+        },
+      ],
+      "@typescript-eslint/no-explicit-any": "error",
+      "no-console": "off",
     },
   },
 );

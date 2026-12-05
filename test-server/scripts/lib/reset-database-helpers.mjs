@@ -198,8 +198,8 @@ function dropStaleObjects(db, allTables, log) {
     if (unexpectedTables.length > 0) writeWarn(`Found ${unexpectedTables.length} unexpected table(s) - stale test artifacts:`);
     if (temporaryTables.length > 0) writeInfo(`Found ${temporaryTables.length} temporary test table(s) (stress_*, temp_*) - cleaning up:`);
     const unexpectedNames = new Set(unexpectedTables.map((t) => t.name));
-    let pass1Ok = false;
-    let pass2Ok = false;
+    let pass1Ok;
+    let pass2Ok;
     db.pragma('foreign_keys = OFF');
     try {
         pass1Ok = dropObjectsPass(db, allObjectsToDrop, unexpectedNames, false, log);
