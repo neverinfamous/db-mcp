@@ -74,6 +74,7 @@ db-mcp/
 ├── extensions/ (31 files)                 # SpatiaLite and SQLite native extension builds/assets
 ├── releases/ (13 files)                   # Release notes archive
 ├── scripts/                               # Build, doc generation, dashboard, and check utilities
+│   ├── lib/ (1 file)                      # Shared CLI helper utilities for dashboard scripts
 │   ├── backup-dashboard.mjs               # Exports Datadog dashboard JSON via pup CLI
 │   ├── build-native.ts                    # Cross-platform native better-sqlite3 rebuild helper
 │   ├── cleanup-ports.ts                   # Frees leftover test HTTP ports before E2E runs
@@ -88,7 +89,7 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (936 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── adapters/ (937 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
@@ -130,7 +131,7 @@ db-mcp/
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
-│   ├── security/ (14 files)               # SQL injection and prompt-sanitization security tests
+│   ├── security/ (15 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
@@ -140,6 +141,7 @@ db-mcp/
 │   ├── README.md                          # Automated test runner overview
 │   └── stdio-mcp-e2e.test.ts              # stdio MCP protocol round-trip E2E test
 ├── AGENT_README.md                        # Agent-optimized repository quick reference
+├── AGENTS.md                              # db-mcp Agent Rules
 ├── CHANGELOG.md                           # Version changelog
 ├── DOCKER_README.md                       # Docker Hub image overview
 ├── Dockerfile                             # Multi-stage container build
