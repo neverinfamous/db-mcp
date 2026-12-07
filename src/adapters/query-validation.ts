@@ -269,7 +269,9 @@ export function validateQueryFromScan(
   const authCtx = getAuthContext();
   const hasPragmaDbList =
     /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
-    /(?:\bFROM|\bJOIN|,|\.)\s*'pragma_database_list'/i.test(strippedCommentsOnly);
+    /(?:\bFROM|\bJOIN|,|\.)(?:\s*\()*\s*'pragma_database_list'/i.test(
+      strippedCommentsOnly,
+    );
   if (
     authCtx &&
     authCtx.authenticated &&

@@ -254,4 +254,33 @@ describe("Audit Pass 150 Security Regressions", () => {
       runWithAuthContext(readCtx, () => validateQuery("SELECT 'pragma_database_list' AS label", true)),
     ).not.toThrow();
   });
+
+  it("Pass 6 (C-M1): blocks parenthesized single-quoted 'pragma_database_list' for non-admin while allowing literals and admin", () => {
+    const readCtx = {
+      authenticated: true,
+      scopes: ["read"],
+      claims: { sub: "u1", scopes: ["read"], exp: 9999999999, iat: 0 },
+    };
+    const adminCtx = {
+      authenticated: true,
+      scopes: ["admin"],
+      claims: { sub: "a1", scopes: ["admin"], exp: 9999999999, iat: 0 },
+    };
+    for (const sql of [
+      "SELECT * FROM ('pragma_database_list')",
+      "SELECT * FROM (('pragma_database_list'))",
+      "SELECT * FROM (SELECT 1) JOIN ('pragma_database_list')",
+      "SELECT * FROM t1, ('pragma_database_list')",
+    ]) {
+      expect(() => runWithAuthContext(readCtx, () => validateQuery(sql, true))).toThrow(
+        expect.objectContaining({ code: "DB_ADMIN_REQUIRED" }),
+      );
+    }
+    for (const sql of ["SELECT 'pragma_database_list' AS label", "SELECT ('pragma_database_list')"]) {
+      expect(() => runWithAuthContext(readCtx, () => validateQuery(sql, true))).not.toThrow();
+    }
+    expect(() =>
+      runWithAuthContext(adminCtx, () => validateQuery("SELECT * FROM ('pragma_database_list')", true)),
+    ).not.toThrow();
+  });
 });
