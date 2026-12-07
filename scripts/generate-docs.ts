@@ -268,7 +268,13 @@ export async function generateDocs(): Promise<void> {
 }
 
 const invokedPath = process.argv[1];
-if (invokedPath !== undefined && pathToFileURL(resolve(invokedPath)).href === import.meta.url) {
+if (
+  invokedPath !== undefined &&
+  (process.platform === "win32"
+    ? pathToFileURL(resolve(invokedPath)).href.toLowerCase() ===
+      import.meta.url.toLowerCase()
+    : pathToFileURL(resolve(invokedPath)).href === import.meta.url)
+) {
   generateDocs().catch((err: unknown) => {
     console.error(err);
     process.exitCode = 1;

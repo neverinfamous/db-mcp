@@ -139,9 +139,15 @@ export async function cleanupDbMcpE2eServers(verbose = false): Promise<number> {
   return targets.length;
 }
 
-const isDirectRun =
-  process.argv[1] !== undefined &&
-  pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+const isDirectRun = (() => {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  const a = pathToFileURL(resolve(entry)).href;
+  const b = import.meta.url;
+  return process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
+})();
 
 if (isDirectRun) {
   await cleanupDbMcpE2eServers(true);

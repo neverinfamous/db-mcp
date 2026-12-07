@@ -6,6 +6,8 @@ import { unwrapCreateTableParams } from "../../src/adapters/sqlite/schemas/schem
 import { unwrapAlterTableParams } from "../../src/adapters/sqlite/schemas/schema/alter-table-preprocess.js";
 import { validateSameDirPath } from "../../src/utils/validate-path.js";
 import { normalizeTextSentiment } from "../../src/codemode/normalization/groups/text/sentiment.js";
+import { createSsrfSafeFetch } from "../../src/auth/jwks-ssrf-guard.js";
+import { createReadQueryTool } from "../../src/adapters/sqlite/tools/core/read-query.js";
 
 describe("Audit Pass 149 Regressions", () => {
   afterEach(() => {
@@ -114,5 +116,31 @@ describe("Audit Pass 149 Regressions", () => {
     expect(normalized).toBeDefined();
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
     expect(Object.getPrototypeOf(normalized)).toBe(Object.prototype);
+  });
+
+  it("Pass 3: createSsrfSafeFetch rejects non-GET HTTP methods", async () => {
+    const safeFetch = createSsrfSafeFetch({ allowLoopback: true, allowHttp: true });
+    await expect(
+      safeFetch("http://127.0.0.1:8080/jwks.json", { method: "POST" }),
+    ).rejects.toThrow("SSRF guard only supports GET requests");
+  });
+
+  it("Pass 3: read-query uses LIMIT+1 lookahead so exact-limit final page omits nextCursor", async () => {
+    const executeReadQuery = vi.fn().mockResolvedValue({
+      rows: [{ id: 1 }, { id: 2 }],
+      rowCount: 2,
+      executionTimeMs: 1,
+    });
+    const tool = createReadQueryTool({ executeReadQuery } as never);
+    const res = (await tool.handler(
+      { query: "SELECT id FROM t", limit: 2 },
+      { timestamp: new Date(), requestId: "req-p3" },
+    )) as { rows?: unknown[]; nextCursor?: string };
+    expect(executeReadQuery).toHaveBeenCalledWith(
+      expect.stringContaining("LIMIT 3"),
+      undefined,
+    );
+    expect(res.rows).toHaveLength(2);
+    expect(res.nextCursor).toBeUndefined();
   });
 });

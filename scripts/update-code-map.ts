@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 import { TOOL_GROUPS } from '../src/filtering/tool-constants.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -31,7 +32,28 @@ function extractTools(): Map<string, { tools: Set<string> }> {
     return groups
 }
 
-// Extract resources
+function getStringLiteralValue(node: ts.Node | undefined): string | undefined {
+    if (!node) return undefined
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+        return node.text
+    }
+    return undefined
+}
+
+function getObjectStringProps(obj: ts.ObjectLiteralExpression): Map<string, string> {
+    const props = new Map<string, string>()
+    for (const prop of obj.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue
+        const key = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : undefined
+        const val = getStringLiteralValue(prop.initializer)
+        if (key !== undefined && val !== undefined) {
+            props.set(key, val)
+        }
+    }
+    return props
+}
+
+// Extract resources via TypeScript AST
 function extractResources(): { uri: string, name: string }[] {
     const resFiles = [
         path.join(ROOT, 'src/adapters/sqlite/resources.ts'),
@@ -44,46 +66,43 @@ function extractResources(): { uri: string, name: string }[] {
     for (const file of resFiles) {
         if (!fs.existsSync(file)) continue
         const content = fs.readFileSync(file, 'utf-8')
-        
-        const regex1 = /uri:\s*['"]([^'"]+)['"][\s\S]{0,150}?name:\s*['"]([^'"]+)['"]/g
-        let match
-        while ((match = regex1.exec(content)) !== null) {
-            const uri = match[1]
-            const name = match[2]
-            if (uri !== undefined && name !== undefined) {
-                resources.push({ uri, name })
-            }
-        }
-        
-        const regex2 = /name:\s*['"]([^'"]+)['"][\s\S]{0,150}?uri:\s*['"]([^'"]+)['"]/g
-        while ((match = regex2.exec(content)) !== null) {
-            const name = match[1]
-            const uri = match[2]
-            if (uri !== undefined && name !== undefined) {
-                resources.push({ uri, name })
-            }
-        }
+        const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true)
+        const isHelpFile = file.endsWith('help-resources.ts')
 
-        const regex3 = /server\.registerResource\(\s*['"]([^'"]+)['"]\s*,\s*['"](sqlite:\/\/[^'"]+)['"]/g
-        while ((match = regex3.exec(content)) !== null) {
-            const rawName = match[1]
-            const uri = match[2]
-            if (rawName === undefined || uri === undefined) continue
-            const normalizedName = rawName === uri ? uri.replace('sqlite://', 'sqlite_') : rawName
-            resources.push({ uri, name: normalizedName })
-        }
-
-        if (file.endsWith('help-resources.ts')) {
-            const groupKeyRegex = /\{\s*group:\s*['"]([^'"]+)['"]\s*,\s*key:\s*['"]([^'"]+)['"]\s*\}/g
-            while ((match = groupKeyRegex.exec(content)) !== null) {
-                const group = match[1]
-                if (group !== undefined) {
-                    resources.push({ uri: `sqlite://help/${group}`, name: `sqlite_help_${group}` })
+        const visit = (node: ts.Node): void => {
+            if (ts.isObjectLiteralExpression(node)) {
+                const props = getObjectStringProps(node)
+                const uri = props.get('uri')
+                const name = props.get('name')
+                if (uri !== undefined && name !== undefined) {
+                    resources.push({ uri, name })
+                }
+                if (isHelpFile) {
+                    const group = props.get('group')
+                    const key = props.get('key')
+                    if (group !== undefined && key !== undefined) {
+                        resources.push({ uri: `sqlite://help/${group}`, name: `sqlite_help_${group}` })
+                    }
+                }
+            } else if (
+                ts.isCallExpression(node) &&
+                ts.isPropertyAccessExpression(node.expression) &&
+                node.expression.name.text === 'registerResource' &&
+                ts.isIdentifier(node.expression.expression) &&
+                node.expression.expression.text === 'server'
+            ) {
+                const rawName = getStringLiteralValue(node.arguments[0])
+                const uri = getStringLiteralValue(node.arguments[1])
+                if (rawName !== undefined && uri !== undefined && uri.startsWith('sqlite://')) {
+                    const normalizedName = rawName === uri ? uri.replace('sqlite://', 'sqlite_') : rawName
+                    resources.push({ uri, name: normalizedName })
                 }
             }
+            ts.forEachChild(node, visit)
         }
+        visit(sf)
     }
-    
+
     // Deduplicate
     const uniqueResources = new Map<string, { uri: string, name: string }>()
     for (const res of resources) {
@@ -92,7 +111,7 @@ function extractResources(): { uri: string, name: string }[] {
     return Array.from(uniqueResources.values())
 }
 
-// Extract prompts
+// Extract prompts via TypeScript AST
 function extractPrompts(): { name: string, description: string }[] {
     const promptFiles = getFiles(path.join(ROOT, 'src/adapters/sqlite/prompts'))
     const prompts: { name: string, description: string }[] = []
@@ -107,14 +126,19 @@ function extractPrompts(): { name: string, description: string }[] {
         if (relativeFile === 'index.ts') continue
 
         const content = fs.readFileSync(file, 'utf-8')
-        const regex = /name:\s*['"]([^'"]+)['"][\s\S]{0,150}?description:\s*['"]([^'"]+)['"]/g
-        let match
-        while ((match = regex.exec(content)) !== null) {
-            const name = match[1]
-            const description = match[2]
-            if (name === undefined || description === undefined || skipNames.has(name)) continue
-            prompts.push({ name, description })
+        const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true)
+        const visit = (node: ts.Node): void => {
+            if (ts.isObjectLiteralExpression(node)) {
+                const props = getObjectStringProps(node)
+                const name = props.get('name')
+                const description = props.get('description')
+                if (name !== undefined && description !== undefined && !skipNames.has(name)) {
+                    prompts.push({ name, description })
+                }
+            }
+            ts.forEachChild(node, visit)
         }
+        visit(sf)
     }
     prompts.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     return prompts

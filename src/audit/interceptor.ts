@@ -211,9 +211,10 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
       durationMs,
       success,
       error,
-      args: auditLogger.config.redact
-        ? undefined
-        : { ...(redactSensitiveKeys(args) ?? {}) },
+      args:
+        auditLogger.config.redact || !isRecord(args)
+          ? undefined
+          : { ...(redactSensitiveKeys(args) ?? {}) },
       backup: backupRef,
       tokenEstimate,
     },

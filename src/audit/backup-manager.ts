@@ -216,8 +216,15 @@ export class BackupManager {
         return null;
       }
       return await readSnapshotFile(this.snapshotDir, safe);
-    } catch {
-      return null;
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+      if (code === "ENOENT" || code === "ELOOP") {
+        return null;
+      }
+      throw err;
     }
   }
 

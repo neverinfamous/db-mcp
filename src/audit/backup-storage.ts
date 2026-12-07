@@ -215,9 +215,15 @@ export async function cleanupSnapshots(
     }
 
     return deleted;
-  } catch {
-    // Intentional: cleanup is best-effort — don't fail on inaccessible directory
-    return 0;
+  } catch (err: unknown) {
+    if (getErrnoCode(err) === "ENOENT") {
+      return 0;
+    }
+    const msg = redactString(err instanceof Error ? err.message : String(err));
+    logger.warning(`Failed to clean up backup snapshots: ${msg}`, {
+      module: "AUDIT",
+    });
+    throw err;
   }
 }
 

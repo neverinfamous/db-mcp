@@ -321,6 +321,9 @@ export function createSsrfSafeFetch(options: SsrfSafeFetchOptions = {}) {
       signal?: AbortSignal;
     } = {},
   ): Promise<Response> => {
+    if (init.method !== undefined && init.method.toUpperCase() !== "GET") {
+      throw new Error(`SSRF guard only supports GET requests, got ${init.method}`);
+    }
     const target = await resolveAndValidateRemoteUrl(url, {
       allowLoopback,
       allowHttp,
