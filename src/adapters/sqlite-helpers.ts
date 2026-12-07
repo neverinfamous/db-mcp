@@ -235,14 +235,16 @@ export function normalizeSqliteParams(
 
   // Handle Record<string, unknown>
   const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(params)) {
-    const p = normalizeSingleParamValue(value);
+  for (const key in params) {
+    if (!Object.hasOwn(params, key)) continue;
+    const p = normalizeSingleParamValue(params[key]);
 
     // Normalize parameter names for cross-adapter compatibility.
     // better-sqlite3 expects keys without prefixes (e.g. "name"),
     // while sql.js expects keys with exact prefixes (e.g. "$name").
     // We populate all variants to ensure compatibility across backends.
-    const baseName = key.replace(/^[$:@]/, "");
+    const c0 = key.charCodeAt(0);
+    const baseName = c0 === 36 || c0 === 58 || c0 === 64 ? key.slice(1) : key;
     setSafeOwnProp(result, baseName, p);
     result[`$${baseName}`] = p;
     result[`:${baseName}`] = p;

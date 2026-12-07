@@ -228,9 +228,10 @@ function buildRowFromValues(
 function collectStatementRows(
   stmt: Statement,
   maxRows?: number,
+  precomputedColNames?: readonly string[],
 ): Record<string, unknown>[] {
   const rows: Record<string, unknown>[] = [];
-  const colNames = stmt.getColumnNames();
+  const colNames = precomputedColNames ?? stmt.getColumnNames();
   do {
     if (maxRows === undefined || rows.length < maxRows) {
       rows.push(buildRowFromValues(colNames, stmt.get()));
@@ -290,8 +291,8 @@ export function executeRead(
         });
       }
 
-      const rows = collectStatementRows(stmt);
       const colNames = stmt.getColumnNames();
+      const rows = collectStatementRows(stmt, undefined, colNames);
       const columns: ColumnInfo[] = new Array<ColumnInfo>(colNames.length);
       for (let i = 0; i < colNames.length; i++) {
         const name = colNames[i];
