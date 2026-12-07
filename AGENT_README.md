@@ -71,7 +71,7 @@ db-mcp/
 │   ├── db-mcp.keycloak.example.json       # Example Keycloak OAuth 2.1 client configuration
 │   └── README.md                          # Configuration folder usage notes
 ├── examples/ (9 files)                    # Observability and deployment configuration examples
-├── extensions/ (31 files)                 # SpatiaLite and SQLite native extension builds/assets
+├── extensions/ (30 files)                 # SpatiaLite and SQLite native extension builds/assets
 ├── releases/ (13 files)                   # Release notes archive
 ├── scripts/                               # Build, doc generation, dashboard, and check utilities
 │   ├── lib/ (1 file)                      # Shared CLI helper utilities for dashboard scripts
@@ -97,7 +97,7 @@ db-mcp/
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
-│   ├── server/ (25 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── server/ (27 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
 │   ├── utils/ (43 files)                  # Identifier quoting, type coercion, errors, and sanitization
@@ -131,7 +131,7 @@ db-mcp/
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
-│   ├── security/ (15 files)               # SQL injection and prompt-sanitization security tests
+│   ├── security/ (16 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests

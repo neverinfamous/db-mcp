@@ -196,10 +196,10 @@ The Docker image includes **FTS5**, **JSON1**, and **R-Tree** built-in. Enable l
 
 | Variable                    | Default     | Description                                                                    |
 | --------------------------- | ----------- | ------------------------------------------------------------------------------ |
-| `MCP_HOST`                  | `127.0.0.1` | Host/IP to bind to (`0.0.0.0` in Docker) (`--server-host`)                     |
-| `SQLITE_DATABASE`           | —           | SQLite database path — WASM backend by default (`--sqlite`; use `--sqlite-native` or config file for native) |
+| `MCP_HOST`                  | `127.0.0.1` | Host/IP to bind to (`0.0.0.0` in Docker; fallback: `HOST`) (`--server-host`)   |
+| `SQLITE_DATABASE`           | —           | SQLite database path — WASM backend by default (fallback: `SQLITE_PATH`; `--sqlite`; use `--sqlite-native` or config file for native) |
 | `DB_ENCRYPTION_KEY`         | —           | SQLCipher encryption key (Native only) (`--encryption-key`)                    |
-| `DB_MCP_TOOL_FILTER`        | —           | Tool filter string (`--tool-filter`)                                           |
+| `DB_MCP_TOOL_FILTER`        | —           | Tool filter string (fallback: `TOOL_FILTER`; `--tool-filter`)                  |
 | `METRICS_EXPORT`            | —           | Export Prometheus `/metrics` on HTTP or stdio `--port` (`--metrics-export`)    |
 | `OAUTH_ENABLED`             | `false`     | Enable OAuth 2.1 (`--oauth-enabled`)                                           |
 | `OAUTH_ISSUER`              | —           | Authorization server URL (`--oauth-issuer`)                                    |

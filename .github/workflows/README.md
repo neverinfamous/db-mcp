@@ -35,7 +35,6 @@ flowchart LR
     end
 
     Push --> GK
-    Push -->|push to main| SS
     GK -->|workflow_call| LT
     GK -->|workflow_call| E2E
     GK -->|workflow_call| CQL
@@ -78,8 +77,8 @@ flowchart LR
 | File                                         | Trigger                                    | Purpose                                                                                            |
 | -------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
 | [codeql.yml](codeql.yml)                     | PR / weekly / manual / `workflow_call`     | CodeQL static analysis for `javascript-typescript` and `actions`                                   |
-| [secrets-scanning.yml](secrets-scanning.yml) | push to `main` / PR / `workflow_call`      | TruffleHog (verified secrets) + Gitleaks scanning                                                  |
-| [security-update.yml](security-update.yml)   | weekly / PR / manual / `workflow_call`     | Docker image Trivy scan (CRITICAL/HIGH/MEDIUM), SARIF upload, auto-creates GitHub issue on failure |
+| [secrets-scanning.yml](secrets-scanning.yml) | PR to `main` / `workflow_call`          | TruffleHog (verified secrets) + Gitleaks scanning                                                  |
+| [security-update.yml](security-update.yml)   | weekly / PR / manual / `workflow_call`     | Docker image Trivy scan (CRITICAL/HIGH/MEDIUM), SARIF upload, auto-creates GitHub issue on scheduled/manual failure |
 
 ### Release & Publishing
 

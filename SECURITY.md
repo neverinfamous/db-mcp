@@ -113,7 +113,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 ### **HSTS Support**
 
 - ✅ **Strict-Transport-Security** header for HTTPS deployments
-- ✅ Enable via `enableHSTS: true` configuration
+- ✅ Enable via `--enable-hsts`, `MCP_ENABLE_HSTS=true`, or `enableHSTS: true` configuration
 
 ### **CORS Configuration**
 
