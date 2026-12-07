@@ -17,6 +17,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
 } from "../tools/schema/system-filters.js";
+import { sanitizePromptArg } from "./sanitize.js";
 
 function isVisibleUserObject(
   name: string,
@@ -171,22 +172,11 @@ Please analyze and suggest:
  * Documentation generator prompt
  */
 function sanitizeFormatArg(raw: string | undefined): string {
-  const input = raw ?? "markdown";
-  let noControls = "";
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i);
-    if (
-      code < 0x20 ||
-      code === 0x7f ||
-      (code >= 0x80 && code <= 0x9f) ||
-      code === 0x2028 ||
-      code === 0x2029
-    ) {
-      continue;
-    }
-    noControls += input[i] ?? "";
-  }
-  const cleaned = noControls.replace(/`/g, "'").slice(0, 50).trim();
+  const cleaned = sanitizePromptArg(raw ?? "markdown", {
+    singleLine: true,
+    maxLength: 50,
+    escapeAllBackticks: true,
+  });
   return cleaned.length > 0 ? cleaned : "markdown";
 }
 

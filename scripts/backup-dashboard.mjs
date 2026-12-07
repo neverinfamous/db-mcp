@@ -18,86 +18,21 @@ import { execFileSync } from "child_process";
 import { readFileSync, writeFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { resolveDashboardId } from "./lib/dashboard-cli.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, "..");
 
-const DASHBOARD_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]*$/;
-
-function resolveDashboardId(argv) {
-  const args = argv.slice(2);
-  let cliId = "";
-  let idProvided = false;
-  let endOfOptions = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (!endOfOptions && (arg === "--help" || arg === "-h")) {
-      console.log(
-        "Usage: DD_DASHBOARD_ID=<id> node scripts/backup-dashboard.mjs [--id <dashboard-id> | <dashboard-id>]",
-      );
-      process.exit(0);
-    }
-    if (!endOfOptions && arg === "--") {
-      endOfOptions = true;
-      continue;
-    }
-    if (!endOfOptions && arg === "--id") {
-      if (idProvided) {
-        console.error("Error: Duplicate dashboard ID argument");
-        process.exit(2);
-      }
-      const next = args[i + 1];
-      if (next === undefined || next.trim() === "") {
-        console.error("Error: Missing non-empty value for --id");
-        process.exit(2);
-      }
-      idProvided = true;
-      cliId = next.trim();
-      i++;
-      continue;
-    }
-    if (!endOfOptions && arg.startsWith("--id=")) {
-      if (idProvided) {
-        console.error("Error: Duplicate dashboard ID argument");
-        process.exit(2);
-      }
-      const val = arg.slice("--id=".length).trim();
-      if (val === "") {
-        console.error("Error: --id cannot be empty");
-        process.exit(2);
-      }
-      idProvided = true;
-      cliId = val;
-      continue;
-    }
-    if (endOfOptions || !arg.startsWith("-")) {
-      if (idProvided) {
-        console.error(`Error: Unexpected extra argument '${arg}'`);
-        process.exit(2);
-      }
-      const val = arg.trim();
-      if (val === "") {
-        console.error("Error: Dashboard ID argument cannot be empty");
-        process.exit(2);
-      }
-      idProvided = true;
-      cliId = val;
-      continue;
-    }
-    console.error(`Error: Unknown option '${arg}'`);
-    process.exit(2);
-  }
-  const resolved = cliId || (process.env["DD_DASHBOARD_ID"] ?? "").trim();
-  if (resolved !== "" && !DASHBOARD_ID_RE.test(resolved)) {
-    console.error(
-      `Error: Invalid dashboard ID '${resolved}'. Expected alphanumeric characters and hyphens only.`,
-    );
-    process.exit(2);
-  }
-  return resolved;
+const idResult = resolveDashboardId(process.argv, "backup-dashboard.mjs");
+if (idResult.kind === "help") {
+  console.log(idResult.message);
+  process.exit(0);
 }
-
-const DASHBOARD_ID = resolveDashboardId(process.argv);
+if (idResult.kind === "error") {
+  console.error(idResult.message);
+  process.exit(idResult.exitCode);
+}
+const DASHBOARD_ID = idResult.id;
 const DASHBOARD_FILE = join(
   projectRoot,
   "examples",

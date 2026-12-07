@@ -111,15 +111,19 @@ function extractResources(): { uri: string, name: string }[] {
     return Array.from(uniqueResources.values())
 }
 
+function hasObjectProperty(obj: ts.ObjectLiteralExpression, propName: string): boolean {
+    return obj.properties.some(
+        (prop) =>
+            (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop) || ts.isMethodDeclaration(prop)) &&
+            (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) &&
+            prop.name.text === propName,
+    )
+}
+
 // Extract prompts via TypeScript AST
 function extractPrompts(): { name: string, description: string }[] {
     const promptFiles = getFiles(path.join(ROOT, 'src/adapters/sqlite/prompts'))
     const prompts: { name: string, description: string }[] = []
-
-    const skipNames = new Set([
-        'query', 'schema', 'tables', 'max_results', 'offset', 'analysis_type', 'query_id', 'include_indexes', 'table', 'columns',
-        'focus', 'table_name', 'analysis_depth', 'use_case', 'topic', 'operation', 'description', 'change', 'reversible', 'error', 'expected', 'format'
-    ])
 
     for (const file of promptFiles) {
         const relativeFile = path.relative(path.join(ROOT, 'src/adapters/sqlite/prompts'), file).replace(/\\/g, '/')
@@ -128,11 +132,14 @@ function extractPrompts(): { name: string, description: string }[] {
         const content = fs.readFileSync(file, 'utf-8')
         const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true)
         const visit = (node: ts.Node): void => {
-            if (ts.isObjectLiteralExpression(node)) {
+            if (
+                ts.isObjectLiteralExpression(node) &&
+                (hasObjectProperty(node, 'arguments') || hasObjectProperty(node, 'handler'))
+            ) {
                 const props = getObjectStringProps(node)
                 const name = props.get('name')
                 const description = props.get('description')
-                if (name !== undefined && description !== undefined && !skipNames.has(name)) {
+                if (name !== undefined && description !== undefined) {
                     prompts.push({ name, description })
                 }
             }
