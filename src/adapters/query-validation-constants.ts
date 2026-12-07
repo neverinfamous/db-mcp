@@ -88,7 +88,7 @@ const MUTATING_SPATIALITE_PREFIX_GROUP =
   "(?:TopoGeo|TopoNet|ST_CreateTopoGeo|ST_InitTopoGeo|ST_InitTopoNet|GPKGCreate|GPKGAdd|GPKGInsert|EnableGpkg|DisableGpkg|EnableTinyPoint|DisableTinyPoint|EnablePause|DisablePause|AutoFDO|AutoGPKG|Recreate(?:IsoMetaRefs|RasterCoverages|Styling|Topo|VectorCoverages)Triggers|SE_(?:Auto)?Register|SE_Unregister|SE_Update|RL2_(?:Register|Reload|Unregister)MapConfiguration|WMS_(?:Create|Register|Unregister)|XB_(?:Create|Compress|Uncompress|Add|Set|CacheFlush))\\w*";
 
 export const MUTATING_SPATIALITE_FN_PATTERN = new RegExp(
-  `\\b(${MUTATING_SPATIALITE_FUNCTIONS.join("|")}|${MUTATING_SPATIALITE_PREFIX_GROUP})\\s*\\(`,
+  `(?:\\b|["\`\\[])(${MUTATING_SPATIALITE_FUNCTIONS.join("|")}|${MUTATING_SPATIALITE_PREFIX_GROUP})["\`\\]]?\\s*\\(`,
   "i",
 );
 

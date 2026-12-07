@@ -4,7 +4,11 @@ import { ExtensionNotAvailableError } from "../../../../utils/errors/index.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { getAuthContext } from "../../../../auth/auth-context.js";
 import { isReadonlyContextActive } from "../../../../codemode/readonly-context.js";
-import { EXTENSIONS_DIR, PROJECT_ROOT } from "../../extensions.js";
+import {
+  EXTENSIONS_DIR,
+  PROJECT_ROOT,
+  validateExtensionEnvPath,
+} from "../../extensions.js";
 import { createRequire } from "module";
 import fs from "node:fs";
 import path from "path";
@@ -16,14 +20,10 @@ const require = createRequire(import.meta.url);
  * SPATIALITE_PATH and bundled repo extensions are always discovered.
  */
 export function getSpatialitePaths(): string[] {
-  const rawEnv = process.env["SPATIALITE_PATH"]?.trim();
-  const safeEnv =
-    rawEnv &&
-    !rawEnv.includes("\0") &&
-    !/^[\\/]{2}/.test(rawEnv) &&
-    path.isAbsolute(rawEnv)
-      ? rawEnv
-      : undefined;
+  const safeEnv = validateExtensionEnvPath(
+    process.env["SPATIALITE_PATH"],
+    "SPATIALITE_PATH",
+  );
 
   const candidates = [
     safeEnv,

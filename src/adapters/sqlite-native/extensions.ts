@@ -77,19 +77,19 @@ function tryLoadExtension(
 export function validateExtensionEnvPath(
   rawPath: string | undefined,
   envName: string,
-  log: ModuleLogger,
+  log?: ModuleLogger,
 ): string | undefined {
   if (!rawPath) return undefined;
   const trimmed = rawPath.trim();
   if (trimmed === "" || trimmed.includes("\0") || /^[\\/]{2}/.test(trimmed)) {
-    log.warning(`Rejected unsafe ${envName} extension path`, {
+    log?.warning(`Rejected unsafe ${envName} extension path`, {
       code: "EXT_UNSAFE_ENV_PATH",
       envName,
     });
     return undefined;
   }
   if (!path.isAbsolute(trimmed)) {
-    log.warning(`Rejected non-absolute ${envName} extension path`, {
+    log?.warning(`Rejected non-absolute ${envName} extension path`, {
       code: "EXT_NON_ABSOLUTE_PATH",
       envName,
     });
@@ -97,8 +97,8 @@ export function validateExtensionEnvPath(
   }
   try {
     const resolved = fs.realpathSync(trimmed);
-    if (!fs.statSync(resolved).isFile()) {
-      log.warning(`Rejected non-file ${envName} extension path`, {
+    if (/^[\\/]{2}/.test(resolved) || !fs.statSync(resolved).isFile()) {
+      log?.warning(`Rejected unsafe or non-file ${envName} extension path`, {
         code: "EXT_NOT_A_FILE",
         envName,
       });
@@ -106,7 +106,7 @@ export function validateExtensionEnvPath(
     }
     return resolved;
   } catch {
-    log.warning(`Extension path in ${envName} is unreadable`, {
+    log?.warning(`Extension path in ${envName} is unreadable`, {
       code: "EXT_UNREADABLE_PATH",
       envName,
     });

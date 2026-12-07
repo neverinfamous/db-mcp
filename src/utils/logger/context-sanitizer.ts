@@ -113,7 +113,7 @@ function sanitizeContextString(value: string): string {
     value.length > MAX_CONTEXT_STRING_LEN
       ? `${value.slice(0, MAX_CONTEXT_STRING_LEN)}... [TRUNCATED]`
       : value;
-  return redactString(truncated);
+  return redactString(sanitizeMessage(truncated));
 }
 
 function sanitizeContextValue(
@@ -123,6 +123,8 @@ function sanitizeContextValue(
   depth: number,
   budget: { remaining: number },
 ): unknown {
+  if (budget.remaining <= 0) return "[MaxNodes]";
+  budget.remaining--;
   if (value === null || value === undefined) return value;
   if (typeof value === "string") return sanitizeContextString(value);
   if (typeof value === "bigint") return `${value.toString()}n`;
@@ -133,12 +135,10 @@ function sanitizeContextValue(
   if (value instanceof Error) {
     return {
       name: value.name,
-      message: sanitizeContextString(sanitizeMessage(value.message)),
+      message: sanitizeContextString(value.message),
     };
   }
   if (depth >= MAX_CONTEXT_DEPTH) return "[MaxDepth]";
-  if (budget.remaining <= 0) return "[MaxNodes]";
-  budget.remaining--;
   if (value === root) return "[Circular]";
   seen.set ??= new WeakSet([root]);
   if (seen.set.has(value)) return "[Circular]";

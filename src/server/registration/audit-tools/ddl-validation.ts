@@ -2,7 +2,10 @@ import { ValidationError } from "../../../utils/errors/classes.js";
 import { stripSqlComments } from "../../../utils/sql-comments.js";
 import { scanSqlStringLiterals } from "../../../utils/redaction.js";
 import { unquoteIdentifier } from "../../../utils/index.js";
-import { FORBIDDEN_DDL_FUNCTION_RE } from "../../../adapters/query-validation-constants.js";
+import {
+  FORBIDDEN_DDL_FUNCTION_RE,
+  MUTATING_SPATIALITE_FN_PATTERN,
+} from "../../../adapters/query-validation-constants.js";
 
 const ALLOWED_DDL_START_RE =
   /^CREATE\s+(?:TABLE|VIEW|TRIGGER|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\b/i;
@@ -16,8 +19,12 @@ const TRIGGER_QUALIFIED_TARGET_RE =
   /\bON\s+(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
 const GENERATED_COLUMN_RE = /\bGENERATED\s+ALWAYS\s+AS\b/i;
 const COLUMN_AS_EXPR_RE = /\bAS\s*\(/i;
-const SUBQUERY_SELECT_RE = /\(\s*SELECT\b/i;
-const CTAS_SELECT_RE = /\bAS\s+SELECT\b/i;
+const SUBQUERY_SELECT_RE = /\(\s*(?:SELECT|VALUES|WITH)\b/i;
+const CTAS_TABLE_RE =
+  /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)\s+AS\b/i;
+const QUOTED_OR_UNQUOTED_FN_CALL_RE =
+  /(?:\b|["`[])[A-Za-z_][A-Za-z0-9_$]*["`\]]?\s*\(/;
+const FORBIDDEN_CONSTRAINT_KEYWORD_RE = /\b(?:SELECT|VALUES|WITH)\b/i;
 const SAFE_DEFAULT_KEYWORDS = new Set([
   "CURRENT_TIMESTAMP",
   "CURRENT_DATE",
@@ -300,12 +307,18 @@ function validateCheckAndDefaultExpressions(maskedSql: string): void {
       if (SAFE_DEFAULT_KEYWORDS.has(upper) || /^[+-]?\d+(?:\.\d+)?$/.test(innerTrimmed)) {
         continue;
       }
-      if (/\b[A-Za-z_][A-Za-z0-9_$]*\s*\(/.test(innerTrimmed) || SUBQUERY_SELECT_RE.test(innerTrimmed)) {
+      if (
+        QUOTED_OR_UNQUOTED_FN_CALL_RE.test(innerTrimmed) ||
+        FORBIDDEN_CONSTRAINT_KEYWORD_RE.test(innerTrimmed)
+      ) {
         throw new ValidationError(
           "DDL validation failed: function calls or subqueries are not allowed in DEFAULT",
         );
       }
-    } else if (/\b[A-Za-z_][A-Za-z0-9_$]*\s*\(/.test(innerTrimmed) || SUBQUERY_SELECT_RE.test(innerTrimmed)) {
+    } else if (
+      QUOTED_OR_UNQUOTED_FN_CALL_RE.test(innerTrimmed) ||
+      FORBIDDEN_CONSTRAINT_KEYWORD_RE.test(innerTrimmed)
+    ) {
       throw new ValidationError(
         "DDL validation failed: function calls or subqueries are not allowed in CHECK",
       );
@@ -315,8 +328,12 @@ function validateCheckAndDefaultExpressions(maskedSql: string): void {
 
 function validateCreateIndexColumns(maskedSql: string): void {
   if (!INDEX_STATEMENT_RE.test(maskedSql)) return;
-  const onIdx = maskedSql.search(/\bON\s+(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\(/i);
-  if (onIdx === -1) return;
+  const onIdx = maskedSql.search(
+    /\bON\s+(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)\s*\(/i,
+  );
+  if (onIdx === -1) {
+    throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  }
   const openIdx = maskedSql.indexOf("(", onIdx);
   const group = extractParenGroup(maskedSql, openIdx);
   if (!group) {
@@ -324,7 +341,10 @@ function validateCreateIndexColumns(maskedSql: string): void {
   }
   const trailing = maskedSql.slice(group.endIdx + 1).trim();
   if (trailing.length > 0 && /^WHERE\b/i.test(trailing)) {
-    if (/\b[A-Za-z_][A-Za-z0-9_$]*\s*\(/.test(trailing) || SUBQUERY_SELECT_RE.test(trailing)) {
+    if (
+      QUOTED_OR_UNQUOTED_FN_CALL_RE.test(trailing) ||
+      FORBIDDEN_CONSTRAINT_KEYWORD_RE.test(trailing)
+    ) {
       throw new ValidationError("DDL validation failed: unsafe expression in partial index WHERE");
     }
   }
@@ -340,7 +360,7 @@ function validateCreateIndexColumns(maskedSql: string): void {
 
 function validateCreateTableGuards(maskedSql: string): void {
   if (!TABLE_STATEMENT_RE.test(maskedSql)) return;
-  if (CTAS_SELECT_RE.test(maskedSql) || SUBQUERY_SELECT_RE.test(maskedSql)) {
+  if (CTAS_TABLE_RE.test(maskedSql) || SUBQUERY_SELECT_RE.test(maskedSql)) {
     throw new ValidationError("DDL validation failed: CTAS and subqueries are not permitted");
   }
   if (GENERATED_COLUMN_RE.test(maskedSql) || COLUMN_AS_EXPR_RE.test(maskedSql)) {
@@ -388,7 +408,9 @@ export function validateDdl(sql: string): void {
     !ALLOWED_DDL_START_RE.test(maskedSql) ||
     FORBIDDEN_DDL_COMMAND_RE.test(maskedSql) ||
     FORBIDDEN_DDL_FUNCTION_RE.test(maskedSql) ||
-    FORBIDDEN_DDL_FUNCTION_RE.test(unquotedFnSql);
+    FORBIDDEN_DDL_FUNCTION_RE.test(unquotedFnSql) ||
+    MUTATING_SPATIALITE_FN_PATTERN.test(maskedSql) ||
+    MUTATING_SPATIALITE_FN_PATTERN.test(unquotedFnSql);
   if (isUnauthorized) {
     throw new ValidationError("DDL validation failed: unauthorized command or function call");
   }

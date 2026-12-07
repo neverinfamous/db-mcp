@@ -228,10 +228,19 @@ describe("Code Mode Security: Adapter Barrier, Schema Aliases, Sandbox & Scopes"
         "Property access to 'constructor' is forbidden",
       );
 
-      // Verify zero internal `logRef` / `fnRef_*` / `__ivm_*` properties leak onto the sandbox global object
+      // Verify `this` is strictly undefined (no lexical globalThis leak) and zero internal handles leak onto globalThis
+      const thisType = await sb.execute(`return typeof this;`, {
+        core: { ping: () => ({ ok: true }) },
+      });
+      expect(thisType.success).toBe(true);
+      expect(thisType.result).toBe("undefined");
+
       const leakedGlobals = await sb.execute(
-        `return Object.getOwnPropertyNames(this).filter((k) => k.startsWith("fnRef") || k === "logRef" || k.startsWith("__ivm"));`,
+        `return Object.getOwnPropertyNames(globalThis).filter((k) => k.startsWith("fnRef") || k === "logRef" || k.startsWith("__ivm"));`,
         { core: { ping: () => ({ ok: true }) } },
+        undefined,
+        undefined,
+        true,
       );
       expect(leakedGlobals.success).toBe(true);
       expect(leakedGlobals.result).toEqual([]);

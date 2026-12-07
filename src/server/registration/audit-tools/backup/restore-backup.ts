@@ -122,9 +122,6 @@ async function applyRestoreDdlStatements(
   const commitStmt = useSavepoint
     ? "RELEASE SAVEPOINT mcp_audit_restore;"
     : "COMMIT;";
-  const rollbackStmt = useSavepoint
-    ? "ROLLBACK TO SAVEPOINT mcp_audit_restore; RELEASE SAVEPOINT mcp_audit_restore;"
-    : "ROLLBACK;";
 
   try {
     await adapter.executeQuery(beginStmt);
@@ -137,7 +134,12 @@ async function applyRestoreDdlStatements(
       await adapter.executeQuery(commitStmt);
     } catch (e) {
       try {
-        await adapter.executeQuery(rollbackStmt);
+        if (useSavepoint) {
+          await adapter.executeQuery("ROLLBACK TO SAVEPOINT mcp_audit_restore;");
+          await adapter.executeQuery("RELEASE SAVEPOINT mcp_audit_restore;");
+        } else {
+          await adapter.executeQuery("ROLLBACK;");
+        }
       } catch (rollbackErr: unknown) {
         logger.warning("Failed to rollback restore backup transaction", {
           module: "AUDIT",

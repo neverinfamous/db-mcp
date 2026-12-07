@@ -3,7 +3,8 @@ import { getUnsafeWin32PathReason } from "../../src/utils/validate-path.js";
 import { validateCsvPath } from "../../src/adapters/sqlite/tools/virtual/vtable/csv-path-security.js";
 import { validateDdl } from "../../src/server/registration/audit-tools/ddl-validation.js";
 import { validateDdl as validateRestoreDdl } from "../../src/adapters/sqlite/tools/admin/backup/restore-helpers.js";
-import { FORBIDDEN_DDL_FUNCTION_RE, UNSAFE_FUNCTIONS } from "../../src/adapters/query-validation-constants.js";
+import { FORBIDDEN_DDL_FUNCTION_RE, MUTATING_SPATIALITE_FN_PATTERN, UNSAFE_FUNCTIONS } from "../../src/adapters/query-validation-constants.js";
+import { validateSafeExpression } from "../../src/utils/validate-json-path.js";
 import { isPrivateOrReservedIp } from "../../src/auth/ssrf-ip-classifier.js";
 import { CodeModeSandbox } from "../../src/codemode/sandbox.js";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
@@ -142,5 +143,38 @@ describe("Audit Pass 150 Security Regressions", () => {
   it("L8/L9: EXPLAIN prefix does not bypass DDL/PRAGMA validation and hexrekey is in SENSITIVE_PRAGMAS", () => {
     expect(() => validateQuery("EXPLAIN PRAGMA user_version = 1", false)).not.toThrow();
     expect(SENSITIVE_PRAGMAS.has("hexrekey")).toBe(true);
+  });
+
+  it("Pass 2 (C-H2/C-M3): blocks AS VALUES/WITH CTAS, quoted CHECK/DEFAULT calls, fail-open indexes, and quoted SpatiaLite mutators", () => {
+    expect(() => validateDdl("CREATE TABLE pwn AS VALUES (1)")).toThrow(/CTAS/i);
+    expect(() =>
+      validateDdl("CREATE TABLE leak AS WITH c AS NOT MATERIALIZED (VALUES (1)) SELECT * FROM s"),
+    ).toThrow(/CTAS/i);
+    expect(() =>
+      validateDdl('CREATE INDEX idx ON "my""table" (DropTable(NULL, \'u\'))'),
+    ).toThrow(/unauthorized|expression/i);
+    expect(() =>
+      validateDdl('CREATE TABLE t (x INT CHECK ("DropTable"(NULL, \'u\') = 0))'),
+    ).toThrow(/unauthorized|CHECK/i);
+    expect(() => validateDdl("CREATE VIEW v AS SELECT DropTable(NULL, 'u')")).toThrow(
+      /unauthorized/i,
+    );
+    expect(MUTATING_SPATIALITE_FN_PATTERN.test('SELECT "DropTable"(NULL, \'users\')')).toBe(true);
+  });
+
+  it("Pass 2 (B-L1/A-L1/A-L2): strict this is undefined in isolate, context strings strip C1/U+2028, and validateSafeExpression blocks EXCEPT VALUES", async () => {
+    const sandbox = CodeModeSandbox.create({ memoryLimitMb: 64, timeoutMs: 3000 });
+    try {
+      const res = await sandbox.execute("return typeof this;", {}, undefined, undefined, true);
+      expect(res.success).toBe(true);
+      expect(res.result).toBe("undefined");
+    } finally {
+      sandbox.dispose();
+    }
+
+    const ctx = sanitizeContext({ hdr: "foo\u009bbar\u2028baz" });
+    expect(ctx?.["hdr"]).toBe("foo bar baz");
+
+    expect(() => validateSafeExpression("id EXCEPT VALUES('x')", "expr")).toThrow(/forbidden/i);
   });
 });

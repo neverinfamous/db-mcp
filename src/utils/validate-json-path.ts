@@ -12,6 +12,7 @@
  */
 
 import { ValidationError } from "./errors/index.js";
+import { normalizeForPatternMatching } from "./where-clause-patterns.js";
 
 // =============================================================================
 // JSON Path Validation (C-1)
@@ -363,6 +364,12 @@ export function validateSafeExpression(expr: string, param = "expression"): void
       "INVALID_EXPRESSION",
     );
   }
+  if (expr.length > 2048) {
+    throw new ValidationError(
+      `Invalid ${param}: expression exceeds maximum length of 2048 characters`,
+      "INVALID_EXPRESSION",
+    );
+  }
   if (expr.includes("\x00")) {
     throw new ValidationError(
       `Invalid ${param}: expression cannot contain null bytes`,
@@ -370,8 +377,9 @@ export function validateSafeExpression(expr: string, param = "expression"): void
     );
   }
 
+  const normalizedExpr = normalizeForPatternMatching(expr);
   const { strippedExpr, topLevelExpr, identUnquotedExpr } =
-    stripAndValidateExpressionSyntax(expr, param);
+    stripAndValidateExpressionSyntax(normalizedExpr, param);
   if (/\bas\b/i.test(topLevelExpr)) {
     throw new ValidationError(
       `Invalid ${param}: column aliases (AS) are not allowed in ${param}`,
@@ -380,7 +388,7 @@ export function validateSafeExpression(expr: string, param = "expression"): void
   }
 
   if (
-    /\b(select|insert|update|delete|drop|alter|create|union|join|where|from|limit|offset|into|table|pragma|attach|detach|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|replace|explain|over|filter|window)\b/i.test(
+    /\b(select|insert|update|delete|drop|alter|create|union|intersect|except|values|join|where|from|limit|offset|into|table|pragma|attach|detach|begin|commit|rollback|savepoint|release|vacuum|analyze|reindex|replace|explain|over|filter|window|order|group|having|with)\b/i.test(
       strippedExpr,
     )
   ) {
