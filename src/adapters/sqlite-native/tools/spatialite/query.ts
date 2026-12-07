@@ -35,6 +35,7 @@ import {
 import { stripSqlComments } from "../../../sqlite-helpers.js";
 import {
   hasBalancedParentheses,
+  redactDatabaseListRows,
   validateQuery,
 } from "../../../query-validation.js";
 
@@ -151,10 +152,12 @@ export function createSpatialQueryTool(
           finalQuery,
           spatialParams,
         );
-        const rows =
+        const rows = redactDatabaseListRows(
           !isLimitable && Array.isArray(result.rows)
             ? result.rows.slice(0, input.limit)
-            : result.rows;
+            : result.rows,
+          finalQuery,
+        );
 
         return {
           success: true,

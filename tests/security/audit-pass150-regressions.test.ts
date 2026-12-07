@@ -240,4 +240,18 @@ describe("Audit Pass 150 Security Regressions", () => {
       ),
     ).toThrow(/admin/i);
   });
+
+  it("Pass 5 (C-M1): blocks single-quoted 'pragma_database_list' for non-admin without blocking string literals", () => {
+    const readCtx = {
+      authenticated: true,
+      scopes: ["read"],
+      claims: { sub: "u1", scopes: ["read"], exp: 9999999999, iat: 0 },
+    };
+    expect(() =>
+      runWithAuthContext(readCtx, () => validateQuery("SELECT * FROM 'pragma_database_list'", true)),
+    ).toThrow(/admin/i);
+    expect(() =>
+      runWithAuthContext(readCtx, () => validateQuery("SELECT 'pragma_database_list' AS label", true)),
+    ).not.toThrow();
+  });
 });

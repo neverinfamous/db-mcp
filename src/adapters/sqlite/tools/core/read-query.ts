@@ -7,7 +7,6 @@ import {
 } from "../../schemas/core.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
-import { getAuthContext } from "../../../../auth/auth-context.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
@@ -16,6 +15,7 @@ import { stripSqlComments } from "../../../sqlite-helpers.js";
 import {
   extractMainStatementAfterWith,
   hasBalancedParentheses,
+  redactDatabaseListRows,
   validateQuery,
 } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
@@ -264,39 +264,6 @@ function prepareValidatedReadQuery(sqlWithoutComments: string): string {
     );
   }
   return finalQuery;
-}
-
-function redactDatabaseListRows(
-  rows: Record<string, unknown>[] | undefined,
-  finalQuery: string,
-): Record<string, unknown>[] | undefined {
-  const authCtx = getAuthContext();
-  const isDatabaseListPragma =
-    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
-      stripSqlComments(finalQuery),
-    );
-  if (
-    !authCtx ||
-    !authCtx.authenticated ||
-    authCtx.scopes.includes("admin") ||
-    authCtx.scopes.includes("full") ||
-    !isDatabaseListPragma ||
-    !Array.isArray(rows)
-  ) {
-    return rows;
-  }
-  return rows.map((row) => {
-    let updated: Record<string, unknown> | undefined;
-    for (const key of Object.keys(row)) {
-      if (key.toLowerCase() !== "file") continue;
-      const fileVal = row[key];
-      if (typeof fileVal === "string" && fileVal !== "" && fileVal !== ":memory:") {
-        updated ??= { ...row };
-        updated[key] = "<redacted>";
-      }
-    }
-    return updated ?? row;
-  });
 }
 
 async function executeValidatedReadQuery(

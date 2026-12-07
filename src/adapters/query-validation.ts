@@ -7,7 +7,10 @@
 
 import { ValidationError } from "../utils/errors/index.js";
 import { getAuthContext } from "../auth/auth-context.js";
-import { trimSpacesAndSemicolons } from "../utils/sql-comments.js";
+import {
+  stripSqlComments,
+  trimSpacesAndSemicolons,
+} from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
 import {
   scanSqlCommentsAndLiterals,
@@ -191,6 +194,39 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
   }
 }
 
+export function redactDatabaseListRows(
+  rows: Record<string, unknown>[] | undefined,
+  finalQuery: string,
+): Record<string, unknown>[] | undefined {
+  const authCtx = getAuthContext();
+  const isDatabaseListPragma =
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
+      stripSqlComments(finalQuery),
+    );
+  if (
+    !authCtx ||
+    !authCtx.authenticated ||
+    authCtx.scopes.includes("admin") ||
+    authCtx.scopes.includes("full") ||
+    !isDatabaseListPragma ||
+    !Array.isArray(rows)
+  ) {
+    return rows;
+  }
+  return rows.map((row) => {
+    let updated: Record<string, unknown> | undefined;
+    for (const key of Object.keys(row)) {
+      if (key.toLowerCase() !== "file") continue;
+      const fileVal = row[key];
+      if (typeof fileVal === "string" && fileVal !== "" && fileVal !== ":memory:") {
+        updated ??= { ...row };
+        updated[key] = "<redacted>";
+      }
+    }
+    return updated ?? row;
+  });
+}
+
 export function validateQueryFromScan(
   scan: ScannedSqlStrings,
   isReadOnly: boolean,
@@ -231,12 +267,15 @@ export function validateQueryFromScan(
   }
 
   const authCtx = getAuthContext();
+  const hasPragmaDbList =
+    /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
+    /(?:\bFROM|\bJOIN|,|\.)\s*'pragma_database_list'/i.test(strippedCommentsOnly);
   if (
     authCtx &&
     authCtx.authenticated &&
     !authCtx.scopes.includes("admin") &&
     !authCtx.scopes.includes("full") &&
-    /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly)
+    hasPragmaDbList
   ) {
     throw new ValidationError(
       "pragma_database_list requires 'admin' or 'full' scope",
