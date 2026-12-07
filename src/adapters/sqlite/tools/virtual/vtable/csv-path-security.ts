@@ -89,7 +89,7 @@ function validateCsvPathSyntax(rawFilePath: string): void {
   }
 
   if (!path.isAbsolute(rawFilePath)) {
-    const examplePath = path.resolve(rawFilePath);
+    const examplePath = "/path/to/data.csv";
     throw new ValidationError(
       `Relative path not supported. Please use an absolute path. Example: ${examplePath}`,
       "VALIDATION_ERROR",

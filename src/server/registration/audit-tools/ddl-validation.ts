@@ -14,14 +14,14 @@ const TRIGGER_STATEMENT_RE = /^CREATE\s+TRIGGER\b/i;
 const TABLE_STATEMENT_RE = /^CREATE\s+TABLE\b/i;
 const INDEX_STATEMENT_RE = /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i;
 const SCHEMA_QUALIFIED_OBJECT_RE =
-  /^CREATE\s+(?:TABLE|VIEW|TRIGGER|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
+  /^CREATE\s+(?:TABLE|VIEW|TRIGGER|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)(?:\s+IF\s+NOT\s+EXISTS)?(?:\s+|(?=["'`[]))(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
 const TRIGGER_QUALIFIED_TARGET_RE =
-  /\bON\s+(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
+  /\bON(?:\s+|(?=["'`[]))(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\./i;
 const GENERATED_COLUMN_RE = /\bGENERATED\s+ALWAYS\s+AS\b/i;
 const COLUMN_AS_EXPR_RE = /\bAS\s*\(/i;
 const SUBQUERY_SELECT_RE = /\(\s*(?:SELECT|VALUES|WITH)\b/i;
 const CTAS_TABLE_RE =
-  /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)\s+AS\b/i;
+  /^CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?(?:\s+|(?=["'`[]))(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)(?:\s+|(?<=["'`\]]))AS\b/i;
 const QUOTED_OR_UNQUOTED_FN_CALL_RE =
   /(?:\b|["`[])[A-Za-z_][A-Za-z0-9_$]*["`\]]?\s*\(/;
 const FORBIDDEN_CONSTRAINT_KEYWORD_RE = /\b(?:SELECT|VALUES|WITH)\b/i;
@@ -328,19 +328,23 @@ function validateCheckAndDefaultExpressions(maskedSql: string): void {
 
 function validateCreateIndexColumns(maskedSql: string): void {
   if (!INDEX_STATEMENT_RE.test(maskedSql)) return;
-  const onIdx = maskedSql.search(
-    /\bON\s+(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)\s*\(/i,
-  );
-  if (onIdx === -1) {
+  const onMatch =
+    /\bON(?:\s+|(?=["`[]))(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)\s*\(/i.exec(
+      maskedSql,
+    );
+  if (onMatch === null) {
     throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
   }
-  const openIdx = maskedSql.indexOf("(", onIdx);
+  const openIdx = onMatch.index + onMatch[0].length - 1;
   const group = extractParenGroup(maskedSql, openIdx);
   if (!group) {
     throw new ValidationError("DDL validation failed: malformed index column list");
   }
   const trailing = maskedSql.slice(group.endIdx + 1).trim();
-  if (trailing.length > 0 && /^WHERE\b/i.test(trailing)) {
+  if (trailing.length > 0) {
+    if (!/^WHERE\b/i.test(trailing)) {
+      throw new ValidationError("DDL validation failed: unexpected trailing tokens in CREATE INDEX");
+    }
     if (
       QUOTED_OR_UNQUOTED_FN_CALL_RE.test(trailing) ||
       FORBIDDEN_CONSTRAINT_KEYWORD_RE.test(trailing)

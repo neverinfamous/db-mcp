@@ -1,12 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { getUnsafeWin32PathReason } from "../../src/utils/validate-path.js";
-import { validateCsvPath } from "../../src/adapters/sqlite/tools/virtual/vtable/csv-path-security.js";
+import { validateCsvFilePathSecurity } from "../../src/adapters/sqlite/tools/virtual/vtable/csv-path-security.js";
 import { validateDdl } from "../../src/server/registration/audit-tools/ddl-validation.js";
 import { validateDdl as validateRestoreDdl } from "../../src/adapters/sqlite/tools/admin/backup/restore-helpers.js";
 import { FORBIDDEN_DDL_FUNCTION_RE, MUTATING_SPATIALITE_FN_PATTERN, UNSAFE_FUNCTIONS } from "../../src/adapters/query-validation-constants.js";
 import { validateSafeExpression } from "../../src/utils/validate-json-path.js";
+import { sanitizePromptArg } from "../../src/adapters/sqlite/prompts/sanitize.js";
+import { CodeModeSandbox, validateAndTransformSandboxCode } from "../../src/codemode/sandbox.js";
 import { isPrivateOrReservedIp } from "../../src/auth/ssrf-ip-classifier.js";
-import { CodeModeSandbox } from "../../src/codemode/sandbox.js";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
 import { stripJsComments } from "../../src/codemode/comment-stripper.js";
 import { sanitizeCodeModeResultCore } from "../../src/codemode/security-sanitize.js";
@@ -23,8 +24,13 @@ describe("Audit Pass 150 Security Regressions", () => {
     expect(getUnsafeWin32PathReason("\\/.\\pipe\\evil.db")).toContain("device");
     expect(getUnsafeWin32PathReason("/\\?\\C:\\evil.db")).toContain("device");
 
-    expect(() => validateCsvPath("\\/attacker.example/share/data.csv")).toThrow(/UNC|Security/i);
-    expect(() => validateCsvPath("/\\attacker.example\\share\\data.csv")).toThrow(/UNC|Security/i);
+    const mockCsvAdapter = { getConfiguredPath: () => ":memory:" } as never;
+    expect(() =>
+      validateCsvFilePathSecurity(mockCsvAdapter, "\\/attacker.example/share/data.csv"),
+    ).toThrow(/UNC|Security/i);
+    expect(() =>
+      validateCsvFilePathSecurity(mockCsvAdapter, "/\\attacker.example\\share\\data.csv"),
+    ).toThrow(/UNC|Security/i);
   });
 
   it("H2: validateDdl blocks TEMP shadowing, CTAS, generated cols, expression indexes, CHECK/DEFAULT calls, and all UNSAFE_FUNCTIONS", () => {
@@ -176,5 +182,31 @@ describe("Audit Pass 150 Security Regressions", () => {
     expect(ctx?.["hdr"]).toBe("foo bar baz");
 
     expect(() => validateSafeExpression("id EXCEPT VALUES('x')", "expr")).toThrow(/forbidden/i);
+  });
+
+  it("Pass 3 (B-M1/B-L1/C-M1/C-M2/D-L2/D-L3): bounds budget loop, blocks } breakout, adjacent CTAS/schema, quoted index parens, 4+ backticks, and relative path CWD", () => {
+    const bigArr = new Array<number>(200_000).fill(0);
+    const bounded = sanitizeCodeModeResultCore(bigArr, 10 * 1024 * 1024, false, false);
+    const outArr = bounded.result as unknown[];
+    expect(outArr.length).toBeLessThanOrEqual(50_002);
+    expect(outArr[outArr.length - 1]).toBe("[REDACTED_BUDGET]");
+
+    const breakout = validateAndTransformSandboxCode("} + (() => 1)() && async function __x() {");
+    expect(breakout.error).toBeDefined();
+
+    expect(() => validateDdl('CREATE TABLE "t"AS SELECT 1')).toThrow(/CTAS/i);
+    expect(() => validateDdl('CREATE TABLE"other".t (a INT)')).toThrow(/specific database/i);
+    expect(() =>
+      validateDdl('CREATE TRIGGER tr AFTER INSERT ON"other".t BEGIN SELECT 1; END'),
+    ).toThrow(/specific database/i);
+    expect(() =>
+      validateDdl('CREATE INDEX idx ON "t(a)" (lower(x)) WHERE length(x) > 0'),
+    ).toThrow(/expression/i);
+
+    expect(sanitizePromptArg("````sql", false)).not.toContain("```");
+    const mockCsvAdapter = { getConfiguredPath: () => ":memory:" } as never;
+    expect(() => validateCsvFilePathSecurity(mockCsvAdapter, "relative.csv")).toThrow(
+      /\/path\/to\/data\.csv/,
+    );
   });
 });

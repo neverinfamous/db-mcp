@@ -7,6 +7,7 @@ import {
 } from "../../schemas/core.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { getAuthContext } from "../../../../auth/auth-context.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError, ValidationError } from "../../../../utils/errors/index.js";
 import { buildProgressContext } from "../../../../utils/progress-utils.js";
@@ -305,6 +306,23 @@ async function executeValidatedReadQuery(
     nextCursor = Buffer.from(
       JSON.stringify({ offset: offset + limit }),
     ).toString("base64");
+  }
+  const authCtx = getAuthContext();
+  if (
+    authCtx &&
+    authCtx.authenticated &&
+    !authCtx.scopes.includes("admin") &&
+    !authCtx.scopes.includes("full") &&
+    /\b(?:pragma\s+database_list|pragma_database_list)\b/i.test(finalQuery) &&
+    Array.isArray(rows)
+  ) {
+    rows = rows.map((row) => {
+      const fileVal = row["file"];
+      if (typeof fileVal === "string" && fileVal !== "" && fileVal !== ":memory:") {
+        return { ...row, file: "<redacted>" };
+      }
+      return row;
+    });
   }
 
   // Handle streaming if requested and a progressToken is available

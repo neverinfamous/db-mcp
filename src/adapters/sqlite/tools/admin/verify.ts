@@ -7,6 +7,8 @@
 import fs from "node:fs";
 import nodePath from "node:path";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import type { Database as BetterSqliteDb } from "better-sqlite3";
+import { isBetterSqliteDb } from "../../../../utils/sqlite-handle.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -206,27 +208,64 @@ function resolveVerifyBackupPath(
   };
 }
 
+interface NativeBackedAdapter {
+  isNativeBackend: () => boolean;
+  getDatabase: () => unknown;
+}
+
+function isNativeBackedAdapter(
+  adapter: SqliteAdapter,
+): adapter is SqliteAdapter & NativeBackedAdapter {
+  return (
+    "isNativeBackend" in adapter &&
+    typeof adapter.isNativeBackend === "function" &&
+    "getDatabase" in adapter &&
+    typeof adapter.getDatabase === "function"
+  );
+}
+
+function getNativePragmaDb(adapter: SqliteAdapter): BetterSqliteDb | null {
+  if (!isNativeBackedAdapter(adapter) || !adapter.isNativeBackend()) {
+    return null;
+  }
+  const db: unknown = adapter.getDatabase();
+  return isBetterSqliteDb(db) ? db : null;
+}
+
 async function attachAndVerifyBackup(
   adapter: SqliteAdapter,
   backupPath: string,
   escapedPath: string,
 ): Promise<unknown> {
   const alias = `backup_verify_${crypto.randomUUID().replace(/-/g, "")}`;
-  try {
-    await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS ${alias}`);
-  } catch (error: unknown) {
-    return {
-      ...formatHandlerError(
-        new ValidationError(
-          error instanceof Error ? error.message : String(error),
-          "ATTACH_FAILED",
-        ),
-      ),
-      backupPath,
-    };
+  const nativeDb = getNativePragmaDb(adapter);
+  let previousTrustedSchema: unknown;
+  if (nativeDb !== null) {
+    try {
+      previousTrustedSchema = nativeDb.pragma("trusted_schema", { simple: true });
+      nativeDb.pragma("trusted_schema = OFF");
+    } catch {
+      previousTrustedSchema = undefined;
+    }
   }
 
+  let attached = false;
   try {
+    try {
+      await adapter.rawQuery(`ATTACH DATABASE '${escapedPath}' AS ${alias}`);
+      attached = true;
+    } catch (error: unknown) {
+      return {
+        ...formatHandlerError(
+          new ValidationError(
+            error instanceof Error ? error.message : String(error),
+            "ATTACH_FAILED",
+          ),
+        ),
+        backupPath,
+      };
+    }
+
     let pageCount = 0;
     let pageSize = 0;
     try {
@@ -252,10 +291,19 @@ async function attachAndVerifyBackup(
       backupPath,
     };
   } finally {
-    try {
-      await adapter.rawQuery(`DETACH DATABASE ${alias}`);
-    } catch {
-      // Intentionally ignore detach errors
+    if (attached) {
+      try {
+        await adapter.rawQuery(`DETACH DATABASE ${alias}`);
+      } catch {
+        // Intentionally ignore detach errors
+      }
+    }
+    if (nativeDb !== null && previousTrustedSchema === 1) {
+      try {
+        nativeDb.pragma("trusted_schema = ON");
+      } catch {
+        // Best-effort restore
+      }
     }
   }
 }

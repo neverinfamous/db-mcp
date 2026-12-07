@@ -294,6 +294,12 @@ export function validateAndTransformSandboxCode(
       ecmaVersion: "latest",
       sourceType: "script",
     });
+    if (
+      ast.body.length !== 1 ||
+      ast.body[0]?.type !== "FunctionDeclaration"
+    ) {
+      throw new Error("Unbalanced braces or top-level wrapper breakout detected");
+    }
     validateAst(ast);
     const exprStart = trimmed ? extractLastExpressionStartFromAst(ast) : null;
     const transformedCode = trimmed

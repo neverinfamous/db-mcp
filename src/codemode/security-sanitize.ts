@@ -129,6 +129,11 @@ function redactAndSanitizeArray(
 ): unknown[] {
   let copy: unknown[] | undefined;
   for (let i = 0; i < arr.length; i++) {
+    if (budget.remaining <= 0) {
+      copy ??= arr.slice(0, i);
+      copy.push("[REDACTED_BUDGET]");
+      break;
+    }
     const origItem: unknown = arr[i];
     const nextItem = redactAndSanitizeFused(
       origItem,
@@ -147,6 +152,21 @@ function redactAndSanitizeArray(
   return copy ?? arr;
 }
 
+function clonePrefixProps(
+  record: Record<string, unknown>,
+  count: number,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  let j = 0;
+  for (const prevKey in record) {
+    if (j >= count) break;
+    if (!Object.hasOwn(record, prevKey)) continue;
+    setPropSafe(copy, prevKey, record[prevKey]);
+    j++;
+  }
+  return copy;
+}
+
 function redactAndSanitizeRecord(
   record: Record<string, unknown>,
   depth: number,
@@ -158,6 +178,11 @@ function redactAndSanitizeRecord(
   let idx = 0;
   for (const key in record) {
     if (!Object.hasOwn(record, key)) continue;
+    if (budget.remaining <= 0) {
+      copy ??= clonePrefixProps(record, idx);
+      setPropSafe(copy, "_truncatedBudget", "[REDACTED_BUDGET]");
+      break;
+    }
     const origVal: unknown = record[key];
     const sanitizedKey = sanitizeKey(key);
     const isSensitive =
@@ -176,14 +201,7 @@ function redactAndSanitizeRecord(
         idx++;
         continue;
       }
-      copy = {};
-      let j = 0;
-      for (const prevKey in record) {
-        if (j >= idx) break;
-        if (!Object.hasOwn(record, prevKey)) continue;
-        setPropSafe(copy, prevKey, record[prevKey]);
-        j++;
-      }
+      copy = clonePrefixProps(record, idx);
     }
     setPropSafe(copy, sanitizedKey, nextVal);
     idx++;

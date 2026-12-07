@@ -39,7 +39,7 @@ export function sanitizePromptArg(
     : noControls.trim();
   const escaped = escapeAllBackticks
     ? collapsed.replace(/`/g, "'")
-    : collapsed.replace(/```/g, "`\u200b``");
+    : collapsed.replace(/`{3,}/g, (run) => run.split("").join("\u200b"));
 
   return escaped.slice(0, maxLength).trim();
 }
