@@ -1512,6 +1512,23 @@ describe("Schema Tools Part 3 (Get Indexes & Create Index MCP Contract)", () => 
       ).toBe(false);
     }
 
+    expect(
+      CreateIndexCodeModeValidationSchema.safeParse({
+        indexName: "idx_blank_cond",
+        table: "orders",
+        columns: ["status"],
+        condition: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateIndexCodeModeValidationSchema.safeParse({
+        indexName: "idx_blank_cond2",
+        table: "orders",
+        columns: ["status"],
+        condition: "",
+      }).success,
+    ).toBe(false);
+
     // Confirm none of the blank-override indexes were created, and valid canonical + blank alias still passes
     const validBlankAliasGet = extractToolPayload(
       await client.callTool({
