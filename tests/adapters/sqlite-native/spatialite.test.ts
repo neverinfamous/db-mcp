@@ -37,9 +37,13 @@ function createMockAdapter() {
       get: vi.fn().mockReturnValue({ cnt: 2 }),
     }),
   };
+  const executeReadQuery = vi.fn().mockResolvedValue({ rows: [] });
   return {
-    executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeReadQuery,
     executeWriteQuery: vi.fn().mockResolvedValue({ rowsAffected: 0 }),
+    rawQuery: vi.fn((sql: string, params?: unknown[]) =>
+      executeReadQuery(sql, params),
+    ),
     getDatabase: vi.fn().mockReturnValue(mockDb),
     isNativeBackend: vi.fn().mockReturnValue(true),
     beginTransaction: vi.fn(),
@@ -64,9 +68,13 @@ function createUnloadedAdapter() {
     }),
     pragma: vi.fn(),
   };
+  const executeReadQuery = vi.fn().mockResolvedValue({ rows: [] });
   return {
-    executeReadQuery: vi.fn().mockResolvedValue({ rows: [] }),
+    executeReadQuery,
     executeWriteQuery: vi.fn().mockResolvedValue({ rowsAffected: 0 }),
+    rawQuery: vi.fn((sql: string, params?: unknown[]) =>
+      executeReadQuery(sql, params),
+    ),
     getDatabase: vi.fn().mockReturnValue(mockDb),
     isNativeBackend: vi.fn().mockReturnValue(true),
     beginTransaction: vi.fn(),
@@ -348,7 +356,7 @@ describe("createSpatialTableTool", () => {
         return Promise.resolve({ rows: [] }); // column NOT found
       return Promise.resolve({ rows: [] });
     });
-    adapter.executeWriteQuery.mockImplementation((sql: string) => {
+    adapter.rawQuery.mockImplementation((sql: string) => {
       if (sql.includes("AddGeometryColumn"))
         return Promise.resolve({ rows: [{ res: 0 }] });
       return Promise.resolve({ rows: [] });
