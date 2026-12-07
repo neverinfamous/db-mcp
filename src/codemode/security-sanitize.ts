@@ -17,6 +17,7 @@ import {
   sanitizeKey,
   sanitizeStringValue,
 } from "../utils/prompt-injection.js";
+import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
 import { isRecord } from "../utils/type-guards.js";
 
 const MAX_REDACT_DEPTH = 15;
@@ -187,15 +188,19 @@ function redactAndSanitizeRecord(
     const sanitizedKey = sanitizeKey(key);
     const isSensitive =
       SENSITIVE_KEY_REGEX.test(key) || SENSITIVE_KEY_REGEX.test(sanitizedKey);
-    const nextVal = isSensitive
-      ? "[REDACTED]"
-      : redactAndSanitizeFused(
-          origVal,
-          depth + 1,
-          seen,
-          budget,
-          failOnUnserializable,
-        );
+    let nextVal: unknown;
+    if (isSensitive) {
+      budget.remaining--;
+      nextVal = "[REDACTED]";
+    } else {
+      nextVal = redactAndSanitizeFused(
+        origVal,
+        depth + 1,
+        seen,
+        budget,
+        failOnUnserializable,
+      );
+    }
     if (copy === undefined) {
       if (sanitizedKey === key && Object.is(nextVal, origVal)) {
         idx++;
@@ -339,4 +344,30 @@ export function sanitizeCodeModeLogList(
     serialized.substring(0, 1000) + "...",
   );
   return [JSON.stringify(truncated)];
+}
+
+const MAX_PROGRESS_MESSAGE_LEN = 1024;
+
+export function sanitizeCodeModeProgressArgs(
+  progress: unknown,
+  total?: unknown,
+  message?: unknown,
+): { progress: number; total?: number; message?: string } {
+  const safeProgress =
+    typeof progress === "number" && Number.isFinite(progress) ? progress : 0;
+  const safeTotal =
+    typeof total === "number" && Number.isFinite(total) ? total : undefined;
+  let safeMessage: string | undefined;
+  if (typeof message === "string") {
+    const capped =
+      message.length > MAX_PROGRESS_MESSAGE_LEN
+        ? `${message.slice(0, MAX_PROGRESS_MESSAGE_LEN)}... [TRUNCATED]`
+        : message;
+    safeMessage = sanitizeStringValue(redactString(sanitizeMessage(capped)));
+  }
+  return {
+    progress: safeProgress,
+    ...(safeTotal !== undefined ? { total: safeTotal } : {}),
+    ...(safeMessage !== undefined ? { message: safeMessage } : {}),
+  };
 }

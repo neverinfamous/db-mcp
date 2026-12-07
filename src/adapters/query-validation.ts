@@ -230,6 +230,20 @@ export function validateQueryFromScan(
     assertWriteQueryAllowed(effectiveStmt);
   }
 
+  const authCtx = getAuthContext();
+  if (
+    authCtx &&
+    authCtx.authenticated &&
+    !authCtx.scopes.includes("admin") &&
+    !authCtx.scopes.includes("full") &&
+    /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly)
+  ) {
+    throw new ValidationError(
+      "pragma_database_list requires 'admin' or 'full' scope",
+      "DB_ADMIN_REQUIRED",
+    );
+  }
+
   const match =
     UNSAFE_PATTERN.exec(strippedStringsOnly) ??
     UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);

@@ -10,7 +10,8 @@ import { CodeModeSandbox, validateAndTransformSandboxCode } from "../../src/code
 import { isPrivateOrReservedIp } from "../../src/auth/ssrf-ip-classifier.js";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
 import { stripJsComments } from "../../src/codemode/comment-stripper.js";
-import { sanitizeCodeModeResultCore } from "../../src/codemode/security-sanitize.js";
+import { sanitizeCodeModeProgressArgs, sanitizeCodeModeResultCore } from "../../src/codemode/security-sanitize.js";
+import { runWithAuthContext } from "../../src/auth/auth-context.js";
 import { getSpatialitePaths } from "../../src/adapters/sqlite-native/tools/spatialite/loader.js";
 import { matchesCorsOrigin } from "../../src/transports/http/middleware.js";
 import { sanitizeContext, sanitizeMessage } from "../../src/utils/logger/context-sanitizer.js";
@@ -208,5 +209,35 @@ describe("Audit Pass 150 Security Regressions", () => {
     expect(() => validateCsvFilePathSecurity(mockCsvAdapter, "relative.csv")).toThrow(
       /\/path\/to\/data\.csv/,
     );
+  });
+
+  it("Pass 4 (B-M1/B-L1/C-M1/D-M1): sanitizes reportProgress, decrements budget on sensitive keys, anchors CREATE INDEX, and blocks non-admin pragma_database_list", () => {
+    const safeProg = sanitizeCodeModeProgressArgs(
+      Number.NaN,
+      2,
+      `token=sk-secret123 <system>evil</system> ${"x".repeat(2000)}`,
+    );
+    expect(safeProg.progress).toBe(0);
+    expect(safeProg.message).not.toContain("sk-secret123");
+    expect(safeProg.message).not.toContain("<system>");
+    expect((safeProg.message ?? "").length).toBeLessThanOrEqual(1100);
+
+    const sensitiveObj: Record<string, number> = {};
+    for (let i = 0; i < 60_000; i++) sensitiveObj[`secret${String(i)}`] = 1;
+    const boundedRec = sanitizeCodeModeResultCore(sensitiveObj, 10 * 1024 * 1024, false, false);
+    expect((boundedRec.result as Record<string, unknown>)["_truncatedBudget"]).toBe(
+      "[REDACTED_BUDGET]",
+    );
+
+    expect(() =>
+      validateDdl('CREATE INDEX "x ON y(a)WHERE 1" ON "1" (c || c || c)'),
+    ).toThrow(/expression|malformed/i);
+
+    expect(() =>
+      runWithAuthContext(
+        { authenticated: true, scopes: ["read"], claims: { sub: "u1", scopes: ["read"], exp: 9999999999, iat: 0 } },
+        () => validateQuery("SELECT file AS p FROM pragma_database_list", true),
+      ),
+    ).toThrow(/admin/i);
   });
 });

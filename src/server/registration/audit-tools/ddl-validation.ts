@@ -6,6 +6,16 @@ import {
   FORBIDDEN_DDL_FUNCTION_RE,
   MUTATING_SPATIALITE_FN_PATTERN,
 } from "../../../adapters/query-validation-constants.js";
+import {
+  extractParenGroup,
+  readDdlToken,
+  scanSingleStatementStructure,
+  splitSqlStatements,
+  splitTopLevelComma,
+  type StatementScanState,
+} from "./ddl-scanner.js";
+
+export { splitSqlStatements };
 
 const ALLOWED_DDL_START_RE =
   /^CREATE\s+(?:TABLE|VIEW|TRIGGER|(?:UNIQUE\s+)?INDEX|VIRTUAL\s+TABLE)\b/i;
@@ -33,186 +43,6 @@ const SAFE_DEFAULT_KEYWORDS = new Set([
   "TRUE",
   "FALSE",
 ]);
-
-function isWordChar(ch: string | undefined): boolean {
-  if (ch === undefined) return false;
-  const c = ch.charCodeAt(0);
-  return (
-    (c >= 65 && c <= 90) ||
-    (c >= 97 && c <= 122) ||
-    (c >= 48 && c <= 57) ||
-    c === 95
-  );
-}
-
-function advanceQuotedOrComment(sql: string, i: number): number | undefined {
-  const ch = sql[i];
-  const next = sql[i + 1];
-  if (ch === "-" && next === "-") {
-    const nl = sql.indexOf("\n", i + 2);
-    return nl === -1 ? sql.length : nl + 1;
-  }
-  if (ch === "/" && next === "*") {
-    const close = sql.indexOf("*/", i + 2);
-    return close === -1 ? sql.length : close + 2;
-  }
-  if (ch === "'" || ch === '"' || ch === "`") {
-    let j = i + 1;
-    while (j < sql.length) {
-      if (sql[j] === ch) {
-        if (sql[j + 1] === ch) {
-          j += 2;
-          continue;
-        }
-        return j + 1;
-      }
-      j++;
-    }
-    return sql.length;
-  }
-  if (ch === "[") {
-    const close = sql.indexOf("]", i + 1);
-    return close === -1 ? sql.length : close + 1;
-  }
-  return undefined;
-}
-
-function isTriggerHeaderWords(words: readonly string[]): boolean {
-  return words[0] === "CREATE" && words[1] === "TRIGGER";
-}
-
-interface StatementScanState {
-  parenDepth: number;
-  blockDepth: number;
-  headerWords: string[];
-  sawTriggerBegin: boolean;
-  triggerBeginIndex: number;
-  sawTriggerEnd: boolean;
-  hasTrailingTokensAfterEnd: boolean;
-  hasOuterSemicolon: boolean;
-}
-
-function createScanState(): StatementScanState {
-  return {
-    parenDepth: 0,
-    blockDepth: 0,
-    headerWords: [],
-    sawTriggerBegin: false,
-    triggerBeginIndex: -1,
-    sawTriggerEnd: false,
-    hasTrailingTokensAfterEnd: false,
-    hasOuterSemicolon: false,
-  };
-}
-
-function handleScannedWord(
-  state: StatementScanState,
-  word: string,
-  wordIndex: number,
-): void {
-  if (state.sawTriggerEnd) {
-    state.hasTrailingTokensAfterEnd = true;
-    return;
-  }
-  if (state.headerWords.length < 3 && state.parenDepth === 0) {
-    state.headerWords.push(word);
-  }
-  if (!isTriggerHeaderWords(state.headerWords) || state.parenDepth > 0) {
-    return;
-  }
-  if (word === "BEGIN") {
-    if (!state.sawTriggerBegin) {
-      state.triggerBeginIndex = wordIndex;
-    }
-    state.sawTriggerBegin = true;
-    state.blockDepth++;
-  } else if (word === "CASE" && state.blockDepth > 0) {
-    state.blockDepth++;
-  } else if (word === "END" && state.blockDepth > 0) {
-    state.blockDepth--;
-    if (state.blockDepth === 0) {
-      state.sawTriggerEnd = true;
-    }
-  }
-}
-
-/**
- * Split SQLite DDL into individual statements while respecting quoted literals,
- * quoted identifiers, SQL comments, and `CREATE TRIGGER ... BEGIN ... END;`
- * (only tracking `BEGIN`/`CASE`/`END` at top-level trigger scope so unquoted
- * column names like `begin` inside `CREATE TABLE (...)` never swallow `;`).
- */
-export function splitSqlStatements(sql: string): string[] {
-  const statements: string[] = [];
-  let start = 0;
-  let state = createScanState();
-  let i = 0;
-
-  while (i < sql.length) {
-    const skipped = advanceQuotedOrComment(sql, i);
-    if (skipped !== undefined) {
-      i = skipped;
-      continue;
-    }
-
-    const ch = sql[i];
-    if (isWordChar(ch)) {
-      let j = i + 1;
-      while (j < sql.length && isWordChar(sql[j])) j++;
-      handleScannedWord(state, sql.slice(i, j).toUpperCase(), i);
-      i = j;
-      continue;
-    }
-
-    if (ch === "(") {
-      state.parenDepth++;
-    } else if (ch === ")" && state.parenDepth > 0) {
-      state.parenDepth--;
-    } else if (ch === ";" && state.blockDepth === 0) {
-      const stmt = sql.slice(start, i).trim();
-      if (stmt.length > 0) statements.push(stmt);
-      start = i + 1;
-      state = createScanState();
-    }
-    i++;
-  }
-
-  const tail = sql.slice(start).trim();
-  if (tail.length > 0) statements.push(tail);
-  return statements;
-}
-
-function scanSingleStatementStructure(stmt: string): StatementScanState {
-  const state = createScanState();
-  let i = 0;
-  while (i < stmt.length) {
-    const skipped = advanceQuotedOrComment(stmt, i);
-    if (skipped !== undefined) {
-      i = skipped;
-      continue;
-    }
-    const ch = stmt[i];
-    if (isWordChar(ch)) {
-      let j = i + 1;
-      while (j < stmt.length && isWordChar(stmt[j])) j++;
-      handleScannedWord(state, stmt.slice(i, j).toUpperCase(), i);
-      i = j;
-      continue;
-    }
-    if (ch === "(") {
-      if (state.sawTriggerEnd) state.hasTrailingTokensAfterEnd = true;
-      state.parenDepth++;
-    } else if (ch === ")" && state.parenDepth > 0) {
-      state.parenDepth--;
-    } else if (ch === ";" && state.blockDepth === 0) {
-      state.hasOuterSemicolon = true;
-    } else if (state.sawTriggerEnd && ch !== undefined && ch.trim() !== "") {
-      state.hasTrailingTokensAfterEnd = true;
-    }
-    i++;
-  }
-  return state;
-}
 
 const ALLOWED_AUDIT_VTABLE_MODULES = new Set([
   "fts3",
@@ -246,7 +76,7 @@ function validateVirtualTableDdlModule(
 
 function validateTriggerBlockStructure(
   cleanSql: string,
-  structure: ReturnType<typeof scanSingleStatementStructure>,
+  structure: StatementScanState,
 ): void {
   if (!TRIGGER_STATEMENT_RE.test(cleanSql)) {
     return;
@@ -272,24 +102,72 @@ function validateTriggerBlockStructure(
   }
 }
 
-function extractParenGroup(sql: string, openIdx: number): { inner: string; endIdx: number } | null {
-  if (sql[openIdx] !== "(") return null;
-  let depth = 0;
-  for (let i = openIdx; i < sql.length; i++) {
-    const skipped = advanceQuotedOrComment(sql, i);
-    if (skipped !== undefined) {
-      i = skipped - 1;
-      continue;
+function findCreateIndexParenPos(maskedSql: string): number {
+  let tok = readDdlToken(maskedSql, 0);
+  if (tok?.upper !== "CREATE") {
+    throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  }
+  tok = readDdlToken(maskedSql, tok.nextPos);
+  if (tok?.upper === "UNIQUE") tok = readDdlToken(maskedSql, tok.nextPos);
+  if (tok?.upper !== "INDEX") {
+    throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  }
+  tok = readDdlToken(maskedSql, tok.nextPos);
+  if (tok?.upper === "IF") {
+    const tNot = readDdlToken(maskedSql, tok.nextPos);
+    const tExists = tNot ? readDdlToken(maskedSql, tNot.nextPos) : null;
+    if (tNot?.upper !== "NOT" || tExists?.upper !== "EXISTS") {
+      throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
     }
-    if (sql[i] === "(") depth++;
-    else if (sql[i] === ")") {
-      depth--;
-      if (depth === 0) {
-        return { inner: sql.slice(openIdx + 1, i), endIdx: i };
-      }
+    tok = readDdlToken(maskedSql, tExists.nextPos);
+  }
+  if (!tok) throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  let next = readDdlToken(maskedSql, tok.nextPos);
+  if (next?.text === ".") {
+    const obj = readDdlToken(maskedSql, next.nextPos);
+    if (!obj) throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+    next = readDdlToken(maskedSql, obj.nextPos);
+  }
+  if (next?.upper !== "ON") {
+    throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  }
+  const tbl = readDdlToken(maskedSql, next.nextPos);
+  if (!tbl) throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  let pos = tbl.nextPos;
+  while (pos < maskedSql.length && /\s/.test(maskedSql[pos] ?? "")) pos++;
+  if (maskedSql[pos] !== "(") {
+    throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
+  }
+  return pos;
+}
+
+function validateCreateIndexColumns(maskedSql: string): void {
+  if (!INDEX_STATEMENT_RE.test(maskedSql)) return;
+  const openIdx = findCreateIndexParenPos(maskedSql);
+  const group = extractParenGroup(maskedSql, openIdx);
+  if (!group) {
+    throw new ValidationError("DDL validation failed: malformed index column list");
+  }
+  const trailing = maskedSql.slice(group.endIdx + 1).trim();
+  if (trailing.length > 0) {
+    if (!/^WHERE\b/i.test(trailing)) {
+      throw new ValidationError("DDL validation failed: unexpected trailing tokens in CREATE INDEX");
+    }
+    if (
+      QUOTED_OR_UNQUOTED_FN_CALL_RE.test(trailing) ||
+      FORBIDDEN_CONSTRAINT_KEYWORD_RE.test(trailing)
+    ) {
+      throw new ValidationError("DDL validation failed: unsafe expression in partial index WHERE");
     }
   }
-  return null;
+  const items = splitTopLevelComma(group.inner);
+  const colSpecRe =
+    /^\s*(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)(?:\s+COLLATE\s+[A-Za-z_][A-Za-z0-9_$]*)?(?:\s+(?:ASC|DESC))?\s*$/i;
+  for (const item of items) {
+    if (!colSpecRe.test(item)) {
+      throw new ValidationError("DDL validation failed: expression indexes are not permitted");
+    }
+  }
 }
 
 function validateCheckAndDefaultExpressions(maskedSql: string): void {
@@ -322,42 +200,6 @@ function validateCheckAndDefaultExpressions(maskedSql: string): void {
       throw new ValidationError(
         "DDL validation failed: function calls or subqueries are not allowed in CHECK",
       );
-    }
-  }
-}
-
-function validateCreateIndexColumns(maskedSql: string): void {
-  if (!INDEX_STATEMENT_RE.test(maskedSql)) return;
-  const onMatch =
-    /\bON(?:\s+|(?=["`[]))(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(]+)\s*\(/i.exec(
-      maskedSql,
-    );
-  if (onMatch === null) {
-    throw new ValidationError("DDL validation failed: malformed CREATE INDEX target");
-  }
-  const openIdx = onMatch.index + onMatch[0].length - 1;
-  const group = extractParenGroup(maskedSql, openIdx);
-  if (!group) {
-    throw new ValidationError("DDL validation failed: malformed index column list");
-  }
-  const trailing = maskedSql.slice(group.endIdx + 1).trim();
-  if (trailing.length > 0) {
-    if (!/^WHERE\b/i.test(trailing)) {
-      throw new ValidationError("DDL validation failed: unexpected trailing tokens in CREATE INDEX");
-    }
-    if (
-      QUOTED_OR_UNQUOTED_FN_CALL_RE.test(trailing) ||
-      FORBIDDEN_CONSTRAINT_KEYWORD_RE.test(trailing)
-    ) {
-      throw new ValidationError("DDL validation failed: unsafe expression in partial index WHERE");
-    }
-  }
-  const items = group.inner.split(",");
-  const colSpecRe =
-    /^\s*(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)(?:\s+COLLATE\s+[A-Za-z_][A-Za-z0-9_$]*)?(?:\s+(?:ASC|DESC))?\s*$/i;
-  for (const item of items) {
-    if (!colSpecRe.test(item)) {
-      throw new ValidationError("DDL validation failed: expression indexes are not permitted");
     }
   }
 }

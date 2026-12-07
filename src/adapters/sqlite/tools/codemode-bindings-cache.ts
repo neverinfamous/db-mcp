@@ -23,6 +23,7 @@ import { attachPreparedRpcDispatcher } from "../../../codemode/sandbox-ivm.js";
 import { markBindingsValidated } from "../../../codemode/api-binding-helpers.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 import { buildProgressContext, sendProgress } from "../../../utils/progress-utils.js";
+import { sanitizeCodeModeProgressArgs } from "../../../codemode/security-sanitize.js";
 import {
   wrapSingleApiBinding,
   type ExecutionAbortState,
@@ -243,12 +244,8 @@ function instantiateMethod(
       ): Promise<void> => {
         const progressCtx = buildProgressContext(context);
         if (!progressCtx) return;
-        await sendProgress(
-          progressCtx,
-          typeof progress === "number" ? progress : 0,
-          typeof total === "number" ? total : undefined,
-          typeof message === "string" ? message : undefined,
-        );
+        const safe = sanitizeCodeModeProgressArgs(progress, total, message);
+        await sendProgress(progressCtx, safe.progress, safe.total, safe.message);
       };
       break;
     case "bound": {

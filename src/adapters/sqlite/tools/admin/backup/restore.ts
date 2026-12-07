@@ -25,6 +25,8 @@ import {
   runAttachedIntegrityCheck,
 } from "./attached-check.js";
 import { logger } from "../../../../../utils/logger/index.js";
+import type { Database as BetterSqliteDb } from "better-sqlite3";
+import { isBetterSqliteDb } from "../../../../../utils/sqlite-handle.js";
 import {
   setNativeUnsafeMode,
   resolveRestoreSourcePath,
@@ -220,6 +222,24 @@ async function runRestoreWorkflow(
   }
 }
 
+interface NativeBackedAdapter {
+  isNativeBackend: () => boolean;
+  getDatabase: () => unknown;
+}
+
+function getNativePragmaDb(adapter: SqliteAdapter): BetterSqliteDb | null {
+  const isNative =
+    "isNativeBackend" in adapter &&
+    typeof adapter.isNativeBackend === "function" &&
+    "getDatabase" in adapter &&
+    typeof adapter.getDatabase === "function";
+  if (!isNative) return null;
+  const typed = adapter as SqliteAdapter & NativeBackedAdapter;
+  if (!typed.isNativeBackend()) return null;
+  const db: unknown = typed.getDatabase();
+  return isBetterSqliteDb(db) ? db : null;
+}
+
 async function handleRestore(
   adapter: SqliteAdapter,
   params: unknown,
@@ -270,17 +290,37 @@ async function handleRestore(
 
   await sendProgress(progress, 2, 5, "Attaching backup database...");
   const alias = `backup_source_${crypto.randomUUID().replace(/-/g, "")}`;
-  const attachError = await attachBackupDatabase(
-    adapter,
-    input.sourcePath,
-    escapedPath,
-    alias,
-  );
-  if (attachError !== null) {
-    return attachError;
+  const nativeDb = getNativePragmaDb(adapter);
+  let previousTrustedSchema: unknown;
+  if (nativeDb !== null) {
+    try {
+      previousTrustedSchema = nativeDb.pragma("trusted_schema", { simple: true });
+      nativeDb.pragma("trusted_schema = OFF");
+    } catch {
+      previousTrustedSchema = undefined;
+    }
   }
+  try {
+    const attachError = await attachBackupDatabase(
+      adapter,
+      input.sourcePath,
+      escapedPath,
+      alias,
+    );
+    if (attachError !== null) {
+      return attachError;
+    }
 
-  return runRestoreWorkflow(adapter, input, alias, progress, start);
+    return await runRestoreWorkflow(adapter, input, alias, progress, start);
+  } finally {
+    if (nativeDb !== null && previousTrustedSchema === 1) {
+      try {
+        nativeDb.pragma("trusted_schema = ON");
+      } catch {
+        // Best-effort restore
+      }
+    }
+  }
 }
 
 /**

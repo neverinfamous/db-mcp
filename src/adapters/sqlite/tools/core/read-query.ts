@@ -266,6 +266,39 @@ function prepareValidatedReadQuery(sqlWithoutComments: string): string {
   return finalQuery;
 }
 
+function redactDatabaseListRows(
+  rows: Record<string, unknown>[] | undefined,
+  finalQuery: string,
+): Record<string, unknown>[] | undefined {
+  const authCtx = getAuthContext();
+  const isDatabaseListPragma =
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
+      stripSqlComments(finalQuery),
+    );
+  if (
+    !authCtx ||
+    !authCtx.authenticated ||
+    authCtx.scopes.includes("admin") ||
+    authCtx.scopes.includes("full") ||
+    !isDatabaseListPragma ||
+    !Array.isArray(rows)
+  ) {
+    return rows;
+  }
+  return rows.map((row) => {
+    let updated: Record<string, unknown> | undefined;
+    for (const key of Object.keys(row)) {
+      if (key.toLowerCase() !== "file") continue;
+      const fileVal = row[key];
+      if (typeof fileVal === "string" && fileVal !== "" && fileVal !== ":memory:") {
+        updated ??= { ...row };
+        updated[key] = "<redacted>";
+      }
+    }
+    return updated ?? row;
+  });
+}
+
 async function executeValidatedReadQuery(
   adapter: SqliteAdapter,
   input: ReadQueryInput,
@@ -300,29 +333,12 @@ async function executeValidatedReadQuery(
   const result = await adapter.executeReadQuery(finalQuery, input.params);
 
   let nextCursor: string | undefined;
-  let rows = result.rows;
+  let rows = redactDatabaseListRows(result.rows, finalQuery);
   if (isLimitable && rows !== undefined && rows.length > limit) {
     rows = rows.slice(0, limit);
     nextCursor = Buffer.from(
       JSON.stringify({ offset: offset + limit }),
     ).toString("base64");
-  }
-  const authCtx = getAuthContext();
-  if (
-    authCtx &&
-    authCtx.authenticated &&
-    !authCtx.scopes.includes("admin") &&
-    !authCtx.scopes.includes("full") &&
-    /\b(?:pragma\s+database_list|pragma_database_list)\b/i.test(finalQuery) &&
-    Array.isArray(rows)
-  ) {
-    rows = rows.map((row) => {
-      const fileVal = row["file"];
-      if (typeof fileVal === "string" && fileVal !== "" && fileVal !== ":memory:") {
-        return { ...row, file: "<redacted>" };
-      }
-      return row;
-    });
   }
 
   // Handle streaming if requested and a progressToken is available
