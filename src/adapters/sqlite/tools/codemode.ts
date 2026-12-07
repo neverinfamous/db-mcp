@@ -54,9 +54,11 @@ let pool: ISandboxPool | null = null;
 /** Shared security manager (lazy-initialized) */
 let security: CodeModeSecurityManager | null = null;
 
+const POSITIVE_INT_REGEX = /^[1-9]\d*$/;
+
 function getCodeModeRateLimit(): number {
   const rawStr = process.env["MCP_CODEMODE_RATE_LIMIT"]?.trim();
-  if (rawStr && /^[1-9]\d*$/.test(rawStr)) {
+  if (rawStr && POSITIVE_INT_REGEX.test(rawStr)) {
     const parsed = Number(rawStr);
     if (Number.isSafeInteger(parsed)) {
       return Math.min(parsed, 10_000);

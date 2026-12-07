@@ -26,6 +26,10 @@ import {
   type LazyRedisClient,
 } from "./security-redis.js";
 
+const UNICODE_ESCAPE_SEQ_RE =
+  /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i;
+const NON_ASCII_RE = /[\u0080-\uffff]/;
+
 /**
  * Security manager for Code Mode executions
  */
@@ -133,8 +137,7 @@ export class CodeModeSecurityManager {
 
     if (code.includes("\\")) {
       // Check for Unicode escape sequences which could bypass pattern matching
-      const hasUnicodeEscapes =
-        /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
+      const hasUnicodeEscapes = UNICODE_ESCAPE_SEQ_RE.test(code);
       if (hasUnicodeEscapes) {
         errors.push("Unicode escape sequences in identifiers are not allowed");
         const denied: ValidationResult = { valid: false, errors };
@@ -144,7 +147,7 @@ export class CodeModeSecurityManager {
     }
 
     // Normalize non-ASCII and strip comments before testing blocked patterns
-    const normalizedCode = /[\u0080-\uffff]/.test(code)
+    const normalizedCode = NON_ASCII_RE.test(code)
       ? code.normalize("NFKC")
       : code;
     const strippedCode = stripJsComments(normalizedCode);
