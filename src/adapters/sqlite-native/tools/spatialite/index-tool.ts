@@ -113,12 +113,12 @@ async function handleCreateSpatialIndex(
         indexed: true,
       };
     }
-    await adapter.executeWriteQuery(`SELECT DisableSpatialIndex(?, ?) as res`, [
+    await adapter.rawQuery(`SELECT DisableSpatialIndex(?, ?) as res`, [
       tableName,
       geometryColumn,
     ]);
   }
-  const createRes = await adapter.executeWriteQuery(
+  const createRes = await adapter.rawQuery(
     `SELECT CreateSpatialIndex(?, ?) as res`,
     [tableName, geometryColumn],
   );
@@ -181,7 +181,7 @@ async function handleDropSpatialIndex(
       indexed: false,
     };
   }
-  const dropRes = await adapter.executeWriteQuery(
+  const dropRes = await adapter.rawQuery(
     `SELECT DisableSpatialIndex(?, ?) as res`,
     [tableName, geometryColumn],
   );

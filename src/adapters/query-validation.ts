@@ -12,6 +12,7 @@ import {
   trimSpacesAndSemicolons,
 } from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
+import { MUTATING_SPATIALITE_FN_PATTERN } from "./query-validation-constants.js";
 import {
   scanSqlCommentsAndLiterals,
   type ScannedSqlStrings,
@@ -151,7 +152,10 @@ function assertReadOnlyQuerySafe(
   }
 }
 
-function assertWriteQueryAllowed(effectiveStmt: string): void {
+function assertWriteQueryAllowed(
+  effectiveStmt: string,
+  strippedStringsOnly: string,
+): void {
   const normalizedStmt = effectiveStmt.replace(
     /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
     "",
@@ -175,7 +179,10 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
     );
   }
   const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(normalizedStmt);
-  if (!DDL_PATTERN.test(normalizedStmt) && !isPragmaStmt) {
+  const isDdlStmt = DDL_PATTERN.test(normalizedStmt);
+  const hasMutatingSpatialiteFn =
+    MUTATING_SPATIALITE_FN_PATTERN.test(strippedStringsOnly);
+  if (!isDdlStmt && !isPragmaStmt && !hasMutatingSpatialiteFn) {
     return;
   }
   const authCtx = getAuthContext();
@@ -188,7 +195,9 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
     throw new ValidationError(
       isPragmaStmt
         ? "PRAGMA operations require 'admin' or 'full' scope"
-        : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
+        : hasMutatingSpatialiteFn && !isDdlStmt
+          ? "Mutating SpatiaLite functions require 'admin' or 'full' scope"
+          : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
       "DB_ADMIN_REQUIRED",
     );
   }
@@ -263,7 +272,7 @@ export function validateQueryFromScan(
     assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
     validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
   } else {
-    assertWriteQueryAllowed(effectiveStmt);
+    assertWriteQueryAllowed(effectiveStmt, strippedStringsOnly);
   }
 
   const authCtx = getAuthContext();

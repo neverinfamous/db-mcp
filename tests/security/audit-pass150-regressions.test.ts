@@ -283,4 +283,37 @@ describe("Audit Pass 150 Security Regressions", () => {
       runWithAuthContext(adminCtx, () => validateQuery("SELECT * FROM ('pragma_database_list')", true)),
     ).not.toThrow();
   });
+
+  it("Pass 8 (Domain C High): blocks mutating SpatiaLite functions for write-only scope while allowing admin and string literals", () => {
+    const writeCtx = {
+      authenticated: true,
+      scopes: ["write"],
+      claims: { sub: "u1", scopes: ["write"], exp: 9999999999, iat: 0 },
+    };
+    const adminCtx = {
+      authenticated: true,
+      scopes: ["admin"],
+      claims: { sub: "a1", scopes: ["admin"], exp: 9999999999, iat: 0 },
+    };
+    for (const sql of [
+      "SELECT DropTable(NULL, 'target_table')",
+      "INSERT INTO t(c) VALUES (DropGeoTable(NULL, 'target_table'))",
+      "UPDATE t SET c = \"CloneTable\"('main', 'a', 'b', 1)",
+      "DELETE FROM t WHERE DiscardGeometryColumn('t', 'geom') = 1",
+    ]) {
+      expect(() => runWithAuthContext(writeCtx, () => validateQuery(sql, false))).toThrow(
+        expect.objectContaining({ code: "DB_ADMIN_REQUIRED" }),
+      );
+    }
+    expect(() =>
+      runWithAuthContext(adminCtx, () =>
+        validateQuery("SELECT DropTable(NULL, 'target_table')", false),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      runWithAuthContext(writeCtx, () =>
+        validateQuery("INSERT INTO t(c) VALUES ('DropTable(1)')", false),
+      ),
+    ).not.toThrow();
+  });
 });
