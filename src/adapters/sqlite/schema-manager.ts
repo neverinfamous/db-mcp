@@ -212,8 +212,10 @@ export class SchemaManager {
     const cached = this.getCached("schema");
     if (cached?.kind === "schema") return cached.data;
 
-    const tables = await this.listTables();
-    const indexes = await this.getAllIndexes();
+    const [tables, indexes] = await Promise.all([
+      this.listTables(),
+      this.getAllIndexes(),
+    ]);
 
     const schema: SchemaInfo = { tables, indexes };
     this.setCache("schema", { kind: "schema", data: schema });

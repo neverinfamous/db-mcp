@@ -220,7 +220,7 @@ export async function executeWithToolMetrics<T>(
   let inputTokens = 0;
   if (args !== null && args !== undefined) {
     try {
-      inputTokens = estimateTokens(JSON.stringify(args), "json");
+      inputTokens = estimateJsonTokens(args);
     } catch {
       // Serialization failure must not block execution
     }

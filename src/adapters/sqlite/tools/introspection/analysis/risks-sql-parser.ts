@@ -12,10 +12,6 @@ interface SqlScanState {
   inBracket: boolean;
   inLineComment: boolean;
   inBlockComment: boolean;
-}
-
-interface ScanStepResult {
-  handled: boolean;
   advance: number;
   out: string;
 }
@@ -28,98 +24,106 @@ function createSqlScanState(): SqlScanState {
     inBracket: false,
     inLineComment: false,
     inBlockComment: false,
+    advance: 1,
+    out: "",
   };
-}
-
-function stepDelimitedQuote(
-  ch: string,
-  nextCh: string,
-  delimiter: string,
-  endOut: string,
-  clearState: () => void,
-): ScanStepResult {
-  if (ch !== delimiter) return { handled: true, advance: 1, out: "" };
-  if (nextCh === delimiter) return { handled: true, advance: 2, out: "" };
-  clearState();
-  return { handled: true, advance: 1, out: endOut };
 }
 
 function stepInsideScanState(
   ch: string,
   nextCh: string,
   state: SqlScanState,
-): ScanStepResult {
+): boolean {
   if (state.inLineComment) {
+    state.advance = 1;
     if (ch === "\n") {
       state.inLineComment = false;
-      return { handled: true, advance: 1, out: ch };
+      state.out = ch;
+    } else {
+      state.out = "";
     }
-    return { handled: true, advance: 1, out: "" };
+    return true;
   }
   if (state.inBlockComment) {
     if (ch === "*" && nextCh === "/") {
       state.inBlockComment = false;
-      return { handled: true, advance: 2, out: " " };
+      state.advance = 2;
+      state.out = " ";
+    } else {
+      state.advance = 1;
+      state.out = "";
     }
-    return { handled: true, advance: 1, out: "" };
+    return true;
   }
-  if (state.inSingleQuote) {
-    return stepDelimitedQuote(ch, nextCh, "'", "'", () => {
-      state.inSingleQuote = false;
-    });
-  }
-  if (state.inDoubleQuote) {
-    return stepDelimitedQuote(ch, nextCh, '"', '_" ', () => {
-      state.inDoubleQuote = false;
-    });
-  }
-  if (state.inBacktick) {
-    return stepDelimitedQuote(ch, nextCh, "`", "_` ", () => {
-      state.inBacktick = false;
-    });
+  if (state.inSingleQuote || state.inDoubleQuote || state.inBacktick) {
+    const delim = state.inSingleQuote ? "'" : state.inDoubleQuote ? '"' : "`";
+    if (ch !== delim) {
+      state.advance = 1;
+      state.out = "";
+    } else if (nextCh === delim) {
+      state.advance = 2;
+      state.out = "";
+    } else {
+      state.advance = 1;
+      if (state.inSingleQuote) {
+        state.inSingleQuote = false;
+        state.out = "'";
+      } else if (state.inDoubleQuote) {
+        state.inDoubleQuote = false;
+        state.out = '_" ';
+      } else {
+        state.inBacktick = false;
+        state.out = "_` ";
+      }
+    }
+    return true;
   }
   if (state.inBracket) {
+    state.advance = 1;
     if (ch === "]") {
       state.inBracket = false;
-      return { handled: true, advance: 1, out: "_] " };
+      state.out = "_] ";
+    } else {
+      state.out = "";
     }
-    return { handled: true, advance: 1, out: "" };
+    return true;
   }
-  return { handled: false, advance: 1, out: "" };
+  return false;
 }
 
 function stepOutsideScanState(
   ch: string,
   nextCh: string,
   state: SqlScanState,
-): ScanStepResult {
+): void {
   if (ch === "-" && nextCh === "-") {
     state.inLineComment = true;
-    return { handled: true, advance: 2, out: "" };
-  }
-  if (ch === "/" && nextCh === "*") {
+    state.advance = 2;
+    state.out = "";
+  } else if (ch === "/" && nextCh === "*") {
     state.inBlockComment = true;
-    return { handled: true, advance: 2, out: "" };
-  }
-  if (ch === "'") {
+    state.advance = 2;
+    state.out = "";
+  } else if (ch === "'") {
     state.inSingleQuote = true;
-    return { handled: true, advance: 1, out: "'" };
-  }
-  if (ch === '"') {
-    // Preserve quote delimiters with a single neutral placeholder and surrounding
-    // spaces so regexes matching quoted identifiers work even without whitespace.
+    state.advance = 1;
+    state.out = "'";
+  } else if (ch === '"') {
     state.inDoubleQuote = true;
-    return { handled: true, advance: 1, out: ' "' };
-  }
-  if (ch === "`") {
+    state.advance = 1;
+    state.out = ' "';
+  } else if (ch === "`") {
     state.inBacktick = true;
-    return { handled: true, advance: 1, out: " `" };
-  }
-  if (ch === "[") {
+    state.advance = 1;
+    state.out = " `";
+  } else if (ch === "[") {
     state.inBracket = true;
-    return { handled: true, advance: 1, out: " [" };
+    state.advance = 1;
+    state.out = " [";
+  } else {
+    state.advance = 1;
+    state.out = ch;
   }
-  return { handled: true, advance: 1, out: ch };
 }
 
 interface SplitScanMeta {
@@ -188,9 +192,8 @@ export function splitSqlStatements(sql: string): string[] {
   for (let i = 0; i < sql.length; i++) {
     const ch = sql[i] ?? "";
     const nextCh = sql[i + 1] ?? "";
-    const inside = stepInsideScanState(ch, nextCh, state);
-    if (inside.handled) {
-      i += inside.advance - 1;
+    if (stepInsideScanState(ch, nextCh, state)) {
+      i += state.advance - 1;
       continue;
     }
     if (ch === ";" && meta.blockDepth === 0) {
@@ -219,8 +222,8 @@ export function splitSqlStatements(sql: string): string[] {
     } else if (ch === ")" && meta.parenDepth > 0) {
       meta.parenDepth--;
     }
-    const outside = stepOutsideScanState(ch, nextCh, state);
-    i += outside.advance - 1;
+    stepOutsideScanState(ch, nextCh, state);
+    i += state.advance - 1;
   }
 
   if (stmtStart < sql.length) {
@@ -245,12 +248,11 @@ export function stripCommentsAndLiterals(sql: string): string {
   while (i < sql.length) {
     const ch = sql[i] ?? "";
     const nextCh = sql[i + 1] ?? "";
-    const inside = stepInsideScanState(ch, nextCh, state);
-    const step = inside.handled
-      ? inside
-      : stepOutsideScanState(ch, nextCh, state);
-    result += step.out;
-    i += step.advance;
+    if (!stepInsideScanState(ch, nextCh, state)) {
+      stepOutsideScanState(ch, nextCh, state);
+    }
+    result += state.out;
+    i += state.advance;
   }
   return result;
 }

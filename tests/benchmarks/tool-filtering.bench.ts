@@ -68,8 +68,9 @@ test("Lookup Operations", async ({ bench }) => {
     }),
     bench("isToolEnabled() + filterTools() (starter x50)", () => {
       const cfg = parseToolFilter("starter");
+      const sampleTool = { name: "sqlite_read_query", group: "core" as const };
       for (let i = 0; i < 50; i++) {
-        if (!isToolEnabled("sqlite_read_query", cfg)) {
+        if (!isToolEnabled(sampleTool, cfg)) {
           throw new Error("Expected sqlite_read_query enabled");
         }
       }

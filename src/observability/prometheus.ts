@@ -10,6 +10,14 @@ import type { MetricsRegistry } from "./metrics.js";
 
 /** Escape backslash, double quote, CR, and LF per Prometheus text exposition format. */
 function escapePromLabel(value: string): string {
+  if (
+    !value.includes("\\") &&
+    !value.includes('"') &&
+    !value.includes("\r") &&
+    !value.includes("\n")
+  ) {
+    return value;
+  }
   return value
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')
