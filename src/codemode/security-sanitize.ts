@@ -160,7 +160,9 @@ function redactAndSanitizeRecord(
     if (!Object.hasOwn(record, key)) continue;
     const origVal: unknown = record[key];
     const sanitizedKey = sanitizeKey(key);
-    const nextVal = SENSITIVE_KEY_REGEX.test(key)
+    const isSensitive =
+      SENSITIVE_KEY_REGEX.test(key) || SENSITIVE_KEY_REGEX.test(sanitizedKey);
+    const nextVal = isSensitive
       ? "[REDACTED]"
       : redactAndSanitizeFused(
           origVal,
@@ -205,9 +207,10 @@ export function sanitizeCodeModeResultCore(
       return { result: cleanStr };
     }
     const serialized = JSON.stringify(cleanStr);
-    if (serialized.length > maxResultSize) {
+    const serializedBytes = Buffer.byteLength(serialized, "utf8");
+    if (serializedBytes > maxResultSize) {
       const truncated = buildTruncatedEnvelope(
-        serialized.length,
+        serializedBytes,
         maxResultSize,
         serialized.substring(0, 1000) + "...",
       );
@@ -220,7 +223,7 @@ export function sanitizeCodeModeResultCore(
     }
     return {
       result: cleanStr,
-      ...(computeBytes ? { serializedBytes: Buffer.byteLength(serialized, "utf8") } : {}),
+      ...(computeBytes ? { serializedBytes } : {}),
     };
   }
 
@@ -238,9 +241,10 @@ export function sanitizeCodeModeResultCore(
       throw new InternalError("Not serializable");
     }
 
-    if (serialized.length > maxResultSize) {
+    const serializedBytes = Buffer.byteLength(serialized, "utf8");
+    if (serializedBytes > maxResultSize) {
       const truncated = buildTruncatedEnvelope(
-        serialized.length,
+        serializedBytes,
         maxResultSize,
         serialized.substring(0, 1000) + "...",
       );
@@ -254,7 +258,7 @@ export function sanitizeCodeModeResultCore(
 
     return {
       result: sanitizedResult,
-      ...(computeBytes ? { serializedBytes: Buffer.byteLength(serialized, "utf8") } : {}),
+      ...(computeBytes ? { serializedBytes } : {}),
     };
   } catch {
     const errorObj = {
@@ -279,12 +283,13 @@ export function sanitizeCodeModeErrorText(
     return clean;
   }
   const serialized = JSON.stringify(clean);
-  if (serialized.length <= maxResultSize) {
+  const serializedBytes = Buffer.byteLength(serialized, "utf8");
+  if (serializedBytes <= maxResultSize) {
     return clean;
   }
   return JSON.stringify(
     buildTruncatedEnvelope(
-      serialized.length,
+      serializedBytes,
       maxResultSize,
       serialized.substring(0, 1000) + "...",
     ),
@@ -306,11 +311,12 @@ export function sanitizeCodeModeLogList(
     return cleanLogs;
   }
   const serialized = JSON.stringify(cleanLogs);
-  if (serialized.length <= maxResultSize) {
+  const serializedBytes = Buffer.byteLength(serialized, "utf8");
+  if (serializedBytes <= maxResultSize) {
     return cleanLogs;
   }
   const truncated = buildTruncatedEnvelope(
-    serialized.length,
+    serializedBytes,
     maxResultSize,
     serialized.substring(0, 1000) + "...",
   );

@@ -79,8 +79,6 @@ export function createPreparedIsolate(
 
   try {
     context = isolate.createContextSync();
-    const jail = context.global;
-    jail.setSync("global", jail.derefInto());
 
     const supportsEvalClosure =
       "evalClosureSync" in context &&

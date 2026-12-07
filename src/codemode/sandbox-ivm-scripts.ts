@@ -370,6 +370,21 @@ export function buildWrappedSandboxCode(
     const __ivmDefineProp = Object.defineProperty;
     const __ivmError = Error;
     const __ivmString = String;
+    for (const __g of [
+      'WebAssembly',
+      'SharedArrayBuffer',
+      'Atomics',
+      'WeakRef',
+      'FinalizationRegistry',
+      'eval',
+      'Function',
+      'Reflect',
+      'global',
+    ]) {
+      try {
+        __ivmDefineProp(globalThis, __g, { value: undefined, writable: false, configurable: false });
+      } catch { /* ignore non-configurable */ }
+    }
     const __ivmEscapeJsonStr = (s) => {
       let out = '"';
       for (let i = 0; i < s.length; i++) {

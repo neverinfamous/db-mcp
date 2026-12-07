@@ -296,7 +296,9 @@ export function getWasmAdapterHealth(
   } catch (error: unknown) {
     return Promise.resolve({
       connected: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: redactString(
+        error instanceof Error ? error.message : String(error),
+      ),
     });
   }
 }

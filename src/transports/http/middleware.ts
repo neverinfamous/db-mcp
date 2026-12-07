@@ -257,6 +257,14 @@ export function matchesCorsOrigin(origin: string, pattern: string): boolean {
     } catch {
       return false;
     }
+    if (
+      origin !== origin.trim() ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.origin !== origin
+    ) {
+      return false;
+    }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return false;
     }

@@ -149,26 +149,30 @@ function assertReadOnlyQuerySafe(
 }
 
 function assertWriteQueryAllowed(effectiveStmt: string): void {
-  if (/^\s*ATTACH\b/i.test(effectiveStmt)) {
+  const normalizedStmt = effectiveStmt.replace(
+    /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
+    "",
+  );
+  if (/^\s*ATTACH\b/i.test(normalizedStmt)) {
     throw new ValidationError(
       "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
       "DB_DANGEROUS_PATTERN",
     );
   }
-  if (/^\s*DETACH\b/i.test(effectiveStmt)) {
+  if (/^\s*DETACH\b/i.test(normalizedStmt)) {
     throw new ValidationError(
       "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
       "DB_DANGEROUS_PATTERN",
     );
   }
-  if (/^\s*VACUUM\b[^;]*\bINTO\b/i.test(effectiveStmt)) {
+  if (/^\s*VACUUM\b[^;]*\bINTO\b/i.test(normalizedStmt)) {
     throw new ValidationError(
       "Direct VACUUM INTO statements are not allowed. Use sqlite_vacuum_into instead.",
       "DB_DANGEROUS_PATTERN",
     );
   }
-  const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(effectiveStmt);
-  if (!DDL_PATTERN.test(effectiveStmt) && !isPragmaStmt) {
+  const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(normalizedStmt);
+  if (!DDL_PATTERN.test(normalizedStmt) && !isPragmaStmt) {
     return;
   }
   const authCtx = getAuthContext();

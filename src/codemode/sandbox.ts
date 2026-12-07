@@ -38,6 +38,9 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   "Reflect",
   "WebAssembly",
   "SharedArrayBuffer",
+  "Atomics",
+  "WeakRef",
+  "FinalizationRegistry",
 ]);
 
 const FORBIDDEN_MEMBER_PROPS = new Set([

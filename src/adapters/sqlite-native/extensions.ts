@@ -74,9 +74,54 @@ function tryLoadExtension(
 /**
  * Load the SpatiaLite extension for GIS capabilities.
  */
+export function validateExtensionEnvPath(
+  rawPath: string | undefined,
+  envName: string,
+  log: ModuleLogger,
+): string | undefined {
+  if (!rawPath) return undefined;
+  const trimmed = rawPath.trim();
+  if (trimmed === "" || trimmed.includes("\0") || /^[\\/]{2}/.test(trimmed)) {
+    log.warning(`Rejected unsafe ${envName} extension path`, {
+      code: "EXT_UNSAFE_ENV_PATH",
+      envName,
+    });
+    return undefined;
+  }
+  if (!path.isAbsolute(trimmed)) {
+    log.warning(`Rejected non-absolute ${envName} extension path`, {
+      code: "EXT_NON_ABSOLUTE_PATH",
+      envName,
+    });
+    return undefined;
+  }
+  try {
+    const resolved = fs.realpathSync(trimmed);
+    if (!fs.statSync(resolved).isFile()) {
+      log.warning(`Rejected non-file ${envName} extension path`, {
+        code: "EXT_NOT_A_FILE",
+        envName,
+      });
+      return undefined;
+    }
+    return resolved;
+  } catch {
+    log.warning(`Extension path in ${envName} is unreadable`, {
+      code: "EXT_UNREADABLE_PATH",
+      envName,
+    });
+    return undefined;
+  }
+}
+
 export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
-  const spatialitePaths = [
+  const envSpatialitePath = validateExtensionEnvPath(
     process.env["SPATIALITE_PATH"],
+    "SPATIALITE_PATH",
+    log,
+  );
+  const spatialitePaths = [
+    envSpatialitePath,
     // Absolute paths to local extensions
     path.join(
       EXTENSIONS_DIR,
@@ -88,18 +133,21 @@ export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
       "mod_spatialite-5.1.0-win-amd64",
       "mod_spatialite.dll",
     ),
-    // System paths
-    "mod_spatialite",
-    "mod_spatialite.dll",
-    "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
-    "/usr/local/lib/mod_spatialite.so",
-    "/usr/local/lib/mod_spatialite.dylib",
+    // System paths (omit bare relative DLLs on win32 to prevent CWD DLL hijacking)
+    ...(process.platform === "win32"
+      ? []
+      : [
+          "mod_spatialite",
+          "mod_spatialite.dll",
+          "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
+          "/usr/local/lib/mod_spatialite.so",
+          "/usr/local/lib/mod_spatialite.dylib",
+        ]),
   ].filter((p): p is string => Boolean(p));
 
   // On Windows, SpatiaLite DLL has many dependencies (libgeos, libproj, etc.)
   // These must be in PATH for Windows to find them when loading the extension.
   // Temporarily prepend the extension directory to PATH and restore afterward.
-  const envSpatialitePath = process.env["SPATIALITE_PATH"];
   const prevPath = process.env["PATH"];
   let modifiedPath = false;
   if (envSpatialitePath && process.platform === "win32") {
@@ -141,19 +189,28 @@ export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
  * Load the CSV extension for CSV virtual tables.
  */
 export function loadCsvExtension(db: BetterSqliteDb, log: ModuleLogger): void {
-  const csvPaths = [
+  const envCsvPath = validateExtensionEnvPath(
     process.env["CSV_EXTENSION_PATH"],
+    "CSV_EXTENSION_PATH",
+    log,
+  );
+  const csvPaths = [
+    envCsvPath,
     // sqlite-xsv extension with absolute paths
     path.join(EXTENSIONS_DIR, "xsv0.dll"),
     path.join(EXTENSIONS_DIR, "xsv0"),
-    // System paths
-    "xsv0",
-    "xsv0.dll",
-    "csv",
-    "csv.dll",
-    "csv.so",
-    "/usr/local/lib/csv.so",
-    "/usr/local/lib/csv.dylib",
+    // System paths (omit bare relative DLLs on win32 to prevent CWD DLL hijacking)
+    ...(process.platform === "win32"
+      ? []
+      : [
+          "xsv0",
+          "xsv0.dll",
+          "csv",
+          "csv.dll",
+          "csv.so",
+          "/usr/local/lib/csv.so",
+          "/usr/local/lib/csv.dylib",
+        ]),
   ].filter((p): p is string => Boolean(p));
 
   tryLoadExtension(db, "CSV", "CSV_EXTENSION_PATH", csvPaths, log);

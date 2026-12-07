@@ -78,6 +78,12 @@ export function getUnsafeWin32PathReason(
     if (nextDecoded.replace(/\\/g, "/").split("/").some((s) => s === "..")) {
       return "Security: Path traversal (..) detected.";
     }
+    if (/^[\\/]{2}[.?][\\/]/.test(nextDecoded)) {
+      return "Security: Win32 device paths are not allowed.";
+    }
+    if (/^[\\/]{2}/.test(nextDecoded)) {
+      return "Security: Win32 UNC paths are not allowed.";
+    }
     const unsafeDecoded = getUnsafeWin32SegmentReason(nextDecoded);
     if (unsafeDecoded !== undefined) {
       return unsafeDecoded;
@@ -85,10 +91,10 @@ export function getUnsafeWin32PathReason(
     decoded = nextDecoded;
   }
 
-  if (/^(?:\\\\|\/\/)[.?](?:\\|\/)/.test(targetPath)) {
+  if (/^[\\/]{2}[.?][\\/]/.test(targetPath)) {
     return "Security: Win32 device paths are not allowed.";
   }
-  if (targetPath.startsWith("\\\\") || targetPath.startsWith("//")) {
+  if (/^[\\/]{2}/.test(targetPath)) {
     return "Security: Win32 UNC paths are not allowed.";
   }
   return getUnsafeWin32SegmentReason(targetPath);

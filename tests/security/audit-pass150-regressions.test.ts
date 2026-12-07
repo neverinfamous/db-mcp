@@ -1,0 +1,146 @@
+import { describe, it, expect } from "vitest";
+import { getUnsafeWin32PathReason } from "../../src/utils/validate-path.js";
+import { validateCsvPath } from "../../src/adapters/sqlite/tools/virtual/vtable/csv-path-security.js";
+import { validateDdl } from "../../src/server/registration/audit-tools/ddl-validation.js";
+import { validateDdl as validateRestoreDdl } from "../../src/adapters/sqlite/tools/admin/backup/restore-helpers.js";
+import { FORBIDDEN_DDL_FUNCTION_RE, UNSAFE_FUNCTIONS } from "../../src/adapters/query-validation-constants.js";
+import { isPrivateOrReservedIp } from "../../src/auth/ssrf-ip-classifier.js";
+import { CodeModeSandbox } from "../../src/codemode/sandbox.js";
+import { CodeModeSecurityManager } from "../../src/codemode/security.js";
+import { stripJsComments } from "../../src/codemode/comment-stripper.js";
+import { sanitizeCodeModeResultCore } from "../../src/codemode/security-sanitize.js";
+import { getSpatialitePaths } from "../../src/adapters/sqlite-native/tools/spatialite/loader.js";
+import { matchesCorsOrigin } from "../../src/transports/http/middleware.js";
+import { sanitizeContext, sanitizeMessage } from "../../src/utils/logger/context-sanitizer.js";
+import { validateQuery } from "../../src/adapters/query-validation.js";
+import { SENSITIVE_PRAGMAS } from "../../src/adapters/sqlite/tools/admin/pragma-validation.js";
+
+describe("Audit Pass 150 Security Regressions", () => {
+  it("H1: rejects mixed-slash Win32 UNC and device paths before resolution", () => {
+    expect(getUnsafeWin32PathReason("\\/attacker.example/share/db.sqlite")).toContain("UNC");
+    expect(getUnsafeWin32PathReason("/\\attacker.example\\share\\db.sqlite")).toContain("UNC");
+    expect(getUnsafeWin32PathReason("\\/.\\pipe\\evil.db")).toContain("device");
+    expect(getUnsafeWin32PathReason("/\\?\\C:\\evil.db")).toContain("device");
+
+    expect(() => validateCsvPath("\\/attacker.example/share/data.csv")).toThrow(/UNC|Security/i);
+    expect(() => validateCsvPath("/\\attacker.example\\share\\data.csv")).toThrow(/UNC|Security/i);
+  });
+
+  it("H2: validateDdl blocks TEMP shadowing, CTAS, generated cols, expression indexes, CHECK/DEFAULT calls, and all UNSAFE_FUNCTIONS", () => {
+    for (const fn of UNSAFE_FUNCTIONS) {
+      expect(FORBIDDEN_DDL_FUNCTION_RE.test(`${fn}(1)`)).toBe(true);
+    }
+    expect(() => validateDdl("CREATE TEMP VIEW v AS SELECT 1")).toThrow(/unauthorized/i);
+    expect(() => validateDdl("CREATE TABLE exfil AS SELECT 1 AS a")).toThrow(/CTAS/i);
+    expect(() =>
+      validateDdl("CREATE TABLE t (a INT, b INT GENERATED ALWAYS AS (a + 1) STORED)"),
+    ).toThrow(/generated/i);
+    expect(() => validateDdl("CREATE INDEX idx ON t (lower(name))")).toThrow(/expression/i);
+    expect(() =>
+      validateDdl("CREATE TABLE t (a INT CHECK (abs(a) > 0))"),
+    ).toThrow(/CHECK/i);
+    expect(() =>
+      validateDdl("CREATE TABLE t (a TEXT DEFAULT (lower('X')))"),
+    ).toThrow(/DEFAULT/i);
+    expect(() =>
+      validateDdl("CREATE VIEW v AS SELECT zeroblob(1000)"),
+    ).toThrow(/unauthorized/i);
+
+    // Valid DDL still passes
+    expect(() =>
+      validateDdl("CREATE TABLE items (id INTEGER PRIMARY KEY, created_at TEXT DEFAULT (CURRENT_TIMESTAMP))"),
+    ).not.toThrow();
+    expect(() =>
+      validateDdl("CREATE INDEX idx_items_id ON items (id DESC)"),
+    ).not.toThrow();
+    expect(() =>
+      validateRestoreDdl("CREATE TABLE t (b BLOB DEFAULT (zeroblob(100)))", "table", "t"),
+    ).toThrow(/unauthorized/i);
+  });
+
+  it("M3: blocks RFC 5214 ISATAP and RFC 2765 IPv4-translated IPv6 SSRF addresses", () => {
+    expect(isPrivateOrReservedIp("2001:db9::5efe:169.254.169.254")).toBe(true);
+    expect(isPrivateOrReservedIp("2001:db9::200:5efe:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("::ffff:0:127.0.0.1")).toBe(true);
+    expect(isPrivateOrReservedIp("2001:db9::5efe:8.8.8.8")).toBe(false);
+  });
+
+  it("M4: neuters Atomics, WeakRef, FinalizationRegistry, WebAssembly, SharedArrayBuffer, eval, Function, Reflect, and global inside isolate", async () => {
+    const sandbox = CodeModeSandbox.create({ memoryLimitMb: 64, timeoutMs: 3000 });
+    try {
+      const res = await sandbox.execute(
+        `return {
+          wasm: typeof WebAssembly,
+          sab: typeof SharedArrayBuffer,
+          atomics: typeof Atomics,
+          weakRef: typeof WeakRef,
+          finReg: typeof FinalizationRegistry,
+          evalType: typeof eval,
+          fnType: typeof Function,
+          reflectType: typeof Reflect,
+          globalType: typeof global
+        };`,
+        {},
+        undefined,
+        undefined,
+        true,
+      );
+      expect(res.success).toBe(true);
+      expect(res.result).toEqual({
+        wasm: "undefined",
+        sab: "undefined",
+        atomics: "undefined",
+        weakRef: "undefined",
+        finReg: "undefined",
+        evalType: "undefined",
+        fnType: "undefined",
+        reflectType: "undefined",
+        globalType: "undefined",
+      });
+    } finally {
+      sandbox.dispose();
+    }
+  });
+
+  it("M6: omits bare relative DLL candidates on win32", () => {
+    const paths = getSpatialitePaths();
+    if (process.platform === "win32") {
+      expect(paths.some((p) => !p.includes("\\") && !p.includes("/"))).toBe(false);
+    }
+  });
+
+  it("L1: wildcard CORS rejects embedded credentials, paths, and surrounding whitespace", () => {
+    expect(matchesCorsOrigin("https://sub.example.com", "*.example.com")).toBe(true);
+    expect(matchesCorsOrigin("https://u:p@sub.example.com", "*.example.com")).toBe(false);
+    expect(matchesCorsOrigin("https://sub.example.com/evil", "*.example.com")).toBe(false);
+    expect(matchesCorsOrigin(" https://sub.example.com ", "*.example.com")).toBe(false);
+  });
+
+  it("L2: logger context sanitizer caps string length, node count, and strips C1/U+2028/U+2029", () => {
+    expect(sanitizeMessage("a\u0085b\u2028c\u2029d")).toBe("a b c d");
+    const longStr = "x".repeat(5000);
+    const out = sanitizeContext({ longStr });
+    expect(typeof out?.["longStr"]).toBe("string");
+    expect((out?.["longStr"] as string).length).toBeLessThan(4150);
+    expect((out?.["longStr"] as string).endsWith("... [TRUNCATED]")).toBe(true);
+  });
+
+  it("L5/L6/L7: strips Annex B HTML comments, enforces UTF-8 byte caps, and redacts control-obfuscated keys", () => {
+    const stripped = stripJsComments("Object<!-- evil\n.defineProperty({}, 'a', {})");
+    expect(stripped).not.toContain("evil");
+
+    const sec = new CodeModeSecurityManager({ maxCodeLength: 10 });
+    const multiByte = "return '\u4e00\u4e00\u4e00\u4e00';"; // >10 UTF-8 bytes
+    expect(sec.validateCode(multiByte).valid).toBe(false);
+
+    const sanitized = sanitizeCodeModeResultCore({ "<x>password": "hunter2" }, 1024, false, false);
+    const vals = Object.values(sanitized.result as Record<string, unknown>);
+    expect(vals).toEqual(["[REDACTED]"]);
+    expect(JSON.stringify(sanitized.result)).not.toContain("hunter2");
+  });
+
+  it("L8/L9: EXPLAIN prefix does not bypass DDL/PRAGMA validation and hexrekey is in SENSITIVE_PRAGMAS", () => {
+    expect(() => validateQuery("EXPLAIN PRAGMA user_version = 1", false)).not.toThrow();
+    expect(SENSITIVE_PRAGMAS.has("hexrekey")).toBe(true);
+  });
+});

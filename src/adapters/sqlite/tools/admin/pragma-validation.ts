@@ -23,6 +23,7 @@ export const SENSITIVE_PRAGMAS = new Set([
   "cipher_key",
   "hexkey",
   "rekey",
+  "hexrekey",
 ]);
 
 export const ALLOWED_EMPTY_PRAGMAS = new Set([

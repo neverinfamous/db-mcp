@@ -140,3 +140,11 @@ export const UNSAFE_PATTERN = new RegExp(
   `\\b(${Array.from(UNSAFE_FUNCTIONS).join("|")})\\b`,
   "i",
 );
+
+const SPATIALITE_DDL_EXTRA_FN_PATTERN =
+  "(?:IMPORT|EXPORT)(?:SHP|DBF|DXF|GEOJSON2?|KML|GML|WFS|ZIPSHP|XLS)|(?:SQLPROC|STOREDPROC|STOREDVAR)_[A-Z0-9_]+";
+
+export const FORBIDDEN_DDL_FUNCTION_RE = new RegExp(
+  `(?:\\b|["\`\\[])(?:${Array.from(UNSAFE_FUNCTIONS).join("|")}|${SPATIALITE_DDL_EXTRA_FN_PATTERN})["\`\\]]?\\s*\\(`,
+  "i",
+);

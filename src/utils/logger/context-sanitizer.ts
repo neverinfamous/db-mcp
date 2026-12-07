@@ -60,13 +60,15 @@ const SENSITIVE_KEY_SUBSTRING_RE = new RegExp(
   "i",
 );
 const MAX_CONTEXT_DEPTH = 10;
+const MAX_CONTEXT_NODES = 10_000;
+const MAX_CONTEXT_STRING_LEN = 4096;
 
 const MESSAGE_CONTROL_CHAR_PATTERN = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
+  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}-\\u009f\\u2028\\u2029]`,
   "g",
 );
 const STACK_CONTROL_CHAR_PATTERN = new RegExp(
-  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x08)}${String.fromCharCode(0x0b)}${String.fromCharCode(0x0c)}${String.fromCharCode(0x0e)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}]`,
+  `[${String.fromCharCode(0x00)}-${String.fromCharCode(0x08)}${String.fromCharCode(0x0b)}${String.fromCharCode(0x0c)}${String.fromCharCode(0x0e)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}-\\u009f\\u2028\\u2029]`,
   "g",
 );
 const STACK_NEWLINE_PATTERN = /\r\n|\r|\n/g;
@@ -106,14 +108,23 @@ function setSafeOwnProperty(
   }
 }
 
+function sanitizeContextString(value: string): string {
+  const truncated =
+    value.length > MAX_CONTEXT_STRING_LEN
+      ? `${value.slice(0, MAX_CONTEXT_STRING_LEN)}... [TRUNCATED]`
+      : value;
+  return redactString(truncated);
+}
+
 function sanitizeContextValue(
   value: unknown,
   seen: { set?: WeakSet<object> },
   root: object,
   depth: number,
+  budget: { remaining: number },
 ): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") return redactString(value);
+  if (typeof value === "string") return sanitizeContextString(value);
   if (typeof value === "bigint") return `${value.toString()}n`;
   if (typeof value !== "object") return value;
   if (value instanceof Date) {
@@ -122,19 +133,23 @@ function sanitizeContextValue(
   if (value instanceof Error) {
     return {
       name: value.name,
-      message: redactString(sanitizeMessage(value.message)),
+      message: sanitizeContextString(sanitizeMessage(value.message)),
     };
   }
   if (depth >= MAX_CONTEXT_DEPTH) return "[MaxDepth]";
+  if (budget.remaining <= 0) return "[MaxNodes]";
+  budget.remaining--;
   if (value === root) return "[Circular]";
   seen.set ??= new WeakSet([root]);
   if (seen.set.has(value)) return "[Circular]";
   seen.set.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => sanitizeContextValue(item, seen, root, depth + 1));
+      return value.map((item) =>
+        sanitizeContextValue(item, seen, root, depth + 1, budget),
+      );
     }
-    return sanitizeContextRecord(value, seen, root, depth + 1, false);
+    return sanitizeContextRecord(value, seen, root, depth + 1, budget, false);
   } finally {
     seen.set.delete(value);
   }
@@ -145,6 +160,7 @@ function sanitizeContextRecord(
   seen: { set?: WeakSet<object> },
   root: object,
   depth: number,
+  budget: { remaining: number },
   excludeTopLevelFormatKeys: boolean,
   excludedKeys?: ReadonlySet<string>,
 ): LogContext | undefined {
@@ -164,7 +180,7 @@ function sanitizeContextRecord(
       setSafeOwnProperty(
         result,
         key,
-        sanitizeContextValue(value, seen, root, depth),
+        sanitizeContextValue(value, seen, root, depth, budget),
       );
     }
   }
@@ -184,6 +200,7 @@ export function sanitizeContext(
     {},
     context,
     0,
+    { remaining: MAX_CONTEXT_NODES },
     excludeTopLevelFormatKeys,
     excludedKeys,
   );

@@ -3,6 +3,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import { write } from "../../../../../utils/annotations.js";
 import {
   formatHandlerError,
@@ -230,6 +231,7 @@ async function handleMigrationApply(
     const input = isCodeMode
       ? MigrationApplyCodeModeValidationSchema.parse(params)
       : MigrationApplyValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_migration_apply", context.readonly);
 
     if (!(await isMigrationTableInitialized(adapter))) {
       return domainError(

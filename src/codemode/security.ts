@@ -121,7 +121,7 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    if (code.length > this.config.maxCodeLength) {
+    if (Buffer.byteLength(code, "utf8") > this.config.maxCodeLength) {
       errors.push(
         `Code exceeds maximum length of ${String(this.config.maxCodeLength)} bytes`,
       );

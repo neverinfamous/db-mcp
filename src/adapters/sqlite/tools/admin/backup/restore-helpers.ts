@@ -13,6 +13,7 @@ import {
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
 import { validateDdl as validateBaseDdl } from "../../../../../server/registration/audit-tools/helpers.js";
+import { FORBIDDEN_DDL_FUNCTION_RE } from "../../../../query-validation-constants.js";
 
 export {
   quoteColumnIdentifier,
@@ -136,11 +137,9 @@ export function validateDdl(
   // Reject potentially destructive or unauthorized function/transaction calls
   // Check quoted identifiers too so "writefile"(...), [readfile](...), `sqlite_exec`(...) cannot bypass.
   const sqlWithQuotedIds = stripSqlCommentsAndLiterals(sql, true);
-  const unsafeRestoreFnRe =
-    /(?:\b|["`[])(?:load_extension|writefile|readfile|blobfromfile|blobtofile|sqlite_exec|fts3_tokenizer|eval|edit|xb_create|xb_getpayload|xb_loadxml|xb_storexml|(?:import|export)(?:shp|dbf|dxf|geojson2?|kml|gml|wfs|zipshp|xls)|(?:sqlproc|storedproc|storedvar)_[a-z0-9_]+)["`\]]?\s*\(/i;
   if (
-    unsafeRestoreFnRe.test(cleanSql) ||
-    unsafeRestoreFnRe.test(sqlWithQuotedIds) ||
+    FORBIDDEN_DDL_FUNCTION_RE.test(cleanSql) ||
+    FORBIDDEN_DDL_FUNCTION_RE.test(sqlWithQuotedIds) ||
     (type !== "trigger" &&
       /(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK)\b/i.test(cleanSql)) ||
     (type === "trigger" &&

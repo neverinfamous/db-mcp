@@ -181,6 +181,33 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   ) {
     return true;
   }
+  // RFC 5214 ISATAP (interface ID ::0:5efe:w.x.y.z or ::200:5efe:w.x.y.z)
+  if ((v6[4] === 0x0000 || v6[4] === 0x0200) && v6[5] === 0x5efe) {
+    const isatapV4: [number, number, number, number] = [
+      ((v6[6] ?? 0) >> 8) & 0xff,
+      (v6[6] ?? 0) & 0xff,
+      ((v6[7] ?? 0) >> 8) & 0xff,
+      (v6[7] ?? 0) & 0xff,
+    ];
+    return isPrivateOrReservedIpv4(isatapV4);
+  }
+  // RFC 2765 IPv4-translated (::ffff:0:w.x.y.z)
+  if (
+    g0 === 0 &&
+    g1 === 0 &&
+    v6[2] === 0 &&
+    v6[3] === 0 &&
+    v6[4] === 0xffff &&
+    v6[5] === 0
+  ) {
+    const translatedV4: [number, number, number, number] = [
+      ((v6[6] ?? 0) >> 8) & 0xff,
+      (v6[6] ?? 0) & 0xff,
+      ((v6[7] ?? 0) >> 8) & 0xff,
+      (v6[7] ?? 0) & 0xff,
+    ];
+    return isPrivateOrReservedIpv4(translatedV4);
+  }
   return false;
 }
 

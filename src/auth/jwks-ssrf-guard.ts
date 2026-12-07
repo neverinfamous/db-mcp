@@ -197,6 +197,20 @@ function handlePinnedResponse(
     return;
   }
 
+  if (status < 200 || status >= 300) {
+    res.resume();
+    req.destroy();
+    if (!markSettled()) return;
+    resolve(
+      new Response(null, {
+        status,
+        statusText: res.statusMessage ?? "",
+        headers: toWebHeaders(res.headers),
+      }),
+    );
+    return;
+  }
+
   const contentLength = res.headers["content-length"];
   if (typeof contentLength === "string") {
     const declared = Number(contentLength);

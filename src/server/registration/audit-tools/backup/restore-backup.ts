@@ -61,6 +61,26 @@ function isSnapshotRecord(obj: unknown): obj is SnapshotRecord {
   return Boolean(obj) && typeof obj === "object";
 }
 
+async function verifyPostRestoreIntegrity(
+  adapter: DatabaseAdapter,
+): Promise<void> {
+  const integrityRes = await adapter.executeQuery("PRAGMA integrity_check;");
+  const integrityVal = integrityRes.rows?.[0]?.["integrity_check"];
+  if (integrityRes.rows?.length !== 1 || integrityVal !== "ok") {
+    const desc =
+      typeof integrityVal === "string"
+        ? integrityVal
+        : JSON.stringify(integrityVal ?? "unknown");
+    throw new Error(`Post-restore integrity_check failed: ${desc}`);
+  }
+  const fkRes = await adapter.executeQuery("PRAGMA foreign_key_check;");
+  if ((fkRes.rows?.length ?? 0) > 0) {
+    throw new Error(
+      `Post-restore foreign_key_check failed: ${String(fkRes.rows?.length)} violation(s)`,
+    );
+  }
+}
+
 async function applyRestoreDdlStatements(
   adapter: DatabaseAdapter,
   ddl: string,
@@ -92,17 +112,32 @@ async function applyRestoreDdlStatements(
     }
   }
 
+  const useSavepoint =
+    nativeDb !== null &&
+    "inTransaction" in nativeDb &&
+    Boolean((nativeDb as { inTransaction?: boolean }).inTransaction);
+  const beginStmt = useSavepoint
+    ? "SAVEPOINT mcp_audit_restore;"
+    : "BEGIN IMMEDIATE;";
+  const commitStmt = useSavepoint
+    ? "RELEASE SAVEPOINT mcp_audit_restore;"
+    : "COMMIT;";
+  const rollbackStmt = useSavepoint
+    ? "ROLLBACK TO SAVEPOINT mcp_audit_restore; RELEASE SAVEPOINT mcp_audit_restore;"
+    : "ROLLBACK;";
+
   try {
-    await adapter.executeQuery("BEGIN IMMEDIATE;");
+    await adapter.executeQuery(beginStmt);
     try {
       await statements.reduce<Promise<void>>(async (prevPromise, stmt) => {
         await prevPromise;
         await adapter.executeQuery(`${stmt};`);
       }, Promise.resolve());
-      await adapter.executeQuery("COMMIT;");
+      await verifyPostRestoreIntegrity(adapter);
+      await adapter.executeQuery(commitStmt);
     } catch (e) {
       try {
-        await adapter.executeQuery("ROLLBACK;");
+        await adapter.executeQuery(rollbackStmt);
       } catch (rollbackErr: unknown) {
         logger.warning("Failed to rollback restore backup transaction", {
           module: "AUDIT",

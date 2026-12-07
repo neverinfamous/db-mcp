@@ -209,6 +209,22 @@ function stripJsCommentsFallback(code: string): string {
       i++;
       continue;
     }
+    if (ch === "<" && code.startsWith("<!--", i)) {
+      state.mode = "lineComment";
+      state.out += " ";
+      i += 3;
+      continue;
+    }
+    if (ch === "-" && code.startsWith("-->", i)) {
+      const lastNewline = Math.max(state.out.lastIndexOf("\n"), state.out.lastIndexOf("\r"));
+      const linePrefix = state.out.slice(lastNewline + 1);
+      if (/^[ \t]*$/.test(linePrefix)) {
+        state.mode = "lineComment";
+        state.out += " ";
+        i += 2;
+        continue;
+      }
+    }
     if (ch === "/" && next === "*") {
       state.mode = "blockComment";
       state.out += " ";
@@ -228,7 +244,12 @@ function stripJsCommentsFallback(code: string): string {
 }
 
 export function stripJsComments(code: string): string {
-  if (!code.includes("//") && !code.includes("/*")) {
+  if (
+    !code.includes("//") &&
+    !code.includes("/*") &&
+    !code.includes("<!--") &&
+    !code.includes("-->")
+  ) {
     return code;
   }
   try {

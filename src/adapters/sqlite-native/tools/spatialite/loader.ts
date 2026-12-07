@@ -16,8 +16,17 @@ const require = createRequire(import.meta.url);
  * SPATIALITE_PATH and bundled repo extensions are always discovered.
  */
 export function getSpatialitePaths(): string[] {
+  const rawEnv = process.env["SPATIALITE_PATH"]?.trim();
+  const safeEnv =
+    rawEnv &&
+    !rawEnv.includes("\0") &&
+    !/^[\\/]{2}/.test(rawEnv) &&
+    path.isAbsolute(rawEnv)
+      ? rawEnv
+      : undefined;
+
   const candidates = [
-    process.env["SPATIALITE_PATH"],
+    safeEnv,
     path.join(
       EXTENSIONS_DIR,
       "mod_spatialite-5.1.0-win-amd64",
@@ -28,12 +37,16 @@ export function getSpatialitePaths(): string[] {
       "mod_spatialite-5.1.0-win-amd64",
       "mod_spatialite.dll",
     ),
-    "mod_spatialite",
-    "mod_spatialite.dll",
-    "mod_spatialite.so",
-    "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
-    "/usr/local/lib/mod_spatialite.so",
-    "/usr/local/lib/mod_spatialite.dylib",
+    ...(process.platform === "win32"
+      ? []
+      : [
+          "mod_spatialite",
+          "mod_spatialite.dll",
+          "mod_spatialite.so",
+          "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
+          "/usr/local/lib/mod_spatialite.so",
+          "/usr/local/lib/mod_spatialite.dylib",
+        ]),
   ].filter((p): p is string => Boolean(p));
 
   return Array.from(new Set(candidates));
