@@ -103,9 +103,13 @@ export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
   const prevPath = process.env["PATH"];
   let modifiedPath = false;
   if (envSpatialitePath && process.platform === "win32") {
-    const spatialiteExtDir = path.dirname(envSpatialitePath);
+    const spatialiteExtDir = path.resolve(path.dirname(envSpatialitePath));
     const currentPath = prevPath ?? "";
-    if (!currentPath.includes(spatialiteExtDir)) {
+    const normalizedDir = spatialiteExtDir.toLowerCase();
+    const hasDir = currentPath
+      .split(path.delimiter)
+      .some((entry) => entry.trim() !== "" && path.resolve(entry).toLowerCase() === normalizedDir);
+    if (!hasDir) {
       process.env["PATH"] =
         currentPath !== ""
           ? `${spatialiteExtDir};${currentPath}`

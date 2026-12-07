@@ -16,6 +16,9 @@ import { metrics } from "../../observability/metrics.js";
 import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 import { fetchTableListAndWarmCache } from "./schema-manager-tables.js";
 import { describeTableMetadata } from "./schema-manager-describe.js";
+import { stripSqlComments } from "../../utils/sql-comments.js";
+
+const CREATE_UNIQUE_INDEX_RE = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i;
 
 const MAX_SCHEMA_CACHE_ENTRIES = 512;
 
@@ -283,7 +286,7 @@ export class SchemaManager {
           name: indexName,
           tableName,
           columns: [],
-          unique: sql.toUpperCase().includes("UNIQUE"),
+          unique: CREATE_UNIQUE_INDEX_RE.test(stripSqlComments(sql)),
         });
       }
 

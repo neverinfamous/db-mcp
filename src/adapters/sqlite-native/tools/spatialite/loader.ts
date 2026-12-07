@@ -174,7 +174,11 @@ function attemptLoadCandidate(
   }
 
   if (!loaded && win32Dll !== null && dllCookie !== null) {
-    win32Dll.removeDllDirectory(dllCookie);
+    try {
+      win32Dll.removeDllDirectory(dllCookie);
+    } catch {
+      // Ignore cleanup failure so remaining candidate paths can still be probed
+    }
   }
   return { loaded, dllCookie };
 }

@@ -70,9 +70,23 @@ export function hasForbiddenKeyFast(
       ) {
         return true;
       }
+      if (k !== null && typeof k === "object") {
+        nextSeen ??= new Set<object>([val]);
+        if (hasForbiddenKeyFast(k, nextSeen)) return true;
+      }
       if (v !== null && typeof v === "object") {
         nextSeen ??= new Set<object>([val]);
         if (hasForbiddenKeyFast(v, nextSeen)) return true;
+      }
+    }
+    return false;
+  }
+  if (val instanceof Set) {
+    let nextSeen = seen;
+    for (const item of val) {
+      if (item !== null && typeof item === "object") {
+        nextSeen ??= new Set<object>([val]);
+        if (hasForbiddenKeyFast(item, nextSeen)) return true;
       }
     }
     return false;
@@ -81,8 +95,7 @@ export function hasForbiddenKeyFast(
     ArrayBuffer.isView(val) ||
     val instanceof ArrayBuffer ||
     val instanceof Date ||
-    val instanceof RegExp ||
-    val instanceof Set
+    val instanceof RegExp
   ) {
     return false;
   }
@@ -206,11 +219,12 @@ function buildInvocationContext(
   baseContext: RequestContext | undefined,
   isReadonly: boolean,
 ): RequestContext {
+  const effectiveReadonly = isReadonly || baseContext?.readonly === true;
   const context: RequestContext = {
     timestamp: baseContext?.timestamp ?? new Date(),
     requestId: baseContext?.requestId ?? crypto.randomUUID(),
     isCodeMode: true,
-    ...(isReadonly ? { readonly: true } : {}),
+    ...(effectiveReadonly ? { readonly: true } : {}),
   };
   if (baseContext?.server !== undefined) context.server = baseContext.server;
   if (baseContext?.progressToken !== undefined) {

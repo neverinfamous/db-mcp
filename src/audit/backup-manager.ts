@@ -15,6 +15,7 @@
  */
 
 import {
+  chmod,
   writeFile,
   rename,
   mkdtemp,
@@ -293,7 +294,8 @@ export class BackupManager {
       .then(async (tempDir) => {
         const tmpPath = join(tempDir, filename);
         try {
-          await writeFile(tmpPath, compressed, { flag: "wx" });
+          await writeFile(tmpPath, compressed, { flag: "wx", mode: 0o600 });
+          await chmod(tmpPath, 0o600).catch(() => undefined);
           await rename(tmpPath, filePath);
         } finally {
           await rm(tempDir, { recursive: true, force: true }).catch(() => null);

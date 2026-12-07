@@ -245,8 +245,11 @@ export class CodeModeSecurityManager {
       try {
         const key = `codemode:rl:${clientId}`;
         const current = await this.redisClient.get(key);
-        const parsed = current ? Number.parseInt(current, 10) : 0;
-        const count = Number.isNaN(parsed) ? 0 : parsed;
+        const trimmed = current?.trim() ?? "";
+        const count =
+          /^\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed))
+            ? Number(trimmed)
+            : 0;
         return Math.max(0, this.config.maxExecutionsPerMinute - count);
       } catch (err: unknown) {
         logger.debug("Redis rate limit remaining check failed, falling back to memory", {

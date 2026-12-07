@@ -93,7 +93,7 @@ const extractCreateTableTuple = (val: unknown): unknown[] | undefined => {
   if (isSetLike(val)) {
     return Array.from(val);
   }
-  if (isRecord(val) && !("columns" in val) && "table" in val) {
+  if (isRecord(val) && val["columns"] === undefined && val["table"] !== undefined) {
     const tblVal = val["table"];
     if (isUnknownArray(tblVal)) {
       return tblVal;
@@ -144,8 +144,8 @@ export const unwrapCreateTableParams = (val: unknown): unknown => {
   }
   if (
     isRecord(val) &&
-    !("columns" in val) &&
-    "table" in val &&
+    val["columns"] === undefined &&
+    val["table"] !== undefined &&
     isMapLike(val["table"])
   ) {
     return mapToRecord(val["table"]);

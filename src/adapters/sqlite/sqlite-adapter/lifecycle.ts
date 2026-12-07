@@ -1,3 +1,4 @@
+import type * as NodeFs from "node:fs";
 import initSqlJs, { type Database } from "sql.js";
 import type {
   AdapterCapabilities,
@@ -57,33 +58,9 @@ async function openSqlJsDatabase(
     return db;
   }
 
+  let fs: typeof NodeFs;
   try {
-    const fs = await import("fs");
-    let buffer: Buffer | undefined;
-    try {
-      buffer = await fs.promises.readFile(filePath);
-    } catch (readErr: unknown) {
-      const isEnoent =
-        typeof readErr === "object" &&
-        readErr !== null &&
-        "code" in readErr &&
-        readErr.code === "ENOENT";
-      if (!isEnoent) {
-        throw readErr;
-      }
-    }
-    if (buffer !== undefined) {
-      const db = new sqlJsInstance.Database(buffer);
-      log.info(`Connected to SQLite database: ${redactString(filePath)}`, {
-        code: "SQLITE_CONNECT",
-      });
-      return db;
-    }
-    const db = new sqlJsInstance.Database();
-    log.info(`Created new SQLite database: ${redactString(filePath)}`, {
-      code: "SQLITE_CONNECT",
-    });
-    return db;
+    fs = await import("fs");
   } catch {
     const db = new sqlJsInstance.Database();
     fallbackInMemoryDbs.add(db);
@@ -92,6 +69,38 @@ async function openSqlJsDatabase(
     });
     return db;
   }
+
+  let buffer: Buffer | undefined;
+  try {
+    buffer = await fs.promises.readFile(filePath);
+  } catch (readErr: unknown) {
+    const isEnoent =
+      typeof readErr === "object" &&
+      readErr !== null &&
+      "code" in readErr &&
+      readErr.code === "ENOENT";
+    if (!isEnoent) {
+      const msg = redactString(
+        readErr instanceof Error ? readErr.message : String(readErr),
+      );
+      log.error(`Failed to read SQLite database file: ${msg}`, {
+        code: "SQLITE_CONNECT_FAILED",
+      });
+      throw readErr;
+    }
+  }
+  if (buffer !== undefined) {
+    const db = new sqlJsInstance.Database(buffer);
+    log.info(`Connected to SQLite database: ${redactString(filePath)}`, {
+      code: "SQLITE_CONNECT",
+    });
+    return db;
+  }
+  const db = new sqlJsInstance.Database();
+  log.info(`Created new SQLite database: ${redactString(filePath)}`, {
+    code: "SQLITE_CONNECT",
+  });
+  return db;
 }
 
 function runSqliteInitializationSql(
@@ -195,8 +204,19 @@ export async function disconnectSqliteDatabase(
     ) {
       try {
         const fs = await import("fs");
+        const crypto = await import("node:crypto");
         const data = db.export();
-        await fs.promises.writeFile(targetPath, Buffer.from(data));
+        const tmpPath = `${targetPath}.tmp-${String(process.pid)}-${crypto.randomUUID()}`;
+        try {
+          await fs.promises.writeFile(tmpPath, Buffer.from(data), {
+            flag: "wx",
+            mode: 0o600,
+          });
+          await fs.promises.rename(tmpPath, targetPath);
+        } catch (writeErr: unknown) {
+          await fs.promises.unlink(tmpPath).catch(() => undefined);
+          throw writeErr;
+        }
         log.info(`Saved database to: ${redactString(targetPath)}`, {
           code: "SQLITE_DISCONNECT",
         });

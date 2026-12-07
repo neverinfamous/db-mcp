@@ -1,0 +1,45 @@
+/**
+ * Shared prompt argument sanitizer.
+ * Strips C0/C1 control characters and Unicode line/paragraph separators,
+ * optionally collapses newlines for single-line fields, escapes triple/single
+ * backticks, and bounds length.
+ */
+
+export interface SanitizePromptArgOptions {
+  readonly singleLine?: boolean;
+  readonly maxLength?: number;
+  readonly escapeAllBackticks?: boolean;
+}
+
+export function sanitizePromptArg(
+  value: string,
+  options?: SanitizePromptArgOptions,
+): string {
+  const singleLine = options?.singleLine ?? false;
+  const maxLength = options?.maxLength ?? 500;
+  const escapeAllBackticks = options?.escapeAllBackticks ?? false;
+
+  let noControls = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      code === 0x7f ||
+      (code >= 0x80 && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      continue;
+    }
+    noControls += value[i] ?? "";
+  }
+
+  const collapsed = singleLine
+    ? noControls.replace(/[\r\n]+/g, " ").trim()
+    : noControls.trim();
+  const escaped = escapeAllBackticks
+    ? collapsed.replace(/`/g, "'")
+    : collapsed.replace(/```/g, "`\u200b``");
+
+  return escaped.slice(0, maxLength).trim();
+}

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { getErrnoCode, isRecord } from "../utils/type-guards.js";
+import { redactString } from "../utils/redaction.js";
 import { logger } from "../utils/logger/index.js";
 import type { BackupConfig, SnapshotMetadata, SnapshotContent } from "./types.js";
 
@@ -46,7 +47,7 @@ function parseSnapshotJson(jsonText: string): SnapshotContent | null {
 
 export async function ensureDirectory(snapshotDir: string): Promise<void> {
   try {
-    await mkdir(snapshotDir, { recursive: true });
+    await mkdir(snapshotDir, { recursive: true, mode: 0o700 });
   } catch (err: unknown) {
     if (getErrnoCode(err) !== "EEXIST") {
       logger.warning("Failed to ensure backup snapshot directory", {
@@ -194,7 +195,13 @@ export async function cleanupSnapshots(
         try {
           await unlink(info.path);
           return deletedSoFar + 1;
-        } catch {
+        } catch (err: unknown) {
+          const msg = redactString(
+            err instanceof Error ? err.message : String(err),
+          );
+          logger.warning(`Failed to delete expired snapshot: ${msg}`, {
+            module: "AUDIT",
+          });
           return deletedSoFar;
         }
       },

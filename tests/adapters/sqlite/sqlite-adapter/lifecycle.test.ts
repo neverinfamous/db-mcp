@@ -139,19 +139,22 @@ describe("connectSqliteDatabase", () => {
     }
   });
 
-  it("should fallback to memory if fs throws error during connect", async () => {
+  it("should propagate readFile errors other than ENOENT during connect", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite", filePath: "error.db" };
 
-    const existSpy = vi.spyOn(fs, "existsSync").mockReturnValue(true);
     const readSpy = vi
       .spyOn(fs.promises, "readFile")
-      .mockRejectedValue(new Error("File access error"));
+      .mockRejectedValue(
+        Object.assign(new Error("EACCES: permission denied"), {
+          code: "EACCES",
+        }),
+      );
     try {
-      const result = await connectSqliteDatabase(adapter as never, config);
-      expect(result.db).toBeDefined();
+      await expect(
+        connectSqliteDatabase(adapter as never, config),
+      ).rejects.toThrow("SQLite connection failed: EACCES: permission denied");
     } finally {
-      existSpy.mockRestore();
       readSpy.mockRestore();
     }
   });
@@ -214,7 +217,7 @@ describe("disconnectSqliteDatabase", () => {
     expect(writeSpy).not.toHaveBeenCalled();
   });
 
-  it("should save database to file if path is not :memory:", async () => {
+  it("should save database to file atomically via temp write and rename if path is not :memory:", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite", filePath: "test.db" };
 
@@ -223,6 +226,9 @@ describe("disconnectSqliteDatabase", () => {
     const writeSpy = vi
       .spyOn(fs.promises, "writeFile")
       .mockResolvedValue(undefined);
+    const renameSpy = vi
+      .spyOn(fs.promises, "rename")
+      .mockResolvedValue(undefined);
 
     const { db } = await connectSqliteDatabase(adapter as never, config);
     // Overwrite the export method for testing
@@ -230,10 +236,18 @@ describe("disconnectSqliteDatabase", () => {
 
     await disconnectSqliteDatabase(db, config);
 
-    expect(writeSpy).toHaveBeenCalled();
+    expect(writeSpy).toHaveBeenCalledWith(
+      expect.stringContaining("test.db.tmp-"),
+      expect.any(Buffer),
+      expect.objectContaining({ flag: "wx", mode: 0o600 }),
+    );
+    expect(renameSpy).toHaveBeenCalledWith(
+      expect.stringContaining("test.db.tmp-"),
+      "test.db",
+    );
   });
 
-  it("should handle error when saving database to file", async () => {
+  it("should handle error when saving database to file and clean up temp file", async () => {
     const adapter = createMockAdapter();
     const config: SqliteConfig = { type: "sqlite", filePath: "test.db" };
 
@@ -241,10 +255,16 @@ describe("disconnectSqliteDatabase", () => {
     const writeSpy = vi
       .spyOn(fs.promises, "writeFile")
       .mockRejectedValue(new Error("Save failed"));
+    const unlinkSpy = vi
+      .spyOn(fs.promises, "unlink")
+      .mockResolvedValue(undefined);
 
     const { db } = await connectSqliteDatabase(adapter as never, config);
     await expect(disconnectSqliteDatabase(db, config)).resolves.toBeUndefined();
     expect(writeSpy).toHaveBeenCalledOnce();
+    expect(unlinkSpy).toHaveBeenCalledWith(
+      expect.stringContaining("test.db.tmp-"),
+    );
   });
 
   it("enforces PRAGMA trusted_schema = OFF on newly connected WASM databases", async () => {
@@ -270,11 +290,22 @@ describe("disconnectSqliteDatabase", () => {
     const writeSpy = vi
       .spyOn(fs.promises, "writeFile")
       .mockResolvedValue(undefined);
+    const renameSpy = vi
+      .spyOn(fs.promises, "rename")
+      .mockResolvedValue(undefined);
 
     const { db } = await connectSqliteDatabase(adapter as never, config);
     db.export = vi.fn().mockReturnValue(new Uint8Array([1, 2, 3]));
 
     await disconnectSqliteDatabase(db, config);
-    expect(writeSpy).toHaveBeenCalledWith("conn-save.db", expect.any(Buffer));
+    expect(writeSpy).toHaveBeenCalledWith(
+      expect.stringContaining("conn-save.db.tmp-"),
+      expect.any(Buffer),
+      expect.objectContaining({ flag: "wx", mode: 0o600 }),
+    );
+    expect(renameSpy).toHaveBeenCalledWith(
+      expect.stringContaining("conn-save.db.tmp-"),
+      "conn-save.db",
+    );
   });
 });

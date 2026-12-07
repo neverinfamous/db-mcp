@@ -133,7 +133,7 @@ function validateBasicTargetPath(
       dbDir,
     };
   }
-  const base = basename(targetPath);
+  const base = segments[segments.length - 1] ?? "";
   if (base.startsWith(".")) {
     return {
       valid: false,

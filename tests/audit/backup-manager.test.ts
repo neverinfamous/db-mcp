@@ -19,6 +19,7 @@ vi.mock("node:zlib", () => ({
 }));
 
 vi.mock("node:fs/promises", () => ({
+  chmod: vi.fn(),
   mkdir: vi.fn(),
   writeFile: vi.fn(),
   rename: vi.fn(),
@@ -37,6 +38,7 @@ describe("BackupManager", () => {
   const snapshotDir = join("/mock", "snapshots");
 
   beforeEach(() => {
+    vi.mocked(fs.chmod).mockResolvedValue(undefined as never);
     vi.mocked(fs.mkdir).mockResolvedValue(undefined as never);
     vi.mocked(fs.writeFile).mockResolvedValue(undefined as never);
     vi.mocked(fs.rename).mockResolvedValue(undefined as never);

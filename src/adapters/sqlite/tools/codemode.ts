@@ -55,10 +55,14 @@ let pool: ISandboxPool | null = null;
 let security: CodeModeSecurityManager | null = null;
 
 function getCodeModeRateLimit(): number {
-  const raw = Number(process.env["MCP_CODEMODE_RATE_LIMIT"]);
-  return Number.isFinite(raw) && raw >= 1
-    ? Math.min(Math.floor(raw), 10_000)
-    : 60;
+  const rawStr = process.env["MCP_CODEMODE_RATE_LIMIT"]?.trim();
+  if (rawStr && /^[1-9]\d*$/.test(rawStr)) {
+    const parsed = Number(rawStr);
+    if (Number.isSafeInteger(parsed)) {
+      return Math.min(parsed, 10_000);
+    }
+  }
+  return 60;
 }
 
 function getCodeModeSecurity(): CodeModeSecurityManager {
@@ -164,10 +168,10 @@ async function prepareValidatedCodeModeRequest(
   const parsed = ExecuteCodeValidationSchema.parse(params);
   const { code, timeout: timeoutMs, readonly: requestedReadonly } = parsed;
 
-  // Force readonly if client is authenticated but lacks write scope
+  // Force readonly if caller or auth context requires it
   const clientScopes = context.auth?.scopes ?? [];
   const canWrite = !context.auth || hasWriteScope(clientScopes);
-  const isReadonly = requestedReadonly || !canWrite;
+  const isReadonly = requestedReadonly || context.readonly === true || !canWrite;
 
   if (timeoutMs < 500 || timeoutMs > 30000) {
     return {

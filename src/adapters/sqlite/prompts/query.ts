@@ -6,23 +6,10 @@
 
 import type { PromptDefinition } from "../../../types/index.js";
 
+import { sanitizePromptArg } from "./sanitize.js";
+
 function sanitizeQueryPromptArg(value: string, singleLine = false): string {
-  let noControls = "";
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (
-      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
-      code === 0x7f ||
-      (code >= 0x80 && code <= 0x9f)
-    ) {
-      continue;
-    }
-    noControls += value[i] ?? "";
-  }
-  const collapsed = singleLine
-    ? noControls.replace(/[\r\n]+/g, " ").trim()
-    : noControls;
-  return collapsed.replace(/```/g, "`\u200b``");
+  return sanitizePromptArg(value, { singleLine, maxLength: 2000 });
 }
 
 /**

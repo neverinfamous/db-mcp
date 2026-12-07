@@ -75,7 +75,12 @@ const unwrapAlterTableObjectField = (
   val: Record<string, unknown>,
   seen: WeakSet<object>,
 ): { done: true; value: unknown } | { done: false; tupleArr?: unknown[] } => {
-  if ("operation" in val || "op" in val || "action" in val || !("table" in val)) {
+  if (
+    val["operation"] !== undefined ||
+    val["op"] !== undefined ||
+    val["action"] !== undefined ||
+    val["table"] === undefined
+  ) {
     return { done: false };
   }
   const tVal = val["table"];

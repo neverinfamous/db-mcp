@@ -12,6 +12,7 @@ import { normalizeSqliteParams } from "../sqlite-helpers.js";
 import { isReadOnlySqlStatement } from "../query-validation.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
 import { ValidationError } from "../../utils/errors/index.js";
+import { stripSqlComments } from "../../utils/sql-comments.js";
 import { isRecord } from "../../utils/type-guards.js";
 
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
@@ -139,6 +140,9 @@ export function isNativeReadQuery(sql: string): boolean {
   return isReadOnlySqlStatement(sql);
 }
 
+const QUERY_ONLY_READ_PRAGMA_RE =
+  /^\s*PRAGMA\s+(?:(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|'[^']+'|[A-Za-z_]\w*)\s*\.\s*)?(?:"query_only"|`query_only`|\[query_only\]|'query_only'|query_only)\s*;?\s*$/i;
+
 /**
  * Execute a read query against a better-sqlite3 Database.
  *
@@ -152,7 +156,7 @@ export function nativeExecuteRead(
 ): Promise<QueryResult> {
   const start = Date.now();
   const supportsPragma = typeof db.pragma === "function";
-  if (sql.toLowerCase().includes("query_only")) {
+  if (QUERY_ONLY_READ_PRAGMA_RE.test(stripSqlComments(sql))) {
     ensureNativeWriteMode(db);
   } else if (supportsPragma && !knownQueryOnlyOnByDb.has(db)) {
     const prevQueryOnly = db.pragma("query_only", { simple: true });
