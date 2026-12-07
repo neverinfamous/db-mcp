@@ -62,16 +62,21 @@ const BUF_PATH_RESOLVE = Buffer.from('path.resolve')
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let target: CheckTarget
   let noCache = false
+  let endOfOptions = false
 
   for (const arg of argv) {
     if (arg.trim() === '') {
       return { ok: false, error: 'Blank argument is not allowed. Expected "lint", "typecheck", or "--no-cache".' }
     }
-    if (arg === '--no-cache') {
+    if (!endOfOptions && arg === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && arg === '--no-cache') {
       noCache = true
       continue
     }
-    if (arg.startsWith('-')) {
+    if (!endOfOptions && arg.startsWith('-')) {
       return { ok: false, error: `Unknown flag: ${arg}` }
     }
     if (arg !== 'lint' && arg !== 'typecheck') {

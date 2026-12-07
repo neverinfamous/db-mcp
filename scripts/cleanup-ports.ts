@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -138,8 +140,8 @@ export async function cleanupDbMcpE2eServers(verbose = false): Promise<number> {
 }
 
 const isDirectRun =
-  process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/cleanup-ports.ts") ===
-  true;
+  process.argv[1] !== undefined &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
 
 if (isDirectRun) {
   await cleanupDbMcpE2eServers(true);

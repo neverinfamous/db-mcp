@@ -404,7 +404,7 @@ function assignSentimentTailArg(
     applyConditionPolymorphism(options);
     delete options["table"];
     if (!hasSchemaTableOptionsOnly) delete options["column"];
-    Object.assign(result, options);
+    copyCamelEntries(result, options);
   } else if (result["conditions"] === undefined) {
     result["conditions"] = arg;
   }

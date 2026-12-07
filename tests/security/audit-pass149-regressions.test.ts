@@ -5,6 +5,7 @@ import { sanitizePromptArg } from "../../src/adapters/sqlite/prompts/sanitize.js
 import { unwrapCreateTableParams } from "../../src/adapters/sqlite/schemas/schema/tables-preprocess.js";
 import { unwrapAlterTableParams } from "../../src/adapters/sqlite/schemas/schema/alter-table-preprocess.js";
 import { validateSameDirPath } from "../../src/utils/validate-path.js";
+import { normalizeTextSentiment } from "../../src/codemode/normalization/groups/text/sentiment.js";
 
 describe("Audit Pass 149 Regressions", () => {
   afterEach(() => {
@@ -99,5 +100,19 @@ describe("Audit Pass 149 Regressions", () => {
     const res = validateSameDirPath("subdir\\.hidden.db", "/tmp/main.db");
     expect(res?.valid).toBe(false);
     expect(res?.error).toContain("hidden files or dotfiles");
+  });
+
+  it("Pass 2: normalizeTextSentiment preserves Object.prototype when options contain __proto__", () => {
+    const optionsWithProto = JSON.parse(
+      '{"__proto__": {"polluted": true}, "limit": 5}',
+    ) as Record<string, unknown>;
+    const normalized = normalizeTextSentiment(
+      ["items", "body", optionsWithProto],
+      "sentiment",
+      "text",
+    );
+    expect(normalized).toBeDefined();
+    expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+    expect(Object.getPrototypeOf(normalized)).toBe(Object.prototype);
   });
 });
