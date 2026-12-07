@@ -201,9 +201,12 @@ export function validateQueryFromScan(
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;
   const rootCommentsOnly = strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
-  const effectiveCommentsOnly = /^WITH\b/i.test(rootCommentsOnly)
-    ? (extractMainStatementAfterWith(rootCommentsOnly) ?? "")
-    : rootCommentsOnly;
+  const effectiveCommentsOnly =
+    rootCommentsOnly === rootStmt
+      ? effectiveStmt
+      : /^WITH\b/i.test(rootCommentsOnly)
+        ? (extractMainStatementAfterWith(rootCommentsOnly) ?? "")
+        : rootCommentsOnly;
 
   if (
     parseError &&

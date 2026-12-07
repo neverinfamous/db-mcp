@@ -27,6 +27,7 @@ const RTREE_SHADOW_SUFFIXES = ["_node", "_parent", "_rowid"];
 /** Identify FTS5 virtual tables and all FTS/R-Tree/Geopoly shadow table names from sqlite_master rows. */
 export function collectShadowTablesFromMasterRows(
   rows: Record<string, unknown>[],
+  virtualTableNamesOut?: Set<string>,
 ): { fts5Tables: Set<string>; shadowTablesLower: Set<string> } {
   const fts5Tables = new Set<string>();
   const shadowTablesLower = new Set<string>();
@@ -38,6 +39,7 @@ export function collectShadowTablesFromMasterRows(
       "",
     );
     if (!/^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql)) continue;
+    virtualTableNamesOut?.add(name);
     const baseLower = name.toLowerCase();
     const moduleName = extractVirtualTableModule(sql).toLowerCase();
     if (moduleName.startsWith("fts")) {
@@ -69,18 +71,15 @@ function buildInitialTableMap(rows: Record<string, unknown>[]): {
   const safeTables: string[] = [];
   const virtualTables: string[] = [];
 
+  const virtualTableNames = new Set<string>();
   const { fts5Tables, shadowTablesLower } =
-    collectShadowTablesFromMasterRows(rows);
+    collectShadowTablesFromMasterRows(rows, virtualTableNames);
 
   for (const row of rows) {
     const name = rowString(row, "name");
     const type = row["type"] === "view" ? "view" : "table";
     const sql = rowString(row, "sql");
-    const strippedSql = sql.replace(
-      /^(?:\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\/))*\s*/,
-      "",
-    );
-    const isVirtual = /^CREATE\s+VIRTUAL\s+TABLE\b/i.test(strippedSql);
+    const isVirtual = virtualTableNames.has(name);
 
     if (fts5Tables.has(name) || shadowTablesLower.has(name.toLowerCase())) {
       continue;

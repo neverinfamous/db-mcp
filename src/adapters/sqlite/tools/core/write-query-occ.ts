@@ -74,20 +74,24 @@ interface TargetTableRef {
   table: string;
 }
 
+const OCC_IDENT_PATTERN = `(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\\\`|\\[[^\\]]+\\])`;
+const OCC_TARGET_TABLE_REGEX = new RegExp(
+  `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|(?:INSERT\\s+OR\\s+)?REPLACE\\s+INTO)\\s+(?:(${OCC_IDENT_PATTERN})\\s*\\.\\s*)?(${OCC_IDENT_PATTERN})`,
+  "gi",
+);
+const OCC_ON_CONFLICT_INSERT_REGEX = new RegExp(
+  `\\bINSERT\\s+(?:OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\\s+)?INTO\\s+(?:(${OCC_IDENT_PATTERN})\\s*\\.\\s*)?(${OCC_IDENT_PATTERN})`,
+  "i",
+);
+
 function extractTargetTables(
   queryWithoutStringLiterals: string,
   queryForStructure: string,
 ): TargetTableRef[] {
   const targetTables: TargetTableRef[] = [];
-  // Match table name, allowing for optional schema prefix and quoting.
-  // Group 1 matches the optional schema name; Group 2 matches the table name.
-  const identPattern = `(?:[a-zA-Z_][a-zA-Z0-9_]*|"(?:[^"]|"")+"|\`(?:[^\`]|\`\`)+\\\`|\\[[^\\]]+\\])`;
-  const tableRegex = new RegExp(
-    `(?<!\\bDO\\s+)\\b(?:UPDATE(?:\\s+OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\\s+FROM|(?:INSERT\\s+OR\\s+)?REPLACE\\s+INTO)\\s+(?:(${identPattern})\\s*\\.\\s*)?(${identPattern})`,
-    "gi",
-  );
+  OCC_TARGET_TABLE_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = tableRegex.exec(queryWithoutStringLiterals)) !== null) {
+  while ((match = OCC_TARGET_TABLE_REGEX.exec(queryWithoutStringLiterals)) !== null) {
     if (match[2]) {
       targetTables.push({
         schema: match[1] ? unquoteIdentifier(match[1]) : undefined,
@@ -97,11 +101,7 @@ function extractTargetTables(
   }
 
   if (/\bON\s+CONFLICT\b/i.test(queryForStructure) && /\bDO\s+UPDATE\b/i.test(queryForStructure)) {
-    const insertRegex = new RegExp(
-      `\\bINSERT\\s+(?:OR\\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE)\\s+)?INTO\\s+(?:(${identPattern})\\s*\\.\\s*)?(${identPattern})`,
-      "i",
-    );
-    const insertMatch = insertRegex.exec(queryWithoutStringLiterals);
+    const insertMatch = OCC_ON_CONFLICT_INSERT_REGEX.exec(queryWithoutStringLiterals);
     if (insertMatch?.[2]) {
       targetTables.push({
         schema: insertMatch[1] ? unquoteIdentifier(insertMatch[1]) : undefined,

@@ -207,7 +207,7 @@ export async function executeJsonEachWithRowidFallback(
   }
   queryParams.push(path);
 
-  const sql = `SELECT ${outerRowidSelectExpr}, je.key, ${safeEachValueExpr}, je.type FROM (SELECT ${innerRowidSelectExpr}, * FROM ${safeTable} WHERE ${whereFilter} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
+  const sql = `SELECT ${outerRowidSelectExpr}, je.key, ${safeEachValueExpr}, je.type FROM (SELECT ${innerRowidSelectExpr}, ${safeColumn} FROM ${safeTable} WHERE ${whereFilter} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
 
   try {
     const result = await adapter.executeReadQuery(sql, queryParams);
@@ -222,7 +222,7 @@ export async function executeJsonEachWithRowidFallback(
       typeof error.message === "string" &&
       /\b(rowid|_rowid_|oid)\b/i.test(error.message)
     ) {
-      const fallbackSql = `SELECT null as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT * FROM ${safeTable} WHERE ${whereFilter} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
+      const fallbackSql = `SELECT null as row_id, je.key, ${safeEachValueExpr}, je.type FROM (SELECT ${safeColumn} FROM ${safeTable} WHERE ${whereFilter} LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t.${safeColumn}, ?) AS je${limitClause}`;
       const fallbackRes = await adapter.executeReadQuery(
         fallbackSql,
         queryParams,

@@ -21,10 +21,10 @@ export class ReadWriteLock {
   private activeReaders = 0;
   private isWriting = false;
   
-  private readWaiters: LockRequest[] = [];
+  private readWaiters: (LockRequest | undefined)[] = [];
   private readHead = 0;
-  
-  private writeWaiters: LockRequest[] = [];
+
+  private writeWaiters: (LockRequest | undefined)[] = [];
   private writeHead = 0;
   
   private readonly maxConcurrentReaders: number;
@@ -159,11 +159,12 @@ export class ReadWriteLock {
 
   private popReader(): LockRequest | undefined {
     if (this.readHead >= this.readWaiters.length) return undefined;
-    const req = this.readWaiters[this.readHead++];
+    const req = this.readWaiters[this.readHead];
+    this.readWaiters[this.readHead++] = undefined;
     if (this.readHead >= this.readWaiters.length) {
       this.readWaiters = [];
       this.readHead = 0;
-    } else if (this.readHead > 100) {
+    } else if (this.readHead > 100 && this.readHead * 2 >= this.readWaiters.length) {
       this.readWaiters = this.readWaiters.slice(this.readHead);
       this.readHead = 0;
     }
@@ -172,11 +173,12 @@ export class ReadWriteLock {
 
   private popWriter(): LockRequest | undefined {
     if (this.writeHead >= this.writeWaiters.length) return undefined;
-    const req = this.writeWaiters[this.writeHead++];
+    const req = this.writeWaiters[this.writeHead];
+    this.writeWaiters[this.writeHead++] = undefined;
     if (this.writeHead >= this.writeWaiters.length) {
       this.writeWaiters = [];
       this.writeHead = 0;
-    } else if (this.writeHead > 100) {
+    } else if (this.writeHead > 100 && this.writeHead * 2 >= this.writeWaiters.length) {
       this.writeWaiters = this.writeWaiters.slice(this.writeHead);
       this.writeHead = 0;
     }

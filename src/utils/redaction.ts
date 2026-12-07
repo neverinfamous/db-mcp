@@ -1,4 +1,5 @@
 import { isUint8Array } from "node:util/types";
+import { isRecord } from "./type-guards.js";
 
 const TOKEN_PREFIX_SOURCE =
   String.raw`(?:(?:sk-|Bearer\s+|ghp_|gho_|ghu_|ghs_|xox[bps]-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,}|(?:SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,})[^\s'",;)}\]]*)`;
@@ -28,7 +29,9 @@ export function redactString(value: string): string {
   if (out.includes("=") && (out.includes("?") || out.includes("&"))) {
     out = out.replace(URL_QUERY_CREDENTIAL_REGEX, "$1[REDACTED]");
   }
-  out = out.replace(TOKEN_PREFIX_REGEX, "[REDACTED]");
+  if (out.length >= 5) {
+    out = out.replace(TOKEN_PREFIX_REGEX, "[REDACTED]");
+  }
   if (out.includes(":") || out.includes("=")) {
     out = out.replace(SENSITIVE_VALUE_REGEX, "[REDACTED]");
   }
@@ -183,8 +186,10 @@ export function redactRecord(
   seen.add(obj);
   try {
     const redacted: Record<string, unknown> = {};
-    for (const key of Object.keys(obj)) {
-      const value: unknown = Reflect.get(obj, key);
+    const record: Record<string, unknown> = isRecord(obj) ? obj : {};
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const value: unknown = record[key];
       const safeValue = SENSITIVE_KEY_REGEX.test(key)
         ? "[REDACTED]"
         : redactObject(value, depth + 1, maxDepth, seen, budget);

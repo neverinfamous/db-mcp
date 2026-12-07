@@ -199,20 +199,44 @@ test("Large Payload Parsing (Real)", async ({ bench }) => {
 // 4. Validation Failure Paths (Rejection Speed)
 // ---------------------------------------------------------------------------
 test("Validation Failure Paths (Real)", async ({ bench }) => {
+  if (
+    ReadQueryValidationSchema.safeParse({}).success ||
+    CreateTableValidationSchema.safeParse({ table: "test", columns: [] }).success ||
+    CreateIndexValidationSchema.safeParse({}).success ||
+    WriteQueryValidationSchema.safeParse({ query: 123, params: "bad" }).success
+  ) {
+    throw new Error("Pre-flight failure-path schema unexpectedly succeeded");
+  }
   await bench.compare(
-    bench("ReadQueryValidationSchema.safeParse(empty)", () => {
-      ReadQueryValidationSchema.safeParse({});
+    bench("ReadQueryValidationSchema.safeParse(empty) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        if (ReadQueryValidationSchema.safeParse({}).success) {
+          throw new Error("Expected failure");
+        }
+      }
     }),
-    bench("CreateTableValidationSchema.safeParse(empty columns)", () => {
-      CreateTableValidationSchema.safeParse({ table: "test", columns: [] });
+    bench("CreateTableValidationSchema.safeParse(empty columns) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        if (CreateTableValidationSchema.safeParse({ table: "test", columns: [] }).success) {
+          throw new Error("Expected failure");
+        }
+      }
     }),
-    bench("CreateIndexValidationSchema.safeParse(empty)", () => {
-      CreateIndexValidationSchema.safeParse({});
+    bench("CreateIndexValidationSchema.safeParse(empty) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        if (CreateIndexValidationSchema.safeParse({}).success) {
+          throw new Error("Expected failure");
+        }
+      }
     }),
-    bench("WriteQueryValidationSchema.safeParse(bad types)", () => {
-      WriteQueryValidationSchema.safeParse({ query: 123, params: "bad" });
+    bench("WriteQueryValidationSchema.safeParse(bad types) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        if (WriteQueryValidationSchema.safeParse({ query: 123, params: "bad" }).success) {
+          throw new Error("Expected failure");
+        }
+      }
     }),
-    { iterations: 2000, warmupIterations: 30, time: 100, warmupTime: 20 },
+    { iterations: 500, warmupIterations: 20, time: 100, warmupTime: 20 },
   );
 });
 
@@ -220,6 +244,13 @@ test("Validation Failure Paths (Real)", async ({ bench }) => {
 // 5. Real JSON Schema Generation (tools/list registration path)
 // ---------------------------------------------------------------------------
 test("Real z.toJSONSchema() Registration Conversion", async ({ bench }) => {
+  if (
+    typeof z.toJSONSchema(ReadQuerySchema, { io: "input" }) !== "object" ||
+    typeof z.toJSONSchema(WriteQuerySchema, { io: "input" }) !== "object" ||
+    typeof z.toJSONSchema(CreateTableSchema, { io: "input" }) !== "object"
+  ) {
+    throw new Error("Pre-flight toJSONSchema failed");
+  }
   await bench.compare(
     bench("z.toJSONSchema(ReadQuerySchema, input)", () => {
       z.toJSONSchema(ReadQuerySchema, { io: "input" });

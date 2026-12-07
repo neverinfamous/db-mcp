@@ -176,7 +176,7 @@ export async function executeSingleTxStatement(
     const result = await adapter.executeQuery(statement, queryParams);
     results.push(buildSuccessStatementResult(statement, result));
 
-    if (hasTxOrSavepoint && !adapter.getDatabase().inTransaction) {
+    if (hasTxOrSavepoint && !adapter.isInTransaction()) {
       results.push({
         statement: "ABORTED",
         error: "Transaction was dropped. Halting further execution.",
@@ -194,7 +194,7 @@ export async function executeSingleTxStatement(
       throw error;
     }
 
-    if (hasTxOrSavepoint && !adapter.getDatabase().inTransaction) {
+    if (hasTxOrSavepoint && !adapter.isInTransaction()) {
       results.push({
         statement: "ABORTED",
         error:

@@ -77,7 +77,10 @@ function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
 export function hasSpatialiteMetadata(adapter: NativeSqliteAdapter): boolean {
   let db: BetterSqliteDb | null;
   try {
-    db = adapter.getDatabase();
+    db =
+      typeof adapter.peekDatabase === "function"
+        ? adapter.peekDatabase()
+        : adapter.getDatabase();
   } catch {
     return false;
   }
@@ -293,7 +296,10 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
 export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
   let db: BetterSqliteDb | null;
   try {
-    db = adapter.getDatabase();
+    db =
+      typeof adapter.peekDatabase === "function"
+        ? adapter.peekDatabase()
+        : adapter.getDatabase();
   } catch {
     return false;
   }

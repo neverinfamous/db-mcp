@@ -22,6 +22,7 @@ import {
 // =============================================================================
 
 export const MIGRATIONS_TABLE = "_mcp_migrations";
+const MIGRATIONS_TABLE_REF_REGEX = new RegExp(`\\b${MIGRATIONS_TABLE.toUpperCase()}\\b`);
 
 // =============================================================================
 // Utilities
@@ -189,8 +190,7 @@ function assertNoDisallowedMigrationCommands(cleanSql: string): void {
     );
   }
 
-  const tableRegex = new RegExp(`\\b${MIGRATIONS_TABLE.toUpperCase()}\\b`);
-  if (tableRegex.test(upperSql)) {
+  if (MIGRATIONS_TABLE_REF_REGEX.test(upperSql)) {
     throw new ValidationError(
       `Migration validation failed: migration SQL cannot reference the tracking table '${MIGRATIONS_TABLE}'`,
     );

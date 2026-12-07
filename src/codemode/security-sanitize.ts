@@ -6,9 +6,21 @@
  * JSON re-serialization or Buffer.byteLength overhead.
  */
 
-import { redactObject, redactString } from "../utils/redaction.js";
+import { isUint8Array } from "node:util/types";
+import {
+  redactBytes,
+  redactString,
+  SENSITIVE_KEY_REGEX,
+} from "../utils/redaction.js";
 import { InternalError } from "../utils/errors/classes.js";
-import { sanitizePromptInjection } from "../utils/index.js";
+import {
+  sanitizeKey,
+  sanitizeStringValue,
+} from "../utils/prompt-injection.js";
+import { isRecord } from "../utils/type-guards.js";
+
+const MAX_REDACT_DEPTH = 15;
+const INITIAL_BUDGET = 50_000;
 
 function buildTruncatedEnvelope(
   serializedLength: number,
@@ -24,9 +36,157 @@ function buildTruncatedEnvelope(
 }
 
 function sanitizeCleanText(input: string): string {
-  const redacted = redactString(input);
-  const sanitized = sanitizePromptInjection(redacted);
-  return typeof sanitized === "string" ? sanitized : redacted;
+  return sanitizeStringValue(redactString(input));
+}
+
+function setPropSafe(
+  target: Record<string, unknown>,
+  key: string,
+  val: unknown,
+): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, "__proto__", {
+      value: val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    target[key] = val;
+  }
+}
+
+function redactAndSanitizeFused(
+  value: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+  budget: { remaining: number },
+  failOnUnserializable: boolean,
+): unknown {
+  if (--budget.remaining < 0) {
+    return "[REDACTED_BUDGET]";
+  }
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === "string") {
+    return sanitizeCleanText(value);
+  }
+  if (typeof value === "bigint") {
+    if (failOnUnserializable) {
+      throw new InternalError("Not serializable");
+    }
+    return value.toString();
+  }
+  const t = typeof value;
+  if (t === "function" || t === "symbol") {
+    if (failOnUnserializable) {
+      throw new InternalError("Not serializable");
+    }
+    return undefined;
+  }
+  if (t !== "object") {
+    return value;
+  }
+  if (depth > MAX_REDACT_DEPTH) {
+    return "[REDACTED_DEPTH]";
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? "[Invalid Date]" : value.toISOString();
+  }
+  if (value instanceof RegExp) {
+    return sanitizeCleanText(String(value));
+  }
+  if (isUint8Array(value)) {
+    return redactBytes(value);
+  }
+  const obj = value;
+  if (seen.has(obj)) {
+    if (failOnUnserializable) {
+      throw new InternalError("Not serializable");
+    }
+    return "[Circular]";
+  }
+  seen.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      return redactAndSanitizeArray(obj, depth, seen, budget, failOnUnserializable);
+    }
+    return isRecord(obj)
+      ? redactAndSanitizeRecord(obj, depth, seen, budget, failOnUnserializable)
+      : obj;
+  } finally {
+    seen.delete(obj);
+  }
+}
+
+function redactAndSanitizeArray(
+  arr: unknown[],
+  depth: number,
+  seen: WeakSet<object>,
+  budget: { remaining: number },
+  failOnUnserializable: boolean,
+): unknown[] {
+  let copy: unknown[] | undefined;
+  for (let i = 0; i < arr.length; i++) {
+    const origItem: unknown = arr[i];
+    const nextItem = redactAndSanitizeFused(
+      origItem,
+      depth + 1,
+      seen,
+      budget,
+      failOnUnserializable,
+    );
+    if (copy !== undefined) {
+      copy.push(nextItem);
+    } else if (!Object.is(nextItem, origItem)) {
+      copy = arr.slice(0, i);
+      copy.push(nextItem);
+    }
+  }
+  return copy ?? arr;
+}
+
+function redactAndSanitizeRecord(
+  record: Record<string, unknown>,
+  depth: number,
+  seen: WeakSet<object>,
+  budget: { remaining: number },
+  failOnUnserializable: boolean,
+): Record<string, unknown> {
+  let copy: Record<string, unknown> | undefined;
+  let idx = 0;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const origVal: unknown = record[key];
+    const sanitizedKey = sanitizeKey(key);
+    const nextVal = SENSITIVE_KEY_REGEX.test(key)
+      ? "[REDACTED]"
+      : redactAndSanitizeFused(
+          origVal,
+          depth + 1,
+          seen,
+          budget,
+          failOnUnserializable,
+        );
+    if (copy === undefined) {
+      if (sanitizedKey === key && Object.is(nextVal, origVal)) {
+        idx++;
+        continue;
+      }
+      copy = {};
+      let j = 0;
+      for (const prevKey in record) {
+        if (j >= idx) break;
+        if (!Object.hasOwn(record, prevKey)) continue;
+        setPropSafe(copy, prevKey, record[prevKey]);
+        j++;
+      }
+    }
+    setPropSafe(copy, sanitizedKey, nextVal);
+    idx++;
+  }
+  return copy ?? record;
 }
 
 export function sanitizeCodeModeResultCore(
@@ -65,12 +225,13 @@ export function sanitizeCodeModeResultCore(
   }
 
   try {
-    // Fail closed on circular or non-JSON-serializable values unless caller guarantees JSON-parsed input
-    if (!skipPreStringify && JSON.stringify(result) === undefined) {
-      throw new InternalError("Not serializable");
-    }
-    const redactedResult = redactObject(result, 0, 15);
-    const sanitizedResult = sanitizePromptInjection(redactedResult);
+    const sanitizedResult = redactAndSanitizeFused(
+      result,
+      0,
+      new WeakSet(),
+      { remaining: INITIAL_BUDGET },
+      !skipPreStringify,
+    );
     const serialized = JSON.stringify(sanitizedResult);
 
     if (serialized === undefined) {
@@ -117,8 +278,17 @@ export function sanitizeCodeModeErrorText(
   if (clean.length * 6 + 2 <= maxResultSize) {
     return clean;
   }
-  const s = sanitizeCodeModeResultCore(clean, maxResultSize, false, false).result;
-  return typeof s === "string" ? s : JSON.stringify(s);
+  const serialized = JSON.stringify(clean);
+  if (serialized.length <= maxResultSize) {
+    return clean;
+  }
+  return JSON.stringify(
+    buildTruncatedEnvelope(
+      serialized.length,
+      maxResultSize,
+      serialized.substring(0, 1000) + "...",
+    ),
+  );
 }
 
 export function sanitizeCodeModeLogList(

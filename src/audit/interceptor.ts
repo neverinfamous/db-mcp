@@ -28,9 +28,9 @@ import { getAuthContext } from "../auth/auth-context.js";
 import { getRequiredScope } from "../auth/scope-map.js";
 import { hasWriteScope } from "../auth/scopes/validation.js";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
+import { estimateJsonTokens } from "../utils/tokens.js";
 import { logger } from "../utils/logger/index.js";
 import { metrics } from "../observability/metrics.js";
-import { estimateTokens } from "../utils/index.js";
 import { isRecord } from "../utils/type-guards.js";
 import {
   extractToolFailure,
@@ -105,7 +105,7 @@ function scopeToCategory(scope: string): AuditCategory {
 function estimateInputTokens(args: unknown): number | undefined {
   if (args === null || args === undefined) return undefined;
   try {
-    return estimateTokens(JSON.stringify(args), "json");
+    return estimateJsonTokens(args);
   } catch {
     return undefined;
   }
@@ -199,6 +199,11 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
     return;
   }
 
+  const redactedArgs =
+    auditLogger.config.redact || !isRecord(args)
+      ? undefined
+      : redactSensitiveKeys(args);
+
   auditLogger.log(
     {
       timestamp: new Date().toISOString(),
@@ -211,10 +216,7 @@ function emitAuditLogEntry(payload: AuditLogPayload): void {
       durationMs,
       success,
       error,
-      args:
-        auditLogger.config.redact || !isRecord(args)
-          ? undefined
-          : { ...(redactSensitiveKeys(args) ?? {}) },
+      args: isRecord(redactedArgs) ? redactedArgs : undefined,
       backup: backupRef,
       tokenEstimate,
     },

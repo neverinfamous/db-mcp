@@ -259,9 +259,11 @@ async function handleExecuteCode(
       ? sec.sanitizeResultWithMeta(result.result, true)
       : { result: undefined };
     const sanitizedResult = sanitizedOutcome.result;
-    sec.auditLog(
-      sec.createExecutionRecord(code, result, isReadonly, clientId),
-    );
+    if (logger.isLevelEnabled(result.success ? "info" : "warning")) {
+      sec.auditLog(
+        sec.createExecutionRecord(code, result, isReadonly, clientId),
+      );
+    }
     const tokenEstimate =
       sanitizedOutcome.serializedBytes !== undefined
         ? Math.ceil(sanitizedOutcome.serializedBytes / 4)

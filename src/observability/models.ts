@@ -24,10 +24,14 @@ export class ToolMetric {
   public inputTokens = 0;
   public outputTokens = 0;
 
-  // Circular buffer for latency samples
-  private samples: number[] = new Array<number>(MAX_SAMPLES).fill(0);
+  // Lazy circular buffer for latency samples (zero idle heap for uncalled tools)
+  private samples: number[] | null = null;
   private sampleIndex = 0;
   private sampleCount = 0;
+  private percentilesDirty = false;
+  private cachedP50 = 0;
+  private cachedP95 = 0;
+  private cachedP99 = 0;
 
   record(
     durationMs: number,
@@ -40,11 +44,13 @@ export class ToolMetric {
     this.inputTokens += inputTokens;
     this.outputTokens += outputTokens;
 
+    this.samples ??= new Array<number>(MAX_SAMPLES).fill(0);
     this.samples[this.sampleIndex] = durationMs;
     this.sampleIndex = (this.sampleIndex + 1) % MAX_SAMPLES;
     if (this.sampleCount < MAX_SAMPLES) {
       this.sampleCount++;
     }
+    this.percentilesDirty = true;
   }
 
   /** Combined input + output tokens (backward-compatible total). */
@@ -53,7 +59,7 @@ export class ToolMetric {
   }
 
   getSummary(): MetricSummary {
-    if (this.sampleCount === 0) {
+    if (this.sampleCount === 0 || this.samples === null) {
       return {
         calls: this.calls,
         errors: this.errors,
@@ -66,10 +72,15 @@ export class ToolMetric {
       };
     }
 
-    // Sort active samples to calculate percentiles
-    const activeSamples = this.samples
-      .slice(0, this.sampleCount)
-      .sort((a, b) => a - b);
+    if (this.percentilesDirty) {
+      const activeSamples = this.samples
+        .slice(0, this.sampleCount)
+        .sort((a, b) => a - b);
+      this.cachedP50 = this.getPercentile(activeSamples, 0.5);
+      this.cachedP95 = this.getPercentile(activeSamples, 0.95);
+      this.cachedP99 = this.getPercentile(activeSamples, 0.99);
+      this.percentilesDirty = false;
+    }
 
     return {
       calls: this.calls,
@@ -77,9 +88,9 @@ export class ToolMetric {
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
       tokens: this.tokens,
-      p50: this.getPercentile(activeSamples, 0.5),
-      p95: this.getPercentile(activeSamples, 0.95),
-      p99: this.getPercentile(activeSamples, 0.99),
+      p50: this.cachedP50,
+      p95: this.cachedP95,
+      p99: this.cachedP99,
     };
   }
 

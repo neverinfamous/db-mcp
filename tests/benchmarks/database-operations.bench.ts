@@ -164,25 +164,37 @@ test("Schema Introspection & SchemaManager Cache", async ({ bench }) => {
     adapter = await setupNativeAdapter(dbPath);
     const schemaManager = new SchemaManager(adapter);
     const tables = await schemaManager.listTables();
+    await schemaManager.describeTable("users");
+    await schemaManager.getAllIndexes();
     if (tables.length < 2) {
       throw new Error("Pre-flight listTables() check failed");
     }
 
     await bench.compare(
-      bench("SchemaManager.listTables() (cache hit)", async () => {
-        await schemaManager.listTables();
+      bench("SchemaManager.listTables() (cache hit x25)", async () => {
+        for (let i = 0; i < 25; i++) {
+          const t = await schemaManager.listTables();
+          if (t.length < 2) throw new Error("Expected >= 2 tables");
+        }
       }),
-      bench("SchemaManager.describeTable('users') (cache hit)", async () => {
-        await schemaManager.describeTable("users");
+      bench("SchemaManager.describeTable('users') (cache hit x25)", async () => {
+        for (let i = 0; i < 25; i++) {
+          const d = await schemaManager.describeTable("users");
+          if (!d.columns?.length) throw new Error("Expected columns");
+        }
       }),
-      bench("SchemaManager.getAllIndexes() (cache hit)", async () => {
-        await schemaManager.getAllIndexes();
+      bench("SchemaManager.getAllIndexes() (cache hit x25)", async () => {
+        for (let i = 0; i < 25; i++) {
+          const idx = await schemaManager.getAllIndexes();
+          if (idx.length === 0) throw new Error("Expected indexes");
+        }
       }),
       bench("SchemaManager clearTableCache + describeTable (miss)", async () => {
         schemaManager.clearTableCache("users");
-        await schemaManager.describeTable("users");
+        const d = await schemaManager.describeTable("users");
+        if (!d.columns?.length) throw new Error("Expected columns");
       }),
-      { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },
+      { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
     );
   } finally {
     if (adapter) await adapter.disconnect();
@@ -206,29 +218,36 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
     await adapter.executeWriteQuery(
       "CREATE TABLE docs (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)",
     );
-    await adapter.executeWriteQuery(
-      `INSERT INTO docs (id, payload) VALUES (1, '{"user":{"name":"Alice","role":"admin"},"tags":["sqlite","mcp"]}')`,
-    );
+    for (let i = 1; i <= 100; i++) {
+      await adapter.executeWriteQuery(
+        `INSERT INTO docs (id, payload) VALUES (?, ?)`,
+        [i, `{"user":{"name":"User${String(i)}","role":"admin"},"tags":["sqlite","mcp"]}`],
+      );
+    }
+    await adapter.executeWriteQuery("ANALYZE");
+    await adapter.executeWriteQuery("PRAGMA optimize");
 
     const preJson = await adapter.executeReadQuery(
       "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
     );
-    if (preJson.rows?.[0]?.["name"] !== "Alice") {
+    if (preJson.rows?.[0]?.["name"] !== "User1") {
       throw new Error("Pre-flight JSON query failed");
     }
 
     await bench.compare(
       bench("json_valid(payload) query", async () => {
         if (!adapter) return;
-        await adapter.executeReadQuery(
+        const r = await adapter.executeReadQuery(
           "SELECT json_valid(payload) AS valid FROM docs WHERE id = 1",
         );
+        if (r.rows?.[0]?.["valid"] !== 1) throw new Error("Expected valid JSON");
       }),
       bench("json_extract(payload, '$.user.name') query", async () => {
         if (!adapter) return;
-        await adapter.executeReadQuery(
+        const r = await adapter.executeReadQuery(
           "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
         );
+        if (r.rows?.[0]?.["name"] !== "User1") throw new Error("Expected User1");
       }),
       { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },
     );

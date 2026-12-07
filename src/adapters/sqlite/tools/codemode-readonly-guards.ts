@@ -245,6 +245,14 @@ export function createHybridReadonlyGuardFromKind(
   }
 }
 
+const HYBRID_READONLY_KIND_BY_TOOL: Readonly<Record<string, HybridReadonlyGuardKind>> = {
+  sqlite_pragma_settings: "pragma_settings",
+  sqlite_pragma_optimize: "pragma_optimize",
+  sqlite_wal: "wal",
+  sqlite_spatialite_index: "spatialite_index",
+  sqlite_migration_rollback: "migration_rollback",
+};
+
 function buildReadonlyGuardForTool(
   tool: ToolDefinition,
   invokedName: string,
@@ -255,14 +263,7 @@ function buildReadonlyGuardForTool(
     return originalMethod;
   }
   const fallback = createReadonlyGuard(invokedName);
-  const kindByTool: Record<string, HybridReadonlyGuardKind> = {
-    sqlite_pragma_settings: "pragma_settings",
-    sqlite_pragma_optimize: "pragma_optimize",
-    sqlite_wal: "wal",
-    sqlite_spatialite_index: "spatialite_index",
-    sqlite_migration_rollback: "migration_rollback",
-  };
-  const kind = kindByTool[tool.name];
+  const kind = HYBRID_READONLY_KIND_BY_TOOL[tool.name];
   if (kind !== undefined) {
     return registerReadonlyGuard(
       createHybridReadonlyGuardFromKind(
@@ -407,15 +408,21 @@ function sweepUnguardedFunctions(
   if (unguardedFnRegistry.size === 0) {
     return;
   }
+  const visitedRecords = new Set<Record<string, unknown>>();
   for (const group of api.getGroups()) {
     const rawGroup: unknown = Reflect.get(api, group);
-    if (isRecord(rawGroup)) {
+    if (isRecord(rawGroup) && !visitedRecords.has(rawGroup)) {
+      visitedRecords.add(rawGroup);
       sweepRecordMethods(rawGroup, HELP_ONLY_EXCLUDED, unguardedFnRegistry, adapter);
     }
   }
-  sweepRecordMethods(bindings, BINDINGS_EXCLUDED, unguardedFnRegistry, adapter);
-  for (const [, val] of Object.entries(bindings)) {
-    if (isRecord(val)) {
+  if (!visitedRecords.has(bindings)) {
+    visitedRecords.add(bindings);
+    sweepRecordMethods(bindings, BINDINGS_EXCLUDED, unguardedFnRegistry, adapter);
+  }
+  for (const val of Object.values(bindings)) {
+    if (isRecord(val) && !visitedRecords.has(val)) {
+      visitedRecords.add(val);
       sweepRecordMethods(val, HELP_ONLY_EXCLUDED, unguardedFnRegistry, adapter);
     }
   }

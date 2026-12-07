@@ -11,6 +11,7 @@ import {
   type JsonNormalizeColumnInput,
 } from "../../schemas/json.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -155,68 +156,61 @@ async function processNextNormalizeChunk(
   acc: NormalizeAccumulator,
   cursor: NormalizeChunkCursor,
 ): Promise<void> {
-  const { chunkSql, chunkParams } = buildNormalizeChunkQuery(
-    resolvedTarget.safeTable,
-    plan.selectColsClause,
-    plan.whereClauseSql,
-    plan.queryParams,
-    plan.unshadowedRowid,
-    cursor,
-  );
-  const selectResult = await adapter.executeReadQuery(chunkSql, chunkParams);
-  const rows = selectResult.rows ?? [];
-  assertNormalizeChunkVersion(rows, acc.totalCount, input.expectedVersion);
-  if (rows.length === 0) return;
-
-  acc.totalCount += rows.length;
-  const collected = collectNormalizedRowUpdates({
-    rows,
-    idColumns: plan.idColumns,
-    outputFormat: input.outputFormat,
-    isStrictBlob: target.isStrictBlob,
-  });
-
-  acc.unchangedCount += collected.unchangedCount;
-  if (collected.updatesJsonb.length > 0 || collected.updatesText.length > 0) {
-    await ensureNormalizeTxnStarted(adapter, txnState);
-    const { jsonbBatchRes, textBatchRes, firstError } = await runNormalizeBatchPair(
-      adapter,
-      input,
-      resolvedTarget,
-      target,
-      plan.idColumns,
+  await runAsyncChunkLoop(async (): Promise<boolean> => {
+    const { chunkSql, chunkParams } = buildNormalizeChunkQuery(
+      resolvedTarget.safeTable,
+      plan.selectColsClause,
+      plan.whereClauseSql,
+      plan.queryParams,
       plan.unshadowedRowid,
-      collected,
+      cursor,
     );
-    acc.normalizedCount +=
-      jsonbBatchRes.normalizedDelta + textBatchRes.normalizedDelta;
-    acc.errorCount +=
-      collected.errorCount + jsonbBatchRes.errorDelta + textBatchRes.errorDelta;
-    acc.firstError ??= firstError;
-  } else {
-    acc.errorCount += collected.errorCount;
-    acc.firstError ??= collected.firstError;
-  }
+    const selectResult = await adapter.executeReadQuery(chunkSql, chunkParams);
+    const rows = selectResult.rows ?? [];
+    assertNormalizeChunkVersion(rows, acc.totalCount, input.expectedVersion);
+    if (rows.length === 0) return false;
 
-  if (rows.length < NORMALIZE_READ_CHUNK_SIZE) return;
-  if (plan.unshadowedRowid !== undefined) {
-    cursor.lastRowid = extractLastNormalizeRowid(
-      rows[rows.length - 1],
-      plan.useRowId,
-    );
-  } else {
-    cursor.offset += rows.length;
-  }
-  return processNextNormalizeChunk(
-    adapter,
-    input,
-    resolvedTarget,
-    target,
-    plan,
-    txnState,
-    acc,
-    cursor,
-  );
+    acc.totalCount += rows.length;
+    const collected = collectNormalizedRowUpdates({
+      rows,
+      idColumns: plan.idColumns,
+      outputFormat: input.outputFormat,
+      isStrictBlob: target.isStrictBlob,
+    });
+
+    acc.unchangedCount += collected.unchangedCount;
+    if (collected.updatesJsonb.length > 0 || collected.updatesText.length > 0) {
+      await ensureNormalizeTxnStarted(adapter, txnState);
+      const { jsonbBatchRes, textBatchRes, firstError } = await runNormalizeBatchPair(
+        adapter,
+        input,
+        resolvedTarget,
+        target,
+        plan.idColumns,
+        plan.unshadowedRowid,
+        collected,
+      );
+      acc.normalizedCount +=
+        jsonbBatchRes.normalizedDelta + textBatchRes.normalizedDelta;
+      acc.errorCount +=
+        collected.errorCount + jsonbBatchRes.errorDelta + textBatchRes.errorDelta;
+      acc.firstError ??= firstError;
+    } else {
+      acc.errorCount += collected.errorCount;
+      acc.firstError ??= collected.firstError;
+    }
+
+    if (rows.length < NORMALIZE_READ_CHUNK_SIZE) return false;
+    if (plan.unshadowedRowid !== undefined) {
+      cursor.lastRowid = extractLastNormalizeRowid(
+        rows[rows.length - 1],
+        plan.useRowId,
+      );
+    } else {
+      cursor.offset += rows.length;
+    }
+    return true;
+  });
 }
 
 async function runChunkedNormalizeExecution(

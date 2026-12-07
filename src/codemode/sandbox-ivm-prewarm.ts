@@ -30,6 +30,34 @@ function releaseSafely(releasable: { release(): void } | undefined): void {
   }
 }
 
+const MAX_PREAMBLE_CACHE_SIZE = 16;
+const preambleBodyCache = new Map<string, string>();
+
+function getMemoizedPreambleBody(
+  maxLogs: number,
+  maxLogLength: number,
+  maxRpcCalls: number,
+  maxRpcArgBytes: number,
+  maxTotalRpcArgBytes: number,
+): string {
+  const key = `${maxLogs}:${maxLogLength}:${maxRpcCalls}:${maxRpcArgBytes}:${maxTotalRpcArgBytes}`;
+  const cached = preambleBodyCache.get(key);
+  if (cached !== undefined) return cached;
+  const body =
+    buildIsolateConsoleScriptBody(maxLogs, maxLogLength) +
+    buildRpcBindHelperSnippet(
+      maxRpcCalls,
+      maxRpcArgBytes,
+      maxTotalRpcArgBytes,
+    );
+  if (preambleBodyCache.size >= MAX_PREAMBLE_CACHE_SIZE) {
+    const oldest = preambleBodyCache.keys().next().value;
+    if (oldest !== undefined) preambleBodyCache.delete(oldest);
+  }
+  preambleBodyCache.set(key, body);
+  return body;
+}
+
 /**
  * Create a single-use isolated-vm Isolate + Context with console hardening
  * and prototype locks pre-evaluated.
@@ -75,13 +103,13 @@ export function createPreparedIsolate(
       logs.push(level === "LOG" ? truncatedMsg : `[${level}] ${truncatedMsg}`);
     });
 
-    const preambleBody =
-      buildIsolateConsoleScriptBody(maxLogs, maxLogLength) +
-      buildRpcBindHelperSnippet(
-        maxRpcCalls,
-        maxRpcArgBytes,
-        maxTotalRpcArgBytes,
-      );
+    const preambleBody = getMemoizedPreambleBody(
+      maxLogs,
+      maxLogLength,
+      maxRpcCalls,
+      maxRpcArgBytes,
+      maxTotalRpcArgBytes,
+    );
 
     if (supportsEvalClosure) {
       context.evalClosureSync(`const __logRef = $0;\n${preambleBody}`, [logRef]);

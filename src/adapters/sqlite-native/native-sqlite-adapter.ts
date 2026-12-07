@@ -384,6 +384,16 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     return db;
   }
 
+  /** Get the raw database instance for read-only inspection without mutating query_only. */
+  peekDatabase(): BetterSqliteDb {
+    return this.ensureDb();
+  }
+
+  /** Check whether a transaction is currently active without mutating query_only. */
+  isInTransaction(): boolean {
+    return this.ensureDb().inTransaction;
+  }
+
   /** Execute raw SQL and return results (for tools). */
   async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const db = this.ensureDb();

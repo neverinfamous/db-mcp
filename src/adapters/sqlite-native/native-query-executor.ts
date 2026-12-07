@@ -156,7 +156,10 @@ export function nativeExecuteRead(
 ): Promise<QueryResult> {
   const start = Date.now();
   const supportsPragma = typeof db.pragma === "function";
-  if (QUERY_ONLY_READ_PRAGMA_RE.test(stripSqlComments(sql))) {
+  if (
+    /query_only/i.test(sql) &&
+    QUERY_ONLY_READ_PRAGMA_RE.test(stripSqlComments(sql))
+  ) {
     ensureNativeWriteMode(db);
   } else if (supportsPragma && !knownQueryOnlyOnByDb.has(db)) {
     const prevQueryOnly = db.pragma("query_only", { simple: true });
@@ -228,7 +231,7 @@ export function nativeExecuteWrite(
   log: ModuleLogger,
 ): Promise<QueryResult> {
   const start = Date.now();
-  if (sql.toLowerCase().includes("query_only")) {
+  if (/query_only/i.test(sql)) {
     knownQueryOnlyOnByDb.delete(db);
   } else {
     ensureNativeWriteMode(db);

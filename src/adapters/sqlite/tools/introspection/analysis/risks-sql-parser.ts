@@ -278,6 +278,8 @@ export function extractTableRefFromGroups(
   return { schema, table };
 }
 
+const STICKY_WHERE_RE = /WHERE\b/iy;
+
 /**
  * Check whether an already-sanitized statement contains a top-level WHERE keyword
  * (outside parenthesized subqueries).
@@ -290,13 +292,13 @@ export function hasTopLevelWhere(analyzedSql: string): boolean {
       depth++;
     } else if (ch === ")") {
       depth = Math.max(0, depth - 1);
-    } else if (depth === 0) {
+    } else if (depth === 0 && (ch === "W" || ch === "w")) {
       const prev = i === 0 ? " " : (analyzedSql[i - 1] ?? " ");
-      if (
-        /[^a-zA-Z0-9_]/.test(prev) &&
-        /^WHERE\b/i.test(analyzedSql.slice(i))
-      ) {
-        return true;
+      if (/[^a-zA-Z0-9_]/.test(prev)) {
+        STICKY_WHERE_RE.lastIndex = i;
+        if (STICKY_WHERE_RE.test(analyzedSql)) {
+          return true;
+        }
       }
     }
   }

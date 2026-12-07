@@ -11,6 +11,9 @@ const CORE_VALUE_COL_KEYS = [
   "column", "columnName", "column_name", "col", "field",
   "valueColumn", "value_column", "targetColumn", "target_column",
 ];
+const CORE_EXISTS_KEY_SET: ReadonlySet<string> = new Set([
+  ...BASE_CORE_KEYS, ...CORE_TABLE_KEYS, "name",
+]);
 
 function isSchemaLiteralOrMultiArg(
   arg: Record<string, unknown> | object,
@@ -59,9 +62,9 @@ function getCoreExistsCountBasicKeys(
   groupName: string | undefined,
   result: Record<string, unknown>,
   argKeys: string[],
-): Set<string> | undefined {
+): ReadonlySet<string> | undefined {
   if (methodName === "exists" || scopedKey === "core.exists") {
-    return new Set([...BASE_CORE_KEYS, ...CORE_TABLE_KEYS, "name"]);
+    return CORE_EXISTS_KEY_SET;
   }
   if (
     (methodName === "count" && groupName !== "vector") ||
@@ -96,7 +99,7 @@ export function getCoreAndVectorConditionOptionKeys(
   result: Record<string, unknown>,
   arg: Record<string, unknown> | object,
   argKeys: string[],
-): Set<string> | undefined {
+): ReadonlySet<string> | undefined {
   const coreEarly = getCoreExistsCountBasicKeys(methodName, scopedKey, groupName, result, argKeys);
   if (coreEarly !== undefined) return coreEarly;
   if (

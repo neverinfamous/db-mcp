@@ -108,6 +108,10 @@ interface SentimentRowResult extends AnalyzeTextReturn {
   rowid?: number | string;
 }
 
+const POSITIVE_WORD_SET = new Set<string>(POSITIVE_WORDS);
+const NEGATIVE_WORD_SET = new Set<string>(NEGATIVE_WORDS);
+const UTF8_DECODER = new TextDecoder();
+
 type SentimentParsed = ReturnType<typeof TextSentimentValidationSchema.parse>;
 
 function analyzeSentimentText(
@@ -140,10 +144,10 @@ function analyzeSentimentText(
     const w = word.replace(/[^a-z]/g, "");
     if (!w) continue;
 
-    if ((POSITIVE_WORDS as readonly string[]).includes(w)) {
+    if (POSITIVE_WORD_SET.has(w)) {
       matchedPositive.push(w);
     }
-    if ((NEGATIVE_WORDS as readonly string[]).includes(w)) {
+    if (NEGATIVE_WORD_SET.has(w)) {
       matchedNegative.push(w);
     }
   }
@@ -197,7 +201,7 @@ function decodeSentimentCellValue(rawOriginal: unknown): string {
   ) {
     const slice =
       rawOriginal.length > 30000 ? rawOriginal.subarray(0, 30000) : rawOriginal;
-    return new TextDecoder().decode(slice);
+    return UTF8_DECODER.decode(slice);
   }
   if (typeof rawOriginal === "bigint") {
     return rawOriginal.toString();

@@ -7,7 +7,7 @@
 
 import type { ToolDefinition, RequestContext } from "../types/index.js";
 import { type AuditInterceptor, executeWithToolMetrics } from "../audit/interceptor.js";
-import type { ApiBindingFn } from "./types.js";
+import type { ApiBindingFn, ApiBindings } from "./types.js";
 import { scopesGrantToolAccess } from "../auth/scopes/enforcement.js";
 import {
   formatHandlerError,
@@ -375,4 +375,19 @@ export function createBoundMethod(
     auditInterceptor,
   });
   return fn;
+}
+
+const validatedBindingsCache = new WeakSet<ApiBindings>();
+
+/**
+ * Mark an ApiBindings proxy as already validated by CachedBindingsTemplate
+ * so validateGroupNames() skips Object.keys() and preserves lazy group instantiation.
+ */
+export function markBindingsValidated(apiBindings: ApiBindings): void {
+  validatedBindingsCache.add(apiBindings);
+}
+
+/** Check whether an ApiBindings proxy was pre-validated by CachedBindingsTemplate. */
+export function isBindingsValidated(apiBindings: ApiBindings): boolean {
+  return validatedBindingsCache.has(apiBindings);
 }

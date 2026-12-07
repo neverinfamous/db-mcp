@@ -111,9 +111,27 @@ export function isSingleCreateTriggerStatement(rootStmt: string): boolean {
   return hasSingleBalancedTriggerBody(rootStmt);
 }
 
+function isAsciiOrUnicodeIdentCode(c: number): boolean {
+  return (
+    (c >= 65 && c <= 90) ||
+    (c >= 97 && c <= 122) ||
+    (c >= 48 && c <= 57) ||
+    c === 95 ||
+    c === 36 ||
+    c >= 128
+  );
+}
+
 function skipSqlWhitespace(sql: string, idx: number): number {
   let i = idx;
-  while (i < sql.length && /\s/.test(sql[i] ?? "")) i++;
+  while (i < sql.length) {
+    const c = sql.charCodeAt(i);
+    if (c === 32 || (c >= 9 && c <= 13) || c === 160) {
+      i++;
+    } else {
+      break;
+    }
+  }
   return i;
 }
 
@@ -137,10 +155,7 @@ function skipQuotedOrIdentifierAt(sql: string, startIdx: number): number | null 
     return null;
   }
   const identStart = i;
-  while (
-    i < sql.length &&
-    /[A-Za-z0-9_$\u0080-\uFFFF]/.test(sql[i] ?? "")
-  ) {
+  while (i < sql.length && isAsciiOrUnicodeIdentCode(sql.charCodeAt(i))) {
     i++;
   }
   return i > identStart ? i : null;
@@ -295,6 +310,9 @@ export function hasBalancedParentheses(sql: string): boolean {
 export function validateReadOnlySpatialFunctionsOnStripped(
   strippedStringsOnly: string,
 ): void {
+  if (!strippedStringsOnly.includes("(")) {
+    return;
+  }
   const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(strippedStringsOnly);
   if (fnMatch?.[1] !== undefined) {
     throw new ValidationError(

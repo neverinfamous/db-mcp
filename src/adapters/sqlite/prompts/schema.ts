@@ -70,11 +70,11 @@ export function createExplainSchemaPrompt(
       "Explain the structure and relationships in this SQLite database",
     arguments: [],
     handler: async () => {
-      const [rawTables, rawSchema, shadowTables] = await Promise.all([
-        adapter.listTables(),
+      const [rawSchema, shadowTables] = await Promise.all([
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      const rawTables = rawSchema.tables;
       const tables = rawTables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
@@ -117,12 +117,12 @@ export function createOptimizationPrompt(
     description: "Analyze and suggest database optimizations",
     arguments: [],
     handler: async () => {
-      const [rawTables, rawSchema, rawIndexes, shadowTables] = await Promise.all([
-        adapter.listTables(),
+      const [rawSchema, shadowTables] = await Promise.all([
         adapter.getSchema(),
-        adapter.getAllIndexes(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      const rawTables = rawSchema.tables;
+      const rawIndexes = rawSchema.indexes ?? [];
       const tables = rawTables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );

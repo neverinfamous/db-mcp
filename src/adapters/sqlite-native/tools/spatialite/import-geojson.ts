@@ -30,15 +30,20 @@ async function runGeoJsonTransaction(
   rawGeometryColumnProvided: boolean,
   isCodeMode: boolean,
 ): Promise<void> {
-  let wasInTransaction = false;
-  try {
-    adapter.beginTransaction("DEFERRED");
-  } catch (e: unknown) {
-    if (e instanceof Error && e.message.includes("within a transaction")) {
-      wasInTransaction = true;
-      adapter.savepoint("spatialite_import_geojson");
-    } else {
-      throw e;
+  let wasInTransaction =
+    typeof adapter.isInTransaction === "function" && adapter.isInTransaction();
+  if (wasInTransaction) {
+    adapter.savepoint("spatialite_import_geojson");
+  } else {
+    try {
+      adapter.beginTransaction("DEFERRED");
+    } catch (e: unknown) {
+      if (e instanceof Error && e.message.includes("within a transaction")) {
+        wasInTransaction = true;
+        adapter.savepoint("spatialite_import_geojson");
+      } else {
+        throw e;
+      }
     }
   }
   try {

@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../sqlite-adapter.js";
+import { runAsyncChunkLoop } from "../../sqlite-helpers.js";
 import { setSafeOwnProp } from "../../sqlite-helpers.js";
 import { haversineDistance, parseCoordinateValue } from "./geo-math.js";
 import type { ResolvedGeoTarget } from "./geo-target-resolver.js";
@@ -119,53 +120,64 @@ async function scanNextNearbyChunk(
   cursor: GeoNearbyScanCursor,
 ): Promise<boolean> {
   const { adapter, target, ridCol, whereBody, baseParams, centerLat, centerLon, radius, unit, limit } = input;
-  let chunkSql: string;
-  let chunkParams: unknown[];
-  if (cursor.lastRowid !== undefined) {
-    const isStrOrBig = typeof cursor.lastRowid === "bigint" || typeof cursor.lastRowid === "string";
-    const cmp = isStrOrBig ? `${ridCol} > CAST(? AS INTEGER)` : `${ridCol} > ?`;
-    chunkSql = `SELECT ${rowidProj}, ${target.safeLatCol} AS __mcp_geo_lat__, ${target.safeLonCol} AS __mcp_geo_lon__ FROM ${target.safeTable} WHERE ${whereBody} AND ${cmp} ORDER BY ${ridCol} ASC LIMIT ${String(GEO_NEARBY_CHUNK_SIZE)}`;
-    chunkParams = [...baseParams, isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid];
-  } else {
-    chunkSql = `SELECT ${rowidProj}, ${target.safeLatCol} AS __mcp_geo_lat__, ${target.safeLonCol} AS __mcp_geo_lon__ FROM ${target.safeTable} WHERE ${whereBody} ORDER BY ${ridCol} ASC LIMIT ${String(GEO_NEARBY_CHUNK_SIZE)}`;
-    chunkParams = baseParams;
-  }
+  let supported = true;
+  await runAsyncChunkLoop(async (): Promise<boolean> => {
+    let chunkSql: string;
+    let chunkParams: unknown[];
+    if (cursor.lastRowid !== undefined) {
+      const isStrOrBig = typeof cursor.lastRowid === "bigint" || typeof cursor.lastRowid === "string";
+      const cmp = isStrOrBig ? `${ridCol} > CAST(? AS INTEGER)` : `${ridCol} > ?`;
+      chunkSql = `SELECT ${rowidProj}, ${target.safeLatCol} AS __mcp_geo_lat__, ${target.safeLonCol} AS __mcp_geo_lon__ FROM ${target.safeTable} WHERE ${whereBody} AND ${cmp} ORDER BY ${ridCol} ASC LIMIT ${String(GEO_NEARBY_CHUNK_SIZE)}`;
+      chunkParams = [...baseParams, isStrOrBig ? String(cursor.lastRowid) : cursor.lastRowid];
+    } else {
+      chunkSql = `SELECT ${rowidProj}, ${target.safeLatCol} AS __mcp_geo_lat__, ${target.safeLonCol} AS __mcp_geo_lon__ FROM ${target.safeTable} WHERE ${whereBody} ORDER BY ${ridCol} ASC LIMIT ${String(GEO_NEARBY_CHUNK_SIZE)}`;
+      chunkParams = baseParams;
+    }
 
-  let rows: Record<string, unknown>[];
-  try {
-    const res = await adapter.executeReadQuery(chunkSql, chunkParams);
-    rows = res.rows ?? [];
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message.toLowerCase() : "";
-    if (cursor.lastRowid === undefined && (msg.includes("no such column") || msg.includes("not found"))) {
+    let rows: Record<string, unknown>[];
+    try {
+      const res = await adapter.executeReadQuery(chunkSql, chunkParams);
+      rows = res.rows ?? [];
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : "";
+      if (cursor.lastRowid === undefined && (msg.includes("no such column") || msg.includes("not found"))) {
+        supported = false;
+        return false;
+      }
+      throw err;
+    }
+
+    for (const row of rows) {
+      const rowid = parseGeoRowidValue(row["__mcp_geo_rowid__"]);
+      if (rowid === undefined) {
+        supported = false;
+        return false;
+      }
+      const lat = parseCoordinateValue(row["__mcp_geo_lat__"], -90, 90);
+      const lon = parseCoordinateValue(row["__mcp_geo_lon__"], -180, 180);
+      if (lat !== null && lon !== null) {
+        const distance = haversineDistance(centerLat, centerLon, lat, lon, unit);
+        if (distance <= radius) {
+          pushBoundedNearbyCandidate(heap, limit, {
+            rowid,
+            dist: Math.round(distance * 1000) / 1000,
+            seq: cursor.seq,
+          });
+        }
+      }
+      cursor.seq++;
+    }
+
+    if (rows.length < GEO_NEARBY_CHUNK_SIZE) return false;
+    const lastRowid = parseGeoRowidValue(rows[rows.length - 1]?.["__mcp_geo_rowid__"]);
+    if (lastRowid === undefined) {
+      supported = false;
       return false;
     }
-    throw err;
-  }
-
-  for (const row of rows) {
-    const rowid = parseGeoRowidValue(row["__mcp_geo_rowid__"]);
-    if (rowid === undefined) return false;
-    const lat = parseCoordinateValue(row["__mcp_geo_lat__"], -90, 90);
-    const lon = parseCoordinateValue(row["__mcp_geo_lon__"], -180, 180);
-    if (lat !== null && lon !== null) {
-      const distance = haversineDistance(centerLat, centerLon, lat, lon, unit);
-      if (distance <= radius) {
-        pushBoundedNearbyCandidate(heap, limit, {
-          rowid,
-          dist: Math.round(distance * 1000) / 1000,
-          seq: cursor.seq,
-        });
-      }
-    }
-    cursor.seq++;
-  }
-
-  if (rows.length < GEO_NEARBY_CHUNK_SIZE) return true;
-  const lastRowid = parseGeoRowidValue(rows[rows.length - 1]?.["__mcp_geo_rowid__"]);
-  if (lastRowid === undefined) return false;
-  cursor.lastRowid = lastRowid;
-  return scanNextNearbyChunk(input, rowidProj, heap, cursor);
+    cursor.lastRowid = lastRowid;
+    return true;
+  });
+  return supported;
 }
 
 function finalizeHydratedNearbyRows(

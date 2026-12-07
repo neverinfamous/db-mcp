@@ -274,46 +274,6 @@ export const coerceDirectCoreBindParams = (val: unknown): unknown => {
   return INVALID_CORE_QUERY_INPUT;
 };
 
-const copySafePlainDirectRecord = (
-  obj: Record<string, unknown>,
-): Record<string, unknown> | symbol => {
-  if (hasForbiddenCoreOwnKeys(obj)) {
-    return INVALID_CORE_QUERY_INPUT;
-  }
-  const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
-      return INVALID_CORE_QUERY_INPUT;
-    }
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return copy;
-};
-
-const omitNullishDocumentedKeys = (
-  obj: Record<string, unknown>,
-  documentedKeys: readonly string[],
-): Record<string, unknown> => {
-  const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (documentedKeys.includes(k) && (v === null || v === undefined)) {
-      continue;
-    }
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return copy;
-};
-
 const resolveDirectAliasGroup = (
   record: Record<string, unknown>,
   canonical: string,
@@ -323,59 +283,81 @@ const resolveDirectAliasGroup = (
     Object.hasOwn(record, canonical) &&
     record[canonical] !== undefined;
 
-  if (!canonicalExists) {
-    for (const alias of aliases) {
-      if (
-        Object.hasOwn(record, alias) &&
-        record[alias] !== undefined
-      ) {
-        Object.defineProperty(record, canonical, {
-          value: record[alias],
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-        break;
-      }
-    }
-  }
-
   for (const alias of aliases) {
+    if (!Object.hasOwn(record, alias)) continue;
+    if (!canonicalExists && record[alias] !== undefined) {
+      Object.defineProperty(record, canonical, {
+        value: record[alias],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      Reflect.deleteProperty(record, alias);
+      // Canonical is now populated; remaining aliases are still deleted below
+      for (const rest of aliases) {
+        if (rest !== alias && Object.hasOwn(record, rest)) {
+          Reflect.deleteProperty(record, rest);
+        }
+      }
+      return;
+    }
     Reflect.deleteProperty(record, alias);
   }
 };
 
-const extractSafeDirectCoreRecord = (rawVal: unknown): unknown => {
-  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
-    return INVALID_CORE_QUERY_INPUT;
-  }
-  if (hasForbiddenCoreOwnKeys(rawVal)) {
+const extractAndCleanDirectCoreRecord = (
+  rawVal: unknown,
+  documentedKeySet: ReadonlySet<string>,
+): Record<string, unknown> | symbol => {
+  if (
+    !isPlainZeroArgObject(rawVal) ||
+    !isRecord(rawVal) ||
+    hasForbiddenCoreOwnKeys(rawVal)
+  ) {
     return INVALID_CORE_QUERY_INPUT;
   }
   const seen = new WeakSet([rawVal]);
-  for (const [k, child] of Object.entries(rawVal)) {
+  const clean: Record<string, unknown> = {};
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       return INVALID_CORE_QUERY_INPUT;
     }
+    const child = rawVal[k];
+    let safeChild = child;
     if (PARAMS_SLOT_KEYS.has(k)) {
-      if (coerceDirectCoreBindParams(child) === INVALID_CORE_QUERY_INPUT) {
+      const coerced = coerceDirectCoreBindParams(child);
+      if (coerced === INVALID_CORE_QUERY_INPUT) {
         return INVALID_CORE_QUERY_INPUT;
       }
+      safeChild = coerced;
     } else if (hasDirtyCoreDirectValue(child, seen, false)) {
       return INVALID_CORE_QUERY_INPUT;
     }
+    if (documentedKeySet.has(k) && (safeChild === null || safeChild === undefined)) {
+      continue;
+    }
+    Object.defineProperty(clean, k, {
+      value: safeChild,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
-  return copySafePlainDirectRecord(rawVal);
+  return clean;
 };
+
+let cachedReadQueryKeySet: ReadonlySet<string> | undefined;
+let cachedWriteQueryKeySet: ReadonlySet<string> | undefined;
 
 /** Direct MCP preprocessor for `sqlite_read_query` (strict plain object, literal aliases). */
 export const preprocessReadQueryDirectInput = (rawVal: unknown): unknown => {
-  const safe = extractSafeDirectCoreRecord(rawVal);
-  if (!isRecord(safe)) {
-    return safe;
+  cachedReadQueryKeySet ??= new Set(READ_QUERY_DIRECT_KEYS);
+  const clean = extractAndCleanDirectCoreRecord(rawVal, cachedReadQueryKeySet);
+  if (!isRecord(clean)) {
+    return clean;
   }
 
-  const clean = omitNullishDocumentedKeys(safe, READ_QUERY_DIRECT_KEYS);
   resolveDirectAliasGroup(clean, "query", CORE_QUERY_ALIAS_KEYS);
   resolveDirectAliasGroup(clean, "params", CORE_PARAMS_ALIAS_KEYS);
   resolveDirectAliasGroup(clean, "limit", CORE_LIMIT_ALIAS_KEYS);
@@ -385,12 +367,12 @@ export const preprocessReadQueryDirectInput = (rawVal: unknown): unknown => {
 
 /** Direct MCP preprocessor for `sqlite_write_query` (strict plain object, literal aliases). */
 export const preprocessWriteQueryDirectInput = (rawVal: unknown): unknown => {
-  const safe = extractSafeDirectCoreRecord(rawVal);
-  if (!isRecord(safe)) {
-    return safe;
+  cachedWriteQueryKeySet ??= new Set(WRITE_QUERY_DIRECT_KEYS);
+  const clean = extractAndCleanDirectCoreRecord(rawVal, cachedWriteQueryKeySet);
+  if (!isRecord(clean)) {
+    return clean;
   }
 
-  const clean = omitNullishDocumentedKeys(safe, WRITE_QUERY_DIRECT_KEYS);
   resolveDirectAliasGroup(clean, "query", CORE_QUERY_ALIAS_KEYS);
   resolveDirectAliasGroup(clean, "params", CORE_PARAMS_ALIAS_KEYS);
   resolveDirectAliasGroup(

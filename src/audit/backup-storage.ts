@@ -142,6 +142,24 @@ export async function getSnapshotStats(
   }
 }
 
+function collectExpiredOrExcessSnapshots<T extends { mtime: Date }>(
+  fileInfos: readonly T[],
+  maxAgeDays: number,
+  maxCount: number,
+): T[] {
+  const now = Date.now();
+  const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
+  const toDelete: T[] = [];
+  for (const info of fileInfos) {
+    const age = now - info.mtime.getTime();
+    const remainingCount = fileInfos.length - toDelete.length;
+    if (age > maxAgeMs || remainingCount > maxCount) {
+      toDelete.push(info);
+    }
+  }
+  return toDelete;
+}
+
 export async function cleanupSnapshots(
   snapshotDir: string,
   config: BackupConfig,
@@ -180,33 +198,29 @@ export async function cleanupSnapshots(
         a.mtime.getTime() - b.mtime.getTime() || a.name.localeCompare(b.name),
     );
 
-    const now = Date.now();
-    const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-
-    const deleted = await fileInfos.reduce<Promise<number>>(
-      async (prevPromise, info) => {
-        const deletedSoFar = await prevPromise;
-        const age = now - info.mtime.getTime();
-        const overAge = age > maxAgeMs;
-        const overCount = fileInfos.length - deletedSoFar > config.maxCount;
-        if (!overAge && !overCount) {
-          return deletedSoFar;
-        }
-        try {
-          await unlink(info.path);
-          return deletedSoFar + 1;
-        } catch (err: unknown) {
-          const msg = redactString(
-            err instanceof Error ? err.message : String(err),
-          );
-          logger.warning(`Failed to delete expired snapshot: ${msg}`, {
-            module: "AUDIT",
-          });
-          return deletedSoFar;
-        }
-      },
-      Promise.resolve(0),
+    const toDelete = collectExpiredOrExcessSnapshots(
+      fileInfos,
+      config.maxAgeDays,
+      config.maxCount,
     );
+    const settled = await Promise.allSettled(
+      toDelete.map((info) => unlink(info.path)),
+    );
+    let deleted = 0;
+    for (const outcome of settled) {
+      if (outcome.status === "fulfilled") {
+        deleted++;
+      } else {
+        const msg = redactString(
+          outcome.reason instanceof Error
+            ? outcome.reason.message
+            : String(outcome.reason),
+        );
+        logger.warning(`Failed to delete expired snapshot: ${msg}`, {
+          module: "AUDIT",
+        });
+      }
+    }
 
     if (deleted > 0) {
       process.stderr.write(

@@ -9,6 +9,10 @@ import {
   hasAnyDirtyContainerInValue,
   isUnknownArray,
 } from "../primitives.js";
+import {
+  hasForbiddenKeyFast,
+  isTrustedRpcInvocation,
+} from "../../api-binding-helpers.js";
 import { normalizeArrayParamMapping } from "../array-mapping/index.js";
 import { normalizeStringParamMapping } from "../single-param-mapping.js";
 import { normalizeTextSentiment } from "../groups/text/sentiment.js";
@@ -100,7 +104,11 @@ export function handleObjectSingleArg(
   groupName: string | undefined,
   preserveFilter: boolean,
 ): unknown {
-  if (hasAnyDirtyContainerInValue(arg)) {
+  if (
+    isTrustedRpcInvocation()
+      ? hasForbiddenKeyFast(arg)
+      : hasAnyDirtyContainerInValue(arg)
+  ) {
     return arg;
   }
   const preserveSnake = isPreserveSnakeConflictMethod(methodName, scopedKey, groupName);
@@ -108,8 +116,12 @@ export function handleObjectSingleArg(
     ? normalizeVacuumDumpObjectArg(arg)
     : {};
   if (!preserveSnake) {
-    for (const [key, value] of Object.entries(arg)) {
-      const camelKey = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    for (const key in arg) {
+      if (!Object.hasOwn(arg, key)) continue;
+      const value = arg[key];
+      const camelKey = key.includes("_")
+        ? key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
+        : key;
       if (
         FORBIDDEN_PROTOTYPE_KEYS.has(key) ||
         FORBIDDEN_PROTOTYPE_KEYS.has(camelKey)
@@ -126,12 +138,7 @@ export function handleObjectSingleArg(
         ((existing === null || existingIsBlank) && value !== null && value !== undefined && !valueIsBlank) ||
         (key === camelKey && value !== null && value !== undefined && (!valueIsBlank || existing === null || existingIsBlank))
       ) {
-        Object.defineProperty(normalized, camelKey, {
-          value,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
+        normalized[camelKey] = value;
       }
     }
   }

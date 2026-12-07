@@ -16,6 +16,26 @@ import { stripSqlComments } from "../utils/sql-comments.js";
 
 export { stripSqlComments };
 
+/**
+ * [INTENT] Execute an unbounded chunked async step iteratively without
+ * `await` inside a loop (ESLint `no-await-in-loop`) and without pinning
+ * O(N) recursive async closure frames.
+ */
+export function runAsyncChunkLoop(step: () => Promise<boolean>): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const next = (): void => {
+      step().then((shouldContinue) => {
+        if (shouldContinue) {
+          next();
+        } else {
+          resolve();
+        }
+      }, reject);
+    };
+    next();
+  });
+}
+
 function isDate(value: unknown): value is Date {
   return (
     value instanceof Date ||

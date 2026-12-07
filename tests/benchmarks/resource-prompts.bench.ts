@@ -37,6 +37,11 @@ async function setupResourcePromptAdapter(): Promise<{
   await adapter.executeWriteQuery(
     "CREATE INDEX idx_users_status ON users(status)",
   );
+  await adapter.executeWriteQuery(
+    "INSERT INTO users (name, email, status) VALUES ('Alice', 'a@test.com', 'active'), ('Bob', 'b@test.com', 'inactive')",
+  );
+  await adapter.executeWriteQuery("ANALYZE");
+  await adapter.executeWriteQuery("PRAGMA optimize");
 
   const byUri = new Map<string, ResourceDefinition>();
   for (const res of adapter.getResourceDefinitions()) {

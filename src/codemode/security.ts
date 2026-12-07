@@ -148,8 +148,19 @@ export class CodeModeSecurityManager {
       ? code.normalize("NFKC")
       : code;
     const strippedCode = stripJsComments(normalizedCode);
+    const hasBracket = strippedCode.includes("[");
+    const hasDot = strippedCode.includes(".");
 
     for (const pattern of this.config.blockedPatterns) {
+      if (!hasBracket && pattern.source.includes("\\[")) continue;
+      if (
+        !hasDot &&
+        pattern.source.includes("\\.") &&
+        !pattern.source.includes("[") &&
+        !pattern.source.includes("(?<!")
+      ) {
+        continue;
+      }
       if (pattern.test(strippedCode)) {
         errors.push(`Blocked pattern detected: ${pattern.source}`);
         break;

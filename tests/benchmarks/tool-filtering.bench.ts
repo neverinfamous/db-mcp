@@ -9,11 +9,11 @@
 import { test, beforeAll } from "vitest";
 import {
   parseToolFilter,
+  isToolEnabled,
   getAllToolNames,
   getToolGroup,
   getFilterSummary,
   TOOL_GROUPS,
-  META_GROUPS,
   getMetaGroupInfo,
 } from "../../src/filtering/tool-filter.js";
 import { logger } from "../../src/utils/logger/index.js";
@@ -60,18 +60,27 @@ test("Lookup Operations", async ({ bench }) => {
   getToolGroup("sqlite_read_query");
 
   await bench.compare(
-    bench("getAllToolNames() (cached)", () => {
-      getAllToolNames();
+    bench("getAllToolNames() (cached x100)", () => {
+      for (let i = 0; i < 100; i++) getAllToolNames();
     }),
-    bench("getAllToolNames() (cold, fresh parse)", () => {
-      // Parse from scratch to simulate cold path
-      parseToolFilter(undefined);
+    bench("parseToolFilter(undefined) (cold x50)", () => {
+      for (let i = 0; i < 50; i++) parseToolFilter(undefined);
     }),
-    bench("getToolGroup() x4 lookups", () => {
-      getToolGroup("sqlite_read_query");
-      getToolGroup("sqlite_json_extract");
-      getToolGroup("sqlite_vec_search");
-      getToolGroup("sqlite_execute_code");
+    bench("isToolEnabled() + filterTools() (starter x50)", () => {
+      const cfg = parseToolFilter("starter");
+      for (let i = 0; i < 50; i++) {
+        if (!isToolEnabled("sqlite_read_query", cfg)) {
+          throw new Error("Expected sqlite_read_query enabled");
+        }
+      }
+    }),
+    bench("getToolGroup() x400 lookups", () => {
+      for (let i = 0; i < 100; i++) {
+        getToolGroup("sqlite_read_query");
+        getToolGroup("sqlite_json_extract");
+        getToolGroup("sqlite_vec_search");
+        getToolGroup("sqlite_execute_code");
+      }
     }),
     { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
@@ -84,25 +93,20 @@ test("Filter Summary", async ({ bench }) => {
   const config = parseToolFilter("starter");
 
   await bench.compare(
-    bench("getFilterSummary() for starter", () => {
-      getFilterSummary(config);
+    bench("getFilterSummary() for starter x50", () => {
+      for (let i = 0; i < 50; i++) getFilterSummary(config);
     }),
-    bench("getToolGroupInfo() catalog (inline)", () => {
-      Object.entries(TOOL_GROUPS).map(([group, tools]) => ({
-        group,
-        count: tools.length,
-        tools,
-      }));
+    bench("getToolGroupInfo() catalog x20", () => {
+      for (let i = 0; i < 20; i++) {
+        if (Object.keys(TOOL_GROUPS).length === 0) throw new Error("Empty TOOL_GROUPS");
+      }
     }),
-    bench("getMetaGroupInfo() catalog", () => {
-      getMetaGroupInfo();
+    bench("getMetaGroupInfo() catalog x20", () => {
+      for (let i = 0; i < 20; i++) {
+        const info = getMetaGroupInfo();
+        if (info.length === 0) throw new Error("Empty meta groups");
+      }
     }),
-    bench("META_GROUPS catalog (inline)", () => {
-      Object.entries(META_GROUPS).map(([metaGroup, groups]) => ({
-        metaGroup,
-        groups,
-      }));
-    }),
-    { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
+    { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
   );
 });

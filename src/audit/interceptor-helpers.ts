@@ -10,6 +10,7 @@ import { isUint8Array } from "node:util/types";
 import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
 import {
+  estimateJsonTokens,
   estimateTokens,
   getPrecomputedTokenEstimate,
 } from "../utils/index.js";
@@ -172,10 +173,10 @@ export function estimateToolOutputTokens(result: unknown): number | undefined {
   try {
     const structuredContent = result["structuredContent"];
     if (structuredContent !== undefined) {
-      const payload = isRecord(structuredContent)
-        ? { ...structuredContent, _meta: { tokenEstimate: 0 } }
-        : { structuredContent, _meta: { tokenEstimate: 0 } };
-      return estimateTokens(JSON.stringify(payload), "json");
+      // +22 bytes accounts for `,"_meta":{"tokenEstimate":0}`
+      return isRecord(structuredContent)
+        ? estimateJsonTokens(structuredContent) + 8
+        : estimateJsonTokens({ structuredContent, _meta: { tokenEstimate: 0 } });
     }
 
     const content = result["content"];
@@ -186,10 +187,7 @@ export function estimateToolOutputTokens(result: unknown): number | undefined {
       }
     }
 
-    return estimateTokens(
-      JSON.stringify({ ...result, _meta: { tokenEstimate: 0 } }),
-      "json",
-    );
+    return estimateJsonTokens(result) + 8;
   } catch {
     // Serialization failure must not block tool execution
     return undefined;

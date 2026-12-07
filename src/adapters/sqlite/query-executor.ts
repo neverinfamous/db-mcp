@@ -289,11 +289,15 @@ export function executeRead(
         });
       }
 
-      const columns: ColumnInfo[] = stmt.getColumnNames().map((name) => ({
-        name,
-        type: "unknown",
-      }));
       const rows = collectStatementRows(stmt);
+      const colNames = stmt.getColumnNames();
+      const columns: ColumnInfo[] = new Array<ColumnInfo>(colNames.length);
+      for (let i = 0; i < colNames.length; i++) {
+        const name = colNames[i];
+        if (name !== undefined) {
+          columns[i] = { name, type: "unknown" };
+        }
+      }
 
       return Promise.resolve({
         rows,
@@ -327,7 +331,8 @@ export function executeWrite(
     const stmt = db.prepare(sql, normalizedParams);
 
     try {
-      if (RETURNING_REGEX.test(sql)) {
+      const hasReturning = RETURNING_REGEX.test(sql);
+      if (hasReturning) {
         if (stmt.step()) {
           rows = collectStatementRows(stmt, 50);
         }
@@ -335,7 +340,7 @@ export function executeWrite(
         stmt.step();
       }
 
-      if (INSERT_REGEX.test(sql) && !RETURNING_REGEX.test(sql)) {
+      if (!hasReturning && INSERT_REGEX.test(sql)) {
         lastInsertId = readLastInsertId(db);
       }
     } finally {

@@ -203,7 +203,15 @@ export async function listTables(
     parseTableMetadataRow(row, safeTables, virtualTables, tableMap);
   }
 
-  await populateTableBatchColumns(adapter, safeTables, tableMap, false);
+  const tableBatches: string[][] = [];
+  for (let i = 0; i < safeTables.length; i += 500) {
+    tableBatches.push(safeTables.slice(i, i + 500));
+  }
+  await Promise.all(
+    tableBatches.map((batch) =>
+      populateTableBatchColumns(adapter, batch, tableMap, false),
+    ),
+  );
   await populateVirtualTableBatches(adapter, virtualTables, tableMap);
 
   return Array.from(tableMap.values());

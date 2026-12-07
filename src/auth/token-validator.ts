@@ -19,7 +19,11 @@ import {
 } from "./errors.js";
 import { parseScopes } from "./scopes/index.js";
 import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
-import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
+import {
+  createModuleLogger,
+  ERROR_CODES,
+  logger as rootLogger,
+} from "../utils/logger/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 
 const logger = createModuleLogger("AUTH");
@@ -115,12 +119,14 @@ export class TokenValidator {
       // Extract and normalize claims
       const claims = this.extractClaims(payload);
 
-      logger.debug(`Token validated for subject: ${claims.sub}`, {
-        code: "AUTH_TOKEN_VALID",
-        sub: claims.sub,
-        scopes: claims.scopes.length,
-        exp: new Date(claims.exp * 1000).toISOString(),
-      });
+      if (rootLogger.isLevelEnabled("debug")) {
+        logger.debug(`Token validated for subject: ${claims.sub}`, {
+          code: "AUTH_TOKEN_VALID",
+          sub: claims.sub,
+          scopes: claims.scopes.length,
+          exp: new Date(claims.exp * 1000).toISOString(),
+        });
+      }
 
       return {
         valid: true,

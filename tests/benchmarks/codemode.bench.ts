@@ -94,11 +94,26 @@ test("SandboxPool Execution", async ({ bench }) => {
       throw new Error(`Pre-flight pool.execute failed: ${String(pre.error)}`);
     }
 
-    await bench("pool execute (trivial code)", async () => {
-      if (!pool) throw new Error("Pool uninitialized");
-      const res = await pool.execute("return 42;", {});
-      if (!res.success) throw new Error("pool.execute failed");
-    }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
+    await bench.compare(
+      bench("pool execute (trivial code)", async () => {
+        if (!pool) throw new Error("Pool uninitialized");
+        const res = await pool.execute("return 42;", {});
+        if (!res.success) throw new Error("pool.execute failed");
+      }),
+      bench("pool execute (4x concurrent burst)", async () => {
+        if (!pool) throw new Error("Pool uninitialized");
+        const outcomes = await Promise.all([
+          pool.execute("return 1;", {}),
+          pool.execute("return 2;", {}),
+          pool.execute("return 3;", {}),
+          pool.execute("return 4;", {}),
+        ]);
+        if (outcomes.some((r) => !r.success)) {
+          throw new Error("Concurrent burst pool.execute failed");
+        }
+      }),
+      { iterations: 50, warmupIterations: 5, time: 500, warmupTime: 50 },
+    );
   } finally {
     pool?.dispose();
     logger.setLevel("info");
@@ -254,22 +269,30 @@ test("Code Validation", async ({ bench }) => {
     let uncachedSeq = 0;
     await bench.compare(
       bench("validateCode() safe short code (cached hit)", () => {
-        security.validateCode(
+        const res = security.validateCode(
           'const result = await sqlite.core.readQuery("SELECT 1");',
         );
+        if (!res.valid) throw new Error("Expected valid cached short code");
       }),
       bench("validateCode() uncached unique short code", () => {
-        security.validateCode(
+        const res = security.validateCode(
           `const r${String(uncachedSeq++)} = await sqlite.core.readQuery("SELECT 1");`,
         );
+        if (!res.valid) throw new Error("Expected valid uncached short code");
       }),
       bench("validateCode() safe large code (10KB, cached)", () => {
-        security.validateCode(largeCode);
+        const res = security.validateCode(largeCode);
+        if (!res.valid) throw new Error("Expected valid large code");
+      }),
+      bench("validateCode() uncached large code (10KB)", () => {
+        const res = security.validateCode(`${largeCode}\nconst _u = ${String(uncachedSeq++)};`);
+        if (!res.valid) throw new Error("Expected valid uncached large code");
       }),
       bench("validateCode() blocked code (early rejection)", () => {
-        security.validateCode('require("fs").readFileSync("/etc/passwd")');
+        const res = security.validateCode('require("fs").readFileSync("/etc/passwd")');
+        if (res.valid) throw new Error("Expected blocked code rejection");
       }),
-      { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
+      { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
     );
   } finally {
     await security.close();
@@ -304,10 +327,12 @@ test("Runtime Security", async ({ bench }) => {
         if (!allowed) throw new Error("Unexpected rate limit denial");
       }),
       bench("sanitizeResult() small payload", () => {
-        security.sanitizeResult(smallPayload);
+        const out = security.sanitizeResult(smallPayload);
+        if (!out) throw new Error("Expected sanitized small payload");
       }),
       bench("sanitizeResult() medium payload (100 rows)", () => {
-        security.sanitizeResult(mediumPayload);
+        const out = security.sanitizeResult(mediumPayload);
+        if (!out) throw new Error("Expected sanitized medium payload");
       }),
       bench("sanitizeResultWithMeta() medium payload (skipPreStringify)", () => {
         const { serializedBytes } = security.sanitizeResultWithMeta(

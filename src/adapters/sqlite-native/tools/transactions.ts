@@ -153,8 +153,7 @@ function createTransactionStatusTool(
         validationSchema.parse(
           params === undefined ? {} : params,
         );
-        const db = adapter.getDatabase();
-        const active = db.inTransaction;
+        const active = adapter.isInTransaction();
 
         return Promise.resolve({
           success: true,

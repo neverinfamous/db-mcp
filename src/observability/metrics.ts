@@ -313,6 +313,34 @@ export class MetricsRegistry {
     return metric;
   }
 
+  private readonly otelAttrsByTool = new Map<
+    string,
+    {
+      readonly base: { readonly tool: string };
+      readonly input: { readonly tool: string; readonly "token.type": "input" };
+      readonly output: { readonly tool: string; readonly "token.type": "output" };
+    }
+  >();
+
+  private getOtelAttrs(toolName: string): {
+    readonly base: { readonly tool: string };
+    readonly input: { readonly tool: string; readonly "token.type": "input" };
+    readonly output: { readonly tool: string; readonly "token.type": "output" };
+  } {
+    let entry = this.otelAttrsByTool.get(toolName);
+    if (entry === undefined) {
+      entry = {
+        base: { tool: toolName },
+        input: { tool: toolName, "token.type": "input" },
+        output: { tool: toolName, "token.type": "output" },
+      };
+      if (this.otelAttrsByTool.size < 512) {
+        this.otelAttrsByTool.set(toolName, entry);
+      }
+    }
+    return entry;
+  }
+
   recordToolCall(
     toolName: string,
     durationMs: number,
@@ -324,19 +352,14 @@ export class MetricsRegistry {
     metric.record(durationMs, success, inputTokens, outputTokens);
 
     // OTel dual-write (no-ops without a MeterProvider)
-    this.otelRequestDuration.record(durationMs / 1000, { tool: toolName });
-    this.otelRequestCount.add(1, { tool: toolName });
+    const attrs = this.getOtelAttrs(toolName);
+    this.otelRequestDuration.record(durationMs / 1000, attrs.base);
+    this.otelRequestCount.add(1, attrs.base);
     if (inputTokens > 0) {
-      this.otelTokenUsage.add(inputTokens, {
-        tool: toolName,
-        "token.type": "input",
-      });
+      this.otelTokenUsage.add(inputTokens, attrs.input);
     }
     if (outputTokens > 0) {
-      this.otelTokenUsage.add(outputTokens, {
-        tool: toolName,
-        "token.type": "output",
-      });
+      this.otelTokenUsage.add(outputTokens, attrs.output);
     }
   }
 
