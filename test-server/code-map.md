@@ -553,7 +553,7 @@ catch (error) {
 | Spec File                                      | Coverage                                                                                                                                                   |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `zod-sweep.spec.ts`                            | Zod validation sweep — every WASM tool called with `{}`                                                                                                    |
-| `zod-sweep-native.spec.ts`                     | Zod validation sweep — 20 native-only tools (FTS5, window, transactions, SpatiaLite)                                                                       |
+| `zod-sweep-native.spec.ts`                     | Zod validation sweep — 20 native-only tools (FTS5, transactions, SpatiaLite)                                                                               |
 | `errors.spec.ts`                               | Basic error path tests                                                                                                                                     |
 | `errors-extended.spec.ts`                      | Per-group domain error paths                                                                                                                               |
 | `errors-native.spec.ts`                        | Native-only error paths (20 tests)                                                                                                                         |
