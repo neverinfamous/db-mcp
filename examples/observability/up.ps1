@@ -2,7 +2,7 @@
 # On WSL2 docker-ce the Windows host is reachable at the WSL default gateway, which can
 # change after every WSL restart. This script re-reads it and passes it to `docker compose`
 # as the WINDOWS_HOST_IP environment variable (nothing is written to disk), then
-# (re)creates the stack so Prometheus can scrape the host db-mcp listener on :3130.
+# (re)creates the stack so Prometheus can scrape the host db-mcp listeners on :3130 (native) and :3121 (wasm).
 #
 # Usage (from any directory):  .\examples\observability\up.ps1 [-Build]
 param([switch]$Build)

@@ -47,7 +47,11 @@ import {
   AuditSearchSchema,
   ServerConfigSchema,
 } from "../../src/adapters/sqlite/schemas/admin.js";
-import { redactObject, redactString } from "../../src/utils/redaction.js";
+import {
+  redactObject,
+  redactRecord,
+  redactString,
+} from "../../src/utils/redaction.js";
 
 type RegisteredToolHandler = (
   args?: unknown,
@@ -1316,6 +1320,46 @@ describe("Audit Backup Tool Hardening", () => {
       expect(() =>
         validateDdl("CREATE TRIGGER tr AFTER INSERT ON 'other'.tbl BEGIN SELECT 1; END"),
       ).toThrow(/target a specific database/);
+    });
+
+    it("enforces cycle and node-budget caps in redactPayloadStrings and redactRecord", () => {
+      const cyclic: Record<string, unknown> = {
+        secret: "hide-me",
+        items: [] as unknown[],
+      };
+      cyclic["self"] = cyclic;
+      (cyclic["items"] as unknown[]).push(cyclic);
+
+      const cyclicOut = redactPayloadStrings(cyclic) as Record<string, unknown>;
+      expect(cyclicOut["secret"]).toBe("[REDACTED]");
+      expect(cyclicOut["self"]).toBe("[Circular]");
+      expect(cyclicOut["items"]).toEqual(["[Circular]"]);
+
+      const wideObj = { a: "1", b: "2", c: "3", d: "4" };
+      const tightBudget = { remaining: 3 };
+      const truncatedPayload = redactPayloadStrings(
+        wideObj,
+        0,
+        undefined,
+        new WeakSet(),
+        tightBudget,
+      ) as Record<string, unknown>;
+      expect(truncatedPayload["__truncated__"]).toBe("[REDACTED_BUDGET]");
+      expect(Object.keys(truncatedPayload)).not.toContain("d");
+
+      const sensitiveWide = { token: "a", secret: "b", password: "c", apiKey: "d" };
+      const recordBudget = { remaining: 2 };
+      const truncatedRecord = redactRecord(
+        sensitiveWide,
+        0,
+        15,
+        new WeakSet(),
+        recordBudget,
+      );
+      expect(truncatedRecord["token"]).toBe("[REDACTED]");
+      expect(truncatedRecord["secret"]).toBe("[REDACTED]");
+      expect(truncatedRecord["__truncated__"]).toBe("[REDACTED_BUDGET]");
+      expect(Object.keys(truncatedRecord)).not.toContain("apiKey");
     });
   });
 });
