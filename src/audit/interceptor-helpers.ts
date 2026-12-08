@@ -260,6 +260,51 @@ function scrubStringValue(value: string, forceSql: boolean): string {
   return redactString(scrubbed);
 }
 
+function redactSensitiveRecord(
+  value: object,
+  depth: number,
+  seen: WeakSet<object>,
+  budget: { remaining: number },
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (budget.remaining <= 0) {
+      result["__truncated__"] = "[REDACTED_BUDGET]";
+      break;
+    }
+    budget.remaining -= 1;
+    const val: unknown = Reflect.get(value, key);
+    let safeValue: unknown;
+    if (SENSITIVE_KEY_REGEX.test(key)) {
+      safeValue = "[REDACTED]";
+    } else if (typeof val === "object" && val !== null) {
+      safeValue = redactSensitiveKeys(val, depth + 1, seen, budget);
+    } else if (typeof val === "bigint") {
+      safeValue = val.toString();
+    } else if (typeof val === "string") {
+      const lowerKey = key.toLowerCase();
+      safeValue = scrubStringValue(
+        val,
+        lowerKey === "sql" || lowerKey === "query",
+      );
+    } else {
+      safeValue = val;
+    }
+    if (key === "__proto__") {
+      Object.defineProperty(result, key, {
+        value: safeValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else {
+      result[key] = safeValue;
+    }
+  }
+  return result;
+}
+
 /**
  * Recursively redact sensitive keys from args before logging.
  * Returns a new object with sensitive values replaced by '[REDACTED]'.
@@ -297,48 +342,18 @@ export function redactSensitiveKeys(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) =>
-        redactSensitiveKeys(item, depth + 1, seen, budget),
-      );
+      const out: unknown[] = [];
+      for (const item of value) {
+        if (budget.remaining <= 0) {
+          out.push("[REDACTED_BUDGET]");
+          break;
+        }
+        out.push(redactSensitiveKeys(item, depth + 1, seen, budget));
+      }
+      return out;
     }
 
-    const result: Record<string, unknown> = {};
-    for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue;
-      if (budget.remaining <= 0) {
-        result["__truncated__"] = "[REDACTED_BUDGET]";
-        break;
-      }
-      budget.remaining -= 1;
-      const val: unknown = Reflect.get(value, key);
-      let safeValue: unknown;
-      if (SENSITIVE_KEY_REGEX.test(key)) {
-        safeValue = "[REDACTED]";
-      } else if (typeof val === "object" && val !== null) {
-        safeValue = redactSensitiveKeys(val, depth + 1, seen, budget);
-      } else if (typeof val === "bigint") {
-        safeValue = val.toString();
-      } else if (typeof val === "string") {
-        const lowerKey = key.toLowerCase();
-        safeValue = scrubStringValue(
-          val,
-          lowerKey === "sql" || lowerKey === "query",
-        );
-      } else {
-        safeValue = val;
-      }
-      if (key === "__proto__") {
-        Object.defineProperty(result, key, {
-          value: safeValue,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      } else {
-        result[key] = safeValue;
-      }
-    }
-    return result;
+    return redactSensitiveRecord(value, depth, seen, budget);
   } finally {
     seen.delete(value);
   }

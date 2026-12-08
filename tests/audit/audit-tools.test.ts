@@ -1367,6 +1367,16 @@ describe("Audit Backup Tool Hardening", () => {
         Record<string, unknown>
       >;
       expect(deepOut["level1"]?.["count"]).toBe("42");
+
+      const hugeArray = ["a", "b", "c", "d"];
+      const arrBudget = { remaining: 2 };
+      const arrOut = redactSensitiveKeys(
+        hugeArray,
+        0,
+        new WeakSet(),
+        arrBudget,
+      ) as unknown[];
+      expect(arrOut).toEqual(["a", "[REDACTED_BUDGET]"]);
     });
   });
 });
