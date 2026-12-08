@@ -36,15 +36,23 @@ export interface CapturedDdl {
   objectType?: string | undefined;
 }
 
+export type SnapshotObjectType = "table" | "view" | "index";
+
 export async function buildDdl(
   objectName: string,
   adapter: SnapshotQueryAdapter,
+  expectedType?: SnapshotObjectType,
 ): Promise<CapturedDdl> {
   try {
-    const result = await adapter.executeQuery(
-      "SELECT type, sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
-      [objectName],
-    );
+    const result = expectedType
+      ? await adapter.executeQuery(
+          "SELECT type, sql FROM sqlite_master WHERE name = ? AND type = ? LIMIT 1",
+          [objectName, expectedType],
+        )
+      : await adapter.executeQuery(
+          "SELECT type, sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
+          [objectName],
+        );
     if (result.rows && result.rows.length > 0) {
       const row = result.rows[0];
       const objectType =

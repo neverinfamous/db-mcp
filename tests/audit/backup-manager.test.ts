@@ -709,7 +709,7 @@ describe("BackupManager", () => {
       "req-trigger-shadow",
       mockAdapter,
     );
-    expect(seenSql.some((s) => s.includes("type IN ('table', 'view', 'index')"))).toBe(true);
+    expect(seenSql.some((s) => s.includes("AND type = ?"))).toBe(true);
     expect(seenSql.some((s) => s.includes("type = 'table'"))).toBe(true);
   });
 
@@ -798,5 +798,50 @@ describe("BackupManager", () => {
     });
     vi.mocked(fs.readdir).mockRejectedValueOnce(eacces);
     await expect(manager.listSnapshots()).rejects.toThrow(/EACCES/);
+  });
+
+  it("filters sqlite_master by expected object type so same-named tables do not shadow indexes", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+
+    const mockAdapter: SnapshotQueryAdapter = {
+      executeQuery: async (sql: string, params?: unknown[]) => {
+        if (sql.includes("AND type = ?") && params?.[1] === "index") {
+          return {
+            rows: [
+              {
+                type: "index",
+                sql: "CREATE INDEX shared_name ON items(id)",
+              },
+            ],
+          };
+        }
+        return {
+          rows: [
+            {
+              type: "table",
+              sql: "CREATE TABLE shared_name (id INT)",
+            },
+          ],
+        };
+      },
+    };
+
+    let writtenJson = "";
+    vi.mocked(fs.writeFile).mockImplementation(async (_p, data) => {
+      writtenJson = data.toString();
+    });
+
+    await manager.createSnapshot(
+      "sqlite_drop_index",
+      { indexName: "shared_name" },
+      "req-same-name",
+      mockAdapter,
+    );
+
+    expect(writtenJson).toContain("CREATE INDEX shared_name ON items(id)");
+    expect(writtenJson).not.toContain("CREATE TABLE shared_name");
   });
 });

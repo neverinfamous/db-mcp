@@ -33,7 +33,12 @@ import type {
   SnapshotMetadata,
   SnapshotContent,
 } from "./types.js";
-import { buildDdl, captureVolumeMetadata, captureTableData } from "./backup-capture.js";
+import {
+  buildDdl,
+  captureVolumeMetadata,
+  captureTableData,
+  type SnapshotObjectType,
+} from "./backup-capture.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
 import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, listSnapshotFiles } from "./backup-storage.js";
@@ -44,12 +49,20 @@ import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, 
  *
  * Tools not in this map are audited but don't trigger snapshots.
  */
-const SNAPSHOT_TOOL_ARGS: Record<string, { readonly targetKeys: readonly string[] }> = {
+const SNAPSHOT_TOOL_ARGS: Record<
+  string,
+  {
+    readonly targetKeys: readonly string[];
+    readonly expectedType?: SnapshotObjectType;
+  }
+> = {
   sqlite_drop_table: {
     targetKeys: ["table", "tableName", "table_name", "name", "tbl"],
+    expectedType: "table",
   },
   sqlite_drop_index: {
     targetKeys: ["indexName", "index_name", "index", "name"],
+    expectedType: "index",
   },
   sqlite_drop_view: {
     targetKeys: [
@@ -62,6 +75,7 @@ const SNAPSHOT_TOOL_ARGS: Record<string, { readonly targetKeys: readonly string[
       "table",
       "tbl",
     ],
+    expectedType: "view",
   },
   sqlite_create_csv_table: {
     targetKeys: [
@@ -75,6 +89,7 @@ const SNAPSHOT_TOOL_ARGS: Record<string, { readonly targetKeys: readonly string[
       "virtual_table",
       "target",
     ],
+    expectedType: "table",
   },
   sqlite_backup: {
     targetKeys: [
@@ -276,7 +291,8 @@ export class BackupManager {
       );
     }
 
-    const { ddl, objectType } = await buildDdl(target, adapter);
+    const expectedType = SNAPSHOT_TOOL_ARGS[toolName]?.expectedType;
+    const { ddl, objectType } = await buildDdl(target, adapter, expectedType);
     const [{ rowCount }, { data, dataSkipped, dataSkippedReason }] =
       await Promise.all([
         captureVolumeMetadata(target, adapter, objectType),
