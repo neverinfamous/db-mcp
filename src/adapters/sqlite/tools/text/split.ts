@@ -34,6 +34,8 @@ import {
 } from "./helpers.js";
 import { resolveRegexTarget } from "./regex-target.js";
 
+const UTF8_DECODER = new TextDecoder();
+
 function decodeSplitCellText(rawValue: unknown): string | null {
   if (rawValue === null || rawValue === undefined) {
     return null;
@@ -49,7 +51,7 @@ function decodeSplitCellText(rawValue: unknown): string | null {
   ) {
     const slice =
       rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-    return new TextDecoder().decode(slice);
+    return UTF8_DECODER.decode(slice);
   }
   if (typeof rawValue === "object") {
     try {

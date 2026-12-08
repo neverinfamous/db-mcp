@@ -240,6 +240,8 @@ async function resolveCaseTarget(
   }
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 function formatCaseTransformedValue(
   rawTransformed: unknown,
   normalizedMode: string,
@@ -253,7 +255,7 @@ function formatCaseTransformedValue(
       rawTransformed.length > 300000
         ? rawTransformed.subarray(0, 300000)
         : rawTransformed;
-    textVal = new TextDecoder().decode(slice);
+    textVal = UTF8_DECODER.decode(slice);
   } else if (typeof rawTransformed === "string") {
     textVal = rawTransformed;
   } else if (typeof rawTransformed === "object") {

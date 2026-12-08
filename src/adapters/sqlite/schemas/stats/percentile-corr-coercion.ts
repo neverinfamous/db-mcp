@@ -114,8 +114,10 @@ export const coerceCorrelationColumnsField = (val: unknown): unknown => {
   return val;
 };
 
+const UTF8_DECODER = new TextDecoder();
+
 const parseUint8PercentileJson = (bytes: Uint8Array): unknown[] | undefined => {
-  const text = new TextDecoder().decode(bytes).trim();
+  const text = UTF8_DECODER.decode(bytes).trim();
   if (!text.startsWith("[") || !text.endsWith("]")) return undefined;
   try {
     const parsed: unknown = JSON.parse(text);

@@ -57,10 +57,12 @@ const isUint8IdView = (v: unknown): v is Uint8Array =>
   v instanceof Uint8Array ||
   Object.prototype.toString.call(v) === "[object Uint8Array]";
 
+const UTF8_DECODER = new TextDecoder();
+
 const coerceUint8DeleteIds = (bytes: Uint8Array): unknown[] => {
   if (bytes.byteLength >= 2) {
     try {
-      const str = new TextDecoder().decode(bytes).trim();
+      const str = UTF8_DECODER.decode(bytes).trim();
       if (str.startsWith("[") && str.endsWith("]")) {
         const parsed = coerceDeleteIds(str);
         if (Array.isArray(parsed)) return parsed as unknown[];

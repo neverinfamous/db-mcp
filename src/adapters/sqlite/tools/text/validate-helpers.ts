@@ -50,6 +50,8 @@ function pickInternalAlias(
   return candidate;
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 export function decodeCellText(
   rawValue: unknown,
   jsonIndent?: number,
@@ -63,7 +65,7 @@ export function decodeCellText(
   if (rawValue instanceof Uint8Array) {
     const slice =
       rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
-    return new TextDecoder().decode(slice);
+    return UTF8_DECODER.decode(slice);
   }
   if (typeof rawValue === "object") {
     try {

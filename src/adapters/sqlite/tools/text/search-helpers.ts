@@ -30,7 +30,9 @@ export interface PhoneticMatchEntry {
   row?: Record<string, unknown>;
 }
 
-export function normalizeSearchCellValue(rawValue: unknown): string {
+export const UTF8_DECODER = new TextDecoder();
+
+function normalizeSearchCellValue(rawValue: unknown): string {
   let value = "";
   if (typeof rawValue === "string") {
     value = rawValue;
@@ -48,7 +50,7 @@ export function normalizeSearchCellValue(rawValue: unknown): string {
       try {
         const slice =
           rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
-        value = new TextDecoder().decode(slice);
+        value = UTF8_DECODER.decode(slice);
       } catch {
         value = "";
       }

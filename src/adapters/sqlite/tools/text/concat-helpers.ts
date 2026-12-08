@@ -253,6 +253,8 @@ export async function resolveConcatTargetAndCols(
   }
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 function formatConcatCellValue(val: unknown): string | undefined {
   if (val === null || val === undefined) {
     return undefined;
@@ -265,7 +267,7 @@ function formatConcatCellValue(val: unknown): string | undefined {
     (typeof Buffer !== "undefined" && Buffer.isBuffer(val))
   ) {
     const slice = val.length > 300000 ? val.subarray(0, 300000) : val;
-    strVal = new TextDecoder().decode(slice);
+    strVal = UTF8_DECODER.decode(slice);
   } else if (typeof val === "object") {
     try {
       strVal = stringifyWithBigInt(val, 2);

@@ -272,6 +272,8 @@ function parseCommaDelimitedVector(
   return nums;
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 function parseBinaryBufferVector(
   value: ArrayBuffer | ArrayBufferView,
 ): number[] | undefined {
@@ -282,8 +284,8 @@ function parseBinaryBufferVector(
   try {
     str =
       bytes.byteLength > 10 * 1024 * 1024
-        ? new TextDecoder().decode(bytes.subarray(0, 1024))
-        : new TextDecoder().decode(bytes);
+        ? UTF8_DECODER.decode(bytes.subarray(0, 1024))
+        : UTF8_DECODER.decode(bytes);
     const parsed: unknown = JSON.parse(str);
     if (Array.isArray(parsed)) {
       return parsed.map(strictNum);
