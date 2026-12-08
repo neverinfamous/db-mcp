@@ -107,9 +107,13 @@ export function hasDeepDirtyRegexValue(
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
     try {
-      return Object.values(val).some((child) =>
-        hasDeepDirtyRegexValue(child, allowContainers, seen),
-      );
+      for (const k in val) {
+        if (!Object.hasOwn(val, k)) continue;
+        if (hasDeepDirtyRegexValue(val[k], allowContainers, seen)) {
+          return true;
+        }
+      }
+      return false;
     } finally {
       seen.delete(val);
     }

@@ -122,9 +122,14 @@ export const hasDeepDirtyOrProto = (
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
-    const bad = Object.values(val).some((child) =>
-      hasDeepDirtyOrProto(child, allowBinaryOrDate, seen),
-    );
+    let bad = false;
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (hasDeepDirtyOrProto(val[k], allowBinaryOrDate, seen)) {
+        bad = true;
+        break;
+      }
+    }
     seen.delete(val);
     return bad;
   }

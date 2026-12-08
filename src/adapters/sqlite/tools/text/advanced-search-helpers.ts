@@ -6,6 +6,7 @@
  */
 
 import { extractRowId, truncateSurrogateSafe } from "./helpers.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import { levenshtein, soundex } from "./formatting.js";
 
 export interface AdvancedSearchMatch {
@@ -61,11 +62,7 @@ function decodeAdvancedCellText(rawValue: unknown): string {
     }
   } else if (rawValue !== null && rawValue !== undefined && typeof rawValue === "object") {
     try {
-      text = JSON.stringify(
-        rawValue,
-        (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-        2,
-      );
+      text = stringifyWithBigInt(rawValue, 2);
     } catch {
       text = "";
     }

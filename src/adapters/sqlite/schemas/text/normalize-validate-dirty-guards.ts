@@ -99,14 +99,20 @@ function hasDisallowedMapOrRecordValue(
   }
   seen.add(val);
   try {
-    return Object.entries(val).some(([key, entryVal]) =>
-      hasDisallowedObjectValue(
-        entryVal,
-        allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(key),
-        false,
-        seen,
-      ),
-    );
+    for (const key in val) {
+      if (!Object.hasOwn(val, key)) continue;
+      if (
+        hasDisallowedObjectValue(
+          val[key],
+          allowRegExp && VALIDATE_REGEX_SLOT_KEYS.has(key),
+          false,
+          seen,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
   } finally {
     seen.delete(val);
   }

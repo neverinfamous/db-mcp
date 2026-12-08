@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import { levenshtein } from "./formatting.js";
 import {
   buildRegexSelectSql,
@@ -53,11 +54,7 @@ export function normalizeSearchCellValue(rawValue: unknown): string {
       }
     } else if (typeof rawValue === "object") {
       try {
-        value = JSON.stringify(
-          rawValue,
-          (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-          2,
-        );
+        value = stringifyWithBigInt(rawValue, 2);
       } catch {
         value = "";
       }

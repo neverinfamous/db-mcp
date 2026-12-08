@@ -1,3 +1,4 @@
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import {
   validateColumnExists,
   getTableColumnSet,
@@ -208,9 +209,7 @@ function decodeSentimentCellValue(rawOriginal: unknown): string {
   }
   if (typeof rawOriginal === "object") {
     try {
-      return JSON.stringify(rawOriginal, (_: string, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
+      return stringifyWithBigInt(rawOriginal);
     } catch {
       return "";
     }

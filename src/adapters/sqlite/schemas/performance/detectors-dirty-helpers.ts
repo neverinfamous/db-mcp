@@ -136,11 +136,17 @@ export const hasDeepDirtyRiskValue = (
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
-    const dirty = Object.entries(val).some(
-      ([k, v]) =>
+    let dirty = false;
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (
         FORBIDDEN_RISK_OWN_KEYS.has(k) ||
-        hasDeepDirtyRiskValue(v, allowCodeModeContainers, seen),
-    );
+        hasDeepDirtyRiskValue(val[k], allowCodeModeContainers, seen)
+      ) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }

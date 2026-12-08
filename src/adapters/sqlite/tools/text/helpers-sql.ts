@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import {
   quoteSingleIdentifier,
   unquoteIdentifier,
@@ -325,12 +326,7 @@ export function extractCellStringValues(
     }
     if (typeof rawValue === "object") {
       try {
-        return JSON.stringify(
-          rawValue,
-          (_: string, v: unknown) =>
-            typeof v === "bigint" ? v.toString() : v,
-          2,
-        );
+        return stringifyWithBigInt(rawValue, 2);
       } catch {
         return "[unserializable]";
       }

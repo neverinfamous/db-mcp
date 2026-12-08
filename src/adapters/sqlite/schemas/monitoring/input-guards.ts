@@ -150,9 +150,14 @@ export const hasDeepDirtyMonitoringValue = (
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
-    const dirty = Object.values(val).some((child) =>
-      hasDeepDirtyMonitoringValue(child, seen),
-    );
+    let dirty = false;
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (hasDeepDirtyMonitoringValue(val[k], seen)) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }

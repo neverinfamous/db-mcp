@@ -7,6 +7,7 @@
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import type { WhereCondition } from "../../../../utils/where-clause.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
@@ -66,12 +67,7 @@ export function decodeCellText(
   }
   if (typeof rawValue === "object") {
     try {
-      return JSON.stringify(
-        rawValue,
-        (_: string, v: unknown): unknown =>
-          typeof v === "bigint" ? v.toString() : v,
-        jsonIndent,
-      );
+      return stringifyWithBigInt(rawValue, jsonIndent);
     } catch {
       return "[unserializable]";
     }

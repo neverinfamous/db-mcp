@@ -389,10 +389,17 @@ export const isSafeCodeModeMergePayload = (
     return false;
   }
   seen.add(val);
-  const ok = Object.entries(val).every(
-    ([k, child]) =>
-      !FORBIDDEN_CORE_OWN_KEYS.has(k) && isSafeCodeModeMergePayload(child, seen),
-  );
+  let ok = true;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      !isSafeCodeModeMergePayload(val[k], seen)
+    ) {
+      ok = false;
+      break;
+    }
+  }
   seen.delete(val);
   return ok;
 };

@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import {
   parseTableReference,
   unquoteIdentifier,
@@ -267,11 +268,7 @@ function formatConcatCellValue(val: unknown): string | undefined {
     strVal = new TextDecoder().decode(slice);
   } else if (typeof val === "object") {
     try {
-      strVal = JSON.stringify(
-        val,
-        (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-        2,
-      );
+      strVal = stringifyWithBigInt(val, 2);
     } catch {
       strVal = "[unserializable]";
     }

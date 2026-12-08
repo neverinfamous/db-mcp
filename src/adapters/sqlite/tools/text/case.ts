@@ -5,6 +5,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -257,9 +258,7 @@ function formatCaseTransformedValue(
     textVal = rawTransformed;
   } else if (typeof rawTransformed === "object") {
     try {
-      textVal = JSON.stringify(rawTransformed, (_: string, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
+      textVal = stringifyWithBigInt(rawTransformed);
     } catch {
       textVal = "[unserializable]";
     }

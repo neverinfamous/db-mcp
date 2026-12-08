@@ -65,9 +65,14 @@ export const hasSparseArrayDeep = (
     return false;
   }
   seen.add(val);
-  const bad = Object.values(val).some((child) =>
-    hasSparseArrayDeep(child, seen),
-  );
+  let bad = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (hasSparseArrayDeep(val[k], seen)) {
+      bad = true;
+      break;
+    }
+  }
   seen.delete(val);
   return bad;
 };
@@ -178,11 +183,18 @@ export const isSafeDirectJsonPayload = (
     return false;
   }
   seen.add(val);
-  const ok = Object.entries(val).every(
-    ([k, child]) =>
-      !FORBIDDEN_CORE_OWN_KEYS.has(k) &&
-      (child === undefined || isSafeDirectJsonPayload(child, seen)),
-  );
+  let ok = true;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    const child = val[k];
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      (child !== undefined && !isSafeDirectJsonPayload(child, seen))
+    ) {
+      ok = false;
+      break;
+    }
+  }
   seen.delete(val);
   return ok;
 };
@@ -202,12 +214,19 @@ export const isSafeDirectOtherColumns = (
     return false;
   }
   seen.add(val);
-  const ok = Object.entries(val).every(
-    ([k, child]) =>
-      !FORBIDDEN_CORE_OWN_KEYS.has(k) &&
-      !hasDirtyCoreDirectValue(child, seen, true) &&
-      !hasSparseArrayDeep(child, new WeakSet()),
-  );
+  let ok = true;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    const child = val[k];
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      hasDirtyCoreDirectValue(child, seen, true) ||
+      hasSparseArrayDeep(child, new WeakSet())
+    ) {
+      ok = false;
+      break;
+    }
+  }
   seen.delete(val);
   return ok;
 };

@@ -151,9 +151,16 @@ export function hasDirtyAdminValue(
     return true;
   }
   seen.add(val);
-  const dirty = Object.values(val).some((child) =>
-    hasDirtyAdminValue(child, seen, allowCleanContainers, allowBigInt),
-  );
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
+      hasDirtyAdminValue(val[k], seen, allowCleanContainers, allowBigInt)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return dirty;
 }
