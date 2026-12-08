@@ -124,36 +124,22 @@ async function resolveAndValidateBatchTarget(
   return { ok: true, target };
 }
 
-async function checkReplaceOnVersionedTable(
-  adapter: SqliteAdapter,
+function checkReplaceOnVersionedTable(
   tableInput: string,
-  table: string,
-  schema: string,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const pragmaCheck = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
-      [table, schema],
+  existingCols: ReadonlyMap<string, string>,
+): Record<string, unknown> | null {
+  if (existingCols.has("_version")) {
+    return batchError(
+      new ConflictError(
+        `onConflict: 'REPLACE' cannot be used on versioned table '${tableInput}' because REPLACE overwrites rows without OCC validation. Use sqlite_upsert with expectedVersion instead.`,
+        "CONFLICT_ERROR",
+        {
+          conflictType: "missing_expected_version",
+          suggestion:
+            "Use sqlite_upsert with conflictColumns and expectedVersion to safely update versioned tables.",
+        },
+      ),
     );
-    const isVersioned = (pragmaCheck.rows ?? []).some(
-      (col: Record<string, unknown>) =>
-        String(col["name"]).toLowerCase() === "_version",
-    );
-    if (isVersioned) {
-      return batchError(
-        new ConflictError(
-          `onConflict: 'REPLACE' cannot be used on versioned table '${tableInput}' because REPLACE overwrites rows without OCC validation. Use sqlite_upsert with expectedVersion instead.`,
-          "CONFLICT_ERROR",
-          {
-            conflictType: "missing_expected_version",
-            suggestion:
-              "Use sqlite_upsert with conflictColumns and expectedVersion to safely update versioned tables.",
-          },
-        ),
-      );
-    }
-  } catch (error: unknown) {
-    return batchError(error);
   }
   return null;
 }
@@ -393,12 +379,7 @@ async function handleBatchInsert(
   const existingCols = await getTableColumnMap(adapter, table, schema);
 
   if (input.onConflict === "REPLACE") {
-    const replaceErr = await checkReplaceOnVersionedTable(
-      adapter,
-      input.table,
-      table,
-      schema,
-    );
+    const replaceErr = checkReplaceOnVersionedTable(input.table, existingCols);
     if (replaceErr !== null) return replaceErr;
   }
 
