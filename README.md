@@ -4,7 +4,7 @@
 
 **SQLite MCP Server** with a comprehensive suite of specialized tools, data resources, help resources, and prompts, audit logging with DDL backup snapshots, Streamable HTTP Transport, OAuth 2.1 authentication, tool filtering, granular access control, and structured error handling with categorized, actionable responses. Available in WASM and better-sqlite3 variants.
 
-![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)
+[![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)](https://github.com/neverinfamous/db-mcp/releases)
 [![npm](https://img.shields.io/npm/v/db-mcp)](https://www.npmjs.com/package/db-mcp)
 [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/db-mcp)](https://hub.docker.com/r/writenotenow/db-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
@@ -26,7 +26,7 @@
 | **Dynamic Configuration**        | Full YAML/JSON config file support (`--config`) with precedence rules, plus a `sqlite_server_config` tool for live runtime config updates (e.g., log levels) without server restarts                                                                                                                                                                                                                                                                                               |
 | **Advanced Query & Search**      | Offset-encoded cursor pagination (`cursor` / `nextCursor`), faceted search aggregation, and `sqlite_hybrid_search` orchestrating FTS5 + Vector similarity with Reciprocal Rank Fusion (RRF) in a single tool call                                                                                                                                                                                                                                                                  |
 | **AI Index Recommendations**     | `sqlite_index_audit` automatically analyzes `EXPLAIN QUERY PLAN` responses to suggest optimized composite and partial indexes based on workload patterns                                                                                                                                                                                                                                                                                                                           |
-| **Real-time Subscriptions**      | Native `resources/subscribe` support pushing event-driven notifications for `sqlite://schema` DDL changes and periodic `sqlite://health` updates directly to clients                                                                                                                                                                                                                                                                                                               |
+| **Real-time Subscriptions**      | Native `resources/subscribe` support pushing event-driven notifications for `sqlite://schema`, `sqlite://tables`, and `sqlite://table/{tableName}/schema` DDL changes plus periodic `sqlite://health` updates directly to clients |
 | **25 Resources**                 | 11 data resources (schema, tables, table_schema, indexes, views, health, meta, audit, metrics, compile_options, pragma) + 14 help resources (`sqlite://help` + per-group reference) — filtered by `--tool-filter`                                                                                                                                                                                                                                                                  |
 | **10 AI-Powered Prompts**        | Guided workflows for schema exploration, query building, data analysis, optimization, migration, debugging, and hybrid FTS5 + vector search                                                                                                                                                                                                                                                                                                                                        |
 | **Code Mode**                    | **Massive Token Savings:** Execute complex, multi-step operations inside a **V8 isolate sandbox** with process-level isolation and hard timeouts. Instead of spending thousands of tokens on back-and-forth tool calls, Code Mode exposes all 177 group capabilities locally, reducing token overhead by 70–90% and supercharging AI agent reasoning                                                                                                                                    |
@@ -110,6 +110,7 @@ Or with **WASM backend** (sql.js — cross-platform, no compilation required):
 node dist/cli.js --transport stdio --sqlite ./database.db
 ```
 
+> [!NOTE]
 > **Backend Choice:** Use `--sqlite-native` for full native features (transactions, FTS5, SpatiaLite, native SQL window functions). Use `--sqlite` for WASM mode (no native dependencies; includes SQLite `OVER (...)` window functions via `sqlite_stats_window*`).
 
 ### Verify It Works
@@ -212,7 +213,8 @@ Specify exactly the groups you need:
 
 ### Shortcuts (Predefined Bundles)
 
-> **Note:** Native includes FTS5 (5), transactions (8), and SpatiaLite (7) not available in WASM. Window functions (6) work on both backends (`sqlite_window_*` on Native; `sqlite_stats_window*` on WASM).
+> [!NOTE]
+> Native includes FTS5 (5), transactions (8), and SpatiaLite (7) not available in WASM. Window functions (6) work on both backends (`sqlite_window_*` on Native; `sqlite_stats_window*` on WASM).
 
 | Shortcut     | WASM    | Native  | + Built-in | What's Included                          |
 | ------------ | ------- | ------- | ---------- | ---------------------------------------- |
@@ -226,7 +228,8 @@ Specify exactly the groups you need:
 
 ### Tool Groups (14 Available: 13 Domain + Code Mode)
 
-> **Note:** +4 built-in tools (server_info, server_health, list_adapters, sqlite_execute_code) are injected into every group.
+> [!NOTE]
+> +4 built-in tools (server_info, server_health, list_adapters, sqlite_execute_code) are injected into every group.
 
 | Group           | WASM | Native | + Built-in | Description                                |
 | --------------- | ---- | ------ | ---------- | ------------------------------------------ |
@@ -360,7 +363,8 @@ Or use the CLI flag:
 db-mcp --sqlite-native ./data.db --spatialite
 ```
 
-> **Note:** Extension binaries must match your platform and architecture. The server searches common paths automatically, or use the `CSV_EXTENSION_PATH` / `SPATIALITE_PATH` environment variables for custom locations.
+> [!NOTE]
+> Extension binaries must match your platform and architecture. The server searches common paths automatically, or use the `CSV_EXTENSION_PATH` / `SPATIALITE_PATH` environment variables for custom locations.
 
 ## 📁 Resources
 
@@ -403,7 +407,8 @@ On-demand tool reference documentation, filtered by `--tool-filter`:
 | `sqlite_help_performance`   | `sqlite://help/performance`   | Query plans, indexing, and tuning reference           | When performance group on   |
 | `sqlite_help_monitoring`    | `sqlite://help/monitoring`    | Health, locks, and runtime metrics reference          | When monitoring group on    |
 
-> **Efficiency Tip:** Data resources are always **readable** regardless of tool configuration. The "Min Config" column shows the smallest configuration that provides tools to **act on** what the resource exposes. Help resources are served on-demand — agents read them only when working with a specific tool group.
+> [!TIP]
+> **Efficiency:** Data resources are always **readable** regardless of tool configuration. The "Min Config" column shows the smallest configuration that provides tools to **act on** what the resource exposes. Help resources are served on-demand — agents read them only when working with a specific tool group.
 
 ## 💬 Prompts (10)
 
@@ -450,8 +455,8 @@ MCP prompts provide AI-assisted database workflows (with compact YAML schema pre
 | `METADATA_CACHE_TTL_MS`     | `30000`     | Schema cache TTL in ms (auto-invalidated on DDL operations)                    |
 | `MCP_RATE_LIMIT_MAX`        | `100`       | Max requests/minute per IP (HTTP transport)                                    |
 | `MCP_CODEMODE_RATE_LIMIT`   | `60`        | Max `sqlite_execute_code` executions per minute per client                     |
-| `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting in production |
-| `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting in production when `REDIS_URL` is unset |
+| `REDIS_URL`                 | —           | Redis connection URL for distributed HTTP & Code Mode rate limiting (when `NODE_ENV=production`) |
+| `FORCE_IN_MEMORY_RATE_LIMIT`| `false`     | Explicitly allow in-memory HTTP & Code Mode rate limiting (when `NODE_ENV=production`) and `REDIS_URL` is unset |
 | `ALLOWED_HOSTS`             | —           | Comma-separated additional Host headers allowed for HTTP & stdio `/metrics`    |
 | `CSV_EXTENSION_PATH`        | —           | Custom path to CSV extension binary (native only)                              |
 | `SPATIALITE_PATH`           | —           | Custom path to SpatiaLite extension binary (native only)                       |
@@ -465,7 +470,8 @@ MCP prompts provide AI-assisted database workflows (with compact YAML schema pre
 | `AUDIT_BACKUP`              | `false`     | Enable pre-mutation DDL snapshots (CLI: `--audit-backup`)                      |
 | `AUDIT_BACKUP_DATA`         | `false`     | Include sample data rows in snapshots (CLI: `--audit-backup-data`)             |
 
-> **Tip:** Lower `METADATA_CACHE_TTL_MS` for development (e.g., `1000`), or increase it for production with stable schemas (e.g., `60000` = 1 min). Schema cache is automatically invalidated on DDL operations (CREATE/ALTER/DROP).
+> [!TIP]
+> Lower `METADATA_CACHE_TTL_MS` for development (e.g., `1000`), or increase it for production with stable schemas (e.g., `60000` = 1 min). Schema cache is automatically invalidated on DDL operations (CREATE/ALTER/DROP).
 
 ### CLI Reference
 
@@ -560,7 +566,7 @@ docker run --rm -p 3000:3000 \
 
 ### Streamable HTTP (Recommended)
 
-Modern protocol (MCP 2025-03-26) — single endpoint, session-based:
+Modern protocol (introduced in MCP 2025-03-26) — single endpoint, session-based:
 
 | Method   | Endpoint | Purpose                                          |
 | -------- | -------- | ------------------------------------------------ |
@@ -607,6 +613,7 @@ node dist/cli.js \
   --oauth-audience db-mcp-server
 ```
 
+> [!NOTE]
 > **Additional flags:** `--oauth-jwks-uri <url>` (auto-discovered if omitted), `--oauth-clock-tolerance <seconds>` (default: 30).
 
 ### OAuth Scopes
@@ -630,7 +637,8 @@ This implementation follows:
 
 The server exposes metadata at `/.well-known/oauth-protected-resource`.
 
-> **Note for Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens. Reviewed against Keycloak 26.x; in dev mode on Keycloak 26.6+ set Keycloak's `http-host` option to `0.0.0.0` if running in a container.
+> [!NOTE]
+> **Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) to include the correct `aud` claim in tokens. Reviewed against Keycloak 26.x; in dev mode on Keycloak 26.6+ set Keycloak's `http-host` option to `0.0.0.0` if running in a container.
 
 - **Per-tool scope enforcement:** Scopes are enforced at the tool level — each tool group maps to a required scope (`read`, `write`, or `admin`). Unknown or unmapped tools default to `admin` (fail-closed). When OAuth is enabled, every tool invocation checks the calling token's scopes before execution; when `MCP_AUTH_TOKEN` is used without OAuth, authenticated requests receive `["admin"]` scope. When neither OAuth nor `MCP_AUTH_TOKEN` is configured (`--no-auth-enforcement`), scope checks are skipped.
 - **Audit identity integration:** When OAuth is enabled alongside audit logging (`--audit-log`), audit entries for write/admin tools automatically capture the authenticated user (`claims.sub`) and granted scopes. This provides a complete forensic trail linking every mutation to a specific identity. Without OAuth, these fields are `null`/`[]`.
@@ -697,7 +705,8 @@ Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTIN
 
 For security concerns, please see our [Security Policy](SECURITY.md).
 
-> **⚠️ Never commit credentials** - Store secrets in `.env` (gitignored)
+> [!CAUTION]
+> **Never commit credentials** — Store secrets in `.env` (gitignored).
 
 ## License
 

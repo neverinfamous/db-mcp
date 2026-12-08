@@ -131,7 +131,7 @@ db-mcp/
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
-│   ├── security/ (16 files)               # SQL injection and prompt-sanitization security tests
+│   ├── security/ (17 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests

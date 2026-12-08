@@ -3,7 +3,7 @@
 Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, and Code Mode.
 
 [![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/db--mcp-blue?logo=github)](https://github.com/neverinfamous/db-mcp)
-![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)
+[![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)](https://github.com/neverinfamous/db-mcp/releases)
 [![npm](https://img.shields.io/npm/v/db-mcp)](https://www.npmjs.com/package/db-mcp)
 [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/db-mcp)](https://hub.docker.com/r/writenotenow/db-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
@@ -25,7 +25,7 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Dynamic Configuration** | YAML/JSON config file (`--config`) with precedence rules, plus `sqlite_server_config` for live runtime updates |
 | **Advanced Query & Search** | Cursor pagination, faceted search, and `sqlite_hybrid_search` (FTS5 + Vector with RRF) |
 | **AI Index Recommendations** | `sqlite_index_audit` analyzes `EXPLAIN QUERY PLAN` to suggest composite and partial indexes |
-| **Real-time Subscriptions** | `resources/subscribe` pushes notifications for `sqlite://schema` DDL changes and `sqlite://health` updates |
+| **Real-time Subscriptions** | `resources/subscribe` pushes notifications for `sqlite://schema`, `sqlite://tables`, `sqlite://table/{tableName}/schema` DDL changes and `sqlite://health` updates |
 | **25 Resources** | 11 compact YAML data resources + 14 help resources (`sqlite://help` + per-group docs), filtered by `--tool-filter` |
 | **10 AI-Powered Prompts** | Schema-aware YAML workflows for schema exploration, queries, analysis, optimization, migration, and RRF hybrid search |
 | **Code Mode** | V8 isolate sandbox exposing 177+ group capabilities locally, cutting multi-step token overhead by 70–90% |

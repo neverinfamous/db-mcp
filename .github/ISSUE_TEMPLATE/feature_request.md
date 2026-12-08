@@ -65,7 +65,7 @@ Describe how this feature would be used in day-to-day development work:
 
 ```bash
 # Example command or configuration
-docker run writenotenow/db-mcp --sqlite-native /workspace/database.db
+docker run --rm -i -e FORCE_IN_MEMORY_RATE_LIMIT=true writenotenow/db-mcp --sqlite-native /app/data/database.db
 ```
 
 ## 🔀 Alternatives Considered

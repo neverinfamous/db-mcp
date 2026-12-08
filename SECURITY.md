@@ -172,7 +172,7 @@ Full OAuth 2.1 for production multi-tenant deployments:
 - ✅ **Generic error responses** — token validation errors return generic `"Token validation failed"` messages to clients, preventing leakage of internal auth infrastructure URLs (e.g., JWKS endpoint addresses). Detailed errors are logged server-side only
 - ✅ **WWW-Authenticate sanitization** — `error_description` attributes in `WWW-Authenticate` headers are sanitized (quotes stripped, truncated to 200 chars) to prevent header injection (CWE-113) and information disclosure (CWE-209)
 
-> **⚠️ HTTP Auth & Scope Enforcement:** The HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is explicitly configured. Enabling `--no-auth-enforcement` grants unrestricted access, while `MCP_AUTH_TOKEN` enforces bearer authentication without per-tool OAuth scope filtering. Always enable OAuth for production multi-client HTTP deployments.
+> **⚠️ HTTP Auth & Scope Enforcement:** The HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is explicitly configured. Enabling `--no-auth-enforcement` grants unrestricted access, while `MCP_AUTH_TOKEN` enforces static bearer authentication with `["admin"]` scope (no per-tool OAuth scope granularity). Always enable OAuth for production multi-client HTTP deployments.
 
 ## 🐳 **Docker Security**
 
@@ -311,7 +311,6 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] SQLite-specific scope enforcement (`read`, `write`, `admin`, `full`)
 - [x] Fail-closed scope default (`admin`) for unknown tools
 - [x] Per-tool scope enforcement via `AsyncLocalStorage` and protocol-layer `tools/list` filtering
-
 - [x] Credential redaction in logs
 - [x] Log injection prevention
 - [x] Non-root Docker user
@@ -322,7 +321,6 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] CI/CD security pipeline (CodeQL, pnpm audit, secrets scanning on push+PR)
 - [x] Artifact retention limited to 1 day for sensitive workflow outputs
 - [x] Structured error responses (no internal details leaked)
-
 - [x] Session ownership binding (session ID → auth subject verification)
 - [x] Streamable HTTP log redaction (no raw request/tool payload content in debug transport logs)
 - [x] Code preview credential redaction in audit logs
@@ -344,7 +342,6 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Session idle timeout enforcement (30-minute default, 1-minute sweep)
 - [x] Session absolute TTL enforcement (24-hour hard cap)
 - [x] In-flight request protection during session expiry sweep
-
 - [x] WebAssembly and SharedArrayBuffer blocked in Code Mode sandbox
 - [x] File I/O functions (`WRITEFILE`, `READFILE`) blocked in restore tool
 - [x] Obfuscated adapter ID mapping in built-in tools
