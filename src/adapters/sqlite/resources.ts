@@ -345,19 +345,12 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
   return {
     name: "sqlite_meta",
     uri: "sqlite://meta",
-    description: "Get database metadata and configuration",
+    description:
+      "Get database adapter info, attached databases, and journal mode (see sqlite://pragma for full PRAGMA settings)",
     mimeType: "text/yaml",
     annotations: LOW_PRIORITY,
     handler: async () => {
-      const pragmas = [
-        "database_list",
-        "page_count",
-        "page_size",
-        "journal_mode",
-        "synchronous",
-        "foreign_keys",
-        "wal_autocheckpoint",
-      ];
+      const pragmas = ["database_list", "journal_mode"];
 
       const entries = await Promise.all(
         pragmas.map((pragma) => readMetaPragma(adapter, pragma)),

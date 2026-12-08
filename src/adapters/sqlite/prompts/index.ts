@@ -32,13 +32,13 @@ export function getPromptDefinitions(
 ): PromptDefinition[] {
   return [
     createExplainSchemaPrompt(adapter),
-    createQueryBuilderPrompt(),
-    createDataAnalysisPrompt(),
+    createQueryBuilderPrompt(adapter),
+    createDataAnalysisPrompt(adapter),
     createOptimizationPrompt(adapter),
     createMigrationPrompt(),
     createDebugQueryPrompt(),
     createDocumentationPrompt(adapter),
-    createSummarizeTablePrompt(),
+    createSummarizeTablePrompt(adapter),
     createHybridSearchWorkflowPrompt(),
     createDemoPrompt(),
   ];

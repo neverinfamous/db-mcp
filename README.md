@@ -376,7 +376,7 @@ MCP resources provide read-only access to database metadata:
 | `sqlite_indexes`         | `sqlite://indexes`                  | All indexes in the database       | `minimal`     |
 | `sqlite_views`           | `sqlite://views`                    | All views in the database         | `core,schema`  |
 | `sqlite_health`          | `sqlite://health`                   | Database health and status        | _(read-only)_ |
-| `sqlite_meta`            | `sqlite://meta`                     | Database metadata and PRAGMAs     | `core,admin`  |
+| `sqlite_meta`            | `sqlite://meta`                     | Adapter info, database list, and journal mode | `core,admin`  |
 | `sqlite_compile_options` | `sqlite://compile_options`          | SQLite compile-time build options | _(read-only)_ |
 | `sqlite_pragma`          | `sqlite://pragma`                   | Runtime PRAGMA config snapshot    | _(read-only)_ |
 | `sqlite_audit`           | `sqlite://audit`                    | Recent audit log + backup stats   | `--audit-log` |
@@ -407,20 +407,20 @@ On-demand tool reference documentation, filtered by `--tool-filter`:
 
 ## 💬 Prompts (10)
 
-MCP prompts provide AI-assisted database workflows:
+MCP prompts provide AI-assisted database workflows (with compact YAML schema pre-fetching on `sqlite_explain_schema`, `sqlite_optimization`, `sqlite_documentation`, `sqlite_summarize_table`, `sqlite_data_analysis`, and `sqlite_query_builder`):
 
-| Prompt                          | Description                                      |
-| ------------------------------- | ------------------------------------------------ |
-| `sqlite_explain_schema`         | Explain database structure and relationships     |
-| `sqlite_query_builder`          | Help construct SQL queries for common operations |
-| `sqlite_data_analysis`          | Analyze data patterns and provide insights       |
-| `sqlite_optimization`           | Analyze and suggest database optimizations       |
-| `sqlite_migration`              | Help create database migration scripts           |
-| `sqlite_debug_query`            | Debug SQL queries that aren't working            |
-| `sqlite_documentation`          | Generate documentation for the database schema   |
-| `sqlite_summarize_table`        | Intelligent table analysis and summary           |
-| `sqlite_hybrid_search_workflow` | Hybrid FTS5 + vector search workflow             |
-| `sqlite_demo`                   | Interactive demo of MCP capabilities             |
+| Prompt                          | Description                                                       |
+| ------------------------------- | ----------------------------------------------------------------- |
+| `sqlite_explain_schema`         | Explain database structure and relationships (compact YAML)       |
+| `sqlite_query_builder`          | Construct SQL queries (pre-fetches YAML schemas for named tables) |
+| `sqlite_data_analysis`          | Analyze data patterns (pre-fetches target table YAML schema)      |
+| `sqlite_optimization`           | Analyze database and index optimizations (deduplicated YAML)      |
+| `sqlite_migration`              | Help create database migration scripts                            |
+| `sqlite_debug_query`            | Debug SQL queries that aren't working                             |
+| `sqlite_documentation`          | Generate database schema documentation (compact YAML)             |
+| `sqlite_summarize_table`        | Intelligent table summary (pre-fetches target table YAML schema)  |
+| `sqlite_hybrid_search_workflow` | Hybrid FTS5 + vector search workflow (Reciprocal Rank Fusion)     |
+| `sqlite_demo`                   | Interactive demo of MCP capabilities                              |
 
 ## 📚 Agent Skills (SEP-2640)
 

@@ -18,6 +18,8 @@ import {
   isSpatialiteSystemView,
 } from "../tools/schema/system-filters.js";
 import { sanitizePromptArg, stripPromptControlChars } from "./sanitize.js";
+import * as yaml from "yaml";
+import { parseTableReference } from "../../../utils/index.js";
 
 function isVisibleUserObject(
   name: string,
@@ -55,6 +57,73 @@ function filterUserSchema(
   };
 }
 
+async function isBlockedPromptTableRef(
+  adapter: SqliteAdapter,
+  schema: string,
+  table: string,
+): Promise<boolean> {
+  const lowerSchema = schema.toLowerCase();
+  const lowerTable = table.toLowerCase();
+  if (lowerSchema === "temp" || lowerTable.startsWith("sqlite_")) {
+    return true;
+  }
+  const shadowTables = await collectShadowTablesInSchema(adapter, schema);
+  return !isVisibleUserObject(table, shadowTables);
+}
+
+/**
+ * Fetch compact YAML schema for a single visible user table, or null if invalid/internal/not found.
+ */
+export async function fetchVisibleTableSchemaYaml(
+  adapter: SqliteAdapter | undefined,
+  rawTableName: string,
+): Promise<string | null> {
+  if (!adapter) {
+    return null;
+  }
+  const trimmed = rawTableName.trim();
+  if (
+    trimmed === "" ||
+    trimmed === "*" ||
+    trimmed === ".." ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\")
+  ) {
+    return null;
+  }
+  const parsedRef = parseTableReference(trimmed);
+  const rawSchema = parsedRef.schema?.trim();
+  const resolvedSchema =
+    rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
+  const unquotedTable = parsedRef.table.trim();
+  if (
+    unquotedTable === "" ||
+    unquotedTable === "*" ||
+    (await isBlockedPromptTableRef(adapter, resolvedSchema, unquotedTable))
+  ) {
+    return null;
+  }
+  if (parsedRef.schema === undefined && unquotedTable.includes(".")) {
+    const innerParsed = parseTableReference(unquotedTable);
+    const innerSchema = innerParsed.schema?.trim();
+    const innerTable = innerParsed.table.trim();
+    if (
+      innerSchema !== undefined &&
+      innerSchema !== "" &&
+      innerTable !== "" &&
+      (await isBlockedPromptTableRef(adapter, innerSchema, innerTable))
+    ) {
+      return null;
+    }
+  }
+  try {
+    const tableInfo = await adapter.describeTable(trimmed);
+    return stripPromptControlChars(yaml.stringify(tableInfo).trimEnd());
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Explain the database schema
  */
@@ -86,8 +155,8 @@ export function createExplainSchemaPrompt(
           }),
         )
         .join(", ");
-      const safeSchemaJson = stripPromptControlChars(
-        JSON.stringify(schema, null, 2),
+      const safeSchemaYaml = stripPromptControlChars(
+        yaml.stringify(schema).trimEnd(),
       );
 
       return {
@@ -100,8 +169,8 @@ export function createExplainSchemaPrompt(
 
 Tables: ${safeTableNames}
 
-Full Schema:
-${safeSchemaJson}
+Full Schema (YAML):
+${safeSchemaYaml}
 
 Please explain:
 1. What is the purpose of each table?
@@ -148,11 +217,14 @@ export function createOptimizationPrompt(
       }
       const indexInfo = Object.fromEntries(indexMap);
 
-      const safeSchemaJson = stripPromptControlChars(
-        JSON.stringify(schema, null, 2),
+      const schemaWithoutIndexes = Object.fromEntries(
+        Object.entries(schema).filter(([k]) => k !== "indexes"),
       );
-      const safeIndexJson = stripPromptControlChars(
-        JSON.stringify(indexInfo, null, 2),
+      const safeSchemaYaml = stripPromptControlChars(
+        yaml.stringify(schemaWithoutIndexes).trimEnd(),
+      );
+      const safeIndexYaml = stripPromptControlChars(
+        yaml.stringify(indexInfo).trimEnd(),
       );
 
       return {
@@ -163,9 +235,11 @@ export function createOptimizationPrompt(
               type: "text",
               text: `Analyze this SQLite database for optimization opportunities:
 
-Schema: ${safeSchemaJson}
+Schema (YAML):
+${safeSchemaYaml}
 
-Current Indexes: ${safeIndexJson}
+Current Indexes (YAML):
+${safeIndexYaml}
 
 Please analyze and suggest:
 1. Missing indexes that could improve query performance
@@ -218,8 +292,8 @@ export function createDocumentationPrompt(
       const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
       const schema = filterUserSchema(rawSchema, tables, indexes);
 
-      const safeSchemaJson = stripPromptControlChars(
-        JSON.stringify(schema, null, 2),
+      const safeSchemaYaml = stripPromptControlChars(
+        yaml.stringify(schema).trimEnd(),
       );
 
       return {
@@ -230,7 +304,7 @@ export function createDocumentationPrompt(
               type: "text",
               text: `Generate comprehensive documentation for this SQLite database schema in ${format} format:
 
-${safeSchemaJson}
+${safeSchemaYaml}
 
 Include:
 1. Overview of the database purpose

@@ -282,9 +282,8 @@ test.describe("E2E Resource Reads (via MCP SDK Client)", () => {
     const meta = yaml.parse(text);
 
     expect(meta).toHaveProperty("adapter");
-    // PRAGMA values should be present — the exact shape varies by handler
-    const serialized = JSON.stringify(meta);
-    expect(serialized).toContain("page_size");
+    expect(meta).toHaveProperty("database_list");
+    expect(meta).toHaveProperty("journal_mode");
   });
 
   // ===========================================================================

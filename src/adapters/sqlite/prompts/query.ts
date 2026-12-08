@@ -5,7 +5,8 @@
  */
 
 import type { PromptDefinition } from "../../../types/index.js";
-
+import type { SqliteAdapter } from "../sqlite-adapter.js";
+import { fetchVisibleTableSchemaYaml } from "./schema.js";
 import { sanitizePromptArg } from "./sanitize.js";
 
 function sanitizeQueryPromptArg(value: string, singleLine = false): string {
@@ -15,7 +16,9 @@ function sanitizeQueryPromptArg(value: string, singleLine = false): string {
 /**
  * Help build SQL queries
  */
-export function createQueryBuilderPrompt(): PromptDefinition {
+export function createQueryBuilderPrompt(
+  adapter?: SqliteAdapter,
+): PromptDefinition {
   return {
     name: "sqlite_query_builder",
     description: "Help construct SQL queries for common operations",
@@ -37,12 +40,27 @@ export function createQueryBuilderPrompt(): PromptDefinition {
         required: true,
       },
     ],
-    handler: (args: Record<string, string | undefined>) => {
+    handler: async (args: Record<string, string | undefined>) => {
       const operation = sanitizeQueryPromptArg(args["operation"] ?? "select", true);
-      const tables = sanitizeQueryPromptArg(args["tables"] ?? "", true);
+      const rawTables = args["tables"] ?? "";
+      const tables = sanitizeQueryPromptArg(rawTables, true);
       const description = sanitizeQueryPromptArg(args["description"] ?? "");
 
-      return Promise.resolve({
+      const tableNames = rawTables
+        .split(",")
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0)
+        .slice(0, 5);
+      const schemaYamls = await Promise.all(
+        tableNames.map((t) => fetchVisibleTableSchemaYaml(adapter, t)),
+      );
+      const validSchemas = schemaYamls.filter((s): s is string => s !== null);
+      const schemaSection =
+        validSchemas.length > 0
+          ? `\n\nTable Schemas (YAML):\n\`\`\`yaml\n${validSchemas.join("\n---\n")}\n\`\`\``
+          : "";
+
+      return {
         messages: [
           {
             role: "user",
@@ -52,7 +70,7 @@ export function createQueryBuilderPrompt(): PromptDefinition {
 
 Tables involved: ${tables}
 
-What I want to do: ${description}
+What I want to do: ${description}${schemaSection}
 
 Please provide:
 1. The complete SQL query
@@ -62,7 +80,7 @@ Please provide:
             },
           },
         ],
-      });
+      };
     },
   };
 }

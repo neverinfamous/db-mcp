@@ -26,8 +26,8 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Advanced Query & Search** | Cursor pagination, faceted search, and `sqlite_hybrid_search` (FTS5 + Vector with RRF) |
 | **AI Index Recommendations** | `sqlite_index_audit` analyzes `EXPLAIN QUERY PLAN` to suggest composite and partial indexes |
 | **Real-time Subscriptions** | `resources/subscribe` pushes notifications for `sqlite://schema` DDL changes and `sqlite://health` updates |
-| **25 Resources** | 11 data resources + 14 help resources (`sqlite://help` + per-group docs), filtered by `--tool-filter` |
-| **10 AI-Powered Prompts** | Guided workflows for schema exploration, queries, analysis, optimization, migration, and hybrid search |
+| **25 Resources** | 11 compact YAML data resources + 14 help resources (`sqlite://help` + per-group docs), filtered by `--tool-filter` |
+| **10 AI-Powered Prompts** | Schema-aware YAML workflows for schema exploration, queries, analysis, optimization, migration, and RRF hybrid search |
 | **Code Mode** | V8 isolate sandbox exposing 177+ group capabilities locally, cutting multi-step token overhead by 70–90% |
 | **Token-Optimized Payloads** | `compact`, `nodesOnly`, `maxOutliers`, `minSeverity`, and `maxInvalid` controls plus `_meta.tokenEstimate` |
 | **Dual SQLite Backends** | WASM (`sql.js`) for zero-compilation portability; Native (`better-sqlite3`) for transactions, FTS5, and SpatiaLite |
@@ -179,7 +179,7 @@ For enhanced security, use SHA-pinned multi-arch manifests (`docker pull writeno
 
 ## 📁 Resources & Prompts
 
-db-mcp exposes 25 resources (including dynamic `sqlite://help` documentation) and 10 AI-powered prompts (for schema exploration, query building, data analysis, optimization, and migration). See the [GitHub README](https://github.com/neverinfamous/db-mcp) for the complete list.
+db-mcp exposes 25 compact YAML/Markdown resources (including dynamic `sqlite://help` documentation) and 10 AI-powered prompts (including schema-aware YAML workflows for schema exploration, query building, data analysis, optimization, migration, and RRF hybrid search). See the [GitHub README](https://github.com/neverinfamous/db-mcp) for the complete list.
 
 ## SQLite Extensions
 

@@ -246,7 +246,11 @@ describe("SQLite Resources", () => {
 
       const meta = yaml.parse(result);
       expect(meta.adapter).toBeDefined();
-      expect(meta.page_size).toBeDefined();
+      expect(meta.database_list).toBeDefined();
+      expect(meta.journal_mode).toBeDefined();
+      expect(meta.page_size).toBeUndefined();
+      expect(meta.page_count).toBeUndefined();
+      expect(meta.wal_autocheckpoint).toBeUndefined();
     });
 
     it("should handle errors when querying pragmas", async () => {

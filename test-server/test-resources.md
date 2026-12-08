@@ -12,7 +12,7 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 | 4   | sqlite_indexes         | sqlite://indexes             | Static    | All indexes via adapter.getAllIndexes()    |
 | 5   | sqlite_views           | sqlite://views               | Static    | Views from sqlite_master                   |
 | 6   | sqlite_health          | sqlite://health              | Static    | Connection health via adapter.getHealth()  |
-| 7   | sqlite_meta            | sqlite://meta                | Static    | PRAGMA values + adapter info               |
+| 7   | sqlite_meta            | sqlite://meta                | Static    | Adapter info, database_list, journal_mode  |
 | 8   | sqlite_compile_options | sqlite://compile_options     | Static    | SQLite compile-time build options          |
 | 9   | sqlite_pragma          | sqlite://pragma              | Static    | Runtime PRAGMA config snapshot             |
 | 10  | sqlite_audit           | sqlite://audit               | Static    | Audit log access (if enabled)              |
@@ -127,15 +127,11 @@ DROP VIEW IF EXISTS test_view_order_summary;
 
 **Expected Output:**
 
-- YAML (`text/yaml`) with PRAGMA values for:
-  - database_list — Attached databases
-  - page_count — Total database pages
-  - page_size — Page size in bytes
-  - journal_mode — Should be wal or delete
-  - synchronous — Sync mode setting
-  - foreign_keys — FK enforcement status
-  - wal_autocheckpoint — WAL checkpoint threshold
-- Adapter info with backend type and capabilities
+- YAML (`text/yaml`) with:
+  - `adapter` — Adapter info with backend type and capabilities
+  - `database_list` — Attached databases (file paths redacted)
+  - `journal_mode` — Should be `wal` or `delete`
+- Full PRAGMA tuning snapshot (`page_count`, `page_size`, `synchronous`, `foreign_keys`, `wal_autocheckpoint`) is served by `sqlite://pragma`.
 
 ---
 

@@ -214,6 +214,8 @@ test.describe("E2E Prompt Reads (via MCP SDK Client)", () => {
       const text = (response.messages[0].content as { text: string })
         .text as string;
       expect(text).toContain("table");
+      expect(text).toContain("Table Schema (Pre-fetched YAML)");
+      expect(text).toContain("test_products");
     } finally {
       await client.close();
     }
