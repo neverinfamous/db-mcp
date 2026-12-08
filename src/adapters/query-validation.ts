@@ -7,8 +7,12 @@
 
 import { ValidationError } from "../utils/errors/index.js";
 import { getAuthContext } from "../auth/auth-context.js";
-import { trimSpacesAndSemicolons } from "../utils/sql-comments.js";
+import {
+  stripSqlComments,
+  trimSpacesAndSemicolons,
+} from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
+import { MUTATING_SPATIALITE_FN_PATTERN } from "./query-validation-constants.js";
 import {
   scanSqlCommentsAndLiterals,
   type ScannedSqlStrings,
@@ -148,27 +152,37 @@ function assertReadOnlyQuerySafe(
   }
 }
 
-function assertWriteQueryAllowed(effectiveStmt: string): void {
-  if (/^\s*ATTACH\b/i.test(effectiveStmt)) {
+function assertWriteQueryAllowed(
+  effectiveStmt: string,
+  strippedStringsOnly: string,
+): void {
+  const normalizedStmt = effectiveStmt.replace(
+    /^\s*EXPLAIN(?:\s+QUERY\s+PLAN)?\b/i,
+    "",
+  );
+  if (/^\s*ATTACH\b/i.test(normalizedStmt)) {
     throw new ValidationError(
       "Direct ATTACH statements are not allowed. Use the appropriate admin tool.",
       "DB_DANGEROUS_PATTERN",
     );
   }
-  if (/^\s*DETACH\b/i.test(effectiveStmt)) {
+  if (/^\s*DETACH\b/i.test(normalizedStmt)) {
     throw new ValidationError(
       "Direct DETACH statements are not allowed. Use the appropriate admin tool.",
       "DB_DANGEROUS_PATTERN",
     );
   }
-  if (/^\s*VACUUM\b[^;]*\bINTO\b/i.test(effectiveStmt)) {
+  if (/^\s*VACUUM\b[^;]*\bINTO\b/i.test(normalizedStmt)) {
     throw new ValidationError(
       "Direct VACUUM INTO statements are not allowed. Use sqlite_vacuum_into instead.",
       "DB_DANGEROUS_PATTERN",
     );
   }
-  const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(effectiveStmt);
-  if (!DDL_PATTERN.test(effectiveStmt) && !isPragmaStmt) {
+  const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(normalizedStmt);
+  const isDdlStmt = DDL_PATTERN.test(normalizedStmt);
+  const hasMutatingSpatialiteFn =
+    MUTATING_SPATIALITE_FN_PATTERN.test(strippedStringsOnly);
+  if (!isDdlStmt && !isPragmaStmt && !hasMutatingSpatialiteFn) {
     return;
   }
   const authCtx = getAuthContext();
@@ -181,10 +195,45 @@ function assertWriteQueryAllowed(effectiveStmt: string): void {
     throw new ValidationError(
       isPragmaStmt
         ? "PRAGMA operations require 'admin' or 'full' scope"
-        : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
+        : hasMutatingSpatialiteFn && !isDdlStmt
+          ? "Mutating SpatiaLite functions require 'admin' or 'full' scope"
+          : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
       "DB_ADMIN_REQUIRED",
     );
   }
+}
+
+export function redactDatabaseListRows(
+  rows: Record<string, unknown>[] | undefined,
+  finalQuery: string,
+): Record<string, unknown>[] | undefined {
+  const authCtx = getAuthContext();
+  const isDatabaseListPragma =
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
+      stripSqlComments(finalQuery),
+    );
+  if (
+    !authCtx ||
+    !authCtx.authenticated ||
+    authCtx.scopes.includes("admin") ||
+    authCtx.scopes.includes("full") ||
+    !isDatabaseListPragma ||
+    !Array.isArray(rows)
+  ) {
+    return rows;
+  }
+  return rows.map((row) => {
+    let updated: Record<string, unknown> | undefined;
+    for (const key of Object.keys(row)) {
+      if (key.toLowerCase() !== "file") continue;
+      const fileVal = row[key];
+      if (typeof fileVal === "string" && fileVal !== "" && fileVal !== ":memory:") {
+        updated ??= { ...row };
+        updated[key] = "<redacted>";
+      }
+    }
+    return updated ?? row;
+  });
 }
 
 export function validateQueryFromScan(
@@ -201,9 +250,12 @@ export function validateQueryFromScan(
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;
   const rootCommentsOnly = strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
-  const effectiveCommentsOnly = /^WITH\b/i.test(rootCommentsOnly)
-    ? (extractMainStatementAfterWith(rootCommentsOnly) ?? "")
-    : rootCommentsOnly;
+  const effectiveCommentsOnly =
+    rootCommentsOnly === rootStmt
+      ? effectiveStmt
+      : /^WITH\b/i.test(rootCommentsOnly)
+        ? (extractMainStatementAfterWith(rootCommentsOnly) ?? "")
+        : rootCommentsOnly;
 
   if (
     parseError &&
@@ -220,7 +272,26 @@ export function validateQueryFromScan(
     assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
     validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
   } else {
-    assertWriteQueryAllowed(effectiveStmt);
+    assertWriteQueryAllowed(effectiveStmt, strippedStringsOnly);
+  }
+
+  const authCtx = getAuthContext();
+  const hasPragmaDbList =
+    /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
+    /(?:\bFROM|\bJOIN|,|\.)(?:\s*\()*\s*'pragma_database_list'/i.test(
+      strippedCommentsOnly,
+    );
+  if (
+    authCtx &&
+    authCtx.authenticated &&
+    !authCtx.scopes.includes("admin") &&
+    !authCtx.scopes.includes("full") &&
+    hasPragmaDbList
+  ) {
+    throw new ValidationError(
+      "pragma_database_list requires 'admin' or 'full' scope",
+      "DB_ADMIN_REQUIRED",
+    );
   }
 
   const match =

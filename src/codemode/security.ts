@@ -26,6 +26,10 @@ import {
   type LazyRedisClient,
 } from "./security-redis.js";
 
+const UNICODE_ESCAPE_SEQ_RE =
+  /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i;
+const NON_ASCII_RE = /[\u0080-\uffff]/;
+
 /**
  * Security manager for Code Mode executions
  */
@@ -117,7 +121,7 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    if (code.length > this.config.maxCodeLength) {
+    if (Buffer.byteLength(code, "utf8") > this.config.maxCodeLength) {
       errors.push(
         `Code exceeds maximum length of ${String(this.config.maxCodeLength)} bytes`,
       );
@@ -133,8 +137,7 @@ export class CodeModeSecurityManager {
 
     if (code.includes("\\")) {
       // Check for Unicode escape sequences which could bypass pattern matching
-      const hasUnicodeEscapes =
-        /\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}/i.test(code);
+      const hasUnicodeEscapes = UNICODE_ESCAPE_SEQ_RE.test(code);
       if (hasUnicodeEscapes) {
         errors.push("Unicode escape sequences in identifiers are not allowed");
         const denied: ValidationResult = { valid: false, errors };
@@ -144,12 +147,23 @@ export class CodeModeSecurityManager {
     }
 
     // Normalize non-ASCII and strip comments before testing blocked patterns
-    const normalizedCode = /[\u0080-\uffff]/.test(code)
+    const normalizedCode = NON_ASCII_RE.test(code)
       ? code.normalize("NFKC")
       : code;
     const strippedCode = stripJsComments(normalizedCode);
+    const hasBracket = strippedCode.includes("[");
+    const hasDot = strippedCode.includes(".");
 
     for (const pattern of this.config.blockedPatterns) {
+      if (!hasBracket && pattern.source.includes("\\[")) continue;
+      if (
+        !hasDot &&
+        pattern.source.includes("\\.") &&
+        !pattern.source.includes("[") &&
+        !pattern.source.includes("(?<!")
+      ) {
+        continue;
+      }
       if (pattern.test(strippedCode)) {
         errors.push(`Blocked pattern detected: ${pattern.source}`);
         break;
@@ -245,8 +259,11 @@ export class CodeModeSecurityManager {
       try {
         const key = `codemode:rl:${clientId}`;
         const current = await this.redisClient.get(key);
-        const parsed = current ? Number.parseInt(current, 10) : 0;
-        const count = Number.isNaN(parsed) ? 0 : parsed;
+        const trimmed = current?.trim() ?? "";
+        const count =
+          /^\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed))
+            ? Number(trimmed)
+            : 0;
         return Math.max(0, this.config.maxExecutionsPerMinute - count);
       } catch (err: unknown) {
         logger.debug("Redis rate limit remaining check failed, falling back to memory", {

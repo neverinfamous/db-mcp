@@ -7,7 +7,7 @@
 
 import type { ToolDefinition, RequestContext } from "../types/index.js";
 import { type AuditInterceptor, executeWithToolMetrics } from "../audit/interceptor.js";
-import type { ApiBindingFn } from "./types.js";
+import type { ApiBindingFn, ApiBindings } from "./types.js";
 import { scopesGrantToolAccess } from "../auth/scopes/enforcement.js";
 import {
   formatHandlerError,
@@ -70,9 +70,23 @@ export function hasForbiddenKeyFast(
       ) {
         return true;
       }
+      if (k !== null && typeof k === "object") {
+        nextSeen ??= new Set<object>([val]);
+        if (hasForbiddenKeyFast(k, nextSeen)) return true;
+      }
       if (v !== null && typeof v === "object") {
         nextSeen ??= new Set<object>([val]);
         if (hasForbiddenKeyFast(v, nextSeen)) return true;
+      }
+    }
+    return false;
+  }
+  if (val instanceof Set) {
+    let nextSeen = seen;
+    for (const item of val) {
+      if (item !== null && typeof item === "object") {
+        nextSeen ??= new Set<object>([val]);
+        if (hasForbiddenKeyFast(item, nextSeen)) return true;
       }
     }
     return false;
@@ -81,8 +95,7 @@ export function hasForbiddenKeyFast(
     ArrayBuffer.isView(val) ||
     val instanceof ArrayBuffer ||
     val instanceof Date ||
-    val instanceof RegExp ||
-    val instanceof Set
+    val instanceof RegExp
   ) {
     return false;
   }
@@ -206,11 +219,12 @@ function buildInvocationContext(
   baseContext: RequestContext | undefined,
   isReadonly: boolean,
 ): RequestContext {
+  const effectiveReadonly = isReadonly || baseContext?.readonly === true;
   const context: RequestContext = {
     timestamp: baseContext?.timestamp ?? new Date(),
     requestId: baseContext?.requestId ?? crypto.randomUUID(),
     isCodeMode: true,
-    ...(isReadonly ? { readonly: true } : {}),
+    ...(effectiveReadonly ? { readonly: true } : {}),
   };
   if (baseContext?.server !== undefined) context.server = baseContext.server;
   if (baseContext?.progressToken !== undefined) {
@@ -361,4 +375,19 @@ export function createBoundMethod(
     auditInterceptor,
   });
   return fn;
+}
+
+const validatedBindingsCache = new WeakSet<ApiBindings>();
+
+/**
+ * Mark an ApiBindings proxy as already validated by CachedBindingsTemplate
+ * so validateGroupNames() skips Object.keys() and preserves lazy group instantiation.
+ */
+export function markBindingsValidated(apiBindings: ApiBindings): void {
+  validatedBindingsCache.add(apiBindings);
+}
+
+/** Check whether an ApiBindings proxy was pre-validated by CachedBindingsTemplate. */
+export function isBindingsValidated(apiBindings: ApiBindings): boolean {
+  return validatedBindingsCache.has(apiBindings);
 }

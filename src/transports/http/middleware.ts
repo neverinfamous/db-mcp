@@ -118,21 +118,29 @@ function isTrustProxyFn(
   return typeof fn === "function";
 }
 
+function getExpressSetting(
+  rawReqApp: unknown,
+  state: HttpTransportState,
+  key: string,
+): unknown {
+  if (
+    isRecord(rawReqApp) &&
+    typeof rawReqApp["get"] === "function"
+  ) {
+    return Reflect.apply(rawReqApp["get"], rawReqApp, [key]);
+  }
+  return typeof state.app?.get === "function" ? state.app.get(key) : undefined;
+}
+
 function isTrustedProxyRequest(
   req: Request,
   state: HttpTransportState,
 ): boolean {
   const rawReqApp: unknown = "app" in req ? req.app : undefined;
-  const reqAppGet = isRecord(rawReqApp) ? rawReqApp["get"] : undefined;
-  const getSetting = (key: string): unknown =>
-    typeof reqAppGet === "function" && isRecord(rawReqApp)
-      ? Reflect.apply(reqAppGet, rawReqApp, [key])
-      : typeof state.app?.get === "function"
-        ? state.app.get(key)
-        : undefined;
 
   const trustProxySetting: unknown =
-    getSetting("trust proxy") ?? state.config.trustedProxyIps;
+    getExpressSetting(rawReqApp, state, "trust proxy") ??
+    state.config.trustedProxyIps;
   if (
     trustProxySetting === undefined ||
     trustProxySetting === false ||
@@ -143,7 +151,11 @@ function isTrustedProxyRequest(
     return false;
   }
 
-  const trustProxyFn: unknown = getSetting("trust proxy fn");
+  const trustProxyFn: unknown = getExpressSetting(
+    rawReqApp,
+    state,
+    "trust proxy fn",
+  );
   if (!isTrustProxyFn(trustProxyFn)) {
     return false;
   }
@@ -243,6 +255,14 @@ export function matchesCorsOrigin(origin: string, pattern: string): boolean {
     try {
       parsed = new URL(origin);
     } catch {
+      return false;
+    }
+    if (
+      origin !== origin.trim() ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.origin !== origin
+    ) {
       return false;
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {

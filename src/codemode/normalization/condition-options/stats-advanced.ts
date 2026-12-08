@@ -123,6 +123,44 @@ export function getStatsSummaryOutliersAnomaliesConditionOptionKeys(
   return undefined;
 }
 
+const STATS_HYPOTHESIS_KEY_SET: ReadonlySet<string> = new Set([
+  "conditions",
+  "condition",
+  "filter",
+  "where",
+  "whereClause",
+  "schema",
+  "database",
+  "db",
+  "expectedMean",
+  "mean",
+  "mu",
+  "populationMean",
+  "targetMean",
+  "testType",
+  "test",
+  "type",
+  "column",
+  "columnName",
+  "col",
+  "field",
+  "column1",
+  "col1",
+  "field1",
+  "columnName1",
+  "columns",
+  "cols",
+  "column2",
+  "col2",
+  "field2",
+  "columnName2",
+  "groupColumn",
+  "group",
+  "groupBy",
+  "groupByColumn",
+  "groupField",
+]);
+
 export function getStatsRegressionConditionOptionKeys(
   methodName: string,
   scopedKey: string | undefined,
@@ -130,7 +168,7 @@ export function getStatsRegressionConditionOptionKeys(
   _result: Record<string, unknown>,
   _arg: Record<string, unknown> | object,
   _argKeys: string[],
-): Set<string> | undefined {
+): ReadonlySet<string> | undefined {
   if (
     methodName === "statsHypothesis" ||
     scopedKey === "stats.statsHypothesis" ||
@@ -138,44 +176,9 @@ export function getStatsRegressionConditionOptionKeys(
     scopedKey === "stats.hypothesis" ||
     methodName === "ttest" ||
     scopedKey === "stats.ttest"
-  )
-    return new Set([
-      "conditions",
-      "condition",
-      "filter",
-      "where",
-      "whereClause",
-      "schema",
-      "database",
-      "db",
-      "expectedMean",
-      "mean",
-      "mu",
-      "populationMean",
-      "targetMean",
-      "testType",
-      "test",
-      "type",
-      "column",
-      "columnName",
-      "col",
-      "field",
-      "column1",
-      "col1",
-      "field1",
-      "columnName1",
-      "columns",
-      "cols",
-      "column2",
-      "col2",
-      "field2",
-      "columnName2",
-      "groupColumn",
-      "group",
-      "groupBy",
-      "groupByColumn",
-      "groupField",
-    ]);
+  ) {
+    return STATS_HYPOTHESIS_KEY_SET;
+  }
   return undefined;
 }
 

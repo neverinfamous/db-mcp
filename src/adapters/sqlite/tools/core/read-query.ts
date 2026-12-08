@@ -15,6 +15,7 @@ import { stripSqlComments } from "../../../sqlite-helpers.js";
 import {
   extractMainStatementAfterWith,
   hasBalancedParentheses,
+  redactDatabaseListRows,
   validateQuery,
 } from "../../../query-validation.js";
 import { parseLeadingStatement } from "./sql-ast.js";
@@ -287,10 +288,10 @@ async function executeValidatedReadQuery(
 
   const limit = input.limit ?? 50;
   if (isLimitable) {
-    // Wrap in a subquery to strictly enforce the limit.
+    // Wrap in a subquery to strictly enforce the limit (+1 lookahead for accurate nextCursor).
     // This safely allows the inner query to have its own LIMIT, ORDER BY, or comments.
     // Modern SQLite (3.8.3+) natively supports CTEs inside subqueries.
-    finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${limit}`;
+    finalQuery = `SELECT * FROM (\n${finalQuery}\n) LIMIT ${limit + 1}`;
     if (offset > 0) {
       finalQuery = `${finalQuery} OFFSET ${offset}`;
     }
@@ -299,8 +300,9 @@ async function executeValidatedReadQuery(
   const result = await adapter.executeReadQuery(finalQuery, input.params);
 
   let nextCursor: string | undefined;
-  // If we got exactly 50 rows, there might be more. The user can paginate.
-  if (isLimitable && result.rows?.length === limit) {
+  let rows = redactDatabaseListRows(result.rows, finalQuery);
+  if (isLimitable && rows !== undefined && rows.length > limit) {
+    rows = rows.slice(0, limit);
     nextCursor = Buffer.from(
       JSON.stringify({ offset: offset + limit }),
     ).toString("base64");
@@ -313,12 +315,12 @@ async function executeValidatedReadQuery(
     if (progressCtx) {
       const chunksEmitted = await streamResultRows(
         progressCtx,
-        result.rows ?? [],
+        rows ?? [],
         input.chunkSize,
       );
       return {
         success: true,
-        rowCount: result.rows?.length ?? 0,
+        rowCount: rows?.length ?? 0,
         nextCursor,
         executionTimeMs: result.executionTimeMs,
         streamed: true,
@@ -329,8 +331,8 @@ async function executeValidatedReadQuery(
 
   return {
     success: true,
-    rowCount: result.rows?.length ?? 0,
-    rows: result.rows,
+    rowCount: rows?.length ?? 0,
+    rows,
     nextCursor,
     executionTimeMs: result.executionTimeMs,
   };

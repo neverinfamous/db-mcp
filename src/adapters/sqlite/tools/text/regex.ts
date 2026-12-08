@@ -10,6 +10,7 @@ import {
   extractCellStringValues,
 } from "./helpers.js";
 import { isMissingRowidError } from "./helpers-sql.js";
+import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
 /**
  * Regex and Split Tools
  *
@@ -270,71 +271,73 @@ async function executeNextRegexChunk(
   state: RegexChunkState,
   cursor: RegexChunkCursor,
 ): Promise<void> {
-  if (state.matchesFound >= state.totalMatchesNeeded) {
-    return;
-  }
-  if (state.deadlineMs - Date.now() <= 0) {
-    throw new TimeoutError(
-      "Regex operation exceeded 5000ms cumulative time budget",
-      "REGEX_TIMEOUT",
-    );
-  }
+  await runAsyncChunkLoop(async (): Promise<boolean> => {
+    if (state.matchesFound >= state.totalMatchesNeeded) {
+      return false;
+    }
+    if (state.deadlineMs - Date.now() <= 0) {
+      throw new TimeoutError(
+        "Regex operation exceeded 5000ms cumulative time budget",
+        "REGEX_TIMEOUT",
+      );
+    }
 
-  let chunkSql: string;
-  let chunkParams: unknown[];
-  if (cursor.useKeyset && cfg.rowidCol !== null) {
-    if (cursor.lastRowid !== undefined) {
-      const connector = cfg.hasWhere ? " AND" : " WHERE";
-      chunkSql = `${cfg.sql}${connector} ${cfg.rowidCol} > ? ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
-      chunkParams = [...cfg.queryParams, cursor.lastRowid];
+    let chunkSql: string;
+    let chunkParams: unknown[];
+    if (cursor.useKeyset && cfg.rowidCol !== null) {
+      if (cursor.lastRowid !== undefined) {
+        const connector = cfg.hasWhere ? " AND" : " WHERE";
+        chunkSql = `${cfg.sql}${connector} ${cfg.rowidCol} > ? ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+        chunkParams = [...cfg.queryParams, cursor.lastRowid];
+      } else {
+        chunkSql = `${cfg.sql} ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+        chunkParams = cfg.queryParams;
+      }
     } else {
-      chunkSql = `${cfg.sql} ORDER BY ${cfg.rowidCol} ASC LIMIT ${String(REGEX_CHUNK_SIZE)}`;
+      chunkSql = `${cfg.sql} LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(cursor.currentSqlOffset)}`;
       chunkParams = cfg.queryParams;
     }
-  } else {
-    chunkSql = `${cfg.sql} LIMIT ${String(REGEX_CHUNK_SIZE)} OFFSET ${String(cursor.currentSqlOffset)}`;
-    chunkParams = cfg.queryParams;
-  }
 
-  let rawRows: Record<string, unknown>[];
-  try {
-    const result = await adapter.executeReadQuery(chunkSql, chunkParams);
-    rawRows = result.rows ?? [];
-  } catch (err: unknown) {
+    let rawRows: Record<string, unknown>[];
+    try {
+      const result = await adapter.executeReadQuery(chunkSql, chunkParams);
+      rawRows = result.rows ?? [];
+    } catch (err: unknown) {
+      if (
+        cursor.useKeyset &&
+        cursor.lastRowid === undefined &&
+        cfg.rowidCol !== null &&
+        isMissingRowidError(err, cfg.rowidCol)
+      ) {
+        cursor.useKeyset = false;
+        return true;
+      }
+      throw err;
+    }
+
+    if (rawRows.length === 0) {
+      return false;
+    }
+
+    const lastRow = rawRows[rawRows.length - 1];
+    const nextRowidVal = lastRow?.[cfg.rowidAlias];
+    collectMatchedRegexRows(cfg, state, rawRows);
+
+    if (rawRows.length < REGEX_CHUNK_SIZE) {
+      return false;
+    }
+    cursor.currentSqlOffset += rawRows.length;
     if (
       cursor.useKeyset &&
-      cursor.lastRowid === undefined &&
-      cfg.rowidCol !== null &&
-      isMissingRowidError(err, cfg.rowidCol)
+      typeof nextRowidVal === "number" &&
+      Number.isSafeInteger(nextRowidVal)
     ) {
+      cursor.lastRowid = nextRowidVal;
+    } else {
       cursor.useKeyset = false;
-      return executeNextRegexChunk(adapter, cfg, state, cursor);
     }
-    throw err;
-  }
-
-  if (rawRows.length === 0) {
-    return;
-  }
-
-  const lastRow = rawRows[rawRows.length - 1];
-  const nextRowidVal = lastRow?.[cfg.rowidAlias];
-  collectMatchedRegexRows(cfg, state, rawRows);
-
-  if (rawRows.length < REGEX_CHUNK_SIZE) {
-    return;
-  }
-  cursor.currentSqlOffset += rawRows.length;
-  if (
-    cursor.useKeyset &&
-    typeof nextRowidVal === "number" &&
-    Number.isSafeInteger(nextRowidVal)
-  ) {
-    cursor.lastRowid = nextRowidVal;
-  } else {
-    cursor.useKeyset = false;
-  }
-  return executeNextRegexChunk(adapter, cfg, state, cursor);
+    return true;
+  });
 }
 
 async function runChunkedRegexOperation(

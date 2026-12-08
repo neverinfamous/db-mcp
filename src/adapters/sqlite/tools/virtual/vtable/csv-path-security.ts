@@ -81,7 +81,7 @@ function validateCsvPathSyntax(rawFilePath: string): void {
 
   // Reject UNC and Win32 device namespace paths before path.isAbsolute() so POSIX
   // (where backslashes are not absolute roots) also classifies them as SECURITY_ERROR.
-  if (/^(?:\\\\|\/\/)/.test(rawFilePath)) {
+  if (/^[\\/]{2}/.test(rawFilePath)) {
     const unsafePrefixReason = getUnsafeWin32PathReason(rawFilePath);
     if (unsafePrefixReason !== undefined) {
       throw new ValidationError(unsafePrefixReason, "SECURITY_ERROR");
@@ -89,7 +89,7 @@ function validateCsvPathSyntax(rawFilePath: string): void {
   }
 
   if (!path.isAbsolute(rawFilePath)) {
-    const examplePath = path.resolve(rawFilePath);
+    const examplePath = "/path/to/data.csv";
     throw new ValidationError(
       `Relative path not supported. Please use an absolute path. Example: ${examplePath}`,
       "VALIDATION_ERROR",

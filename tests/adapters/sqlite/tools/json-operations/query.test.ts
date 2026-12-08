@@ -482,7 +482,7 @@ describe("createJsonEachTool", () => {
     // Should use a base table subquery to isolate the WHERE clause and avoid ambiguity with json_each output columns
     expect(adapter.executeReadQuery).toHaveBeenCalledWith(
       expect.stringContaining(
-        'FROM (SELECT CASE WHEN typeof(rowid) = \'integer\' THEN rowid WHEN typeof(_rowid_) = \'integer\' THEN _rowid_ WHEN typeof(oid) = \'integer\' THEN oid ELSE null END as __mcp_rowid__, * FROM "users" WHERE ("id" = ?) AND COALESCE(json_valid("data", 9), 0) = 1 LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t."data", ?) AS je LIMIT 10',
+        'FROM (SELECT CASE WHEN typeof(rowid) = \'integer\' THEN rowid WHEN typeof(_rowid_) = \'integer\' THEN _rowid_ WHEN typeof(oid) = \'integer\' THEN oid ELSE null END as __mcp_rowid__, "data" FROM "users" WHERE ("id" = ?) AND COALESCE(json_valid("data", 9), 0) = 1 LIMIT -1 OFFSET 0) AS t CROSS JOIN json_each(t."data", ?) AS je LIMIT 10',
       ),
       [1, "$"],
     );

@@ -38,7 +38,10 @@ export class SystemDb {
       }
 
       if (this.config.dbPath !== ":memory:") {
-        await mkdir(dirname(this.config.dbPath), { recursive: true });
+        await mkdir(dirname(this.config.dbPath), {
+          recursive: true,
+          mode: 0o700,
+        });
       }
 
       this.db = new BetterSqlite3(this.config.dbPath);
@@ -85,7 +88,15 @@ export class SystemDb {
       return;
     }
 
-    db.exec(`
+    const initializeInTx = db.transaction(() => {
+      const txSchemaVersion: unknown = db.pragma("user_version", {
+        simple: true,
+      });
+      if (txSchemaVersion === SYSTEM_DB_SCHEMA_VERSION) {
+        return;
+      }
+
+      db.exec(`
         CREATE TABLE IF NOT EXISTS audit_logs (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           timestamp TEXT NOT NULL,
@@ -133,36 +144,35 @@ export class SystemDb {
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
       `);
 
-    this.migrateMetricsSnapshotsSchema(db);
-    // [INVARIANT] Create covering index after migrateMetricsSnapshotsSchema() so legacy audit DBs lacking inputTokens/outputTokens upgrade without failing.
-    db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens);",
-    );
-    db.pragma(`user_version = ${String(SYSTEM_DB_SCHEMA_VERSION)}`);
+      this.migrateMetricsSnapshotsSchemaCols(db);
+      // [INVARIANT] Create covering index after column migration so legacy audit DBs lacking inputTokens/outputTokens upgrade without failing.
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens);",
+      );
+      db.pragma(`user_version = ${String(SYSTEM_DB_SCHEMA_VERSION)}`);
+    });
+    initializeInTx.immediate();
     db.pragma("optimize");
   }
 
-  private migrateMetricsSnapshotsSchema(db: Database): void {
-    const migrate = db.transaction(() => {
-      const parsedCols = TableInfoColsSchema.safeParse(
-        db.pragma("table_info(metrics_snapshots)"),
+  private migrateMetricsSnapshotsSchemaCols(db: Database): void {
+    const parsedCols = TableInfoColsSchema.safeParse(
+      db.pragma("table_info(metrics_snapshots)"),
+    );
+    if (!parsedCols.success || parsedCols.data.length === 0) return;
+
+    const colNames = new Set(parsedCols.data.map((col) => col.name));
+
+    if (!colNames.has("inputTokens")) {
+      db.exec(
+        "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
       );
-      if (!parsedCols.success || parsedCols.data.length === 0) return;
-
-      const colNames = new Set(parsedCols.data.map((col) => col.name));
-
-      if (!colNames.has("inputTokens")) {
-        db.exec(
-          "ALTER TABLE metrics_snapshots ADD COLUMN inputTokens INTEGER",
-        );
-      }
-      if (!colNames.has("outputTokens")) {
-        db.exec(
-          "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
-        );
-      }
-    });
-    migrate.immediate();
+    }
+    if (!colNames.has("outputTokens")) {
+      db.exec(
+        "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
+      );
+    }
   }
 
   private closeOnInitFailure(): void {

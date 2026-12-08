@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { getErrnoCode, isRecord } from "../utils/type-guards.js";
+import { redactString } from "../utils/redaction.js";
 import { logger } from "../utils/logger/index.js";
 import type { BackupConfig, SnapshotMetadata, SnapshotContent } from "./types.js";
 
@@ -46,7 +47,7 @@ function parseSnapshotJson(jsonText: string): SnapshotContent | null {
 
 export async function ensureDirectory(snapshotDir: string): Promise<void> {
   try {
-    await mkdir(snapshotDir, { recursive: true });
+    await mkdir(snapshotDir, { recursive: true, mode: 0o700 });
   } catch (err: unknown) {
     if (getErrnoCode(err) !== "EEXIST") {
       logger.warning("Failed to ensure backup snapshot directory", {
@@ -141,6 +142,24 @@ export async function getSnapshotStats(
   }
 }
 
+function collectExpiredOrExcessSnapshots<T extends { mtime: Date }>(
+  fileInfos: readonly T[],
+  maxAgeDays: number,
+  maxCount: number,
+): T[] {
+  const now = Date.now();
+  const maxAgeMs = maxAgeDays * 24 * 60 * 60 * 1000;
+  const toDelete: T[] = [];
+  for (const info of fileInfos) {
+    const age = now - info.mtime.getTime();
+    const remainingCount = fileInfos.length - toDelete.length;
+    if (age > maxAgeMs || remainingCount > maxCount) {
+      toDelete.push(info);
+    }
+  }
+  return toDelete;
+}
+
 export async function cleanupSnapshots(
   snapshotDir: string,
   config: BackupConfig,
@@ -179,27 +198,29 @@ export async function cleanupSnapshots(
         a.mtime.getTime() - b.mtime.getTime() || a.name.localeCompare(b.name),
     );
 
-    const now = Date.now();
-    const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-
-    const deleted = await fileInfos.reduce<Promise<number>>(
-      async (prevPromise, info) => {
-        const deletedSoFar = await prevPromise;
-        const age = now - info.mtime.getTime();
-        const overAge = age > maxAgeMs;
-        const overCount = fileInfos.length - deletedSoFar > config.maxCount;
-        if (!overAge && !overCount) {
-          return deletedSoFar;
-        }
-        try {
-          await unlink(info.path);
-          return deletedSoFar + 1;
-        } catch {
-          return deletedSoFar;
-        }
-      },
-      Promise.resolve(0),
+    const toDelete = collectExpiredOrExcessSnapshots(
+      fileInfos,
+      config.maxAgeDays,
+      config.maxCount,
     );
+    const settled = await Promise.allSettled(
+      toDelete.map((info) => unlink(info.path)),
+    );
+    let deleted = 0;
+    for (const outcome of settled) {
+      if (outcome.status === "fulfilled") {
+        deleted++;
+      } else {
+        const msg = redactString(
+          outcome.reason instanceof Error
+            ? outcome.reason.message
+            : String(outcome.reason),
+        );
+        logger.warning(`Failed to delete expired snapshot: ${msg}`, {
+          module: "AUDIT",
+        });
+      }
+    }
 
     if (deleted > 0) {
       process.stderr.write(
@@ -208,9 +229,15 @@ export async function cleanupSnapshots(
     }
 
     return deleted;
-  } catch {
-    // Intentional: cleanup is best-effort — don't fail on inaccessible directory
-    return 0;
+  } catch (err: unknown) {
+    if (getErrnoCode(err) === "ENOENT") {
+      return 0;
+    }
+    const msg = redactString(err instanceof Error ? err.message : String(err));
+    logger.warning(`Failed to clean up backup snapshots: ${msg}`, {
+      module: "AUDIT",
+    });
+    throw err;
   }
 }
 

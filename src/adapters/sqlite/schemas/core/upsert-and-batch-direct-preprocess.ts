@@ -323,25 +323,6 @@ export const coerceDirectRequiredBatchRows = (val: unknown): unknown => {
   return out;
 };
 
-const omitNullishDocumentedKeys = (
-  obj: Record<string, unknown>,
-  documentedKeys: readonly string[],
-): Record<string, unknown> => {
-  const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (documentedKeys.includes(k) && (v === null || v === undefined)) {
-      continue;
-    }
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return copy;
-};
-
 const stripBlankAliasesWhenCanonicalPopulated = (
   obj: Record<string, unknown>,
   canonicalKey: string,
@@ -352,6 +333,7 @@ const stripBlankAliasesWhenCanonicalPopulated = (
     return;
   }
   for (const k of aliasKeys) {
+    if (!Object.hasOwn(obj, k)) continue;
     const val = obj[k];
     if (typeof val === "string" && val.trim() === "") {
       Reflect.deleteProperty(obj, k);
@@ -359,23 +341,17 @@ const stripBlankAliasesWhenCanonicalPopulated = (
   }
 };
 
-const resolveDocumentedAliasesMoved = (
-  obj: Record<string, unknown>,
+const resolveDocumentedAliasesInPlace = (
+  copy: Record<string, unknown>,
   aliasMap: Record<string, string>,
-): Record<string, unknown> => {
-  const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (!(alias in copy) || copy[alias] === undefined) {
+): void => {
+  for (const alias in aliasMap) {
+    if (!Object.hasOwn(aliasMap, alias)) continue;
+    if (!Object.hasOwn(copy, alias) || copy[alias] === undefined) {
       continue;
     }
+    const canonical = aliasMap[alias];
+    if (canonical === undefined) continue;
     if (copy[canonical] === undefined) {
       Object.defineProperty(copy, canonical, {
         value: copy[alias],
@@ -388,14 +364,13 @@ const resolveDocumentedAliasesMoved = (
       Reflect.deleteProperty(copy, alias);
     }
   }
-  return copy;
 };
 
 const EMPTY_SLOT_KEYS: ReadonlySet<string> = new Set();
 
 const preprocessDirectPlainCoreRecord = (
   rawVal: unknown,
-  documentedKeys: readonly string[],
+  documentedKeySet: ReadonlySet<string>,
   aliasMap: Record<string, string>,
   rowSlotKeys: ReadonlySet<string>,
   batchRowsSlotKeys: ReadonlySet<string>,
@@ -407,14 +382,26 @@ const preprocessDirectPlainCoreRecord = (
   ) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
-  const safeObj = copySafePlainRecord(rawVal);
-  if (typeof safeObj === "symbol") {
-    return safeObj;
+  const resolved: Record<string, unknown> = {};
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
+    if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
+      return INVALID_CORE_UPSERT_BATCH_INPUT;
+    }
+    const v = rawVal[k];
+    if (documentedKeySet.has(k) && (v === null || v === undefined)) {
+      continue;
+    }
+    Object.defineProperty(resolved, k, {
+      value: v,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
-  const cleaned = omitNullishDocumentedKeys(safeObj, documentedKeys);
-  stripBlankAliasesWhenCanonicalPopulated(cleaned, "table", TABLE_ALIAS_ONLY);
-  stripBlankAliasesWhenCanonicalPopulated(cleaned, "schema", SCHEMA_ALIAS_ONLY);
-  const resolved = resolveDocumentedAliasesMoved(cleaned, aliasMap);
+  stripBlankAliasesWhenCanonicalPopulated(resolved, "table", TABLE_ALIAS_ONLY);
+  stripBlankAliasesWhenCanonicalPopulated(resolved, "schema", SCHEMA_ALIAS_ONLY);
+  resolveDocumentedAliasesInPlace(resolved, aliasMap);
   stripBlankAliasesWhenCanonicalPopulated(resolved, "table", TABLE_ALIAS_ONLY);
   stripBlankAliasesWhenCanonicalPopulated(resolved, "schema", SCHEMA_ALIAS_ONLY);
 
@@ -431,22 +418,29 @@ const preprocessDirectPlainCoreRecord = (
   return resolved;
 };
 
+let cachedUpsertKeySet: ReadonlySet<string> | undefined;
+let cachedBatchKeySet: ReadonlySet<string> | undefined;
+
 /** Direct MCP preprocessor for `sqlite_upsert`. */
-export const preprocessUpsertDirectInput = (rawVal: unknown): unknown =>
-  preprocessDirectPlainCoreRecord(
+export const preprocessUpsertDirectInput = (rawVal: unknown): unknown => {
+  cachedUpsertKeySet ??= new Set(UPSERT_DIRECT_DOCUMENTED_KEYS);
+  return preprocessDirectPlainCoreRecord(
     rawVal,
-    UPSERT_DIRECT_DOCUMENTED_KEYS,
+    cachedUpsertKeySet,
     UPSERT_ALIAS_MAP,
     UPSERT_ROW_SLOT_KEYS,
     EMPTY_SLOT_KEYS,
   );
+};
 
 /** Direct MCP preprocessor for `sqlite_batch_insert`. */
-export const preprocessBatchInsertDirectInput = (rawVal: unknown): unknown =>
-  preprocessDirectPlainCoreRecord(
+export const preprocessBatchInsertDirectInput = (rawVal: unknown): unknown => {
+  cachedBatchKeySet ??= new Set(BATCH_DIRECT_DOCUMENTED_KEYS);
+  return preprocessDirectPlainCoreRecord(
     rawVal,
-    BATCH_DIRECT_DOCUMENTED_KEYS,
+    cachedBatchKeySet,
     BATCH_INSERT_ALIAS_MAP,
     EMPTY_SLOT_KEYS,
     BATCH_ROWS_SLOT_KEYS,
   );
+};

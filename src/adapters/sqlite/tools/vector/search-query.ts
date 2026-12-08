@@ -5,6 +5,7 @@
  */
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
+import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
 import { getVectorSelectExpression } from "./helpers.js";
 import {
   resolveVectorConditions,
@@ -152,6 +153,7 @@ function compareScoredEntries(a: ScoredSearchEntry, b: ScoredSearchEntry): numbe
 interface VectorSearchScanPlan {
   table: string;
   baseSelectClause: string;
+  scanSelectClause: string;
   whereClausePart: string;
   baseSql: string;
   queryParams: unknown[];
@@ -223,91 +225,134 @@ async function fetchVectorChunkRows(
   }
 }
 
-async function runNextVectorChunk(
+async function hydrateVectorTopRows(
   adapter: SqliteAdapter,
   plan: VectorSearchScanPlan,
-  scoreFn: ReturnType<typeof buildVectorScoreFn>,
-  keysetBaseSql: string,
-  acc: VectorSearchChunkAcc,
-  cursor: VectorScanCursor,
+  topScored: ScoredSearchEntry[],
 ): Promise<void> {
-  const { vectorAlias, input } = plan;
-  const rawRows = await fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
+  const { table, baseSelectClause, ridCol } = plan;
+  if (ridCol === undefined || topScored.length === 0) return;
 
-  if (rawRows.length === 0) {
-    return;
+  const rowids: (number | bigint | string)[] = [];
+  for (const entry of topScored) {
+    const rid = entry.row["__mcp_scan_rowid__"] ?? entry.rowid;
+    if (
+      typeof rid === "number" ||
+      typeof rid === "bigint" ||
+      (typeof rid === "string" && /^-?\d+$/.test(rid))
+    ) {
+      rowids.push(rid);
+    }
   }
+  if (rowids.length !== topScored.length) return;
 
-  const lastRow = rawRows[rawRows.length - 1];
-  const nextRowid = lastRow?.["__mcp_scan_rowid__"];
-
-  const kthBest =
-    acc.topScored.length >= input.limit
-      ? acc.topScored[input.limit - 1]
-      : undefined;
-  const effectiveMinSim =
-    kthBest !== undefined
-      ? Math.max(input.minSimilarity ?? -Infinity, kthBest.similarity)
-      : input.minSimilarity;
-
-  const chunkResult = await scoreVectorSearchRows(
-    rawRows,
-    vectorAlias,
-    input.queryVector,
-    scoreFn,
-    effectiveMinSim,
-    input.maxDistance,
+  const batches: (number | bigint | string)[][] = [];
+  for (let start = 0; start < rowids.length; start += 500) {
+    batches.push(rowids.slice(start, start + 500));
+  }
+  const batchResponses = await Promise.all(
+    batches.map((batch) => {
+      const placeholders = batch
+        .map((r) =>
+          typeof r === "bigint" || typeof r === "string" ? "CAST(? AS INTEGER)" : "?",
+        )
+        .join(", ");
+      const params = batch.map((r) =>
+        typeof r === "bigint" || typeof r === "string" ? String(r) : r,
+      );
+      const sql = `SELECT CASE WHEN typeof(${ridCol}) != 'integer' THEN NULL WHEN ${ridCol} > 9007199254740991 OR ${ridCol} < -9007199254740991 THEN CAST(${ridCol} AS TEXT) ELSE ${ridCol} END AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table} WHERE ${ridCol} IN (${placeholders})`;
+      return adapter.executeReadQuery(sql, params);
+    }),
   );
-  if (cursor.useKeyset) {
-    for (const row of rawRows) {
-      if ("__mcp_scan_rowid__" in row) {
-        Reflect.deleteProperty(row, "__mcp_scan_rowid__");
+  const byRowid = new Map<string, Record<string, unknown>>();
+  for (const res of batchResponses) {
+    for (const row of res.rows ?? []) {
+      const k = row["__mcp_scan_rowid__"];
+      if (typeof k === "number" || typeof k === "bigint" || typeof k === "string") {
+        byRowid.set(String(k), row);
       }
     }
   }
-  acc.skipped += chunkResult.skipped;
-  for (const item of chunkResult.scored) {
-    item.index = cursor.scannedSoFar + item.index;
-    acc.topScored.push(item);
-  }
-  acc.topScored.sort(compareScoredEntries);
-  if (acc.topScored.length > input.limit) {
-    acc.topScored.length = input.limit;
-  }
 
-  cursor.scannedSoFar += rawRows.length;
-  if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) {
-    return;
+  for (let i = 0; i < topScored.length; i++) {
+    const entry = topScored[i];
+    const rid = rowids[i];
+    if (entry === undefined || rid === undefined) continue;
+    const hydrated = byRowid.get(String(rid));
+    if (hydrated !== undefined) {
+      entry.row = hydrated;
+    }
   }
-  if (
-    cursor.useKeyset &&
-    (typeof nextRowid === "number" ||
-      typeof nextRowid === "bigint" ||
-      (typeof nextRowid === "string" && /^-?\d+$/.test(nextRowid)))
-  ) {
-    cursor.lastRowid = nextRowid;
-  } else {
-    cursor.useKeyset = false;
-  }
-  return runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, cursor);
 }
 
 async function executeChunkedVectorScan(
   adapter: SqliteAdapter,
   plan: VectorSearchScanPlan,
 ): Promise<VectorSearchChunkAcc> {
-  const { table, baseSelectClause, whereClausePart, input, ridCol } = plan;
+  const { table, scanSelectClause, whereClausePart, input, ridCol } = plan;
   const acc: VectorSearchChunkAcc = { topScored: [], skipped: 0 };
   const scoreFn = buildVectorScoreFn(input.metric);
   const keysetBaseSql =
     ridCol !== undefined
-      ? `SELECT CASE WHEN typeof(${ridCol}) != 'integer' THEN NULL WHEN ${ridCol} > 9007199254740991 OR ${ridCol} < -9007199254740991 THEN CAST(${ridCol} AS TEXT) ELSE ${ridCol} END AS __mcp_scan_rowid__, ${baseSelectClause} FROM ${table}${whereClausePart}`
+      ? `SELECT CASE WHEN typeof(${ridCol}) != 'integer' THEN NULL WHEN ${ridCol} > 9007199254740991 OR ${ridCol} < -9007199254740991 THEN CAST(${ridCol} AS TEXT) ELSE ${ridCol} END AS __mcp_scan_rowid__, ${scanSelectClause} FROM ${table}${whereClausePart}`
       : "";
-  await runNextVectorChunk(adapter, plan, scoreFn, keysetBaseSql, acc, {
+  const cursor: VectorScanCursor = {
     useKeyset: ridCol !== undefined,
     lastRowid: undefined,
     scannedSoFar: 0,
+  };
+
+  await runAsyncChunkLoop(async (): Promise<boolean> => {
+    const rawRows = await fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
+    if (rawRows.length === 0) return false;
+
+    const lastRow = rawRows[rawRows.length - 1];
+    const nextRowid = lastRow?.["__mcp_scan_rowid__"];
+    const kthBest =
+      acc.topScored.length >= input.limit
+        ? acc.topScored[input.limit - 1]
+        : undefined;
+    const effectiveMinSim =
+      kthBest !== undefined
+        ? Math.max(input.minSimilarity ?? -Infinity, kthBest.similarity)
+        : input.minSimilarity;
+
+    const chunkResult = await scoreVectorSearchRows(
+      rawRows,
+      plan.vectorAlias,
+      input.queryVector,
+      scoreFn,
+      effectiveMinSim,
+      input.maxDistance,
+    );
+    acc.skipped += chunkResult.skipped;
+    for (const item of chunkResult.scored) {
+      item.index = cursor.scannedSoFar + item.index;
+      acc.topScored.push(item);
+    }
+    acc.topScored.sort(compareScoredEntries);
+    if (acc.topScored.length > input.limit) {
+      acc.topScored.length = input.limit;
+    }
+
+    cursor.scannedSoFar += rawRows.length;
+    if (rawRows.length < VECTOR_SEARCH_CHUNK_SIZE) return false;
+    if (
+      cursor.useKeyset &&
+      (typeof nextRowid === "number" ||
+        typeof nextRowid === "bigint" ||
+        (typeof nextRowid === "string" && /^-?\d+$/.test(nextRowid)))
+    ) {
+      cursor.lastRowid = nextRowid;
+    } else {
+      cursor.useKeyset = false;
+    }
+    return true;
   });
+
+  if (cursor.useKeyset) {
+    await hydrateVectorTopRows(adapter, plan, acc.topScored);
+  }
   return acc;
 }
 
@@ -327,6 +372,9 @@ function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
       _similarity: entry.similarity,
       _distance: entry.distance,
     };
+    if ("__mcp_scan_rowid__" in scoredRow) {
+      Reflect.deleteProperty(scoredRow, "__mcp_scan_rowid__");
+    }
     scoredRowIndices.set(scoredRow, entry.index);
     if (entry.rowid !== undefined) {
       scoredRowIds.set(scoredRow, entry.rowid);
@@ -351,13 +399,15 @@ async function executeVectorSearchQuery(
   const ridCol = await resolveUnshadowedVectorRowid(adapter, resolvedTable);
 
   const vectorAlias = `__mcp_vec_${Math.random().toString(36).slice(2)}`;
-  const baseSelectClause = `${selectCols}, ${getVectorSelectExpression(vectorColumn)} as ${vectorAlias}`;
+  const vecExpr = `${getVectorSelectExpression(vectorColumn)} as ${vectorAlias}`;
+  const baseSelectClause = `${selectCols}, ${vecExpr}`;
+  const scanSelectClause = vecExpr;
   const whereClausePart = await buildVectorSearchWhereClause(
     adapter, resolvedTable, tableExists, input, queryParams,
   );
   const baseSql = `SELECT ${baseSelectClause} FROM ${table}${whereClausePart}`;
   const acc = await executeChunkedVectorScan(adapter, {
-    table, baseSelectClause, whereClausePart, baseSql, queryParams, vectorAlias, input, ridCol,
+    table, baseSelectClause, scanSelectClause, whereClausePart, baseSql, queryParams, vectorAlias, input, ridCol,
   });
   const { limited, scoredRowIndices, scoredRowIds } = buildScoredLimitedRows(acc.topScored);
 

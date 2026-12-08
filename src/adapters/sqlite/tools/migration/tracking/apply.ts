@@ -3,6 +3,7 @@ import type {
   ToolDefinition,
   RequestContext,
 } from "../../../../../types/index.js";
+import { assertWriteAllowedInContext } from "../../../../../codemode/readonly-context.js";
 import { write } from "../../../../../utils/annotations.js";
 import {
   formatHandlerError,
@@ -128,7 +129,7 @@ async function upsertMigrationRecord(
         input.description ?? null,
         actualSql,
         input.rollbackSql !== undefined ? 1 : 0,
-        input.rollbackSql || null,
+        input.rollbackSql ?? null,
         hash,
         normalizedSourceSystem ?? null,
         input.appliedBy !== undefined ? 1 : 0,
@@ -147,7 +148,7 @@ async function upsertMigrationRecord(
       input.version,
       input.description ?? null,
       actualSql,
-      input.rollbackSql || null,
+      input.rollbackSql ?? null,
       hash,
       normalizedSourceSystem ?? "agent",
       input.appliedBy ?? null,
@@ -230,6 +231,7 @@ async function handleMigrationApply(
     const input = isCodeMode
       ? MigrationApplyCodeModeValidationSchema.parse(params)
       : MigrationApplyValidationSchema.parse(params);
+    assertWriteAllowedInContext("sqlite_migration_apply", context.readonly);
 
     if (!(await isMigrationTableInitialized(adapter))) {
       return domainError(

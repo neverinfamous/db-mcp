@@ -53,7 +53,7 @@ describe("Core Tools - DML", () => {
         "CREATE TABLE paginate_test (id INTEGER, val TEXT)",
       );
       let values = [];
-      for (let i = 1; i <= 50; i++) values.push(`(${i}, 'val')`);
+      for (let i = 1; i <= 51; i++) values.push(`(${i}, 'val')`);
       await adapter.executeWriteQuery(
         `INSERT INTO paginate_test VALUES ${values.join(",")}`,
       );
@@ -70,7 +70,7 @@ describe("Core Tools - DML", () => {
         cursor: firstPage.nextCursor,
       })) as { rows: unknown[]; nextCursor?: string };
 
-      expect(secondPage.rows).toHaveLength(0);
+      expect(secondPage.rows).toHaveLength(1);
       expect(secondPage.nextCursor).toBeUndefined();
     });
 

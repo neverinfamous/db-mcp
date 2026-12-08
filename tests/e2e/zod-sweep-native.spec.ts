@@ -5,7 +5,7 @@
  * Asserts the response is a structured handler error ({ success: false, error: "..." })
  * and NOT a raw MCP error frame (isError: true with -32602 code).
  *
- * Extends zod-sweep.spec.ts to cover FTS5, window functions, transactions,
+ * Extends zod-sweep.spec.ts to cover FTS5, transactions,
  * and SpatiaLite tools that are excluded from the WASM project.
  *
  * This file is ignored by the WASM project via the /native\./ testIgnore pattern.

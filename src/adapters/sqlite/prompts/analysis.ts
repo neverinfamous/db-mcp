@@ -7,9 +7,14 @@
 import type { PromptDefinition } from "../../../types/index.js";
 import { sanitizeIdentifier } from "../../../utils/identifiers.js";
 
+import { sanitizePromptArg as sanitizePromptArgShared } from "./sanitize.js";
+
 function sanitizePromptArg(arg: string): string {
-  // Prevent prompt injection by removing backticks and limiting length
-  return arg.replace(/`/g, "'").slice(0, 100).trim();
+  return sanitizePromptArgShared(arg, {
+    singleLine: true,
+    maxLength: 100,
+    escapeAllBackticks: true,
+  });
 }
 
 /**

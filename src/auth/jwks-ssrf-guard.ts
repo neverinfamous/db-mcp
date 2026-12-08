@@ -197,6 +197,20 @@ function handlePinnedResponse(
     return;
   }
 
+  if (status < 200 || status >= 300) {
+    res.resume();
+    req.destroy();
+    if (!markSettled()) return;
+    resolve(
+      new Response(null, {
+        status,
+        statusText: res.statusMessage ?? "",
+        headers: toWebHeaders(res.headers),
+      }),
+    );
+    return;
+  }
+
   const contentLength = res.headers["content-length"];
   if (typeof contentLength === "string") {
     const declared = Number(contentLength);
@@ -321,6 +335,9 @@ export function createSsrfSafeFetch(options: SsrfSafeFetchOptions = {}) {
       signal?: AbortSignal;
     } = {},
   ): Promise<Response> => {
+    if (init.method !== undefined && init.method.toUpperCase() !== "GET") {
+      throw new Error(`SSRF guard only supports GET requests, got ${init.method}`);
+    }
     const target = await resolveAndValidateRemoteUrl(url, {
       allowLoopback,
       allowHttp,

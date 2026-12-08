@@ -32,9 +32,10 @@ Key functions:
 - ✅ **All user-provided values** use parameterized queries via `better-sqlite3` / `sql.js` bindings
 - ✅ **Identifier sanitization** complements parameterized values — defense in depth
 
-### **Native Extension Loading**
+### **Native Extension Loading & `trusted_schema`**
 
-- ✅ **Extension paths**: The server relies on native extension loading for advanced capabilities (e.g., via `SPATIALITE_PATH`). Exercise caution when deploying, as these environment variables resolve to native library files on the host.
+- ✅ **Defense-in-depth `PRAGMA trusted_schema = OFF`**: Applied on every Native and WASM SQLite connection at startup (temporarily set to `ON` on Native connections only after `mod_spatialite` loads cleanly, as SpatiaLite triggers require it).
+- ✅ **Extension paths**: The server relies on native extension loading for advanced capabilities (e.g., via `SPATIALITE_PATH` and `CSV_EXTENSION_PATH`). On Windows, bare relative DLL names are omitted to prevent CWD DLL search-order hijacking, and env paths are validated as absolute non-UNC existing files.
 - ✅ Ensure extension paths map only to trusted directories containing verified libraries to prevent arbitrary code execution via malicious `.so`/`.dll`/`.dylib` files.
 
 ### **Structured Error Handling**
@@ -62,9 +63,9 @@ Error codes use canonical uppercase identifiers (module-prefixed such as `DB_CON
 - ✅ **WHERE clause validation** — Core and stats tools accept structured `WhereCondition[]` arrays (`conditions`) and also sanitize legacy string `whereClause` inputs via `sanitizeWhereClause()` and `DANGEROUS_PATTERNS` (rejecting `UNION SELECT`, stacked queries, comment injection, subqueries `(SELECT ...`, `ATTACH DATABASE`, `load_extension`, `PRAGMA`, file I/O functions, FTS tokenizer abuse, hex string literals, `GLOB`, and `RANDOMBLOB`/`ZEROBLOB` memory allocation DoS after Unicode NFC normalization and full-width Latin U+FF01–U+FF5E to ASCII mapping to prevent homoglyph-based blocklist bypasses, CWE-20). Raw query tools (`sqlite_read_query` / `sqlite_write_query`) validate SQL structure via `validateQuery()`, blocking stacked statements, disallowed PRAGMAs, and `UNSAFE_FUNCTIONS`.
 - ✅ **JSON path validation** — all JSON path parameters (e.g., `$.key[0].subkey`) are validated against a strict allowlist (summarized as `^\$(\.\w+|\[\d+\]|\[#\]|\[\*\])*$`; also permitting quoted/hyphenated/Unicode keys and `[#-N]` indexing) before SQL interpolation, preventing injection via malicious path values. See `VALID_JSON_PATH_PATTERN` in `src/utils/validate-json-path.ts`
 - ✅ **Aggregate function validation** — SQL aggregate functions (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `GROUP_CONCAT`, `TOTAL`) are validated against a strict whitelist with column name sanitization, preventing arbitrary SQL execution via `aggregateFunction` parameters
-- ✅ **Path Traversal Prevention** — database exports, backups, dumps, and CSV imports enforce strict path boundaries preventing arbitrary file reads/writes (e.g. `sqlite_dump`, `sqlite_backup`, `sqlite_create_csv_table`). `getUnsafeWin32PathReason()` rejects Win32 device paths, UNC paths, alternate data streams, reserved Win32 device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), and percent-encoded separator/traversal smuggling (`%2e%2e`, `%2f`, `%5c`, `%00`), paired with symlink-aware `resolveRealpath` validation (`assertSafeIoPath`, `validateSameDirPath`). To prevent ambient filesystem authority, configuring `ALLOWED_IO_ROOTS` is a **hard requirement** when starting HTTP transport (stdio defaults to empty / disabled). _Note: In-memory databases (`:memory:`) disallow filesystem operations by design._
+- ✅ **Path Traversal Prevention** — database exports, backups, dumps, and CSV imports enforce strict path boundaries preventing arbitrary file reads/writes (e.g. `sqlite_dump`, `sqlite_backup`, `sqlite_create_csv_table`). `getUnsafeWin32PathReason()` rejects Win32 device paths, UNC paths, alternate data streams, reserved Win32 device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), and percent-encoded separator/traversal smuggling (`%2e%2e`, `%2f`, `%5c`, `%00`), paired with symlink-aware `resolveRealpath` validation (`assertSafeIoPath`, `validateSameDirPath`). To prevent ambient filesystem authority, configuring `ALLOWED_IO_ROOTS` is a **hard requirement** when starting HTTP transport (stdio defaults to empty / disabled). _Note: In-memory databases (`:memory:`) disallow filesystem operations when `ALLOWED_IO_ROOTS` is unset and are confined to `ALLOWED_IO_ROOTS` when configured._
 - ✅ **Prompt Injection & Cycle Defense** — `sanitizePromptInjection()` escapes LLM control and fence tags (`<database_output>`, `<untrusted_remote_content>`, `<system>`, etc.), redacts external links, and bounds recursion with a `WeakSet` cycle detector and max depth (`64`).
-- ✅ **DDL Validation** — Migration tools (`sqlite_migration_apply`, `sqlite_migration_rollback`) use `validateMigrationSql` to strictly prevent unauthorized DDL commands such as `ATTACH`, `DETACH`, `PRAGMA`, and `LOAD_EXTENSION`.
+- ✅ **DDL Validation** — Migration tools (`sqlite_migration_apply`, `sqlite_migration_rollback`) use `validateMigrationSql` and backup restore (`sqlite_restore`, `sqlite_audit_restore_backup`) uses `validateDdl` to strictly prevent unauthorized DDL commands (`ATTACH`, `DETACH`, `PRAGMA`, `LOAD_EXTENSION`), `TEMP` shadowing, CTAS/subqueries, generated columns, expression indexes, and `UNSAFE_FUNCTIONS`.
 - ✅ **JWT claims sanitization** — prototype-polluting keys (`__proto__`, `constructor`, `prototype`) are filtered from OAuth token payloads before spreading into claims objects, and valid finite `exp` claims are required on all access tokens.
 
 ## 🧪 **Code Mode Sandbox Security**
@@ -75,7 +76,7 @@ Code Mode executes user-provided JavaScript inside a **process-level `isolated-v
 
 - ✅ **Strict Memory Separation** — `isolated-vm` enforces true, native V8 isolates. The executing code has absolutely no memory access to the host Node.js environment, `worker_threads`, or shared `vm` namespaces.
 - ✅ **Blocked globals** — `require`, `process`, `module`, `exports`, `setTimeout`, `setInterval`, `setImmediate`, `Proxy` are strictly undefined (`global` and `globalThis` are blocked by AST & static pattern validation prior to execution).
-- ✅ **Blocked patterns** — 31 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
+- ✅ **Blocked patterns** — 32 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
 - ✅ **RPC boundary enforcement** — Host-side API capabilities (e.g. `sqlite.*` tools) are explicitly bridged into the isolate via private lexical-closure C++ `Reference` instances (`evalClosureSync`), leaving zero host `Reference` handles exposed on `globalThis`. The isolate cannot bridge out to host functions arbitrarily.
 - ✅ **Multi-layer Readonly & Scope Guards** — In `readonly: true` mode (and `readOnly` / `read_only` fail-safe aliases, or when forced for `read`-scoped OAuth clients), every write tool, shorthand `METHOD_ALIASES` entry, and top-level binding is wrapped with post-normalization + Dual-Schema Zod readonly guards and backed by a fail-closed reference sweep plus an `AsyncLocalStorage` adapter-level readonly barrier across both Native and WASM backends. Scope-restricted groups/methods return structured `INSUFFICIENT_SCOPE` authorization errors instead of undefined property exceptions.
 - ✅ **Execution timeout** — 30s hard limit (configurable), enforced strictly by the isolate engine.
@@ -112,7 +113,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 ### **HSTS Support**
 
 - ✅ **Strict-Transport-Security** header for HTTPS deployments
-- ✅ Enable via `enableHSTS: true` configuration
+- ✅ Enable via `--enable-hsts`, `MCP_ENABLE_HSTS=true`, or `enableHSTS: true` configuration
 
 ### **CORS Configuration**
 
@@ -125,7 +126,7 @@ When running in HTTP mode (`--transport http`), the following security measures 
 ### **Rate Limiting & Timeouts**
 
 - ✅ **Built-in Rate Limiting** — 100 requests/minute per IP
-- ✅ **Health Endpoint Bypass** — `/health` bypasses limits to ensure reliable load balancer checks. Unauthenticated requests receive only minimal data (`{ status, timestamp }`) to prevent information disclosure.
+- ✅ **Health & Metrics Rate-Limit Bypass** — `/health` and `/metrics` bypass rate limits to ensure reliable load balancer checks and Prometheus scraping. Unauthenticated `/health` requests receive only minimal data (`{ status, timestamp }`) to prevent information disclosure, while `/metrics` still enforces authentication and `read` scope.
 - ✅ **Returns 429 Too Many Requests** with proper `Retry-After` headers when limits are exceeded
 - ✅ **Slowloris DoS Protection** — fixed HTTP & stdio `/metrics` read/keep-alive timeouts (`120s` request, `65s` keep-alive, `66s` headers)
 
@@ -196,7 +197,7 @@ The Dockerfile strips `npm`, `pnpm`, and `node_modules/protobufjs/cli` from the 
 - ✅ `diff@9.0.0` — GHSA-73rr-hh4g-fpgx
 - ✅ `@isaacs/brace-expansion@5.0.1` — CVE-2026-25547
 - ✅ `tar@7.5.22` — CVE-2026-23950, CVE-2026-24842, CVE-2026-26960
-- ✅ `minimatch@11.0.3` — CVE-2026-26996
+- ✅ `minimatch@>=11.0.10` — CVE-2026-26996
 - ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
 - ✅ Additional `package.json` `resolutions` / `overrides` pins for `esbuild`, `qs`, `js-yaml`, `hono`, `fast-uri`, `proxy-addr`, `ip-address`, `@vitest/mocker`, and `vite`
 
@@ -233,7 +234,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 
 ### **Log Injection Prevention**
 
-- ✅ **Control character sanitization** — log messages replace ASCII `0x00–0x1F` and `0x7F` with spaces, while stack traces normalize `\r`/`\n` to ` → ` and strip remaining `0x00–0x1F`/`0x7F` control bytes except tab (`0x09`)
+- ✅ **Control character sanitization** — log messages replace ASCII `0x00–0x1F`, `0x7F–0x9F`, and Unicode line separators (`\u2028`/`\u2029`) with spaces, while stack traces normalize `\r`/`\n` to ` → ` and strip remaining control bytes except tab (`0x09`)
 - ✅ **Prevents log forging** and escape sequence attacks
 
 ## 🔄 **CI/CD Security**
@@ -287,7 +288,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with `"use strict";`, `Object.create(null)` namespaces, and C++ memory boundary)
 - [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `global`, `globalThis`, `.constructor`, `.__proto__`, and `with`)
 - [x] Code Mode private closure `Reference` bridging (zero host references exposed on `globalThis`)
-- [x] Code Mode blocked patterns (31 static regex rules + Unicode escape blocking)
+- [x] Code Mode blocked patterns (32 static regex rules + Unicode escape blocking)
 - [x] Code Mode `Proxy` constructor nullified in sandbox context after `sqlite.*` initialization
 - [x] Code Mode RPC allowlist & tiered OAuth scope validation (host-side method authorization)
 - [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + `readOnly`/`read_only` aliases + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
@@ -334,7 +335,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] SQL string literal credential redaction in audit logs
 - [x] DSN/URI regex credential scrubbing in error formatters
 - [x] Strict PRAGMA blocklist extended for DoS prevention (`locking_mode`, `mmap_size`)
-- [x] Strict path boundary blocking for in-memory virtual paths (`:memory:`)
+- [x] Strict path boundary blocking for in-memory virtual paths (`:memory:`) when `ALLOWED_IO_ROOTS` is unset (confined to `ALLOWED_IO_ROOTS` when set)
 - [x] Scope enforcement without implicit admin fallback
 - [x] Strict JWT clockTolerance defaults (30 seconds)
 - [x] CI/CD concurrent execution block safeguards
@@ -415,6 +416,7 @@ docker pull writenotenow/db-mcp:latest
 
 | Version | Supported |
 | ------- | --------- |
+| 6.x.x   | ✅        |
 | 5.x.x   | ✅        |
 | 4.x.x   | ✅        |
 | 3.x.x   | ✅        |

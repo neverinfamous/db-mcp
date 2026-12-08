@@ -20,8 +20,10 @@ import {
   type CompiledSlotDescriptor,
 } from "../../../codemode/api-binding-helpers.js";
 import { attachPreparedRpcDispatcher } from "../../../codemode/sandbox-ivm.js";
+import { markBindingsValidated } from "../../../codemode/api-binding-helpers.js";
 import { getAccessibleTools } from "../../../auth/scopes/enforcement.js";
 import { buildProgressContext, sendProgress } from "../../../utils/progress-utils.js";
+import { sanitizeCodeModeProgressArgs } from "../../../codemode/security-sanitize.js";
 import {
   wrapSingleApiBinding,
   type ExecutionAbortState,
@@ -48,7 +50,7 @@ type CompiledMethodTemplate =
     };
 
 interface CachedBindingsTemplate {
-  readonly lastBaseTools: ToolDefinition[];
+  lastBaseTools: ToolDefinition[];
   readonly toolsSignature: string;
   readonly auditInterceptor: AuditInterceptor | null;
   readonly topLevelKeys: readonly string[];
@@ -242,12 +244,8 @@ function instantiateMethod(
       ): Promise<void> => {
         const progressCtx = buildProgressContext(context);
         if (!progressCtx) return;
-        await sendProgress(
-          progressCtx,
-          typeof progress === "number" ? progress : 0,
-          typeof total === "number" ? total : undefined,
-          typeof message === "string" ? message : undefined,
-        );
+        const safe = sanitizeCodeModeProgressArgs(progress, total, message);
+        await sendProgress(progressCtx, safe.progress, safe.total, safe.message);
       };
       break;
     case "bound": {
@@ -329,7 +327,7 @@ function createLazyBindingsProxy(
     return proxy;
   };
   const rootTarget: ApiBindings = {};
-  return new Proxy(rootTarget, {
+  const proxy: ApiBindings = new Proxy(rootTarget, {
     get(_t, prop) {
       if (typeof prop !== "string") return undefined;
       if (template.topLevelNames.has(prop)) return resolveRpc(prop);
@@ -365,6 +363,8 @@ function createLazyBindingsProxy(
       return undefined;
     },
   });
+  markBindingsValidated(proxy);
+  return proxy;
 }
 
 export function buildCachedExecutionBindings(
@@ -399,13 +399,16 @@ export function buildCachedExecutionBindings(
   }
 
   let template = adapterMap.get(cacheKey);
-  if (
-    template !== undefined &&
-    (template.auditInterceptor !== auditInterceptor ||
-      (template.lastBaseTools !== baseTools &&
-        template.toolsSignature !== computeToolsSignature(baseTools)))
-  ) {
-    template = undefined;
+  if (template !== undefined) {
+    if (template.auditInterceptor !== auditInterceptor) {
+      template = undefined;
+    } else if (template.lastBaseTools !== baseTools) {
+      if (template.toolsSignature !== computeToolsSignature(baseTools)) {
+        template = undefined;
+      } else {
+        template.lastBaseTools = baseTools;
+      }
+    }
   }
   if (template === undefined) {
     const toolsSig = computeToolsSignature(baseTools);

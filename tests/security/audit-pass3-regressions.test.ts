@@ -140,7 +140,7 @@ describe("Audit Pass 3 Regressions", () => {
       const serialized = JSON.stringify(res);
       expect(serialized).not.toContain("\\r");
       expect(serialized).not.toContain("\\nInjected");
-      expect(serialized).toContain("jsonInjected HeaderLine format:");
+      expect(serialized).toContain("json Injected HeaderLine format:");
     } finally {
       await adapter.disconnect();
     }

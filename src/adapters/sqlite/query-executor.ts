@@ -192,8 +192,9 @@ function toSqlJsParams(
   }
   if (isRecord(normalized)) {
     const out: Record<string, SqlJsValue> = {};
-    for (const [k, v] of Object.entries(normalized)) {
-      const sqlVal = toSqlJsValue(v);
+    for (const k in normalized) {
+      if (!Object.hasOwn(normalized, k)) continue;
+      const sqlVal = toSqlJsValue(normalized[k]);
       if (k === "__proto__") {
         Object.defineProperty(out, "__proto__", {
           value: sqlVal,
@@ -227,9 +228,10 @@ function buildRowFromValues(
 function collectStatementRows(
   stmt: Statement,
   maxRows?: number,
+  precomputedColNames?: readonly string[],
 ): Record<string, unknown>[] {
   const rows: Record<string, unknown>[] = [];
-  const colNames = stmt.getColumnNames();
+  const colNames = precomputedColNames ?? stmt.getColumnNames();
   do {
     if (maxRows === undefined || rows.length < maxRows) {
       rows.push(buildRowFromValues(colNames, stmt.get()));
@@ -289,11 +291,15 @@ export function executeRead(
         });
       }
 
-      const columns: ColumnInfo[] = stmt.getColumnNames().map((name) => ({
-        name,
-        type: "unknown",
-      }));
-      const rows = collectStatementRows(stmt);
+      const colNames = stmt.getColumnNames();
+      const rows = collectStatementRows(stmt, undefined, colNames);
+      const columns: ColumnInfo[] = new Array<ColumnInfo>(colNames.length);
+      for (let i = 0; i < colNames.length; i++) {
+        const name = colNames[i];
+        if (name !== undefined) {
+          columns[i] = { name, type: "unknown" };
+        }
+      }
 
       return Promise.resolve({
         rows,
@@ -327,7 +333,8 @@ export function executeWrite(
     const stmt = db.prepare(sql, normalizedParams);
 
     try {
-      if (RETURNING_REGEX.test(sql)) {
+      const hasReturning = RETURNING_REGEX.test(sql);
+      if (hasReturning) {
         if (stmt.step()) {
           rows = collectStatementRows(stmt, 50);
         }
@@ -335,7 +342,7 @@ export function executeWrite(
         stmt.step();
       }
 
-      if (INSERT_REGEX.test(sql) && !RETURNING_REGEX.test(sql)) {
+      if (!hasReturning && INSERT_REGEX.test(sql)) {
         lastInsertId = readLastInsertId(db);
       }
     } finally {

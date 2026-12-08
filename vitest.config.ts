@@ -39,6 +39,16 @@ const ISOLATED_MOCK_TESTS = [
   "tests/utils/validate-path.test.ts",
 ];
 
+/**
+ * Test files that spawn `node dist/cli.js` subprocesses and time out under
+ * parallel worker CPU/I/O contention on Windows when mixed with unit suites.
+ */
+const CLI_SUBPROCESS_E2E_TESTS = [
+  "tests/cli-e2e.test.ts",
+  "tests/cli/commands.test.ts",
+  "tests/stdio-mcp-e2e.test.ts",
+];
+
 export default defineConfig({
   test: {
     globals: true,
@@ -52,7 +62,27 @@ export default defineConfig({
         test: {
           name: "unit",
           isolate: false,
-          exclude: [...BASE_EXCLUDE, ...ISOLATED_MOCK_TESTS],
+          exclude: [
+            ...BASE_EXCLUDE,
+            ...ISOLATED_MOCK_TESTS,
+            ...CLI_SUBPROCESS_E2E_TESTS,
+          ],
+          benchmark: {
+            include: [],
+            exclude: ["**/*"],
+          },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "cli-e2e",
+          isolate: true,
+          fileParallelism: false,
+          include: CLI_SUBPROCESS_E2E_TESTS,
+          exclude: BASE_EXCLUDE,
+          testTimeout: 60_000,
+          hookTimeout: 30_000,
           benchmark: {
             include: [],
             exclude: ["**/*"],

@@ -195,8 +195,12 @@ function enforceSubscriptionOrPromptScope(
       sendInvalidScopeParam(res, "uri");
       return false;
     }
-    if (!hasReadScope(scopes)) {
-      const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
+    const resourceUri = typeof rawUri === "string" ? rawUri.trim() : "";
+    const requiresAdmin = isAuditResourceUri(resourceUri);
+    const hasAccess = requiresAdmin
+      ? hasAdminScope(scopes)
+      : hasReadScope(scopes);
+    if (!hasAccess) {
       const error = new InsufficientScopeError(
         `Resource subscription: ${resourceUri}`,
         scopes,
@@ -209,7 +213,7 @@ function enforceSubscriptionOrPromptScope(
       });
       sendScopeDenied(res, error, {
         error: "insufficient_scope",
-        error_description: `${rpcMethod} requires 'read' scope`,
+        error_description: `${rpcMethod} requires '${requiresAdmin ? "admin" : "read"}' scope`,
       });
       return false;
     }

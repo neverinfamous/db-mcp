@@ -21,7 +21,7 @@ export class SandboxPool {
     private readonly sandboxOptions: Required<SandboxOptions>;
     private inUseCount = 0;
     private readonly idlePool: CodeModeSandbox[] = [];
-    private prewarmed: PrewarmedIsolate | null = null;
+    private readonly prewarmedQueue: PrewarmedIsolate[] = [];
     private prewarmTimer: ReturnType<typeof setImmediate> | null = null;
     private disposed = false;
     private static ivmPromise: Promise<typeof ivm | null> | null = null;
@@ -62,31 +62,41 @@ export class SandboxPool {
         }
     }
 
+    private getPrewarmTarget(): number {
+        return Math.min(this.options.minInstances, this.options.maxInstances);
+    }
+
     private ensurePrewarmed(): void {
+        const target = this.getPrewarmTarget();
         if (
           this.disposed ||
-          this.prewarmed !== null ||
+          this.prewarmedQueue.length >= target ||
           SandboxPool.cachedIvmLib === null ||
-          this.options.minInstances <= 0
+          target <= 0
         ) {
           return;
         }
         try {
-          this.prewarmed = prewarmIsolatedVmSlot(
-            SandboxPool.cachedIvmLib,
-            this.sandboxOptions.memoryLimitMb,
-          );
+          while (this.prewarmedQueue.length < target && !this.disposed) {
+            this.prewarmedQueue.push(
+              prewarmIsolatedVmSlot(
+                SandboxPool.cachedIvmLib,
+                this.sandboxOptions.memoryLimitMb,
+              ),
+            );
+          }
         } catch {
           // Prewarm failure is non-fatal; execution falls back to on-demand creation
         }
     }
 
     private schedulePrewarm(): void {
+        const target = this.getPrewarmTarget();
         if (
           this.disposed ||
-          this.prewarmed !== null ||
+          this.prewarmedQueue.length >= target ||
           this.prewarmTimer !== null ||
-          this.options.minInstances <= 0 ||
+          target <= 0 ||
           SandboxPool.cachedIvmLib === null
         ) {
           return;
@@ -101,14 +111,16 @@ export class SandboxPool {
     }
 
     private takePrewarmed(): PrewarmedIsolate | undefined {
-        const slot = this.prewarmed;
-        if (slot === null) return undefined;
-        this.prewarmed = null;
-        if (slot.memoryLimitMb !== this.sandboxOptions.memoryLimitMb) {
-          disposePrewarmedIsolate(slot);
-          return undefined;
+        while (this.prewarmedQueue.length > 0) {
+          const slot = this.prewarmedQueue.pop();
+          if (slot === undefined) continue;
+          if (slot.memoryLimitMb !== this.sandboxOptions.memoryLimitMb) {
+            disposePrewarmedIsolate(slot);
+            continue;
+          }
+          return slot;
         }
-        return slot;
+        return undefined;
     }
 
     async execute(code: string, apiBindings: ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
@@ -178,9 +190,9 @@ export class SandboxPool {
           clearImmediate(this.prewarmTimer);
           this.prewarmTimer = null;
         }
-        if (this.prewarmed !== null) {
-          disposePrewarmedIsolate(this.prewarmed);
-          this.prewarmed = null;
+        while (this.prewarmedQueue.length > 0) {
+          const slot = this.prewarmedQueue.pop();
+          if (slot !== undefined) disposePrewarmedIsolate(slot);
         }
         for (const sandbox of this.idlePool) {
           sandbox.dispose();

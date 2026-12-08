@@ -225,7 +225,10 @@ export function runBuildNative(options?: BuildNativeOptions): BuildNativeResult 
 const invokedPath = process.argv[1];
 if (
   invokedPath !== undefined &&
-  pathToFileURL(resolve(invokedPath)).href === import.meta.url
+  (process.platform === "win32"
+    ? pathToFileURL(resolve(invokedPath)).href.toLowerCase() ===
+      import.meta.url.toLowerCase()
+    : pathToFileURL(resolve(invokedPath)).href === import.meta.url)
 ) {
   try {
     runBuildNative();

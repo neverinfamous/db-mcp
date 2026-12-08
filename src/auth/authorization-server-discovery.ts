@@ -44,6 +44,9 @@ type ParsedAuthorizationServerMetadata = z.infer<
 // Authorization Server Discovery
 // =============================================================================
 
+const METADATA_RECORD_SCHEMA = z.record(z.string(), z.unknown());
+const STRING_ARRAY_SCHEMA = z.array(z.string());
+
 /**
  * Authorization Server Metadata Discovery
  *
@@ -57,6 +60,7 @@ export class AuthorizationServerDiscovery {
 
   private cachedMetadata: AuthorizationServerMetadata | null = null;
   private cacheExpiry = 0;
+  private discoverInFlight: Promise<AuthorizationServerMetadata> | null = null;
 
   constructor(config: AuthServerDiscoveryConfig) {
     // Normalize URL (remove trailing slash)
@@ -111,6 +115,20 @@ export class AuthorizationServerDiscovery {
       return this.cachedMetadata;
     }
 
+    if (this.discoverInFlight !== null) {
+      return this.discoverInFlight;
+    }
+
+    const promise = this.performDiscovery().finally(() => {
+      if (this.discoverInFlight === promise) {
+        this.discoverInFlight = null;
+      }
+    });
+    this.discoverInFlight = promise;
+    return promise;
+  }
+
+  private async performDiscovery(): Promise<AuthorizationServerMetadata> {
     const metadataUrl = `${this.authServerUrl}/.well-known/oauth-authorization-server`;
     logger.info(`Fetching authorization server metadata from: ${metadataUrl}`, {
       code: "AUTH_DISCOVERY",
@@ -266,7 +284,7 @@ export class AuthorizationServerDiscovery {
   private parseMetadataRecord(
     metadata: unknown,
   ): ParsedAuthorizationServerMetadata {
-    const rawRecParsed = z.record(z.string(), z.unknown()).safeParse(metadata);
+    const rawRecParsed = METADATA_RECORD_SCHEMA.safeParse(metadata);
     if (!rawRecParsed.success) {
       throw new DbMcpError(
         "Invalid metadata payload",
@@ -291,7 +309,7 @@ export class AuthorizationServerDiscovery {
     }
     if (
       raw["scopes_supported"] !== undefined &&
-      !z.array(z.string()).safeParse(raw["scopes_supported"]).success
+      !STRING_ARRAY_SCHEMA.safeParse(raw["scopes_supported"]).success
     ) {
       throw new DbMcpError(
         "Invalid field: scopes_supported must be a string array",
@@ -466,13 +484,6 @@ export class AuthorizationServerDiscovery {
   }
 }
 
-// =============================================================================
-// Factory Function
-// =============================================================================
-
-/**
- * Create an Authorization Server Discovery instance
- */
 export function createAuthServerDiscovery(
   authServerUrl: string,
   options?: Partial<Omit<AuthServerDiscoveryConfig, "authServerUrl">>,

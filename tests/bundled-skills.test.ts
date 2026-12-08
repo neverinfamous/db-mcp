@@ -211,12 +211,12 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry, skills/datadog)",
     expect(otelSkill).not.toContain("application/yaml");
   });
 
-  it("keeps DOCKER_README.md under Docker Hub's 25,000-character limit", () => {
+  it("keeps DOCKER_README.md under Docker Hub's 25,000-byte UTF-8 limit", () => {
     const dockerReadme = readFileSync(
       resolve(ROOT_DIR, "DOCKER_README.md"),
       "utf8",
     );
-    expect(dockerReadme.length).toBeLessThan(25_000);
+    expect(Buffer.byteLength(dockerReadme, "utf8")).toBeLessThan(25_000);
   });
 
   it("documents only registered CLI flags across README.md, DOCKER_README.md, and SECURITY.md", () => {

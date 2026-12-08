@@ -165,6 +165,8 @@ async function startStdioMetricsServer(
   const app = express.default();
   app.disable("x-powered-by");
   app.use((_req, res, next) => {
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Cache-Control", "no-store");
     res.on("finish", () => {
       if (res.statusCode >= 400) {
         metrics.recordHttpError(res.statusCode);
@@ -201,8 +203,6 @@ async function startStdioMetricsServer(
 
   app.get("/metrics", (_req, res) => {
     res.set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
-    res.set("X-Content-Type-Options", "nosniff");
-    res.set("Cache-Control", "no-store");
     res.send(metrics.toPrometheus());
   });
 

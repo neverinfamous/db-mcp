@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 import { createNativeSqliteAdapter } from "../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { createSqliteAdapter } from "../src/adapters/sqlite/sqlite-adapter.js";
@@ -268,7 +268,13 @@ export async function generateDocs(): Promise<void> {
 }
 
 const invokedPath = process.argv[1];
-if (invokedPath !== undefined && pathToFileURL(resolve(invokedPath)).href === import.meta.url) {
+if (
+  invokedPath !== undefined &&
+  (process.platform === "win32"
+    ? pathToFileURL(resolve(invokedPath)).href.toLowerCase() ===
+      import.meta.url.toLowerCase()
+    : pathToFileURL(resolve(invokedPath)).href === import.meta.url)
+) {
   generateDocs().catch((err: unknown) => {
     console.error(err);
     process.exitCode = 1;

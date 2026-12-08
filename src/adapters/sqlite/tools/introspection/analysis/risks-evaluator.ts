@@ -31,6 +31,14 @@ const VALID_KEYWORDS = [
   "VALUES", "ATTACH", "DETACH", "REINDEX", "ANALYZE", "SAVEPOINT", "RELEASE", "EXPLAIN",
 ];
 const VALID_KEYWORD_REGEX = new RegExp(`^(?:${VALID_KEYWORDS.join("|")})\\b`, "i");
+const CREATE_TABLE_RISK_REGEX = new RegExp(
+  `CREATE\\s+(?:(TEMP|TEMPORARY)\\s+|VIRTUAL\\s+)?TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
+  "i",
+);
+const DROP_TABLE_RISK_REGEX = new RegExp(
+  `DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
+  "i",
+);
 
 function evaluateCreateTableRisks(
   analyzedPart: string,
@@ -39,11 +47,7 @@ function evaluateCreateTableRisks(
   addRisk: AddRiskFn,
 ): void {
   if (!/^CREATE\s+(?:(?:TEMP|TEMPORARY|VIRTUAL)\s+)?TABLE\b/i.test(analyzedPart)) return;
-  const createTableRegex = new RegExp(
-    `CREATE\\s+(?:(TEMP|TEMPORARY)\\s+|VIRTUAL\\s+)?TABLE(?:\\s+IF\\s+NOT\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
-    "i",
-  );
-  const match = createTableRegex.exec(noCommentsPart);
+  const match = CREATE_TABLE_RISK_REGEX.exec(noCommentsPart);
   const isTempKeyword = match?.[1] !== undefined;
   const rawRef = match
     ? extractTableRefFromGroups(match.slice(2, 12))
@@ -88,11 +92,7 @@ function evaluateDropTableRisks(
 ): void {
   if (!/^DROP\s+TABLE\b/i.test(analyzedPart)) return;
 
-  const dropTableRegex = new RegExp(
-    `DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}`,
-    "i",
-  );
-  const tableMatch = dropTableRegex.exec(noCommentsPart);
+  const tableMatch = DROP_TABLE_RISK_REGEX.exec(noCommentsPart);
   const rawDropRef = tableMatch
     ? extractTableRefFromGroups(tableMatch.slice(1, 11))
     : { schema: undefined, table: undefined };

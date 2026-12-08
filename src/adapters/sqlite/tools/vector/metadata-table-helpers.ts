@@ -17,6 +17,7 @@ import {
   verifyVectorColumnsExist,
 } from "./storage.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
 import { quoteSingleIdentifier, unquoteIdentifier } from "../../../../utils/index.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
@@ -243,64 +244,72 @@ interface ExcludedBlobScanState {
 async function stepExcludedBlobChunk(
   adapter: SqliteAdapter,
   cfg: ExcludedBlobScanConfig,
-  state: ExcludedBlobScanState,
+  initialState: ExcludedBlobScanState,
 ): Promise<number> {
   const chunkLimit = String(BLOB_COUNT_CHUNK_SIZE);
-  let chunkSql: string;
-  let chunkParams: unknown[];
-  if (state.useKeyset) {
-    if (state.lastRowid !== undefined) {
-      chunkSql = `${cfg.keysetBaseSql} AND rowid > ? ORDER BY rowid ASC LIMIT ${chunkLimit}`;
-      chunkParams = [...cfg.queryParams, state.lastRowid];
+  let state = initialState;
+  await runAsyncChunkLoop(async (): Promise<boolean> => {
+    let chunkSql: string;
+    let chunkParams: unknown[];
+    if (state.useKeyset) {
+      if (state.lastRowid !== undefined) {
+        chunkSql = `${cfg.keysetBaseSql} AND rowid > ? ORDER BY rowid ASC LIMIT ${chunkLimit}`;
+        chunkParams = [...cfg.queryParams, state.lastRowid];
+      } else {
+        chunkSql = `${cfg.keysetBaseSql} ORDER BY rowid ASC LIMIT ${chunkLimit}`;
+        chunkParams = cfg.queryParams;
+      }
     } else {
-      chunkSql = `${cfg.keysetBaseSql} ORDER BY rowid ASC LIMIT ${chunkLimit}`;
+      chunkSql = `${cfg.offsetBaseSql} LIMIT ${chunkLimit} OFFSET ${String(state.offset)}`;
       chunkParams = cfg.queryParams;
     }
-  } else {
-    chunkSql = `${cfg.offsetBaseSql} LIMIT ${chunkLimit} OFFSET ${String(state.offset)}`;
-    chunkParams = cfg.queryParams;
-  }
 
-  let rows: Record<string, unknown>[];
-  try {
-    const blobRows = await adapter.executeReadQuery(chunkSql, chunkParams);
-    rows = blobRows.rows ?? [];
-  } catch (err: unknown) {
-    if (state.useKeyset && state.lastRowid === undefined) {
-      const msg = err instanceof Error ? err.message.toLowerCase() : "";
-      if (msg.includes("no such column") && (msg.includes("rowid") || msg.includes("oid"))) {
-        return stepExcludedBlobChunk(adapter, cfg, { ...state, useKeyset: false });
+    let rows: Record<string, unknown>[];
+    try {
+      const blobRows = await adapter.executeReadQuery(chunkSql, chunkParams);
+      rows = blobRows.rows ?? [];
+    } catch (err: unknown) {
+      if (state.useKeyset && state.lastRowid === undefined) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : "";
+        if (msg.includes("no such column") && (msg.includes("rowid") || msg.includes("oid"))) {
+          state = { ...state, useKeyset: false };
+          return true;
+        }
+      }
+      throw err;
+    }
+
+    let nextExcluded = state.excluded;
+    for (const row of rows) {
+      if (shouldExcludeBlobRow(row, cfg.expectedDimensions)) {
+        nextExcluded++;
       }
     }
-    throw err;
-  }
-
-  let nextExcluded = state.excluded;
-  for (const row of rows) {
-    if (shouldExcludeBlobRow(row, cfg.expectedDimensions)) {
-      nextExcluded++;
+    if (rows.length < BLOB_COUNT_CHUNK_SIZE) {
+      state = { ...state, excluded: nextExcluded };
+      return false;
     }
-  }
-  if (rows.length < BLOB_COUNT_CHUNK_SIZE) {
-    return nextExcluded;
-  }
 
-  const lastRow = rows[rows.length - 1];
-  const nextRowid = lastRow?.["__mcp_scan_rowid__"];
-  if (state.useKeyset && (typeof nextRowid === "number" || typeof nextRowid === "bigint")) {
-    return stepExcludedBlobChunk(adapter, cfg, {
-      excluded: nextExcluded,
-      useKeyset: true,
-      lastRowid: nextRowid,
-      offset: state.offset,
-    });
-  }
-  return stepExcludedBlobChunk(adapter, cfg, {
-    excluded: nextExcluded,
-    useKeyset: false,
-    lastRowid: state.lastRowid,
-    offset: state.offset + rows.length,
+    const lastRow = rows[rows.length - 1];
+    const nextRowid = lastRow?.["__mcp_scan_rowid__"];
+    if (state.useKeyset && (typeof nextRowid === "number" || typeof nextRowid === "bigint")) {
+      state = {
+        excluded: nextExcluded,
+        useKeyset: true,
+        lastRowid: nextRowid,
+        offset: state.offset,
+      };
+    } else {
+      state = {
+        excluded: nextExcluded,
+        useKeyset: false,
+        lastRowid: state.lastRowid,
+        offset: state.offset + rows.length,
+      };
+    }
+    return true;
   });
+  return state.excluded;
 }
 
 /**

@@ -17,6 +17,7 @@ import type { ToolDefinition, RequestContext } from "../types/index.js";
 import type { AuditInterceptor } from "../audit/interceptor.js";
 import type { ApiBindings, ApiBindingFn } from "./types.js";
 import { buildProgressContext, sendProgress } from "../utils/progress-utils.js";
+import { sanitizeCodeModeProgressArgs } from "./security-sanitize.js";
 import { METHOD_ALIASES, GROUP_EXAMPLES, GROUP_PREFIX_MAP, KEEP_PREFIX_GROUPS } from "./api-constants.js";
 import {
   createBoundMethod,
@@ -326,12 +327,8 @@ export class SqliteApi {
       if (!this.baseContext) return;
       const progressCtx = buildProgressContext(this.baseContext);
       if (!progressCtx) return;
-      await sendProgress(
-        progressCtx,
-        typeof progress === "number" ? progress : 0,
-        typeof total === "number" ? total : undefined,
-        typeof message === "string" ? message : undefined,
-      );
+      const safe = sanitizeCodeModeProgressArgs(progress, total, message);
+      await sendProgress(progressCtx, safe.progress, safe.total, safe.message);
     };
 
     const helpGroups = this.getGroups();

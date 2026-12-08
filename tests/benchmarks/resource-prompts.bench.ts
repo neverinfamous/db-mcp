@@ -37,6 +37,11 @@ async function setupResourcePromptAdapter(): Promise<{
   await adapter.executeWriteQuery(
     "CREATE INDEX idx_users_status ON users(status)",
   );
+  await adapter.executeWriteQuery(
+    "INSERT INTO users (name, email, status) VALUES ('Alice', 'a@test.com', 'active'), ('Bob', 'b@test.com', 'inactive')",
+  );
+  await adapter.executeWriteQuery("ANALYZE");
+  await adapter.executeWriteQuery("PRAGMA optimize");
 
   const byUri = new Map<string, ResourceDefinition>();
   for (const res of adapter.getResourceDefinitions()) {
@@ -69,7 +74,14 @@ test("Real Resource Handlers (sqlite://schema, tables, indexes, meta)", async ({
 
     const preSchema = await schemaRes.handler(schemaRes.uri, ctx);
     const preTables = await tablesRes.handler(tablesRes.uri, ctx);
-    if (preSchema === undefined || preTables === undefined) {
+    const preIndexes = await indexesRes.handler(indexesRes.uri, ctx);
+    const preMeta = await metaRes.handler(metaRes.uri, ctx);
+    if (
+      preSchema === undefined ||
+      preTables === undefined ||
+      preIndexes === undefined ||
+      preMeta === undefined
+    ) {
       throw new Error("Pre-flight resource handler check failed");
     }
 
@@ -115,7 +127,15 @@ test("Real Prompt Handlers & Tool Definition Assembly", async ({ bench }) => {
       { operation: "select", tables: "users", description: "active users" },
       ctx,
     );
-    if (preExplain === undefined || preBuilder === undefined) {
+    const preOptimization = await optimizationPrompt.handler(
+      { table: "users" },
+      ctx,
+    );
+    if (
+      preExplain === undefined ||
+      preBuilder === undefined ||
+      preOptimization === undefined
+    ) {
       throw new Error("Pre-flight prompt handler check failed");
     }
 

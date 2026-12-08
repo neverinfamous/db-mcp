@@ -45,6 +45,7 @@ export {
 
 export {
   estimateTokens,
+  estimateJsonTokens,
   recordPrecomputedTokenEstimate,
   getPrecomputedTokenEstimate,
   replaceTrailingTokenEstimate,

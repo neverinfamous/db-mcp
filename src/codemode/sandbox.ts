@@ -23,6 +23,8 @@ import {
 export { SandboxPool };
 
 const GROUP_NAME_REGEX = /^[a-zA-Z0-9_]+$/;
+import { isBindingsValidated } from "./api-binding-helpers.js";
+
 const astCache = new Map<string, string>();
 const MAX_AST_CACHE_SIZE = 500;
 
@@ -36,6 +38,9 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   "Reflect",
   "WebAssembly",
   "SharedArrayBuffer",
+  "Atomics",
+  "WeakRef",
+  "FinalizationRegistry",
 ]);
 
 const FORBIDDEN_MEMBER_PROPS = new Set([
@@ -233,11 +238,23 @@ function validateAst(
   ) {
     throw new ValidationError(`Access to '${node.name}' is forbidden.`);
   }
-  for (const key of Object.keys(node)) {
-    if (key === "loc" || key === "start" || key === "end") continue;
+  for (const key in node) {
+    if (
+      !Object.hasOwn(node, key) ||
+      key === "loc" ||
+      key === "start" ||
+      key === "end"
+    ) {
+      continue;
+    }
     const value: unknown = Reflect.get(node, key);
+    if (value === null || typeof value !== "object") continue;
     if (Array.isArray(value)) {
-      for (const item of value) validateAst(item, nodeType, key, isComputed);
+      for (const item of value) {
+        if (item !== null && typeof item === "object") {
+          validateAst(item, nodeType, key, isComputed);
+        }
+      }
     } else {
       validateAst(value, nodeType, key, isComputed);
     }
@@ -245,6 +262,9 @@ function validateAst(
 }
 
 export function validateGroupNames(apiBindings: ApiBindings): string | undefined {
+  if (isBindingsValidated(apiBindings)) {
+    return undefined;
+  }
   for (const groupName of Object.keys(apiBindings)) {
     if (
       !GROUP_NAME_REGEX.test(groupName) ||
@@ -274,6 +294,12 @@ export function validateAndTransformSandboxCode(
       ecmaVersion: "latest",
       sourceType: "script",
     });
+    if (
+      ast.body.length !== 1 ||
+      ast.body[0]?.type !== "FunctionDeclaration"
+    ) {
+      throw new Error("Unbalanced braces or top-level wrapper breakout detected");
+    }
     validateAst(ast);
     const exprStart = trimmed ? extractLastExpressionStartFromAst(ast) : null;
     const transformedCode = trimmed

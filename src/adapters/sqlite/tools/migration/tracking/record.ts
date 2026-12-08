@@ -154,7 +154,7 @@ async function persistRecordedMigration(
           input.description ?? null,
           actualSql,
           input.rollbackSql !== undefined ? 1 : 0,
-          input.rollbackSql || null,
+          input.rollbackSql ?? null,
           hash,
           normalizedSourceSystem ?? null, // use null instead of manual so COALESCE works
           input.appliedBy !== undefined ? 1 : 0,
@@ -174,7 +174,7 @@ async function persistRecordedMigration(
         input.version,
         input.description ?? null,
         actualSql,
-        input.rollbackSql || null,
+        input.rollbackSql ?? null,
         hash,
         normalizedSourceSystem ?? "manual",
         input.appliedBy ?? null,

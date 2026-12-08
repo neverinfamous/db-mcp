@@ -15,6 +15,7 @@ import {
   unquoteIdentifier,
 } from "../../../../../utils/index.js";
 import { rowString } from "../../../../../utils/row-accessors.js";
+import { runAsyncChunkLoop } from "../../../../sqlite-helpers.js";
 import { isRecord } from "../../../../../utils/type-guards.js";
 import {
   formatSqlValue,
@@ -362,49 +363,51 @@ async function dumpNextTableBatch(
   limit: number,
   cache: NativeStmtCache = { nativeDb: getNativeDatabase(state.adapter), sql: undefined, stmt: undefined },
 ): Promise<void> {
-  const { query, queryParams } = buildTableDumpBatchQuery(state, limit);
-  let tableRows: Record<string, unknown>[];
-  try {
-    if (cache.nativeDb) {
-      if (cache.sql !== query || cache.stmt === undefined) {
-        cache.sql = query;
-        cache.stmt = cache.nativeDb.prepare(query);
-        cache.stmt.safeIntegers(true);
+  await runAsyncChunkLoop(async () => {
+    const { query, queryParams } = buildTableDumpBatchQuery(state, limit);
+    let tableRows: Record<string, unknown>[];
+    try {
+      if (cache.nativeDb) {
+        if (cache.sql !== query || cache.stmt === undefined) {
+          cache.sql = query;
+          cache.stmt = cache.nativeDb.prepare(query);
+          cache.stmt.safeIntegers(true);
+        }
+        const raw = queryParams.length > 0 ? cache.stmt.all(...queryParams) : cache.stmt.all();
+        tableRows = Array.isArray(raw) ? raw.filter(isRecord) : [];
+      } else {
+        const tableResult = await state.runSchemaQuery(query, queryParams);
+        tableRows = tableResult.rows ?? [];
       }
-      const raw = queryParams.length > 0 ? cache.stmt.all(...queryParams) : cache.stmt.all();
-      tableRows = Array.isArray(raw) ? raw.filter(isRecord) : [];
-    } else {
-      const tableResult = await state.runSchemaQuery(query, queryParams);
-      tableRows = tableResult.rows ?? [];
+    } catch (queryErr) {
+      if (state.tableObj.isVirtual) return false;
+      throw queryErr;
     }
-  } catch (queryErr) {
-    if (state.tableObj.isVirtual) return;
-    throw queryErr;
-  }
 
-  if (tableRows.length === 0) return;
-  const lastRow = tableRows[tableRows.length - 1];
-  if (lastRow) {
-    const lastRowidValue = lastRow[state.rowidAlias];
-    if (
-      state.useRowid &&
-      (typeof lastRowidValue === "number" || typeof lastRowidValue === "bigint")
-    ) {
-      state.lastRowid = lastRowidValue;
-    } else if (state.useRowid) {
-      state.useRowid = false;
-    } else if (state.tableObj.isWithoutRowid && state.pkCols.length > 0) {
-      state.lastPkVals = state.pkCols.map((c) => lastRow[c]);
+    if (tableRows.length === 0) return false;
+    const lastRow = tableRows[tableRows.length - 1];
+    if (lastRow) {
+      const lastRowidValue = lastRow[state.rowidAlias];
+      if (
+        state.useRowid &&
+        (typeof lastRowidValue === "number" || typeof lastRowidValue === "bigint")
+      ) {
+        state.lastRowid = lastRowidValue;
+      } else if (state.useRowid) {
+        state.useRowid = false;
+      } else if (state.tableObj.isWithoutRowid && state.pkCols.length > 0) {
+        state.lastPkVals = state.pkCols.map((c) => lastRow[c]);
+      }
     }
-  }
 
-  const includeFtsRowid = Boolean(
-    state.tableObj.isFts && state.useRowid && state.rowidCol === "rowid",
-  );
-  await writeBatchInserts(state, tableRows, includeFtsRowid);
-  if (tableRows.length < limit) return;
-  state.offset += limit;
-  return dumpNextTableBatch(state, limit, cache);
+    const includeFtsRowid = Boolean(
+      state.tableObj.isFts && state.useRowid && state.rowidCol === "rowid",
+    );
+    await writeBatchInserts(state, tableRows, includeFtsRowid);
+    if (tableRows.length < limit) return false;
+    state.offset += limit;
+    return true;
+  });
 }
 
 export async function dumpSingleTableData(

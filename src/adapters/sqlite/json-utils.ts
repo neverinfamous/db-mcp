@@ -142,9 +142,12 @@ function normalizeStringValue(
   path: string,
 ): unknown {
   let result = value;
-  if (options.unicodeNormalize && value !== value.normalize("NFC")) {
-    result = result.normalize("NFC");
-    changes.push(`${path || "$"}: Unicode normalized`);
+  if (options.unicodeNormalize) {
+    const nfc = value.normalize("NFC");
+    if (value !== nfc) {
+      result = nfc;
+      changes.push(`${path || "$"}: Unicode normalized`);
+    }
   }
   if (!options.typeCoercion) {
     return result;

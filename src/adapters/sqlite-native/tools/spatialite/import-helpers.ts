@@ -68,17 +68,20 @@ export function normalizeEwktDimensions(wktBody: string): string {
   return normalized;
 }
 
+const WKT_NUM_RE = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?";
+const WKT_IMPLICIT_3D_RE = new RegExp(
+  `\\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\\s*(\\(+\\s*${WKT_NUM_RE}\\s+${WKT_NUM_RE}\\s+${WKT_NUM_RE}(?:\\s+(${WKT_NUM_RE}))?\\s*[,)])`,
+  "gi",
+);
+
 /**
  * Normalize 3D/4D coordinate tuples lacking an explicit `Z`/`ZM` modifier in plain WKT
  * so SpatiaLite's `GeomFromText` can parse them.
  */
 export function normalizeWktImplicit3d(rawWkt: string): string {
-  const numRe = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?";
+  WKT_IMPLICIT_3D_RE.lastIndex = 0;
   let normalized = rawWkt.replace(
-    new RegExp(
-      `\\b(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON)\\s*(\\(+\\s*${numRe}\\s+${numRe}\\s+${numRe}(?:\\s+(${numRe}))?\\s*[,)])`,
-      "gi",
-    ),
+    WKT_IMPLICIT_3D_RE,
     (
       _full: string,
       geomType: string,

@@ -199,13 +199,26 @@ export async function callToolRaw(
 
 let lastStartedHttpServer: http.Server | undefined;
 const origListen = http.Server.prototype.listen;
-http.Server.prototype.listen = function (
-  this: http.Server,
-  ...listenArgs: unknown[]
-) {
-  lastStartedHttpServer = this;
-  return origListen.apply(this, listenArgs as Parameters<typeof origListen>);
-};
+let listenPatched = false;
+
+function ensureListenPatched(): void {
+  if (listenPatched) return;
+  listenPatched = true;
+  http.Server.prototype.listen = function (
+    this: http.Server,
+    ...listenArgs: unknown[]
+  ) {
+    lastStartedHttpServer = this;
+    return origListen.apply(this, listenArgs as Parameters<typeof origListen>);
+  };
+}
+
+function restoreListenIfIdle(): void {
+  if (listenPatched && managedServers.size === 0) {
+    http.Server.prototype.listen = origListen;
+    listenPatched = false;
+  }
+}
 
 interface DbMcpServerLike {
   registerAdapter(adapter: unknown, config: Record<string, unknown>): Promise<void>;
@@ -291,6 +304,7 @@ export async function startServer(
         await dbMcpServer.registerAdapter(new NativeSqliteAdapter(), dbCfg);
       }
       lastStartedHttpServer = undefined;
+      ensureListenPatched();
       await dbMcpServer.start();
       managedServers.set(port, {
         dbMcpServer,
@@ -342,4 +356,5 @@ export async function stopServer(port: number, _force = true): Promise<void> {
       });
     }
   }
+  restoreListenIfIdle();
 }

@@ -15,6 +15,7 @@
  */
 
 import {
+  chmod,
   writeFile,
   rename,
   mkdtemp,
@@ -215,8 +216,15 @@ export class BackupManager {
         return null;
       }
       return await readSnapshotFile(this.snapshotDir, safe);
-    } catch {
-      return null;
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+      if (code === "ENOENT" || code === "ELOOP") {
+        return null;
+      }
+      throw err;
     }
   }
 
@@ -293,7 +301,8 @@ export class BackupManager {
       .then(async (tempDir) => {
         const tmpPath = join(tempDir, filename);
         try {
-          await writeFile(tmpPath, compressed, { flag: "wx" });
+          await writeFile(tmpPath, compressed, { flag: "wx", mode: 0o600 });
+          await chmod(tmpPath, 0o600).catch(() => undefined);
           await rename(tmpPath, filePath);
         } finally {
           await rm(tempDir, { recursive: true, force: true }).catch(() => null);

@@ -6,6 +6,9 @@ import {
 } from "../../utils/index.js";
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
+import { stripSqlComments } from "../../utils/sql-comments.js";
+
+const CREATE_UNIQUE_INDEX_RE = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i;
 
 /**
  * Get schema information
@@ -200,7 +203,15 @@ export async function listTables(
     parseTableMetadataRow(row, safeTables, virtualTables, tableMap);
   }
 
-  await populateTableBatchColumns(adapter, safeTables, tableMap, false);
+  const tableBatches: string[][] = [];
+  for (let i = 0; i < safeTables.length; i += 500) {
+    tableBatches.push(safeTables.slice(i, i + 500));
+  }
+  await Promise.all(
+    tableBatches.map((batch) =>
+      populateTableBatchColumns(adapter, batch, tableMap, false),
+    ),
+  );
   await populateVirtualTableBatches(adapter, virtualTables, tableMap);
 
   return Array.from(tableMap.values());
@@ -322,7 +333,7 @@ export async function getAllIndexes(
         name: indexName,
         tableName,
         columns: [],
-        unique: sql.toUpperCase().includes("UNIQUE"),
+        unique: CREATE_UNIQUE_INDEX_RE.test(stripSqlComments(sql)),
       });
     }
 

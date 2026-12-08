@@ -265,31 +265,51 @@ async function filterHybridFtsResultsByWhere(
   if (ctx.whereSql === "" || (textResults.length === 0 && ctx.hasVector)) {
     return textResults;
   }
-  const filterLimit = textResults.length > 0 ? 10000 : 1;
   const filterSelect = await buildRegexSelectSql(
     adapter,
     ctx.table,
     ctx.tableCheck,
     "1 AS __ok__",
   );
-  const filterRes = await adapter.executeReadQuery(
-    `${filterSelect} WHERE ${ctx.whereSql} LIMIT ${filterLimit}`,
-    ctx.whereParams,
-  );
   if (textResults.length === 0) {
+    await adapter.executeReadQuery(
+      `${filterSelect} WHERE ${ctx.whereSql} LIMIT 1`,
+      ctx.whereParams,
+    );
     return textResults;
   }
+  const BATCH_SIZE = 500;
+  const batches: FtsRankRow[][] = [];
+  for (let start = 0; start < textResults.length; start += BATCH_SIZE) {
+    batches.push(textResults.slice(start, start + BATCH_SIZE));
+  }
+  const batchResults = await Promise.all(
+    batches.map((batch) => {
+      const placeholders = batch.map(() => "?").join(", ");
+      const batchIds = batch.map((tr) => tr.id);
+      return adapter.executeReadQuery(
+        `${filterSelect} WHERE rowid IN (${placeholders}) AND (${ctx.whereSql})`,
+        [...batchIds, ...ctx.whereParams],
+      );
+    }),
+  );
   const allowedIds = new Set<number | string>();
-  const filterRows = filterRes.rows ?? [];
-  for (let i = 0; i < filterRows.length; i++) {
-    const r = filterRows[i];
-    if (r) {
-      allowedIds.add(extractRowId(r, i + 1));
+  for (const filterRes of batchResults) {
+    const filterRows = filterRes.rows ?? [];
+    for (let i = 0; i < filterRows.length; i++) {
+      const r = filterRows[i];
+      if (r) {
+        allowedIds.add(extractRowId(r, i + 1));
+      }
     }
   }
-  return textResults
-    .filter((tr) => allowedIds.has(tr.id))
-    .map((tr, idx) => ({ id: tr.id, rank: idx + 1 }));
+  const filtered: FtsRankRow[] = [];
+  for (const tr of textResults) {
+    if (allowedIds.has(tr.id)) {
+      filtered.push({ id: tr.id, rank: filtered.length + 1 });
+    }
+  }
+  return filtered;
 }
 
 function computeVectorMetricScore(

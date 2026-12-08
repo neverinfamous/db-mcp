@@ -324,7 +324,7 @@ export async function executeAtomicSpatialTableCreation(
     await adapter.executeWriteQuery(
       `CREATE TABLE ${sanitizeIdentifier(tableName)} (${columns.join(", ")})`,
     );
-    const addResult = await adapter.executeWriteQuery(
+    const addResult = await adapter.rawQuery(
       `SELECT AddGeometryColumn(?, ?, CAST(? AS INTEGER), ?, ?) as res`,
       [tableName, geometryColumn, srid, geometryType, dimension],
     );

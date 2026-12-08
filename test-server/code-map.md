@@ -376,7 +376,6 @@ Zod schemas that define the `outputSchema` for MCP tool responses. All output sc
 | `sqlite://pragma` | sqlite_pragma |
 | `sqlite://metrics` | sqlite_metrics |
 | `sqlite://audit` | sqlite_audit |
-| `sqlite://help` | sqlite_help |
 | `sqlite://help/core` | sqlite_help_core |
 | `sqlite://help/json` | sqlite_help_json |
 | `sqlite://help/text` | sqlite_help_text |
@@ -390,6 +389,7 @@ Zod schemas that define the `outputSchema` for MCP tool responses. All output sc
 | `sqlite://help/schema` | sqlite_help_schema |
 | `sqlite://help/performance` | sqlite_help_performance |
 | `sqlite://help/monitoring` | sqlite_help_monitoring |
+| `sqlite://help` | sqlite_help |
 
 <!-- END: RESOURCES -->
 
@@ -553,7 +553,7 @@ catch (error) {
 | Spec File                                      | Coverage                                                                                                                                                   |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `zod-sweep.spec.ts`                            | Zod validation sweep — every WASM tool called with `{}`                                                                                                    |
-| `zod-sweep-native.spec.ts`                     | Zod validation sweep — 20 native-only tools (FTS5, window, transactions, SpatiaLite)                                                                       |
+| `zod-sweep-native.spec.ts`                     | Zod validation sweep — 20 native-only tools (FTS5, transactions, SpatiaLite)                                                                               |
 | `errors.spec.ts`                               | Basic error path tests                                                                                                                                     |
 | `errors-extended.spec.ts`                      | Per-group domain error paths                                                                                                                               |
 | `errors-native.spec.ts`                        | Native-only error paths (20 tests)                                                                                                                         |

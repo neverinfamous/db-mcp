@@ -247,12 +247,8 @@ function formatStandardError(error: Error): ErrorResponse {
  * ```
  *
  * @param error - The caught error value
- * @param context - Optional tool context for richer error messages
  */
-export function formatHandlerError(
-  error: unknown,
-  _context?: ErrorContext,
-): ErrorResponse {
+export function formatHandlerError(error: unknown): ErrorResponse {
   if (error instanceof DbMcpError) {
     const res = error.toResponse();
     res.error = sanitizeErrorMessage(res.error);

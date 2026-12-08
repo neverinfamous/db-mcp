@@ -2,7 +2,10 @@ import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../utils/index.js";
+import { stripSqlComments } from "../../../utils/sql-comments.js";
 import type { ColumnInfo } from "../../../types/index.js";
+
+const CREATE_UNIQUE_INDEX_RE = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i;
 
 async function resolveQualifiedDescribePragma(
   adapter: SqliteAdapter,
@@ -237,7 +240,7 @@ export async function fallBackGetIndexes(
         name: indexName,
         tableName,
         columns: [],
-        unique: sqlDef?.toUpperCase().includes("UNIQUE") ?? false,
+        unique: sqlDef ? CREATE_UNIQUE_INDEX_RE.test(stripSqlComments(sqlDef)) : false,
       });
     }
 

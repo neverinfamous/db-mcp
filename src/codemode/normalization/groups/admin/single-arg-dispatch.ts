@@ -206,6 +206,8 @@ const ADMIN_SINGLE_ARG_DISPATCHERS: readonly AdminSingleArgDispatcher[] = [
   },
 ];
 
+const NOT_HANDLED = { handled: false } as const;
+
 /**
  * Dispatch dedicated admin methods that bypass generic single-arg container
  * stripping and `snake_case` collapsing. Returns `handled: false` otherwise.
@@ -216,6 +218,9 @@ export function tryNormalizeAdminSingleArg(
   scopedKey: string | undefined,
   groupName?: string,
 ): { handled: true; value: unknown } | { handled: false } {
+  if (groupName !== undefined && groupName !== "admin") {
+    return NOT_HANDLED;
+  }
   for (const dispatcher of ADMIN_SINGLE_ARG_DISPATCHERS) {
     if (dispatcher.matches(methodName, scopedKey, groupName)) {
       return {
@@ -224,5 +229,5 @@ export function tryNormalizeAdminSingleArg(
       };
     }
   }
-  return { handled: false };
+  return NOT_HANDLED;
 }

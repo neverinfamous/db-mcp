@@ -333,12 +333,58 @@ export function formatIndexColumn(
   return { sql: `${working}${suffixes}`, exprSql: working };
 }
 
+const shadowTablesCacheByAdapter = new WeakMap<
+  ReadAdapter,
+  Map<string, Set<string>>
+>();
+const shadowCacheBoundAdapters = new WeakSet<ReadAdapter>();
+
+function hasSchemaEvents(
+  adapter: ReadAdapter,
+): adapter is ReadAdapter & { on: (ev: string, cb: () => void) => unknown } {
+  return "on" in adapter && typeof adapter.on === "function";
+}
+
+function getCachedShadowTables(
+  adapter: ReadAdapter,
+  schemaKey: string,
+): Set<string> | undefined {
+  if (!hasSchemaEvents(adapter)) return undefined;
+  if (!shadowCacheBoundAdapters.has(adapter)) {
+    shadowCacheBoundAdapters.add(adapter);
+    adapter.on("schemaChanged", () => {
+      shadowTablesCacheByAdapter.delete(adapter);
+    });
+  }
+  return shadowTablesCacheByAdapter.get(adapter)?.get(schemaKey);
+}
+
+function setCachedShadowTables(
+  adapter: ReadAdapter,
+  schemaKey: string,
+  value: Set<string>,
+): void {
+  if (!hasSchemaEvents(adapter)) return;
+  let bySchema = shadowTablesCacheByAdapter.get(adapter);
+  if (bySchema === undefined) {
+    bySchema = new Map();
+    shadowTablesCacheByAdapter.set(adapter, bySchema);
+  }
+  bySchema.set(schemaKey, value);
+}
+
 // [INVARIANT] Collect virtual-table shadow tables via both pragma_table_list
 // (Native + SQLite 3.37+) and sqlite_master virtual-table module inspection (WASM parity).
 export async function collectShadowTablesInSchema(
   adapter: ReadAdapter,
   schemaName: string,
 ): Promise<Set<string>> {
+  const schemaKey = schemaName.toLowerCase();
+  const cached = getCachedShadowTables(adapter, schemaKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const shadowTablesLower = new Set<string>();
   const masterTable =
     schemaName.toLowerCase() === "temp"
@@ -400,6 +446,7 @@ export async function collectShadowTablesInSchema(
     }
   }
 
+  setCachedShadowTables(adapter, schemaKey, shadowTablesLower);
   return shadowTablesLower;
 }
 

@@ -19,7 +19,11 @@ import {
 } from "./errors.js";
 import { parseScopes } from "./scopes/index.js";
 import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
-import { createModuleLogger, ERROR_CODES } from "../utils/logger/index.js";
+import {
+  createModuleLogger,
+  ERROR_CODES,
+  logger as rootLogger,
+} from "../utils/logger/index.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 
 const logger = createModuleLogger("AUTH");
@@ -104,23 +108,38 @@ export class TokenValidator {
       const jwks = this.getJwks();
 
       // Verify the token
-      // F-4: Pass configured algorithms to enforce operator-specified algorithm policy
-      const { payload } = await jose.jwtVerify(token, jwks, {
+      const ALLOWED_JWT_TYPES = new Set([
+  "jwt",
+  "at+jwt",
+  "application/at+jwt",
+]);
+      const { payload, protectedHeader } = await jose.jwtVerify(token, jwks, {
         issuer: this.issuer,
         audience: this.audience,
         clockTolerance: this.clockTolerance,
         algorithms: this.algorithms,
       });
 
+      if (protectedHeader.typ !== undefined) {
+        const normalizedTyp = protectedHeader.typ.toLowerCase().trim();
+        if (!ALLOWED_JWT_TYPES.has(normalizedTyp)) {
+          throw new InvalidTokenError(
+            `Token has unsupported JWT type (${protectedHeader.typ})`,
+          );
+        }
+      }
+
       // Extract and normalize claims
       const claims = this.extractClaims(payload);
 
-      logger.debug(`Token validated for subject: ${claims.sub}`, {
-        code: "AUTH_TOKEN_VALID",
-        sub: claims.sub,
-        scopes: claims.scopes.length,
-        exp: new Date(claims.exp * 1000).toISOString(),
-      });
+      if (rootLogger.isLevelEnabled("debug")) {
+        logger.debug(`Token validated for subject: ${claims.sub}`, {
+          code: "AUTH_TOKEN_VALID",
+          sub: claims.sub,
+          scopes: claims.scopes.length,
+          exp: new Date(claims.exp * 1000).toISOString(),
+        });
+      }
 
       return {
         valid: true,
@@ -244,7 +263,10 @@ export class TokenValidator {
         ? `client:${clientId}`
         : azp !== undefined
           ? `azp:${azp}`
-          : "unknown");
+          : undefined);
+    if (principalSub === undefined) {
+      throw new InvalidTokenError("Token is missing a valid subject claim");
+    }
 
     return {
       // Include all other claims (prototype-polluting keys filtered above)

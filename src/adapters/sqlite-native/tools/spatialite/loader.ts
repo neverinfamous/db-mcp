@@ -4,7 +4,11 @@ import { ExtensionNotAvailableError } from "../../../../utils/errors/index.js";
 import { InsufficientScopeError } from "../../../../auth/errors.js";
 import { getAuthContext } from "../../../../auth/auth-context.js";
 import { isReadonlyContextActive } from "../../../../codemode/readonly-context.js";
-import { EXTENSIONS_DIR, PROJECT_ROOT } from "../../extensions.js";
+import {
+  EXTENSIONS_DIR,
+  PROJECT_ROOT,
+  validateExtensionEnvPath,
+} from "../../extensions.js";
 import { createRequire } from "module";
 import fs from "node:fs";
 import path from "path";
@@ -16,8 +20,13 @@ const require = createRequire(import.meta.url);
  * SPATIALITE_PATH and bundled repo extensions are always discovered.
  */
 export function getSpatialitePaths(): string[] {
-  const candidates = [
+  const safeEnv = validateExtensionEnvPath(
     process.env["SPATIALITE_PATH"],
+    "SPATIALITE_PATH",
+  );
+
+  const candidates = [
+    safeEnv,
     path.join(
       EXTENSIONS_DIR,
       "mod_spatialite-5.1.0-win-amd64",
@@ -28,12 +37,16 @@ export function getSpatialitePaths(): string[] {
       "mod_spatialite-5.1.0-win-amd64",
       "mod_spatialite.dll",
     ),
-    "mod_spatialite",
-    "mod_spatialite.dll",
-    "mod_spatialite.so",
-    "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
-    "/usr/local/lib/mod_spatialite.so",
-    "/usr/local/lib/mod_spatialite.dylib",
+    ...(process.platform === "win32"
+      ? []
+      : [
+          "mod_spatialite",
+          "mod_spatialite.dll",
+          "mod_spatialite.so",
+          "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
+          "/usr/local/lib/mod_spatialite.so",
+          "/usr/local/lib/mod_spatialite.dylib",
+        ]),
   ].filter((p): p is string => Boolean(p));
 
   return Array.from(new Set(candidates));
@@ -77,7 +90,10 @@ function hasSpatialMetadataTables(db: BetterSqliteDb): boolean {
 export function hasSpatialiteMetadata(adapter: NativeSqliteAdapter): boolean {
   let db: BetterSqliteDb | null;
   try {
-    db = adapter.getDatabase();
+    db =
+      typeof adapter.peekDatabase === "function"
+        ? adapter.peekDatabase()
+        : adapter.getDatabase();
   } catch {
     return false;
   }
@@ -174,7 +190,11 @@ function attemptLoadCandidate(
   }
 
   if (!loaded && win32Dll !== null && dllCookie !== null) {
-    win32Dll.removeDllDirectory(dllCookie);
+    try {
+      win32Dll.removeDllDirectory(dllCookie);
+    } catch {
+      // Ignore cleanup failure so remaining candidate paths can still be probed
+    }
   }
   return { loaded, dllCookie };
 }
@@ -289,7 +309,10 @@ export function tryLoadSpatialite(adapter: NativeSqliteAdapter): {
 export function isSpatialiteLoaded(adapter: NativeSqliteAdapter): boolean {
   let db: BetterSqliteDb | null;
   try {
-    db = adapter.getDatabase();
+    db =
+      typeof adapter.peekDatabase === "function"
+        ? adapter.peekDatabase()
+        : adapter.getDatabase();
   } catch {
     return false;
   }

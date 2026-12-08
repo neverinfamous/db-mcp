@@ -214,16 +214,17 @@ function evaluateAlterAddColumnRisks(
   }
 }
 
+const RENAME_TABLE_RISK_REGEX = new RegExp(
+  `ALTER\\s+TABLE(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}(?:\\s+|(?<=["'\`\\]]))RENAME\\s+TO(?:\\s+|(?=["'\`\\[]))${SQL_IDENT_CAPTURE}`,
+  "i",
+);
+
 function evaluateAlterRenameTableRisks(
   noCommentsPart: string,
   state: RiskBatchState,
   addRisk: AddRiskFn,
 ): void {
-  const renameTableRegex = new RegExp(
-    `ALTER\\s+TABLE(?:\\s+|(?=["'\`\\[]))${SQL_TABLE_REF_PART}(?:\\s+|(?<=["'\`\\]]))RENAME\\s+TO(?:\\s+|(?=["'\`\\[]))${SQL_IDENT_CAPTURE}`,
-    "i",
-  );
-  const renameTableMatch = renameTableRegex.exec(noCommentsPart);
+  const renameTableMatch = RENAME_TABLE_RISK_REGEX.exec(noCommentsPart);
   if (!renameTableMatch) return;
 
   const rawRenameRef = extractTableRefFromGroups(renameTableMatch.slice(1, 11));

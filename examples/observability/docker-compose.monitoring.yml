@@ -13,10 +13,11 @@
 #
 # Datadog Agent Note:
 #   Docker Autodiscovery v2 labels on `db-mcp` are the single Datadog source
-#   (`reported_hostname: db-mcp-host`, `env:development`); never pair with static
+#   (`reported_hostname: db-mcp-host`, `env:development`), scraping both the
+#   native (:3130) and WASM (:3121) host stdio listeners; never pair with static
 #   `openmetrics.d/conf.yaml`. Override `WINDOWS_HOST_IP` or `DD_REPORTED_HOSTNAME`
 #   if needed, or set `"openmetrics_endpoint": "http://db-mcp:3100/metrics"` when
-#   scraping a containerized HTTP server instead of the host stdio listener.
+#   scraping a containerized HTTP server instead of the host stdio listeners.
 #
 # Access (loopback-bound):
 #   - db-mcp:     http://127.0.0.1:3120/health
@@ -54,21 +55,34 @@ services:
     labels:
       tags.datadoghq.com/env: development
       tags.datadoghq.com/service: db-mcp
-      tags.datadoghq.com/version: 6.0.0
-      com.datadoghq.ad.check_names: '["openmetrics"]'
-      com.datadoghq.ad.init_configs: '[{}]'
+      tags.datadoghq.com/version: 6.0.1
+      com.datadoghq.ad.check_names: '["openmetrics", "openmetrics"]'
+      com.datadoghq.ad.init_configs: '[{}, {}]'
       com.datadoghq.ad.instances: |-
-        [{
-          "reported_hostname": "${DD_REPORTED_HOSTNAME:-db-mcp-host}",
-          "openmetrics_endpoint": "http://${WINDOWS_HOST_IP:-host.docker.internal}:3130/metrics",
-          "namespace": "db_mcp",
-          "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
-          "max_returned_metrics": 10000,
-          "send_monotonic_counter": true,
-          "timeout": 10,
-          "min_collection_interval": 15,
-          "tags": ["service:db-mcp", "env:development"]
-        }]
+        [
+          {
+            "reported_hostname": "${DD_REPORTED_HOSTNAME:-db-mcp-host}",
+            "openmetrics_endpoint": "http://${WINDOWS_HOST_IP:-host.docker.internal}:3130/metrics",
+            "namespace": "db_mcp",
+            "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
+            "max_returned_metrics": 10000,
+            "send_monotonic_counter": true,
+            "timeout": 10,
+            "min_collection_interval": 15,
+            "tags": ["service:db-mcp", "env:development", "adapter:native"]
+          },
+          {
+            "reported_hostname": "${DD_REPORTED_HOSTNAME:-db-mcp-host}",
+            "openmetrics_endpoint": "http://${WINDOWS_HOST_IP:-host.docker.internal}:3121/metrics",
+            "namespace": "db_mcp",
+            "metrics": ["db_mcp*", "gen_ai*", "nodejs*"],
+            "max_returned_metrics": 10000,
+            "send_monotonic_counter": true,
+            "timeout": 10,
+            "min_collection_interval": 15,
+            "tags": ["service:db-mcp", "env:development", "adapter:wasm"]
+          }
+        ]
       com.datadoghq.ad.logs: '[{"source":"db_mcp","service":"db-mcp"}]'
     ports:
       - "127.0.0.1:3120:3100"

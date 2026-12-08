@@ -1,3 +1,5 @@
+import { isRecord } from "./type-guards.js";
+
 const MAX_SANITIZE_DEPTH = 64;
 
 /** Linear-time redaction for markdown `[text](url)` / `![alt](url)` sequences. */
@@ -93,7 +95,7 @@ function redactMarkdownRefs(input: string): string {
   return out;
 }
 
-function sanitizeStringValue(value: string): string {
+export function sanitizeStringValue(value: string): string {
   let sanitized = value;
   if (sanitized.includes("<")) {
     sanitized = sanitized
@@ -116,7 +118,7 @@ function sanitizeStringValue(value: string): string {
   return sanitized;
 }
 
-function sanitizeKey(key: string): string {
+export function sanitizeKey(key: string): string {
   return key.includes("<") || key.includes("[") ? sanitizeStringValue(key) : key;
 }
 
@@ -170,17 +172,17 @@ function sanitizeArrayValue(
   }
 }
 
-function copyUnchangedPrefix(
-  obj: object,
-  keys: readonly string[],
-  count: number,
+function copyRecordPrefix(
+  record: Record<string, unknown>,
+  limitIdx: number,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
-  for (let j = 0; j < count; j++) {
-    const prevKey = keys[j];
-    if (prevKey !== undefined) {
-      setSanitizedProp(result, prevKey, Reflect.get(obj, prevKey));
-    }
+  let j = 0;
+  for (const prevKey in record) {
+    if (j >= limitIdx) break;
+    if (!Object.hasOwn(record, prevKey)) continue;
+    setSanitizedProp(result, prevKey, record[prevKey]);
+    j++;
   }
   return result;
 }
@@ -196,12 +198,12 @@ function sanitizeRecordValue(
   }
   seen.add(obj);
   try {
-    const keys = Object.keys(obj);
     let result: Record<string, unknown> | undefined;
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      if (key === undefined) continue;
-      const origVal: unknown = Reflect.get(obj, key);
+    let idx = 0;
+    const record: Record<string, unknown> = isRecord(obj) ? obj : {};
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const origVal: unknown = record[key];
       const finalKey = sanitizeKey(key);
       const sanitizedVal = sanitizePromptInjectionInner(
         origVal,
@@ -209,11 +211,15 @@ function sanitizeRecordValue(
         depth + 1,
         budget,
       );
-      if (result === undefined && finalKey === key && Object.is(sanitizedVal, origVal)) {
-        continue;
+      if (result === undefined) {
+        if (finalKey === key && Object.is(sanitizedVal, origVal)) {
+          idx++;
+          continue;
+        }
+        result = copyRecordPrefix(record, idx);
       }
-      result ??= copyUnchangedPrefix(obj, keys, i);
       setSanitizedProp(result, finalKey, sanitizedVal);
+      idx++;
     }
     if (result === undefined) {
       return obj;

@@ -71,9 +71,10 @@ db-mcp/
 │   ├── db-mcp.keycloak.example.json       # Example Keycloak OAuth 2.1 client configuration
 │   └── README.md                          # Configuration folder usage notes
 ├── examples/ (9 files)                    # Observability and deployment configuration examples
-├── extensions/ (31 files)                 # SpatiaLite and SQLite native extension builds/assets
-├── releases/ (12 files)                   # Release notes archive
+├── extensions/ (30 files)                 # SpatiaLite and SQLite native extension builds/assets
+├── releases/ (13 files)                   # Release notes archive
 ├── scripts/                               # Build, doc generation, dashboard, and check utilities
+│   ├── lib/ (1 file)                      # Shared CLI helper utilities for dashboard scripts
 │   ├── backup-dashboard.mjs               # Exports Datadog dashboard JSON via pup CLI
 │   ├── build-native.ts                    # Cross-platform native better-sqlite3 rebuild helper
 │   ├── cleanup-ports.ts                   # Frees leftover test HTTP ports before E2E runs
@@ -88,7 +89,7 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (936 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── adapters/ (937 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
@@ -96,7 +97,7 @@ db-mcp/
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
-│   ├── server/ (25 files)                 # MCP server factory, capabilities, and protocol handlers
+│   ├── server/ (27 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
 │   ├── utils/ (43 files)                  # Identifier quoting, type coercion, errors, and sanitization
@@ -130,7 +131,7 @@ db-mcp/
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (2 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
-│   ├── security/ (14 files)               # SQL injection and prompt-sanitization security tests
+│   ├── security/ (16 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (11 files)                  # Utility and coercion tests
@@ -140,6 +141,7 @@ db-mcp/
 │   ├── README.md                          # Automated test runner overview
 │   └── stdio-mcp-e2e.test.ts              # stdio MCP protocol round-trip E2E test
 ├── AGENT_README.md                        # Agent-optimized repository quick reference
+├── AGENTS.md                              # db-mcp Agent Rules
 ├── CHANGELOG.md                           # Version changelog
 ├── DOCKER_README.md                       # Docker Hub image overview
 ├── Dockerfile                             # Multi-stage container build

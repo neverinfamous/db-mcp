@@ -252,7 +252,9 @@ export const CreateIndexCodeModePostPreprocessSchema = CreateIndexSchema.extend(
   ifNotExists: z
     .preprocess(coerceNullBoolean, z.boolean().optional().default(true))
     .describe("Add IF NOT EXISTS clause"),
-}).strict();
+})
+  .strict()
+  .superRefine(rejectBlankCreateIndexIdentifiers);
 
 /** Code Mode handler validation schema for `sqlite_create_index`. */
 export const CreateIndexCodeModeValidationSchema =

@@ -281,8 +281,13 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
 
       const notFoundRes = await fetch(`http://127.0.0.1:${String(port)}/unknown`);
       expect(notFoundRes.status).toBe(404);
+      expect(notFoundRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(notFoundRes.headers.get("cache-control")).toBe("no-store");
 
-      const forbiddenStatus = await new Promise<number>((resolve, reject) => {
+      const forbiddenRes = await new Promise<{
+        status: number;
+        headers: http.IncomingHttpHeaders;
+      }>((resolve, reject) => {
         const req = http.get(
           {
             hostname: "127.0.0.1",
@@ -292,12 +297,14 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
           },
           (res) => {
             res.resume();
-            resolve(res.statusCode ?? 0);
+            resolve({ status: res.statusCode ?? 0, headers: res.headers });
           },
         );
         req.on("error", reject);
       });
-      expect(forbiddenStatus).toBe(403);
+      expect(forbiddenRes.status).toBe(403);
+      expect(forbiddenRes.headers["x-content-type-options"]).toBe("nosniff");
+      expect(forbiddenRes.headers["cache-control"]).toBe("no-store");
 
       const missingHostStatus = await new Promise<number>((resolve, reject) => {
         const sock = net.connect({ host: "127.0.0.1", port }, () => {

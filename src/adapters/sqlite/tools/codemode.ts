@@ -54,11 +54,17 @@ let pool: ISandboxPool | null = null;
 /** Shared security manager (lazy-initialized) */
 let security: CodeModeSecurityManager | null = null;
 
+const POSITIVE_INT_REGEX = /^[1-9]\d*$/;
+
 function getCodeModeRateLimit(): number {
-  const raw = Number(process.env["MCP_CODEMODE_RATE_LIMIT"]);
-  return Number.isFinite(raw) && raw >= 1
-    ? Math.min(Math.floor(raw), 10_000)
-    : 60;
+  const rawStr = process.env["MCP_CODEMODE_RATE_LIMIT"]?.trim();
+  if (rawStr && POSITIVE_INT_REGEX.test(rawStr)) {
+    const parsed = Number(rawStr);
+    if (Number.isSafeInteger(parsed)) {
+      return Math.min(parsed, 10_000);
+    }
+  }
+  return 60;
 }
 
 function getCodeModeSecurity(): CodeModeSecurityManager {
@@ -164,10 +170,10 @@ async function prepareValidatedCodeModeRequest(
   const parsed = ExecuteCodeValidationSchema.parse(params);
   const { code, timeout: timeoutMs, readonly: requestedReadonly } = parsed;
 
-  // Force readonly if client is authenticated but lacks write scope
+  // Force readonly if caller or auth context requires it
   const clientScopes = context.auth?.scopes ?? [];
   const canWrite = !context.auth || hasWriteScope(clientScopes);
-  const isReadonly = requestedReadonly || !canWrite;
+  const isReadonly = requestedReadonly || context.readonly === true || !canWrite;
 
   if (timeoutMs < 500 || timeoutMs > 30000) {
     return {
@@ -255,9 +261,11 @@ async function handleExecuteCode(
       ? sec.sanitizeResultWithMeta(result.result, true)
       : { result: undefined };
     const sanitizedResult = sanitizedOutcome.result;
-    sec.auditLog(
-      sec.createExecutionRecord(code, result, isReadonly, clientId),
-    );
+    if (logger.isLevelEnabled(result.success ? "info" : "warning")) {
+      sec.auditLog(
+        sec.createExecutionRecord(code, result, isReadonly, clientId),
+      );
+    }
     const tokenEstimate =
       sanitizedOutcome.serializedBytes !== undefined
         ? Math.ceil(sanitizedOutcome.serializedBytes / 4)

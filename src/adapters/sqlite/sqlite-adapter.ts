@@ -319,11 +319,29 @@ export class SqliteAdapter extends DatabaseAdapter {
   }
 
   /** Get tools filtered by adapter capabilities (used by Code Mode). */
+  private cachedAvailableToolDefinitions: ToolDefinition[] | null = null;
+  private cachedAvailableCaps: AdapterCapabilities | null = null;
+
   getAvailableToolDefinitions(): ToolDefinition[] {
-    return filterAdapterToolsByCapabilities(
+    const caps = this.getCapabilities();
+    const prev = this.cachedAvailableCaps;
+    if (
+      this.cachedAvailableToolDefinitions !== null &&
+      prev !== null &&
+      prev.json === caps.json &&
+      prev["fts5"] === caps["fts5"] &&
+      prev.vector === caps.vector &&
+      prev.geospatial === caps.geospatial &&
+      prev.transactions === caps.transactions
+    ) {
+      return this.cachedAvailableToolDefinitions;
+    }
+    this.cachedAvailableCaps = caps;
+    this.cachedAvailableToolDefinitions = filterAdapterToolsByCapabilities(
       this.getToolDefinitions(),
-      this.getCapabilities(),
+      caps,
     );
+    return this.cachedAvailableToolDefinitions;
   }
 
   /** Get resource definitions. */

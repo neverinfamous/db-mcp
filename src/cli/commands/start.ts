@@ -66,6 +66,10 @@ async function executeStartAction(
     try {
       await server.start();
     } catch (error: unknown) {
+      process.off("SIGINT", handleShutdown);
+      process.off("SIGTERM", handleShutdown);
+      process.stdin.off("end", handleShutdown);
+      process.stdin.off("close", handleShutdown);
       await server.shutdown().catch(() => undefined);
       throw error;
     }

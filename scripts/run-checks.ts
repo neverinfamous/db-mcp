@@ -62,16 +62,21 @@ const BUF_PATH_RESOLVE = Buffer.from('path.resolve')
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let target: CheckTarget
   let noCache = false
+  let endOfOptions = false
 
   for (const arg of argv) {
     if (arg.trim() === '') {
       return { ok: false, error: 'Blank argument is not allowed. Expected "lint", "typecheck", or "--no-cache".' }
     }
-    if (arg === '--no-cache') {
+    if (!endOfOptions && arg === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && arg === '--no-cache') {
       noCache = true
       continue
     }
-    if (arg.startsWith('-')) {
+    if (!endOfOptions && arg.startsWith('-')) {
       return { ok: false, error: `Unknown flag: ${arg}` }
     }
     if (arg !== 'lint' && arg !== 'typecheck') {
@@ -242,8 +247,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   if (!parsed.target || parsed.target === 'lint') {
     console.log('Running lint...')
     const eslintArgs = parsed.noCache
-      ? ['exec', 'eslint', 'src', '--concurrency', 'auto', '--no-cache']
-      : ['exec', 'eslint', 'src', '--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache']
+      ? ['exec', 'eslint', 'src', 'scripts/', 'test-server/scripts/', '--concurrency', 'auto', '--no-cache']
+      : ['exec', 'eslint', 'src', 'scripts/', 'test-server/scripts/', '--concurrency', 'auto', '--cache', '--cache-location', 'node_modules/.cache/eslintcache']
     const passed = runCommand('pnpm', eslintArgs)
     console.log('Checking file lengths (<= 500 lines)...')
     const lengthResult = checkFileLengths()

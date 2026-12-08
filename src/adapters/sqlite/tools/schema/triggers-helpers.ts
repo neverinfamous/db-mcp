@@ -16,6 +16,12 @@ import {
 } from "./system-filters.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 
+const TRIGGER_IDENT_TOKEN = `(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[(?:[^\\]]|\\]\\])*\\]|[^\\s."'\\\`[\\].]+)`;
+const TRIGGER_TIMING_EVENT_REGEX = new RegExp(
+  `CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${TRIGGER_IDENT_TOKEN}(?:\\s*\\.\\s*${TRIGGER_IDENT_TOKEN})?\\s*(BEFORE|AFTER|INSTEAD\\s+OF)?\\s*(DELETE|INSERT|UPDATE)\\b`,
+  "is",
+);
+
 export function parseTriggerDetails(sql: string): { event: string; timing: string } {
   let cleanSql = "";
   let inString = false;
@@ -75,12 +81,7 @@ export function parseTriggerDetails(sql: string): { event: string; timing: strin
     cleanSql += char;
   }
 
-  const identToken = `(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[(?:[^\\]]|\\]\\])*\\]|[^\\s."'\\\`[\\].]+)`;
-  const regex = new RegExp(
-    `CREATE\\s+(?:TEMP\\s+|TEMPORARY\\s+)?TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${identToken}(?:\\s*\\.\\s*${identToken})?\\s*(BEFORE|AFTER|INSTEAD\\s+OF)?\\s*(DELETE|INSERT|UPDATE)\\b`,
-    "is",
-  );
-  const match = regex.exec(cleanSql);
+  const match = TRIGGER_TIMING_EVENT_REGEX.exec(cleanSql);
   if (match) {
     const timing = match[1] ? match[1].toUpperCase().replace(/\s+/g, " ") : "BEFORE";
     const event = match[2] ? match[2].toUpperCase() : "UNKNOWN";

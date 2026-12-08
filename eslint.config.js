@@ -20,9 +20,7 @@ export default tseslint.config(
       "examples",
       "extensions",
       "releases",
-      "scripts",
       "skills",
-      "test-server",
       "tests",
       ".github",
     ],
@@ -152,6 +150,12 @@ export default tseslint.config(
             "CallExpression[callee.object.name='z'][callee.property.name='any']",
           message: "Avoid z.any(); use z.unknown() or an explicit schema.",
         },
+        {
+          selector:
+            "CallExpression[callee.object.object.name='z'][callee.object.property.name='coerce'][callee.property.name='number']",
+          message:
+            "Avoid z.coerce.number(); use strict decimal/finite integer parsing instead.",
+        },
       ],
       "no-restricted-imports": [
         "error",
@@ -185,13 +189,13 @@ export default tseslint.config(
         "error",
         { max: 500, skipBlankLines: false, skipComments: false },
       ],
-      "max-depth": ["warn", 4],
+      "max-depth": ["error", 4],
       "max-lines-per-function": [
-        "warn",
+        "error",
         { max: 80, skipBlankLines: true, skipComments: true },
       ],
-      "no-await-in-loop": "warn",
-      "@typescript-eslint/no-unsafe-type-assertion": "warn",
+      "no-await-in-loop": "error",
+      "@typescript-eslint/no-unsafe-type-assertion": "error",
       "@typescript-eslint/no-unsafe-enum-assignment": "off",
       "@typescript-eslint/no-unsafe-enum-comparison": "off",
       "@typescript-eslint/no-deprecated": "off",
@@ -224,6 +228,84 @@ export default tseslint.config(
       "@typescript-eslint/no-unsafe-call": "off",
       "@typescript-eslint/no-unsafe-return": "off",
       "@typescript-eslint/no-unsafe-argument": "off",
+    },
+  },
+  // Scripts configuration (strict unused/any rules while permitting CLI console output)
+  {
+    files: [
+      "scripts/**/*.ts",
+      "scripts/**/*.mjs",
+      "test-server/scripts/**/*.ts",
+      "test-server/scripts/**/*.mjs",
+    ],
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        {
+          argsIgnorePattern: "^_",
+          varsIgnorePattern: "^_",
+          caughtErrorsIgnorePattern: "^_",
+        },
+      ],
+      "@typescript-eslint/no-explicit-any": "error",
+      "no-console": "off",
+      "no-empty": "error",
+      "prefer-object-has-own": "error",
+      "max-lines": [
+        "error",
+        { max: 500, skipBlankLines: false, skipComments: false },
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "child_process",
+              importNames: ["exec", "execSync"],
+              message:
+                "Use execFile/execFileSync with shell: false and windowsHide: true.",
+            },
+            {
+              name: "node:child_process",
+              importNames: ["exec", "execSync"],
+              message:
+                "Use execFile/execFileSync with shell: false and windowsHide: true.",
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "TSEnumDeclaration",
+          message:
+            "Use string literal unions or `as const` objects instead of TypeScript enums.",
+        },
+        {
+          selector:
+            "CallExpression[callee.object.name='z'][callee.property.name='any']",
+          message: "Avoid z.any(); use z.unknown() or an explicit schema.",
+        },
+        {
+          selector:
+            "CallExpression[callee.object.object.name='z'][callee.object.property.name='coerce'][callee.property.name='number']",
+          message:
+            "Avoid z.coerce.number(); use strict decimal/finite integer parsing instead.",
+        },
+      ],
+    },
+  },
+  {
+    files: ["test-server/scripts/test-manifest.ts"],
+    rules: {
+      "max-lines": "off",
     },
   },
 );

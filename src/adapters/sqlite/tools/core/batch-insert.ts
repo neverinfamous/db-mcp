@@ -213,7 +213,7 @@ function normalizeBatchRow(
     throw new ValidationError("Rows must contain at least one column to insert.");
   }
 
-  colMeta.sort((a, b) => a.lower.localeCompare(b.lower));
+  colMeta.sort((a, b) => (a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0));
   return {
     columnsLower: colMeta.map((m) => m.lower),
     safeColumns: colMeta.map((m) => m.safeCol),
