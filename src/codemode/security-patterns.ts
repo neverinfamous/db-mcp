@@ -5,10 +5,10 @@
  * validateCode() scans uncached scripts in a single O(N) token pass.
  */
 
-const IDENT_TOKEN_RE = /[A-Za-z_][A-Za-z0-9_]*/g;
 const LEADING_BOUNDED_WORD_RE =
   /^\\b([A-Za-z_][A-Za-z0-9_]*)(?:\\b|\\s|\\\.|\\\()/;
 const LEADING_UNBOUNDED_WORD_RE = /^\\b([A-Za-z_][A-Za-z0-9_]*)$/;
+const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
 
 export interface CompiledBlockedPattern {
   readonly pattern: RegExp;
@@ -64,6 +64,45 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
   };
 }
 
+interface CompiledPatternPlan {
+  readonly alwaysRun: readonly CompiledBlockedPattern[];
+  readonly combinedTokenRe: RegExp | null;
+}
+
+const planCache = new WeakMap<
+  readonly CompiledBlockedPattern[],
+  CompiledPatternPlan
+>();
+
+function getCompiledPlan(
+  compiledPatterns: readonly CompiledBlockedPattern[],
+): CompiledPatternPlan {
+  const cached = planCache.get(compiledPatterns);
+  if (cached !== undefined) return cached;
+
+  const alwaysRun: CompiledBlockedPattern[] = [];
+  const tokenSet = new Set<string>();
+  for (const entry of compiledPatterns) {
+    const lit =
+      entry.requiredToken ?? entry.requiredLowerToken ?? entry.requiredSubstr;
+    if (lit === undefined) {
+      alwaysRun.push(entry);
+    } else {
+      tokenSet.add(lit);
+    }
+  }
+  let combinedTokenRe: RegExp | null = null;
+  if (tokenSet.size > 0) {
+    const alternation = Array.from(tokenSet, (s) =>
+      s.replace(REGEX_META_RE, "\\$&"),
+    ).join("|");
+    combinedTokenRe = new RegExp(alternation, "i");
+  }
+  const plan: CompiledPatternPlan = { alwaysRun, combinedTokenRe };
+  planCache.set(compiledPatterns, plan);
+  return plan;
+}
+
 export function findFirstBlockedPattern(
   strippedCode: string,
   compiledPatterns: readonly CompiledBlockedPattern[],
@@ -72,26 +111,19 @@ export function findFirstBlockedPattern(
   const hasDot = strippedCode.includes(".");
   const hasParen = strippedCode.includes("(");
 
-  const tokens = new Set<string>();
-  const tokensLower = new Set<string>();
-  IDENT_TOKEN_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = IDENT_TOKEN_RE.exec(strippedCode)) !== null) {
-    const tok = match[0];
-    tokens.add(tok);
-    tokensLower.add(tok.toLowerCase());
-  }
+  const plan = getCompiledPlan(compiledPatterns);
+  const candidates =
+    plan.combinedTokenRe?.test(strippedCode) === true
+      ? compiledPatterns
+      : plan.alwaysRun;
 
-  for (const entry of compiledPatterns) {
+  for (const entry of candidates) {
     if (entry.requiresBracket && !hasBracket) continue;
     if (entry.requiresDot && !hasDot) continue;
     if (entry.requiresParen && !hasParen) continue;
-    if (entry.requiredToken !== undefined && !tokens.has(entry.requiredToken)) {
-      continue;
-    }
     if (
-      entry.requiredLowerToken !== undefined &&
-      !tokensLower.has(entry.requiredLowerToken)
+      entry.requiredToken !== undefined &&
+      !strippedCode.includes(entry.requiredToken)
     ) {
       continue;
     }
