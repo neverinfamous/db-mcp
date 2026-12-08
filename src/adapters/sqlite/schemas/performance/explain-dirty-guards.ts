@@ -166,10 +166,11 @@ export const hasDirtyCodeModeValue = (
     return true;
   }
   seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
       FORBIDDEN_EXPLAIN_OWN_KEYS.has(k) ||
-      hasDirtyCodeModeValue(v, seen)
+      hasDirtyCodeModeValue(val[k], seen)
     ) {
       seen.delete(val);
       return true;

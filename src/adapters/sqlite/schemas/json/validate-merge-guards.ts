@@ -245,7 +245,9 @@ export const extractCleanTopLevelRecord = (
     return INVALID_JSON_CORE_INPUT;
   }
   const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
+    const v = rawVal[k];
     if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
       typeof v === "symbol" ||
@@ -253,12 +255,7 @@ export const extractCleanTopLevelRecord = (
     ) {
       return INVALID_JSON_CORE_INPUT;
     }
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+    copy[k] = v;
   }
   return copy;
 };

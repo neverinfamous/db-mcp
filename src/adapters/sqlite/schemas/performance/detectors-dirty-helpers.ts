@@ -171,7 +171,9 @@ export const preprocessDetectRiskDirectInput = (rawVal: unknown): unknown => {
     return INVALID_RISK_DIRECT_INPUT;
   }
   const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
+    const v = rawVal[k];
     if (DIRECT_RISK_DOC_KEYS.has(k) && (v === null || v === undefined)) {
       continue;
     }

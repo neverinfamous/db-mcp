@@ -192,7 +192,8 @@ function hasDirtyNodeRecord(
 ): boolean {
   seen.add(val);
   try {
-    for (const [k, v] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
       if (FORBIDDEN_SCHEMA_OWN_KEYS.has(k)) {
         return true;
       }
@@ -203,7 +204,13 @@ function hasDirtyNodeRecord(
         nextDepth,
       );
       if (
-        hasDirtyNodeInternal(v, allowContainers, childMode, seen, childDepth)
+        hasDirtyNodeInternal(
+          val[k],
+          allowContainers,
+          childMode,
+          seen,
+          childDepth,
+        )
       ) {
         return true;
       }

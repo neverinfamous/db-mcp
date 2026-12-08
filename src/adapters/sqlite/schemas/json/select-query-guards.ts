@@ -284,8 +284,9 @@ export function hasDeepDirtyValue(
     return true;
   }
   stack.add(val);
-  for (const [, v] of Object.entries(val)) {
-    if (hasDeepDirtyValue(v, context, stack)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (hasDeepDirtyValue(val[k], context, stack)) {
       stack.delete(val);
       return true;
     }
@@ -318,13 +319,19 @@ export function copyOwnStringProperties(
     return INVALID_JSON_CORE_INPUT;
   }
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    Object.defineProperty(out, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  for (const key in raw) {
+    if (!Object.hasOwn(raw, key)) continue;
+    const value = raw[key];
+    if (key === "__proto__") {
+      Object.defineProperty(out, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else {
+      out[key] = value;
+    }
   }
   return out;
 }
@@ -475,8 +482,9 @@ export function hasDisallowedDirectFilterPathsContainer(
     return hasContainer;
   }
   if (isPlainRecord(val)) {
-    for (const [, v] of Object.entries(val)) {
-      if (hasDisallowedDirectFilterPathsContainer(v, stack)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (hasDisallowedDirectFilterPathsContainer(val[k], stack)) {
         stack.delete(val);
         return true;
       }

@@ -244,7 +244,9 @@ export const extractTopLevelDirectRecord = (
     return INVALID_JSON_CORE_INPUT;
   }
   const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
+    const v = rawVal[k];
     if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
       typeof v === "symbol" ||
@@ -341,10 +343,12 @@ export const validateDirectScalarAndUnknownKeys = (
       return false;
     }
   }
-  for (const [k, v] of Object.entries(target)) {
+  for (const k in target) {
+    if (!Object.hasOwn(target, k)) continue;
     if (canonicalKeys.has(k)) {
       continue;
     }
+    const v = target[k];
     if (
       hasDirtyCoreDirectValue(v, seen, false) ||
       hasSparseArrayDeep(v, new WeakSet())

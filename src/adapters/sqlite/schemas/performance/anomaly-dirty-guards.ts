@@ -104,10 +104,11 @@ export const hasJsonForbiddenKeysDeep = (
     seen.delete(val);
     return false;
   }
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
       FORBIDDEN_ANOMALY_OWN_KEYS.has(k) ||
-      hasJsonForbiddenKeysDeep(v, seen)
+      hasJsonForbiddenKeysDeep(Reflect.get(val, k), seen)
     ) {
       seen.delete(val);
       return true;
@@ -157,10 +158,11 @@ export const hasDeepDirtyNonConditionValue = (
     return true;
   }
   seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
       FORBIDDEN_ANOMALY_OWN_KEYS.has(k) ||
-      hasDeepDirtyNonConditionValue(v, seen)
+      hasDeepDirtyNonConditionValue(val[k], seen)
     ) {
       seen.delete(val);
       return true;
@@ -225,10 +227,11 @@ const hasDirtyDirectConditionBindValue = (
     return true;
   }
   seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
       FORBIDDEN_ANOMALY_OWN_KEYS.has(k) ||
-      hasDirtyDirectConditionBindValue(v, seen, true)
+      hasDirtyDirectConditionBindValue(val[k], seen, true)
     ) {
       seen.delete(val);
       return true;
@@ -256,11 +259,13 @@ const hasDirtyDirectConditionItem = (
     return true;
   }
   seen.add(item);
-  for (const [k, v] of Object.entries(item)) {
+  for (const k in item) {
+    if (!Object.hasOwn(item, k)) continue;
     if (FORBIDDEN_ANOMALY_OWN_KEYS.has(k)) {
       seen.delete(item);
       return true;
     }
+    const v = item[k];
     if (k === "value" || k === "val") {
       if (hasDirtyDirectConditionBindValue(v, seen, true)) {
         seen.delete(item);
@@ -348,11 +353,13 @@ export const hasDirtyDirectConditionPayload = (
     return true;
   }
   seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (FORBIDDEN_ANOMALY_OWN_KEYS.has(k)) {
       seen.delete(val);
       return true;
     }
+    const v = val[k];
     if (
       isRecord(v) &&
       !isDateVal(v) &&

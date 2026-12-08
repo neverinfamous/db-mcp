@@ -180,9 +180,10 @@ export const copyCleanMonitoringObject = (
   obj: Record<string, unknown>,
 ): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
     if (!FORBIDDEN_MONITORING_OWN_KEYS.has(k)) {
-      defineSafeMonitoringProp(out, k, v);
+      defineSafeMonitoringProp(out, k, obj[k]);
     }
   }
   return out;
@@ -207,7 +208,9 @@ export const preprocessDirectMonitoringObject = (
     return invalidSentinel;
   }
   const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    const v = val[k];
     if (typeof v === "symbol" || typeof v === "function") {
       return invalidSentinel;
     }

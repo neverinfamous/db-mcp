@@ -116,8 +116,9 @@ function hasDirtyCodeModeMapOrRecord(
   }
   seen.add(val);
   try {
-    for (const [k, v] of Object.entries(val)) {
-      if (hasDirtyCodeModeValue(v, PATTERN_REGEXP_KEYS.has(k), seen, false)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (hasDirtyCodeModeValue(val[k], PATTERN_REGEXP_KEYS.has(k), seen, false)) {
         return true;
       }
     }

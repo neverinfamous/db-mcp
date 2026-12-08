@@ -152,9 +152,10 @@ export function hasInvalidDirectInputValue(
       return true;
     }
 
-    for (const [k, v] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
       if (
-        hasInvalidDirectInputValue(v, {
+        hasInvalidDirectInputValue(val[k], {
           allowedBinaryKeys: options.allowedBinaryKeys,
           allowBinaryHere:
             options.allowBinaryHere === true ||
@@ -195,9 +196,10 @@ export function hasBlankOrEmptyCanonicalOverride(
     const isBlankStr = isBlankIdentifierValue(cVal);
     if (!isEmptyArr && !isEmptyObj && !isBlankStr) continue;
 
-    for (const [alias, target] of Object.entries(aliasMap)) {
+    for (const alias in aliasMap) {
+      if (!Object.hasOwn(aliasMap, alias)) continue;
       if (
-        target === canonical &&
+        aliasMap[alias] === canonical &&
         alias in val &&
         val[alias] !== undefined &&
         val[alias] !== null
@@ -217,7 +219,11 @@ export function applyDirectLiteralTableScope(
   record: Record<string, unknown>,
   tableKey: "tableName" | "table",
 ): Record<string, unknown> {
-  const out = Object.fromEntries(Object.entries(record));
+  const out: Record<string, unknown> = {};
+  for (const k in record) {
+    if (!Object.hasOwn(record, k)) continue;
+    out[k] = record[k];
+  }
   if (typeof out["schema"] === "string") {
     const rawSchemaTrimmed = out["schema"].trim();
     const currentTbl = out[tableKey];
