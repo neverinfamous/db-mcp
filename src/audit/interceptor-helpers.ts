@@ -305,6 +305,11 @@ export function redactSensitiveKeys(
     const result: Record<string, unknown> = {};
     for (const key in value) {
       if (!Object.hasOwn(value, key)) continue;
+      if (budget.remaining <= 0) {
+        result["__truncated__"] = "[REDACTED_BUDGET]";
+        break;
+      }
+      budget.remaining -= 1;
       const val: unknown = Reflect.get(value, key);
       let safeValue: unknown;
       if (SENSITIVE_KEY_REGEX.test(key)) {

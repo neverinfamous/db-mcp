@@ -5,7 +5,7 @@
  */
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
+import { runAsyncChunkLoop, setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { getVectorSelectExpression } from "./helpers.js";
 import {
   resolveVectorConditions,
@@ -60,7 +60,7 @@ export function omitVectorColumns(
       omittedExpectedVectorCol = true;
       continue;
     }
-    out[k] = row[k];
+    setSafeOwnProp(out, k, row[k]);
   }
   return out;
 }
@@ -378,7 +378,7 @@ function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
     };
     for (const k in entry.row) {
       if (Object.hasOwn(entry.row, k) && k !== "__mcp_scan_rowid__") {
-        scoredRow[k] = entry.row[k];
+        setSafeOwnProp(scoredRow, k, entry.row[k]);
       }
     }
     scoredRowIndices.set(scoredRow, entry.index);

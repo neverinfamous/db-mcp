@@ -10,6 +10,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { normalizeParams } from "../../../../codemode/normalization/index.js";
 
 const STAT_ALIAS_FIELDS = [
@@ -54,7 +55,7 @@ function copyWithoutKey(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k in obj) {
-    if (Object.hasOwn(obj, k) && k !== excludedKey) out[k] = obj[k];
+    if (Object.hasOwn(obj, k) && k !== excludedKey) setSafeOwnProp(out, k, obj[k]);
   }
   return out;
 }

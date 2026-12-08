@@ -8,6 +8,7 @@
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
 import { parseJsonValue } from "../../json-utils.js";
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { hasForbiddenCoreOwnKeys } from "../../schemas/core/queries-direct-preprocess.js";
 import {
   INVALID_JSON_CORE_INPUT,
@@ -251,7 +252,7 @@ export function parseJsonEachElements(
     for (const k in row) {
       if (!Object.hasOwn(row, k)) continue;
       if (!keepRowId && k === "row_id") continue;
-      parsedRow[k] = k === "value" ? val : row[k];
+      setSafeOwnProp(parsedRow, k, k === "value" ? val : row[k]);
     }
     if (!Object.hasOwn(parsedRow, "value")) {
       parsedRow["value"] = val;

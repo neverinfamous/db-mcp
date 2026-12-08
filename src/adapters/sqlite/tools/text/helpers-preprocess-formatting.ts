@@ -6,6 +6,7 @@
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   REGEX_PARAM_ALIASES,
   SPLIT_PARAM_ALIASES,
@@ -211,7 +212,7 @@ function cloneWithoutTableAliases(
   const clone: Record<string, unknown> = { columns };
   for (const k in params) {
     if (Object.hasOwn(params, k) && !CONCAT_TABLE_ALIAS_SKIP.has(k)) {
-      clone[k] = params[k];
+      setSafeOwnProp(clone, k, params[k]);
     }
   }
   return clone;

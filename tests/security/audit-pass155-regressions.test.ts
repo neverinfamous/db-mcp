@@ -10,6 +10,10 @@ import { normalizeDiffEndpoint } from "../../src/adapters/sqlite/schemas/introsp
 import { normalizeSnapshotTable } from "../../src/adapters/sqlite/schemas/introspection/snapshot.js";
 import { SchemaDiffCodeModeValidationSchema } from "../../src/adapters/sqlite/schemas/introspection/constraints-and-diff.js";
 import { createRegexMatchTool } from "../../src/adapters/sqlite/tools/text/regex.js";
+import { omitVectorColumns } from "../../src/adapters/sqlite/tools/vector/search-query.js";
+import { parseJsonEachElements } from "../../src/adapters/sqlite/tools/json-operations/query-helpers.js";
+import { preprocessConcatParams } from "../../src/adapters/sqlite/tools/text/helpers-preprocess-formatting.js";
+import { unwrapStatsTupleOrMapParams } from "../../src/adapters/sqlite/tools/stats/stats-alias-helpers.js";
 import { createTestAdapter } from "../utils/test-adapter.js";
 import type { RequestContext } from "../../src/types/index.js";
 
@@ -164,5 +168,39 @@ describe("Audit Pass 155 Security Regressions", () => {
     } finally {
       await adapter.disconnect();
     }
+  });
+
+  it("Pass 2 (A-1): redactSensitiveKeys enforces per-key budget on wide primitive objects", () => {
+    const wide: Record<string, unknown> = {};
+    for (let i = 0; i < 60_000; i += 1) {
+      wide[`k${String(i)}`] = "v";
+    }
+    const redacted = redactSensitiveKeys(wide) as Record<string, unknown>;
+    expect(redacted["__truncated__"]).toBe("[REDACTED_BUDGET]");
+    expect(Object.keys(redacted).length).toBeLessThan(50_005);
+  });
+
+  it("Pass 2 (D-M1/D-M2/D-L1/D-L2): vector, json_each, concat, and stats helpers preserve own __proto__ via setSafeOwnProp", () => {
+    const vecRow = JSON.parse('{"id":1,"vec":"[1,2]","__proto__":"v1"}') as Record<string, unknown>;
+    const omitted = omitVectorColumns(vecRow, "__vec_alias__", "vec");
+    expect(Object.hasOwn(omitted, "__proto__")).toBe(true);
+    expect(Reflect.get(omitted, "__proto__")).toBe("v1");
+
+    const jsonEachRow = JSON.parse('{"key":"a","value":"1","type":"integer","__proto__":"j1"}') as Record<string, unknown>;
+    const [parsedRow] = parseJsonEachElements([jsonEachRow]);
+    expect(parsedRow).toBeDefined();
+    if (parsedRow) {
+      expect(Object.hasOwn(parsedRow, "__proto__")).toBe(true);
+      expect(Reflect.get(parsedRow, "__proto__")).toBe("j1");
+    }
+
+    const concatObj = JSON.parse('{"table":"t.c","__proto__":{"polluted":true}}');
+    const concatRes = preprocessConcatParams(concatObj) as Record<string, unknown>;
+    expect(Object.getPrototypeOf(concatRes)).toBe(Object.prototype);
+    expect((concatRes as { polluted?: unknown }).polluted).toBeUndefined();
+
+    const statsObj = JSON.parse('{"table":["t","c","top"],"__proto__":{"polluted":true}}');
+    const statsRes = unwrapStatsTupleOrMapParams(statsObj, "statsBasic") as Record<string, unknown>;
+    expect(Object.getPrototypeOf(statsRes)).toBe(Object.prototype);
   });
 });
