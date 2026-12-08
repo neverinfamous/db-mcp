@@ -93,14 +93,14 @@ db-mcp/
 │   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
-│   ├── codemode/ (172 files)              # Sandboxed Code Mode runtime and SQLite API bridge
+│   ├── codemode/ (173 files)              # Sandboxed Code Mode runtime and SQLite API bridge
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
 │   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
 │   ├── server/ (27 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
-│   ├── utils/ (44 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── utils/ (45 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
 │   ├── index.ts                           # Programmatic library and server entrypoint
 │   ├── README.md                          # Source code architecture overview
