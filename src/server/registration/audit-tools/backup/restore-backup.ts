@@ -112,10 +112,7 @@ async function applyRestoreDdlStatements(
     }
   }
 
-  const useSavepoint =
-    nativeDb !== null &&
-    "inTransaction" in nativeDb &&
-    Boolean((nativeDb as { inTransaction?: boolean }).inTransaction);
+  const useSavepoint = nativeDb?.inTransaction === true;
   const beginStmt = useSavepoint
     ? "SAVEPOINT mcp_audit_restore;"
     : "BEGIN IMMEDIATE;";
