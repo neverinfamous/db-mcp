@@ -660,15 +660,15 @@ DB_ENCRYPTION_KEY="x'0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 
 ## 📊 Benchmarks
 
-Performance benchmarks measure framework overhead on critical hot paths using [Vitest bench](https://vitest.dev/guide/features.html#benchmarking) (tinybench). The suite validates that framework plumbing stays negligible relative to actual database I/O:
+Performance benchmarks measure framework overhead on critical hot paths using [Vitest bench](https://vitest.dev/guide/features.html#benchmarking) (tinybench); absolute numbers vary with host CPU load:
 
-- **Tool dispatch:** ~4.51–8.07M ops/sec for Map-based catalog lookup (~0.2–0.3 µs); ~6.78–8.16K ops/sec end-to-end with handler execution and audit bypass (~244–259 µs)
-- **Auth scope checks:** ~2.32–5.88M ops/sec — OAuth scope evaluation adds negligible latency (~0.2–1.1 µs)
-- **Identifier validation:** ~2.28–6.91M ops/sec — SQL identifier sanitization and quoting (~0.2–0.6 µs)
-- **Schema cache hits:** ~594–649K ops/sec (~2.5–5.5 µs) for `SchemaManager` cached metadata lookups vs ~4.53K ops/sec on cache miss
-- **Debug log (filtered):** ~3.08M ops/sec — disabled log levels are fast no-ops (~0.7 µs)
-- **Code Mode security:** ~98.1K validations/sec uncached (~14.8 µs), ~1.10–1.17M ops/sec on cached valid / early-rejected blocked code (~1.5–1.6 µs)
-- **Sandbox execution:** ~68–216 executions/sec — isolated V8 (`isolated-vm`) round-trips in ~10.3–13.7 ms (~15.7–17.3 ms with real `SqliteApi` bindings)
+- **Tool dispatch:** ~0.86–9.67M ops/sec for Map-based catalog lookup (~0.1–1.5 µs); ~1.59–19.1K ops/sec end-to-end with handler execution and audit bypass (~0.08–1.10 ms)
+- **Auth scope checks:** ~4.4–9.6M ops/sec — OAuth scope evaluation adds negligible latency (~0.1–0.4 µs)
+- **Identifier validation:** ~3.0–6.7M ops/sec — SQL identifier sanitization and quoting (~0.2–0.4 µs)
+- **Schema cache hits:** ~2.4–4.3M lookups/sec (~0.2–0.6 µs per lookup) for `SchemaManager` cached metadata vs ~13.9K ops/sec (~82 µs) on cache miss
+- **Debug log (filtered):** ~8.1–10.5M ops/sec — disabled log levels are fast no-ops (~0.1–0.2 µs)
+- **Code Mode security:** ~413K validations/sec uncached short (~3.0 µs; ~4.6K/sec on 10KB uncached), ~2.1–2.7M ops/sec on cached valid / early-rejected blocked code (~0.5–0.7 µs)
+- **Sandbox execution:** ~165–573 executions/sec — isolated V8 (`isolated-vm`) round-trips in ~3.3–4.3 ms trivial (~5.4–6.6 ms with real / cached guarded `SqliteApi` bindings)
 
 ```bash
 pnpm run bench            # Run all benchmarks
