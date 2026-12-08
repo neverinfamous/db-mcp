@@ -365,7 +365,10 @@ export function moveAliasGroups(
   target: Record<string, unknown>,
   groups: readonly SelectQueryAliasGroup[],
 ): Record<string, unknown> {
-  const entries = new Map<string, unknown>(Object.entries(target));
+  const entries = new Map<string, unknown>();
+  for (const key in target) {
+    if (Object.hasOwn(target, key)) entries.set(key, target[key]);
+  }
   for (const [canonical, aliases] of groups) {
     let current = entries.get(canonical);
     for (const alias of aliases) {
@@ -389,13 +392,12 @@ export function moveAliasGroups(
     }
   }
   const out: Record<string, unknown> = {};
-  for (const [key, value] of entries.entries()) {
-    Object.defineProperty(out, key, {
-      value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  for (const [key, value] of entries) {
+    if (key === "__proto__") {
+      Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+    } else {
+      out[key] = value;
+    }
   }
   return out;
 }

@@ -245,12 +245,16 @@ export function parseJsonEachElements(
       val = parseJsonValue(val);
     }
 
-    const parsedRow: Record<string, unknown> = { ...row, value: val };
-    if (
-      typeof parsedRow["row_id"] !== "number" &&
-      typeof parsedRow["row_id"] !== "string"
-    ) {
-      delete parsedRow["row_id"];
+    const keepRowId =
+      typeof row["row_id"] === "number" || typeof row["row_id"] === "string";
+    const parsedRow: Record<string, unknown> = {};
+    for (const k in row) {
+      if (!Object.hasOwn(row, k)) continue;
+      if (!keepRowId && k === "row_id") continue;
+      parsedRow[k] = k === "value" ? val : row[k];
+    }
+    if (!Object.hasOwn(parsedRow, "value")) {
+      parsedRow["value"] = val;
     }
     return parsedRow;
   });

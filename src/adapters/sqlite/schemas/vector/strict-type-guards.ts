@@ -110,8 +110,11 @@ export function hasBlankCanonicalOverride(
   aliasMap: Record<string, string>,
 ): boolean {
   if (!isPlainZeroArgObject(val)) return false;
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
+  for (const alias in aliasMap) {
+    if (!Object.hasOwn(aliasMap, alias)) continue;
+    const canonical = aliasMap[alias];
     if (
+      canonical !== undefined &&
       alias !== canonical &&
       alias in val &&
       val[alias] !== undefined &&

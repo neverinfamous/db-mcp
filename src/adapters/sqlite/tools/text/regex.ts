@@ -93,35 +93,47 @@ function cleanMatchedRegexRow(
   existingColumns: ReadonlySet<string>,
   operation: "extract" | "match",
 ): Record<string, unknown> {
-  const cleanRow = { ...row };
-  if (cleanRow[regexColAlias] !== undefined) {
-    const colKey =
-      Object.keys(cleanRow).find(
-        (k) =>
-          k !== regexColAlias && k.toLowerCase() === colName.toLowerCase(),
-      ) ?? colName;
+  const stripInternalRowid =
+    row["__mcp_internal_rowid_99__"] !== undefined;
+  const stripAliasRowid =
+    !stripInternalRowid &&
+    !existingColumns.has("__mcp_rowid__") &&
+    row["__mcp_rowid__"] !== undefined;
+  const cleanRow: Record<string, unknown> = {};
+  for (const k in row) {
+    if (!Object.hasOwn(row, k)) continue;
+    if (
+      k === regexColAlias ||
+      (stripInternalRowid && k === "__mcp_internal_rowid_99__") ||
+      (stripAliasRowid && k === "__mcp_rowid__")
+    ) {
+      continue;
+    }
+    cleanRow[k] = row[k];
+  }
+  if (row[regexColAlias] !== undefined) {
+    let colKey = colName;
+    for (const k in cleanRow) {
+      if (Object.hasOwn(cleanRow, k) && k.toLowerCase() === colName.toLowerCase()) {
+        colKey = k;
+        break;
+      }
+    }
     const isScalarOrBlob =
       typeof cleanRow[colKey] === "number" ||
       cleanRow[colKey] instanceof Uint8Array ||
       (typeof Buffer !== "undefined" && Buffer.isBuffer(cleanRow[colKey]));
     const shouldOverwrite =
-      (typeof cleanRow[regexColAlias] === "string" && isScalarOrBlob) ||
+      (typeof row[regexColAlias] === "string" && isScalarOrBlob) ||
       (cleanRow[colKey] === undefined && colKey.toLowerCase() !== "rowid");
     if (shouldOverwrite) {
-      cleanRow[colKey] = cleanRow[regexColAlias];
+      cleanRow[colKey] = row[regexColAlias];
     }
-    Reflect.deleteProperty(cleanRow, regexColAlias);
   }
-
-  if (cleanRow["__mcp_internal_rowid_99__"] !== undefined) {
-    cleanRow["rowid"] ??= cleanRow["__mcp_internal_rowid_99__"];
-    delete cleanRow["__mcp_internal_rowid_99__"];
-  } else if (
-    !existingColumns.has("__mcp_rowid__") &&
-    cleanRow["__mcp_rowid__"] !== undefined
-  ) {
-    cleanRow["rowid"] ??= cleanRow["__mcp_rowid__"];
-    delete cleanRow["__mcp_rowid__"];
+  if (stripInternalRowid) {
+    cleanRow["rowid"] ??= row["__mcp_internal_rowid_99__"];
+  } else if (stripAliasRowid) {
+    cleanRow["rowid"] ??= row["__mcp_rowid__"];
   }
   sanitizeCleanRow(cleanRow);
   return operation === "extract"
