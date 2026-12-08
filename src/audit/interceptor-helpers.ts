@@ -306,7 +306,8 @@ export function redactSensitiveKeys(
     }
 
     const result: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) {
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue;
       const val: unknown = Reflect.get(value, key);
       let safeValue: unknown;
       if (SENSITIVE_KEY_REGEX.test(key)) {

@@ -20,7 +20,10 @@ export function sanitizePromptArg(
   const escapeAllBackticks = options?.escapeAllBackticks ?? false;
 
   let noControls = "";
-  for (let i = 0; i < value.length; i++) {
+  const scanLimit = singleLine
+    ? value.length
+    : Math.min(value.length, maxLength * 2 + 64);
+  for (let i = 0; i < scanLimit; i++) {
     const code = value.charCodeAt(i);
     if (
       (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
@@ -32,6 +35,9 @@ export function sanitizePromptArg(
       continue;
     }
     noControls += value[i] ?? "";
+    if (!singleLine && noControls.length >= maxLength + 32) {
+      break;
+    }
   }
 
   const collapsed = singleLine

@@ -206,6 +206,8 @@ const stripNullAndUndefinedKeys = (
   }
 };
 
+const verifiedCodeModeGraphs = new WeakSet();
+
 const prepareSafeObjectAndResolveAliases = (
   rawVal: unknown,
   aliasMap: Record<string, string>,
@@ -220,6 +222,7 @@ const prepareSafeObjectAndResolveAliases = (
   ) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
+  verifiedCodeModeGraphs.add(rawVal);
   const safe = copySafePlainRecord(rawVal);
   if (typeof safe === "symbol") {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
@@ -246,11 +249,34 @@ const prepareSafeObjectAndResolveAliases = (
     applySchemaToTable(target);
     Reflect.deleteProperty(target, "schema");
   }
+  const rowsOrData = target["rows"] ?? target["data"];
+  if (isPlainZeroArgObject(rowsOrData) && isRecord(rowsOrData)) {
+    verifiedCodeModeGraphs.add(rowsOrData);
+  } else if (
+    Array.isArray(rowsOrData) &&
+    (rowsOrData as unknown[]).every(
+      (item) => isPlainZeroArgObject(item) && isRecord(item),
+    )
+  ) {
+    verifiedCodeModeGraphs.add(rowsOrData);
+    for (const item of rowsOrData as unknown[]) {
+      if (typeof item === "object" && item !== null) {
+        verifiedCodeModeGraphs.add(item);
+      }
+    }
+  }
   return target;
 };
 
 /** Coerce Code Mode row record while rejecting unsafe graphs/forbidden keys after JSON parsing. */
 export const coerceCodeModeRowRecord = (val: unknown): unknown => {
+  if (
+    isPlainZeroArgObject(val) &&
+    isRecord(val) &&
+    verifiedCodeModeGraphs.has(val)
+  ) {
+    return val;
+  }
   const coerced = coerceRowRecord(val);
   if (
     typeof coerced === "symbol" ||
@@ -267,17 +293,33 @@ export const coerceCodeModeOptionalRowRecord = (val: unknown): unknown =>
 
 /** Coerce Code Mode batch rows while rejecting unsafe graphs/forbidden keys after JSON parsing. */
 export const coerceCodeModeBatchRows = (val: unknown): unknown => {
-  const coerced = coerceBatchRows(val);
   if (
-    typeof coerced === "symbol" ||
-    (Array.isArray(coerced) &&
-      coerced.some(
-        (item) =>
-          typeof item === "symbol" ||
-          hasUnsafeCodeModeGraph(item, new WeakSet()),
-      ))
+    Array.isArray(val) &&
+    verifiedCodeModeGraphs.has(val)
   ) {
+    return val;
+  }
+  const coerced = coerceBatchRows(val);
+  if (typeof coerced === "symbol") {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
+  }
+  if (Array.isArray(coerced)) {
+    const seen = new WeakSet();
+    for (const item of coerced as unknown[]) {
+      if (typeof item === "symbol") {
+        return INVALID_CORE_UPSERT_BATCH_INPUT;
+      }
+      if (
+        typeof item === "object" &&
+        item !== null &&
+        verifiedCodeModeGraphs.has(item)
+      ) {
+        continue;
+      }
+      if (hasUnsafeCodeModeGraph(item, seen)) {
+        return INVALID_CORE_UPSERT_BATCH_INPUT;
+      }
+    }
   }
   return coerced;
 };
@@ -357,16 +399,33 @@ const extractCleanTwoStringTuple = (
  * (including 2-element `[table, schema]` tuples) against live DB schemas
  * without stripping unknown or invalid alias keys before strict schema validation.
  */
+function hasPotentialTableSchemaSwap(rawVal: object): boolean {
+  if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
+    return true;
+  }
+  return (
+    CORE_SCHEMA_ALIAS_KEYS.some((k) => rawVal[k] !== undefined) ||
+    CORE_TABLE_ALIAS_KEYS.some((k) => {
+      const v = rawVal[k];
+      return typeof v === "object" && v !== null;
+    })
+  );
+}
+
 export async function resolveSwappedTableSchemaPair(
   rawVal: unknown,
   aliasMap: Record<string, string>,
   getSchemas: () => Promise<string[]>,
 ): Promise<unknown> {
+  if (typeof rawVal !== "object" || rawVal === null) {
+    return rawVal;
+  }
+  if (!hasPotentialTableSchemaSwap(rawVal)) {
+    return rawVal;
+  }
   if (
-    typeof rawVal === "object" &&
-    rawVal !== null &&
-    (hasForbiddenCoreOwnKeys(rawVal) ||
-      hasUnsafeCodeModeGraph(rawVal, new WeakSet()))
+    hasForbiddenCoreOwnKeys(rawVal) ||
+    hasUnsafeCodeModeGraph(rawVal, new WeakSet())
   ) {
     return rawVal;
   }

@@ -40,10 +40,10 @@ export function registerAuditResource(
         }
 
         metrics.recordResourceRead("sqlite://audit");
-        const recent = await auditLogger.recent(50);
-        const backupStats = backupManager
-          ? await backupManager.getStats()
-          : undefined;
+        const [recent, backupStats] = await Promise.all([
+          auditLogger.recent(50),
+          backupManager ? backupManager.getStats() : Promise.resolve(undefined),
+        ]);
 
         const payload: Record<string, unknown> = {
           entries: recent,

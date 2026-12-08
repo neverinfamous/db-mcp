@@ -46,15 +46,12 @@ function filterUserIndexes(
 function filterUserSchema(
   rawSchema: SchemaInfo,
   tables: TableInfo[],
-  shadowTables: ReadonlySet<string>,
+  indexes: IndexInfo[],
 ): SchemaInfo {
-  const filteredTables = (rawSchema.tables ?? tables).filter((t) =>
-    isVisibleUserObject(t.name, shadowTables),
-  );
   return {
     ...rawSchema,
-    tables: filteredTables,
-    indexes: filterUserIndexes(rawSchema.indexes ?? [], shadowTables),
+    tables,
+    indexes,
   };
 }
 
@@ -74,11 +71,11 @@ export function createExplainSchemaPrompt(
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
-      const rawTables = rawSchema.tables;
-      const tables = rawTables.filter((t) =>
+      const tables = rawSchema.tables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
-      const schema = filterUserSchema(rawSchema, rawTables, shadowTables);
+      const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
+      const schema = filterUserSchema(rawSchema, tables, indexes);
 
       return {
         messages: [
@@ -121,15 +118,11 @@ export function createOptimizationPrompt(
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
-      const rawTables = rawSchema.tables;
-      const rawIndexes = rawSchema.indexes ?? [];
-      const tables = rawTables.filter((t) =>
+      const tables = rawSchema.tables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
-      const schema = filterUserSchema(rawSchema, rawTables, shadowTables);
-
-      // Get indexes for context
-      const allIndexes = filterUserIndexes(rawIndexes, shadowTables);
+      const allIndexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
+      const schema = filterUserSchema(rawSchema, tables, allIndexes);
       const indexMap = new Map<string, unknown[]>();
       for (const table of tables) {
         indexMap.set(table.name, []);
@@ -199,11 +192,11 @@ export function createDocumentationPrompt(
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
-      const schema = filterUserSchema(
-        rawSchema,
-        rawSchema.tables ?? [],
-        shadowTables,
+      const tables = (rawSchema.tables ?? []).filter((t) =>
+        isVisibleUserObject(t.name, shadowTables),
       );
+      const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
+      const schema = filterUserSchema(rawSchema, tables, indexes);
 
       return {
         messages: [

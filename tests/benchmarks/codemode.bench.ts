@@ -233,11 +233,12 @@ test("Sandbox Execution — Console Capture", async ({ bench }) => {
 
     await bench("console output capture", async () => {
       if (!sandbox) throw new Error("Sandbox uninitialized");
-      await sandbox.execute(
+      const res = await sandbox.execute(
         'console.log("test output"); console.warn("warning");',
         {},
       );
       sandbox.clearConsoleOutput();
+      if (!res.success) throw new Error("Console capture execution failed");
     }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
   } finally {
     sandbox?.dispose();
@@ -249,6 +250,7 @@ test("Sandbox Execution — Console Capture", async ({ bench }) => {
 // 8. Code Validation
 // ---------------------------------------------------------------------------
 test("Code Validation", async ({ bench }) => {
+  logger.setLevel("emergency");
   const security = new CodeModeSecurityManager();
   try {
     const largeCodeLines: string[] = [];
@@ -296,6 +298,7 @@ test("Code Validation", async ({ bench }) => {
     );
   } finally {
     await security.close();
+    logger.setLevel("info");
   }
 });
 
@@ -303,6 +306,7 @@ test("Code Validation", async ({ bench }) => {
 // 9. Runtime Security
 // ---------------------------------------------------------------------------
 test("Runtime Security", async ({ bench }) => {
+  logger.setLevel("emergency");
   const security = new CodeModeSecurityManager();
   const rateLimitSecurity = new CodeModeSecurityManager({
     maxExecutionsPerMinute: 1_000_000,
@@ -348,5 +352,6 @@ test("Runtime Security", async ({ bench }) => {
   } finally {
     await security.close();
     await rateLimitSecurity.close();
+    logger.setLevel("info");
   }
 });

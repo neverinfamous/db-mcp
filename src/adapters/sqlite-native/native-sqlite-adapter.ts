@@ -383,6 +383,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   getDatabase(): BetterSqliteDb {
     const db = this.ensureDb();
     ensureNativeWriteMode(db);
+    if (db.inTransaction) this.hasDdlInTransaction = true;
     return db;
   }
 
@@ -402,7 +403,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     if (isNativeReadQuery(sql)) {
       return await nativeExecuteRead(db, sql, params, log);
     }
-    if (!isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
+    if (isReadonlyContextActive() && !isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
       assertWriteAllowedInContext("write query");
     }
     return this.runValidatedWrite(db, sql, params);
@@ -428,7 +429,9 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     executeNativeTransactionBoundary(
       db,
       op,
-      () => this.notifySchemaChanged(),
+      () => {
+        if (this.hasDdlInTransaction) this.notifySchemaChanged();
+      },
       () => {
         this.hasDdlInTransaction = false;
       },

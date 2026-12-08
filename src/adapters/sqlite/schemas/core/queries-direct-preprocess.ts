@@ -230,9 +230,14 @@ export const coerceDirectCoreNumber = (val: unknown): unknown => {
  * rejects JSON strings, `Set`, `Map`, `TypedArray`, top-level `Date`/`Buffer`/classes,
  * cyclic objects, extra array properties, sparse arrays, Symbols, and `__proto__`/`constructor`/`prototype`).
  */
+const verifiedDirectCoreBindParams = new WeakSet();
+
 export const coerceDirectCoreBindParams = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "object" && verifiedDirectCoreBindParams.has(val)) {
+    return val;
   }
   if (Array.isArray(val)) {
     if (
@@ -247,6 +252,7 @@ export const coerceDirectCoreBindParams = (val: unknown): unknown => {
         return INVALID_CORE_QUERY_INPUT;
       }
     }
+    verifiedDirectCoreBindParams.add(val);
     return val;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
@@ -331,6 +337,9 @@ const extractAndCleanDirectCoreRecord = (
         return INVALID_CORE_QUERY_INPUT;
       }
       safeChild = coerced;
+      if (typeof coerced === "object" && coerced !== null) {
+        verifiedDirectCoreBindParams.add(coerced);
+      }
     } else if (hasDirtyCoreDirectValue(child, seen, false)) {
       return INVALID_CORE_QUERY_INPUT;
     }

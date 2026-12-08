@@ -209,14 +209,21 @@ export async function buildAllowedDbStatTablesSql(
     .filter((r) => rowString(r, "sql").toUpperCase().includes("RTREE") || rowString(r, "sql").toUpperCase().includes("GEOPOLY"))
     .map((r) => rowString(r, "name"));
 
+  const shadowNames = new Set<string>();
+  for (const vt of ftsVirtualTables) {
+    for (const sfx of FTS_SHADOW_SUFFIXES) shadowNames.add(`${vt}${sfx}`);
+  }
+  for (const vt of rtreeVirtualTables) {
+    for (const sfx of RTREE_SHADOW_SUFFIXES) shadowNames.add(`${vt}${sfx}`);
+  }
+
   const allowedTables = allNames.filter((name) => {
-    if (isSpatialiteSystemTable(name) || isSpatialiteSystemIndex(name) || name.startsWith("sqlite_")) {
-      return false;
-    }
-    if (ftsVirtualTables.some((vt) => FTS_SHADOW_SUFFIXES.some((sfx) => name === `${vt}${sfx}`))) {
-      return false;
-    }
-    if (rtreeVirtualTables.some((vt) => RTREE_SHADOW_SUFFIXES.some((sfx) => name === `${vt}${sfx}`))) {
+    if (
+      isSpatialiteSystemTable(name) ||
+      isSpatialiteSystemIndex(name) ||
+      name.startsWith("sqlite_") ||
+      shadowNames.has(name)
+    ) {
       return false;
     }
     return true;

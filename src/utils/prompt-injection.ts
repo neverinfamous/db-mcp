@@ -98,22 +98,27 @@ function redactMarkdownRefs(input: string): string {
 export function sanitizeStringValue(value: string): string {
   let sanitized = value;
   if (sanitized.includes("<")) {
-    sanitized = sanitized
-      .replace(
-        /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-        "&lt;$1$2&gt;",
-      )
-      .replace(
+    sanitized = sanitized.replace(
+      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
+      "&lt;$1$2&gt;",
+    );
+    if (sanitized.includes("</")) {
+      sanitized = sanitized.replace(
         /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
         "&lt;/$1$2&gt;",
-      )
-      .replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
+      );
+    }
+    if (sanitized.includes("://")) {
+      sanitized = sanitized.replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
+    }
   }
   if (sanitized.includes("[")) {
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
     sanitized = redactMarkdownLinks(sanitized);
     sanitized = redactMarkdownRefs(sanitized);
-    sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
+    if (sanitized.includes("]:")) {
+      sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
+    }
   }
   return sanitized;
 }

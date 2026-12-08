@@ -114,26 +114,21 @@ export const hasUnsafeCodeModeGraph = (
 };
 
 /** Copy own enumerable properties of a plain record while rejecting Symbol, forbidden, or cyclic keys. */
+const verifiedCodeModeBindParams = new WeakSet();
+
 const copySafePlainRecord = (
   obj: Record<string, unknown>,
 ): Record<string, unknown> | symbol => {
-  if (
-    hasForbiddenCoreOwnKeys(obj) ||
-    hasUnsafeCodeModeGraph(obj, new WeakSet())
-  ) {
+  if (hasUnsafeCodeModeGraph(obj, new WeakSet())) {
     return INVALID_CORE_QUERY_INPUT;
   }
   const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       return INVALID_CORE_QUERY_INPUT;
     }
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+    copy[k] = obj[k];
   }
   return copy;
 };
@@ -224,13 +219,16 @@ export const coerceBindParams = (val: unknown): unknown => {
     return extractSafeMapRecord(val);
   }
   if (Array.isArray(val)) {
+    if (verifiedCodeModeBindParams.has(val)) {
+      return val;
+    }
     if (
       hasExtraContainerProperties(val, true) ||
-      hasForbiddenCoreOwnKeys(val) ||
       hasUnsafeCodeModeGraph(val, new WeakSet())
     ) {
       return INVALID_CORE_QUERY_INPUT;
     }
+    verifiedCodeModeBindParams.add(val);
     return val;
   }
   if (ArrayBuffer.isView(val)) {

@@ -347,12 +347,11 @@ function formatSandboxError(error: unknown): string {
     : rawErrorMsg;
 }
 
-function parseIsolateResult(rawResult: unknown): unknown {
+function parseIsolateResult(rawResult: unknown): { value: unknown; bytes?: number } {
   if (typeof rawResult !== "string") {
-    return rawResult;
+    return { value: rawResult };
   }
-  const parsed: unknown = JSON.parse(rawResult);
-  return parsed;
+  return { value: JSON.parse(rawResult) as unknown, bytes: Buffer.byteLength(rawResult, "utf8") };
 }
 
 async function finalizeIsolatedVmExecution(
@@ -383,6 +382,13 @@ async function finalizeIsolatedVmExecution(
   return memoryUsedMb;
 }
 
+const createRpcState = (): RpcState => ({
+  rpcCount: 0,
+  activeRpcCount: 0,
+  ended: false,
+  onDrain: undefined,
+});
+
 export async function executeIsolatedVm(
   ivmLib: typeof ivm,
   code: string,
@@ -398,15 +404,11 @@ export async function executeIsolatedVm(
   let script: ivm.Script | undefined;
   const refCleanup: ivm.Reference<unknown>[] = [];
   const logs: string[] = [];
-  const rpcState: RpcState = {
-    rpcCount: 0,
-    activeRpcCount: 0,
-    ended: false,
-    onDrain: undefined,
-  };
+  const rpcState = createRpcState();
 
   const startTime = performance.now();
   let result: unknown;
+  let rawResultBytes: number | undefined;
   let success = true;
   let errorMsg: string | undefined;
   let wallTimedOut = false;
@@ -442,9 +444,10 @@ export async function executeIsolatedVm(
       ),
       { filename: `code-mode-${crypto.randomUUID()}.js` },
     );
-    result = parseIsolateResult(
+    const parsed = parseIsolateResult(
       await runScriptWithWallTimeout(script, prepared.context, effectiveTimeout),
     );
+    ({ value: result, bytes: rawResultBytes } = parsed);
   } catch (error: unknown) {
     success = false;
     errorMsg = formatSandboxError(error);
@@ -462,7 +465,7 @@ export async function executeIsolatedVm(
   const wallTimeMs = Math.round(performance.now() - startTime);
   return {
     success,
-    ...(success ? { result } : { error: errorMsg }),
+    ...(success ? { result, ...(rawResultBytes !== undefined ? { rawResultBytes } : {}) } : { error: errorMsg }),
     logs,
     metrics: { wallTimeMs, cpuTimeMs: wallTimeMs, memoryUsedMb },
   };

@@ -165,7 +165,8 @@ function sanitizeContextRecord(
   excludedKeys?: ReadonlySet<string>,
 ): LogContext | undefined {
   let result: LogContext | undefined;
-  for (const key of Object.keys(context)) {
+  for (const key in context) {
+    if (!Object.hasOwn(context, key)) continue;
     if (key === "error") continue;
     if (excludeTopLevelFormatKeys && excludedKeys?.has(key)) continue;
 

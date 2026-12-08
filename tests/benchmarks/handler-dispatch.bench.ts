@@ -24,8 +24,15 @@ import type { RequestContext, ToolDefinition } from "../../src/types/index.js";
 import { logger } from "../../src/utils/logger/index.js";
 
 beforeAll(() => {
+  const prevEncKey = process.env["DB_ENCRYPTION_KEY"];
+  delete process.env["DB_ENCRYPTION_KEY"];
   logger.setLevel("emergency");
   return () => {
+    if (prevEncKey !== undefined) {
+      process.env["DB_ENCRYPTION_KEY"] = prevEncKey;
+    } else {
+      delete process.env["DB_ENCRYPTION_KEY"];
+    }
     logger.setLevel("info");
   };
 });

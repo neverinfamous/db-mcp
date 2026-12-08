@@ -86,12 +86,12 @@ export function executeNativeTransactionBoundary(
   const wasInTransaction = db.inTransaction;
   try {
     op(db);
-    resetDdlFlag();
     invalidateAll();
+    resetDdlFlag();
   } catch (error: unknown) {
     if (wasInTransaction && !db.inTransaction) {
-      resetDdlFlag();
       invalidateAll();
+      resetDdlFlag();
     }
     throw error;
   }

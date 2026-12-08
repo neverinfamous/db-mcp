@@ -20,6 +20,11 @@ import {
   sanitizeCodeModeResultCore,
 } from "./security-sanitize.js";
 import {
+  compileBlockedPattern,
+  findFirstBlockedPattern,
+  type CompiledBlockedPattern,
+} from "./security-patterns.js";
+import {
   checkRedisRateLimitCount,
   connectCodeModeRedisClient,
   toRedactedError,
@@ -35,6 +40,7 @@ const NON_ASCII_RE = /[\u0080-\uffff]/;
  */
 export class CodeModeSecurityManager {
   private readonly config: SecurityConfig;
+  private readonly compiledBlockedPatterns: CompiledBlockedPattern[];
   private readonly redisUrl: string | undefined;
   private readonly rateLimitMap = new Map<string, { count: number; resetTime: number }>();
   private readonly validationCache = new Map<string, ValidationResult>();
@@ -48,6 +54,9 @@ export class CodeModeSecurityManager {
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
+    this.compiledBlockedPatterns = this.config.blockedPatterns.map(
+      compileBlockedPattern,
+    );
     const redisUrl = process.env["REDIS_URL"];
     this.redisUrl = redisUrl !== undefined && redisUrl !== "" ? redisUrl : undefined;
     if (
@@ -121,9 +130,13 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    if (Buffer.byteLength(code, "utf8") > this.config.maxCodeLength) {
+    const maxLen = this.config.maxCodeLength;
+    if (
+      code.length > maxLen ||
+      (code.length * 3 > maxLen && Buffer.byteLength(code, "utf8") > maxLen)
+    ) {
       errors.push(
-        `Code exceeds maximum length of ${String(this.config.maxCodeLength)} bytes`,
+        `Code exceeds maximum length of ${String(maxLen)} bytes`,
       );
       return { valid: false, errors };
     }
@@ -151,23 +164,12 @@ export class CodeModeSecurityManager {
       ? code.normalize("NFKC")
       : code;
     const strippedCode = stripJsComments(normalizedCode);
-    const hasBracket = strippedCode.includes("[");
-    const hasDot = strippedCode.includes(".");
-
-    for (const pattern of this.config.blockedPatterns) {
-      if (!hasBracket && pattern.source.includes("\\[")) continue;
-      if (
-        !hasDot &&
-        pattern.source.includes("\\.") &&
-        !pattern.source.includes("[") &&
-        !pattern.source.includes("(?<!")
-      ) {
-        continue;
-      }
-      if (pattern.test(strippedCode)) {
-        errors.push(`Blocked pattern detected: ${pattern.source}`);
-        break;
-      }
+    const matchedPattern = findFirstBlockedPattern(
+      strippedCode,
+      this.compiledBlockedPatterns,
+    );
+    if (matchedPattern !== undefined) {
+      errors.push(`Blocked pattern detected: ${matchedPattern.source}`);
     }
 
     const result: ValidationResult = {
@@ -287,12 +289,14 @@ export class CodeModeSecurityManager {
   sanitizeResultWithMeta(
     result: unknown,
     skipPreStringify = false,
+    rawResultBytes?: number,
   ): { result: unknown; serializedBytes?: number } {
     return sanitizeCodeModeResultCore(
       result,
       this.config.maxResultSize,
       skipPreStringify,
       true,
+      rawResultBytes,
     );
   }
 

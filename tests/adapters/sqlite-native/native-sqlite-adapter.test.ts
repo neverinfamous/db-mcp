@@ -746,4 +746,36 @@ describe("NativeSqliteAdapter", () => {
       expect(instance).toBeInstanceOf(NativeSqliteAdapter);
     });
   });
+
+  describe("Transaction Schema Cache Invalidation (C-4)", () => {
+    it("preserves SchemaManager cache on DML-only commit/rollback and invalidates on DDL in transaction", async () => {
+      await adapter.connect({ type: "sqlite", filePath: ":memory:" });
+      await adapter.executeWriteQuery(
+        "CREATE TABLE tx_items (id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      await adapter.describeTable("tx_items");
+
+      let schemaChangedCount = 0;
+      adapter.on("schemaChanged", () => {
+        schemaChangedCount++;
+      });
+
+      adapter.beginTransaction();
+      await adapter.executeWriteQuery("INSERT INTO tx_items (name) VALUES ('a')");
+      adapter.commitTransaction();
+      expect(schemaChangedCount).toBe(0);
+
+      adapter.beginTransaction();
+      await adapter.executeWriteQuery("INSERT INTO tx_items (name) VALUES ('b')");
+      adapter.rollbackTransaction();
+      expect(schemaChangedCount).toBe(0);
+
+      adapter.beginTransaction();
+      await adapter.executeWriteQuery(
+        "CREATE TABLE tx_extra (id INTEGER PRIMARY KEY)",
+      );
+      adapter.commitTransaction();
+      expect(schemaChangedCount).toBeGreaterThanOrEqual(1);
+    });
+  });
 });

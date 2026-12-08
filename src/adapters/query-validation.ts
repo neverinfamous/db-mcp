@@ -178,48 +178,55 @@ function assertWriteQueryAllowed(
       "DB_DANGEROUS_PATTERN",
     );
   }
+  const authCtx = getAuthContext();
+  if (
+    !authCtx ||
+    !authCtx.authenticated ||
+    authCtx.scopes.includes("admin") ||
+    authCtx.scopes.includes("full")
+  ) {
+    return;
+  }
   const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(normalizedStmt);
   const isDdlStmt = DDL_PATTERN.test(normalizedStmt);
   const hasMutatingSpatialiteFn =
+    strippedStringsOnly.includes("(") &&
     MUTATING_SPATIALITE_FN_PATTERN.test(strippedStringsOnly);
   if (!isDdlStmt && !isPragmaStmt && !hasMutatingSpatialiteFn) {
     return;
   }
-  const authCtx = getAuthContext();
-  if (
-    authCtx &&
-    authCtx.authenticated &&
-    !authCtx.scopes.includes("admin") &&
-    !authCtx.scopes.includes("full")
-  ) {
-    throw new ValidationError(
-      isPragmaStmt
-        ? "PRAGMA operations require 'admin' or 'full' scope"
-        : hasMutatingSpatialiteFn && !isDdlStmt
-          ? "Mutating SpatiaLite functions require 'admin' or 'full' scope"
-          : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
-      "DB_ADMIN_REQUIRED",
-    );
-  }
+  throw new ValidationError(
+    isPragmaStmt
+      ? "PRAGMA operations require 'admin' or 'full' scope"
+      : hasMutatingSpatialiteFn && !isDdlStmt
+        ? "Mutating SpatiaLite functions require 'admin' or 'full' scope"
+        : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
+    "DB_ADMIN_REQUIRED",
+  );
 }
 
 export function redactDatabaseListRows(
   rows: Record<string, unknown>[] | undefined,
   finalQuery: string,
 ): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return rows;
+  }
   const authCtx = getAuthContext();
-  const isDatabaseListPragma =
-    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
-      stripSqlComments(finalQuery),
-    );
   if (
     !authCtx ||
     !authCtx.authenticated ||
     authCtx.scopes.includes("admin") ||
     authCtx.scopes.includes("full") ||
-    !isDatabaseListPragma ||
-    !Array.isArray(rows)
+    !/database_list/i.test(finalQuery)
   ) {
+    return rows;
+  }
+  const isDatabaseListPragma =
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
+      stripSqlComments(finalQuery),
+    );
+  if (!isDatabaseListPragma) {
     return rows;
   }
   return rows.map((row) => {
@@ -276,17 +283,15 @@ export function validateQueryFromScan(
   }
 
   const authCtx = getAuthContext();
-  const hasPragmaDbList =
-    /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
-    /(?:\bFROM|\bJOIN|,|\.)(?:\s*\()*\s*'pragma_database_list'/i.test(
-      strippedCommentsOnly,
-    );
   if (
     authCtx &&
     authCtx.authenticated &&
     !authCtx.scopes.includes("admin") &&
     !authCtx.scopes.includes("full") &&
-    hasPragmaDbList
+    (/(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
+      /(?:\bFROM|\bJOIN|,|\.)(?:\s*\()*\s*'pragma_database_list'/i.test(
+        strippedCommentsOnly,
+      ))
   ) {
     throw new ValidationError(
       "pragma_database_list requires 'admin' or 'full' scope",
@@ -329,13 +334,16 @@ export function validateAdapterQuery(
     return true;
   }
   if (mode === "write") {
-    const isRead = isReadOnlyFromScan(scan, {
-      ...(options.allowDryRunOptimize !== undefined
-        ? { allowDryRunOptimize: options.allowDryRunOptimize }
-        : {}),
-    });
-    if (!isRead) {
-      options.onWriteBlocked();
+    let isRead = false;
+    if (options.readonlyContextActive) {
+      isRead = isReadOnlyFromScan(scan, {
+        ...(options.allowDryRunOptimize !== undefined
+          ? { allowDryRunOptimize: options.allowDryRunOptimize }
+          : {}),
+      });
+      if (!isRead) {
+        options.onWriteBlocked();
+      }
     }
     if (sql && sql.trim() !== "") {
       validateQueryFromScan(scan, false);

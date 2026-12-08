@@ -40,6 +40,14 @@ async function setupResourcePromptAdapter(): Promise<{
   await adapter.executeWriteQuery(
     "INSERT INTO users (name, email, status) VALUES ('Alice', 'a@test.com', 'active'), ('Bob', 'b@test.com', 'inactive')",
   );
+  for (let i = 1; i <= 8; i++) {
+    await adapter.executeWriteQuery(
+      `CREATE TABLE catalog_${String(i)} (id INTEGER PRIMARY KEY, code TEXT NOT NULL, score REAL)`,
+    );
+    await adapter.executeWriteQuery(
+      `CREATE INDEX idx_catalog_${String(i)}_code ON catalog_${String(i)}(code)`,
+    );
+  }
   await adapter.executeWriteQuery("ANALYZE");
   await adapter.executeWriteQuery("PRAGMA optimize");
 
@@ -87,20 +95,25 @@ test("Real Resource Handlers (sqlite://schema, tables, indexes, meta)", async ({
 
     await bench.compare(
       bench("sqlite://schema handler (cached schema + YAML)", async () => {
-        await schemaRes.handler(schemaRes.uri, ctx);
+        const res = await schemaRes.handler(schemaRes.uri, ctx);
+        if (res === undefined) throw new Error("Expected schema resource");
       }),
       bench("sqlite://schema handler (cold cache + YAML)", async () => {
         adapter.clearSchemaCache();
-        await schemaRes.handler(schemaRes.uri, ctx);
+        const res = await schemaRes.handler(schemaRes.uri, ctx);
+        if (res === undefined) throw new Error("Expected schema resource");
       }),
       bench("sqlite://tables handler (YAML)", async () => {
-        await tablesRes.handler(tablesRes.uri, ctx);
+        const res = await tablesRes.handler(tablesRes.uri, ctx);
+        if (res === undefined) throw new Error("Expected tables resource");
       }),
       bench("sqlite://indexes handler (YAML)", async () => {
-        await indexesRes.handler(indexesRes.uri, ctx);
+        const res = await indexesRes.handler(indexesRes.uri, ctx);
+        if (res === undefined) throw new Error("Expected indexes resource");
       }),
       bench("sqlite://meta handler (YAML)", async () => {
-        await metaRes.handler(metaRes.uri, ctx);
+        const res = await metaRes.handler(metaRes.uri, ctx);
+        if (res === undefined) throw new Error("Expected meta resource");
       }),
       { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
     );
@@ -146,20 +159,25 @@ test("Real Prompt Handlers & Tool Definition Assembly", async ({ bench }) => {
 
     await bench.compare(
       bench("prompt: sqlite_explain_schema (with live DB introspection)", async () => {
-        await explainPrompt.handler({}, ctx);
+        const res = await explainPrompt.handler({}, ctx);
+        if (res === undefined) throw new Error("Expected explain prompt");
       }),
       bench("prompt: sqlite_query_builder", async () => {
-        await queryBuilderPrompt.handler(
+        const res = await queryBuilderPrompt.handler(
           { operation: "select", tables: "users, orders", description: "recent orders per user" },
           ctx,
         );
+        if (res === undefined) throw new Error("Expected query builder prompt");
       }),
       bench("prompt: sqlite_optimization", async () => {
-        await optimizationPrompt.handler({ table: "users" }, ctx);
+        const res = await optimizationPrompt.handler({ table: "users" }, ctx);
+        if (res === undefined) throw new Error("Expected optimization prompt");
       }),
-      bench("adapter.getToolDefinitions() (cached catalog)", () => {
-        const defs = adapter.getToolDefinitions();
-        void defs.length;
+      bench("adapter.getToolDefinitions() (cached catalog) x500", () => {
+        for (let i = 0; i < 500; i++) {
+          const defs = adapter.getToolDefinitions();
+          if (defs.length === 0) throw new Error("Expected tool definitions");
+        }
       }),
       { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
     );

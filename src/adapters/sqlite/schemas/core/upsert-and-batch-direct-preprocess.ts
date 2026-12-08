@@ -196,6 +196,9 @@ export const preprocessRegistrationArrayOption = (val: unknown): unknown => {
   return val;
 };
 
+const verifiedDirectRowRecords = new WeakSet();
+const verifiedDirectBatchRows = new WeakSet();
+
 const hasDirtyDirectTopLevelRecord = (
   rawVal: Record<string, unknown>,
   rowSlotKeys: ReadonlySet<string>,
@@ -206,16 +209,21 @@ const hasDirtyDirectTopLevelRecord = (
   }
   const seen = new WeakSet();
   seen.add(rawVal);
-  for (const [k, child] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       return true;
     }
+    const child = rawVal[k];
     if (child === null || child === undefined) {
       continue;
     }
     if (rowSlotKeys.has(k)) {
       if (!isSafeDirectRowRecord(child, seen)) {
         return true;
+      }
+      if (typeof child === "object" && child !== null) {
+        verifiedDirectRowRecords.add(child);
       }
     } else if (batchRowsSlotKeys.has(k)) {
       if (!isCleanArray(child)) {
@@ -227,6 +235,7 @@ const hasDirtyDirectTopLevelRecord = (
       if (dirtyRow) {
         return true;
       }
+      verifiedDirectBatchRows.add(child);
     } else if (hasDirtyCoreDirectValue(child, seen, false)) {
       return true;
     }
@@ -248,6 +257,12 @@ export const coerceDirectOptionalRowRecord = (val: unknown): unknown => {
 /** Reject non-plain objects, `Map`, `Set`, cycles, forbidden own keys, and strings for Direct MCP required `data` or row items. */
 export const coerceDirectRequiredRowRecord = (val: unknown): unknown => {
   if (val === null || val === undefined) {
+    return val;
+  }
+  if (
+    typeof val === "object" &&
+    verifiedDirectRowRecords.has(val)
+  ) {
     return val;
   }
   if (!isSafeDirectRowRecord(val, new WeakSet())) {
@@ -310,6 +325,9 @@ export const coerceDirectRequiredBatchRows = (val: unknown): unknown => {
   }
   if (!isCleanArray(val)) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
+  }
+  if (verifiedDirectBatchRows.has(val)) {
+    return val;
   }
   const seen = new WeakSet();
   seen.add(val);

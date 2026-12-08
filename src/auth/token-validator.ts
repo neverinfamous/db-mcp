@@ -19,6 +19,12 @@ import {
 } from "./errors.js";
 import { parseScopes } from "./scopes/index.js";
 import { createSsrfSafeFetch, isLoopbackHost } from "./jwks-ssrf-guard.js";
+
+const ALLOWED_JWT_TYPES: ReadonlySet<string> = new Set([
+  "jwt",
+  "at+jwt",
+  "application/at+jwt",
+]);
 import {
   createModuleLogger,
   ERROR_CODES,
@@ -108,11 +114,6 @@ export class TokenValidator {
       const jwks = this.getJwks();
 
       // Verify the token
-      const ALLOWED_JWT_TYPES = new Set([
-  "jwt",
-  "at+jwt",
-  "application/at+jwt",
-]);
       const { payload, protectedHeader } = await jose.jwtVerify(token, jwks, {
         issuer: this.issuer,
         audience: this.audience,

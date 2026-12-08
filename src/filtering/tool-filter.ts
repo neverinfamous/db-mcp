@@ -289,25 +289,27 @@ export function isToolEnabled(
   tool: Pick<ToolDefinition, "name" | "group">,
   config: ToolFilterConfig,
 ): boolean {
-  const baseName = tool.name.replace(
-    /^(sqlite|mysql|postgres|mongodb|redis|sqlserver)_/,
-    "",
-  );
+  if (config.excludedTools.size > 0 || config.includedTools.size > 0) {
+    const baseName = tool.name.replace(
+      /^(sqlite|mysql|postgres|mongodb|redis|sqlserver)_/,
+      "",
+    );
 
-  // Check explicit tool exclusion
-  if (
-    config.excludedTools.has(tool.name) ||
-    config.excludedTools.has(baseName)
-  ) {
-    return false;
-  }
+    // Check explicit tool exclusion
+    if (
+      config.excludedTools.has(tool.name) ||
+      config.excludedTools.has(baseName)
+    ) {
+      return false;
+    }
 
-  // Check explicit tool inclusion
-  if (
-    config.includedTools.has(tool.name) ||
-    config.includedTools.has(baseName)
-  ) {
-    return true;
+    // Check explicit tool inclusion
+    if (
+      config.includedTools.has(tool.name) ||
+      config.includedTools.has(baseName)
+    ) {
+      return true;
+    }
   }
 
   // Implicitly enable codemode tools across group filters unless excluded

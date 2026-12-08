@@ -121,16 +121,22 @@ export function redactPayloadStrings(
   }
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
+    for (const k in value) {
+      if (!Object.hasOwn(value, k)) continue;
+      const v = value[k];
       const safeVal = SENSITIVE_KEY_REGEX.test(k)
         ? "[REDACTED]"
         : redactPayloadStrings(v, depth + 1, k);
-      Object.defineProperty(out, k, {
-        value: safeVal,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      if (k === "__proto__") {
+        Object.defineProperty(out, k, {
+          value: safeVal,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      } else {
+        out[k] = safeVal;
+      }
     }
     return out;
   }

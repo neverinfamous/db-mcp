@@ -80,6 +80,8 @@ export interface SandboxResult {
   success: boolean;
   /** Return value from the code (if successful) */
   result?: unknown;
+  /** Pre-measured UTF-8 byte length of the serialized isolate result */
+  rawResultBytes?: number | undefined;
   /** Error message (if failed) */
   error?: string | undefined;
   /** Stack trace (if failed) */

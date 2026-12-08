@@ -45,6 +45,7 @@ function createSeedSql(): string[] {
     `INSERT INTO orders (id, user_id, total, status) VALUES ${orderValues.join(", ")}`,
   );
   statements.push("ANALYZE");
+  statements.push("PRAGMA optimize");
   return statements;
 }
 
@@ -101,44 +102,65 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
     let writeCounter = 10_000;
 
     await bench.compare(
-      bench("native: parameterized point read (cached stmt)", async () => {
+      bench("native: parameterized point read (cached stmt) x25", async () => {
         if (!nativeAdapter) return;
-        const res = await nativeAdapter.executeReadQuery(
-          "SELECT id, name, email FROM users WHERE id = ?",
-          [42],
-        );
-        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+        for (let i = 0; i < 25; i++) {
+          const res = await nativeAdapter.executeReadQuery(
+            "SELECT id, name, email FROM users WHERE id = ?",
+            [42],
+          );
+          if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+        }
       }),
-      bench("native (:memory:): parameterized point read (cached stmt)", async () => {
+      bench("native (:memory:): parameterized point read (cached stmt) x25", async () => {
         if (!memoryAdapter) return;
-        const res = await memoryAdapter.executeReadQuery(
-          "SELECT id, name, email FROM users WHERE id = ?",
-          [42],
-        );
-        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+        for (let i = 0; i < 25; i++) {
+          const res = await memoryAdapter.executeReadQuery(
+            "SELECT id, name, email FROM users WHERE id = ?",
+            [42],
+          );
+          if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+        }
       }),
       bench("native: range read (100 rows)", async () => {
         if (!nativeAdapter) return;
-        await nativeAdapter.executeReadQuery(
+        const res = await nativeAdapter.executeReadQuery(
           "SELECT id, name, email, status, created_at FROM users WHERE status = ? LIMIT 100",
           ["active"],
         );
+        if ((res.rows?.length ?? 0) !== 100) throw new Error("Expected 100 rows");
       }),
-      bench("native: parameterized write (UPDATE)", async () => {
+      bench("native: parameterized write (UPDATE) x25", async () => {
         if (!nativeAdapter) return;
-        writeCounter++;
-        await nativeAdapter.executeWriteQuery(
-          "UPDATE users SET name = ? WHERE id = ?",
-          [`User ${String(writeCounter)}`, (writeCounter % 200) + 1],
-        );
+        for (let i = 0; i < 25; i++) {
+          writeCounter++;
+          const res = await nativeAdapter.executeWriteQuery(
+            "UPDATE users SET name = ? WHERE id = ?",
+            [`User ${String(writeCounter)}`, (writeCounter % 200) + 1],
+          );
+          if (res.rowsAffected !== 1) throw new Error("Expected 1 row updated");
+        }
       }),
-      bench("wasm: parameterized point read", async () => {
+      bench("wasm: parameterized point read x25", async () => {
         if (!wasmAdapter) return;
-        const res = await wasmAdapter.executeReadQuery(
-          "SELECT id, name, email FROM users WHERE id = ?",
-          [42],
-        );
-        if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+        for (let i = 0; i < 25; i++) {
+          const res = await wasmAdapter.executeReadQuery(
+            "SELECT id, name, email FROM users WHERE id = ?",
+            [42],
+          );
+          if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
+        }
+      }),
+      bench("wasm: parameterized write (UPDATE) x10", async () => {
+        if (!wasmAdapter) return;
+        for (let i = 0; i < 10; i++) {
+          writeCounter++;
+          const res = await wasmAdapter.executeWriteQuery(
+            "UPDATE users SET name = ? WHERE id = ?",
+            [`WasmUser ${String(writeCounter)}`, (writeCounter % 200) + 1],
+          );
+          if (res.rowsAffected !== 1) throw new Error("Expected 1 WASM row updated");
+        }
       }),
       { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
     );
@@ -235,19 +257,23 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
     }
 
     await bench.compare(
-      bench("json_valid(payload) query", async () => {
+      bench("json_valid(payload) query x25", async () => {
         if (!adapter) return;
-        const r = await adapter.executeReadQuery(
-          "SELECT json_valid(payload) AS valid FROM docs WHERE id = 1",
-        );
-        if (r.rows?.[0]?.["valid"] !== 1) throw new Error("Expected valid JSON");
+        for (let i = 0; i < 25; i++) {
+          const r = await adapter.executeReadQuery(
+            "SELECT json_valid(payload) AS valid FROM docs WHERE id = 1",
+          );
+          if (r.rows?.[0]?.["valid"] !== 1) throw new Error("Expected valid JSON");
+        }
       }),
-      bench("json_extract(payload, '$.user.name') query", async () => {
+      bench("json_extract(payload, '$.user.name') query x25", async () => {
         if (!adapter) return;
-        const r = await adapter.executeReadQuery(
-          "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
-        );
-        if (r.rows?.[0]?.["name"] !== "User1") throw new Error("Expected User1");
+        for (let i = 0; i < 25; i++) {
+          const r = await adapter.executeReadQuery(
+            "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
+          );
+          if (r.rows?.[0]?.["name"] !== "User1") throw new Error("Expected User1");
+        }
       }),
       { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },
     );

@@ -272,10 +272,36 @@ const hasAllEmptyCaseModeKeys = (target: Record<string, unknown>): boolean =>
       (typeof target[k] === "string" && target[k].trim() === ""),
   );
 
+const ALIAS_DEFAULT_METHODS: ReadonlySet<string> = new Set([
+  "lead",
+  "windowLead",
+  "lag",
+  "windowLag",
+  "lagLead",
+  "windowLagLead",
+  "denseRank",
+  "windowDenseRank",
+  "percentRank",
+  "windowPercentRank",
+  "cumeDist",
+  "windowCumeDist",
+  "upper",
+  "uppercase",
+  "toUpper",
+  "toUpperCase",
+  "lower",
+  "lowercase",
+  "toLower",
+  "toLowerCase",
+]);
+
 export function applyMethodAliasDefaults(
   methodName: string,
   target: Record<string, unknown>,
 ): void {
+  if (!ALIAS_DEFAULT_METHODS.has(methodName)) {
+    return;
+  }
   if (
     (methodName === "lead" ||
       methodName === "windowLead" ||

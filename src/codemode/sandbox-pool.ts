@@ -44,6 +44,9 @@ export class SandboxPool {
     }
 
     static async initialize(): Promise<void> {
+        if (SandboxPool.cachedIvmLib !== null) {
+          return;
+        }
         SandboxPool.ivmPromise ??= import("isolated-vm")
         .then((m) => m.default)
         .catch(() => null);

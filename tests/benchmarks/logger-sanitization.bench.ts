@@ -17,8 +17,16 @@ import { test, beforeAll } from "vitest";
 // Suppress console.error noise cleanly without vi.fn() allocation overhead.
 const originalConsoleError = console.error;
 beforeAll(() => {
+  const prevEncKey = process.env["DB_ENCRYPTION_KEY"];
+  delete process.env["DB_ENCRYPTION_KEY"];
   console.error = (): void => undefined;
   return () => {
+    if (prevEncKey !== undefined) {
+      process.env["DB_ENCRYPTION_KEY"] = prevEncKey;
+    } else {
+      delete process.env["DB_ENCRYPTION_KEY"];
+    }
+    logger.setLevel("info");
     console.error = originalConsoleError;
   };
 });
