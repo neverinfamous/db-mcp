@@ -105,6 +105,11 @@ describe("CodeModeSecurityManager", () => {
       expect(result.valid).toBe(false);
     });
 
+    it("should block tagged-template constructor execution without parentheses", () => {
+      const result = security.validateCode("obj.constructor`return 1`;");
+      expect(result.valid).toBe(false);
+    });
+
     it("should block child_process", () => {
       const result = security.validateCode("child_process.exec('ls');");
       expect(result.valid).toBe(false);

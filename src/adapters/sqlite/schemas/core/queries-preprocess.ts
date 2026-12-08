@@ -105,10 +105,14 @@ export const hasUnsafeCodeModeGraph = (
     return false;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
-      FORBIDDEN_CORE_OWN_KEYS.has(k) || hasUnsafeCodeModeGraph(child, seen),
-  );
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (FORBIDDEN_CORE_OWN_KEYS.has(k) || hasUnsafeCodeModeGraph(val[k], seen)) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return dirty;
 };
@@ -337,7 +341,9 @@ const resolveQueryAliases = (target: Record<string, unknown>): void => {
   }
 
   for (const alias of CORE_QUERY_ALIAS_KEYS) {
-    Reflect.deleteProperty(target, alias);
+    if (Object.hasOwn(target, alias)) {
+      Reflect.deleteProperty(target, alias);
+    }
   }
 };
 
@@ -349,7 +355,9 @@ const resolveOptionalAliasGroup = (
 ): void => {
   const canonical = target[canonicalKey];
   if (canonical === null || canonical === undefined) {
-    Reflect.deleteProperty(target, canonicalKey);
+    if (Object.hasOwn(target, canonicalKey)) {
+      Reflect.deleteProperty(target, canonicalKey);
+    }
     for (const alias of aliasKeys) {
       const val = target[alias];
       if (val !== null && val !== undefined) {
@@ -359,7 +367,9 @@ const resolveOptionalAliasGroup = (
     }
   }
   for (const alias of aliasKeys) {
-    Reflect.deleteProperty(target, alias);
+    if (Object.hasOwn(target, alias)) {
+      Reflect.deleteProperty(target, alias);
+    }
   }
 };
 
@@ -376,7 +386,10 @@ export const preprocessReadQueryInput = (rawVal: unknown): unknown => {
   resolveOptionalAliasGroup(safe, "chunkSize", CORE_CHUNK_SIZE_ALIAS_KEYS);
 
   for (const optKey of ["cursor", "stream"] as const) {
-    if (safe[optKey] === null || safe[optKey] === undefined) {
+    if (
+      Object.hasOwn(safe, optKey) &&
+      (safe[optKey] === null || safe[optKey] === undefined)
+    ) {
       Reflect.deleteProperty(safe, optKey);
     }
   }

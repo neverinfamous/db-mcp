@@ -178,11 +178,17 @@ export const hasDirtyCoreDirectValue = (
     return true;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-      hasDirtyCoreDirectValue(child, seen, false),
-  );
+      hasDirtyCoreDirectValue(val[k], seen, false)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return dirty;
 };
@@ -261,19 +267,16 @@ export const coerceDirectCoreBindParams = (val: unknown): unknown => {
     }
     const seen = new WeakSet([val]);
     const copy: Record<string, unknown> = {};
-    for (const [k, child] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      const child = val[k];
       if (
         FORBIDDEN_CORE_OWN_KEYS.has(k) ||
         hasDirtyCoreDirectValue(child, seen, true)
       ) {
         return INVALID_CORE_QUERY_INPUT;
       }
-      Object.defineProperty(copy, k, {
-        value: child,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      copy[k] = child;
     }
     return copy;
   }

@@ -112,11 +112,17 @@ export const isSafeDirectRowRecord = (
     return false;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-      hasDirtyCoreDirectValue(child, seen, true),
-  );
+      hasDirtyCoreDirectValue(val[k], seen, true)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return !dirty;
 };

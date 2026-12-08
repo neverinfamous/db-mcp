@@ -252,7 +252,7 @@ function assertCleanToolInput(
   }
   if (isRpcTrusted) {
     if (
-      hasPreNormalized &&
+      (hasPreNormalized || args.length === 1) &&
       typeof normalizedParams === "object" &&
       normalizedParams !== null &&
       verifiedCleanTrustedRpcArgs.has(normalizedParams)

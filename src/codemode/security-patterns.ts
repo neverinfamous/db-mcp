@@ -26,7 +26,10 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
   const requiresDot =
     src.includes("\\.") && !src.includes("[") && !src.includes("(?<!");
   const requiresParen =
-    src.includes("\\(") && !src.includes("[") && !src.includes("(?<!");
+    src.includes("\\(") &&
+    !src.includes("[") &&
+    !src.includes("(?<!") &&
+    !src.includes("|");
 
   let requiredToken: string | undefined;
   let requiredLowerToken: string | undefined;

@@ -221,11 +221,17 @@ export const hasDirtyConditionBindValue = (
     return true;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-      hasDirtyConditionBindValue(child, seen, false, false, allowContainers),
-  );
+      hasDirtyConditionBindValue(val[k], seen, false, false, allowContainers)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return dirty;
 };
@@ -236,19 +242,27 @@ const hasDirtyConditionObjectItem = (
   allowContainers: boolean,
 ): boolean => {
   seen.add(item);
-  const dirty = Object.entries(item).some(([k, child]) => {
+  let dirty = false;
+  for (const k in item) {
+    if (!Object.hasOwn(item, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
-      return true;
+      dirty = true;
+      break;
     }
     const isBindSlot = k === "value" || k === "val";
-    return hasDirtyConditionBindValue(
-      child,
-      seen,
-      isBindSlot,
-      isBindSlot,
-      allowContainers,
-    );
-  });
+    if (
+      hasDirtyConditionBindValue(
+        item[k],
+        seen,
+        isBindSlot,
+        isBindSlot,
+        allowContainers,
+      )
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(item);
   return dirty;
 };
@@ -403,15 +417,23 @@ export const hasDirtyConditionPayload = (
     return hasDirtyConditionObjectItem(val, seen, allowContainers);
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(([k, child]) => {
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
-      return true;
+      dirty = true;
+      break;
     }
-    if (isOperatorDescriptorRecord(child)) {
-      return hasDirtyConditionObjectItem(child, seen, allowContainers);
+    const child = val[k];
+    if (
+      isOperatorDescriptorRecord(child)
+        ? hasDirtyConditionObjectItem(child, seen, allowContainers)
+        : hasDirtyConditionBindValue(child, seen, true, true, allowContainers)
+    ) {
+      dirty = true;
+      break;
     }
-    return hasDirtyConditionBindValue(child, seen, true, true, allowContainers);
-  });
+  }
   seen.delete(val);
   return dirty;
 };
