@@ -368,12 +368,13 @@ function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
       _similarity: number;
       _distance?: number;
     } = {
-      ...entry.row,
       _similarity: entry.similarity,
       _distance: entry.distance,
     };
-    if ("__mcp_scan_rowid__" in scoredRow) {
-      Reflect.deleteProperty(scoredRow, "__mcp_scan_rowid__");
+    for (const k in entry.row) {
+      if (Object.hasOwn(entry.row, k) && k !== "__mcp_scan_rowid__") {
+        scoredRow[k] = entry.row[k];
+      }
     }
     scoredRowIndices.set(scoredRow, entry.index);
     if (entry.rowid !== undefined) {

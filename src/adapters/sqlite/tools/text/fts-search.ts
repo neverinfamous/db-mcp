@@ -108,15 +108,27 @@ function collectAndStripFacets(
   for (const col of columnsToFacet) {
     counts.set(col.name, 0);
   }
-  for (const row of rows) {
+  const facetKeySet = new Set<string>();
+  for (const col of columnsToFacet) {
+    facetKeySet.add(`__mcp_facet_${col.index}__`);
+  }
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    const row = rows[rIdx];
+    if (!row) continue;
     for (const col of columnsToFacet) {
       const key = `__mcp_facet_${col.index}__`;
       const val = Object.hasOwn(row, key) ? row[key] : undefined;
       if (typeof val === "string" && val.includes("\x02")) {
         counts.set(col.name, (counts.get(col.name) ?? 0) + 1);
       }
-      Reflect.deleteProperty(row, key);
     }
+    const cleanRow: Record<string, unknown> = {};
+    for (const k in row) {
+      if (Object.hasOwn(row, k) && !facetKeySet.has(k)) {
+        cleanRow[k] = row[k];
+      }
+    }
+    rows[rIdx] = cleanRow;
   }
   const facets: Record<string, number> = {};
   for (const [name, count] of counts) {

@@ -195,7 +195,7 @@ async function tryUnparsedShiftedPattern(
     input.table = candidateTable;
     input.column = input.pattern;
     input.pattern = shiftedPattern;
-    delete input.flags;
+    input.flags = undefined;
     return tableCheck;
   } catch {
     return undefined;
@@ -219,7 +219,7 @@ async function tryUnparsedShiftedDelimiter(
     const shiftedCol = input.delimiter;
     if (typeof input.whereClause === "string") {
       input.delimiter = input.whereClause;
-      delete input.whereClause;
+      input.whereClause = undefined;
     } else if (input.trim === true) {
       input.delimiter = "true";
       input.trim = false;

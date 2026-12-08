@@ -353,8 +353,13 @@ async function executeFtsMatchInfo(
     validColumnsSearch,
     canonicalColumns,
   );
-  delete queryRes["schema"];
-  return queryRes;
+  const out: Record<string, unknown> = {};
+  for (const k in queryRes) {
+    if (Object.hasOwn(queryRes, k) && k !== "schema") {
+      out[k] = queryRes[k];
+    }
+  }
+  return out;
 }
 
 async function handleFtsMatchInfo(

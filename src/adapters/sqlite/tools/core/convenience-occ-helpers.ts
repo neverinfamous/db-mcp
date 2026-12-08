@@ -128,7 +128,7 @@ export function preprocessTableParams(input: unknown): unknown {
     record["tableName"] !== undefined &&
     typeof record["tableName"] !== "string"
   ) {
-    delete ensureMutable()["tableName"];
+    ensureMutable()["tableName"] = undefined;
   }
   return qualifyRecordSchemaAndTable(record);
 }

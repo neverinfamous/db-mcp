@@ -277,12 +277,12 @@ export function applyShiftedFourArg(
     if (shiftedFallback.field === "maxDistance") {
       input.maxDistance = shiftedFallback.secondNumber ?? 3;
       input.limit = shiftedFallback.thirdNumber ?? 10;
-      delete input.offset;
+      input.offset = undefined;
     } else if (shiftedFallback.field === "tokenize") {
       input.tokenize = true;
     } else if (shiftedFallback.field === "limit") {
       input.limit = shiftedFallback.secondNumber ?? 100;
-      delete input.offset;
+      input.offset = undefined;
     } else if (shiftedFallback.field === "includeRowData") {
       input.includeRowData = false;
     } else {
@@ -293,7 +293,7 @@ export function applyShiftedFourArg(
   }
   if (input.whereClause !== undefined && input.conditions === undefined) {
     input.search = input.whereClause;
-    delete input.whereClause;
+    input.whereClause = undefined;
     normalizePhoneticAlgoField(input);
   }
 }
