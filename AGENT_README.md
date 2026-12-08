@@ -72,7 +72,7 @@ db-mcp/
 │   └── README.md                          # Configuration folder usage notes
 ├── examples/ (9 files)                    # Observability and deployment configuration examples
 ├── extensions/ (30 files)                 # SpatiaLite and SQLite native extension builds/assets
-├── releases/ (13 files)                   # Release notes archive
+├── releases/ (14 files)                   # Release notes archive
 ├── scripts/                               # Build, doc generation, dashboard, and check utilities
 │   ├── lib/ (1 file)                      # Shared CLI helper utilities for dashboard scripts
 │   ├── backup-dashboard.mjs               # Exports Datadog dashboard JSON via pup CLI
@@ -100,7 +100,7 @@ db-mcp/
 │   ├── server/ (27 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
-│   ├── utils/ (43 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── utils/ (44 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
 │   ├── index.ts                           # Programmatic library and server entrypoint
 │   ├── README.md                          # Source code architecture overview
