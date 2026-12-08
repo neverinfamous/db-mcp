@@ -10,8 +10,10 @@ import { hasAdminScope } from "../../../auth/scopes/validation.js";
 import { sanitizePromptInjection } from "../../../utils/index.js";
 import { sanitizeErrorMessage } from "../../../utils/errors/format.js";
 import { redactString } from "../../../utils/redaction.js";
-import { ASSISTANT_FOCUSED } from "../../../utils/resource-annotations.js";
-import * as yaml from "yaml";
+import {
+  ASSISTANT_FOCUSED,
+  formatResourceYaml,
+} from "../../../utils/resource-annotations.js";
 
 /**
  * Register the sqlite://audit resource for agent access to audit log.
@@ -55,13 +57,7 @@ export function registerAuditResource(
 
         const redactedPayload = redactPayloadStrings(payload);
         const sanitizedPayload = sanitizePromptInjection(redactedPayload);
-        const yamlStr = yaml.stringify(sanitizedPayload);
-        const tokenEstimate = Math.ceil(yamlStr.length / 3);
-        const trimmed = yamlStr.trimEnd();
-        const finalYamlStr =
-          trimmed === "{}" || trimmed === ""
-            ? `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`
-            : `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+        const finalYamlStr = formatResourceYaml(sanitizedPayload);
 
         return {
           contents: [

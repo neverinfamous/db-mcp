@@ -350,6 +350,21 @@ describe("SQLite Resources", () => {
       await expect(
         schemaResource!.handler("sqlite://table/%22sqlite_master%22/schema", ctx),
       ).rejects.toThrow();
+      await expect(
+        schemaResource!.handler(
+          "sqlite://table/%22main.sqlite_master%22/schema",
+          ctx,
+        ),
+      ).rejects.toThrow(/Table not found or internal system table/i);
+      await expect(
+        schemaResource!.handler("sqlite://table/%22temp.users%22/schema", ctx),
+      ).rejects.toThrow(/Table not found or internal system table/i);
+      await expect(
+        schemaResource!.handler(
+          "sqlite://table/%22main._mcp_audit%22/schema",
+          ctx,
+        ),
+      ).rejects.toThrow(/Table not found or internal system table/i);
     });
   });
 });

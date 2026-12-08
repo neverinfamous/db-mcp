@@ -220,6 +220,47 @@ describe("Audit Hardening Invariants", () => {
     expect(noopHandler).toHaveBeenCalledTimes(1);
   });
 
+  it("enforces read scope on prompts/list and prompts/get via applyScopePatches", async () => {
+    const server = new McpServer(
+      { name: "test-prompts-scope", version: "1.0.0" },
+      { capabilities: { prompts: {} } },
+    );
+
+    const getPromptHandler = vi.fn().mockResolvedValue({ messages: [] });
+    const internalServer = Reflect.get(server, "server") as {
+      _requestHandlers: Map<string, (req: unknown, extra: unknown) => Promise<unknown>>;
+    };
+    internalServer._requestHandlers.set("tools/list", async () => ({ tools: [] }));
+    internalServer._requestHandlers.set("prompts/list", async () => ({
+      prompts: [{ name: "sqlite_explain_schema" }],
+    }));
+    internalServer._requestHandlers.set("prompts/get", getPromptHandler);
+
+    applyScopePatches(server);
+
+    const listHandler = internalServer._requestHandlers.get("prompts/list");
+    const getHandler = internalServer._requestHandlers.get("prompts/get");
+
+    const listed = (await runWithAuthContext(
+      { authenticated: true, scopes: [] },
+      () => listHandler!({ method: "prompts/list", params: {} }, {}),
+    )) as { prompts: unknown[] };
+    expect(listed.prompts).toEqual([]);
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: [] }, () =>
+        getHandler!({ method: "prompts/get", params: { name: "sqlite_explain_schema" } }, {}),
+      ),
+    ).rejects.toThrow(InsufficientScopeError);
+    expect(getPromptHandler).not.toHaveBeenCalled();
+
+    await expect(
+      runWithAuthContext({ authenticated: true, scopes: ["read"] }, () =>
+        getHandler!({ method: "prompts/get", params: { name: "sqlite_explain_schema" } }, {}),
+      ),
+    ).resolves.toEqual({ messages: [] });
+  });
+
   it("has zero inline z.object() schema definitions under src/server/registration/**", () => {
     const regDir = join(ROOT_DIR, "src", "server", "registration");
     const files = collectTsFiles(regDir);

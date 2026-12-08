@@ -17,7 +17,7 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
 } from "../tools/schema/system-filters.js";
-import { sanitizePromptArg } from "./sanitize.js";
+import { sanitizePromptArg, stripPromptControlChars } from "./sanitize.js";
 
 function isVisibleUserObject(
   name: string,
@@ -77,6 +77,19 @@ export function createExplainSchemaPrompt(
       const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
       const schema = filterUserSchema(rawSchema, tables, indexes);
 
+      const safeTableNames = tables
+        .map((t: { name: string }) =>
+          sanitizePromptArg(t.name, {
+            singleLine: true,
+            maxLength: 256,
+            escapeAllBackticks: true,
+          }),
+        )
+        .join(", ");
+      const safeSchemaJson = stripPromptControlChars(
+        JSON.stringify(schema, null, 2),
+      );
+
       return {
         messages: [
           {
@@ -85,10 +98,10 @@ export function createExplainSchemaPrompt(
               type: "text",
               text: `Please analyze and explain this SQLite database schema:
 
-Tables: ${tables.map((t: { name: string }) => t.name).join(", ")}
+Tables: ${safeTableNames}
 
 Full Schema:
-${JSON.stringify(schema, null, 2)}
+${safeSchemaJson}
 
 Please explain:
 1. What is the purpose of each table?
@@ -135,6 +148,13 @@ export function createOptimizationPrompt(
       }
       const indexInfo = Object.fromEntries(indexMap);
 
+      const safeSchemaJson = stripPromptControlChars(
+        JSON.stringify(schema, null, 2),
+      );
+      const safeIndexJson = stripPromptControlChars(
+        JSON.stringify(indexInfo, null, 2),
+      );
+
       return {
         messages: [
           {
@@ -143,9 +163,9 @@ export function createOptimizationPrompt(
               type: "text",
               text: `Analyze this SQLite database for optimization opportunities:
 
-Schema: ${JSON.stringify(schema, null, 2)}
+Schema: ${safeSchemaJson}
 
-Current Indexes: ${JSON.stringify(indexInfo, null, 2)}
+Current Indexes: ${safeIndexJson}
 
 Please analyze and suggest:
 1. Missing indexes that could improve query performance
@@ -198,6 +218,10 @@ export function createDocumentationPrompt(
       const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
       const schema = filterUserSchema(rawSchema, tables, indexes);
 
+      const safeSchemaJson = stripPromptControlChars(
+        JSON.stringify(schema, null, 2),
+      );
+
       return {
         messages: [
           {
@@ -206,7 +230,7 @@ export function createDocumentationPrompt(
               type: "text",
               text: `Generate comprehensive documentation for this SQLite database schema in ${format} format:
 
-${JSON.stringify(schema, null, 2)}
+${safeSchemaJson}
 
 Include:
 1. Overview of the database purpose

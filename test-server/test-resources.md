@@ -8,7 +8,7 @@ Please test all db-mcp resources (11 data + up to 14 help) using the test databa
 | --- | ---------------------- | ---------------------------- | --------- | ------------------------------------------ |
 | 1   | sqlite_schema          | sqlite://schema              | Static    | Full schema via adapter.getSchema()        |
 | 2   | sqlite_tables          | sqlite://tables              | Static    | Table list via adapter.listTables()        |
-| 3   | sqlite_table_schema    | sqlite://table/{name}/schema | Templated | Specific table via adapter.describeTable() |
+| 3   | sqlite_table_schema    | sqlite://table/{tableName}/schema | Templated | Specific table via adapter.describeTable() |
 | 4   | sqlite_indexes         | sqlite://indexes             | Static    | All indexes via adapter.getAllIndexes()    |
 | 5   | sqlite_views           | sqlite://views               | Static    | Views from sqlite_master                   |
 | 6   | sqlite_health          | sqlite://health              | Static    | Connection health via adapter.getHealth()  |
@@ -270,7 +270,7 @@ Attempt to subscribe to static or non-subscribable resources.
 | ----------------------------------- | ----------------------------------- |
 | Subscribe to `sqlite://meta`        | ❌ Error: Resource not subscribable |
 | Subscribe to `sqlite://help`        | ❌ Error: Resource not subscribable |
-| Subscribe to `sqlite://invalid_uri` | ❌ Error: Unknown resource          |
+| Subscribe to `sqlite://invalid_uri` | ❌ Error: Resource URI is not subscribable |
 
 **Test D — Unsubscribe:**
 

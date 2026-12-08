@@ -54,4 +54,34 @@ describe("SubscriptionManager hardening", () => {
       callSubscribe("sqlite://table/users\r\n/schema"),
     ).rejects.toThrow("Resource URI is not subscribable");
   });
+
+  it("rejects invalid, wildcard, traversal, and internal table URIs on subscribe", async () => {
+    const { manager, callSubscribe } = captureSubscribeHandler({
+      name: "test",
+      version: "1.0.0",
+      transport: "stdio",
+      databases: [],
+    });
+
+    const invalidUris = [
+      "sqlite://table/sqlite_master/schema",
+      "sqlite://table/temp.users/schema",
+      "sqlite://table/%22main.sqlite_master%22/schema",
+      "sqlite://table/_mcp_audit/schema",
+      "sqlite://table/%20/schema",
+      "sqlite://table/*/schema",
+      "sqlite://table/..%2Ffoo/schema",
+      "sqlite://table/%ZZ/schema",
+    ];
+    for (const uri of invalidUris) {
+      await expect(callSubscribe(uri)).rejects.toThrow(
+        "Resource URI is not subscribable",
+      );
+    }
+
+    await expect(callSubscribe("sqlite://table/users/schema")).resolves.toEqual(
+      {},
+    );
+    expect(manager.hasSubscribers("sqlite://table/users/schema")).toBe(true);
+  });
 });

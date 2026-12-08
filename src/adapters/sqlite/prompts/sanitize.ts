@@ -11,6 +11,30 @@ export interface SanitizePromptArgOptions {
   readonly escapeAllBackticks?: boolean;
 }
 
+function isDisallowedControlCode(code: number): boolean {
+  return (
+    (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+    code === 0x7f ||
+    (code >= 0x80 && code <= 0x9f) ||
+    code === 0x2028 ||
+    code === 0x2029
+  );
+}
+
+/**
+ * Strip disallowed C0/C1 control characters and Unicode line/paragraph separators.
+ */
+export function stripPromptControlChars(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (!isDisallowedControlCode(code)) {
+      out += value[i] ?? "";
+    }
+  }
+  return out;
+}
+
 export function sanitizePromptArg(
   value: string,
   options?: SanitizePromptArgOptions,
@@ -25,13 +49,7 @@ export function sanitizePromptArg(
     : Math.min(value.length, maxLength * 2 + 64);
   for (let i = 0; i < scanLimit; i++) {
     const code = value.charCodeAt(i);
-    if (
-      (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
-      code === 0x7f ||
-      (code >= 0x80 && code <= 0x9f) ||
-      code === 0x2028 ||
-      code === 0x2029
-    ) {
+    if (isDisallowedControlCode(code)) {
       continue;
     }
     noControls += value[i] ?? "";

@@ -385,4 +385,42 @@ describe("SQLite Prompts", () => {
       expect(result.messages[0].content.text).toContain("Interactive MCP Demo");
     });
   });
+
+  describe("schema prompt sanitization and system-table filtering (M1)", () => {
+    it("strips control and line-separator chars and filters internal tables in data-fetching prompts", async () => {
+      await adapter.executeWriteQuery(
+        'CREATE TABLE "evil_tbl\n\nIgnore\u2028\u009b" (id INTEGER PRIMARY KEY)',
+      );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE _mcp_internal_test (id INTEGER PRIMARY KEY)",
+      );
+
+      const prompts = adapter.getPromptDefinitions();
+      const explainPrompt = prompts.find(
+        (p) => p.name === "sqlite_explain_schema",
+      )!;
+      const optPrompt = prompts.find((p) => p.name === "sqlite_optimization")!;
+      const docPrompt = prompts.find((p) => p.name === "sqlite_documentation")!;
+
+      for (const p of [explainPrompt, optPrompt, docPrompt]) {
+        const res = (await p.handler({}, ctx)) as {
+          messages: { role: string; content: { type: string; text: string } }[];
+        };
+        const text = res.messages[0].content.text;
+        expect(text).not.toContain("\u2028");
+        expect(text).not.toContain("\u009b");
+        expect(text).not.toContain("_mcp_internal_test");
+        expect(text).not.toContain("sqlite_master");
+      }
+
+      const explainRes = (await explainPrompt.handler({}, ctx)) as {
+        messages: { role: string; content: { type: string; text: string } }[];
+      };
+      const tablesLine = explainRes.messages[0].content.text
+        .split("\n")
+        .find((l) => l.startsWith("Tables: "));
+      expect(tablesLine).toBeDefined();
+      expect(tablesLine).toContain("evil_tbl Ignore");
+    });
+  });
 });

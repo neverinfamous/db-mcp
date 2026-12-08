@@ -12,9 +12,9 @@ import {
   MEDIUM_PRIORITY,
   LOW_PRIORITY,
   ASSISTANT_FOCUSED,
+  formatResourceYaml,
 } from "../../utils/resource-annotations.js";
 import { ProtocolError } from "@modelcontextprotocol/server";
-import yaml from "yaml";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
   isSpatialiteSystemTable,
@@ -77,14 +77,18 @@ export function getResourceDefinitions(
   }));
 }
 
-function formatResourceYaml(payload: Record<string, unknown>): string {
-  const body = yaml.stringify(payload);
-  const tokenEstimate = Math.ceil(body.length / 3);
-  const trimmed = body.trimEnd();
-  if (trimmed === "{}" || trimmed === "") {
-    return `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+async function isBlockedTableRef(
+  adapter: SqliteAdapter,
+  schema: string,
+  table: string,
+): Promise<boolean> {
+  const lowerSchema = schema.toLowerCase();
+  const lowerTable = table.toLowerCase();
+  if (lowerSchema === "temp" || lowerTable.startsWith("sqlite_")) {
+    return true;
   }
-  return `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+  const shadowTables = await collectShadowTablesInSchema(adapter, schema);
+  return !isVisibleUserObject(table, shadowTables);
 }
 
 /**
@@ -144,6 +148,51 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
   };
 }
 
+async function assertVisibleTableUriTarget(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<void> {
+  const trimmedName = tableName.trim();
+  if (
+    trimmedName === "" ||
+    trimmedName === "*" ||
+    trimmedName === ".." ||
+    trimmedName.includes("/") ||
+    trimmedName.includes("\\")
+  ) {
+    throw new ProtocolError(
+      -32002,
+      `Invalid table name in URI: ${trimmedName || "(empty)"}`,
+    );
+  }
+  const parsedRef = parseTableReference(trimmedName);
+  const rawSchema = parsedRef.schema?.trim();
+  const resolvedSchema =
+    rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
+  const unquotedTable = parsedRef.table.trim();
+  let blocked =
+    unquotedTable === "" ||
+    unquotedTable === "*" ||
+    (await isBlockedTableRef(adapter, resolvedSchema, unquotedTable));
+  if (!blocked && parsedRef.schema === undefined && unquotedTable.includes(".")) {
+    const innerParsed = parseTableReference(unquotedTable);
+    const innerSchema = innerParsed.schema?.trim();
+    const innerTable = innerParsed.table.trim();
+    if (innerSchema !== undefined && innerSchema !== "" && innerTable !== "") {
+      blocked = await isBlockedTableRef(adapter, innerSchema, innerTable);
+    }
+  }
+  if (blocked) {
+    const cleanedRef = sanitizeErrorMessage(redactString(tableName));
+    const injectedRef = sanitizePromptInjection(cleanedRef);
+    const safeRef = typeof injectedRef === "string" ? injectedRef : cleanedRef;
+    throw new ProtocolError(
+      -32002,
+      `Table not found or internal system table: ${safeRef}`,
+    );
+  }
+}
+
 /**
  * Individual table schema (template)
  */
@@ -167,26 +216,7 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
       } catch {
         throw new ProtocolError(-32002, "Invalid table name encoding in URI");
       }
-      const trimmedName = tableName.trim();
-      const parsedRef = parseTableReference(trimmedName);
-      const rawSchema = parsedRef.schema?.trim();
-      const resolvedSchema =
-        rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
-      const unquotedTable = parsedRef.table.trim();
-      const shadowTables = await collectShadowTablesInSchema(
-        adapter,
-        resolvedSchema,
-      );
-      if (
-        resolvedSchema.toLowerCase() === "temp" ||
-        unquotedTable.toLowerCase().startsWith("sqlite_") ||
-        !isVisibleUserObject(unquotedTable, shadowTables)
-      ) {
-        throw new ProtocolError(
-          -32002,
-          `Table not found or internal system table: ${tableName}`,
-        );
-      }
+      await assertVisibleTableUriTarget(adapter, tableName);
       try {
         const tableInfo = await adapter.describeTable(tableName);
         return formatResourceYaml({ ...tableInfo });

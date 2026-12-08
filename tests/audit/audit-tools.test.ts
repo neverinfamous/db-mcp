@@ -805,6 +805,30 @@ describe("Audit Backup Tool Hardening", () => {
       ).toThrow(InsufficientScopeError);
     });
 
+    it("emits embedded YAML _meta.tokenEstimate without top-level _meta or frozen lastModified on sqlite://metrics", () => {
+      let registeredMeta: { annotations?: { lastModified?: string } } | undefined;
+      let metricsHandler: (() => { contents: Array<{ text: string }>; _meta?: unknown }) | undefined;
+      const mockServer = {
+        registerResource: (
+          _name: string,
+          uri: string,
+          meta: { annotations?: { lastModified?: string } },
+          handler: () => { contents: Array<{ text: string }>; _meta?: unknown },
+        ) => {
+          if (uri === "sqlite://metrics") {
+            registeredMeta = meta;
+            metricsHandler = handler;
+          }
+        },
+      } as unknown as McpServer;
+
+      registerObservabilityResources(mockServer);
+      expect(registeredMeta?.annotations?.lastModified).toBeUndefined();
+      const res = metricsHandler?.();
+      expect(res?._meta).toBeUndefined();
+      expect(res?.contents[0]?.text).toMatch(/\n_meta:\n {2}tokenEstimate: \d+\n$/);
+    });
+
     it("rejects apostrophe-in-quoted-identifier validateDdl() bypasses and unterminated quotes while allowing valid quoted apostrophes", () => {
       expect(() =>
         validateDdl('CREATE TABLE "o\'reilly" (id INT PRIMARY KEY)'),

@@ -5,13 +5,14 @@
  */
 
 import type { McpServer } from "@modelcontextprotocol/server";
-import { stringify } from "yaml";
 import { metrics } from "../../observability/metrics.js";
 import { getAuthContext } from "../../auth/auth-context.js";
 import { InsufficientScopeError } from "../../auth/errors.js";
 import { hasReadScope } from "../../auth/scopes/index.js";
-import { ASSISTANT_FOCUSED, withTimestamp } from "../../utils/resource-annotations.js";
-import { estimateTokens } from "../../utils/tokens.js";
+import {
+  ASSISTANT_FOCUSED,
+  formatResourceYaml,
+} from "../../utils/resource-annotations.js";
 
 function enforceReadScope(): void {
   const authCtx = getAuthContext();
@@ -31,14 +32,14 @@ export function registerObservabilityResources(server: McpServer): void {
       description:
         "Returns in-memory streaming metrics including p50/p95/p99 latency percentiles and token usage.",
       mimeType: "text/yaml",
-      annotations: withTimestamp(ASSISTANT_FOCUSED),
+      annotations: ASSISTANT_FOCUSED,
     },
     () => {
       enforceReadScope();
       metrics.recordResourceRead("sqlite://metrics");
       const summary = metrics.getSummary();
-      const yamlText = stringify(summary);
-      
+      const yamlText = formatResourceYaml(summary);
+
       return {
         contents: [
           {
@@ -47,7 +48,6 @@ export function registerObservabilityResources(server: McpServer): void {
             text: yamlText,
           },
         ],
-        _meta: { tokenEstimate: estimateTokens(yamlText, "text") },
       };
     },
   );
