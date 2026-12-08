@@ -44,6 +44,39 @@ const SAFE_DEFAULT_KEYWORDS = new Set([
   "FALSE",
 ]);
 
+const SAFE_DEFAULT_DATETIME_FNS = new Set([
+  "STRFTIME",
+  "DATETIME",
+  "DATE",
+  "TIME",
+  "UNIXEPOCH",
+  "JULIANDAY",
+]);
+
+function isSafeDefaultDateTimeCall(expr: string): boolean {
+  const fnToken = readDdlToken(expr, 0);
+  if (!fnToken || !SAFE_DEFAULT_DATETIME_FNS.has(fnToken.upper)) {
+    return false;
+  }
+  let pos = fnToken.nextPos;
+  while (pos < expr.length && /\s/.test(expr[pos] ?? "")) pos++;
+  if (expr[pos] !== "(") return false;
+  const group = extractParenGroup(expr, pos);
+  if (!group || expr.slice(group.endIdx + 1).trim() !== "") {
+    return false;
+  }
+  const inner = group.inner.trim();
+  if (inner === "") return true;
+  return splitTopLevelComma(inner).every((arg) => {
+    const trimmed = arg.trim();
+    return (
+      trimmed === "'***'" ||
+      /^[+-]?\d+(?:\.\d+)?$/.test(trimmed) ||
+      SAFE_DEFAULT_KEYWORDS.has(trimmed.toUpperCase())
+    );
+  });
+}
+
 const ALLOWED_AUDIT_VTABLE_MODULES = new Set([
   "fts3",
   "fts4",
@@ -182,7 +215,11 @@ function validateCheckAndDefaultExpressions(maskedSql: string): void {
     const innerTrimmed = group.inner.trim();
     if (match[1]?.toUpperCase() === "DEFAULT") {
       const upper = innerTrimmed.toUpperCase();
-      if (SAFE_DEFAULT_KEYWORDS.has(upper) || /^[+-]?\d+(?:\.\d+)?$/.test(innerTrimmed)) {
+      if (
+        SAFE_DEFAULT_KEYWORDS.has(upper) ||
+        /^[+-]?\d+(?:\.\d+)?$/.test(innerTrimmed) ||
+        isSafeDefaultDateTimeCall(innerTrimmed)
+      ) {
         continue;
       }
       if (

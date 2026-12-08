@@ -59,6 +59,24 @@ describe("Audit Pass 150 Security Regressions", () => {
       validateDdl("CREATE TABLE items (id INTEGER PRIMARY KEY, created_at TEXT DEFAULT (CURRENT_TIMESTAMP))"),
     ).not.toThrow();
     expect(() =>
+      validateDdl(
+        "CREATE TABLE _mcp_migrations (id INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))) STRICT",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRestoreDdl(
+        "CREATE TABLE _mcp_migrations (id INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))) STRICT",
+        "table",
+        "_mcp_migrations",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateDdl("CREATE TABLE t (a TEXT DEFAULT (strftime('%s', lower('now'))))"),
+    ).toThrow(/DEFAULT/i);
+    expect(() =>
+      validateDdl("CREATE TABLE t (a TEXT DEFAULT (datetime('now') || lower('x')))"),
+    ).toThrow(/DEFAULT/i);
+    expect(() =>
       validateDdl("CREATE INDEX idx_items_id ON items (id DESC)"),
     ).not.toThrow();
     expect(() =>

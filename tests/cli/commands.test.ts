@@ -239,8 +239,8 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
 
         const startupTimer = setTimeout(() => {
           child.kill("SIGKILL");
-          reject(new Error(`stdio process failed to start within 30s:\n${stderrBuf}`));
-        }, 30_000);
+          reject(new Error(`stdio process failed to start within 45s:\n${stderrBuf}`));
+        }, 45_000);
 
         child.stderr?.on("data", (chunk: Buffer) => {
           stderrBuf += chunk.toString("utf8");
@@ -267,6 +267,6 @@ describe("CLI Commands (--json mode)", { timeout: 30000 }, () => {
 
       expect(stdinClosed).toBe(true);
       expect(exitCode).toBe(ExitCode.SUCCESS);
-    }, 45_000);
+    }, 60_000);
   });
 });

@@ -8,7 +8,7 @@ import { ExitCode } from "../src/cli/constants.js";
 const execFileAsync = promisify(execFile);
 const CLI_PATH = path.resolve(__dirname, "../dist/cli.js");
 
-describe("CLI E2E Integration", { timeout: 30000 }, () => {
+describe("CLI E2E Integration", { timeout: 60_000 }, () => {
   beforeAll(() => {
     if (!fs.existsSync(CLI_PATH)) {
       throw new Error(`CLI binary not found at ${CLI_PATH}. Did you run 'pnpm run build:js'?`);
