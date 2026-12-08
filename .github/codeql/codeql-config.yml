@@ -2,8 +2,12 @@ name: "db-mcp CodeQL Config"
 
 paths-ignore:
   - ".test-output/**"
-  - "dist/**"
+  - "build/**"
+  - "coverage/**"
   - "data/**"
+  - "dist/**"
+  - "extensions/**"
+  - "logs/**"
   - "tests/**"
   - "test-server/**"
   - "**/*.test.ts"
