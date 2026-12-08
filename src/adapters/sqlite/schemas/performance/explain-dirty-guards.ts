@@ -2,6 +2,7 @@
  * Dirty-Input Guards for `performance/explain-preprocess.ts`
  */
 
+import { isArrayBuffer, isDate } from "node:util/types";
 import {
   hasExtraContainerProperties,
   isPlainZeroArgObject,
@@ -22,27 +23,11 @@ export const isIterableObject = (
   typeof val === "object" && val !== null && Symbol.iterator in val;
 
 const getValidDateTimestamp = (val: unknown): number | undefined => {
-  if (typeof val !== "object" || val === null) return undefined;
-  try {
-    return Date.prototype.getTime.call(val);
-  } catch {
-    return undefined;
-  }
+  if (!isDate(val)) return undefined;
+  return Date.prototype.getTime.call(val);
 };
 
-const isArrayBufferInstance = (val: unknown): boolean => {
-  if (val instanceof ArrayBuffer) return true;
-  if (typeof val !== "object" || val === null) return false;
-  try {
-    const desc = Object.getOwnPropertyDescriptor(
-      ArrayBuffer.prototype,
-      "byteLength",
-    );
-    return typeof desc?.get === "function" && typeof desc.get.call(val) === "number";
-  } catch {
-    return false;
-  }
-};
+const isArrayBufferInstance = (val: unknown): boolean => isArrayBuffer(val);
 
 export const isUint8ArrayLike = (val: unknown): boolean =>
   val instanceof Uint8Array ||
