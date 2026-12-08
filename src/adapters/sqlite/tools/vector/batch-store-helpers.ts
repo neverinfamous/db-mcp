@@ -238,6 +238,11 @@ async function resolveBatchMetadataColumns(
   return resolvedMetaColCache;
 }
 
+function compareLowerKey(a: { lowerKey: string }, b: { lowerKey: string }): number {
+  if (a.lowerKey < b.lowerKey) return -1;
+  return a.lowerKey > b.lowerKey ? 1 : 0;
+}
+
 export async function groupBatchStoreItems(
   adapter: SqliteAdapter,
   items: BatchStoreItemInput[],
@@ -278,8 +283,10 @@ export async function groupBatchStoreItems(
       resolvedMetaColCache,
     );
 
-    parsedMeta.sort((a, b) => a.lowerKey.localeCompare(b.lowerKey));
-    const groupKey = JSON.stringify(parsedMeta.map((m) => m.lowerKey));
+    parsedMeta.sort(compareLowerKey);
+    const groupKey = parsedMeta
+      .map((m) => `${String(m.lowerKey.length)}:${m.lowerKey}`)
+      .join("|");
     const { bindId, useIntCast } = normalizeVectorStoreId(
       item.id,
       idColType,
