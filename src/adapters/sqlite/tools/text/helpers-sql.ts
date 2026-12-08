@@ -297,22 +297,46 @@ export function sanitizeCleanRow(cleanRow: Record<string, unknown>): void {
   }
 }
 
+const UTF8_DECODER = new TextDecoder();
+
+function resolveCaseInsensitiveColKey(
+  row: Record<string, unknown>,
+  regexColAlias: string,
+  colName: string,
+  colNameLower: string,
+): string {
+  for (const k in row) {
+    if (
+      Object.hasOwn(row, k) &&
+      k !== regexColAlias &&
+      k.toLowerCase() === colNameLower
+    ) {
+      return k;
+    }
+  }
+  return colName;
+}
+
 export function extractCellStringValues(
   rawRows: Record<string, unknown>[],
   colName: string,
   regexColAlias = "__mcp_regex_col__",
 ): (string | null)[] {
+  const colNameLower = colName.toLowerCase();
+  let resolvedColKey: string | undefined;
   return rawRows.map((row) => {
-    const colKey =
-      Object.keys(row).find(
-        (k) =>
-          k !== regexColAlias &&
-          k.toLowerCase() === colName.toLowerCase(),
-      ) ?? colName;
-    const rawValue =
-      row[regexColAlias] !== undefined
-        ? row[regexColAlias]
-        : row[colKey];
+    let rawValue = row[regexColAlias];
+    if (rawValue === undefined) {
+      if (resolvedColKey === undefined || !Object.hasOwn(row, resolvedColKey)) {
+        resolvedColKey = resolveCaseInsensitiveColKey(
+          row,
+          regexColAlias,
+          colName,
+          colNameLower,
+        );
+      }
+      rawValue = row[resolvedColKey];
+    }
     if (rawValue === null || rawValue === undefined) {
       return null;
     }
@@ -322,7 +346,7 @@ export function extractCellStringValues(
     if (rawValue instanceof Uint8Array) {
       const slice =
         rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-      return new TextDecoder().decode(slice);
+      return UTF8_DECODER.decode(slice);
     }
     if (typeof rawValue === "object") {
       try {
