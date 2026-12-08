@@ -1360,6 +1360,13 @@ describe("Audit Backup Tool Hardening", () => {
       expect(truncatedRecord["secret"]).toBe("[REDACTED]");
       expect(truncatedRecord["__truncated__"]).toBe("[REDACTED_BUDGET]");
       expect(Object.keys(truncatedRecord)).not.toContain("apiKey");
+
+      const deepBigint = { level1: { count: 42n } };
+      const deepOut = redactObject(deepBigint, 0, 1) as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(deepOut["level1"]?.["count"]).toBe("42");
     });
   });
 });

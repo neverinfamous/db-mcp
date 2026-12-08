@@ -240,6 +240,9 @@ export function redactObject(
     if (typeof obj === "string") {
       return redactString(obj);
     }
+    if (typeof obj === "bigint") {
+      return obj.toString();
+    }
     return typeof obj === "object" ? "[REDACTED_DEPTH]" : obj;
   }
 
