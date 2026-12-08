@@ -2,8 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TOOL_GROUPS } from '../../src/filtering/tool-constants.ts';
-import { EXPECTED_PARTIAL_BY_DIR } from './lib/generator-core.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,6 +29,8 @@ try {
 }
 
 if (parseOk) {
+const { TOOL_GROUPS } = await import('../../src/filtering/tool-constants.ts');
+const { EXPECTED_PARTIAL_BY_DIR } = await import('./lib/generator-core.ts');
 
 const PER_GROUP_DIRS = ['test-usability', 'test-advanced', 'test-tool-groups'];
 const SUITE_SPECS = PER_GROUP_DIRS.map((directory) => ({
