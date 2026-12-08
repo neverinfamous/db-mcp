@@ -125,7 +125,7 @@ function collectAndStripFacets(
     const cleanRow: Record<string, unknown> = {};
     for (const k in row) {
       if (Object.hasOwn(row, k) && !facetKeySet.has(k)) {
-        cleanRow[k] = row[k];
+        setSafeOwnProp(cleanRow, k, row[k]);
       }
     }
     rows[rIdx] = cleanRow;

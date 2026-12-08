@@ -127,7 +127,7 @@ function cleanMatchedRegexRow(
       (typeof row[regexColAlias] === "string" && isScalarOrBlob) ||
       (cleanRow[colKey] === undefined && colKey.toLowerCase() !== "rowid");
     if (shouldOverwrite) {
-      cleanRow[colKey] = row[regexColAlias];
+      setSafeOwnProp(cleanRow, colKey, row[regexColAlias]);
     }
   }
   if (stripInternalRowid) {
