@@ -269,7 +269,7 @@ const mergeRestoreVerifyOptionRecords = (
           `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
         );
       }
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
+      if (!Object.hasOwn(merged, k) || merged[k] === undefined || merged[k] === null) {
         defineProp(merged, k, v);
         continue;
       }

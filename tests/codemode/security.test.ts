@@ -776,5 +776,11 @@ describe("CodeModeSecurityManager", () => {
       expect(typeof res.valid).toBe("boolean");
       expect(performance.now() - start).toBeLessThan(200);
     });
+
+    it("blocks Object.* prototype/property calls split by inline comments or newlines (M4)", () => {
+      expect(security.validateCode("Object/*x*/.getPrototypeOf({})").valid).toBe(false);
+      expect(security.validateCode("Object\n.setPrototypeOf({}, null)").valid).toBe(false);
+      expect(security.validateCode("Object/*x*/.defineProperty({}, 'a', {})").valid).toBe(false);
+    });
   });
 });

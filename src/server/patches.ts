@@ -283,7 +283,24 @@ function wrapResourcesSubscribeHandler(
 ): McpRequestHandler {
   return async (request, extra) => {
     const authCtx = getAuthContext();
-    if (authCtx && !hasReadScope(authCtx.scopes)) {
+    if (
+      authCtx &&
+      request !== null &&
+      typeof request === "object" &&
+      "params" in request &&
+      request.params !== null &&
+      typeof request.params === "object" &&
+      "uri" in request.params &&
+      typeof request.params.uri === "string"
+    ) {
+      const isAdminRes = isAuditResourceUri(request.params.uri);
+      if (isAdminRes && !hasAdminScope(authCtx.scopes)) {
+        throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+      }
+      if (!hasReadScope(authCtx.scopes)) {
+        throw new InsufficientScopeError(["read"], authCtx.scopes);
+      }
+    } else if (authCtx && !hasReadScope(authCtx.scopes)) {
       throw new InsufficientScopeError(["read"], authCtx.scopes);
     }
     return original(request, extra);

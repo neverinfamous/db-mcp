@@ -7,6 +7,7 @@ import {
 import type { NativeSqliteAdapter } from "./native-sqlite-adapter.js";
 import { rowString, rowStringOrNull } from "../../utils/row-accessors.js";
 import { stripSqlComments } from "../../utils/sql-comments.js";
+import { scanSqlCommentsAndLiterals } from "../query-validation-scanner.js";
 
 const CREATE_UNIQUE_INDEX_RE = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i;
 
@@ -43,10 +44,7 @@ function parseTableMetadataRow(
   const isVirtual = sql.toUpperCase().includes("VIRTUAL TABLE");
   const unquotedNoComments =
     type === "table" && !isVirtual
-      ? sql.replace(
-          /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
-          " ",
-        )
+      ? scanSqlCommentsAndLiterals(sql).strippedAll
       : "";
   const lastParenIdx = unquotedNoComments.lastIndexOf(")");
   const tableOptionsSuffix =

@@ -308,7 +308,7 @@ export class AuditLogger {
         err instanceof Error ? err.message : String(err),
       );
       process.stderr.write(`[AUDIT] Read failed: ${message}\n`);
-      return [];
+      throw err;
     }
   }
 
@@ -398,7 +398,7 @@ export class AuditLogger {
         err instanceof Error ? err.message : String(err),
       );
       process.stderr.write(`[AUDIT] Search failed: ${message}\n`);
-      return { entries: [], totalCount: 0 };
+      throw err;
     }
   }
 }

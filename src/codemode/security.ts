@@ -394,6 +394,13 @@ export class CodeModeSecurityManager {
   }
 
   /**
+   * Configured per-minute execution rate limit.
+   */
+  getMaxExecutionsPerMinute(): number {
+    return this.config.maxExecutionsPerMinute;
+  }
+
+  /**
    * Release rate-limit cleanup timer and any open Redis connection.
    */
   async close(): Promise<void> {

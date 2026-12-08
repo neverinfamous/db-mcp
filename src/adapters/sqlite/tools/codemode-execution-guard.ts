@@ -1,4 +1,4 @@
-import type { ApiBindingFn, ApiBindings, SandboxResult } from "../../../codemode/types.js";
+import type { ApiBindingFn, SandboxResult } from "../../../codemode/types.js";
 import type { CodeModeSecurityManager } from "../../../codemode/security.js";
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
@@ -91,31 +91,6 @@ export function wrapSingleApiBinding(
       }
     });
   };
-}
-
-/**
- * Wrap every Code Mode host API method with an execution-lifetime abort guard
- * so queued/late RPC callbacks cannot run after timeout or completion.
- */
-export function wrapBindingsWithExecutionAbort(
-  bindings: ApiBindings,
-  abortState: ExecutionAbortState,
-): ApiBindings {
-  const out: ApiBindings = {};
-  for (const [groupKey, groupVal] of Object.entries(bindings)) {
-    if (typeof groupVal === "function") {
-      out[groupKey] = wrapSingleApiBinding(groupVal, abortState);
-      continue;
-    }
-    const wrappedGroup: Record<string, ApiBindingFn> = {};
-    for (const [methodKey, methodFn] of Object.entries(groupVal)) {
-      if (typeof methodFn === "function") {
-        wrappedGroup[methodKey] = wrapSingleApiBinding(methodFn, abortState);
-      }
-    }
-    out[groupKey] = wrappedGroup;
-  }
-  return out;
 }
 
 export function estimateResultTokens(sanitizedResult: unknown): number {

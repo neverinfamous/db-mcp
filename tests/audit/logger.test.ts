@@ -227,11 +227,8 @@ describe("AuditLogger", () => {
       .mockImplementation(() => true);
     systemDb.getDb().exec("DROP TABLE audit_logs");
 
-    expect(await logger.recent()).toEqual([]);
-    expect(await logger.search({ tool: "any" })).toEqual({
-      entries: [],
-      totalCount: 0,
-    });
+    await expect(logger.recent()).rejects.toThrow();
+    await expect(logger.search({ tool: "any" })).rejects.toThrow();
 
     const errText = stderrSpy.mock.calls.map((c) => c.join(" ")).join(" ");
     expect(errText).toContain("[AUDIT] Read failed:");

@@ -3,6 +3,7 @@ import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
 import { quoteIdentifier } from "../../../utils/index.js";
 import { stripSqlComments } from "../../../utils/sql-comments.js";
+import { scanSqlCommentsAndLiterals } from "../../query-validation-scanner.js";
 import type { ColumnInfo } from "../../../types/index.js";
 
 const CREATE_UNIQUE_INDEX_RE = /^\s*CREATE\s+UNIQUE\s+INDEX\b/i;
@@ -80,10 +81,7 @@ export async function fallBackListTables(
     if (!tableMap.has(name)) {
       const unquotedNoComments =
         type === "table" && !sqlDef.toUpperCase().includes("VIRTUAL TABLE")
-          ? sqlDef.replace(
-              /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
-              " ",
-            )
+          ? scanSqlCommentsAndLiterals(sqlDef).strippedAll
           : "";
       const lastParenIdx = unquotedNoComments.lastIndexOf(")");
       const tableOptionsSuffix =

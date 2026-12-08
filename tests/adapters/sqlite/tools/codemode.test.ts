@@ -13,7 +13,6 @@ import {
 } from "../../../../src/adapters/sqlite/tools/codemode.js";
 import {
   type ExecutionAbortState,
-  wrapBindingsWithExecutionAbort,
   wrapSingleApiBinding,
 } from "../../../../src/adapters/sqlite/tools/codemode-execution-guard.js";
 import {
@@ -622,7 +621,7 @@ describe("cleanupCodeMode", () => {
   });
 });
 
-describe("wrapBindingsWithExecutionAbort", () => {
+describe("wrapSingleApiBinding", () => {
   it("blocks post-abort calls and invokes onDrain when in-flight calls finish (B-H1)", async () => {
     let resolveInFlight!: (val: unknown) => void;
     const underlying = vi.fn().mockImplementation(
@@ -640,19 +639,12 @@ describe("wrapBindingsWithExecutionAbort", () => {
       drained = true;
     };
 
-    const wrapped = wrapBindingsWithExecutionAbort(
-      { core: { readQuery: underlying } } as never,
-      abortState,
-    );
-    const coreGroup = wrapped["core"] as Record<
-      string,
-      (...args: unknown[]) => Promise<unknown>
-    >;
-    const inFlightPromise = coreGroup["readQuery"]?.({ query: "SELECT 1" });
+    const wrappedReadQuery = wrapSingleApiBinding(underlying, abortState);
+    const inFlightPromise = wrappedReadQuery({ query: "SELECT 1" });
     expect(abortState.inFlight).toBe(1);
 
     abortState.aborted = true;
-    const blocked = (await coreGroup["readQuery"]?.({ query: "SELECT 2" })) as {
+    const blocked = (await wrappedReadQuery({ query: "SELECT 2" })) as {
       success: boolean;
       code?: string;
     };

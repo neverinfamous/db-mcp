@@ -13,6 +13,7 @@
  */
 import { ValidationError } from "./errors/classes.js";
 import { quoteIdentifier } from "./identifiers.js";
+import { maskSqlQuotedSegments } from "./sql-comments.js";
 import { isArrayBuffer } from "./type-guards.js";
 import {
   UnsafeWhereClauseError,
@@ -28,10 +29,7 @@ export {
 } from "./where-clause-patterns.js";
 
 function stripQuotedLiteralsAndIdentifiers(sql: string): string {
-  return sql.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    " ",
-  );
+  return maskSqlQuotedSegments(sql, " ");
 }
 
 const UNQUOTED_CLAUSE_INJECTION_RE =

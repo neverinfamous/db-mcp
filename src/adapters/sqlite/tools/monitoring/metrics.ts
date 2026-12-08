@@ -33,7 +33,12 @@ function resolveDbPath(path: string): string {
       return fileURLToPath(new URL(path));
     } catch {
       const resolvedPath = path.startsWith("file://") ? path.substring(7) : path.substring(5);
-      return decodeURIComponent(resolvedPath.split("?")[0] || "");
+      const stripped = resolvedPath.split("?")[0] || "";
+      try {
+        return decodeURIComponent(stripped);
+      } catch {
+        return stripped;
+      }
     }
   }
   return path;

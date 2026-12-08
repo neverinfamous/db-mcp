@@ -123,6 +123,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       try {
         try {
           if (typeof db.pragma === "function") {
+            ensureNativeWriteMode(db);
             db.pragma("optimize");
           }
         } catch {
@@ -215,6 +216,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       return result;
     } catch (error: unknown) {
       if (wasInTransaction && !db.inTransaction) {
+        clearNativeStatementCache(db);
         this.hasDdlInTransaction = false;
         this.clearSchemaCache();
         this.emit("schemaChanged");

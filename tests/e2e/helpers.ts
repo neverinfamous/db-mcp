@@ -142,7 +142,11 @@ export async function callToolAndParse(
   args: Record<string, unknown> = {},
 ): Promise<Record<string, unknown>> {
   const response = await client.callTool({ name, arguments: args });
-  const text = (response.content as { type: string; text: string }[])[0].text;
+  const first = (response.content as { type: string; text?: string }[])[0];
+  if (typeof first?.text !== "string") {
+    throw new Error(`Tool ${name} returned empty or non-text content`);
+  }
+  const text = first.text;
   const jsonStr = text.replace(
     /[\s\S]*<database_output>\n([\s\S]*)\n<\/database_output>[\s\S]*/,
     "$1",

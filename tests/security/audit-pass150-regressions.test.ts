@@ -37,6 +37,7 @@ describe("Audit Pass 150 Security Regressions", () => {
   it("H2: validateDdl blocks TEMP shadowing, CTAS, generated cols, expression indexes, CHECK/DEFAULT calls, and all UNSAFE_FUNCTIONS", () => {
     for (const fn of UNSAFE_FUNCTIONS) {
       expect(FORBIDDEN_DDL_FUNCTION_RE.test(`${fn}(1)`)).toBe(true);
+      expect(() => validateSafeExpression(`${fn}(1)`)).toThrow(/forbidden/i);
     }
     expect(() => validateDdl("CREATE TEMP VIEW v AS SELECT 1")).toThrow(/unauthorized/i);
     expect(() => validateDdl("CREATE TABLE exfil AS SELECT 1 AS a")).toThrow(/CTAS/i);

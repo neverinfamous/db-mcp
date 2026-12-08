@@ -186,7 +186,7 @@ async function prepareValidatedCodeModeRequest(
   }
 
   const sec = getCodeModeSecurity();
-  const rateLimit = getCodeModeRateLimit();
+  const rateLimit = sec.getMaxExecutionsPerMinute();
   const clientId = context.auth?.sub ?? context.clientIp ?? processId;
   if (!(await sec.checkRateLimit(clientId))) {
     throw new RateLimitError(

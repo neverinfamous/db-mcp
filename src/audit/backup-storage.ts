@@ -307,8 +307,14 @@ export async function listSnapshotFiles(
     }
 
     return { snapshots, total };
-  } catch {
-    // Intentional: listSnapshots is best-effort — return empty on error
-    return { snapshots: [], total: 0 };
+  } catch (err: unknown) {
+    if (getErrnoCode(err) === "ENOENT") {
+      return { snapshots: [], total: 0 };
+    }
+    const msg = redactString(err instanceof Error ? err.message : String(err));
+    logger.warning(`Failed to list backup snapshots: ${msg}`, {
+      module: "AUDIT",
+    });
+    throw err;
   }
 }

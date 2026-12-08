@@ -81,7 +81,12 @@ export function validateExtensionEnvPath(
 ): string | undefined {
   if (!rawPath) return undefined;
   const trimmed = rawPath.trim();
-  if (trimmed === "" || trimmed.includes("\0") || /^[\\/]{2}/.test(trimmed)) {
+  if (
+    trimmed === "" ||
+    trimmed.includes("\0") ||
+    /^[\\/]{2}/.test(trimmed) ||
+    trimmed.replace(/^[a-zA-Z]:/, "").includes(":")
+  ) {
     log?.warning(`Rejected unsafe ${envName} extension path`, {
       code: "EXT_UNSAFE_ENV_PATH",
       envName,

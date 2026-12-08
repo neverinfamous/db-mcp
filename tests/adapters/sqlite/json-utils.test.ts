@@ -322,12 +322,24 @@ describe("JSON Utilities", () => {
       );
     });
 
-    it("should return Uint8Array as-is (object check passes before Buffer check)", () => {
+    it("should throw error for Uint8Array input", () => {
       const arr = new Uint8Array([0x01, 0x02]);
-      // Note: Current implementation treats Uint8Array as object, not throwing
-      // This is because typeof Uint8Array === 'object' and it's not instanceof Buffer
-      const result = parseJsonValue(arr);
-      expect(result).toBe(arr);
+      expect(() => parseJsonValue(arr)).toThrow(
+        "JSONB blob cannot be parsed directly",
+      );
+    });
+
+    it("should not coerce Infinity or overflow numbers under typeCoercion", () => {
+      const result = normalizeJson(
+        { inf: "Infinity", negInf: "-Infinity", overflow: "1e500", valid: "42" },
+        { typeCoercion: true },
+      );
+      expect(JSON.parse(result.normalized as string)).toEqual({
+        inf: "Infinity",
+        negInf: "-Infinity",
+        overflow: "1e500",
+        valid: 42,
+      });
     });
 
     it("should return number as-is", () => {

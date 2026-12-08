@@ -777,4 +777,26 @@ describe("BackupManager", () => {
       stderrSpy.mockRestore();
     }
   });
+
+  it("returns empty on ENOENT but propagates non-ENOENT errors from listSnapshots (H2)", async () => {
+    const manager = new BackupManager(
+      { enabled: true, maxAgeDays: 7, maxCount: 10, includeData: false },
+      auditLogPath,
+    );
+
+    const enoent = Object.assign(new Error("ENOENT: no such directory"), {
+      code: "ENOENT",
+    });
+    vi.mocked(fs.readdir).mockRejectedValueOnce(enoent);
+    await expect(manager.listSnapshots()).resolves.toEqual({
+      snapshots: [],
+      total: 0,
+    });
+
+    const eacces = Object.assign(new Error("EACCES: permission denied"), {
+      code: "EACCES",
+    });
+    vi.mocked(fs.readdir).mockRejectedValueOnce(eacces);
+    await expect(manager.listSnapshots()).rejects.toThrow(/EACCES/);
+  });
 });

@@ -15,6 +15,7 @@ import {
   unquoteIdentifier,
 } from "../../utils/index.js";
 import { rowNumber, rowString } from "../../utils/row-accessors.js";
+import { scanSqlCommentsAndLiterals } from "../query-validation-scanner.js";
 
 interface DescribeTarget {
   schema?: string;
@@ -277,10 +278,7 @@ async function readDescribeTableOptions(
         parsed.table,
       ]);
       const ddl = rowString(ddlResult.rows?.[0], "sql");
-      const unquotedNoComments = ddl.replace(
-        /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
-        " ",
-      );
+      const unquotedNoComments = scanSqlCommentsAndLiterals(ddl).strippedAll;
       const lastParenIdx = unquotedNoComments.lastIndexOf(")");
       const tableOptionsSuffix =
         lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";

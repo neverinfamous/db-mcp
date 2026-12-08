@@ -162,7 +162,7 @@ function normalizeStringValue(
     return false;
   }
   const num = Number(result);
-  if (!isNaN(num) && result.trim() !== "") {
+  if (Number.isFinite(num) && result.trim() !== "") {
     changes.push(`${path || "$"}: Coerced "${result}" to number`);
     return num;
   }
@@ -333,7 +333,7 @@ export function detectJsonStorageFormat(
 }
 
 function isAlreadyParsedJsonValue(val: unknown): val is JsonValue {
-  return Boolean(val) && typeof val === "object" && !(val instanceof Buffer);
+  return Boolean(val) && typeof val === "object" && !(val instanceof Uint8Array);
 }
 
 function isParsedJsonValue(val: unknown): val is JsonValue {
@@ -352,7 +352,7 @@ function isParsedJsonValue(val: unknown): val is JsonValue {
 export function parseJsonValue(value: unknown): JsonValue {
   if (value === null || value === undefined) return null;
   if (isAlreadyParsedJsonValue(value)) return value;
-  if (value instanceof Buffer) {
+  if (value instanceof Uint8Array) {
     throw new DbMcpError(
       "JSONB blob cannot be parsed directly. Use json() in SQL query.",
       "JSON_PARSE_ERROR",

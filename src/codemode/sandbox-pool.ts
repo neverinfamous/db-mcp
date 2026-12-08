@@ -124,6 +124,14 @@ export class SandboxPool {
     }
 
     async execute(code: string, apiBindings: ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
+        if (this.disposed) {
+          return {
+            success: false,
+            error: "Sandbox pool has been disposed",
+            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+          };
+        }
+
         const groupError = validateGroupNames(apiBindings);
         if (groupError !== undefined) {
           return {
@@ -174,7 +182,7 @@ export class SandboxPool {
         } finally {
           this.inUseCount--;
           sandbox.clearConsoleOutput();
-          if (this.idlePool.length < this.options.minInstances && sandbox.isHealthy()) {
+          if (!this.disposed && this.idlePool.length < this.options.minInstances && sandbox.isHealthy()) {
             this.idlePool.push(sandbox);
           } else {
             sandbox.dispose();
