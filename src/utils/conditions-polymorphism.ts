@@ -39,13 +39,19 @@ export function mergeConditionStringIntoWhereClause(
   if (typeof rawCond !== "string") {
     return;
   }
-  try {
-    const parsed: unknown = JSON.parse(rawCond);
-    if (Array.isArray(parsed) || isRecord(parsed)) {
-      return;
+  const trimmed = rawCond.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed) || isRecord(parsed)) {
+        return;
+      }
+    } catch {
+      // Plain SQL expression string flows into whereClause.
     }
-  } catch {
-    // Plain SQL expression string flows into whereClause.
   }
 
   const existingWhere = target["whereClause"];

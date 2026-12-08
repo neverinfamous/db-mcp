@@ -52,12 +52,17 @@ export function omitVectorColumns(
   vectorColumn: string,
 ): Record<string, unknown> {
   const expectedVectorCol = unquoteIdentifier(vectorColumn).toLowerCase();
-  const vectorKey = Object.keys(row).find(
-    (k) => k !== vectorAlias && k.toLowerCase() === expectedVectorCol,
-  );
-  return Object.fromEntries(
-    Object.entries(row).filter(([k]) => k !== vectorAlias && k !== vectorKey),
-  );
+  const out: Record<string, unknown> = {};
+  let omittedExpectedVectorCol = false;
+  for (const k in row) {
+    if (!Object.hasOwn(row, k) || k === vectorAlias) continue;
+    if (!omittedExpectedVectorCol && k.toLowerCase() === expectedVectorCol) {
+      omittedExpectedVectorCol = true;
+      continue;
+    }
+    out[k] = row[k];
+  }
+  return out;
 }
 
 async function buildVectorSearchWhereClause(

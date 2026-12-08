@@ -4,6 +4,7 @@ import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
 import { logger } from "../../../utils/logger/index.js";
 import { redactString } from "../../../utils/redaction.js";
+import { estimateJsonTokens } from "../../../utils/tokens.js";
 import { ErrorCategory, TimeoutError, formatHandlerError } from "../../../utils/errors/index.js";
 
 export function tryGetTransactionState(adapter: SqliteAdapter): boolean {
@@ -97,12 +98,7 @@ export function estimateResultTokens(sanitizedResult: unknown): number {
   if (sanitizedResult === undefined) {
     return 0;
   }
-  try {
-    const json = JSON.stringify(sanitizedResult);
-    return Math.ceil(Buffer.byteLength(json, "utf8") / 4);
-  } catch {
-    return 0;
-  }
+  return estimateJsonTokens(sanitizedResult);
 }
 
 export function formatExecuteCodeOutcome(
