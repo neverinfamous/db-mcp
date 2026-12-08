@@ -22,6 +22,13 @@ function isDisallowedControlCode(code: number): boolean {
 }
 
 /**
+ * Neutralize triple-or-longer backtick runs so interpolated content cannot break out of Markdown code fences.
+ */
+export function escapeMarkdownFences(value: string): string {
+  return value.replace(/`{3,}/g, (run) => run.split("").join("\u200b"));
+}
+
+/**
  * Strip disallowed C0/C1 control characters and Unicode line/paragraph separators.
  */
 export function stripPromptControlChars(value: string): string {
@@ -63,7 +70,7 @@ export function sanitizePromptArg(
     : noControls.trim();
   const escaped = escapeAllBackticks
     ? collapsed.replace(/`/g, "'")
-    : collapsed.replace(/`{3,}/g, (run) => run.split("").join("\u200b"));
+    : escapeMarkdownFences(collapsed);
 
   return escaped.slice(0, maxLength).trim();
 }

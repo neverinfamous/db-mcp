@@ -487,6 +487,17 @@ describe("SQLite Prompts", () => {
       expect(qbRes.messages[0].content.text).toContain("Table Schemas (YAML):");
       expect(qbRes.messages[0].content.text).toContain("email");
       expect(qbRes.messages[0].content.text).not.toContain("tbl_name");
+
+      await adapter.executeWriteQuery("CREATE TABLE fence_tbl (id INT, note TEXT DEFAULT '```break')");
+      try {
+        const fenceRes = (await summarizePrompt.handler({ table_name: "fence_tbl" }, ctx)) as {
+          messages: { role: string; content: { type: string; text: string } }[];
+        };
+        expect(fenceRes.messages[0].content.text).toContain("`\u200b`\u200b`break");
+        expect(fenceRes.messages[0].content.text).not.toContain("```break");
+      } finally {
+        await adapter.executeWriteQuery("DROP TABLE IF EXISTS fence_tbl");
+      }
     });
   });
 });

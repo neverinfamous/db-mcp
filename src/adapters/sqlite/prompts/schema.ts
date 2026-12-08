@@ -17,7 +17,11 @@ import {
   isSpatialiteSystemTable,
   isSpatialiteSystemView,
 } from "../tools/schema/system-filters.js";
-import { sanitizePromptArg, stripPromptControlChars } from "./sanitize.js";
+import {
+  escapeMarkdownFences,
+  sanitizePromptArg,
+  stripPromptControlChars,
+} from "./sanitize.js";
 import * as yaml from "yaml";
 import { parseTableReference } from "../../../utils/index.js";
 
@@ -118,7 +122,9 @@ export async function fetchVisibleTableSchemaYaml(
   }
   try {
     const tableInfo = await adapter.describeTable(trimmed);
-    return stripPromptControlChars(yaml.stringify(tableInfo).trimEnd());
+    return escapeMarkdownFences(
+      stripPromptControlChars(yaml.stringify(tableInfo).trimEnd()),
+    );
   } catch {
     return null;
   }
