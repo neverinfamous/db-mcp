@@ -7,6 +7,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   isMapLike,
   isSetLike,
@@ -138,7 +139,7 @@ const normalizeSnapshotEndpointObject = (
       ) {
         continue;
       }
-      out[k] = v;
+      setSafeOwnProp(out, k, v);
     }
     return out;
   }

@@ -121,7 +121,7 @@ export const BLOCKED_PRAGMAS = new Set([
 ]);
 
 export const UNQUOTED_SQLITE_IDENT = "[a-zA-Z0-9_$\\u0080-\\uFFFF]+";
-export const QUOTED_OR_UNQUOTED_SCHEMA = `(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]*\\]|${UNQUOTED_SQLITE_IDENT})?\\s*\\.\\s*)`;
+export const QUOTED_OR_UNQUOTED_SCHEMA = `(?:(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]*\\]|${UNQUOTED_SQLITE_IDENT})\\s*\\.\\s*)`;
 
 export const PRAGMA_MATCH_PATTERN = new RegExp(
   `\\bPRAGMA(?:\\s+|(?=["'\`[]))${QUOTED_OR_UNQUOTED_SCHEMA}?["'\`[]?(${UNQUOTED_SQLITE_IDENT})["'\`\\]]?\\s*(?:=|\\()|'(?:[^']|'')*'|"(?:[^"]|"")*"|\`(?:[^\`]|\`\`)*\`|\\[[^\\]]*\\]`,

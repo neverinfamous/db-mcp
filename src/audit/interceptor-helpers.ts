@@ -269,20 +269,15 @@ export function redactSensitiveKeys(
   value: unknown,
   depth = 0,
   seen = new WeakSet(),
+  budget: { remaining: number } = { remaining: 50_000 },
 ): unknown {
   const MAX_DEPTH = 5;
-  if (value === null || value === undefined) {
-    return value;
-  }
-  if (typeof value === "string") {
-    return scrubStringValue(value, false);
-  }
-  if (typeof value === "bigint") {
-    return value.toString();
-  }
-  if (typeof value !== "object") {
-    return value;
-  }
+  if (budget.remaining <= 0) return "[REDACTED_BUDGET]";
+  budget.remaining -= 1;
+  if (value === null || value === undefined) return value;
+  if (typeof value === "string") return scrubStringValue(value, false);
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value !== "object") return value;
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
   }
@@ -302,7 +297,9 @@ export function redactSensitiveKeys(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => redactSensitiveKeys(item, depth + 1, seen));
+      return value.map((item) =>
+        redactSensitiveKeys(item, depth + 1, seen, budget),
+      );
     }
 
     const result: Record<string, unknown> = {};
@@ -313,7 +310,7 @@ export function redactSensitiveKeys(
       if (SENSITIVE_KEY_REGEX.test(key)) {
         safeValue = "[REDACTED]";
       } else if (typeof val === "object" && val !== null) {
-        safeValue = redactSensitiveKeys(val, depth + 1, seen);
+        safeValue = redactSensitiveKeys(val, depth + 1, seen, budget);
       } else if (typeof val === "bigint") {
         safeValue = val.toString();
       } else if (typeof val === "string") {

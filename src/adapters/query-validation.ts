@@ -104,8 +104,7 @@ function checkStackedStatements(rootStmt: string): boolean {
   return parseError;
 }
 
-const MUTATING_PRAGMA_ASSIGN_RE =
-  /^\s*PRAGMA(?:\s+|(?=["'`[]))[^=]+\s*(?:=|\()/i;
+const PRAGMA_STMT_START_RE = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i;
 
 function assertReadOnlyQuerySafe(
   effectiveStmt: string,
@@ -129,7 +128,9 @@ function assertReadOnlyQuerySafe(
     "",
   );
   const isMutatingPragma =
-    MUTATING_PRAGMA_ASSIGN_RE.test(pragmaTargetCommentsOnly) ||
+    (PRAGMA_STMT_START_RE.test(pragmaTargetCommentsOnly) &&
+      (pragmaTargetCommentsOnly.includes("=") ||
+        pragmaTargetCommentsOnly.includes("("))) ||
     MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN.test(pragmaTargetCommentsOnly);
 
   // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')

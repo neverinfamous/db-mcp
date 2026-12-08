@@ -10,7 +10,7 @@ import {
   extractCellStringValues,
 } from "./helpers.js";
 import { isMissingRowidError } from "./helpers-sql.js";
-import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
+import { runAsyncChunkLoop, setSafeOwnProp } from "../../../sqlite-helpers.js";
 /**
  * Regex and Split Tools
  *
@@ -109,7 +109,7 @@ function cleanMatchedRegexRow(
     ) {
       continue;
     }
-    cleanRow[k] = row[k];
+    setSafeOwnProp(cleanRow, k, row[k]);
   }
   if (row[regexColAlias] !== undefined) {
     let colKey = colName;

@@ -46,7 +46,12 @@ function sanitizeDetailsValue(
   value: unknown,
   seen: WeakSet<object>,
   depth = 0,
+  budget: { remaining: number } = { remaining: 10_000 },
 ): unknown {
+  if (budget.remaining <= 0) {
+    return "[REDACTED_BUDGET]";
+  }
+  budget.remaining -= 1;
   if (typeof value === "string") {
     return sanitizeErrorMessage(value);
   }
@@ -66,7 +71,9 @@ function sanitizeDetailsValue(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => sanitizeDetailsValue(item, seen, depth + 1));
+      return value.map((item) =>
+        sanitizeDetailsValue(item, seen, depth + 1, budget),
+      );
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
@@ -74,7 +81,7 @@ function sanitizeDetailsValue(
       out[k] =
         SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null
           ? "<redacted_credential>"
-          : sanitizeDetailsValue(v, seen, depth + 1);
+          : sanitizeDetailsValue(v, seen, depth + 1, budget);
     }
     return out;
   } finally {

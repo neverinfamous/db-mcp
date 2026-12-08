@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   parseTableReference,
@@ -90,7 +91,7 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
     ) {
       continue;
     }
-    out[k] = obj[k];
+    setSafeOwnProp(out, k, obj[k]);
   }
   return out;
 };
@@ -123,7 +124,7 @@ export const normalizeSnapshotView = (val: unknown): unknown => {
   for (const k in obj) {
     if (!Object.hasOwn(obj, k)) continue;
     if ((k === "type" && skipType) || (k === "columns" && skipCols)) continue;
-    out[k] = k === "sql" && obj[k] === null ? "" : obj[k];
+    setSafeOwnProp(out, k, k === "sql" && obj[k] === null ? "" : obj[k]);
   }
   return out;
 };
@@ -158,7 +159,7 @@ export const normalizeSnapshotIndex = (val: unknown): unknown => {
     ) {
       continue;
     }
-    out[k] = obj[k];
+    setSafeOwnProp(out, k, obj[k]);
   }
   if (out["sql"] === null || (out["sql"] === undefined && hasIndexMetadata)) {
     out["sql"] = "";
@@ -196,7 +197,7 @@ export const normalizeSnapshotTrigger = (val: unknown): unknown => {
     ) {
       continue;
     }
-    out[k] = obj[k];
+    setSafeOwnProp(out, k, obj[k]);
   }
   if (out["sql"] === null || (out["sql"] === undefined && hasTriggerMetadata)) {
     out["sql"] = "";

@@ -22,14 +22,21 @@ export interface CompiledBlockedPattern {
 
 export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
   const src = pattern.source;
-  const requiresBracket = src.includes("\\[");
+  const hasAlternation = src.includes("|");
+  const requiresBracket =
+    !hasAlternation && src.includes("\\[") && !/\\\[[?*]/.test(src);
   const requiresDot =
-    src.includes("\\.") && !src.includes("[") && !src.includes("(?<!");
+    !hasAlternation &&
+    src.includes("\\.") &&
+    !src.includes("[") &&
+    !src.includes("(?<!") &&
+    !/\\\.[?*]/.test(src);
   const requiresParen =
+    !hasAlternation &&
     src.includes("\\(") &&
     !src.includes("[") &&
     !src.includes("(?<!") &&
-    !src.includes("|");
+    !/\\\([?*]/.test(src);
 
   let requiredToken: string | undefined;
   let requiredLowerToken: string | undefined;
@@ -37,7 +44,7 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
 
   if (src === "(?<!\\.\\s*)\\bimport\\s*\\(") {
     requiredToken = "import";
-  } else {
+  } else if (!hasAlternation) {
     const bounded = LEADING_BOUNDED_WORD_RE.exec(src);
     if (bounded?.[1] !== undefined) {
       if (pattern.ignoreCase) {
