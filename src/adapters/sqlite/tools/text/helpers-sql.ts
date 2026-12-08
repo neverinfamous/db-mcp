@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import {
   quoteSingleIdentifier,
@@ -285,14 +286,14 @@ export function sanitizeCleanRow(cleanRow: Record<string, unknown>): void {
   for (const k of Object.keys(cleanRow)) {
     const val = cleanRow[k];
     if (typeof val === "number" && Object.is(val, -0)) {
-      cleanRow[k] = 0;
+      setSafeOwnProp(cleanRow, k, 0);
     } else if (typeof val === "string" && val.length > 500000) {
-      cleanRow[k] = truncateSurrogateSafe(val, 500000);
+      setSafeOwnProp(cleanRow, k, truncateSurrogateSafe(val, 500000));
     } else if (
       val instanceof Uint8Array ||
       (typeof Buffer !== "undefined" && Buffer.isBuffer(val))
     ) {
-      cleanRow[k] = `[Blob: ${String(val.length)} bytes]`;
+      setSafeOwnProp(cleanRow, k, `[Blob: ${String(val.length)} bytes]`);
     }
   }
 }

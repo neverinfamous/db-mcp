@@ -14,6 +14,7 @@ import { omitVectorColumns } from "../../src/adapters/sqlite/tools/vector/search
 import { parseJsonEachElements } from "../../src/adapters/sqlite/tools/json-operations/query-helpers.js";
 import { preprocessConcatParams } from "../../src/adapters/sqlite/tools/text/helpers-preprocess-formatting.js";
 import { unwrapStatsTupleOrMapParams } from "../../src/adapters/sqlite/tools/stats/stats-alias-helpers.js";
+import { sanitizeCleanRow } from "../../src/adapters/sqlite/tools/text/helpers-sql.js";
 import { createTestAdapter } from "../utils/test-adapter.js";
 import type { RequestContext } from "../../src/types/index.js";
 
@@ -202,5 +203,19 @@ describe("Audit Pass 155 Security Regressions", () => {
     const statsObj = JSON.parse('{"table":["t","c","top"],"__proto__":{"polluted":true}}');
     const statsRes = unwrapStatsTupleOrMapParams(statsObj, "statsBasic") as Record<string, unknown>;
     expect(Object.getPrototypeOf(statsRes)).toBe(Object.prototype);
+  });
+
+  it("Pass 4 (D-L1/D-L2): sanitizeCleanRow updates own __proto__ BLOB and -0 values safely", () => {
+    const row: Record<string, unknown> = {};
+    Object.defineProperty(row, "__proto__", {
+      value: new Uint8Array([1, 2, 3]),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    sanitizeCleanRow(row);
+    expect(Object.hasOwn(row, "__proto__")).toBe(true);
+    expect(Reflect.get(row, "__proto__")).toBe("[Blob: 3 bytes]");
+    expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
   });
 });

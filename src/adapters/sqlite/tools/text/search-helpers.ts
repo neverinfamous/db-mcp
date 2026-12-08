@@ -6,6 +6,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import { levenshtein } from "./formatting.js";
 import {
@@ -191,7 +192,7 @@ function sanitizePhoneticMatchRow(
     ) {
       continue;
     }
-    cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
+    setSafeOwnProp(cleanRow, k, typeof v === "bigint" ? v.toString() : v);
   }
   sanitizeCleanRow(cleanRow);
   return cleanRow;
