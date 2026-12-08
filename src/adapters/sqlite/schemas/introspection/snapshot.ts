@@ -59,10 +59,12 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
       obj["name"] = obj["tableName"];
     }
   }
-  if (typeof obj["table"] === "string") delete obj["table"];
-  if (typeof obj["tableName"] === "string") delete obj["tableName"];
-  if (typeof obj["success"] === "boolean") delete obj["success"];
-  if (typeof obj["type"] === "string") delete obj["type"];
+  const skipTable = typeof obj["table"] === "string";
+  const skipTableName = typeof obj["tableName"] === "string";
+  const skipSuccess = typeof obj["success"] === "boolean";
+  const skipType = typeof obj["type"] === "string";
+  const skipStrict = typeof obj["strict"] === "boolean";
+  const skipWithoutRowid = typeof obj["withoutRowid"] === "boolean";
   if (isFromDescribeOrList && typeof obj["name"] === "string") {
     const trimmed = obj["name"].trim();
     const unquoted = unquoteIdentifier(trimmed);
@@ -75,9 +77,22 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
       }
     }
   }
-  if (typeof obj["strict"] === "boolean") delete obj["strict"];
-  if (typeof obj["withoutRowid"] === "boolean") delete obj["withoutRowid"];
-  return obj;
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (
+      (k === "table" && skipTable) ||
+      (k === "tableName" && skipTableName) ||
+      (k === "success" && skipSuccess) ||
+      (k === "type" && skipType) ||
+      (k === "strict" && skipStrict) ||
+      (k === "withoutRowid" && skipWithoutRowid)
+    ) {
+      continue;
+    }
+    out[k] = obj[k];
+  }
+  return out;
 };
 
 export const normalizeSnapshotView = (val: unknown): unknown => {
@@ -102,10 +117,15 @@ export const normalizeSnapshotView = (val: unknown): unknown => {
       }
     }
   }
-  if (typeof obj["type"] === "string") delete obj["type"];
-  if (Array.isArray(obj["columns"])) delete obj["columns"];
-  if (obj["sql"] === null) obj["sql"] = "";
-  return obj;
+  const skipType = typeof obj["type"] === "string";
+  const skipCols = Array.isArray(obj["columns"]);
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if ((k === "type" && skipType) || (k === "columns" && skipCols)) continue;
+    out[k] = k === "sql" && obj[k] === null ? "" : obj[k];
+  }
+  return out;
 };
 
 export const normalizeSnapshotIndex = (val: unknown): unknown => {
@@ -125,13 +145,25 @@ export const normalizeSnapshotIndex = (val: unknown): unknown => {
   if (obj["table"] === undefined && typeof obj["tableName"] === "string") {
     obj["table"] = obj["tableName"];
   }
-  if (typeof obj["tableName"] === "string") delete obj["tableName"];
-  if (typeof obj["partial"] === "boolean") delete obj["partial"];
-  if (Array.isArray(obj["columns"])) delete obj["columns"];
-  if (obj["sql"] === null || (obj["sql"] === undefined && hasIndexMetadata)) {
-    obj["sql"] = "";
+  const skipTableName = typeof obj["tableName"] === "string";
+  const skipPartial = typeof obj["partial"] === "boolean";
+  const skipCols = Array.isArray(obj["columns"]);
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (
+      (k === "tableName" && skipTableName) ||
+      (k === "partial" && skipPartial) ||
+      (k === "columns" && skipCols)
+    ) {
+      continue;
+    }
+    out[k] = obj[k];
   }
-  return obj;
+  if (out["sql"] === null || (out["sql"] === undefined && hasIndexMetadata)) {
+    out["sql"] = "";
+  }
+  return out;
 };
 
 export const normalizeSnapshotTrigger = (val: unknown): unknown => {
@@ -151,13 +183,25 @@ export const normalizeSnapshotTrigger = (val: unknown): unknown => {
   if (obj["table"] === undefined && typeof obj["tableName"] === "string") {
     obj["table"] = obj["tableName"];
   }
-  if (typeof obj["tableName"] === "string") delete obj["tableName"];
-  if (typeof obj["timing"] === "string") delete obj["timing"];
-  if (typeof obj["event"] === "string") delete obj["event"];
-  if (obj["sql"] === null || (obj["sql"] === undefined && hasTriggerMetadata)) {
-    obj["sql"] = "";
+  const skipTableName = typeof obj["tableName"] === "string";
+  const skipTiming = typeof obj["timing"] === "string";
+  const skipEvent = typeof obj["event"] === "string";
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (
+      (k === "tableName" && skipTableName) ||
+      (k === "timing" && skipTiming) ||
+      (k === "event" && skipEvent)
+    ) {
+      continue;
+    }
+    out[k] = obj[k];
   }
-  return obj;
+  if (out["sql"] === null || (out["sql"] === undefined && hasTriggerMetadata)) {
+    out["sql"] = "";
+  }
+  return out;
 };
 
 export const SchemaSnapshotShape = z

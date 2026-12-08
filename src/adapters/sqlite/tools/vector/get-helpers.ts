@@ -302,7 +302,9 @@ function collectUnsafeIntFields(
   const unsafeRows: Record<string, unknown>[] = [];
   for (const row of rows) {
     let rowHasUnsafe = false;
-    for (const [k, v] of Object.entries(row)) {
+    for (const k in row) {
+      if (!Object.hasOwn(row, k)) continue;
+      const v = row[k];
       if (
         k !== vectorAlias &&
         k !== "_similarity" &&
