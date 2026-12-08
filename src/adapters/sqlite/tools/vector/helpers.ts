@@ -274,12 +274,41 @@ function parseCommaDelimitedVector(
 
 const UTF8_DECODER = new TextDecoder();
 
+function isAsciiWhitespaceOrPrintable(bytes: Uint8Array): boolean {
+  const len = bytes.byteLength > 10 * 1024 * 1024 ? 1024 : bytes.byteLength;
+  for (let i = 0; i < len; i++) {
+    const b = bytes[i] ?? 0;
+    if ((b >= 0x20 && b <= 0x7e) || b === 0x09 || b === 0x0a || b === 0x0d) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function toFloat32View(bytes: Uint8Array): Float32Array {
+  if (bytes.byteOffset % 4 === 0 && bytes.byteLength % 4 === 0) {
+    return new Float32Array(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength / 4,
+    );
+  }
+  return new Float32Array(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+}
+
 function parseBinaryBufferVector(
   value: ArrayBuffer | ArrayBufferView,
 ): number[] | undefined {
   const bytes = isRawArrayBuffer(value)
     ? new Uint8Array(value)
     : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (bytes.byteLength === 0) return undefined;
+  if (bytes.byteLength % 4 === 0 && !isAsciiWhitespaceOrPrintable(bytes)) {
+    return Array.from(toFloat32View(bytes));
+  }
   let str = "";
   try {
     str =
@@ -311,11 +340,7 @@ function parseBinaryBufferVector(
       }
     }
 
-    const buffer = bytes.buffer.slice(
-      bytes.byteOffset,
-      bytes.byteOffset + bytes.byteLength,
-    );
-    const floatArray = new Float32Array(buffer);
+    const floatArray = toFloat32View(bytes);
     if (floatArray.length === 0) return undefined;
     if (
       str !== "" &&
