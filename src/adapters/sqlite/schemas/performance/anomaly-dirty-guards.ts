@@ -10,6 +10,7 @@
 import { Buffer } from "node:buffer";
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
@@ -52,10 +53,7 @@ export const isAnomalyMapLike = (
   typeof Reflect.get(val, Symbol.iterator) === "function";
 
 export const hasForbiddenAnomalyOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_ANOMALY_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 export const defineCleanAnomalyProp = (
   target: Record<string, unknown>,

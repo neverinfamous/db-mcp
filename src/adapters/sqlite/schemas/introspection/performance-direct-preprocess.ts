@@ -8,6 +8,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -34,10 +35,7 @@ const INDEX_AUDIT_DIRECT_SCALAR_KEYS = new Set<string>([
 ]);
 
 const hasForbiddenPerformanceOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_PERFORMANCE_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const isDirtyPrimitive = (val: unknown): boolean =>
   typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";

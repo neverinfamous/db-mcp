@@ -227,12 +227,8 @@ const prepareSafeObjectAndResolveAliases = (
   if (typeof safe === "symbol") {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
-  const resolved = resolveAliasesMoved(safe, aliasMap);
-  if (!isRecord(resolved)) {
-    return INVALID_CORE_UPSERT_BATCH_INPUT;
-  }
-  const target = copySafePlainRecord(resolved);
-  if (typeof target === "symbol") {
+  const target = resolveAliasesMoved(safe, aliasMap);
+  if (!isRecord(target)) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
   const okIds = unwrapSingleStringIdentifiers(target, [

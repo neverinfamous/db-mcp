@@ -4,6 +4,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -47,10 +48,7 @@ export const defineCleanRiskProperty = (
 };
 
 const hasForbiddenRiskOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_RISK_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const hasDeepDirtyRiskSet = (
   val: object & Iterable<unknown>,

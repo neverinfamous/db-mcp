@@ -252,6 +252,29 @@ export function normalizeSqliteParams(
   return result;
 }
 
+/**
+ * Normalize query parameters specifically for `better-sqlite3` (bare key names without `$`/`:`/`@`).
+ */
+export function normalizeNativeSqliteParams(
+  params?: unknown[] | Record<string, unknown>,
+): unknown[] | Record<string, unknown> | undefined {
+  if (!params) return undefined;
+
+  if (Array.isArray(params)) {
+    return params.map((p) => normalizeSingleParamValue(p));
+  }
+
+  const result: Record<string, unknown> = {};
+  for (const key in params) {
+    if (!Object.hasOwn(params, key)) continue;
+    const p = normalizeSingleParamValue(params[key]);
+    const c0 = key.charCodeAt(0);
+    const baseName = c0 === 36 || c0 === 58 || c0 === 64 ? key.slice(1) : key;
+    setSafeOwnProp(result, baseName, p);
+  }
+  return result;
+}
+
 // =============================================================================
 // Shared PRAGMA Helpers
 // =============================================================================

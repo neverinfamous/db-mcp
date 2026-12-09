@@ -115,6 +115,25 @@ export async function readSnapshotFile(
   return parseSnapshotJson(raw.toString("utf-8"));
 }
 
+const BACKUP_IO_CONCURRENCY = 16;
+
+async function mapSettledBounded<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = [];
+  const step = async (offset: number): Promise<void> => {
+    if (offset >= items.length) return;
+    const batch = items.slice(offset, offset + concurrency);
+    const settled = await Promise.allSettled(batch.map(fn));
+    results.push(...settled);
+    await step(offset + concurrency);
+  };
+  await step(0);
+  return results;
+}
+
 export async function getSnapshotStats(
   snapshotDir: string,
 ): Promise<{ count: number; oldestAge?: string; totalSizeKB: number }> {
@@ -123,8 +142,10 @@ export async function getSnapshotStats(
     const snapshotFiles = files.filter(
       (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
     );
-    const statResults = await Promise.allSettled(
-      snapshotFiles.map((file) => lstat(join(snapshotDir, file))),
+    const statResults = await mapSettledBounded(
+      snapshotFiles,
+      BACKUP_IO_CONCURRENCY,
+      (file) => lstat(join(snapshotDir, file)),
     );
 
     let validCount = 0;
@@ -184,15 +205,17 @@ export async function cleanupSnapshots(
 
     if (snapshotFiles.length === 0) return 0;
 
-    const statResults = await Promise.allSettled(
-      snapshotFiles.map(async (file) => {
+    const statResults = await mapSettledBounded(
+      snapshotFiles,
+      BACKUP_IO_CONCURRENCY,
+      async (file) => {
         const filePath = join(snapshotDir, file);
         const stats = await lstat(filePath);
         if (stats.isSymbolicLink() || !stats.isFile()) {
           return null;
         }
         return { name: file, mtime: stats.mtime, path: filePath };
-      }),
+      },
     );
 
     const fileInfos: { name: string; mtime: Date; path: string }[] = [];
@@ -213,8 +236,10 @@ export async function cleanupSnapshots(
       config.maxAgeDays,
       config.maxCount,
     );
-    const settled = await Promise.allSettled(
-      toDelete.map((info) => unlink(info.path)),
+    const settled = await mapSettledBounded(
+      toDelete,
+      BACKUP_IO_CONCURRENCY,
+      (info) => unlink(info.path),
     );
     let deleted = 0;
     for (const outcome of settled) {
@@ -299,11 +324,13 @@ export async function listSnapshotFiles(
     const total = regularFiles.length;
     const targetFiles = regularFiles.slice(offset, offset + limit);
 
-    const readResults = await Promise.allSettled(
-      targetFiles.map(async (file) => ({
+    const readResults = await mapSettledBounded(
+      targetFiles,
+      BACKUP_IO_CONCURRENCY,
+      async (file) => ({
         file,
         parsed: await readSnapshotFile(snapshotDir, file),
-      })),
+      }),
     );
 
     const snapshots: SnapshotMetadata[] = [];

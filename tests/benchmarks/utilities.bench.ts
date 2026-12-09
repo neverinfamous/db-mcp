@@ -29,8 +29,13 @@ import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sql
 import { logger } from "../../src/utils/logger/index.js";
 
 beforeAll(() => {
+  const savedEncKey = process.env["DB_ENCRYPTION_KEY"];
+  delete process.env["DB_ENCRYPTION_KEY"];
   logger.setLevel("emergency");
   return () => {
+    if (savedEncKey !== undefined) {
+      process.env["DB_ENCRYPTION_KEY"] = savedEncKey;
+    }
     logger.setLevel("info");
   };
 });
@@ -92,6 +97,11 @@ test("WHERE Clause Validation", async ({ bench }) => {
     bench("sanitizeWhereClause(complex, ~110 chars)", () => {
       sanitizeWhereClause(
         "status = 'active' AND created_at > '2025-01-01' AND (role = 'admin' OR role = 'moderator') AND deleted_at IS NULL",
+      );
+    }),
+    bench("sanitizeWhereClause(quoted identifiers, ~110 chars)", () => {
+      sanitizeWhereClause(
+        '"status" = \'active\' AND "created_at" > \'2025-01-01\' AND ("role" = \'admin\' OR "role" = \'moderator\') AND "deleted_at" IS NULL',
       );
     }),
     bench("sanitizeWhereClause()", () => {

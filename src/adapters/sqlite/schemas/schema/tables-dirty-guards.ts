@@ -1,5 +1,6 @@
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
@@ -16,10 +17,7 @@ export type DirtyMode = "schema" | "createTable" | "default";
 
 export function hasForbiddenSchemaOwnKeys(val: object): boolean {
   return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.getOwnPropertyNames(val).some((key) =>
-      FORBIDDEN_SCHEMA_OWN_KEYS.has(key),
-    )
+    Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)
   );
 }
 

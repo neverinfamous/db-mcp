@@ -8,6 +8,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -20,10 +21,7 @@ const FORBIDDEN_PERFORMANCE_OWN_KEYS = new Set<string>([
 ]);
 
 const hasForbiddenPerformanceOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_PERFORMANCE_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const defineCleanProperty = (
   target: Record<string, unknown>,

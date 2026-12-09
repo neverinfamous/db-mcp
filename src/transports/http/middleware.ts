@@ -34,6 +34,10 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
 
   state.app.disable("x-powered-by");
 
+  const hstsHeaderValue = state.config.enableHSTS
+    ? `max-age=${String(Math.max(state.config.hstsMaxAge ?? DEFAULT_HSTS_MAX_AGE, 31536000))}; includeSubDomains`
+    : null;
+
   state.app.use((_req: Request, res: Response, next: () => void) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
@@ -50,15 +54,8 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
     res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
 
     // HSTS — only set when explicitly enabled (requires HTTPS)
-    if (state.config.enableHSTS) {
-      const maxAge = Math.max(
-        state.config.hstsMaxAge ?? DEFAULT_HSTS_MAX_AGE,
-        31536000,
-      );
-      res.setHeader(
-        "Strict-Transport-Security",
-        `max-age=${String(maxAge)}; includeSubDomains`,
-      );
+    if (hstsHeaderValue !== null) {
+      res.setHeader("Strict-Transport-Security", hstsHeaderValue);
     }
 
     next();
@@ -197,7 +194,10 @@ export function setupHostValidation(state: HttpTransportState): void {
     }
 
     let host = parsedRawHost;
-    if (isTrustedProxyRequest(req, state)) {
+    if (
+      req.headers["x-forwarded-host"] !== undefined &&
+      isTrustedProxyRequest(req, state)
+    ) {
       const forwardedHost = extractForwardedHostname(req);
       if (forwardedHost === undefined) {
         logger.warn("Rejected request with malformed X-Forwarded-Host header", {

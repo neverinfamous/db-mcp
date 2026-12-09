@@ -13,6 +13,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
@@ -116,10 +117,7 @@ const isDataViewOrArrayBuffer = (val: object): boolean =>
 
 /** Return `true` when `val` has any Symbol own key or forbidden prototype-pollution own key. */
 export const hasForbiddenCoreOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_CORE_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 /**
  * Recursively detect cyclic references, non-plain objects, dirty containers,

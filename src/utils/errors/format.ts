@@ -14,6 +14,19 @@ import { findSuggestion } from "./suggestions.js";
 import { getErrnoCode, isRecord } from "../type-guards.js";
 import { SENSITIVE_KEY_REGEX } from "../redaction.js";
 
+const URL_CREDENTIAL_RE =
+  /(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]{1,32}:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
+const UNC_PATH_RE = /\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g;
+const WIN_PATH_RE =
+  /[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g;
+const URI_OR_POSIX_PATH_RE =
+  /(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g;
+const QUERY_PARAM_SECRET_RE = /([?&](?:password|secret|key|token)=)[^&\s]+/gi;
+const TOKEN_CREDENTIAL_RE =
+  /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi;
+const KV_CREDENTIAL_RE =
+  /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*(?:"|(?=[\r\n])|$)|'[^'\r\n]*(?:'|(?=[\r\n])|$)|[^"'\s,;}\]]+)/gi;
+
 /**
  * Sanitize error messages to prevent leaking physical paths or credentials
  */
@@ -22,46 +35,25 @@ export function sanitizeErrorMessage(msg: string): string {
 
   let out = msg;
   if (out.includes("://")) {
-    out = out.replace(
-      /(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]{1,32}:\/\/[^:\s/@]*:)[^@\s]+(@)/g,
-      "$1<redacted_credential>$2",
-    );
+    out = out.replace(URL_CREDENTIAL_RE, "$1<redacted_credential>$2");
   }
   if (out.includes("\\\\")) {
-    out = out.replace(
-      /\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g,
-      "<redacted_path>",
-    );
+    out = out.replace(UNC_PATH_RE, "<redacted_path>");
   }
   if (out.includes(":\\")) {
-    out = out.replace(
-      /[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g,
-      "<redacted_path>",
-    );
+    out = out.replace(WIN_PATH_RE, "<redacted_path>");
   }
   if (out.includes("/") || out.includes("file:") || out.includes("sqlite:")) {
-    out = out.replace(
-      /(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g,
-      "<redacted_path>",
-    );
+    out = out.replace(URI_OR_POSIX_PATH_RE, "<redacted_path>");
   }
   if (out.includes("=") && (out.includes("?") || out.includes("&"))) {
-    out = out.replace(
-      /([?&](?:password|secret|key|token)=)[^&\s]+/gi,
-      "$1<redacted_credential>",
-    );
+    out = out.replace(QUERY_PARAM_SECRET_RE, "$1<redacted_credential>");
   }
   if (out.length >= 7) {
-    out = out.replace(
-      /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi,
-      "<redacted_credential>",
-    );
+    out = out.replace(TOKEN_CREDENTIAL_RE, "<redacted_credential>");
   }
   if (out.includes("=") || out.includes(":")) {
-    out = out.replace(
-      /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*(?:"|(?=[\r\n])|$)|'[^'\r\n]*(?:'|(?=[\r\n])|$)|[^"'\s,;}\]]+)/gi,
-      "$1=<redacted_credential>",
-    );
+    out = out.replace(KV_CREDENTIAL_RE, "$1=<redacted_credential>");
   }
   return out;
 }

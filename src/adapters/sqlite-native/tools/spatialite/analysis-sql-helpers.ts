@@ -48,22 +48,31 @@ function buildDistanceAnalysisSql(opts: {
     includeGeometry,
     limit,
   } = opts;
-  const selfFilter =
-    sameTable && excludeSelf ? `WHERE ${idExprA} != ${idExprB}` : "";
-  const innerGeomCols = includeGeometry
-    ? `, AsText(${srcAlias}.${geomCol}) as source_geom, AsText(${tgtAlias}.${tgtGeomCol}) as target_geom`
-    : "";
-  const outerGeomCols = includeGeometry ? ", source_geom, target_geom" : "";
-  return `WITH distance_pairs AS MATERIALIZED (
-              SELECT ${idExprA} as ${srcIdAlias}, ${idExprB} as ${tgtIdAlias},
-                ST_Distance(${srcAlias}.${geomCol}, ${tgtAlias}.${tgtGeomCol}) as distance${innerGeomCols}
+  const notNullFilter = `${srcAlias}.${geomCol} IS NOT NULL AND ${tgtAlias}.${tgtGeomCol} IS NOT NULL`;
+  const whereClause =
+    sameTable && excludeSelf
+      ? `WHERE ${idExprA} != ${idExprB} AND ${notNullFilter}`
+      : `WHERE ${notNullFilter}`;
+  if (!includeGeometry) {
+    return `SELECT ${idExprA} as ${srcIdAlias}, ${idExprB} as ${tgtIdAlias},
+                ST_Distance(${srcAlias}.${geomCol}, ${tgtAlias}.${tgtGeomCol}) as distance
               FROM ${srcTable} ${srcAlias}, ${tgtTable} ${tgtAlias}
-              ${selfFilter}
+              ${whereClause} AND ST_Distance(${srcAlias}.${geomCol}, ${tgtAlias}.${tgtGeomCol}) IS NOT NULL
+              ORDER BY distance, ${srcIdAlias}, ${tgtIdAlias} LIMIT ${limit}`;
+  }
+  return `WITH top_pairs AS (
+              SELECT ${idExprA} as ${srcIdAlias}, ${idExprB} as ${tgtIdAlias},
+                ST_Distance(${srcAlias}.${geomCol}, ${tgtAlias}.${tgtGeomCol}) as distance,
+                ${srcAlias}.${geomCol} as _src_geom,
+                ${tgtAlias}.${tgtGeomCol} as _tgt_geom
+              FROM ${srcTable} ${srcAlias}, ${tgtTable} ${tgtAlias}
+              ${whereClause} AND ST_Distance(${srcAlias}.${geomCol}, ${tgtAlias}.${tgtGeomCol}) IS NOT NULL
+              ORDER BY distance, ${srcIdAlias}, ${tgtIdAlias} LIMIT ${limit}
             )
-            SELECT ${srcIdAlias}, ${tgtIdAlias}, distance${outerGeomCols}
-            FROM distance_pairs
-            WHERE distance IS NOT NULL
-            ORDER BY distance, ${srcIdAlias}, ${tgtIdAlias} LIMIT ${limit}`;
+            SELECT ${srcIdAlias}, ${tgtIdAlias}, distance,
+              AsText(_src_geom) as source_geom, AsText(_tgt_geom) as target_geom
+            FROM top_pairs
+            ORDER BY distance, ${srcIdAlias}, ${tgtIdAlias}`;
 }
 
 export function buildSpatialAnalysisQuery(

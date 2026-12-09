@@ -136,6 +136,17 @@ const MUTATING_SPATIALITE_LOWER_PREFIXES: readonly string[] = [
   "xb_cacheflush",
 ];
 
+const MUTATING_SPATIALITE_BY_PREFIX2 = (() => {
+  const map = new Map<string, string[]>();
+  for (const prefix of MUTATING_SPATIALITE_LOWER_PREFIXES) {
+    const p2 = prefix.slice(0, 2);
+    const list = map.get(p2);
+    if (list !== undefined) list.push(prefix);
+    else map.set(p2, [prefix]);
+  }
+  return map as ReadonlyMap<string, readonly string[]>;
+})();
+
 /**
  * Find the first mutating SpatiaLite function call in `strippedStringsOnly`
  * by scanning identifiers immediately preceding `(` in O(K) without evaluating
@@ -170,10 +181,10 @@ export function findMutatingSpatialiteFunction(
     if (MUTATING_SPATIALITE_FN_SET.has(lower)) {
       return ident;
     }
-    for (const prefix of MUTATING_SPATIALITE_LOWER_PREFIXES) {
-      if (lower.startsWith(prefix)) {
-        return ident;
-      }
+    if (lower.length < 6) continue;
+    const prefixes = MUTATING_SPATIALITE_BY_PREFIX2.get(lower.slice(0, 2));
+    if (prefixes?.some((prefix) => lower.startsWith(prefix))) {
+      return ident;
     }
   }
 }

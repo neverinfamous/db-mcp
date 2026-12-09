@@ -329,11 +329,11 @@ export const coerceDirectRequiredBatchRows = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return val;
   }
+  if (Array.isArray(val) && verifiedDirectBatchRows.has(val)) {
+    return val;
+  }
   if (!isCleanArray(val)) {
     return INVALID_CORE_UPSERT_BATCH_INPUT;
-  }
-  if (verifiedDirectBatchRows.has(val)) {
-    return val;
   }
   const seen = new WeakSet();
   seen.add(val);

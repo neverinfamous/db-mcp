@@ -41,12 +41,16 @@ export function asSqliteAdapter(adapter: unknown): SqliteAdapter {
  * Uses PRAGMA compile_options instead of creating a virtual table probe,
  * which can fail when SpatiaLite extensions are loaded.
  */
+const fts5SupportCache = new WeakMap<BetterSqliteDb, boolean>();
+
 function hasFts5Support(db: BetterSqliteDb | null): boolean {
   if (!db) return false;
+  const cached = fts5SupportCache.get(db);
+  if (cached !== undefined) return cached;
   try {
     const rawRows = db.prepare("PRAGMA compile_options").all();
     const rows = Array.isArray(rawRows) ? rawRows : [];
-    return rows.some(
+    const supported = rows.some(
       (r: unknown) =>
         r !== null &&
         typeof r === "object" &&
@@ -54,6 +58,8 @@ function hasFts5Support(db: BetterSqliteDb | null): boolean {
         typeof r.compile_options === "string" &&
         r.compile_options === "ENABLE_FTS5",
     );
+    fts5SupportCache.set(db, supported);
+    return supported;
   } catch {
     return false;
   }

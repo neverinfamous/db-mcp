@@ -27,7 +27,7 @@ function createSeedSql(): string[] {
     "CREATE INDEX idx_orders_user ON orders(user_id)",
   ];
   const userValues: string[] = [];
-  for (let i = 1; i <= 200; i++) {
+  for (let i = 1; i <= 2000; i++) {
     userValues.push(
       `(${String(i)}, 'User ${String(i)}', 'user${String(i)}@example.com', '${i % 3 === 0 ? "inactive" : "active"}', '2026-01-01T00:00:00Z')`,
     );
@@ -36,8 +36,8 @@ function createSeedSql(): string[] {
     `INSERT INTO users (id, name, email, status, created_at) VALUES ${userValues.join(", ")}`,
   );
   const orderValues: string[] = [];
-  for (let i = 1; i <= 400; i++) {
-    const uid = ((i - 1) % 200) + 1;
+  for (let i = 1; i <= 4000; i++) {
+    const uid = ((i - 1) % 2000) + 1;
     orderValues.push(
       `(${String(i)}, ${String(uid)}, ${((i % 50) + 9.99).toFixed(2)}, 'paid')`,
     );
@@ -137,7 +137,7 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
           writeCounter++;
           const res = await nativeAdapter.executeWriteQuery(
             "UPDATE users SET name = ? WHERE id = ?",
-            [`User ${String(writeCounter)}`, (writeCounter % 200) + 1],
+            [`User ${String(writeCounter)}`, (writeCounter % 2000) + 1],
           );
           if (res.rowsAffected !== 1) throw new Error("Expected 1 row updated");
         }
@@ -152,13 +152,13 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
           if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
         }
       }),
-      bench("wasm: parameterized write (UPDATE) x10", async () => {
+      bench("wasm (in-memory buffered): parameterized write (UPDATE) x25", async () => {
         if (!wasmAdapter) return;
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 25; i++) {
           writeCounter++;
           const res = await wasmAdapter.executeWriteQuery(
             "UPDATE users SET name = ? WHERE id = ?",
-            [`WasmUser ${String(writeCounter)}`, (writeCounter % 200) + 1],
+            [`WasmUser ${String(writeCounter)}`, (writeCounter % 2000) + 1],
           );
           if (res.rowsAffected !== 1) throw new Error("Expected 1 WASM row updated");
         }

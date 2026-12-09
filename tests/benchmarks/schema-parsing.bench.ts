@@ -113,35 +113,37 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight simple schema parse failed");
   }
 
-  const readPool = Array.from({ length: 64 }, () => ({
-    query: simpleReadPayload.query,
-    params: [...simpleReadPayload.params],
-  }));
-  const writePool = Array.from({ length: 64 }, () => ({
-    query: simpleWritePayload.query,
-    params: [...simpleWritePayload.params],
-  }));
-  let ringIdx = 0;
-
   await bench.compare(
     bench("ReadQueryValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        ReadQueryValidationSchema.parse(readPool[ringIdx++ & 63]);
+        ReadQueryValidationSchema.parse({
+          query: simpleReadPayload.query,
+          params: [1],
+        });
       }
     }),
     bench("ReadQueryCodeModeValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        ReadQueryCodeModeValidationSchema.parse(readPool[ringIdx++ & 63]);
+        ReadQueryCodeModeValidationSchema.parse({
+          query: simpleReadPayload.query,
+          params: [1],
+        });
       }
     }),
     bench("WriteQueryValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        WriteQueryValidationSchema.parse(writePool[ringIdx++ & 63]);
+        WriteQueryValidationSchema.parse({
+          query: simpleWritePayload.query,
+          params: ["Alice", 1],
+        });
       }
     }),
     bench("WriteQueryCodeModeValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        WriteQueryCodeModeValidationSchema.parse(writePool[ringIdx++ & 63]);
+        WriteQueryCodeModeValidationSchema.parse({
+          query: simpleWritePayload.query,
+          params: ["Alice", 1],
+        });
       }
     }),
     bench("ListTablesValidationSchema.parse({}) x50", () => {

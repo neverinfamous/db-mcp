@@ -1,6 +1,7 @@
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -83,10 +84,7 @@ export const defineSafeMonitoringProp = (
 };
 
 export const hasDirtyMonitoringObjectMeta = (obj: object): boolean =>
-  Object.getOwnPropertySymbols(obj).length > 0 ||
-  Object.getOwnPropertyNames(obj).some((key) =>
-    FORBIDDEN_MONITORING_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(obj).length > 0 || hasForbiddenOwnKey(obj);
 
 export const hasDeepDirtyMonitoringValue = (
   val: unknown,

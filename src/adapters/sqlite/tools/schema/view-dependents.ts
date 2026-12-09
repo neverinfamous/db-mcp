@@ -55,28 +55,43 @@ function extractViewSelectBody(sql: string): string {
   return sql;
 }
 
-function mentionsViewInSelectBody(sql: string, needle: string): boolean {
+interface ViewMentionMatcher {
+  readonly variants: readonly string[];
+  readonly tokenRegex: RegExp | null;
+}
+
+function buildViewMentionMatcher(needle: string): ViewMentionMatcher {
+  const variants = Array.from(
+    new Set<string>([
+      needle,
+      needle.replace(/"/g, '""'),
+      needle.replace(/'/g, "''"),
+      needle.replace(/`/g, "``"),
+    ]),
+  );
+  const tokenRegex = /^[a-z0-9_]+$/i.test(needle)
+    ? new RegExp(
+        `(?<![a-z0-9_])${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9_])`,
+        "i",
+      )
+    : null;
+  return { variants, tokenRegex };
+}
+
+function mentionsViewInSelectBody(
+  sql: string,
+  matcher: ViewMentionMatcher,
+): boolean {
   const selectBody = extractViewSelectBody(sql).toLowerCase();
-  const variants = new Set<string>([
-    needle,
-    needle.replace(/"/g, '""'),
-    needle.replace(/'/g, "''"),
-    needle.replace(/`/g, "``"),
-  ]);
   let found = false;
-  for (const v of variants) {
+  for (const v of matcher.variants) {
     if (selectBody.includes(v)) {
       found = true;
       break;
     }
   }
   if (!found) return false;
-  if (/^[a-z0-9_]+$/i.test(needle)) {
-    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const tokenRegex = new RegExp(`(?<![a-z0-9_])${escaped}(?![a-z0-9_])`, "i");
-    return tokenRegex.test(selectBody);
-  }
-  return true;
+  return matcher.tokenRegex !== null ? matcher.tokenRegex.test(selectBody) : true;
 }
 
 /**
@@ -91,6 +106,7 @@ export async function findDependentViewCandidates(
   viewName: string,
 ): Promise<{ schema: string; name: string }[]> {
   const needle = viewName.toLowerCase();
+  const matcher = buildViewMentionMatcher(needle);
   const perDbMatches = await Promise.all(
     dbNames.map(async (dbName): Promise<{ schema: string; name: string }[]> => {
       try {
@@ -102,7 +118,7 @@ export async function findDependentViewCandidates(
         for (const row of res.rows ?? []) {
           const name = typeof row["name"] === "string" ? row["name"] : "";
           const sql = typeof row["sql"] === "string" ? row["sql"] : "";
-          if (name.length === 0 || !mentionsViewInSelectBody(sql, needle)) {
+          if (name.length === 0 || !mentionsViewInSelectBody(sql, matcher)) {
             continue;
           }
           const isSelf =

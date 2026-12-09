@@ -32,14 +32,24 @@ export function escapeMarkdownFences(value: string): string {
  * Strip disallowed C0/C1 control characters and Unicode line/paragraph separators.
  */
 export function stripPromptControlChars(value: string): string {
-  let out = "";
+  const chunks: string[] = [];
+  let segStart = 0;
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
-    if (!isDisallowedControlCode(code)) {
-      out += value[i] ?? "";
+    if (isDisallowedControlCode(code)) {
+      if (i > segStart) {
+        chunks.push(value.slice(segStart, i));
+      }
+      segStart = i + 1;
     }
   }
-  return out;
+  if (segStart === 0) {
+    return value;
+  }
+  if (segStart < value.length) {
+    chunks.push(value.slice(segStart));
+  }
+  return chunks.join("");
 }
 
 export function sanitizePromptArg(

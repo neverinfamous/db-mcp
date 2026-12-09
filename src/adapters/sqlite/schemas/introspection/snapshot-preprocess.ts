@@ -8,6 +8,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -35,10 +36,7 @@ const SCHEMA_SNAPSHOT_DIRECT_KEYS: readonly string[] = [
 ];
 
 const hasForbiddenSnapshotOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_SNAPSHOT_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const isDirtyPrimitive = (val: unknown): boolean =>
   typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";

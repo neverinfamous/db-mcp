@@ -8,6 +8,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -32,10 +33,7 @@ const EXPLAIN_DIRECT_STRING_KEYS = new Set<string>([
 const EXPLAIN_DIRECT_PARAM_KEYS = new Set<string>(["parameters", "params"]);
 
 export const hasForbiddenExplainOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_EXPLAIN_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 export const defineCleanExplainProperty = (
   target: Record<string, unknown>,

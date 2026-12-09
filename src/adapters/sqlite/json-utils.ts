@@ -61,12 +61,16 @@ interface ParsedJsonWithMarkers {
   bigIntMarker: string | undefined;
 }
 
+const LONG_OR_FLOAT_JSON_RE = /\d{16}|[eE.]|-0\b/;
+const JSON_PATH_REGEX =
+  /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\."[^"]*"|\[\d+\]|\[#[-\d]*\]|\["[^"]*"\]|\['[^']*'\])*$/;
+
 function parseJsonStringForNormalization(
   raw: string,
   typeCoercion: boolean,
 ): { ok: true; data: ParsedJsonWithMarkers } | { ok: false } {
   try {
-    if (typeCoercion) {
+    if (typeCoercion || !LONG_OR_FLOAT_JSON_RE.test(raw)) {
       return { ok: true, data: { parsed: JSON.parse(raw), bigIntMarker: undefined } };
     }
     const marker = `__BIGINT_${Math.random().toString(36).slice(2)}_${Date.now()}_`;
@@ -127,10 +131,13 @@ export function normalizeJson(
     normalizedStr = normalizedStr.replace(regex, "$1");
   }
 
-  const originalStr = typeof value === "string" ? value : JSON.stringify(value);
+  const wasModified =
+    typeof value === "string"
+      ? normalizedStr !== value
+      : changes.length > 0 || (!opts.compact && normalizedStr !== JSON.stringify(value));
   return {
     normalized: normalizedStr,
-    wasModified: normalizedStr !== originalStr,
+    wasModified,
     changes,
   };
 }
@@ -404,8 +411,7 @@ export function isValidJsonPath(path: string): boolean {
   }
 
   // Basic validation: alphanumeric, dots, brackets, underscores, quoted strings, and array syntax including #
-  const pathRegex = /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\."[^"]*"|\[\d+\]|\[#[-\d]*\]|\["[^"]*"\]|\['[^']*'\])*$/;
-  return pathRegex.test(path);
+  return JSON_PATH_REGEX.test(path);
 }
 
 /**

@@ -137,6 +137,32 @@ function bindDispatchToIsolate(
   );
 }
 
+function hasAnyOwnKey(obj: object): boolean {
+  for (const k in obj) {
+    if (Object.hasOwn(obj, k)) return true;
+  }
+  return false;
+}
+
+function resolveApiBinding(
+  apiBindings: ApiBindings,
+  id: string,
+): ApiBindingFn | undefined {
+  const dotIdx = id.indexOf(".");
+  if (dotIdx === -1) {
+    const fn = Object.hasOwn(apiBindings, id) ? apiBindings[id] : undefined;
+    return typeof fn === "function" ? fn : undefined;
+  }
+  const groupName = id.slice(0, dotIdx);
+  const group = Object.hasOwn(apiBindings, groupName)
+    ? apiBindings[groupName]
+    : undefined;
+  if (typeof group !== "object" || group === null) return undefined;
+  const methodName = id.slice(dotIdx + 1);
+  const fn = Object.hasOwn(group, methodName) ? group[methodName] : undefined;
+  return typeof fn === "function" ? fn : undefined;
+}
+
 function injectApiBindings(
   ivmLib: typeof ivm,
   context: ivm.Context,
@@ -148,18 +174,20 @@ function injectApiBindings(
   const preparedResolver = lazyRpcResolverCache.get(apiBindings);
   const preparedMetaJson = rpcMetaJsonCache.get(apiBindings);
   if (preparedResolver !== undefined && preparedMetaJson !== undefined) {
+    const dispatchRef = createDispatchReference(ivmLib, preparedResolver, rpcState);
+    refCleanup.push(dispatchRef);
+    bindDispatchToIsolate(context, supportsEvalClosure, dispatchRef, preparedMetaJson);
+    return;
+  }
+
+  if (preparedMetaJson !== undefined && hasAnyOwnKey(apiBindings)) {
     const dispatchRef = createDispatchReference(
       ivmLib,
-      preparedResolver,
+      (id) => resolveApiBinding(apiBindings, id),
       rpcState,
     );
     refCleanup.push(dispatchRef);
-    bindDispatchToIsolate(
-      context,
-      supportsEvalClosure,
-      dispatchRef,
-      preparedMetaJson,
-    );
+    bindDispatchToIsolate(context, supportsEvalClosure, dispatchRef, preparedMetaJson);
     return;
   }
 

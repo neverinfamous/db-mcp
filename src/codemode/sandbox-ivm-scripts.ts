@@ -167,6 +167,7 @@ function buildRpcCloneSnippet(): string {
     }
     return null;
   };
+  const __rpcDesc = { value: undefined, enumerable: true, writable: true, configurable: true };
   const __rpcCloneAndMeasure = (val, ancestors, state, depth) => {
     if (typeof val === 'string') { __rpcCharge(state, val.length + 8); return val; }
     if (typeof val === 'bigint') { __rpcCharge(state, ((__rpcBigIntToStr(val, 16).length + 1) >> 1) + 8); return val; }
@@ -182,7 +183,9 @@ function buildRpcCloneSnippet(): string {
         for (let i = 0; i < val.length; i++) {
           const item = val[i];
           const clonedItem = __rpcCloneAndMeasure(item, ancestors, state, depth + 1);
-          __rpcDefineProp(arr, i, { value: clonedItem, enumerable: true, writable: true, configurable: true });
+          __rpcDesc.value = clonedItem;
+          __rpcDefineProp(arr, i, __rpcDesc);
+          __rpcDesc.value = undefined;
         }
       } finally { __rpcSetDelete(ancestors, val); }
       return arr;
@@ -203,7 +206,9 @@ function buildRpcCloneSnippet(): string {
         __rpcCharge(state, k.length + 8);
         const rawVal = val[k];
         const clonedVal = __rpcCloneAndMeasure(rawVal, ancestors, state, depth + 1);
-        __rpcDefineProp(out, k, { value: clonedVal, enumerable: true, writable: true, configurable: true });
+        __rpcDesc.value = clonedVal;
+        __rpcDefineProp(out, k, __rpcDesc);
+        __rpcDesc.value = undefined;
       }
     } finally { __rpcSetDelete(ancestors, val); }
     return out;

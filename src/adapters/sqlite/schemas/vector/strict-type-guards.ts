@@ -3,7 +3,10 @@
  */
 
 import { isAnyArrayBuffer, isMap, isSet } from "node:util/types";
-import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import {
+  hasForbiddenOwnKey,
+  isPlainZeroArgObject,
+} from "../../../../utils/type-guards.js";
 import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
 
 export const UNSAFE_OBJECT_KEYS = new Set([
@@ -69,16 +72,9 @@ export function hasUnsafeContainerOwnKeys(
 }
 
 export function hasUnsafePlainObjectKeys(val: object): boolean {
-  if (Object.getOwnPropertySymbols(val).length > 0) {
-    return true;
-  }
-  const ownNames = Object.getOwnPropertyNames(val);
-  for (const k of ownNames) {
-    if (UNSAFE_OBJECT_KEYS.has(k)) {
-      return true;
-    }
-  }
-  return false;
+  return (
+    Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)
+  );
 }
 
 export function hasBlankCanonicalOverride(

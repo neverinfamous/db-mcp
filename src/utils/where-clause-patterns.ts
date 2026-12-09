@@ -323,21 +323,20 @@ function scanSingleQuotedLiteral(sql: string, start: number): number {
 function scanQuotedIdentifierCall(
   sql: string,
   start: number,
-): { nextIndex: number; replacement: string } {
+): { nextIndex: number; replacement: string | null } {
   const openChar = sql[start];
   const closeChar = openChar === "[" ? "]" : openChar;
   let j = start + 1;
-  let inner = "";
   let closed = false;
+  let hasEscapedClose = false;
   while (j < sql.length) {
     const c = sql[j];
     if (c !== closeChar) {
-      inner += c;
       j++;
       continue;
     }
     if (closeChar !== "]" && j + 1 < sql.length && sql[j + 1] === closeChar) {
-      inner += closeChar;
+      hasEscapedClose = true;
       j += 2;
       continue;
     }
@@ -354,10 +353,14 @@ function scanQuotedIdentifierCall(
       k++;
     }
     if (k < sql.length && sql[k] === "(") {
+      let inner = sql.slice(start + 1, j - 1);
+      if (hasEscapedClose && closeChar !== undefined) {
+        inner = inner.replaceAll(`${closeChar}${closeChar}`, closeChar);
+      }
       return { nextIndex: j, replacement: ` ${inner} ` };
     }
   }
-  return { nextIndex: j, replacement: sql.slice(start, j) };
+  return { nextIndex: j, replacement: null };
 }
 
 /**
@@ -369,24 +372,29 @@ export function normalizeQuotedFunctionCalls(sql: string): string {
   if (!sql.includes('"') && !sql.includes("`") && !sql.includes("[")) {
     return sql;
   }
-  const out: string[] = [];
+  let out: string[] | null = null;
+  let segStart = 0;
   let i = 0;
   while (i < sql.length) {
     const ch = sql[i];
     if (ch === "'") {
-      const next = scanSingleQuotedLiteral(sql, i);
-      out.push(sql.slice(i, next));
-      i = next;
+      i = scanSingleQuotedLiteral(sql, i);
       continue;
     }
     if (ch === '"' || ch === "`" || ch === "[") {
       const { nextIndex, replacement } = scanQuotedIdentifierCall(sql, i);
-      out.push(replacement);
+      if (replacement !== null) {
+        out ??= [];
+        if (i > segStart) out.push(sql.slice(segStart, i));
+        out.push(replacement);
+        segStart = nextIndex;
+      }
       i = nextIndex;
       continue;
     }
-    out.push(ch ?? "");
     i++;
   }
+  if (out === null) return sql;
+  if (segStart < sql.length) out.push(sql.slice(segStart));
   return out.join("");
 }

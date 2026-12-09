@@ -6,8 +6,12 @@
  */
 
 const LEADING_BOUNDED_WORD_RE =
-  /^\\b([A-Za-z_][A-Za-z0-9_]*)(?:\\b|\\s(?!\?|\*)|\\\.(?!\?|\*)|\\\((?!\?|\*))/;
+  /^\\b([A-Za-z_][A-Za-z0-9_]*)(?:\\b|(?:\\s\*)?(?:\\s(?!\?|\*)|\\\.(?!\?|\*)|\\\((?!\?|\*)))/;
 const LEADING_UNBOUNDED_WORD_RE = /^\\b([A-Za-z_][A-Za-z0-9_]*)$/;
+const OBJECT_PROP_PATTERN_RE =
+  /^\\bObject\\s\*\\\.\\s\*([A-Za-z_][A-Za-z0-9_]*)$/;
+const NEW_CTOR_PATTERN_RE =
+  /^\\bnew\\s\+([A-Za-z_][A-Za-z0-9_]*)\\s\*\\\($/;
 const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
 
 export interface CompiledBlockedPattern {
@@ -88,19 +92,33 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
   if (src === "(?<!\\.\\s*)\\bimport\\s*\\(") {
     requiredToken = "import";
   } else if (!d.hasTopLevelAlternation) {
-    const bounded = LEADING_BOUNDED_WORD_RE.exec(src);
-    if (bounded?.[1] !== undefined) {
+    const objPropMatch = !pattern.ignoreCase
+      ? OBJECT_PROP_PATTERN_RE.exec(src)
+      : null;
+    const newCtorMatch = NEW_CTOR_PATTERN_RE.exec(src);
+    if (objPropMatch?.[1] !== undefined) {
+      requiredSubstr = objPropMatch[1];
+    } else if (newCtorMatch?.[1] !== undefined) {
       if (pattern.ignoreCase) {
-        requiredLowerToken = bounded[1].toLowerCase();
+        requiredLowerToken = newCtorMatch[1].toLowerCase();
       } else {
-        requiredToken = bounded[1];
+        requiredToken = newCtorMatch[1];
       }
-    } else if (!pattern.ignoreCase) {
-      const unbounded = LEADING_UNBOUNDED_WORD_RE.exec(src);
-      if (unbounded?.[1] !== undefined) {
-        requiredSubstr = unbounded[1];
-      } else if (src.includes("constructor")) {
-        requiredSubstr = "constructor";
+    } else {
+      const bounded = LEADING_BOUNDED_WORD_RE.exec(src);
+      if (bounded?.[1] !== undefined) {
+        if (pattern.ignoreCase) {
+          requiredLowerToken = bounded[1].toLowerCase();
+        } else {
+          requiredToken = bounded[1];
+        }
+      } else if (!pattern.ignoreCase) {
+        const unbounded = LEADING_UNBOUNDED_WORD_RE.exec(src);
+        if (unbounded?.[1] !== undefined) {
+          requiredSubstr = unbounded[1];
+        } else if (src.includes("constructor")) {
+          requiredSubstr = "constructor";
+        }
       }
     }
   }

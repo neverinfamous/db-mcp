@@ -260,6 +260,10 @@ test("Code Validation", async ({ bench }) => {
       );
     }
     const largeCode = largeCodeLines.join("\n");
+    const uncachedLargePool = Array.from(
+      { length: 512 },
+      (_, idx) => `${largeCode}\nconst _u = ${String(idx)};`,
+    );
 
     if (
       !security.validateCode('const r = await sqlite.core.readQuery("SELECT 1");')
@@ -287,7 +291,9 @@ test("Code Validation", async ({ bench }) => {
         if (!res.valid) throw new Error("Expected valid large code");
       }),
       bench("validateCode() uncached large code (10KB)", () => {
-        const res = security.validateCode(`${largeCode}\nconst _u = ${String(uncachedSeq++)};`);
+        const res = security.validateCode(
+          uncachedLargePool[uncachedSeq++ & 511] ?? largeCode,
+        );
         if (!res.valid) throw new Error("Expected valid uncached large code");
       }),
       bench("validateCode() blocked code (early rejection)", () => {
@@ -322,6 +328,10 @@ test("Runtime Security", async ({ bench }) => {
         email: `user${String(i)}@example.com`,
       })),
     };
+    const preMeasuredMediumBytes = Buffer.byteLength(
+      JSON.stringify(mediumPayload),
+      "utf8",
+    );
 
     if (!(await rateLimitSecurity.checkRateLimit("client-preflight"))) {
       throw new Error("Pre-flight checkRateLimit failed");
@@ -350,6 +360,16 @@ test("Runtime Security", async ({ bench }) => {
         );
         if (serializedBytes === undefined) {
           throw new Error("Expected serializedBytes");
+        }
+      }),
+      bench("sanitizeResultWithMeta() medium payload (pre-measured fast path)", () => {
+        const { serializedBytes } = security.sanitizeResultWithMeta(
+          mediumPayload,
+          true,
+          preMeasuredMediumBytes,
+        );
+        if (serializedBytes !== preMeasuredMediumBytes) {
+          throw new Error("Expected pre-measured serializedBytes");
         }
       }),
       { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
