@@ -8,6 +8,7 @@ import { fallBackDescribeTable } from "../../src/adapters/sqlite/sqlite-adapter/
 import { createUpsertTool } from "../../src/adapters/sqlite/tools/core/upsert.js";
 import { applyDirectLiteralTableScope } from "../../src/adapters/sqlite/schemas/vector/direct-strict-guards.js";
 import { normalizeArrayParamMapping } from "../../src/codemode/normalization/array-mapping/index.js";
+import { normalizeVacuumDumpObjectArg } from "../../src/codemode/normalization/groups/admin/csv-attach-helpers.js";
 import { createTestAdapter } from "../utils/test-adapter.js";
 import type { RequestContext } from "../../src/types/index.js";
 import type { SqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
@@ -164,5 +165,11 @@ describe("Code Quality Pass 155 Regressions", () => {
     expect(normalized["toString"]).toBe("custom");
     expect(Object.hasOwn(normalized, "valueOf")).toBe(true);
     expect(normalized["valueOf"]).toBe(42);
+
+    const vacuumNormalized = normalizeVacuumDumpObjectArg({
+      to_string: "custom-str",
+    });
+    expect(Object.hasOwn(vacuumNormalized, "toString")).toBe(true);
+    expect(vacuumNormalized["toString"]).toBe("custom-str");
   });
 });

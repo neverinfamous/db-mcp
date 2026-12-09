@@ -269,8 +269,10 @@ export async function connectSessionTransport(
 
       let closeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
+        const closePromise = server.close();
+        closePromise.catch(() => undefined);
         await Promise.race([
-          server.close(),
+          closePromise,
           new Promise((_, reject) => {
             closeTimer = setTimeout(
               () => reject(new Error("server.close timeout")),

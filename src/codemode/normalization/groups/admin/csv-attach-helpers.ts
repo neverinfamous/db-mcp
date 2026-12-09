@@ -38,7 +38,9 @@ export const normalizeVacuumDumpObjectArg = (
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
-    const existing = normalized[camelKey];
+    const existing = Object.hasOwn(normalized, camelKey)
+      ? normalized[camelKey]
+      : undefined;
     const existingIsBlank = isBlankOrQuotedBlank(existing);
     const valueIsBlank = isBlankOrQuotedBlank(value);
     const shouldAssign =

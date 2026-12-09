@@ -299,7 +299,7 @@ export const mergeOptionRecords = (
       if (v === undefined) {
         continue;
       }
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
+      if (!Object.hasOwn(merged, k) || merged[k] === undefined || merged[k] === null) {
         defineProp(merged, k, v);
         continue;
       }
@@ -435,9 +435,9 @@ export const assignIfUnset = (
   if (val === undefined) {
     return;
   }
-  const current = target[key];
+  const current = Object.hasOwn(target, key) ? target[key] : undefined;
   if (
-    !(key in target) ||
+    !Object.hasOwn(target, key) ||
     current === undefined ||
     current === null ||
     (allowBlankOverwrite && isBlankLiteral(current))
