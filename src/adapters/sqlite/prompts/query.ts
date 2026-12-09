@@ -51,8 +51,11 @@ export function createQueryBuilderPrompt(
         .map((t) => t.trim())
         .filter((t) => t.length > 0)
         .slice(0, 5);
+      const shadowCache = new Map<string, Promise<ReadonlySet<string>>>();
       const schemaYamls = await Promise.all(
-        tableNames.map((t) => fetchVisibleTableSchemaYaml(adapter, t)),
+        tableNames.map((t) =>
+          fetchVisibleTableSchemaYaml(adapter, t, shadowCache),
+        ),
       );
       const validSchemas = schemaYamls.filter((s): s is string => s !== null);
       const schemaSection =

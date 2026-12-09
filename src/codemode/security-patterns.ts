@@ -6,7 +6,7 @@
  */
 
 const LEADING_BOUNDED_WORD_RE =
-  /^\\b([A-Za-z_][A-Za-z0-9_]*)(?:\\b|\\s|\\\.|\\\()/;
+  /^\\b([A-Za-z_][A-Za-z0-9_]*)(?:\\b|\\s(?!\?|\*)|\\\.(?!\?|\*)|\\\((?!\?|\*))/;
 const LEADING_UNBOUNDED_WORD_RE = /^\\b([A-Za-z_][A-Za-z0-9_]*)$/;
 const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
 
@@ -20,23 +20,66 @@ export interface CompiledBlockedPattern {
   readonly requiredSubstr: string | undefined;
 }
 
+interface PatternDelimiterInfo {
+  readonly hasTopLevelAlternation: boolean;
+  readonly hasTopLevelBracket: boolean;
+  readonly hasTopLevelDot: boolean;
+  readonly hasTopLevelParen: boolean;
+  readonly hasLookbehind: boolean;
+}
+
+function analyzePatternDelimiters(src: string): PatternDelimiterInfo {
+  let depth = 0;
+  let inClass = false;
+  let hasTopLevelAlternation = false;
+  let hasTopLevelBracket = false;
+  let hasTopLevelDot = false;
+  let hasTopLevelParen = false;
+
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") {
+      const next = src[i + 1];
+      const afterNext = src[i + 2];
+      if (!inClass && depth === 0 && afterNext !== "?" && afterNext !== "*") {
+        if (next === "[") hasTopLevelBracket = true;
+        else if (next === ".") hasTopLevelDot = true;
+        else if (next === "(") hasTopLevelParen = true;
+      }
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (ch === "]") inClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+    } else if (ch === "|" && depth === 0) {
+      hasTopLevelAlternation = true;
+    }
+  }
+  return {
+    hasTopLevelAlternation,
+    hasTopLevelBracket,
+    hasTopLevelDot,
+    hasTopLevelParen,
+    hasLookbehind: src.includes("(?<!"),
+  };
+}
+
 export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
   const src = pattern.source;
-  const hasAlternation = src.includes("|");
-  const requiresBracket =
-    !hasAlternation && src.includes("\\[") && !/\\\[[?*]/.test(src);
+  const d = analyzePatternDelimiters(src);
+  const requiresBracket = !d.hasTopLevelAlternation && d.hasTopLevelBracket;
   const requiresDot =
-    !hasAlternation &&
-    src.includes("\\.") &&
-    !src.includes("[") &&
-    !src.includes("(?<!") &&
-    !/\\\.[?*]/.test(src);
+    !d.hasTopLevelAlternation && d.hasTopLevelDot && !d.hasLookbehind;
   const requiresParen =
-    !hasAlternation &&
-    src.includes("\\(") &&
-    !src.includes("[") &&
-    !src.includes("(?<!") &&
-    !/\\\([?*]/.test(src);
+    !d.hasTopLevelAlternation && d.hasTopLevelParen && !d.hasLookbehind;
 
   let requiredToken: string | undefined;
   let requiredLowerToken: string | undefined;
@@ -44,7 +87,7 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
 
   if (src === "(?<!\\.\\s*)\\bimport\\s*\\(") {
     requiredToken = "import";
-  } else if (!hasAlternation) {
+  } else if (!d.hasTopLevelAlternation) {
     const bounded = LEADING_BOUNDED_WORD_RE.exec(src);
     if (bounded?.[1] !== undefined) {
       if (pattern.ignoreCase) {
@@ -56,6 +99,8 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
       const unbounded = LEADING_UNBOUNDED_WORD_RE.exec(src);
       if (unbounded?.[1] !== undefined) {
         requiredSubstr = unbounded[1];
+      } else if (src.includes("constructor")) {
+        requiredSubstr = "constructor";
       }
     }
   }
@@ -88,23 +133,34 @@ function getCompiledPlan(
   if (cached !== undefined) return cached;
 
   const alwaysRun: CompiledBlockedPattern[] = [];
-  const tokenSet = new Set<string>();
+  const wordTokens = new Set<string>();
+  const substrTokens = new Set<string>();
   for (const entry of compiledPatterns) {
-    const lit =
-      entry.requiredToken ?? entry.requiredLowerToken ?? entry.requiredSubstr;
-    if (lit === undefined) {
-      alwaysRun.push(entry);
+    if (entry.requiredToken !== undefined) {
+      wordTokens.add(entry.requiredToken);
+    } else if (entry.requiredLowerToken !== undefined) {
+      wordTokens.add(entry.requiredLowerToken);
+    } else if (entry.requiredSubstr !== undefined) {
+      substrTokens.add(entry.requiredSubstr);
     } else {
-      tokenSet.add(lit);
+      alwaysRun.push(entry);
     }
   }
-  let combinedTokenRe: RegExp | null = null;
-  if (tokenSet.size > 0) {
-    const alternation = Array.from(tokenSet, (s) =>
+  const parts: string[] = [];
+  if (wordTokens.size > 0) {
+    const wordAlt = Array.from(wordTokens, (s) =>
       s.replace(REGEX_META_RE, "\\$&"),
     ).join("|");
-    combinedTokenRe = new RegExp(alternation, "i");
+    parts.push(`\\b(?:${wordAlt})\\b`);
   }
+  if (substrTokens.size > 0) {
+    const substrAlt = Array.from(substrTokens, (s) =>
+      s.replace(REGEX_META_RE, "\\$&"),
+    ).join("|");
+    parts.push(substrAlt);
+  }
+  const combinedTokenRe =
+    parts.length > 0 ? new RegExp(parts.join("|"), "i") : null;
   const plan: CompiledPatternPlan = { alwaysRun, combinedTokenRe };
   planCache.set(compiledPatterns, plan);
   return plan;
@@ -124,6 +180,7 @@ export function findFirstBlockedPattern(
       ? compiledPatterns
       : plan.alwaysRun;
 
+  let lowerCode: string | undefined;
   for (const entry of candidates) {
     if (entry.requiresBracket && !hasBracket) continue;
     if (entry.requiresDot && !hasDot) continue;
@@ -133,6 +190,12 @@ export function findFirstBlockedPattern(
       !strippedCode.includes(entry.requiredToken)
     ) {
       continue;
+    }
+    if (entry.requiredLowerToken !== undefined) {
+      lowerCode ??= strippedCode.toLowerCase();
+      if (!lowerCode.includes(entry.requiredLowerToken)) {
+        continue;
+      }
     }
     if (
       entry.requiredSubstr !== undefined &&

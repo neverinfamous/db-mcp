@@ -188,25 +188,24 @@ export function hasBlankOrEmptyCanonicalOverride(
   if (!isPlainZeroArgObject(val)) return false;
   if (hasBlankCanonicalOverride(val, aliasMap)) return true;
 
-  for (const canonical of emptyCanonicalKeys) {
-    if (!(canonical in val)) continue;
+  let emptySet: Set<string> | undefined;
+  for (const alias in val) {
+    if (!Object.hasOwn(val, alias) || val[alias] === undefined || val[alias] === null) {
+      continue;
+    }
+    const canonical = Object.hasOwn(aliasMap, alias)
+      ? aliasMap[alias]
+      : undefined;
+    if (canonical === undefined || !(canonical in val)) continue;
+    emptySet ??= new Set(emptyCanonicalKeys);
+    if (!emptySet.has(canonical)) continue;
     const cVal = val[canonical];
-    const isEmptyArr = Array.isArray(cVal) && cVal.length === 0;
-    const isEmptyObj =
-      isPlainZeroArgObject(cVal) && Object.keys(cVal).length === 0;
-    const isBlankStr = isBlankIdentifierValue(cVal);
-    if (!isEmptyArr && !isEmptyObj && !isBlankStr) continue;
-
-    for (const alias in aliasMap) {
-      if (!Object.hasOwn(aliasMap, alias)) continue;
-      if (
-        aliasMap[alias] === canonical &&
-        alias in val &&
-        val[alias] !== undefined &&
-        val[alias] !== null
-      ) {
-        return true;
-      }
+    if (
+      (Array.isArray(cVal) && cVal.length === 0) ||
+      (isPlainZeroArgObject(cVal) && Object.keys(cVal).length === 0) ||
+      isBlankIdentifierValue(cVal)
+    ) {
+      return true;
     }
   }
   return false;

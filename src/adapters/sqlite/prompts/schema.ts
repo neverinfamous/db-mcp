@@ -65,13 +65,19 @@ async function isBlockedPromptTableRef(
   adapter: SqliteAdapter,
   schema: string,
   table: string,
+  shadowCache?: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<boolean> {
   const lowerSchema = schema.toLowerCase();
   const lowerTable = table.toLowerCase();
   if (lowerSchema === "temp" || lowerTable.startsWith("sqlite_")) {
     return true;
   }
-  const shadowTables = await collectShadowTablesInSchema(adapter, schema);
+  let shadowPromise = shadowCache?.get(lowerSchema);
+  if (!shadowPromise) {
+    shadowPromise = collectShadowTablesInSchema(adapter, schema);
+    shadowCache?.set(lowerSchema, shadowPromise);
+  }
+  const shadowTables = await shadowPromise;
   return !isVisibleUserObject(table, shadowTables);
 }
 
@@ -81,6 +87,7 @@ async function isBlockedPromptTableRef(
 export async function fetchVisibleTableSchemaYaml(
   adapter: SqliteAdapter | undefined,
   rawTableName: string,
+  shadowCache?: Map<string, Promise<ReadonlySet<string>>>,
 ): Promise<string | null> {
   if (!adapter) {
     return null;
@@ -103,7 +110,12 @@ export async function fetchVisibleTableSchemaYaml(
   if (
     unquotedTable === "" ||
     unquotedTable === "*" ||
-    (await isBlockedPromptTableRef(adapter, resolvedSchema, unquotedTable))
+    (await isBlockedPromptTableRef(
+      adapter,
+      resolvedSchema,
+      unquotedTable,
+      shadowCache,
+    ))
   ) {
     return null;
   }
@@ -115,7 +127,12 @@ export async function fetchVisibleTableSchemaYaml(
       innerSchema !== undefined &&
       innerSchema !== "" &&
       innerTable !== "" &&
-      (await isBlockedPromptTableRef(adapter, innerSchema, innerTable))
+      (await isBlockedPromptTableRef(
+        adapter,
+        innerSchema,
+        innerTable,
+        shadowCache,
+      ))
     ) {
       return null;
     }

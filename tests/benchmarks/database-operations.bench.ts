@@ -16,6 +16,7 @@ import { test } from "vitest";
 import { NativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { SqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
 import { SchemaManager } from "../../src/adapters/sqlite/schema-manager.js";
+import { ReadWriteLock } from "../../src/adapters/sqlite/read-write-lock.js";
 import { logger } from "../../src/utils/logger/index.js";
 
 function createSeedSql(): string[] {
@@ -226,6 +227,35 @@ test("Schema Introspection & SchemaManager Cache", async ({ bench }) => {
 });
 
 // ---------------------------------------------------------------------------
+// 4. ReadWriteLock Concurrent Burst Contention
+// ---------------------------------------------------------------------------
+test("ReadWriteLock Concurrent Burst", async ({ bench }) => {
+  const lock = new ReadWriteLock();
+  let counter = 0;
+  await lock.executeWrite(() => {
+    counter++;
+    return Promise.resolve();
+  });
+  if (counter !== 1) throw new Error("Pre-flight ReadWriteLock failed");
+
+  await bench.compare(
+    bench("ReadWriteLock 4x concurrent reads + 1x write", async () => {
+      await Promise.all([
+        lock.executeRead(() => Promise.resolve(1)),
+        lock.executeRead(() => Promise.resolve(2)),
+        lock.executeRead(() => Promise.resolve(3)),
+        lock.executeRead(() => Promise.resolve(4)),
+        lock.executeWrite(() => {
+          counter++;
+          return Promise.resolve();
+        }),
+      ]);
+    }),
+    { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
+  );
+});
+
+// ---------------------------------------------------------------------------
 // 3. Real SQLite JSON Query Execution
 // ---------------------------------------------------------------------------
 test("Real SQLite JSON Operations", async ({ bench }) => {
@@ -282,4 +312,33 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
     fs.rmSync(tempDir, { recursive: true, force: true });
     logger.setLevel("info");
   }
+});
+
+// ---------------------------------------------------------------------------
+// 4. ReadWriteLock Concurrent Burst Contention
+// ---------------------------------------------------------------------------
+test("ReadWriteLock Concurrent Burst", async ({ bench }) => {
+  const lock = new ReadWriteLock();
+  let counter = 0;
+  await lock.executeWrite(() => {
+    counter++;
+    return Promise.resolve();
+  });
+  if (counter !== 1) throw new Error("Pre-flight ReadWriteLock failed");
+
+  await bench.compare(
+    bench("ReadWriteLock 4x concurrent reads + 1x write", async () => {
+      await Promise.all([
+        lock.executeRead(() => Promise.resolve(1)),
+        lock.executeRead(() => Promise.resolve(2)),
+        lock.executeRead(() => Promise.resolve(3)),
+        lock.executeRead(() => Promise.resolve(4)),
+        lock.executeWrite(() => {
+          counter++;
+          return Promise.resolve();
+        }),
+      ]);
+    }),
+    { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
+  );
 });

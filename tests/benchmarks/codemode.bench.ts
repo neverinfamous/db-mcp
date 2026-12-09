@@ -291,7 +291,9 @@ test("Code Validation", async ({ bench }) => {
         if (!res.valid) throw new Error("Expected valid uncached large code");
       }),
       bench("validateCode() blocked code (early rejection)", () => {
-        const res = security.validateCode('require("fs").readFileSync("/etc/passwd")');
+        const res = security.validateCode(
+          `require("fs").readFileSync("/etc/passwd_${String(uncachedSeq++)}")`,
+        );
         if (res.valid) throw new Error("Expected blocked code rejection");
       }),
       { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
@@ -325,9 +327,12 @@ test("Runtime Security", async ({ bench }) => {
       throw new Error("Pre-flight checkRateLimit failed");
     }
 
+    let rateClientSeq = 0;
     await bench.compare(
       bench("checkRateLimit() awaited throughput", async () => {
-        const allowed = await rateLimitSecurity.checkRateLimit("client-1");
+        const allowed = await rateLimitSecurity.checkRateLimit(
+          `client-${String(rateClientSeq++ % 100)}`,
+        );
         if (!allowed) throw new Error("Unexpected rate limit denial");
       }),
       bench("sanitizeResult() small payload", () => {

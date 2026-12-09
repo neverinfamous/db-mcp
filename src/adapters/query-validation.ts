@@ -247,9 +247,12 @@ export function redactDatabaseListRows(
 export function validateQueryFromScan(
   scan: ScannedSqlStrings,
   isReadOnly: boolean,
+  skipPreValidatedReadOnly = false,
 ): void {
   const { strippedCommentsOnly, strippedStringsOnly, strippedAll } = scan;
-  assertNoBlockedPragmas(strippedCommentsOnly);
+  if (!skipPreValidatedReadOnly) {
+    assertNoBlockedPragmas(strippedCommentsOnly);
+  }
 
   const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
   const parseError = checkStackedStatements(rootStmt);
@@ -257,7 +260,10 @@ export function validateQueryFromScan(
   const effectiveStmt = /^WITH\b/i.test(rootStmt)
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;
-  const rootCommentsOnly = strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
+  const rootCommentsOnly =
+    strippedCommentsOnly === strippedAll
+      ? rootStmt
+      : strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
   const effectiveCommentsOnly =
     rootCommentsOnly === rootStmt
       ? effectiveStmt
@@ -278,7 +284,9 @@ export function validateQueryFromScan(
 
   if (isReadOnly) {
     assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
-    validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
+    if (!skipPreValidatedReadOnly) {
+      validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
+    }
   } else {
     assertWriteQueryAllowed(effectiveStmt, strippedStringsOnly);
   }
@@ -300,14 +308,16 @@ export function validateQueryFromScan(
     );
   }
 
-  const match =
-    UNSAFE_PATTERN.exec(strippedStringsOnly) ??
-    UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);
-  if (match) {
-    throw new ValidationError(
-      `Unsafe function call detected: ${match[0].toUpperCase()}`,
-      "DB_DANGEROUS_PATTERN",
-    );
+  if (!skipPreValidatedReadOnly) {
+    const match =
+      UNSAFE_PATTERN.exec(strippedStringsOnly) ??
+      UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);
+    if (match) {
+      throw new ValidationError(
+        `Unsafe function call detected: ${match[0].toUpperCase()}`,
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
   }
 }
 
@@ -326,11 +336,16 @@ export function validateAdapterQuery(
 ): boolean {
   const scan = scanSqlCommentsAndLiterals(sql);
   if (mode === "read") {
-    if (options.readonlyContextActive && !isReadOnlyFromScan(scan)) {
-      options.onWriteBlocked();
+    let preValidatedReadOnly = false;
+    if (options.readonlyContextActive) {
+      if (!isReadOnlyFromScan(scan)) {
+        options.onWriteBlocked();
+      } else {
+        preValidatedReadOnly = true;
+      }
     }
     if (sql && sql.trim() !== "") {
-      validateQueryFromScan(scan, true);
+      validateQueryFromScan(scan, true, preValidatedReadOnly);
     }
     return true;
   }
@@ -347,7 +362,7 @@ export function validateAdapterQuery(
       }
     }
     if (sql && sql.trim() !== "") {
-      validateQueryFromScan(scan, false);
+      validateQueryFromScan(scan, false, isRead);
     }
     return isRead;
   }
@@ -355,7 +370,7 @@ export function validateAdapterQuery(
     const isRead = isReadOnlyFromScan(scan);
     if (isRead) {
       if (sql && sql.trim() !== "") {
-        validateQueryFromScan(scan, true);
+        validateQueryFromScan(scan, true, true);
       }
       return true;
     }
@@ -380,7 +395,7 @@ export function validateAdapterQuery(
     options.onWriteBlocked();
   }
   if (sql && sql.trim() !== "") {
-    validateQueryFromScan(scan, false);
+    validateQueryFromScan(scan, false, isRead);
   }
   return isRead;
 }

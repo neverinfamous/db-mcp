@@ -6,6 +6,7 @@
  */
 
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
+import { isMap, isSet } from "node:util/types";
 import { setSafeOwnProp } from "../sqlite-helpers.js";
 
 // =============================================================================
@@ -126,10 +127,7 @@ export interface JsonNormalizationResult {
  */
 
 function isMapLike(value: unknown): value is Map<unknown, unknown> {
-  return (
-    value instanceof Map ||
-    Object.prototype.toString.call(value) === "[object Map]"
-  );
+  return value instanceof Map || isMap(value);
 }
 
 const FORBIDDEN_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -142,8 +140,9 @@ function copyAliasRecord(params: object): Record<string, unknown> {
     }
     return obj;
   }
-  for (const [key, value] of Object.entries(params)) {
-    setSafeOwnProp(obj, key, value);
+  for (const key in params) {
+    if (!Object.hasOwn(params, key)) continue;
+    setSafeOwnProp(obj, key, Reflect.get(params, key));
   }
   return obj;
 }
@@ -188,8 +187,20 @@ function applyExplicitAliases(
   aliasMap: Record<string, string>,
   moveAliases: boolean,
 ): void {
+  let hasAnyAlias = false;
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key) && Object.hasOwn(aliasMap, key)) {
+      hasAnyAlias = true;
+      break;
+    }
+  }
+  if (!hasAnyAlias) return;
+
   const presentPairs: [string, string][] = [];
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
+  for (const alias in aliasMap) {
+    if (!Object.hasOwn(aliasMap, alias)) continue;
+    const canonical = aliasMap[alias];
+    if (canonical === undefined) continue;
     if (shouldOverrideAlias(obj, alias, canonical)) {
       obj[canonical] = obj[alias];
     }
@@ -220,8 +231,8 @@ function applyExplicitAliases(
 }
 
 function normalizeSnakeCaseKeys(obj: Record<string, unknown>): void {
-  for (const key of Object.keys(obj)) {
-    if (!key.includes("_")) continue;
+  for (const key in obj) {
+    if (!Object.hasOwn(obj, key) || !key.includes("_")) continue;
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
@@ -247,7 +258,7 @@ function resolveAliasesInternal(
   }
   if (
     params instanceof Set ||
-    Object.prototype.toString.call(params) === "[object Set]" ||
+    isSet(params) ||
     ArrayBuffer.isView(params) ||
     params instanceof ArrayBuffer
   ) {

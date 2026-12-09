@@ -101,7 +101,8 @@ export function hasForbiddenKeyFast(
     return false;
   }
   let nextSeen = seen;
-  for (const key of Object.keys(val)) {
+  for (const key in val) {
+    if (!Object.hasOwn(val, key)) continue;
     const v: unknown = Reflect.get(val, key);
     if (v !== null && typeof v === "object") {
       nextSeen ??= new Set<object>([val]);

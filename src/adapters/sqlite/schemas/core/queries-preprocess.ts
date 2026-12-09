@@ -394,6 +394,10 @@ export const preprocessReadQueryInput = (rawVal: unknown): unknown => {
     }
   }
 
+  if (Array.isArray(safe["params"])) {
+    verifiedCodeModeBindParams.add(safe["params"]);
+  }
+
   return safe;
 };
 
@@ -411,6 +415,10 @@ export const preprocessWriteQueryInput = (rawVal: unknown): unknown => {
     "expectedVersion",
     CORE_EXPECTED_VERSION_ALIAS_KEYS,
   );
+
+  if (Array.isArray(safe["params"])) {
+    verifiedCodeModeBindParams.add(safe["params"]);
+  }
 
   return safe;
 };

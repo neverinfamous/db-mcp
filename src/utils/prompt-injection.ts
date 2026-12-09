@@ -95,22 +95,140 @@ function redactMarkdownRefs(input: string): string {
   return out;
 }
 
+const DANGEROUS_ANGLE_TAGS: ReadonlySet<string> = new Set([
+  "system",
+  "script",
+  "instructions",
+  "tool_call",
+  "function_call",
+  "invoke",
+  "thought",
+  "ant_thinking",
+  "rule",
+  "agent_rules",
+  "user",
+  "assistant",
+  "message",
+  "role",
+  "prompt",
+  "query",
+  "context",
+  "turn",
+  "history",
+  "document",
+  "file",
+  "database_output",
+  "untrusted_remote_content",
+  "img",
+  "image",
+  "picture",
+  "iframe",
+  "object",
+  "embed",
+  "form",
+  "audio",
+  "video",
+  "source",
+  "track",
+  "link",
+  "meta",
+  "style",
+  "base",
+  "body",
+  "table",
+  "svg",
+  "math",
+  "http",
+  "https",
+  "div",
+  "span",
+  "p",
+  "a",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+
+function isTagIdentChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 48 && code <= 57) || // 0-9
+    code === 95 // _
+  );
+}
+
+function isAsciiWhitespace(code: number): boolean {
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 12 ||
+    code === 11
+  );
+}
+
+function matchesDangerousTag(lowerIdent: string): boolean {
+  if (lowerIdent.length === 0) return false;
+  if (DANGEROUS_ANGLE_TAGS.has(lowerIdent)) return true;
+  const first = lowerIdent.charCodeAt(0);
+  if (first === 97 || first === 112) return true; // 'a' or 'p'
+  for (const tag of DANGEROUS_ANGLE_TAGS) {
+    if (lowerIdent.startsWith(tag)) return true;
+  }
+  return false;
+}
+
+function sanitizeAngleTags(value: string): string {
+  let out = "";
+  let cursor = 0;
+  const len = value.length;
+  while (cursor < len) {
+    const idx = value.indexOf("<", cursor);
+    if (idx === -1) {
+      out += value.slice(cursor);
+      break;
+    }
+    let pos = idx + 1;
+    let isClose = false;
+    if (pos < len && value.charCodeAt(pos) === 47) {
+      isClose = true;
+      pos++;
+    }
+    while (pos < len && isAsciiWhitespace(value.charCodeAt(pos))) {
+      pos++;
+    }
+    let identEnd = pos;
+    while (identEnd < len && isTagIdentChar(value.charCodeAt(identEnd))) {
+      identEnd++;
+    }
+    const lowerIdent =
+      identEnd > pos ? value.slice(pos, identEnd).toLowerCase() : "";
+    if (!matchesDangerousTag(lowerIdent)) {
+      out += value.slice(cursor, idx + 1);
+      cursor = idx + 1;
+      continue;
+    }
+    const gt = value.indexOf(">", pos);
+    const prefix = isClose ? "&lt;/" : "&lt;";
+    if (gt === -1) {
+      out += value.slice(cursor, idx) + prefix + value.slice(pos) + "&gt;";
+      break;
+    }
+    out += value.slice(cursor, idx) + prefix + value.slice(pos, gt) + "&gt;";
+    cursor = gt + 1;
+  }
+  return out;
+}
+
 export function sanitizeStringValue(value: string): string {
   let sanitized = value;
   if (sanitized.includes("<")) {
-    sanitized = sanitized.replace(
-      /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-      "&lt;$1$2&gt;",
-    );
-    if (sanitized.includes("</")) {
-      sanitized = sanitized.replace(
-        /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-        "&lt;/$1$2&gt;",
-      );
-    }
-    if (sanitized.includes("://")) {
-      sanitized = sanitized.replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
-    }
+    sanitized = sanitizeAngleTags(sanitized);
   }
   if (sanitized.includes("[")) {
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration

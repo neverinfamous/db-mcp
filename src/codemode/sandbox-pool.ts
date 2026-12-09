@@ -106,7 +106,27 @@ export class SandboxPool {
         }
         this.prewarmTimer = setImmediate(() => {
           this.prewarmTimer = null;
-          this.ensurePrewarmed();
+          if (
+            this.disposed ||
+            this.prewarmedQueue.length >= target ||
+            SandboxPool.cachedIvmLib === null
+          ) {
+            return;
+          }
+          try {
+            this.prewarmedQueue.push(
+              prewarmIsolatedVmSlot(
+                SandboxPool.cachedIvmLib,
+                this.sandboxOptions.memoryLimitMb,
+              ),
+            );
+          } catch {
+            // Prewarm failure is non-fatal; execution falls back to on-demand creation
+            return;
+          }
+          if (this.prewarmedQueue.length < target && !this.disposed) {
+            this.schedulePrewarm();
+          }
         });
         if (typeof this.prewarmTimer.unref === "function") {
           this.prewarmTimer.unref();

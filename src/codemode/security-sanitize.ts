@@ -219,8 +219,18 @@ function sanitizeStringResult(
   result: string,
   maxResultSize: number,
   computeBytes: boolean,
+  rawResultBytes?: number,
 ): { result: unknown; serializedBytes?: number } {
   const cleanStr = sanitizeCleanText(result);
+  if (
+    cleanStr === result &&
+    rawResultBytes !== undefined &&
+    rawResultBytes <= maxResultSize
+  ) {
+    return computeBytes
+      ? { result: cleanStr, serializedBytes: rawResultBytes }
+      : { result: cleanStr };
+  }
   if (!computeBytes && cleanStr.length * 6 + 2 <= maxResultSize) {
     return { result: cleanStr };
   }
@@ -257,7 +267,12 @@ export function sanitizeCodeModeResultCore(
   }
 
   if (typeof result === "string") {
-    return sanitizeStringResult(result, maxResultSize, computeBytes);
+    return sanitizeStringResult(
+      result,
+      maxResultSize,
+      computeBytes,
+      rawResultBytes,
+    );
   }
 
   try {

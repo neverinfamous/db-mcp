@@ -346,6 +346,8 @@ function isParsedJsonValue(val: unknown): val is JsonValue {
   );
 }
 
+const LONG_INT_RE = /\d{16}/;
+
 /**
  * Parse JSON from various storage formats
  */
@@ -361,20 +363,22 @@ export function parseJsonValue(value: unknown): JsonValue {
   }
   if (typeof value === "string") {
     try {
-      const parsed: unknown = JSON.parse(
-        value,
-        (_key: string, val: unknown, context?: { source?: string }) => {
-          if (
-            typeof val === "number" &&
-            context?.source !== undefined &&
-            /^-?\d+$/.test(context.source) &&
-            !Number.isSafeInteger(val)
-          ) {
-            return context.source;
-          }
-          return val;
-        },
-      );
+      const parsed: unknown = LONG_INT_RE.test(value)
+        ? JSON.parse(
+            value,
+            (_key: string, val: unknown, context?: { source?: string }) => {
+              if (
+                typeof val === "number" &&
+                context?.source !== undefined &&
+                /^-?\d+$/.test(context.source) &&
+                !Number.isSafeInteger(val)
+              ) {
+                return context.source;
+              }
+              return val;
+            },
+          )
+        : JSON.parse(value);
       return isParsedJsonValue(parsed) ? parsed : null;
     } catch {
       return value;

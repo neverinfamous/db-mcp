@@ -4,6 +4,7 @@
  * Common utilities shared between WASM (sql.js) and native (better-sqlite3) adapters.
  */
 
+import { isDate as isNodeDate } from "node:util/types";
 import type { SqliteOptions } from "./sqlite/types.js";
 import {
   isJsonbSupportedVersion,
@@ -37,10 +38,7 @@ export function runAsyncChunkLoop(step: () => Promise<boolean>): Promise<void> {
 }
 
 function isDate(value: unknown): value is Date {
-  return (
-    value instanceof Date ||
-    Object.prototype.toString.call(value) === "[object Date]"
-  );
+  return value instanceof Date || isNodeDate(value);
 }
 
 function isByteValues(data: unknown[]): data is number[] {
@@ -107,7 +105,7 @@ function stringifyParamObject(p: object): string {
 
 function normalizeObjectParamValue(p: object): unknown {
   if (Buffer.isBuffer(p)) {
-    return new Uint8Array(p);
+    return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
   }
   if (isArrayBuffer(p)) {
     return new Uint8Array(p);
@@ -131,8 +129,9 @@ function normalizeObjectParamValue(p: object): unknown {
   return stringifyParamObject(p);
 }
 
-function normalizeSingleParamValue(p: unknown): unknown {
+export function normalizeSingleParamValue(p: unknown): unknown {
   if (p === null || p === undefined) return null;
+  if (typeof p === "string") return p;
   if (typeof p === "boolean") return p ? 1 : 0;
   if (typeof p === "number") {
     if (!Number.isFinite(p)) {

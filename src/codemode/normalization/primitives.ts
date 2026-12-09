@@ -4,6 +4,7 @@
  * Shared guards, condition/whereClause polymorphism, and method alias defaults.
  */
 
+import { isMap, isSet } from "node:util/types";
 import {
   applyConditionPolymorphism,
   isBinaryOrDateValue,
@@ -39,21 +40,11 @@ export {
 export function isMapLikeValue(
   val: unknown,
 ): val is ReadonlyMap<unknown, unknown> {
-  return (
-    val !== null &&
-    typeof val === "object" &&
-    (val instanceof Map ||
-      Object.prototype.toString.call(val) === "[object Map]")
-  );
+  return val instanceof Map || isMap(val);
 }
 
 export function isSetLikeValue(val: unknown): val is ReadonlySet<unknown> {
-  return (
-    val !== null &&
-    typeof val === "object" &&
-    (val instanceof Set ||
-      Object.prototype.toString.call(val) === "[object Set]")
-  );
+  return val instanceof Set || isSet(val);
 }
 
 export function isUnknownArray(val: unknown): val is unknown[] {

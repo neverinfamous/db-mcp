@@ -113,25 +113,35 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight simple schema parse failed");
   }
 
+  const readPool = Array.from({ length: 64 }, () => ({
+    query: simpleReadPayload.query,
+    params: [...simpleReadPayload.params],
+  }));
+  const writePool = Array.from({ length: 64 }, () => ({
+    query: simpleWritePayload.query,
+    params: [...simpleWritePayload.params],
+  }));
+  let ringIdx = 0;
+
   await bench.compare(
     bench("ReadQueryValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        ReadQueryValidationSchema.parse(simpleReadPayload);
+        ReadQueryValidationSchema.parse(readPool[ringIdx++ & 63]);
       }
     }),
     bench("ReadQueryCodeModeValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        ReadQueryCodeModeValidationSchema.parse(simpleReadPayload);
+        ReadQueryCodeModeValidationSchema.parse(readPool[ringIdx++ & 63]);
       }
     }),
     bench("WriteQueryValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        WriteQueryValidationSchema.parse(simpleWritePayload);
+        WriteQueryValidationSchema.parse(writePool[ringIdx++ & 63]);
       }
     }),
     bench("WriteQueryCodeModeValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        WriteQueryCodeModeValidationSchema.parse(simpleWritePayload);
+        WriteQueryCodeModeValidationSchema.parse(writePool[ringIdx++ & 63]);
       }
     }),
     bench("ListTablesValidationSchema.parse({}) x50", () => {
@@ -206,12 +216,18 @@ test("Large Payload Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight batch insert schema parse failed");
   }
 
+  const batchPool = Array.from({ length: 16 }, () => ({
+    table: batchRowsPayload.table,
+    rows: batchRowsPayload.rows.map((r) => ({ ...r })),
+  }));
+  let batchIdx = 0;
+
   await bench.compare(
     bench("BatchInsertValidationSchema.parse(100 rows)", () => {
-      BatchInsertValidationSchema.parse(batchRowsPayload);
+      BatchInsertValidationSchema.parse(batchPool[batchIdx++ & 15]);
     }),
     bench("BatchInsertCodeModeValidationSchema.parse(100 rows)", () => {
-      BatchInsertCodeModeValidationSchema.parse(batchRowsPayload);
+      BatchInsertCodeModeValidationSchema.parse(batchPool[batchIdx++ & 15]);
     }),
     { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
   );

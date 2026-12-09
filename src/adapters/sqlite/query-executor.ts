@@ -19,7 +19,7 @@ import { ErrorCategory } from "../../utils/errors/categories.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
 import {
-  normalizeSqliteParams,
+  normalizeSingleParamValue,
   setSafeOwnProp,
 } from "../sqlite-helpers.js";
 import { redactString } from "../../utils/redaction.js";
@@ -182,20 +182,36 @@ function toSqlJsValue(val: unknown): SqlJsValue {
   return "";
 }
 
+function normalizeAndConvertToSqlJs(p: unknown): SqlJsValue {
+  if (p === null || p === undefined) return null;
+  if (typeof p === "string") return p;
+  if (typeof p === "boolean") return p ? 1 : 0;
+  if (typeof p === "number") {
+    return toSqlJsValue(normalizeSingleParamValue(p));
+  }
+  if (typeof p === "bigint") {
+    return toSqlJsValue(normalizeSingleParamValue(p));
+  }
+  if (p instanceof Uint8Array) return p;
+  return toSqlJsValue(normalizeSingleParamValue(p));
+}
+
 function toSqlJsParams(
   params?: unknown[] | Record<string, unknown>,
 ): SqlJsParams {
-  const normalized = normalizeSqliteParams(params);
-  if (normalized === undefined) return undefined;
-  if (Array.isArray(normalized)) {
-    return normalized.map(toSqlJsValue);
+  if (params === undefined) return undefined;
+  if (Array.isArray(params)) {
+    const out: SqlJsValue[] = new Array<SqlJsValue>(params.length);
+    for (let i = 0; i < params.length; i++) {
+      out[i] = normalizeAndConvertToSqlJs(params[i]);
+    }
+    return out;
   }
-  if (isRecord(normalized)) {
+  if (isRecord(params)) {
     const out: Record<string, SqlJsValue> = {};
-    for (const k in normalized) {
-      if (!Object.hasOwn(normalized, k)) continue;
-      const sqlVal = toSqlJsValue(normalized[k]);
-      setSafeOwnProp(out, k, sqlVal);
+    for (const k in params) {
+      if (!Object.hasOwn(params, k)) continue;
+      setSafeOwnProp(out, k, normalizeAndConvertToSqlJs(params[k]));
     }
     return out;
   }

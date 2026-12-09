@@ -2,17 +2,9 @@
  * Strict Runtime Type Guards & Blank-Override Helpers Extracted for Vector Helpers
  */
 
-import {
-  hasExtraContainerProperties,
-  isPlainZeroArgObject,
-} from "../../../../utils/type-guards.js";
+import { isAnyArrayBuffer, isMap, isSet } from "node:util/types";
+import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
 import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
-import {
-  isBigIntTypedArray,
-  isBinaryBufferOrView,
-  isNumericTypedArray,
-  isRawArrayBuffer,
-} from "./helpers-coercion.js";
 
 export const UNSAFE_OBJECT_KEYS = new Set([
   "__proto__",
@@ -22,12 +14,7 @@ export const UNSAFE_OBJECT_KEYS = new Set([
 
 /** Check if a value is a Set (including cross-realm Set instances). */
 export function isVectorSetInstance(val: unknown): val is Set<unknown> {
-  return (
-    val instanceof Set ||
-    (typeof val === "object" &&
-      val !== null &&
-      Object.prototype.toString.call(val) === "[object Set]")
-  );
+  return val instanceof Set || isSet(val);
 }
 
 /** Check if a value is any TypedArray, Buffer, DataView, ArrayBuffer, or SharedArrayBuffer. */
@@ -35,15 +22,7 @@ export function isVectorTypedArrayOrBinary(val: unknown): boolean {
   if (typeof val !== "object" || val === null) {
     return false;
   }
-  const tag = Object.prototype.toString.call(val);
-  return (
-    isRawArrayBuffer(val) ||
-    tag === "[object SharedArrayBuffer]" ||
-    isNumericTypedArray(val) ||
-    isBigIntTypedArray(val) ||
-    isBinaryBufferOrView(val) ||
-    ArrayBuffer.isView(val)
-  );
+  return ArrayBuffer.isView(val) || isAnyArrayBuffer(val);
 }
 
 export function isCleanMetadataBlob(val: unknown): boolean {
@@ -71,38 +50,35 @@ export function hasUnsafeContainerOwnKeys(
   if (Object.getOwnPropertySymbols(val).length > 0) {
     return true;
   }
-  if (hasExtraContainerProperties(val, allowArrayIndices)) {
-    return true;
-  }
   const ownNames = Object.getOwnPropertyNames(val);
-  if (ownNames.some((k) => UNSAFE_OBJECT_KEYS.has(k))) {
-    return true;
-  }
   if (!allowArrayIndices) {
     return ownNames.length > 0;
   }
-  const len = Array.isArray(val)
+  const allowLengthProp = Array.isArray(val);
+  const len = allowLengthProp
     ? val.length
     : "length" in val && typeof val.length === "number"
       ? val.length
       : 0;
-  const allowLengthProp = Array.isArray(val);
   for (const key of ownNames) {
-    if (allowLengthProp && key === "length") {
-      continue;
-    }
-    if (!isCanonicalArrayIndex(key, len)) {
-      return true;
-    }
+    if (UNSAFE_OBJECT_KEYS.has(key)) return true;
+    if (allowLengthProp && key === "length") continue;
+    if (!isCanonicalArrayIndex(key, len)) return true;
   }
   return false;
 }
 
 export function hasUnsafePlainObjectKeys(val: object): boolean {
-  return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
-  );
+  if (Object.getOwnPropertySymbols(val).length > 0) {
+    return true;
+  }
+  const ownNames = Object.getOwnPropertyNames(val);
+  for (const k of ownNames) {
+    if (UNSAFE_OBJECT_KEYS.has(k)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function hasBlankCanonicalOverride(
@@ -110,19 +86,23 @@ export function hasBlankCanonicalOverride(
   aliasMap: Record<string, string>,
 ): boolean {
   if (!isPlainZeroArgObject(val)) return false;
-  for (const alias in aliasMap) {
-    if (!Object.hasOwn(aliasMap, alias)) continue;
-    const canonical = aliasMap[alias];
+  for (const alias in val) {
+    if (!Object.hasOwn(val, alias) || val[alias] === undefined) continue;
+    const canonical = Object.hasOwn(aliasMap, alias)
+      ? aliasMap[alias]
+      : undefined;
     if (
       canonical !== undefined &&
       alias !== canonical &&
-      alias in val &&
-      val[alias] !== undefined &&
-      canonical in val &&
+      Object.hasOwn(val, canonical) &&
       isBlankIdentifierValue(val[canonical])
     ) {
       return true;
     }
   }
   return false;
+}
+
+export function isVectorMapInstance(val: unknown): val is Map<unknown, unknown> {
+  return val instanceof Map || isMap(val);
 }

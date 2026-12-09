@@ -20,26 +20,50 @@ import { SENSITIVE_KEY_REGEX } from "../redaction.js";
 export function sanitizeErrorMessage(msg: string): string {
   if (!msg || typeof msg !== "string") return msg;
 
-  return msg
-    .replace(
+  let out = msg;
+  if (out.includes("://")) {
+    out = out.replace(
       /(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]{1,32}:\/\/[^:\s/@]*:)[^@\s]+(@)/g,
       "$1<redacted_credential>$2",
-    )
-    .replace(/\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g, "<redacted_path>")
-    .replace(/[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g, "<redacted_path>")
-    .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g, "<redacted_path>")
-    .replace(
+    );
+  }
+  if (out.includes("\\\\")) {
+    out = out.replace(
+      /\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g,
+      "<redacted_path>",
+    );
+  }
+  if (out.includes(":\\")) {
+    out = out.replace(
+      /[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g,
+      "<redacted_path>",
+    );
+  }
+  if (out.includes("/") || out.includes("file:") || out.includes("sqlite:")) {
+    out = out.replace(
+      /(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g,
+      "<redacted_path>",
+    );
+  }
+  if (out.includes("=") && (out.includes("?") || out.includes("&"))) {
+    out = out.replace(
       /([?&](?:password|secret|key|token)=)[^&\s]+/gi,
       "$1<redacted_credential>",
-    )
-    .replace(
+    );
+  }
+  if (out.length >= 7) {
+    out = out.replace(
       /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi,
       "<redacted_credential>",
-    )
-    .replace(
+    );
+  }
+  if (out.includes("=") || out.includes(":")) {
+    out = out.replace(
       /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;}\]]+)/gi,
       "$1=<redacted_credential>",
     );
+  }
+  return out;
 }
 
 function sanitizeDetailsValue(
@@ -82,8 +106,10 @@ function sanitizeDetailsValue(
       return outArr;
     }
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
+    for (const k in value) {
+      if (!Object.hasOwn(value, k)) continue;
       if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      const v: unknown = Reflect.get(value, k);
       if (budget.remaining <= 0) {
         out["__truncated__"] = "[REDACTED_BUDGET]";
         break;
