@@ -291,22 +291,28 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
 test("ReadWriteLock Concurrent Burst", async ({ bench }) => {
   const lock = new ReadWriteLock();
   let counter = 0;
-  await lock.executeWrite(() => {
+  const initRelease = await lock.acquireWrite();
+  try {
     counter++;
-    return Promise.resolve();
-  });
+  } finally {
+    initRelease();
+  }
   if (counter !== 1) throw new Error("Pre-flight ReadWriteLock failed");
 
   await bench.compare(
+    bench("ReadWriteLock uncontended read", async () => {
+      const release = await lock.acquireRead();
+      release();
+    }),
     bench("ReadWriteLock 4x concurrent reads + 1x write", async () => {
       await Promise.all([
-        lock.executeRead(() => Promise.resolve(1)),
-        lock.executeRead(() => Promise.resolve(2)),
-        lock.executeRead(() => Promise.resolve(3)),
-        lock.executeRead(() => Promise.resolve(4)),
-        lock.executeWrite(() => {
+        lock.acquireRead().then((release) => release()),
+        lock.acquireRead().then((release) => release()),
+        lock.acquireRead().then((release) => release()),
+        lock.acquireRead().then((release) => release()),
+        lock.acquireWrite().then((release) => {
           counter++;
-          return Promise.resolve();
+          release();
         }),
       ]);
     }),
