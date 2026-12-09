@@ -141,6 +141,43 @@ export const UNSAFE_PATTERN = new RegExp(
   "i",
 );
 
+function isWordCharCode(c: number): boolean {
+  return (
+    (c >= 97 && c <= 122) ||
+    (c >= 65 && c <= 90) ||
+    (c >= 48 && c <= 57) ||
+    c === 95
+  );
+}
+
+/**
+ * Single-pass O(N) identifier scanner checking `UNSAFE_FUNCTIONS` without
+ * running a 28-branch alternation regex on every SQL query.
+ */
+export function findUnsafeFunctionName(sql: string): string | null {
+  const len = sql.length;
+  let i = 0;
+  while (i < len) {
+    if (!isWordCharCode(sql.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const start = i;
+    i++;
+    while (i < len && isWordCharCode(sql.charCodeAt(i))) {
+      i++;
+    }
+    const tokLen = i - start;
+    if (tokLen >= 4 && tokLen <= 24) {
+      const tok = sql.slice(start, i);
+      if (UNSAFE_FUNCTIONS.has(tok.toUpperCase())) {
+        return tok;
+      }
+    }
+  }
+  return null;
+}
+
 const SPATIALITE_DDL_EXTRA_FN_PATTERN =
   "(?:IMPORT|EXPORT)(?:SHP|DBF|DXF|GEOJSON2?|KML|GML|WFS|ZIPSHP|XLS)|(?:SQLPROC|STOREDPROC|STOREDVAR)_[A-Z0-9_]+";
 

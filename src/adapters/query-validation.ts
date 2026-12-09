@@ -12,7 +12,10 @@ import {
   trimSpacesAndSemicolons,
 } from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
-import { MUTATING_SPATIALITE_FN_PATTERN } from "./query-validation-constants.js";
+import {
+  MUTATING_SPATIALITE_FN_PATTERN,
+  findUnsafeFunctionName,
+} from "./query-validation-constants.js";
 import {
   scanSqlCommentsAndLiterals,
   type ScannedSqlStrings,
@@ -26,7 +29,6 @@ import {
   DDL_PATTERN,
   READ_ONLY_PRAGMA_CALL_PATTERN,
   MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN,
-  UNSAFE_PATTERN,
   UNSAFE_PREFIX_PATTERN,
   isSingleCreateTriggerStatement,
   extractMainStatementAfterWith,
@@ -309,12 +311,12 @@ export function validateQueryFromScan(
   }
 
   if (!skipPreValidatedReadOnly) {
+    const unsafeFn = findUnsafeFunctionName(strippedStringsOnly);
     const match =
-      UNSAFE_PATTERN.exec(strippedStringsOnly) ??
-      UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);
-    if (match) {
+      unsafeFn ?? UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly)?.[0];
+    if (match !== undefined && match !== null) {
       throw new ValidationError(
-        `Unsafe function call detected: ${match[0].toUpperCase()}`,
+        `Unsafe function call detected: ${match.toUpperCase()}`,
         "DB_DANGEROUS_PATTERN",
       );
     }

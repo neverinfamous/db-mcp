@@ -25,6 +25,7 @@ import {
   WRITE_MATCH_PATTERN,
   DDL_PATTERN,
   UNSAFE_PATTERN,
+  findUnsafeFunctionName,
 } from "./query-validation-constants.js";
 
 export {
@@ -368,7 +369,7 @@ function hasUnsafeOrBlockedSyntax(
     }
   }
   return (
-    UNSAFE_PATTERN.test(strippedStringsOnly) ||
+    findUnsafeFunctionName(strippedStringsOnly) !== null ||
     UNSAFE_PREFIX_PATTERN.test(strippedStringsOnly)
   );
 }
