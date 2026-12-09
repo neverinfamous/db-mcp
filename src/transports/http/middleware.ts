@@ -412,7 +412,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
     ...(store ? { store } : {}),
     skip: (req) =>
       (req.method === "GET" || req.method === "HEAD") &&
-      (req.path === "/health" || req.path === "/metrics"),
+      (req.path === "/health" ||
+        (req.path === "/metrics" &&
+          state.config.metricsExport === "prometheus")),
     handler: (_req, res, _next, options) => {
       if (store !== undefined) {
         metrics.recordRedisRateLimitExceeded();

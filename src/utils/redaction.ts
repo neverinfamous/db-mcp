@@ -5,7 +5,7 @@ const TOKEN_PREFIX_SOURCE =
   String.raw`(?:(?:sk-|Bearer\s+|ghp_|gho_|ghu_|ghs_|xox[bps]-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,}|(?:SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,})[^\s'",;)}\]]*)`;
 
 const KEY_VALUE_SOURCE =
-  String.raw`["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|credential|authorization|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s'",;)}\]]+)`;
+  String.raw`["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|credential|authorization|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]+(?:"|$)|'[^'\r\n]+(?:'|$)|[^\s'",;)}\]]+)`;
 
 export const SENSITIVE_KEY_PATTERN = new RegExp(
   `(?:${TOKEN_PREFIX_SOURCE}|${KEY_VALUE_SOURCE})`,

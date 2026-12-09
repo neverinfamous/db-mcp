@@ -215,7 +215,7 @@ describe("HTTP Auth, Host Validation, Rate Limit & Stdio /metrics", () => {
     process.env["NODE_ENV"] = "test";
     const app = express();
     try {
-      setupRateLimiting(createHttpState(app));
+      setupRateLimiting(createHttpState(app, { metricsExport: "prometheus" }));
     } finally {
       if (prevMax === undefined) delete process.env["MCP_RATE_LIMIT_MAX"];
       else process.env["MCP_RATE_LIMIT_MAX"] = prevMax;

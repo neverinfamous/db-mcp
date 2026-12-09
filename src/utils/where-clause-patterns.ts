@@ -303,3 +303,90 @@ export function hasBalancedParentheses(input: string): boolean {
   }
   return depth === 0 && inQuote === null;
 }
+
+function scanSingleQuotedLiteral(sql: string, start: number): number {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql[i] !== "'") {
+      i++;
+      continue;
+    }
+    if (i + 1 < sql.length && sql[i + 1] === "'") {
+      i += 2;
+      continue;
+    }
+    return i + 1;
+  }
+  return i;
+}
+
+function scanQuotedIdentifierCall(
+  sql: string,
+  start: number,
+): { nextIndex: number; replacement: string } {
+  const openChar = sql[start];
+  const closeChar = openChar === "[" ? "]" : openChar;
+  let j = start + 1;
+  let inner = "";
+  let closed = false;
+  while (j < sql.length) {
+    const c = sql[j];
+    if (c !== closeChar) {
+      inner += c;
+      j++;
+      continue;
+    }
+    if (closeChar !== "]" && j + 1 < sql.length && sql[j + 1] === closeChar) {
+      inner += closeChar;
+      j += 2;
+      continue;
+    }
+    closed = true;
+    j++;
+    break;
+  }
+  if (closed) {
+    let k = j;
+    while (
+      k < sql.length &&
+      (sql[k] === " " || sql[k] === "\t" || sql[k] === "\r" || sql[k] === "\n")
+    ) {
+      k++;
+    }
+    if (k < sql.length && sql[k] === "(") {
+      return { nextIndex: j, replacement: ` ${inner} ` };
+    }
+  }
+  return { nextIndex: j, replacement: sql.slice(start, j) };
+}
+
+/**
+ * Unquote SQLite quoted identifiers (`"fn"`, `` `fn` ``, `[fn]`) when immediately
+ * followed by `(` so blocklist function patterns cannot be bypassed via quoting.
+ * Preserves single-quoted string literals and non-call quoted column names.
+ */
+export function normalizeQuotedFunctionCalls(sql: string): string {
+  if (!sql.includes('"') && !sql.includes("`") && !sql.includes("[")) {
+    return sql;
+  }
+  const out: string[] = [];
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'") {
+      const next = scanSingleQuotedLiteral(sql, i);
+      out.push(sql.slice(i, next));
+      i = next;
+      continue;
+    }
+    if (ch === '"' || ch === "`" || ch === "[") {
+      const { nextIndex, replacement } = scanQuotedIdentifierCall(sql, i);
+      out.push(replacement);
+      i = nextIndex;
+      continue;
+    }
+    out.push(ch ?? "");
+    i++;
+  }
+  return out.join("");
+}
