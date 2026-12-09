@@ -47,15 +47,20 @@ async function readAndSanitizeResource(
   try {
     const content = await resource.handler(uriStr, context);
     const sanitizedContent = sanitizePromptInjection(content);
+    const serializedText =
+      typeof sanitizedContent === "string"
+        ? sanitizedContent
+        : JSON.stringify(sanitizedContent, null, 2);
+    metrics.recordResourceReadBytes(
+      resource.uri,
+      Buffer.byteLength(serializedText, "utf8"),
+    );
     return {
       contents: [
         {
           uri: uriStr,
           mimeType: resource.mimeType ?? "application/json",
-          text:
-            typeof sanitizedContent === "string"
-              ? sanitizedContent
-              : JSON.stringify(sanitizedContent, null, 2),
+          text: serializedText,
         },
       ],
     };

@@ -6,29 +6,40 @@
  * optional OpenTelemetry API integration.
  */
 
-import * as api from "@opentelemetry/api";
 import type { Database, Statement } from "better-sqlite3";
 import type { SystemDb } from "./system-db.js";
+import {
+  createOtelMetricsBundle,
+  type OtelMetricsBundle,
+} from "./otel-instruments.js";
 import {
   ToolMetric,
   ResourceMetric,
   CacheMetric,
+  RedisMetric,
+  HttpTrafficMetric,
   HttpErrorMetric,
 } from "./models.js";
 import type {
+  ErrorCategory,
   MetricSummary,
   ResourceMetricSummary,
   CacheMetricSummary,
+  RedisConnectionSource,
+  RedisMetricSummary,
+  HttpTrafficSummary,
+  ServerInfoMetadata,
 } from "./types.js";
 import { formatPrometheus } from "./prometheus.js";
 import {
   SYNC_BATCH_LIMIT,
-  flushToolSnapshots,
-  loadHistoricalSnapshots,
+  collectAndFlushToolSnapshots,
+  consumeTrackedLocalRequestKey,
   prepareAuditSyncStatement,
   readAuditLogWatermark,
   readAuditSyncBatch,
-  resolveHistoricalTokenSplit,
+  restoreHistoricalMetrics,
+  trackBoundedLocalRequestId,
 } from "./metrics-persistence.js";
 import { logger } from "../utils/logger/index.js";
 import { VERSION } from "../version.js";
@@ -39,7 +50,15 @@ export class MetricsRegistry {
   private tools = new Map<string, ToolMetric>();
   private resources = new Map<string, ResourceMetric>();
   private cache = new CacheMetric();
+  private redis = new RedisMetric();
+  private httpTraffic = new HttpTrafficMetric();
   private httpErrors = new HttpErrorMetric();
+  private serverInfo: ServerInfoMetadata = {
+    version: VERSION,
+    adapter: "none",
+    nodeVersion: process.version,
+    platform: process.platform,
+  };
   private systemDb: SystemDb | null = null;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
@@ -51,40 +70,10 @@ export class MetricsRegistry {
   private syncStmtDb: Database | null = null;
 
   // ── OTel instruments (no-ops when no MeterProvider is registered) ──
-  private readonly otelMeter: api.Meter;
-  private readonly otelRequestDuration: api.Histogram;
-  private readonly otelRequestCount: api.Counter;
-  private readonly otelTokenUsage: api.Counter;
+  private readonly otel: OtelMetricsBundle;
 
   constructor() {
-    this.otelMeter = api.metrics.getMeter("db-mcp", VERSION);
-
-    this.otelRequestDuration = this.otelMeter.createHistogram(
-      "gen_ai.server.request.duration",
-      {
-        description: "Duration of MCP tool calls in seconds",
-        unit: "s",
-        advice: {
-          explicitBucketBoundaries: [
-            0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 5, 10,
-          ],
-        },
-      },
-    );
-
-    this.otelRequestCount = this.otelMeter.createCounter(
-      "gen_ai.server.request.count",
-      {
-        description: "Total number of MCP tool calls",
-      },
-    );
-
-    this.otelTokenUsage = this.otelMeter.createCounter(
-      "gen_ai.server.token.usage",
-      {
-        description: "Total token usage across tool calls",
-      },
-    );
+    this.otel = createOtelMetricsBundle();
   }
 
   // ── SystemDb integration ──
@@ -118,60 +107,25 @@ export class MetricsRegistry {
 
   private loadHistorical(): void {
     if (!this.systemDb) return;
-    try {
-      const rows = loadHistoricalSnapshots(this.systemDb);
-      for (const row of rows) {
-        const metric = this.getOrCreateTool(row.tool);
-        metric.calls += row.max_calls;
-        metric.errors += row.max_errors;
-        const { inputTokens, outputTokens } = resolveHistoricalTokenSplit(row);
-        metric.inputTokens += inputTokens;
-        metric.outputTokens += outputTokens;
-        this.lastFlushedCalls.set(row.tool, row.max_calls);
-      }
-      logger.info(`Loaded historical metrics for ${String(rows.length)} tools`, {
-        module: "METRICS",
-      });
-    } catch (err) {
-      logger.warning("Failed to load historical metrics", {
-        module: "METRICS",
-        error: err instanceof Error ? err : new Error(String(err)),
-      });
-    }
+    restoreHistoricalMetrics(
+      this.systemDb,
+      (toolName) => this.getOrCreateTool(toolName),
+      this.lastFlushedCalls,
+    );
   }
 
   /**
    * Track request IDs (optionally scoped by tool name) already recorded
    * in-process so periodic audit_logs polling only imports external
-   * sibling-process calls. Handles shared Code Mode requestIds across multiple
-   * tools and repeated invocations of the same tool under one requestId.
+   * sibling-process calls.
    */
   trackLocalRequestId(requestId: string, toolName?: string): void {
-    const key =
-      toolName !== undefined ? `${requestId}\0${toolName}` : requestId;
-    const existing = this.localRequestIds.get(key);
-    if (existing !== undefined) {
-      this.localRequestIds.set(key, existing + 1);
-      return;
-    }
-    if (this.localRequestIds.size >= MetricsRegistry.MAX_LOCAL_REQUEST_IDS) {
-      const oldest = this.localRequestIds.keys().next();
-      if (!oldest.done) {
-        this.localRequestIds.delete(oldest.value);
-      }
-    }
-    this.localRequestIds.set(key, 1);
-  }
-
-  private consumeLocalRequestKey(key: string): boolean {
-    const count = this.localRequestIds.get(key);
-    if (count === undefined) return false;
-    if (count > 1) {
-      this.localRequestIds.set(key, count - 1);
-    } else {
-      this.localRequestIds.delete(key);
-    }
-    return true;
+    trackBoundedLocalRequestId(
+      this.localRequestIds,
+      MetricsRegistry.MAX_LOCAL_REQUEST_IDS,
+      requestId,
+      toolName,
+    );
   }
 
   /**
@@ -199,15 +153,16 @@ export class MetricsRegistry {
         this.lastAuditLogId = maxSeenId;
       }
       for (const row of rows) {
-        // Skip rows already recorded locally via recordToolCall()
         if (
-          this.consumeLocalRequestKey(`${row.requestId}\0${row.tool}`) ||
-          this.consumeLocalRequestKey(row.requestId)
+          consumeTrackedLocalRequestKey(
+            this.localRequestIds,
+            `${row.requestId}\0${row.tool}`,
+          ) ||
+          consumeTrackedLocalRequestKey(this.localRequestIds, row.requestId)
         ) {
           continue;
         }
         const metric = this.getOrCreateTool(row.tool);
-        // audit_logs.tokenEstimate stores output token estimates only
         metric.record(row.durationMs, row.success !== 0, 0, row.tokens);
       }
     } catch (err) {
@@ -222,11 +177,9 @@ export class MetricsRegistry {
     if (this.flushTimer) clearInterval(this.flushTimer);
     if (this.syncTimer) clearInterval(this.syncTimer);
 
-    // Poll for live deltas every second to support concurrent lazy processes
     this.syncTimer = setInterval(() => this.syncFromDb(), 1000);
     this.syncTimer.unref();
 
-    // Flush metrics every 5 minutes
     this.flushTimer = setInterval(
       () => {
         this.flushToDb();
@@ -238,19 +191,11 @@ export class MetricsRegistry {
 
   private flushToDb(): void {
     if (!this.systemDb) return;
-    const changed: { name: string; summary: MetricSummary }[] = [];
-    for (const [name, metric] of this.tools.entries()) {
-      if (metric.calls > 0 && this.lastFlushedCalls.get(name) !== metric.calls) {
-        changed.push({ name, summary: metric.getSummary() });
-      }
-    }
-    if (changed.length === 0) return;
-
-    if (flushToolSnapshots(this.systemDb, changed)) {
-      for (const { name, summary } of changed) {
-        this.lastFlushedCalls.set(name, summary.calls);
-      }
-    }
+    collectAndFlushToolSnapshots(
+      this.systemDb,
+      this.tools,
+      this.lastFlushedCalls,
+    );
   }
 
   close(): void {
@@ -273,12 +218,6 @@ export class MetricsRegistry {
 
   // ── Pre-registration (Datadog monotonic_diff compatibility) ──
 
-  /**
-   * Pre-register all known tool names at value 0.
-   * Required for Datadog's `send_monotonic_counter` to correctly calculate
-   * the first increment (without pre-registration, the first scrape shows 0
-   * and the second shows the real value, losing the initial delta).
-   */
   preRegisterTools(toolNames: string[]): void {
     for (const name of toolNames) {
       if (!this.tools.has(name)) {
@@ -290,7 +229,6 @@ export class MetricsRegistry {
     });
   }
 
-  /** Pre-register all known resource URIs at value 0. */
   preRegisterResources(uris: string[]): void {
     for (const uri of uris) {
       if (!this.resources.has(uri)) {
@@ -313,32 +251,13 @@ export class MetricsRegistry {
     return metric;
   }
 
-  private readonly otelAttrsByTool = new Map<
-    string,
-    {
-      readonly base: { readonly tool: string };
-      readonly input: { readonly tool: string; readonly "token.type": "input" };
-      readonly output: { readonly tool: string; readonly "token.type": "output" };
+  private getOrCreateResource(uri: string): ResourceMetric {
+    let metric = this.resources.get(uri);
+    if (!metric) {
+      metric = new ResourceMetric();
+      this.resources.set(uri, metric);
     }
-  >();
-
-  private getOtelAttrs(toolName: string): {
-    readonly base: { readonly tool: string };
-    readonly input: { readonly tool: string; readonly "token.type": "input" };
-    readonly output: { readonly tool: string; readonly "token.type": "output" };
-  } {
-    let entry = this.otelAttrsByTool.get(toolName);
-    if (entry === undefined) {
-      entry = {
-        base: { tool: toolName },
-        input: { tool: toolName, "token.type": "input" },
-        output: { tool: toolName, "token.type": "output" },
-      };
-      if (this.otelAttrsByTool.size < 512) {
-        this.otelAttrsByTool.set(toolName, entry);
-      }
-    }
-    return entry;
+    return metric;
   }
 
   recordToolCall(
@@ -347,29 +266,19 @@ export class MetricsRegistry {
     success: boolean,
     inputTokens = 0,
     outputTokens = 0,
+    errorCategory?: ErrorCategory,
   ): void {
     const metric = this.getOrCreateTool(toolName);
-    metric.record(durationMs, success, inputTokens, outputTokens);
-
-    // OTel dual-write (no-ops without a MeterProvider)
-    const attrs = this.getOtelAttrs(toolName);
-    this.otelRequestDuration.record(durationMs / 1000, attrs.base);
-    this.otelRequestCount.add(1, attrs.base);
-    if (inputTokens > 0) {
-      this.otelTokenUsage.add(inputTokens, attrs.input);
-    }
-    if (outputTokens > 0) {
-      this.otelTokenUsage.add(outputTokens, attrs.output);
-    }
+    metric.record(durationMs, success, inputTokens, outputTokens, errorCategory);
+    this.otel.recordToolCall(toolName, durationMs, inputTokens, outputTokens);
   }
 
   recordResourceRead(uri: string): void {
-    let metric = this.resources.get(uri);
-    if (!metric) {
-      metric = new ResourceMetric();
-      this.resources.set(uri, metric);
-    }
-    metric.record();
+    this.getOrCreateResource(uri).record();
+  }
+
+  recordResourceReadBytes(uri: string, bytes: number): void {
+    this.getOrCreateResource(uri).recordBytes(bytes);
   }
 
   recordCacheHit(): void {
@@ -388,8 +297,38 @@ export class MetricsRegistry {
     this.cache.setItems(count);
   }
 
+  recordRedisRateLimitExceeded(): void {
+    this.redis.recordRateLimitExceeded();
+  }
+
+  recordRedisFallbackToMemory(): void {
+    this.redis.recordFallbackToMemory();
+  }
+
+  setRedisConnected(source: RedisConnectionSource, connected: boolean): void {
+    this.redis.setConnected(source, connected);
+  }
+
+  recordRedisLuaEvalLatency(durationMs: number): void {
+    this.redis.recordLuaEvalLatency(durationMs);
+  }
+
+  recordHttpTraffic(rxBytes: number, txBytes: number): void {
+    this.httpTraffic.record(rxBytes, txBytes);
+  }
+
   recordHttpError(statusCode: number): void {
     this.httpErrors.record(statusCode);
+  }
+
+  /** Write-once adapter label transition ("none" -> "native" | "wasm") to prevent zombie series. */
+  setServerInfo(adapter: "native" | "wasm"): void {
+    if (this.serverInfo.adapter === "none") {
+      this.serverInfo = {
+        ...this.serverInfo,
+        adapter,
+      };
+    }
   }
 
   // ── Snapshot methods (used by prometheus.ts and sqlite://metrics resource) ──
@@ -414,8 +353,20 @@ export class MetricsRegistry {
     return this.cache.getSummary();
   }
 
+  getRedisSnapshot(): RedisMetricSummary {
+    return this.redis.getSummary();
+  }
+
+  getHttpTrafficSnapshot(): HttpTrafficSummary {
+    return this.httpTraffic.getSummary();
+  }
+
   getHttpErrorSnapshot(): Map<number, number> {
     return this.httpErrors.getSummary().byStatusCode;
+  }
+
+  getServerInfoSnapshot(): ServerInfoMetadata {
+    return { ...this.serverInfo };
   }
 
   /** JSON summary for the sqlite://metrics MCP resource. */
@@ -423,7 +374,10 @@ export class MetricsRegistry {
     tools: Record<string, MetricSummary>;
     resources: Record<string, ResourceMetricSummary>;
     cache: CacheMetricSummary;
+    redis: RedisMetricSummary;
+    httpTraffic: HttpTrafficSummary;
     httpErrors: Record<string, number>;
+    serverInfo: ServerInfoMetadata;
     timestamp: string;
   } {
     const toolsSummary: Record<string, MetricSummary> = {};
@@ -445,7 +399,10 @@ export class MetricsRegistry {
       tools: toolsSummary,
       resources: resourcesSummary,
       cache: this.cache.getSummary(),
+      redis: this.redis.getSummary(),
+      httpTraffic: this.httpTraffic.getSummary(),
       httpErrors: httpErrorsSummary,
+      serverInfo: this.getServerInfoSnapshot(),
       timestamp: new Date().toISOString(),
     };
   }

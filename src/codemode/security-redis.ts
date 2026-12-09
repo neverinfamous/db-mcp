@@ -1,9 +1,14 @@
+import { performance } from "node:perf_hooks";
+import { metrics } from "../observability/metrics.js";
 import { logger } from "../utils/logger/index.js";
 import { redactString } from "../utils/redaction.js";
 
 export interface LazyRedisClient {
   readonly isOpen: boolean;
-  on(event: "error", listener: (err: unknown) => void): unknown;
+  on(
+    event: "error" | "ready" | "end",
+    listener: (...args: unknown[]) => void,
+  ): unknown;
   incr(key: string): Promise<number>;
   pExpire(key: string, milliseconds: number): Promise<number | boolean>;
   pTTL?: (key: string) => Promise<number>;
@@ -36,7 +41,16 @@ export async function connectCodeModeRedisClient(
           retries >= 3 ? false : Math.min(retries * 200, 1000),
       },
     });
+    client.on("ready", () => {
+      if (!isClosed()) {
+        metrics.setRedisConnected("codemode", true);
+      }
+    });
+    client.on("end", () => {
+      metrics.setRedisConnected("codemode", false);
+    });
     client.on("error", (err: unknown) => {
+      metrics.setRedisConnected("codemode", false);
       logger.error("Redis client error in CodeModeSecurityManager", {
         module: "CODEMODE",
         error: toRedactedError(err),
@@ -46,15 +60,20 @@ export async function connectCodeModeRedisClient(
     try {
       await client.connect();
     } catch (connectErr: unknown) {
+      metrics.setRedisConnected("codemode", false);
       onClient(undefined);
       await Promise.resolve(client.disconnect?.()).catch(() => undefined);
       throw connectErr;
     }
     if (isClosed()) {
+      metrics.setRedisConnected("codemode", false);
       onClient(undefined);
       await client.quit().catch(() => client.disconnect?.());
+      return;
     }
+    metrics.setRedisConnected("codemode", client.isOpen);
   } catch (err: unknown) {
+    metrics.setRedisConnected("codemode", false);
     onClient(undefined);
     logger.error("Redis connection failed in CodeModeSecurityManager", {
       module: "CODEMODE",
@@ -71,10 +90,12 @@ export async function checkRedisRateLimitCount(
   const windowMs = 60000;
   const key = `codemode:rl:${clientId}`;
   if (typeof client.eval === "function") {
+    const start = performance.now();
     const rawCount = await client.eval(
       "local c = redis.call('INCR', KEYS[1]); if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end; return c",
       { keys: [key], arguments: [String(windowMs)] },
     );
+    metrics.recordRedisLuaEvalLatency(performance.now() - start);
     const parsedCount =
       typeof rawCount === "number" ? rawCount : Number(rawCount);
     if (!Number.isSafeInteger(parsedCount) || parsedCount < 1) {

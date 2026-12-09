@@ -8,6 +8,7 @@
 import type { Database, Statement } from "better-sqlite3";
 import { z } from "zod";
 import type { SystemDb } from "./system-db.js";
+import type { ToolMetric } from "./models.js";
 import type { MetricSummary } from "./types.js";
 import { logger } from "../utils/logger/index.js";
 
@@ -25,6 +26,7 @@ const HistoricalMetricRowSchema = z.object({
   max_tokens: z.number(),
   max_input_tokens: z.number().nullable(),
   max_output_tokens: z.number().nullable(),
+  max_total_duration_ms: z.number().nullable().optional(),
 });
 
 /** Per-row delta synced from `audit_logs` */
@@ -66,7 +68,8 @@ export function loadHistoricalSnapshots(
         MAX(errors) as max_errors,
         MAX(tokens) as max_tokens,
         MAX(inputTokens) as max_input_tokens,
-        MAX(outputTokens) as max_output_tokens
+        MAX(outputTokens) as max_output_tokens,
+        MAX(total_duration_ms) as max_total_duration_ms
       FROM metrics_snapshots
       GROUP BY tool
     `,
@@ -99,6 +102,75 @@ export function resolveHistoricalTokenSplit(row: HistoricalMetricRow): {
     inputTokens,
     outputTokens: row.max_tokens - inputTokens,
   };
+}
+
+/** Restore historical tool counters from `SystemDb` into a registry tool map. */
+export function restoreHistoricalMetrics(
+  systemDb: SystemDb,
+  getOrCreateTool: (toolName: string) => ToolMetric,
+  lastFlushedCalls: Map<string, number>,
+): void {
+  try {
+    const rows = loadHistoricalSnapshots(systemDb);
+    for (const row of rows) {
+      const metric = getOrCreateTool(row.tool);
+      metric.calls += row.max_calls;
+      metric.errors += row.max_errors;
+      const totalDuration = row.max_total_duration_ms ?? 0;
+      if (Number.isFinite(totalDuration) && totalDuration > 0) {
+        metric.totalDurationMs += totalDuration;
+      }
+      const { inputTokens, outputTokens } = resolveHistoricalTokenSplit(row);
+      metric.inputTokens += inputTokens;
+      metric.outputTokens += outputTokens;
+      lastFlushedCalls.set(row.tool, row.max_calls);
+    }
+    logger.info(`Loaded historical metrics for ${String(rows.length)} tools`, {
+      module: "METRICS",
+    });
+  } catch (err) {
+    logger.warning("Failed to load historical metrics", {
+      module: "METRICS",
+      error: err instanceof Error ? err : new Error(String(err)),
+    });
+  }
+}
+
+/** Track bounded in-process `(requestId, toolName)` ref-counts for `syncFromDb()` dedup. */
+export function trackBoundedLocalRequestId(
+  localRequestIds: Map<string, number>,
+  maxEntries: number,
+  requestId: string,
+  toolName?: string,
+): void {
+  const key = toolName !== undefined ? `${requestId}\0${toolName}` : requestId;
+  const existing = localRequestIds.get(key);
+  if (existing !== undefined) {
+    localRequestIds.set(key, existing + 1);
+    return;
+  }
+  if (localRequestIds.size >= maxEntries) {
+    const oldest = localRequestIds.keys().next();
+    if (!oldest.done) {
+      localRequestIds.delete(oldest.value);
+    }
+  }
+  localRequestIds.set(key, 1);
+}
+
+/** Decrement or remove a tracked local request key when observed during `syncFromDb()`. */
+export function consumeTrackedLocalRequestKey(
+  localRequestIds: Map<string, number>,
+  key: string,
+): boolean {
+  const count = localRequestIds.get(key);
+  if (count === undefined) return false;
+  if (count > 1) {
+    localRequestIds.set(key, count - 1);
+  } else {
+    localRequestIds.delete(key);
+  }
+  return true;
 }
 
 /** Prepare the bounded `audit_logs` sync query for reuse across polling ticks. */
@@ -151,8 +223,8 @@ export function flushToolSnapshots(
   try {
     const db = systemDb.getDb();
     const stmt = db.prepare(`
-      INSERT INTO metrics_snapshots (timestamp, tool, calls, errors, p50, p95, p99, tokens, inputTokens, outputTokens)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO metrics_snapshots (timestamp, tool, calls, errors, p50, p95, p99, tokens, inputTokens, outputTokens, total_duration_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const timestamp = new Date().toISOString();
     const transaction = db.transaction(() => {
@@ -168,6 +240,7 @@ export function flushToolSnapshots(
           summary.tokens,
           summary.inputTokens,
           summary.outputTokens,
+          summary.totalDurationMs,
         );
       }
     });
@@ -179,5 +252,26 @@ export function flushToolSnapshots(
       error: err instanceof Error ? err : new Error(String(err)),
     });
     return false;
+  }
+}
+
+/** Collect tools with new calls since the last flush and persist them to `SystemDb`. */
+export function collectAndFlushToolSnapshots(
+  systemDb: SystemDb,
+  tools: ReadonlyMap<string, ToolMetric>,
+  lastFlushedCalls: Map<string, number>,
+): void {
+  const changed: { name: string; summary: MetricSummary }[] = [];
+  for (const [name, metric] of tools.entries()) {
+    if (metric.calls > 0 && lastFlushedCalls.get(name) !== metric.calls) {
+      changed.push({ name, summary: metric.getSummary() });
+    }
+  }
+  if (changed.length === 0) return;
+
+  if (flushToolSnapshots(systemDb, changed)) {
+    for (const { name, summary } of changed) {
+      lastFlushedCalls.set(name, summary.calls);
+    }
   }
 }

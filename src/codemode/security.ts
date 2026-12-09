@@ -4,6 +4,7 @@
  * Input validation, rate limiting, and audit logging for code execution.
  */
 
+import { metrics } from "../observability/metrics.js";
 import { logger } from "../utils/logger/index.js";
 import {
   DEFAULT_SECURITY_CONFIG,
@@ -198,17 +199,24 @@ export class CodeModeSecurityManager {
     this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
-        return await checkRedisRateLimitCount(
+        const allowed = await checkRedisRateLimitCount(
           this.redisClient,
           clientId,
           this.config.maxExecutionsPerMinute,
         );
+        if (!allowed) {
+          metrics.recordRedisRateLimitExceeded();
+        }
+        return allowed;
       } catch (err: unknown) {
+        metrics.recordRedisFallbackToMemory();
         logger.error("Redis rate limit error, falling back to memory", {
           module: "CODEMODE",
           error: toRedactedError(err),
         });
       }
+    } else if (this.redisUrl !== undefined) {
+      metrics.recordRedisFallbackToMemory();
     }
 
     const now = Date.now();
@@ -237,6 +245,9 @@ export class CodeModeSecurityManager {
     }
 
     if (existing.count >= this.config.maxExecutionsPerMinute) {
+      if (this.redisUrl !== undefined) {
+        metrics.recordRedisRateLimitExceeded();
+      }
       // Move to end of map to maintain LRU order even when rate limited
       this.rateLimitMap.delete(clientId);
       this.rateLimitMap.set(clientId, existing);
@@ -409,6 +420,7 @@ export class CodeModeSecurityManager {
    */
   async close(): Promise<void> {
     this.closed = true;
+    metrics.setRedisConnected("codemode", false);
     if (this.cleanupTimer !== null) {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;

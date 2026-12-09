@@ -5,7 +5,10 @@
  * timeouts and reconnect retries, redacts errors, and cleans up cleanly.
  */
 
+import { performance } from "node:perf_hooks";
 import type { Options, Store } from "express-rate-limit";
+import type { RedisReply } from "rate-limit-redis";
+import { metrics } from "../../observability/metrics.js";
 import { logger } from "../../utils/logger/index.js";
 import { redactString } from "../../utils/redaction.js";
 
@@ -41,7 +44,16 @@ async function connectLazyRedisStore(
         retries >= 3 ? false : Math.min(retries * 200, 1000),
     },
   });
+  redisClient.on("ready", () => {
+    if (!state.isClosed()) {
+      metrics.setRedisConnected("http", true);
+    }
+  });
+  redisClient.on("end", () => {
+    metrics.setRedisConnected("http", false);
+  });
   redisClient.on("error", (err: unknown) => {
+    metrics.setRedisConnected("http", false);
     logger.error("Redis rate-limit client error", {
       module: "HTTP",
       error: new Error(
@@ -53,6 +65,7 @@ async function connectLazyRedisStore(
   try {
     await redisClient.connect();
   } catch (err: unknown) {
+    metrics.setRedisConnected("http", false);
     state.setClient(undefined);
     await Promise.resolve(redisClient.disconnect?.()).catch(() => undefined);
     const safeMsg = redactString(
@@ -65,12 +78,23 @@ async function connectLazyRedisStore(
     throw new Error(safeMsg, { cause: err });
   }
   if (state.isClosed()) {
+    metrics.setRedisConnected("http", false);
     state.setClient(undefined);
     await redisClient.quit().catch(() => redisClient.disconnect?.());
     throw new Error("Redis rate-limit store closed");
   }
+  metrics.setRedisConnected("http", redisClient.isOpen);
   const inner: Store = new RedisStore({
-    sendCommand: (...args: string[]) => redisClient.sendCommand(args),
+    sendCommand: async (...args: string[]): Promise<RedisReply> => {
+      const cmd = args[0]?.toUpperCase();
+      if (cmd === "EVAL" || cmd === "EVALSHA") {
+        const start = performance.now();
+        const reply = await redisClient.sendCommand<RedisReply>(args);
+        metrics.recordRedisLuaEvalLatency(performance.now() - start);
+        return reply;
+      }
+      return redisClient.sendCommand<RedisReply>(args);
+    },
   });
   state.onResolved(inner);
   const savedOptions = state.getSavedOptions();
@@ -172,6 +196,7 @@ export function createLazyRedisStore(redisUrl: string): {
 
   const cleanup = async (): Promise<void> => {
     closed = true;
+    metrics.setRedisConnected("http", false);
     const inflight = storePromise;
     if (inflight !== undefined) {
       try {

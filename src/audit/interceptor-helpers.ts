@@ -7,8 +7,17 @@
 
 import { performance } from "node:perf_hooks";
 import { isUint8Array } from "node:util/types";
-import { sanitizeErrorMessage } from "../utils/errors/format.js";
+import { InsufficientScopeError } from "../auth/errors.js";
+import { DbMcpError } from "../utils/errors/base.js";
+import {
+  formatHandlerError,
+  sanitizeErrorMessage,
+} from "../utils/errors/format.js";
 import { metrics } from "../observability/metrics.js";
+import {
+  ErrorCategory,
+  normalizeErrorCategory,
+} from "../observability/types.js";
 import {
   estimateJsonTokens,
   estimateTokens,
@@ -27,6 +36,28 @@ import { stripSqlComments } from "../utils/sql-comments.js";
 export interface ToolFailureResult {
   failed: boolean;
   error?: string;
+  category?: ErrorCategory;
+}
+
+/**
+ * Classify a thrown exception into a bounded canonical `ErrorCategory`.
+ * Checks `InsufficientScopeError` BEFORE `DbMcpError` because `OAuthError` sets
+ * base `category = "authentication"` while scope denials are authorization errors.
+ */
+export function classifyThrownError(err: unknown): ErrorCategory {
+  if (err instanceof InsufficientScopeError) {
+    return ErrorCategory.AUTHORIZATION;
+  }
+  if (err instanceof DbMcpError) {
+    return normalizeErrorCategory(err.category);
+  }
+  if (
+    err instanceof Error &&
+    (err.name === "TimeoutError" || /timed?\s*out/i.test(err.message))
+  ) {
+    return ErrorCategory.TIMEOUT;
+  }
+  return normalizeErrorCategory(formatHandlerError(err).category);
 }
 
 function parseJsonFailureFromText(text: string): ToolFailureResult | undefined {
@@ -53,7 +84,11 @@ function parseJsonFailureFromText(text: string): ToolFailureResult | undefined {
         typeof parsed["error"] === "string"
           ? sanitizeErrorMessage(parsed["error"])
           : "Tool execution failed";
-      return { failed: true, error: msg };
+      return {
+        failed: true,
+        error: msg,
+        category: normalizeErrorCategory(parsed["category"]),
+      };
     }
   } catch {
     // Non-JSON text content is valid; continue checking
@@ -96,7 +131,11 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
       typeof result["error"] === "string"
         ? sanitizeErrorMessage(result["error"])
         : "Tool execution failed";
-    return { failed: true, error: msg };
+    return {
+      failed: true,
+      error: msg,
+      category: normalizeErrorCategory(result["category"]),
+    };
   }
 
   // 2. MCP structuredContent `{ success: true | false, error? }`
@@ -107,7 +146,11 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
         typeof structured["error"] === "string"
           ? sanitizeErrorMessage(structured["error"])
           : "Tool execution failed";
-      return { failed: true, error: msg };
+      return {
+        failed: true,
+        error: msg,
+        category: normalizeErrorCategory(structured["category"]),
+      };
     }
     if (structured["success"] === true && result["isError"] !== true) {
       return { failed: false };
@@ -132,7 +175,13 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
         ? structured["error"]
         : undefined;
     const rawMsg = structuredError ?? textMessage ?? "Tool execution failed";
-    return { failed: true, error: sanitizeErrorMessage(rawMsg) };
+    return {
+      failed: true,
+      error: sanitizeErrorMessage(rawMsg),
+      category: isRecord(structured)
+        ? normalizeErrorCategory(structured["category"])
+        : ErrorCategory.INTERNAL,
+    };
   }
 
   return { failed: false };
@@ -227,15 +276,19 @@ export async function executeWithToolMetrics<T>(
   }
   let outputTokens = 0;
   let success = true;
+  let errorCategory: ErrorCategory | undefined;
   try {
     const result = await fn();
-    if (extractToolFailure(result).failed) {
+    const failure = extractToolFailure(result);
+    if (failure.failed) {
       success = false;
+      errorCategory = failure.category ?? ErrorCategory.INTERNAL;
     }
     outputTokens = estimateToolOutputTokens(result) ?? 0;
     return result;
   } catch (err) {
     success = false;
+    errorCategory = classifyThrownError(err);
     outputTokens = estimateThrownErrorTokens(err);
     throw err;
   } finally {
@@ -246,6 +299,7 @@ export async function executeWithToolMetrics<T>(
       success,
       inputTokens,
       outputTokens,
+      errorCategory,
     );
   }
 }

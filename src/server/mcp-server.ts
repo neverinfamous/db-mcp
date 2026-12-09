@@ -52,6 +52,22 @@ import {
   type ShutdownResources,
 } from "./mcp-server-shutdown.js";
 
+function hasNativeBackendProbe(
+  adapter: object,
+): adapter is { isNativeBackend: () => boolean } {
+  return (
+    "isNativeBackend" in adapter &&
+    typeof adapter.isNativeBackend === "function"
+  );
+}
+
+function isNativeDatabaseAdapter(adapter: DatabaseAdapter): boolean {
+  if (hasNativeBackendProbe(adapter)) {
+    return adapter.isNativeBackend();
+  }
+  return adapter.name.toLowerCase().includes("native");
+}
+
 /**
  * Main db-mcp server class
  *
@@ -193,6 +209,7 @@ export class DbMcpServer {
 
     await adapter.connect(config);
     this.adapters.set(adapterId, adapter);
+    metrics.setServerInfo(isNativeDatabaseAdapter(adapter) ? "native" : "wasm");
     wireAdapterRuntimeIntegrations(
       adapter,
       this.config.allowedIoRoots,

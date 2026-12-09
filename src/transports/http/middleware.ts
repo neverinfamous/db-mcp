@@ -14,6 +14,7 @@ import {
   DEFAULT_HSTS_MAX_AGE,
   type HttpTransportState,
 } from "./types.js";
+import { metrics } from "../../observability/metrics.js";
 import { logger } from "../../utils/logger/index.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { createLazyRedisStore } from "./redis-store.js";
@@ -413,6 +414,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
       (req.method === "GET" || req.method === "HEAD") &&
       (req.path === "/health" || req.path === "/metrics"),
     handler: (_req, res, _next, options) => {
+      if (store !== undefined) {
+        metrics.recordRedisRateLimitExceeded();
+      }
       res.status(options.statusCode).json({
         success: false,
         error: "Too Many Requests",

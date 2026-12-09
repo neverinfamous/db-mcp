@@ -96,7 +96,7 @@ db-mcp/
 │   ├── codemode/ (173 files)              # Sandboxed Code Mode runtime and SQLite API bridge
 │   ├── constants/ (33 files)              # Compiled and markdown server instructions and defaults
 │   ├── filtering/ (2 files)               # Dynamic tool-group filtering parser and registry
-│   ├── observability/ (8 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
+│   ├── observability/ (9 files)           # OpenTelemetry metrics, tracing, and telemetry exporters
 │   ├── server/ (27 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
@@ -129,7 +129,7 @@ db-mcp/
 │   ├── codemode/ (7 files)                # Code Mode sandbox isolation and bridge tests
 │   ├── e2e/ (59 files)                    # Playwright MCP protocol and HTTP transport E2E specs
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
-│   ├── observability/ (2 files)           # Telemetry and metrics unit tests
+│   ├── observability/ (3 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
 │   ├── security/ (17 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests

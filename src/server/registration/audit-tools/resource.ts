@@ -58,6 +58,10 @@ export function registerAuditResource(
         const redactedPayload = redactPayloadStrings(payload);
         const sanitizedPayload = sanitizePromptInjection(redactedPayload);
         const finalYamlStr = formatResourceYaml(sanitizedPayload);
+        metrics.recordResourceReadBytes(
+          "sqlite://audit",
+          Buffer.byteLength(finalYamlStr, "utf8"),
+        );
 
         return {
           contents: [

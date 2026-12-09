@@ -39,6 +39,10 @@ export function registerObservabilityResources(server: McpServer): void {
       metrics.recordResourceRead("sqlite://metrics");
       const summary = metrics.getSummary();
       const yamlText = formatResourceYaml(summary);
+      metrics.recordResourceReadBytes(
+        "sqlite://metrics",
+        Buffer.byteLength(yamlText, "utf8"),
+      );
 
       return {
         contents: [
