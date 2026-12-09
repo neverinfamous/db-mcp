@@ -92,6 +92,92 @@ export const MUTATING_SPATIALITE_FN_PATTERN = new RegExp(
   "i",
 );
 
+const MUTATING_SPATIALITE_FN_SET: ReadonlySet<string> = new Set(
+  MUTATING_SPATIALITE_FUNCTIONS.map((f) => f.toLowerCase()),
+);
+
+const MUTATING_SPATIALITE_LOWER_PREFIXES: readonly string[] = [
+  "topogeo",
+  "toponet",
+  "st_createtopogeo",
+  "st_inittopogeo",
+  "st_inittoponet",
+  "gpkgcreate",
+  "gpkgadd",
+  "gpkginsert",
+  "enablegpkg",
+  "disablegpkg",
+  "enabletinypoint",
+  "disabletinypoint",
+  "enablepause",
+  "disablepause",
+  "autofdo",
+  "autogpkg",
+  "recreateisometarefstriggers",
+  "recreaterastercoveragestriggers",
+  "recreatestylingtriggers",
+  "recreatetopotriggers",
+  "recreatevectorcoveragestriggers",
+  "se_autoregister",
+  "se_register",
+  "se_unregister",
+  "se_update",
+  "rl2_registermapconfiguration",
+  "rl2_reloadmapconfiguration",
+  "rl2_unregistermapconfiguration",
+  "wms_create",
+  "wms_register",
+  "wms_unregister",
+  "xb_create",
+  "xb_compress",
+  "xb_uncompress",
+  "xb_add",
+  "xb_set",
+  "xb_cacheflush",
+];
+
+/**
+ * Find the first mutating SpatiaLite function call in `strippedStringsOnly`
+ * by scanning identifiers immediately preceding `(` in O(K) without evaluating
+ * a ~75-branch alternation regex.
+ */
+export function findMutatingSpatialiteFunction(
+  strippedStringsOnly: string,
+): string | null {
+  let cursor = 0;
+  while (true) {
+    const parenIdx = strippedStringsOnly.indexOf("(", cursor);
+    if (parenIdx === -1) return null;
+    cursor = parenIdx + 1;
+    let end = parenIdx - 1;
+    while (end >= 0 && strippedStringsOnly.charCodeAt(end) <= 32) {
+      end--;
+    }
+    if (end < 0) continue;
+    const closeCh = strippedStringsOnly.charCodeAt(end);
+    if (closeCh === 34 || closeCh === 96 || closeCh === 93) {
+      end--;
+    }
+    if (end < 0) continue;
+    const identEnd = end + 1;
+    let start = identEnd;
+    while (start > 0 && isWordCharCode(strippedStringsOnly.charCodeAt(start - 1))) {
+      start--;
+    }
+    if (start === identEnd) continue;
+    const ident = strippedStringsOnly.slice(start, identEnd);
+    const lower = ident.toLowerCase();
+    if (MUTATING_SPATIALITE_FN_SET.has(lower)) {
+      return ident;
+    }
+    for (const prefix of MUTATING_SPATIALITE_LOWER_PREFIXES) {
+      if (lower.startsWith(prefix)) {
+        return ident;
+      }
+    }
+  }
+}
+
 export const UNSAFE_PREFIX_PATTERN = /\b(?:SQLPROC_|STOREDPROC_|STOREDVAR_)\w*\b/i;
 
 export const BLOCKED_PRAGMAS = new Set([

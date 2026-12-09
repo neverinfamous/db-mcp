@@ -13,7 +13,7 @@ import {
 } from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
 import {
-  MUTATING_SPATIALITE_FN_PATTERN,
+  findMutatingSpatialiteFunction,
   findUnsafeFunctionName,
 } from "./query-validation-constants.js";
 import {
@@ -194,7 +194,7 @@ function assertWriteQueryAllowed(
   const isDdlStmt = DDL_PATTERN.test(normalizedStmt);
   const hasMutatingSpatialiteFn =
     strippedStringsOnly.includes("(") &&
-    MUTATING_SPATIALITE_FN_PATTERN.test(strippedStringsOnly);
+    findMutatingSpatialiteFunction(strippedStringsOnly) !== null;
   if (!isDdlStmt && !isPragmaStmt && !hasMutatingSpatialiteFn) {
     return;
   }

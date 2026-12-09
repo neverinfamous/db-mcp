@@ -16,6 +16,7 @@ import {
   UNSAFE_FUNCTIONS,
   MUTATING_SPATIALITE_FUNCTIONS,
   MUTATING_SPATIALITE_FN_PATTERN,
+  findMutatingSpatialiteFunction,
   UNSAFE_PREFIX_PATTERN,
   BLOCKED_PRAGMAS,
   QUOTED_OR_UNQUOTED_SCHEMA,
@@ -32,6 +33,7 @@ export {
   UNSAFE_FUNCTIONS,
   MUTATING_SPATIALITE_FUNCTIONS,
   MUTATING_SPATIALITE_FN_PATTERN,
+  findMutatingSpatialiteFunction,
   UNSAFE_PREFIX_PATTERN,
   BLOCKED_PRAGMAS,
   PRAGMA_MATCH_PATTERN,
@@ -314,10 +316,10 @@ export function validateReadOnlySpatialFunctionsOnStripped(
   if (!strippedStringsOnly.includes("(")) {
     return;
   }
-  const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(strippedStringsOnly);
-  if (fnMatch?.[1] !== undefined) {
+  const fnName = findMutatingSpatialiteFunction(strippedStringsOnly);
+  if (fnName !== null) {
     throw new ValidationError(
-      `Read-only mode: mutating SpatiaLite function '${fnMatch[1]}' is not allowed in read-only queries`,
+      `Read-only mode: mutating SpatiaLite function '${fnName}' is not allowed in read-only queries`,
       "DB_READ_ONLY_VIOLATION",
     );
   }
