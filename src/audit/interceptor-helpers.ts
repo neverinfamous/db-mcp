@@ -60,6 +60,15 @@ export function classifyThrownError(err: unknown): ErrorCategory {
   return normalizeErrorCategory(formatHandlerError(err).category);
 }
 
+function buildFailureResult(
+  error: string,
+  rawCategory?: unknown,
+): ToolFailureResult {
+  return rawCategory !== undefined
+    ? { failed: true, error, category: normalizeErrorCategory(rawCategory) }
+    : { failed: true, error };
+}
+
 function parseJsonFailureFromText(text: string): ToolFailureResult | undefined {
   const openTag = "<database_output>";
   const closeTag = "</database_output>";
@@ -84,11 +93,7 @@ function parseJsonFailureFromText(text: string): ToolFailureResult | undefined {
         typeof parsed["error"] === "string"
           ? sanitizeErrorMessage(parsed["error"])
           : "Tool execution failed";
-      return {
-        failed: true,
-        error: msg,
-        category: normalizeErrorCategory(parsed["category"]),
-      };
+      return buildFailureResult(msg, parsed["category"]);
     }
   } catch {
     // Non-JSON text content is valid; continue checking
@@ -131,11 +136,7 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
       typeof result["error"] === "string"
         ? sanitizeErrorMessage(result["error"])
         : "Tool execution failed";
-    return {
-      failed: true,
-      error: msg,
-      category: normalizeErrorCategory(result["category"]),
-    };
+    return buildFailureResult(msg, result["category"]);
   }
 
   // 2. MCP structuredContent `{ success: true | false, error? }`
@@ -146,11 +147,7 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
         typeof structured["error"] === "string"
           ? sanitizeErrorMessage(structured["error"])
           : "Tool execution failed";
-      return {
-        failed: true,
-        error: msg,
-        category: normalizeErrorCategory(structured["category"]),
-      };
+      return buildFailureResult(msg, structured["category"]);
     }
     if (structured["success"] === true && result["isError"] !== true) {
       return { failed: false };
@@ -175,13 +172,10 @@ export function extractToolFailure(result: unknown): ToolFailureResult {
         ? structured["error"]
         : undefined;
     const rawMsg = structuredError ?? textMessage ?? "Tool execution failed";
-    return {
-      failed: true,
-      error: sanitizeErrorMessage(rawMsg),
-      category: isRecord(structured)
-        ? normalizeErrorCategory(structured["category"])
-        : ErrorCategory.INTERNAL,
-    };
+    return buildFailureResult(
+      sanitizeErrorMessage(rawMsg),
+      isRecord(structured) ? structured["category"] : undefined,
+    );
   }
 
   return { failed: false };
