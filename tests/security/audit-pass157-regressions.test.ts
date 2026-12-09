@@ -8,6 +8,7 @@ import type { Request, Response } from "express";
 import { CodeModeSandbox } from "../../src/codemode/sandbox.js";
 import { CodeModeSecurityManager } from "../../src/codemode/security.js";
 import { redactString } from "../../src/utils/redaction.js";
+import { sanitizeErrorMessage } from "../../src/utils/errors/format.js";
 import {
   sanitizeWhereClause,
   UnsafeWhereClauseError,
@@ -63,11 +64,15 @@ describe("Security Audit Pass 157 Regressions", () => {
       }
     });
 
-    it("redacts truncated unclosed quoted secret values in redactString", () => {
+    it("redacts truncated unclosed quoted secret values in redactString and sanitizeErrorMessage", () => {
       const truncated = '{"password":"super_secret_truncated_value';
       const out = redactString(truncated);
       expect(out).not.toContain("super_secret_truncated_value");
       expect(out).toContain("[REDACTED]");
+
+      const errOut = sanitizeErrorMessage("password='my-secret-value");
+      expect(errOut).not.toContain("my-secret-value");
+      expect(errOut).toContain("<redacted_credential>");
     });
   });
 
