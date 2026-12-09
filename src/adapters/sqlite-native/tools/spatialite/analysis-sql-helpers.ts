@@ -75,6 +75,38 @@ function buildDistanceAnalysisSql(opts: {
             ORDER BY distance, ${srcIdAlias}, ${tgtIdAlias}`;
 }
 
+function buildPointInPolygonSql(opts: {
+  sId: string;
+  tId: string;
+  srcTable: string;
+  tgtTable: string;
+  geomCol: string;
+  tgtGeomCol: string;
+  includeGeometry: boolean;
+  limit: number;
+}): string {
+  const { sId, tId, srcTable, tgtTable, geomCol, tgtGeomCol, includeGeometry, limit } = opts;
+  const notNull = `s.${geomCol} IS NOT NULL AND t.${tgtGeomCol} IS NOT NULL`;
+  if (!includeGeometry) {
+    return `SELECT
+              ${sId} as source_id, ${tId} as target_id
+            FROM ${srcTable} s, ${tgtTable} t
+            WHERE ${notNull} AND ST_Within(s.${geomCol}, t.${tgtGeomCol}) = 1
+            ORDER BY source_id, target_id LIMIT ${limit}`;
+  }
+  return `WITH top_pairs AS (
+            SELECT ${sId} as source_id, ${tId} as target_id,
+              s.${geomCol} as _src_geom, t.${tgtGeomCol} as _tgt_geom
+            FROM ${srcTable} s, ${tgtTable} t
+            WHERE ${notNull} AND ST_Within(s.${geomCol}, t.${tgtGeomCol}) = 1
+            ORDER BY source_id, target_id LIMIT ${limit}
+          )
+          SELECT source_id, target_id,
+            AsText(_src_geom) as source_geom, AsText(_tgt_geom) as target_geom
+          FROM top_pairs
+          ORDER BY source_id, target_id`;
+}
+
 export function buildSpatialAnalysisQuery(
   spec: AnalysisQuerySpec,
   srcIdExprFn: (alias: string) => string,
@@ -119,18 +151,17 @@ export function buildSpatialAnalysisQuery(
         limit,
       });
 
-    case "point_in_polygon": {
-      const sId = srcIdExprFn("s");
-      const tId = tgtIdExprFn("t");
-      const geomCols = includeGeometry
-        ? `, AsText(s.${geomCol}) as source_geom, AsText(t.${tgtGeomCol}) as target_geom`
-        : "";
-      return `SELECT
-              ${sId} as source_id, ${tId} as target_id${geomCols}
-            FROM ${srcTable} s, ${tgtTable} t
-            WHERE ST_Within(s.${geomCol}, t.${tgtGeomCol}) = 1
-            ORDER BY source_id, target_id LIMIT ${limit}`;
-    }
+    case "point_in_polygon":
+      return buildPointInPolygonSql({
+        sId: srcIdExprFn("s"),
+        tId: tgtIdExprFn("t"),
+        srcTable,
+        tgtTable,
+        geomCol,
+        tgtGeomCol,
+        includeGeometry,
+        limit,
+      });
 
     case "distance_matrix":
       return buildDistanceAnalysisSql({
