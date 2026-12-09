@@ -85,7 +85,7 @@ export function mergeDbstatOptionRecords(
     pruneRecordBlankStringGroups(normalized, stringGroups);
     for (const [k, v] of Object.entries(normalized)) {
       if (v === undefined) continue;
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
+      if (!Object.hasOwn(merged, k) || merged[k] === undefined || merged[k] === null) {
         defineProp(merged, k, v);
         continue;
       }

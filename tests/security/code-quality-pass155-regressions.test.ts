@@ -9,6 +9,7 @@ import { createUpsertTool } from "../../src/adapters/sqlite/tools/core/upsert.js
 import { applyDirectLiteralTableScope } from "../../src/adapters/sqlite/schemas/vector/direct-strict-guards.js";
 import { normalizeArrayParamMapping } from "../../src/codemode/normalization/array-mapping/index.js";
 import { normalizeVacuumDumpObjectArg } from "../../src/codemode/normalization/groups/admin/csv-attach-helpers.js";
+import { mergeDbstatOptionRecords } from "../../src/codemode/normalization/groups/admin/dbstat-conflict-helpers.js";
 import { createTestAdapter } from "../utils/test-adapter.js";
 import type { RequestContext } from "../../src/types/index.js";
 import type { SqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
@@ -171,5 +172,9 @@ describe("Code Quality Pass 155 Regressions", () => {
     });
     expect(Object.hasOwn(vacuumNormalized, "toString")).toBe(true);
     expect(vacuumNormalized["toString"]).toBe("custom-str");
+
+    const dbstatMerged = mergeDbstatOptionRecords([{ to_string: "a" }]);
+    expect(Object.hasOwn(dbstatMerged, "toString")).toBe(true);
+    expect(dbstatMerged["toString"]).toBe("a");
   });
 });
