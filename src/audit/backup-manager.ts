@@ -41,6 +41,7 @@ import {
 } from "./backup-capture.js";
 import { ConfigurationError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
+import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
 import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, listSnapshotFiles } from "./backup-storage.js";
 
 /**
@@ -194,10 +195,11 @@ export class BackupManager {
         target,
         requestId,
         adapter,
+        mapping.expectedType,
       );
     } catch (err) {
-      const message = redactString(
-        err instanceof Error ? err.message : String(err),
+      const message = sanitizeMessage(
+        redactString(err instanceof Error ? err.message : String(err)),
       );
       process.stderr.write(
         `[AUDIT-BACKUP] Snapshot failed for ${toolName}: ${message}\n`,
@@ -280,9 +282,10 @@ export class BackupManager {
     target: string,
     requestId: string,
     adapter: SnapshotQueryAdapter,
+    expectedType?: SnapshotObjectType,
   ): Promise<string | undefined> {
     if (toolName === "sqlite_backup") {
-      const safeTarget = redactString(target.replace(/[\r\n]+/g, " "));
+      const safeTarget = sanitizeMessage(redactString(target));
       return this.writeSnapshot(
         toolName,
         target,
@@ -291,8 +294,13 @@ export class BackupManager {
       );
     }
 
-    const expectedType = SNAPSHOT_TOOL_ARGS[toolName]?.expectedType;
-    const { ddl, objectType } = await buildDdl(target, adapter, expectedType);
+    const resolvedExpectedType =
+      expectedType ?? SNAPSHOT_TOOL_ARGS[toolName]?.expectedType;
+    const { ddl, objectType } = await buildDdl(
+      target,
+      adapter,
+      resolvedExpectedType,
+    );
     const [{ rowCount }, { data, dataSkipped, dataSkippedReason }] =
       await Promise.all([
         captureVolumeMetadata(target, adapter, objectType),
@@ -326,8 +334,8 @@ export class BackupManager {
       })
       .catch((err: unknown) => {
         writeFailed = true;
-        const msg = redactString(
-          err instanceof Error ? err.message : String(err),
+        const msg = sanitizeMessage(
+          redactString(err instanceof Error ? err.message : String(err)),
         );
         process.stderr.write(
           `[AUDIT-BACKUP] Snapshot write failed for ${filename}: ${msg}\n`,

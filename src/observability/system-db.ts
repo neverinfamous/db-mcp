@@ -27,6 +27,12 @@ export class SystemDb {
   }
 
   async init(): Promise<void> {
+    if (this.config.dbPath.trim() === "") {
+      throw new InternalError(
+        "SystemDb dbPath cannot be empty",
+        "SYSTEM_DB_INVALID_PATH",
+      );
+    }
     const encryptionKey = process.env["DB_ENCRYPTION_KEY"];
     try {
       let BetterSqlite3;
@@ -82,6 +88,7 @@ export class SystemDb {
     db.pragma("busy_timeout = 5000");
     db.pragma("journal_mode = WAL");
     db.pragma("synchronous = NORMAL");
+    db.pragma("foreign_keys = ON");
 
     const schemaVersion: unknown = db.pragma("user_version", { simple: true });
     if (

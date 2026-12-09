@@ -12,6 +12,7 @@
 import type { Database, Statement } from "better-sqlite3";
 import type { AuditConfig, AuditEntry } from "./types.js";
 import { redactRecord, redactString } from "../utils/redaction.js";
+import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
 import type { SystemDb } from "../observability/system-db.js";
 import { parseAuditEntries } from "./logger-rows.js";
 
@@ -239,8 +240,8 @@ export class AuditLogger {
         return true;
       } catch (err) {
         // Never throw — audit must not break tool execution
-        const message = redactString(
-          err instanceof Error ? err.message : String(err),
+        const message = sanitizeMessage(
+          redactString(err instanceof Error ? err.message : String(err)),
         );
         process.stderr.write(`[AUDIT] Write failed: ${message}\n`);
         // Re-queue the failed entries so they aren't lost, capped to bound heap growth
@@ -304,8 +305,8 @@ export class AuditLogger {
 
       return parseAuditEntries(rawRows);
     } catch (err: unknown) {
-      const message = redactString(
-        err instanceof Error ? err.message : String(err),
+      const message = sanitizeMessage(
+        redactString(err instanceof Error ? err.message : String(err)),
       );
       process.stderr.write(`[AUDIT] Read failed: ${message}\n`);
       throw err;
@@ -394,8 +395,8 @@ export class AuditLogger {
 
       return { entries, totalCount };
     } catch (err: unknown) {
-      const message = redactString(
-        err instanceof Error ? err.message : String(err),
+      const message = sanitizeMessage(
+        redactString(err instanceof Error ? err.message : String(err)),
       );
       process.stderr.write(`[AUDIT] Search failed: ${message}\n`);
       throw err;

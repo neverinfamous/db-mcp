@@ -12,6 +12,7 @@ import {
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
 import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   coerceNumberArray,
   isBinaryBufferOrView,
@@ -222,7 +223,7 @@ export function applyDirectLiteralTableScope(
   const out: Record<string, unknown> = {};
   for (const k in record) {
     if (!Object.hasOwn(record, k)) continue;
-    out[k] = record[k];
+    setSafeOwnProp(out, k, record[k]);
   }
   if (typeof out["schema"] === "string") {
     const rawSchemaTrimmed = out["schema"].trim();

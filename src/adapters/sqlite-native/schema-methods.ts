@@ -291,7 +291,7 @@ export async function getAllIndexes(
     return schemaManager.getAllIndexes();
   }
   // Fallback: direct query without caching
-  const db = adapter.getDatabase();
+  const db = adapter.peekDatabase();
   const rawIndexes = db
     .prepare(
       `WITH filtered_indexes AS (

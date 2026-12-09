@@ -157,6 +157,11 @@ function sanitizeArrayValue(
   try {
     let copy: unknown[] | undefined;
     for (let i = 0; i < arr.length; i++) {
+      if (budget.remaining <= 0) {
+        copy ??= arr.slice(0, i);
+        copy.push("[TRUNCATED_BUDGET]");
+        break;
+      }
       const origItem: unknown = arr[i];
       const sanitizedItem = sanitizePromptInjectionInner(
         origItem,
@@ -208,6 +213,11 @@ function sanitizeRecordValue(
     const record: Record<string, unknown> = isRecord(obj) ? obj : {};
     for (const key in record) {
       if (!Object.hasOwn(record, key)) continue;
+      if (budget.remaining <= 0) {
+        result ??= copyRecordPrefix(record, idx);
+        setSanitizedProp(result, "__truncated__", "[TRUNCATED_BUDGET]");
+        break;
+      }
       const origVal: unknown = record[key];
       const finalKey = sanitizeKey(key);
       const sanitizedVal = sanitizePromptInjectionInner(

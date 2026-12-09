@@ -145,9 +145,15 @@ function sanitizeContextValue(
   seen.set.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) =>
-        sanitizeContextValue(item, seen, root, depth + 1, budget),
-      );
+      const out: unknown[] = [];
+      for (const item of value) {
+        if (budget.remaining <= 0) {
+          out.push("[MaxNodes]");
+          break;
+        }
+        out.push(sanitizeContextValue(item, seen, root, depth + 1, budget));
+      }
+      return out;
     }
     return sanitizeContextRecord(value, seen, root, depth + 1, budget, false);
   } finally {
@@ -171,11 +177,16 @@ function sanitizeContextRecord(
     if (excludeTopLevelFormatKeys && excludedKeys?.has(key)) continue;
 
     result ??= {};
+    if (budget.remaining <= 0) {
+      setSafeOwnProperty(result, "__truncated__", "[MaxNodes]");
+      break;
+    }
     const value: unknown = Reflect.get(context, key);
     const isSensitive =
       SENSITIVE_KEYS.has(key) || SENSITIVE_KEY_SUBSTRING_RE.test(key);
 
     if (isSensitive && value !== undefined && value !== null) {
+      budget.remaining--;
       setSafeOwnProperty(result, key, "[REDACTED]");
     } else {
       setSafeOwnProperty(

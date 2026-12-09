@@ -271,7 +271,7 @@ const SPATIAL_CREATE_SAVEPOINT = "spatialite_create_table";
 
 function beginAtomicSpatialTx(adapter: NativeSqliteAdapter): boolean {
   try {
-    adapter.beginTransaction();
+    adapter.beginTransaction("IMMEDIATE");
     return false;
   } catch (e: unknown) {
     if (e instanceof Error && e.message.includes("within a transaction")) {

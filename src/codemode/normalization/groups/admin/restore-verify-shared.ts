@@ -166,7 +166,9 @@ export function normalizeRestoreVerifyObjectArg(
   }
 
   for (const [rawKey, camelKey, value] of snakeEntries) {
-    const existing = normalized[camelKey];
+    const existing = Object.hasOwn(normalized, camelKey)
+      ? normalized[camelKey]
+      : undefined;
     const isPath = pathKeys.has(camelKey);
     const isSkippable =
       value === undefined ||

@@ -316,6 +316,8 @@ export async function startServer(
         port,
       });
     } finally {
+      lastStartedHttpServer = undefined;
+      restoreListenIfIdle();
       if (prevRateLimit === undefined) {
         delete process.env["MCP_RATE_LIMIT_MAX"];
       } else {

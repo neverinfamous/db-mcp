@@ -202,7 +202,9 @@ function mergeTrailingArrayOptions(
     if (FORBIDDEN_PROTOTYPE_KEYS.has(key) || FORBIDDEN_PROTOTYPE_KEYS.has(camelKey)) {
       continue;
     }
-    const existing = result[camelKey];
+    const existing = Object.hasOwn(result, camelKey)
+      ? result[camelKey]
+      : undefined;
     const isExistingEmpty =
       existing === undefined ||
       existing === null ||
@@ -214,9 +216,13 @@ function mergeTrailingArrayOptions(
         (value instanceof RegExp ||
           Object.prototype.toString.call(value) === "[object RegExp]"));
     if (!shouldInclude) continue;
+    const existingRest = Object.hasOwn(restOptions, camelKey)
+      ? restOptions[camelKey]
+      : undefined;
     if (
-      restOptions[camelKey] === undefined ||
-      (restOptions[camelKey] === null && value !== null && value !== undefined) ||
+      !Object.hasOwn(restOptions, camelKey) ||
+      existingRest === undefined ||
+      (existingRest === null && value !== null && value !== undefined) ||
       (key === camelKey && value !== null && value !== undefined)
     ) {
       restOptions[camelKey] = value;

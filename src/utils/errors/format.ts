@@ -71,17 +71,29 @@ function sanitizeDetailsValue(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) =>
-        sanitizeDetailsValue(item, seen, depth + 1, budget),
-      );
+      const outArr: unknown[] = [];
+      for (const item of value) {
+        if (budget.remaining <= 0) {
+          outArr.push("[REDACTED_BUDGET]");
+          break;
+        }
+        outArr.push(sanitizeDetailsValue(item, seen, depth + 1, budget));
+      }
+      return outArr;
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
       if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-      out[k] =
-        SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null
-          ? "<redacted_credential>"
-          : sanitizeDetailsValue(v, seen, depth + 1, budget);
+      if (budget.remaining <= 0) {
+        out["__truncated__"] = "[REDACTED_BUDGET]";
+        break;
+      }
+      if (SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null) {
+        budget.remaining--;
+        out[k] = "<redacted_credential>";
+      } else {
+        out[k] = sanitizeDetailsValue(v, seen, depth + 1, budget);
+      }
     }
     return out;
   } finally {

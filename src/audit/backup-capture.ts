@@ -3,9 +3,10 @@ import type { SnapshotQueryAdapter } from "./backup-manager.js";
 import type { BackupConfig } from "./types.js";
 import { quoteSingleIdentifier } from "../utils/identifiers.js";
 import { redactString } from "../utils/redaction.js";
+import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
 
 function sanitizeStderrLabel(name: string): string {
-  return redactString(name.replace(/[\r\n]+/g, " "));
+  return sanitizeMessage(redactString(name));
 }
 
 function formatSqlValue(v: unknown): string {
@@ -69,7 +70,9 @@ export async function buildDdl(
       }
     }
   } catch (e) {
-    const msg = redactString(e instanceof Error ? e.message : String(e));
+    const msg = sanitizeMessage(
+      redactString(e instanceof Error ? e.message : String(e)),
+    );
     process.stderr.write(
       `[AUDIT-BACKUP] DDL capture failed for ${sanitizeStderrLabel(objectName)}: ${msg}\n`,
     );
@@ -185,7 +188,9 @@ export async function captureTableData(
       }
     }
   } catch (err: unknown) {
-    const msg = redactString(err instanceof Error ? err.message : String(err));
+    const msg = sanitizeMessage(
+      redactString(err instanceof Error ? err.message : String(err)),
+    );
     process.stderr.write(
       `[AUDIT-BACKUP] Data capture failed for ${sanitizeStderrLabel(tableName)}: ${msg}\n`,
     );

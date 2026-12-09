@@ -163,7 +163,9 @@ export async function fallBackDescribeTable(
     }
   }
   const countResult = await adapter.executeReadQuery(
-    `SELECT COUNT(*) as count FROM ${safeTable}`,
+    parts.length === 2 && parts[0] && parts[1]
+      ? `SELECT COUNT(*) as count FROM ${quoteIdentifier(parts[0])}.${quoteIdentifier(parts[1])}`
+      : `SELECT COUNT(*) as count FROM ${safeTable}`,
   );
   const rowCount = rowNumber(countResult.rows?.[0], "count");
 

@@ -195,16 +195,7 @@ function toSqlJsParams(
     for (const k in normalized) {
       if (!Object.hasOwn(normalized, k)) continue;
       const sqlVal = toSqlJsValue(normalized[k]);
-      if (k === "__proto__") {
-        Object.defineProperty(out, "__proto__", {
-          value: sqlVal,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      } else {
-        out[k] = sqlVal;
-      }
+      setSafeOwnProp(out, k, sqlVal);
     }
     return out;
   }

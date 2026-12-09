@@ -70,6 +70,7 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
         "user_version",
         "table_info(metrics_snapshots)",
@@ -90,6 +91,11 @@ describe("SystemDb", () => {
       );
     });
 
+    it("should reject blank dbPath fail-closed", async () => {
+      const blankDb = new SystemDb({ dbPath: "   " });
+      await expect(blankDb.init()).rejects.toThrow(/dbPath cannot be empty/i);
+    });
+
     it("skips DDL and column migration on warm opens when user_version is already >= 4", async () => {
       mockPragma.mockImplementation((sql: string) => {
         if (sql === "user_version") {
@@ -105,6 +111,7 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
       ]);
     });
@@ -228,6 +235,7 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
         "user_version",
         "table_info(metrics_snapshots)",
@@ -274,6 +282,7 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
         "user_version",
         "table_info(metrics_snapshots)",
