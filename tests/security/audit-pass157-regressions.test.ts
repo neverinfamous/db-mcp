@@ -73,6 +73,16 @@ describe("Security Audit Pass 157 Regressions", () => {
       const errOut = sanitizeErrorMessage("password='my-secret-value");
       expect(errOut).not.toContain("my-secret-value");
       expect(errOut).toContain("<redacted_credential>");
+
+      const multilineRedact = redactString('password="my_multiline_secret\nmore context');
+      expect(multilineRedact).not.toContain("my_multiline_secret");
+      expect(multilineRedact).toContain("[REDACTED]");
+      expect(multilineRedact).toContain("\nmore context");
+
+      const multilineErr = sanitizeErrorMessage("password='my_multiline_secret\nmore context");
+      expect(multilineErr).not.toContain("my_multiline_secret");
+      expect(multilineErr).toContain("<redacted_credential>");
+      expect(multilineErr).toContain("\nmore context");
     });
   });
 
