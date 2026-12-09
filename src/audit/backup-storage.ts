@@ -64,6 +64,16 @@ export async function readSnapshotFile(
   filename: string,
 ): Promise<SnapshotContent | null> {
   const filePath = join(snapshotDir, filename);
+  const linkStat = await lstat(filePath);
+  if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
+    return null;
+  }
+  if (
+    typeof linkStat.size === "number" &&
+    linkStat.size > MAX_SNAPSHOT_DECOMPRESSED_BYTES
+  ) {
+    return null;
+  }
   const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 
   let handle: Awaited<ReturnType<typeof open>>;
