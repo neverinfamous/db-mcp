@@ -575,6 +575,29 @@ describe("Introspection Tools - Schema Diff", () => {
       expect(nanRes.code).toBe("VALIDATION_ERROR");
       expect(nanRes.error ?? "").not.toMatch(/received symbol/i);
     });
+
+    it("should reject blank snapshot object names in Code Mode", async () => {
+      const blankTable = (await codeModeTools.get("sqlite_schema_diff")?.({
+        baseline: { tables: [{ name: "   " }] },
+        target: "current",
+      })) as { success: boolean; code?: string };
+      expect(blankTable.success).toBe(false);
+      expect(blankTable.code).toBe("VALIDATION_ERROR");
+
+      const blankCol = (await codeModeTools.get("sqlite_schema_diff")?.({
+        baseline: { tables: [{ name: "users", columns: [{ name: "  " }] }] },
+        target: "current",
+      })) as { success: boolean; code?: string };
+      expect(blankCol.success).toBe(false);
+      expect(blankCol.code).toBe("VALIDATION_ERROR");
+
+      const blankView = (await codeModeTools.get("sqlite_schema_diff")?.({
+        baseline: { views: [{ name: "", sql: "CREATE VIEW v AS SELECT 1" }] },
+        target: "current",
+      })) as { success: boolean; code?: string };
+      expect(blankView.success).toBe(false);
+      expect(blankView.code).toBe("VALIDATION_ERROR");
+    });
   });
 });
 

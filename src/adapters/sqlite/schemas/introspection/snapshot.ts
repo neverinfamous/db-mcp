@@ -205,6 +205,10 @@ export const normalizeSnapshotTrigger = (val: unknown): unknown => {
   return out;
 };
 
+export const NonEmptySnapshotNameSchema = z
+  .string()
+  .refine((val) => val.trim().length > 0, "Name cannot be empty");
+
 export const SchemaSnapshotShape = z
   .object({
     tables: z.preprocess(
@@ -215,7 +219,7 @@ export const SchemaSnapshotShape = z
             normalizeSnapshotTable,
             z
               .object({
-                name: z.string(),
+                name: NonEmptySnapshotNameSchema,
                 columnCount: z.preprocess(
                   coerceOptionalCount,
                   z.number().optional(),
@@ -231,7 +235,7 @@ export const SchemaSnapshotShape = z
                       z.preprocess(
                         normalizeSnapshotColumn,
                         z.object({
-                          name: z.string(),
+                          name: NonEmptySnapshotNameSchema,
                           type: z.string().optional().default("UNKNOWN"),
                           nullable: z.preprocess(
                             coerceBoolean,
@@ -259,7 +263,7 @@ export const SchemaSnapshotShape = z
         .array(
           z.preprocess(
             normalizeSnapshotView,
-            z.object({ name: z.string(), sql: z.string() }).strict(),
+            z.object({ name: NonEmptySnapshotNameSchema, sql: z.string() }).strict(),
           ),
         )
         .optional(),
@@ -272,8 +276,8 @@ export const SchemaSnapshotShape = z
             normalizeSnapshotIndex,
             z
               .object({
-                name: z.string(),
-                table: z.string(),
+                name: NonEmptySnapshotNameSchema,
+                table: NonEmptySnapshotNameSchema,
                 unique: z.preprocess(
                   coerceBoolean,
                   z.boolean().optional().default(false),
@@ -293,8 +297,8 @@ export const SchemaSnapshotShape = z
             normalizeSnapshotTrigger,
             z
               .object({
-                name: z.string(),
-                table: z.string(),
+                name: NonEmptySnapshotNameSchema,
+                table: NonEmptySnapshotNameSchema,
                 sql: z.string(),
               })
               .strict(),
