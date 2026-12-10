@@ -102,7 +102,7 @@ function hasDirtyNodeArray(
   try {
     for (let i = 0; i < val.length; i++) {
       if (
-        !Object.hasOwn(val, String(i)) ||
+        !(i in val) ||
         hasDirtyNodeInternal(val[i], allowContainers, mode, seen, nextDepth)
       ) {
         return true;
@@ -195,12 +195,12 @@ function hasDirtyNodeRecord(
       if (FORBIDDEN_SCHEMA_OWN_KEYS.has(k)) {
         return true;
       }
-      const { childMode, childDepth } = resolveChildModeAndDepth(
-        k,
-        allowContainers,
-        mode,
-        nextDepth,
-      );
+      const childMode: DirtyMode =
+        mode === "createTable" && isCreateDefaultKey(k, allowContainers)
+          ? "default"
+          : mode;
+      const childDepth =
+        childMode === "default" && mode !== "default" ? 0 : nextDepth;
       if (
         hasDirtyNodeInternal(
           val[k],

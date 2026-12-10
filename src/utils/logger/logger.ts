@@ -7,6 +7,7 @@
  * Example: [2025-12-18T01:30:00Z] [ERROR] [DB] [CONNECT_FAILED] Failed to connect {"host":"localhost"}
  */
 
+import os from "node:os";
 import type { LogLevel, LogModule, LogContext } from "./types.js";
 import { ModuleLogger } from "./module-logger.js";
 import { redactString } from "../redaction.js";
@@ -19,6 +20,8 @@ import {
 // =============================================================================
 // Severity Priority
 // =============================================================================
+
+const IS_LITTLE_ENDIAN = os.endianness() === "LE";
 
 /**
  * RFC 5424 severity priority (lower number = higher severity)
@@ -181,12 +184,21 @@ export class Logger {
     for (let i = 0; i < sanitizedInput.length; i++) {
       codes[i] = sanitizedInput.charCodeAt(i);
     }
-    const CHUNK_SIZE = 32_768;
-    let untaintedOutput = "";
-    for (let offset = 0; offset < codes.length; offset += CHUNK_SIZE) {
-      untaintedOutput += String.fromCharCode(
-        ...codes.subarray(offset, offset + CHUNK_SIZE),
-      );
+    let untaintedOutput: string;
+    if (IS_LITTLE_ENDIAN) {
+      untaintedOutput = Buffer.from(
+        codes.buffer,
+        codes.byteOffset,
+        codes.byteLength,
+      ).toString("utf16le");
+    } else {
+      const CHUNK_SIZE = 32_768;
+      untaintedOutput = "";
+      for (let offset = 0; offset < codes.length; offset += CHUNK_SIZE) {
+        untaintedOutput += String.fromCharCode(
+          ...codes.subarray(offset, offset + CHUNK_SIZE),
+        );
+      }
     }
     // Write to stderr (stdout reserved for MCP protocol messages)
     console.error(untaintedOutput);

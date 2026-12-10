@@ -124,12 +124,15 @@ export function buildSpatialAnalysisQuery(
   switch (analysisType) {
     case "spatial_extent":
       return `SELECT
-              MbrMinX(Extent(${geomCol})) as min_x,
-              MbrMinY(Extent(${geomCol})) as min_y,
-              MbrMaxX(Extent(${geomCol})) as max_x,
-              MbrMaxY(Extent(${geomCol})) as max_y,
-              COUNT(MbrMinX(${geomCol})) as feature_count
-            FROM ${srcTable}`;
+              MbrMinX(ext) as min_x,
+              MbrMinY(ext) as min_y,
+              MbrMaxX(ext) as max_x,
+              MbrMaxY(ext) as max_y,
+              feature_count
+            FROM (
+              SELECT Extent(${geomCol}) as ext, COUNT(MbrMinX(${geomCol})) as feature_count
+              FROM ${srcTable}
+            )`;
 
     case "nearest_neighbor":
       return buildDistanceAnalysisSql({

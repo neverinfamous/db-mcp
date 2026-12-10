@@ -104,7 +104,7 @@ test("WHERE Clause Validation", async ({ bench }) => {
         '"status" = \'active\' AND "created_at" > \'2025-01-01\' AND ("role" = \'admin\' OR "role" = \'moderator\') AND "deleted_at" IS NULL',
       );
     }),
-    bench("sanitizeWhereClause()", () => {
+    bench("sanitizeWhereClause(two conditions)", () => {
       sanitizeWhereClause("id = 1 AND active = 1");
     }),
     bench("sanitizeWhereClause(blocked — early rejection)", () => {

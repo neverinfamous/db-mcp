@@ -59,18 +59,21 @@ export function hasUnsafeContainerKeys(
   if (Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)) {
     return true;
   }
+  if (allowArrayIndices && Array.isArray(val)) {
+    const ownNames = Object.getOwnPropertyNames(val);
+    if (ownNames.length !== val.length + 1) return true;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val)) return true;
+    }
+    return false;
+  }
   const ownNames = Object.getOwnPropertyNames(val);
   if (!allowArrayIndices) {
     return ownNames.length > 0;
   }
-  const len = Array.isArray(val)
-    ? val.length
-    : "length" in val && typeof val.length === "number"
-      ? val.length
-      : 0;
-  const allowLength = Array.isArray(val);
+  const len =
+    "length" in val && typeof val.length === "number" ? val.length : 0;
   for (const key of ownNames) {
-    if (allowLength && key === "length") continue;
     if (!isCanonicalArrayIndex(key, len)) return true;
   }
   return false;
@@ -87,6 +90,29 @@ export interface DirectWalkOptions {
   allowBinaryHere?: boolean;
   insideMetadata?: boolean;
   seen?: WeakSet<object>;
+}
+
+function hasInvalidDirectArray(
+  val: readonly unknown[],
+  options: DirectWalkOptions,
+  seen: WeakSet<object>,
+): boolean {
+  if (hasUnsafeContainerKeys(val, true)) return true;
+  const childOptions: DirectWalkOptions = {
+    allowedBinaryKeys: options.allowedBinaryKeys,
+    insideMetadata: options.insideMetadata === true,
+    seen,
+  };
+  for (let i = 0; i < val.length; i++) {
+    if (!(i in val)) return true;
+    const item: unknown = val[i];
+    if (item !== null && typeof item === "object") {
+      if (hasInvalidDirectInputValue(item, childOptions)) return true;
+    } else if (typeof item === "symbol" || typeof item === "function") {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -125,20 +151,7 @@ export function hasInvalidDirectInputValue(
   seen.add(val);
   try {
     if (Array.isArray(val)) {
-      if (hasUnsafeContainerKeys(val, true)) return true;
-      for (let i = 0; i < val.length; i++) {
-        if (
-          !(i in val) ||
-          hasInvalidDirectInputValue(val[i], {
-            allowedBinaryKeys: options.allowedBinaryKeys,
-            insideMetadata: options.insideMetadata === true,
-            seen,
-          })
-        ) {
-          return true;
-        }
-      }
-      return false;
+      return hasInvalidDirectArray(val, options, seen);
     }
 
     if (!isPlainZeroArgObject(val) || hasUnsafePlainKeys(val)) {

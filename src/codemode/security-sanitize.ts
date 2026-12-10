@@ -168,6 +168,31 @@ function clonePrefixProps(
   return copy;
 }
 
+const MAX_KEY_CACHE_SIZE = 512;
+const keySanitizeCache = new Map<
+  string,
+  { readonly sanitizedKey: string; readonly isSensitive: boolean }
+>();
+
+function getSanitizedKeyMeta(key: string): {
+  readonly sanitizedKey: string;
+  readonly isSensitive: boolean;
+} {
+  const cached = keySanitizeCache.get(key);
+  if (cached !== undefined) return cached;
+  const sanitizedKey = sanitizeKey(key);
+  const isSensitive =
+    SENSITIVE_KEY_REGEX.test(key) ||
+    (sanitizedKey !== key && SENSITIVE_KEY_REGEX.test(sanitizedKey));
+  const entry = { sanitizedKey, isSensitive };
+  if (keySanitizeCache.size >= MAX_KEY_CACHE_SIZE) {
+    const oldest = keySanitizeCache.keys().next().value;
+    if (oldest !== undefined) keySanitizeCache.delete(oldest);
+  }
+  keySanitizeCache.set(key, entry);
+  return entry;
+}
+
 function redactAndSanitizeRecord(
   record: Record<string, unknown>,
   depth: number,
@@ -185,10 +210,7 @@ function redactAndSanitizeRecord(
       break;
     }
     const origVal: unknown = record[key];
-    const sanitizedKey = sanitizeKey(key);
-    const isSensitive =
-      SENSITIVE_KEY_REGEX.test(key) ||
-      (sanitizedKey !== key && SENSITIVE_KEY_REGEX.test(sanitizedKey));
+    const { sanitizedKey, isSensitive } = getSanitizedKeyMeta(key);
     let nextVal: unknown;
     if (isSensitive) {
       budget.remaining--;
@@ -297,6 +319,10 @@ export function sanitizeCodeModeResultCore(
 
     if (serialized === undefined) {
       throw new InternalError("Not serializable");
+    }
+
+    if (!computeBytes && serialized.length * 3 <= maxResultSize) {
+      return { result: sanitizedResult };
     }
 
     const serializedBytes = Buffer.byteLength(serialized, "utf8");

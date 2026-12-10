@@ -147,6 +147,63 @@ function isWildcardColRef(
   );
 }
 
+async function resolveAnomalyColumnName(
+  adapter: SqliteAdapter,
+  rawTableInput: string,
+  resolvedTableName: string,
+  resolvedSchema: string | null | undefined,
+  safeTargetTable: string,
+  colByLower: ReadonlyMap<string, NonNullable<AnomalyTableInfo["columns"]>[number]>,
+  colRef: string,
+  isCodeMode: boolean,
+): Promise<{
+  canonical: string;
+  preloaded: NonNullable<AnomalyTableInfo["columns"]>[number] | undefined;
+}> {
+  const bareName = extractBareColumnName(
+    colRef,
+    resolvedTableName,
+    resolvedSchema ?? undefined,
+  );
+  const preloaded =
+    colByLower.size > 0
+      ? (colByLower.get(bareName.toLowerCase()) ??
+        colByLower.get(unquoteIdentifier(colRef).toLowerCase()))
+      : undefined;
+
+  if (preloaded !== undefined) {
+    const colType = (preloaded.type ?? "").toLowerCase();
+    if (!isNumericType(colType)) {
+      throw new ValidationError(
+        `Column '${colRef}' in table '${rawTableInput}' is not numeric (type: ${preloaded.type || "unknown"}). This operation requires a numeric column.`,
+        "VALIDATION_ERROR",
+        {
+          suggestion:
+            "Use numeric columns (INTEGER, REAL, FLOAT, etc.) for statistical analysis.",
+          details: {
+            resourceType: "column",
+            resourceName: colRef,
+            tableName: rawTableInput,
+            columnType: preloaded.type,
+          },
+        },
+      );
+    }
+    return { canonical: preloaded.name, preloaded };
+  }
+
+  const columnTarget = isCodeMode ? safeTargetTable : rawTableInput;
+  const resolvedCol = await validateColumnExists(
+    adapter,
+    columnTarget,
+    colRef,
+    isCodeMode,
+  );
+  await validateNumericColumn(adapter, columnTarget, colRef, isCodeMode);
+  const matched = colByLower.get(resolvedCol.toLowerCase());
+  return { canonical: matched ? matched.name : resolvedCol, preloaded: matched };
+}
+
 async function appendTargetAnomalyColumn(
   adapter: SqliteAdapter,
   rawTableInput: string,
@@ -154,6 +211,7 @@ async function appendTargetAnomalyColumn(
   resolvedSchema: string | null | undefined,
   safeTargetTable: string,
   tableInfo: AnomalyTableInfo,
+  colByLower: ReadonlyMap<string, NonNullable<AnomalyTableInfo["columns"]>[number]>,
   colRef: string,
   targetList: string[],
   seenLower: Set<string>,
@@ -172,18 +230,16 @@ async function appendTargetAnomalyColumn(
     return;
   }
 
-  const columnTarget = isCodeMode ? safeTargetTable : rawTableInput;
-  const resolvedCol = await validateColumnExists(
+  const { canonical, preloaded: matched } = await resolveAnomalyColumnName(
     adapter,
-    columnTarget,
+    rawTableInput,
+    resolvedTableName,
+    resolvedSchema,
+    safeTargetTable,
+    colByLower,
     colRef,
     isCodeMode,
   );
-  await validateNumericColumn(adapter, columnTarget, colRef, isCodeMode);
-  const matched = (tableInfo.columns ?? []).find(
-    (c) => c.name.toLowerCase() === resolvedCol.toLowerCase(),
-  );
-  const canonical = matched ? matched.name : resolvedCol;
   if (tableInfo.isFtsTable && (matched?.type ?? "").trim() === "") {
     const ftsNum = await adapter.executeReadQuery(
       `SELECT 1 FROM ${safeTargetTable} WHERE typeof(${quoteSingleIdentifier(canonical)}) IN ('integer', 'real') LIMIT 1`,
@@ -250,6 +306,13 @@ async function resolveExplicitAnomalyColumns(
   }
 
   const seenLower = new Set<string>();
+  const colByLower = new Map<
+    string,
+    NonNullable<AnomalyTableInfo["columns"]>[number]
+  >();
+  for (const c of tableInfo.columns ?? []) {
+    colByLower.set(c.name.toLowerCase(), c);
+  }
   const columnsToAnalyze: string[] = [];
   await colRefs.reduce<Promise<void>>(
     (chain, col) =>
@@ -261,6 +324,7 @@ async function resolveExplicitAnomalyColumns(
           resolvedSchema,
           safeTargetTable,
           tableInfo,
+          colByLower,
           col,
           columnsToAnalyze,
           seenLower,

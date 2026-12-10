@@ -18,7 +18,7 @@ const MAX_RPC_CALLS = 50;
 const MAX_RPC_ARG_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_RPC_ARG_BYTES = 10 * 1024 * 1024;
 const MAX_SANDBOX_ERROR_LENGTH = 16_384;
-let pendingIsolateDisposals = 0;
+let pendingIsolateDisposals = 0, isolateScriptSeq = 0;
 
 export { disposePrewarmedIsolate, type PrewarmedIsolate };
 
@@ -470,7 +470,7 @@ export async function executeIsolatedVm(
         undefined,
         options?.preTransformed ?? false,
       ),
-      { filename: `code-mode-${crypto.randomUUID()}.js` },
+      { filename: `code-mode-${String(++isolateScriptSeq)}.js` },
     );
     const parsed = parseIsolateResult(
       await runScriptWithWallTimeout(script, prepared.context, effectiveTimeout),

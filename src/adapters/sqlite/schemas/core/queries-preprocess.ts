@@ -34,6 +34,8 @@ import {
   nullToUndefined,
 } from "./queries-scalar-coercion.js";
 
+const READ_QUERY_OPTIONAL_STRIP_KEYS = ["cursor", "stream"] as const;
+
 export { INVALID_CORE_QUERY_INPUT, coerceBoolean, coerceNumber, nullToUndefined };
 
 /** Check for cyclic references, Symbol keys, or forbidden prototype-pollution own keys. */
@@ -52,6 +54,21 @@ export const hasUnsafeCodeModeGraph = (
   }
   if (hasForbiddenCoreOwnKeys(val)) {
     return true;
+  }
+  if (Array.isArray(val)) {
+    if (hasExtraContainerProperties(val, true)) {
+      return true;
+    }
+    seen.add(val);
+    let dirty = false;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val) || hasUnsafeCodeModeGraph(val[i], seen)) {
+        dirty = true;
+        break;
+      }
+    }
+    seen.delete(val);
+    return dirty;
   }
   if (isSetLike(val)) {
     if (hasExtraContainerProperties(val, false)) {
@@ -85,21 +102,6 @@ export const hasUnsafeCodeModeGraph = (
     }
     seen.delete(val);
     return false;
-  }
-  if (Array.isArray(val)) {
-    if (hasExtraContainerProperties(val, true)) {
-      return true;
-    }
-    seen.add(val);
-    let dirty = false;
-    for (let i = 0; i < val.length; i++) {
-      if (!(i in val) || hasUnsafeCodeModeGraph(val[i], seen)) {
-        dirty = true;
-        break;
-      }
-    }
-    seen.delete(val);
-    return dirty;
   }
   if (!isPlainZeroArgObject(val) || !isRecord(val)) {
     return false;
@@ -210,19 +212,6 @@ export const coerceBindParams = (val: unknown): unknown => {
   if (typeof val === "symbol" || typeof val === "function") {
     return INVALID_CORE_QUERY_INPUT;
   }
-  if (isSetLike(val)) {
-    if (
-      hasExtraContainerProperties(val, false) ||
-      hasForbiddenCoreOwnKeys(val) ||
-      hasUnsafeCodeModeGraph(val, new WeakSet())
-    ) {
-      return INVALID_CORE_QUERY_INPUT;
-    }
-    return Array.from(val);
-  }
-  if (isMapLike(val)) {
-    return extractSafeMapRecord(val);
-  }
   if (Array.isArray(val)) {
     if (verifiedCodeModeBindParams.has(val)) {
       return val;
@@ -235,6 +224,19 @@ export const coerceBindParams = (val: unknown): unknown => {
     }
     verifiedCodeModeBindParams.add(val);
     return val;
+  }
+  if (isSetLike(val)) {
+    if (
+      hasExtraContainerProperties(val, false) ||
+      hasForbiddenCoreOwnKeys(val) ||
+      hasUnsafeCodeModeGraph(val, new WeakSet())
+    ) {
+      return INVALID_CORE_QUERY_INPUT;
+    }
+    return Array.from(val);
+  }
+  if (isMapLike(val)) {
+    return extractSafeMapRecord(val);
   }
   if (ArrayBuffer.isView(val)) {
     if (
@@ -286,11 +288,11 @@ export const extractSafeCoreQueryRecord = (rawVal: unknown): unknown => {
   if (rawVal === null || typeof rawVal !== "object") {
     return rawVal;
   }
-  if (isMapLike(rawVal)) {
-    return extractSafeMapRecord(rawVal);
-  }
   if (isPlainZeroArgObject(rawVal)) {
     return copySafePlainRecord(rawVal);
+  }
+  if (isMapLike(rawVal)) {
+    return extractSafeMapRecord(rawVal);
   }
   return INVALID_CORE_QUERY_INPUT;
 };
@@ -386,7 +388,7 @@ export const preprocessReadQueryInput = (rawVal: unknown): unknown => {
   resolveOptionalAliasGroup(safe, "limit", CORE_LIMIT_ALIAS_KEYS);
   resolveOptionalAliasGroup(safe, "chunkSize", CORE_CHUNK_SIZE_ALIAS_KEYS);
 
-  for (const optKey of ["cursor", "stream"] as const) {
+  for (const optKey of READ_QUERY_OPTIONAL_STRIP_KEYS) {
     if (
       Object.hasOwn(safe, optKey) &&
       (safe[optKey] === null || safe[optKey] === undefined)

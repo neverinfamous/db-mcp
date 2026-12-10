@@ -19,9 +19,12 @@ export interface CompiledBlockedPattern {
   readonly requiresBracket: boolean;
   readonly requiresDot: boolean;
   readonly requiresParen: boolean;
+  readonly requiresPlus: boolean;
+  readonly requiresBacktick: boolean;
   readonly requiredToken: string | undefined;
   readonly requiredLowerToken: string | undefined;
   readonly requiredSubstr: string | undefined;
+  readonly requiredLowerAnyOf: readonly string[] | undefined;
 }
 
 interface PatternDelimiterInfo {
@@ -29,6 +32,8 @@ interface PatternDelimiterInfo {
   readonly hasTopLevelBracket: boolean;
   readonly hasTopLevelDot: boolean;
   readonly hasTopLevelParen: boolean;
+  readonly hasTopLevelPlus: boolean;
+  readonly hasTopLevelBacktick: boolean;
   readonly hasLookbehind: boolean;
 }
 
@@ -39,6 +44,8 @@ function analyzePatternDelimiters(src: string): PatternDelimiterInfo {
   let hasTopLevelBracket = false;
   let hasTopLevelDot = false;
   let hasTopLevelParen = false;
+  let hasTopLevelPlus = false;
+  let hasTopLevelBacktick = false;
 
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
@@ -49,6 +56,7 @@ function analyzePatternDelimiters(src: string): PatternDelimiterInfo {
         if (next === "[") hasTopLevelBracket = true;
         else if (next === ".") hasTopLevelDot = true;
         else if (next === "(") hasTopLevelParen = true;
+        else if (next === "+") hasTopLevelPlus = true;
       }
       i++;
       continue;
@@ -57,7 +65,9 @@ function analyzePatternDelimiters(src: string): PatternDelimiterInfo {
       if (ch === "]") inClass = false;
       continue;
     }
-    if (ch === "[") {
+    if (ch === "`" && depth === 0) {
+      hasTopLevelBacktick = true;
+    } else if (ch === "[") {
       inClass = true;
     } else if (ch === "(") {
       depth++;
@@ -72,6 +82,8 @@ function analyzePatternDelimiters(src: string): PatternDelimiterInfo {
     hasTopLevelBracket,
     hasTopLevelDot,
     hasTopLevelParen,
+    hasTopLevelPlus,
+    hasTopLevelBacktick,
     hasLookbehind: src.includes("(?<!"),
   };
 }
@@ -84,10 +96,15 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
     !d.hasTopLevelAlternation && d.hasTopLevelDot && !d.hasLookbehind;
   const requiresParen =
     !d.hasTopLevelAlternation && d.hasTopLevelParen && !d.hasLookbehind;
+  const requiresPlus =
+    !d.hasTopLevelAlternation && d.hasTopLevelPlus && !d.hasLookbehind;
+  const requiresBacktick =
+    !d.hasTopLevelAlternation && d.hasTopLevelBacktick && !d.hasLookbehind;
 
   let requiredToken: string | undefined;
   let requiredLowerToken: string | undefined;
   let requiredSubstr: string | undefined;
+  let requiredLowerAnyOf: readonly string[] | undefined;
 
   if (src === "(?<!\\.\\s*)\\bimport\\s*\\(") {
     requiredToken = "import";
@@ -119,6 +136,10 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
         } else if (src.includes("constructor")) {
           requiredSubstr = "constructor";
         }
+      } else if (src.includes("constructor") && src.includes("proto")) {
+        requiredLowerAnyOf = ["constructor", "proto"];
+      } else if (src.includes("constructor") && !src.includes("|")) {
+        requiredLowerAnyOf = ["constructor"];
       }
     }
   }
@@ -128,9 +149,12 @@ export function compileBlockedPattern(pattern: RegExp): CompiledBlockedPattern {
     requiresBracket,
     requiresDot,
     requiresParen,
+    requiresPlus,
+    requiresBacktick,
     requiredToken,
     requiredLowerToken,
     requiredSubstr,
+    requiredLowerAnyOf,
   };
 }
 
@@ -160,6 +184,8 @@ function getCompiledPlan(
       wordTokens.add(entry.requiredLowerToken);
     } else if (entry.requiredSubstr !== undefined) {
       substrTokens.add(entry.requiredSubstr);
+    } else if (entry.requiredLowerAnyOf !== undefined) {
+      for (const s of entry.requiredLowerAnyOf) substrTokens.add(s);
     } else {
       alwaysRun.push(entry);
     }
@@ -191,6 +217,8 @@ export function findFirstBlockedPattern(
   const hasBracket = strippedCode.includes("[");
   const hasDot = strippedCode.includes(".");
   const hasParen = strippedCode.includes("(");
+  const hasPlus = strippedCode.includes("+");
+  const hasBacktick = strippedCode.includes("`");
 
   const plan = getCompiledPlan(compiledPatterns);
   const candidates =
@@ -203,6 +231,8 @@ export function findFirstBlockedPattern(
     if (entry.requiresBracket && !hasBracket) continue;
     if (entry.requiresDot && !hasDot) continue;
     if (entry.requiresParen && !hasParen) continue;
+    if (entry.requiresPlus && !hasPlus) continue;
+    if (entry.requiresBacktick && !hasBacktick) continue;
     if (
       entry.requiredToken !== undefined &&
       !strippedCode.includes(entry.requiredToken)
@@ -220,6 +250,12 @@ export function findFirstBlockedPattern(
       !strippedCode.includes(entry.requiredSubstr)
     ) {
       continue;
+    }
+    if (entry.requiredLowerAnyOf !== undefined) {
+      const lc = (lowerCode ??= strippedCode.toLowerCase());
+      if (!entry.requiredLowerAnyOf.some((s) => lc.includes(s))) {
+        continue;
+      }
     }
     if (entry.pattern.test(strippedCode)) {
       return entry.pattern;

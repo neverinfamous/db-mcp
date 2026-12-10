@@ -101,6 +101,7 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
     }
 
     let writeCounter = 10_000;
+    const pointIds = [42, 317, 891, 1423, 1987] as const;
 
     await bench.compare(
       bench("native: parameterized point read (cached stmt) x25", async () => {
@@ -108,7 +109,7 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
         for (let i = 0; i < 25; i++) {
           const res = await nativeAdapter.executeReadQuery(
             "SELECT id, name, email FROM users WHERE id = ?",
-            [42],
+            [pointIds[i % pointIds.length]],
           );
           if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
         }
@@ -118,7 +119,7 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
         for (let i = 0; i < 25; i++) {
           const res = await memoryAdapter.executeReadQuery(
             "SELECT id, name, email FROM users WHERE id = ?",
-            [42],
+            [pointIds[i % pointIds.length]],
           );
           if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
         }
@@ -147,7 +148,7 @@ test("SQLite Query Execution (Native vs WASM)", async ({ bench }) => {
         for (let i = 0; i < 25; i++) {
           const res = await wasmAdapter.executeReadQuery(
             "SELECT id, name, email FROM users WHERE id = ?",
-            [42],
+            [pointIds[i % pointIds.length]],
           );
           if ((res.rows?.length ?? 0) !== 1) throw new Error("Expected 1 row");
         }
@@ -193,6 +194,9 @@ test("Schema Introspection & SchemaManager Cache", async ({ bench }) => {
       throw new Error("Pre-flight listTables() check failed");
     }
 
+    const describeTables = ["users", "orders"] as const;
+    await schemaManager.describeTable("orders");
+
     await bench.compare(
       bench("SchemaManager.listTables() (cache hit x25)", async () => {
         for (let i = 0; i < 25; i++) {
@@ -200,9 +204,9 @@ test("Schema Introspection & SchemaManager Cache", async ({ bench }) => {
           if (t.length < 2) throw new Error("Expected >= 2 tables");
         }
       }),
-      bench("SchemaManager.describeTable('users') (cache hit x25)", async () => {
+      bench("SchemaManager.describeTable('users'|'orders') (cache hit x25)", async () => {
         for (let i = 0; i < 25; i++) {
-          const d = await schemaManager.describeTable("users");
+          const d = await schemaManager.describeTable(describeTables[i & 1] ?? "users");
           if (!d.columns?.length) throw new Error("Expected columns");
         }
       }),
@@ -257,12 +261,15 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
       throw new Error("Pre-flight JSON query failed");
     }
 
+    const jsonIds = [1, 17, 42, 73, 99] as const;
+
     await bench.compare(
       bench("json_valid(payload) query x25", async () => {
         if (!adapter) return;
         for (let i = 0; i < 25; i++) {
           const r = await adapter.executeReadQuery(
-            "SELECT json_valid(payload) AS valid FROM docs WHERE id = 1",
+            "SELECT json_valid(payload) AS valid FROM docs WHERE id = ?",
+            [jsonIds[i % jsonIds.length]],
           );
           if (r.rows?.[0]?.["valid"] !== 1) throw new Error("Expected valid JSON");
         }
@@ -271,7 +278,8 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
         if (!adapter) return;
         for (let i = 0; i < 25; i++) {
           const r = await adapter.executeReadQuery(
-            "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = 1",
+            "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = ?",
+            [jsonIds[i % jsonIds.length]],
           );
           if (r.rows?.[0]?.["name"] !== "User1") throw new Error("Expected User1");
         }

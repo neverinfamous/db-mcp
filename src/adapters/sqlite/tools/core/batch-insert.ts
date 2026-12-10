@@ -164,35 +164,47 @@ interface BatchRowGroup {
   rows: Map<string, unknown>[];
 }
 
+interface BatchColumnMeta {
+  lower: string;
+  safeCol: string;
+}
+
 function normalizeBatchRow(
   row: Record<string, unknown>,
   table: string,
   schema: string,
   existingCols: Map<string, string>,
+  colMetaCache: Map<string, BatchColumnMeta>,
 ): {
   columnsLower: string[];
   safeColumns: string[];
   normalizedRow: Map<string, unknown>;
 } {
   const normalizedRow = new Map<string, unknown>();
-  const colMeta: { lower: string; safeCol: string }[] = [];
+  const colMeta: BatchColumnMeta[] = [];
   const seenLower = new Set<string>();
 
-  for (const k of Object.keys(row)) {
-    const safeCol = quoteWriteColumn(k, table, schema, existingCols);
-    const canonicalLower = unquoteIdentifier(safeCol).toLowerCase();
-    if (canonicalLower === "_version") {
-      throw new ValidationError(
-        "Cannot manually insert _version column. It is managed automatically by OCC triggers.",
-      );
+  for (const k in row) {
+    if (!Object.hasOwn(row, k)) continue;
+    let meta = colMetaCache.get(k);
+    if (meta === undefined) {
+      const safeCol = quoteWriteColumn(k, table, schema, existingCols);
+      const canonicalLower = unquoteIdentifier(safeCol).toLowerCase();
+      if (canonicalLower === "_version") {
+        throw new ValidationError(
+          "Cannot manually insert _version column. It is managed automatically by OCC triggers.",
+        );
+      }
+      meta = { lower: canonicalLower, safeCol };
+      colMetaCache.set(k, meta);
     }
     if (row[k] === undefined) continue;
-    if (seenLower.has(canonicalLower)) {
+    if (seenLower.has(meta.lower)) {
       throw new ValidationError(`Duplicate column '${k}' in batch insert row`);
     }
-    seenLower.add(canonicalLower);
-    normalizedRow.set(canonicalLower, row[k]);
-    colMeta.push({ lower: canonicalLower, safeCol });
+    seenLower.add(meta.lower);
+    normalizedRow.set(meta.lower, row[k]);
+    colMeta.push(meta);
   }
 
   if (colMeta.length === 0) {
@@ -214,14 +226,16 @@ function groupBatchInsertRows(
   existingCols: Map<string, string>,
 ): BatchRowGroup[] {
   const rowGroups = new Map<string, BatchRowGroup>();
+  const colMetaCache = new Map<string, BatchColumnMeta>();
   for (const row of rows) {
     const { columnsLower, safeColumns, normalizedRow } = normalizeBatchRow(
       row,
       table,
       schema,
       existingCols,
+      colMetaCache,
     );
-    const signature = JSON.stringify(columnsLower);
+    const signature = columnsLower.join("\0");
     let group = rowGroups.get(signature);
     if (!group) {
       group = { columnsLower, safeColumns, rows: [] };

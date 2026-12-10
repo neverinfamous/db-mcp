@@ -361,14 +361,16 @@ export class CodeModeSandbox {
       };
     }
 
-    const groupError = validateGroupNames(apiBindings);
-    if (groupError !== undefined) {
-      if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
-      return {
-        success: false,
-        error: groupError,
-        metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
-      };
+    if (!preTransformed) {
+      const groupError = validateGroupNames(apiBindings);
+      if (groupError !== undefined) {
+        if (prewarmed !== undefined) disposePrewarmedIsolate(prewarmed);
+        return {
+          success: false,
+          error: groupError,
+          metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+        };
+      }
     }
 
     let transformedCode: string | undefined;

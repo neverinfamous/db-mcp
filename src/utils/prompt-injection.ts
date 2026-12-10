@@ -53,7 +53,11 @@ function redactMarkdownRefs(input: string): string {
       break;
     }
     let nextBracket = closeMid + 1;
-    while (nextBracket < input.length && /\s/.test(input[nextBracket] ?? "")) {
+    while (nextBracket < input.length) {
+      const ch = input.charCodeAt(nextBracket);
+      if (!isAsciiWhitespace(ch) && (ch < 128 || !/\s/.test(input[nextBracket] ?? ""))) {
+        break;
+      }
       nextBracket++;
     }
     if (input[nextBracket] !== "[") {
@@ -172,12 +176,25 @@ function isAsciiWhitespace(code: number): boolean {
   );
 }
 
+const DANGEROUS_TAGS_BY_FIRST_CHAR: ReadonlyMap<number, readonly string[]> = (() => {
+  const map = new Map<number, string[]>();
+  for (const tag of DANGEROUS_ANGLE_TAGS) {
+    const code = tag.charCodeAt(0);
+    const list = map.get(code);
+    if (list !== undefined) list.push(tag);
+    else map.set(code, [tag]);
+  }
+  return map;
+})();
+
 function matchesDangerousTag(lowerIdent: string): boolean {
   if (lowerIdent.length === 0) return false;
   if (DANGEROUS_ANGLE_TAGS.has(lowerIdent)) return true;
   const first = lowerIdent.charCodeAt(0);
   if (first === 97 || first === 112) return true; // 'a' or 'p'
-  for (const tag of DANGEROUS_ANGLE_TAGS) {
+  const candidates = DANGEROUS_TAGS_BY_FIRST_CHAR.get(first);
+  if (candidates === undefined) return false;
+  for (const tag of candidates) {
     if (lowerIdent.startsWith(tag)) return true;
   }
   return false;

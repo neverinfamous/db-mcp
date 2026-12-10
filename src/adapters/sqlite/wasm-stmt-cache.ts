@@ -6,7 +6,12 @@ import type { BindParams, Database, Statement } from "sql.js";
 
 const MAX_WASM_STMT_CACHE = 64;
 
-const wasmStmtCache = new WeakMap<Database, Map<string, Statement>>();
+interface WasmDbCacheEntry {
+  stmts: Map<string, Statement>;
+  lastKey: string | undefined;
+}
+
+const wasmStmtCache = new WeakMap<Database, WasmDbCacheEntry>();
 const wasmLastRowIdStmtCache = new WeakMap<Database, Statement>();
 
 /**
@@ -16,14 +21,15 @@ const wasmLastRowIdStmtCache = new WeakMap<Database, Statement>();
 export function clearWasmStatementCache(db: Database): void {
   const cache = wasmStmtCache.get(db);
   if (cache !== undefined) {
-    for (const stmt of cache.values()) {
+    for (const stmt of cache.stmts.values()) {
       try {
         stmt.free();
       } catch {
         // Ignore already-freed statement
       }
     }
-    cache.clear();
+    cache.stmts.clear();
+    cache.lastKey = undefined;
   }
   const rowIdStmt = wasmLastRowIdStmtCache.get(db);
   if (rowIdStmt !== undefined) {
@@ -42,11 +48,13 @@ export function acquireWasmStatement(
   normalizedParams: BindParams | undefined,
 ): { stmt: Statement; cached: boolean } {
   let cache = wasmStmtCache.get(db);
-  const existing = cache?.get(sql);
+  const existing = cache?.stmts.get(sql);
   if (existing !== undefined && cache !== undefined) {
-    cache.delete(sql);
-    cache.set(sql, existing);
-    existing.reset();
+    if (cache.lastKey !== sql) {
+      cache.stmts.delete(sql);
+      cache.stmts.set(sql, existing);
+      cache.lastKey = sql;
+    }
     if (normalizedParams !== undefined) {
       existing.bind(normalizedParams);
     }
@@ -64,14 +72,14 @@ export function acquireWasmStatement(
     return { stmt, cached: false };
   }
   if (cache === undefined) {
-    cache = new Map();
+    cache = { stmts: new Map(), lastKey: undefined };
     wasmStmtCache.set(db, cache);
   }
-  if (cache.size >= MAX_WASM_STMT_CACHE) {
-    const oldestKey = cache.keys().next().value;
+  if (cache.stmts.size >= MAX_WASM_STMT_CACHE) {
+    const oldestKey = cache.stmts.keys().next().value;
     if (oldestKey !== undefined) {
-      const oldestStmt = cache.get(oldestKey);
-      cache.delete(oldestKey);
+      const oldestStmt = cache.stmts.get(oldestKey);
+      cache.stmts.delete(oldestKey);
       try {
         oldestStmt?.free();
       } catch {
@@ -79,7 +87,8 @@ export function acquireWasmStatement(
       }
     }
   }
-  cache.set(sql, stmt);
+  cache.stmts.set(sql, stmt);
+  cache.lastKey = sql;
   return { stmt, cached: true };
 }
 
@@ -92,7 +101,11 @@ export function releaseWasmStatement(
 ): void {
   if (!cached || threw) {
     if (cached) {
-      wasmStmtCache.get(db)?.delete(sql);
+      const entry = wasmStmtCache.get(db);
+      if (entry !== undefined) {
+        entry.stmts.delete(sql);
+        if (entry.lastKey === sql) entry.lastKey = undefined;
+      }
     }
     try {
       stmt.free();
@@ -104,7 +117,11 @@ export function releaseWasmStatement(
   try {
     stmt.reset();
   } catch {
-    wasmStmtCache.get(db)?.delete(sql);
+    const entry = wasmStmtCache.get(db);
+    if (entry !== undefined) {
+      entry.stmts.delete(sql);
+      if (entry.lastKey === sql) entry.lastKey = undefined;
+    }
     try {
       stmt.free();
     } catch {

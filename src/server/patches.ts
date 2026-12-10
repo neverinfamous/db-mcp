@@ -147,6 +147,7 @@ function wrapToolsListHandler(original: McpRequestHandler): McpRequestHandler {
     const authCtx = getAuthContext();
     if (
       authCtx &&
+      !hasAdminScope(authCtx.scopes) &&
       result !== null &&
       typeof result === "object" &&
       "tools" in result &&

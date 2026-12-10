@@ -15,14 +15,20 @@ export const UNSAFE_OBJECT_KEYS = new Set([
   "prototype",
 ]);
 
+function hasNonStandardProto(val: unknown): val is object {
+  if (typeof val !== "object" || val === null) return false;
+  const proto: unknown = Object.getPrototypeOf(val);
+  return proto !== Object.prototype && proto !== Array.prototype && proto !== null;
+}
+
 /** Check if a value is a Set (including cross-realm Set instances). */
 export function isVectorSetInstance(val: unknown): val is Set<unknown> {
-  return val instanceof Set || isSet(val);
+  return val instanceof Set || (hasNonStandardProto(val) && isSet(val));
 }
 
 /** Check if a value is any TypedArray, Buffer, DataView, ArrayBuffer, or SharedArrayBuffer. */
 export function isVectorTypedArrayOrBinary(val: unknown): boolean {
-  if (typeof val !== "object" || val === null) {
+  if (!hasNonStandardProto(val)) {
     return false;
   }
   return ArrayBuffer.isView(val) || isAnyArrayBuffer(val);
@@ -53,19 +59,23 @@ export function hasUnsafeContainerOwnKeys(
   if (Object.getOwnPropertySymbols(val).length > 0) {
     return true;
   }
+  if (allowArrayIndices && Array.isArray(val)) {
+    if (hasForbiddenOwnKey(val)) return true;
+    const ownNames = Object.getOwnPropertyNames(val);
+    if (ownNames.length !== val.length + 1) return true;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val)) return true;
+    }
+    return false;
+  }
   const ownNames = Object.getOwnPropertyNames(val);
   if (!allowArrayIndices) {
     return ownNames.length > 0;
   }
-  const allowLengthProp = Array.isArray(val);
-  const len = allowLengthProp
-    ? val.length
-    : "length" in val && typeof val.length === "number"
-      ? val.length
-      : 0;
+  const len =
+    "length" in val && typeof val.length === "number" ? val.length : 0;
   for (const key of ownNames) {
     if (UNSAFE_OBJECT_KEYS.has(key)) return true;
-    if (allowLengthProp && key === "length") continue;
     if (!isCanonicalArrayIndex(key, len)) return true;
   }
   return false;
@@ -100,5 +110,5 @@ export function hasBlankCanonicalOverride(
 }
 
 export function isVectorMapInstance(val: unknown): val is Map<unknown, unknown> {
-  return val instanceof Map || isMap(val);
+  return val instanceof Map || (hasNonStandardProto(val) && isMap(val));
 }

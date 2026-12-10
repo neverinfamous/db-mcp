@@ -100,6 +100,7 @@ test("Real Resource Handlers (sqlite://schema, tables, indexes, meta)", async ({
       }),
       bench("sqlite://schema handler (cold cache + YAML)", async () => {
         adapter.clearSchemaCache();
+        adapter.emit("schemaChanged");
         const res = await schemaRes.handler(schemaRes.uri, ctx);
         if (res === undefined) throw new Error("Expected schema resource");
       }),
@@ -140,10 +141,7 @@ test("Real Prompt Handlers & Tool Definition Assembly", async ({ bench }) => {
       { operation: "select", tables: "users", description: "active users" },
       ctx,
     );
-    const preOptimization = await optimizationPrompt.handler(
-      { table: "users" },
-      ctx,
-    );
+    const preOptimization = await optimizationPrompt.handler({}, ctx);
     if (
       preExplain === undefined ||
       preBuilder === undefined ||
@@ -170,7 +168,7 @@ test("Real Prompt Handlers & Tool Definition Assembly", async ({ bench }) => {
         if (res === undefined) throw new Error("Expected query builder prompt");
       }),
       bench("prompt: sqlite_optimization", async () => {
-        const res = await optimizationPrompt.handler({ table: "users" }, ctx);
+        const res = await optimizationPrompt.handler({}, ctx);
         if (res === undefined) throw new Error("Expected optimization prompt");
       }),
       bench("adapter.getToolDefinitions() (cached catalog) x500", () => {

@@ -307,6 +307,7 @@ export function applyCommonPragmas(
   }
   if (options.walMode) {
     executor.runPragma("journal_mode = WAL");
+    executor.runPragma("synchronous = NORMAL");
   }
   if (options.foreignKeys !== undefined) {
     executor.runPragma(`foreign_keys = ${options.foreignKeys ? "ON" : "OFF"}`);
@@ -343,6 +344,7 @@ export function autoEnableWal(
   if (filePath === ":memory:" || options?.walMode) return;
   try {
     executor.runPragma("journal_mode = WAL");
+    executor.runPragma("synchronous = NORMAL");
     log.info("Enabled WAL mode for better concurrency", {
       code: "SQLITE_WAL",
     });

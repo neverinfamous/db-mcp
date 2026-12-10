@@ -151,9 +151,10 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
         ListTablesValidationSchema.parse({});
       }
     }),
+    const describePayloads = [describePayload, { ...describePayload }];
     bench("DescribeTableValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
-        DescribeTableValidationSchema.parse(describePayload);
+        DescribeTableValidationSchema.parse(describePayloads[i & 1]);
       }
     }),
     { iterations: 1000, warmupIterations: 20, time: 100, warmupTime: 20 },
@@ -177,30 +178,36 @@ test("Complex Domain Schema Parsing (Real)", async ({ bench }) => {
     }
   }
 
+  const createTablePayloads = [createTablePayload, { ...createTablePayload }];
+  const createIndexPayloads = [createIndexPayload, { ...createIndexPayload }];
+  const ftsPayloads = [ftsPayload, { ...ftsPayload }];
+  const vectorPayloads = [vectorPayload, { ...vectorPayload }];
+  const geoNearbyPayloads = [geoNearbyPayload, { ...geoNearbyPayload }];
+
   await bench.compare(
     bench("CreateTableValidationSchema.parse(6 columns) x25", () => {
       for (let i = 0; i < 25; i++) {
-        CreateTableValidationSchema.parse(createTablePayload);
+        CreateTableValidationSchema.parse(createTablePayloads[i & 1]);
       }
     }),
     bench("CreateIndexValidationSchema.parse(2 columns) x25", () => {
       for (let i = 0; i < 25; i++) {
-        CreateIndexValidationSchema.parse(createIndexPayload);
+        CreateIndexValidationSchema.parse(createIndexPayloads[i & 1]);
       }
     }),
     bench("FtsSearchValidationSchema.parse() x25", () => {
       for (let i = 0; i < 25; i++) {
-        FtsSearchValidationSchema.parse(ftsPayload);
+        FtsSearchValidationSchema.parse(ftsPayloads[i & 1]);
       }
     }),
     bench("VectorSearchValidationSchema.parse() x25", () => {
       for (let i = 0; i < 25; i++) {
-        VectorSearchValidationSchema.parse(vectorPayload);
+        VectorSearchValidationSchema.parse(vectorPayloads[i & 1]);
       }
     }),
     bench("GeoNearbyValidationSchema.parse() x25", () => {
       for (let i = 0; i < 25; i++) {
-        GeoNearbyValidationSchema.parse(geoNearbyPayload);
+        GeoNearbyValidationSchema.parse(geoNearbyPayloads[i & 1]);
       }
     }),
     { iterations: 400, warmupIterations: 20, time: 100, warmupTime: 20 },

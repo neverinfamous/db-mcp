@@ -380,19 +380,17 @@ export class AuditLogger {
         this.searchStmtCache.set(sql, stmts);
       }
 
-      const countRow = stmts.countStmt.get(...params);
+      const limit = filters.limit ?? 50;
+      const offset = filters.offset ?? 0;
+      const rawRows = stmts.dataStmt.all(...params, limit, offset);
+      const countRow = offset === 0 && rawRows.length < limit ? undefined : stmts.countStmt.get(...params);
       const totalCount =
-        countRow !== null && countRow !== undefined && typeof countRow === "object" && "c" in countRow
-          ? Number(countRow.c)
-          : 0;
-
-      params.push(filters.limit ?? 50);
-      params.push(filters.offset ?? 0);
-
-      const rawRows = stmts.dataStmt.all(...params);
-      const entries = parseAuditEntries(rawRows);
-
-      return { entries, totalCount };
+        countRow === undefined
+          ? rawRows.length
+          : countRow !== null && typeof countRow === "object" && "c" in countRow
+            ? Number(countRow.c)
+            : 0;
+      return { entries: parseAuditEntries(rawRows), totalCount };
     } catch (err: unknown) {
       const message = sanitizeMessage(
         redactString(err instanceof Error ? err.message : String(err)),

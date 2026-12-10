@@ -7,8 +7,15 @@
 
 import { types } from "node:util";
 
+function isPotentiallySpecialContainer(val: unknown): val is object {
+  if (typeof val !== "object" || val === null) return false;
+  const proto: unknown = Object.getPrototypeOf(val);
+  return proto !== Object.prototype && proto !== Array.prototype && proto !== null;
+}
+
 /** Return `true` when `val` is a Set (including cross-realm Set instances). */
 export const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
+  isPotentiallySpecialContainer(val) &&
   types.isSet(val) &&
   Symbol.iterator in val &&
   typeof Reflect.get(val, Symbol.iterator) === "function";
@@ -17,6 +24,7 @@ export const isSetLike = (val: unknown): val is object & Iterable<unknown> =>
 export const isMapLike = (
   val: unknown,
 ): val is object & Iterable<[unknown, unknown]> =>
+  isPotentiallySpecialContainer(val) &&
   types.isMap(val) &&
   Symbol.iterator in val &&
   typeof Reflect.get(val, Symbol.iterator) === "function";

@@ -219,7 +219,7 @@ export function finalizeActiveTransaction(
   savepointName: string,
 ): void {
   if (transactionStarted) {
-    if (adapter.getDatabase().inTransaction) {
+    if (adapter.isInTransaction()) {
       adapter.commitTransaction();
     }
     return;
@@ -249,7 +249,7 @@ function attemptRollbackAfterTxError(
 ): string | undefined {
   if (transactionStarted) {
     try {
-      if (adapter.getDatabase().inTransaction) {
+      if (adapter.isInTransaction()) {
         adapter.rollbackTransaction();
       } else {
         adapter.clearSchemaCache();
@@ -264,7 +264,7 @@ function attemptRollbackAfterTxError(
     return undefined;
   }
   try {
-    if (!adapter.getDatabase().inTransaction) {
+    if (!adapter.isInTransaction()) {
       adapter.clearSchemaCache();
       adapter.emit("schemaChanged");
       return undefined;

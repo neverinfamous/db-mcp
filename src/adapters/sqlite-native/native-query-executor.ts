@@ -40,7 +40,7 @@ export function clearNativeStatementCache(db: BetterSqliteDb): void {
 }
 
 function getOrCreateDbCacheEntry(db: BetterSqliteDb): DbStatementCacheEntry {
-  const currentPrepareFn: unknown = Reflect.get(db, "prepare");
+  const currentPrepareFn: unknown = Object.getOwnPropertyDescriptor(db, "prepare")?.value;
   const cached = statementCacheByDb.get(db);
   if (cached !== undefined && cached.prepareFn === currentPrepareFn) {
     return cached;
@@ -148,6 +148,30 @@ const QUERY_ONLY_READ_PRAGMA_RE =
  *
  * @returns QueryResult containing rows and column metadata
  */
+function normalizeRawRows(rawRows: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(rawRows)) return [];
+  if (
+    rawRows.every((rawRow): rawRow is Record<string, unknown> => {
+      if (!isRecord(rawRow)) return false;
+      normalizeSafeIntegerRowInPlace(rawRow);
+      return true;
+    })
+  ) {
+    return rawRows;
+  }
+  const rows: Record<string, unknown>[] = [];
+  for (const rawRow of rawRows) {
+    if (isRecord(rawRow)) {
+      normalizeSafeIntegerRowInPlace(rawRow);
+      rows.push(rawRow);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Execute a read query against a better-sqlite3 Database.
+ */
 export function nativeExecuteRead(
   db: BetterSqliteDb,
   sql: string,
@@ -172,7 +196,18 @@ export function nativeExecuteRead(
   try {
     const cachedEntry = getCachedStatementEntry(db, sql);
     const { stmt } = cachedEntry;
-    const normalizedParams = normalizeNativeSqliteParams(params);
+    const normalizedParams =
+      params !== undefined &&
+      Array.isArray(params) &&
+      params.every(
+        (v) =>
+          v === null ||
+          typeof v === "number" ||
+          typeof v === "string" ||
+          typeof v === "bigint",
+      )
+        ? params
+        : normalizeNativeSqliteParams(params);
 
     // Some PRAGMAs might not return data (reader is false). Executing them in a read context is a violation.
     if (!stmt.reader) {
@@ -191,15 +226,7 @@ export function nativeExecuteRead(
       rawRows = stmt.all();
     }
 
-    const rows: Record<string, unknown>[] = [];
-    if (Array.isArray(rawRows)) {
-      for (const rawRow of rawRows) {
-        if (isRecord(rawRow)) {
-          normalizeSafeIntegerRowInPlace(rawRow);
-          rows.push(rawRow);
-        }
-      }
-    }
+    const rows = normalizeRawRows(rawRows);
 
     let columns = cachedEntry.columns;
     if (columns === undefined) {
@@ -239,7 +266,18 @@ export function nativeExecuteWrite(
 
   try {
     const { stmt } = getCachedStatementEntry(db, sql);
-    const normalizedParams = normalizeNativeSqliteParams(params);
+    const normalizedParams =
+      params !== undefined &&
+      Array.isArray(params) &&
+      params.every(
+        (v) =>
+          v === null ||
+          typeof v === "number" ||
+          typeof v === "string" ||
+          typeof v === "bigint",
+      )
+        ? params
+        : normalizeNativeSqliteParams(params);
 
     if (stmt.reader) {
       // If the query returns data (e.g., INSERT ... RETURNING)

@@ -219,11 +219,13 @@ test("Prompt Injection & Record Redaction", async ({ bench }) => {
 test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-audit-bench-"));
   const sysDbPath = path.join(tempDir, `system-${crypto.randomUUID()}.db`);
-  const sysDb = new SystemDb({ dbPath: sysDbPath });
+  const writeSysDb = new SystemDb({ dbPath: ":memory:" });
   let auditLogger: AuditLogger | undefined;
+  let writeAuditLogger: AuditLogger | undefined;
 
   try {
     await sysDb.init();
+    await writeSysDb.init();
     auditLogger = new AuditLogger(
       {
         enabled: true,
@@ -233,6 +235,16 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
         maxSizeBytes: 0,
       },
       sysDb,
+    );
+    writeAuditLogger = new AuditLogger(
+      {
+        enabled: true,
+        logPath: ":memory:",
+        redact: false,
+        auditReads: false,
+        maxSizeBytes: 0,
+      },
+      writeSysDb,
     );
 
     const db = sysDb.getDb();
@@ -264,6 +276,7 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
     registerToolScope("sqlite_read_query", "read");
     registerToolScope("sqlite_write_query", "write");
     const interceptor = createAuditInterceptor(auditLogger);
+    const writeInterceptor = createAuditInterceptor(writeAuditLogger);
     const recentRes = await auditLogger.recent(25);
     const searchRes = await auditLogger.search({ tool: "sqlite_write_query", limit: 25 });
     const reqSearchRes = await auditLogger.search({ requestId: "req-1", limit: 25 });
@@ -278,10 +291,10 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
         );
       }),
       bench("AuditInterceptor.around(write log + flush)", async () => {
-        await interceptor.around("sqlite_write_query", { query: "INSERT INTO t VALUES (1)" }, "req-w", () =>
+        await writeInterceptor.around("sqlite_write_query", { query: "INSERT INTO t VALUES (1)" }, "req-w", () =>
           Promise.resolve({ success: true, rowsAffected: 1 }),
         );
-        await auditLogger?.flush();
+        await writeAuditLogger?.flush();
       }),
       bench("AuditLogger.recent(25)", async () => {
         if (!auditLogger) return;
@@ -299,7 +312,9 @@ test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
     );
   } finally {
     clearToolScopeMap();
+    if (writeAuditLogger) await writeAuditLogger.close();
     if (auditLogger) await auditLogger.close();
+    writeSysDb.close();
     sysDb.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

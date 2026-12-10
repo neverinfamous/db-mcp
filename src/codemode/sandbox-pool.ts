@@ -12,6 +12,7 @@ import {
   prewarmIsolatedVmSlot,
 } from "./sandbox-ivm.js";
 import {
+  createPreparedIsolateAsync,
   disposePrewarmedIsolate,
   type PrewarmedIsolate,
 } from "./sandbox-ivm-prewarm.js";
@@ -23,6 +24,7 @@ export class SandboxPool {
     private readonly idlePool: CodeModeSandbox[] = [];
     private readonly prewarmedQueue: PrewarmedIsolate[] = [];
     private prewarmTimer: ReturnType<typeof setImmediate> | null = null;
+    private prewarmInFlight = false;
     private disposed = false;
     private static ivmPromise: Promise<typeof ivm | null> | null = null;
     private static cachedIvmLib: typeof ivm | null = null;
@@ -99,6 +101,7 @@ export class SandboxPool {
           this.disposed ||
           this.prewarmedQueue.length >= target ||
           this.prewarmTimer !== null ||
+          this.prewarmInFlight ||
           target <= 0 ||
           SandboxPool.cachedIvmLib === null
         ) {
@@ -106,27 +109,35 @@ export class SandboxPool {
         }
         this.prewarmTimer = setImmediate(() => {
           this.prewarmTimer = null;
+          const ivmLib = SandboxPool.cachedIvmLib;
           if (
             this.disposed ||
             this.prewarmedQueue.length >= target ||
-            SandboxPool.cachedIvmLib === null
+            this.prewarmInFlight ||
+            ivmLib === null
           ) {
             return;
           }
-          try {
-            this.prewarmedQueue.push(
-              prewarmIsolatedVmSlot(
-                SandboxPool.cachedIvmLib,
-                this.sandboxOptions.memoryLimitMb,
-              ),
-            );
-          } catch {
-            // Prewarm failure is non-fatal; execution falls back to on-demand creation
-            return;
-          }
-          if (this.prewarmedQueue.length < target && !this.disposed) {
-            this.schedulePrewarm();
-          }
+          this.prewarmInFlight = true;
+          void createPreparedIsolateAsync(
+            ivmLib,
+            this.sandboxOptions.memoryLimitMb,
+          )
+            .then((slot) => {
+              this.prewarmInFlight = false;
+              if (this.disposed || this.prewarmedQueue.length >= target) {
+                disposePrewarmedIsolate(slot);
+                return;
+              }
+              this.prewarmedQueue.push(slot);
+              if (this.prewarmedQueue.length < target && !this.disposed) {
+                this.schedulePrewarm();
+              }
+            })
+            .catch(() => {
+              this.prewarmInFlight = false;
+              // Prewarm failure is non-fatal; execution falls back to on-demand creation
+            });
         });
         if (typeof this.prewarmTimer.unref === "function") {
           this.prewarmTimer.unref();

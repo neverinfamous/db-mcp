@@ -154,16 +154,20 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute a read query
    */
-  override async executeReadQuery(
+  override executeReadQuery(
     sql: string,
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
-    this.ensureConnected();
-    validateAdapterQuery(sql, "read", {
-      readonlyContextActive: isReadonlyContextActive(),
-      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
-    });
-    return nativeExecuteRead(this.ensureDb(), sql, params, log);
+    try {
+      const db = this.ensureDb();
+      validateAdapterQuery(sql, "read", {
+        readonlyContextActive: isReadonlyContextActive(),
+        onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+      });
+      return nativeExecuteRead(db, sql, params, log);
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
   }
 
   /**

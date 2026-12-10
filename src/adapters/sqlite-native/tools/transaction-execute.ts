@@ -81,8 +81,7 @@ async function handleExecuteInTransaction(
   const savepointName = `txn_exec_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
 
   try {
-    const db = adapter.getDatabase();
-    if (!db.inTransaction) {
+    if (!adapter.isInTransaction()) {
       adapter.beginTransaction();
       transactionStarted = true;
     } else {

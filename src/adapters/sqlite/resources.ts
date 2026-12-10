@@ -81,7 +81,13 @@ async function isBlockedTableRef(
 /**
  * Full database schema resource
  */
+const EMPTY_SHADOW_TABLES: ReadonlySet<string> = new Set();
+
 function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
+  let lastRawSchema: Awaited<ReturnType<SqliteAdapter["getSchema"]>> | undefined;
+  let lastShadowTables: ReadonlySet<string> | undefined;
+  let lastYaml: string | undefined;
+
   return {
     name: "sqlite_schema",
     uri: "sqlite://schema",
@@ -94,6 +100,13 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      if (
+        lastYaml !== undefined &&
+        rawSchema === lastRawSchema &&
+        shadowTables === lastShadowTables
+      ) {
+        return lastYaml;
+      }
       const schema = {
         ...rawSchema,
         tables: (rawSchema.tables ?? []).filter((t) =>
@@ -106,7 +119,11 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         ),
       };
 
-      return formatResourceYaml(schema);
+      const yamlText = formatResourceYaml(schema);
+      lastRawSchema = rawSchema;
+      lastShadowTables = shadowTables;
+      lastYaml = yamlText;
+      return yamlText;
     },
   };
 }
@@ -115,6 +132,10 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
  * List of all tables
  */
 function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
+  let lastRawTables: Awaited<ReturnType<SqliteAdapter["listTables"]>> | undefined;
+  let lastShadowTables: ReadonlySet<string> | undefined;
+  let lastYaml: string | undefined;
+
   return {
     name: "sqlite_tables",
     uri: "sqlite://tables",
@@ -126,11 +147,22 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter.listTables(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      if (
+        lastYaml !== undefined &&
+        rawTables === lastRawTables &&
+        shadowTables === lastShadowTables
+      ) {
+        return lastYaml;
+      }
       const tables = rawTables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
 
-      return formatResourceYaml({ tables });
+      const yamlText = formatResourceYaml({ tables });
+      lastRawTables = rawTables;
+      lastShadowTables = shadowTables;
+      lastYaml = yamlText;
+      return yamlText;
     },
   };
 }
@@ -231,6 +263,12 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
  * All indexes
  */
 function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
+  let lastRawIndexes:
+    | Awaited<ReturnType<SqliteAdapter["getAllIndexes"]>>
+    | undefined;
+  let lastShadowTables: ReadonlySet<string> | undefined;
+  let lastYaml: string | undefined;
+
   return {
     name: "sqlite_indexes",
     uri: "sqlite://indexes",
@@ -243,6 +281,13 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter.getAllIndexes(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      if (
+        lastYaml !== undefined &&
+        allRawIndexes === lastRawIndexes &&
+        shadowTables === lastShadowTables
+      ) {
+        return lastYaml;
+      }
 
       const indexes = allRawIndexes.filter(
         (idx) =>
@@ -262,7 +307,11 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
       }
       const allIndexes = Object.fromEntries(grouped);
 
-      return formatResourceYaml(allIndexes);
+      const yamlText = formatResourceYaml(allIndexes);
+      lastRawIndexes = allRawIndexes;
+      lastShadowTables = shadowTables;
+      lastYaml = yamlText;
+      return yamlText;
     },
   };
 }
@@ -283,7 +332,7 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
       );
 
       const views = (result.rows ?? []).filter((row) =>
-        isVisibleUserObject(rowString(row, "name"), new Set()),
+        isVisibleUserObject(rowString(row, "name"), EMPTY_SHADOW_TABLES),
       );
 
       return formatResourceYaml({ views });

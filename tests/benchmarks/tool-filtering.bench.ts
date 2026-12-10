@@ -102,9 +102,11 @@ test("Filter Summary", async ({ bench }) => {
     bench("getFilterSummary() for starter x50", () => {
       for (let i = 0; i < 50; i++) getFilterSummary(config);
     }),
-    bench("getToolGroupInfo() catalog x20", () => {
+    bench("TOOL_GROUPS + getAllToolNames() catalog x20", () => {
       for (let i = 0; i < 20; i++) {
-        if (Object.keys(TOOL_GROUPS).length === 0) throw new Error("Empty TOOL_GROUPS");
+        if (Object.keys(TOOL_GROUPS).length === 0 || getAllToolNames().length === 0) {
+          throw new Error("Empty TOOL_GROUPS");
+        }
       }
     }),
     bench("getMetaGroupInfo() catalog x20", () => {

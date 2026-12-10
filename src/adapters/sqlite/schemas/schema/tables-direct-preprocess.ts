@@ -69,25 +69,29 @@ function stripBlankAliasesFor(
   }
 }
 
+const TABLE_ALIAS_KEYS = ["tableName", "name", "tbl"] as const;
+const SCHEMA_ALIAS_KEYS = ["database", "db", "alias"] as const;
+const SEARCH_ALIAS_KEYS = [
+  "pattern",
+  "filter",
+  "like",
+  "query",
+  "name",
+  "table",
+  "tableName",
+  "tbl",
+] as const;
+
 export function stripBlankTableAliases(rec: Record<string, unknown>): void {
-  stripBlankAliasesFor(rec, "table", ["tableName", "name", "tbl"]);
+  stripBlankAliasesFor(rec, "table", TABLE_ALIAS_KEYS);
 }
 
 export function stripBlankSchemaAliases(rec: Record<string, unknown>): void {
-  stripBlankAliasesFor(rec, "schema", ["database", "db", "alias"]);
+  stripBlankAliasesFor(rec, "schema", SCHEMA_ALIAS_KEYS);
 }
 
 function stripBlankSearchAliases(rec: Record<string, unknown>): void {
-  stripBlankAliasesFor(rec, "search", [
-    "pattern",
-    "filter",
-    "like",
-    "query",
-    "name",
-    "table",
-    "tableName",
-    "tbl",
-  ]);
+  stripBlankAliasesFor(rec, "search", SEARCH_ALIAS_KEYS);
 }
 
 export function resolveDirectAliasesMoved(
@@ -95,13 +99,15 @@ export function resolveDirectAliasesMoved(
   aliasMap: Record<string, string>,
 ): Record<string, unknown> {
   const rec: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(source)) {
-    if (!FORBIDDEN_SCHEMA_OWN_KEYS.has(k)) {
-      defineSafeProp(rec, k, v);
+  for (const k in source) {
+    if (Object.hasOwn(source, k) && !FORBIDDEN_SCHEMA_OWN_KEYS.has(k)) {
+      defineSafeProp(rec, k, source[k]);
     }
   }
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (!(alias in rec) || rec[alias] === undefined) {
+  for (const alias in aliasMap) {
+    if (!Object.hasOwn(aliasMap, alias)) continue;
+    const canonical = aliasMap[alias];
+    if (canonical === undefined || !(alias in rec) || rec[alias] === undefined) {
       continue;
     }
     if (rec[canonical] === undefined) {
@@ -158,14 +164,28 @@ export function preprocessCreateTableDirectParams(val: unknown): unknown {
   ) {
     return INVALID_CREATE_TABLE_INPUT;
   }
-  const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val)) {
-    defineSafeProp(clean, k, v);
+  const rec: Record<string, unknown> = {};
+  for (const k in val) {
+    if (Object.hasOwn(val, k)) {
+      defineSafeProp(rec, k, val[k]);
+    }
   }
-  stripNullFields(clean, CREATE_TABLE_DIRECT_NULLABLE_FIELDS);
-  stripBlankTableAliases(clean);
-  stripBlankSchemaAliases(clean);
-  const rec = resolveDirectAliasesMoved(clean, CREATE_TABLE_DIRECT_ALIAS_MAP);
+  stripNullFields(rec, CREATE_TABLE_DIRECT_NULLABLE_FIELDS);
+  stripBlankTableAliases(rec);
+  stripBlankSchemaAliases(rec);
+  for (const alias in CREATE_TABLE_DIRECT_ALIAS_MAP) {
+    if (!Object.hasOwn(CREATE_TABLE_DIRECT_ALIAS_MAP, alias)) continue;
+    const canonical = CREATE_TABLE_DIRECT_ALIAS_MAP[alias];
+    if (canonical === undefined || !(alias in rec) || rec[alias] === undefined) {
+      continue;
+    }
+    if (rec[canonical] === undefined) {
+      defineSafeProp(rec, canonical, rec[alias]);
+      Reflect.deleteProperty(rec, alias);
+    } else if (Object.is(rec[alias], rec[canonical])) {
+      Reflect.deleteProperty(rec, alias);
+    }
+  }
   stripBlankTableAliases(rec);
   stripBlankSchemaAliases(rec);
   return rec;
