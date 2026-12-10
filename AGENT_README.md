@@ -89,7 +89,7 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (939 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── adapters/ (940 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
