@@ -19,6 +19,15 @@ const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MAX_STATEMENT_CACHE_SIZE = 128;
 
+function isSafeNativePrimitiveParamArray(params: unknown[]): boolean {
+  return params.every(
+    (v) =>
+      v === null ||
+      typeof v === "string" ||
+      (typeof v === "number" && Number.isFinite(v) && !Object.is(v, -0)),
+  );
+}
+
 interface CachedStatementEntry {
   readonly stmt: Statement;
   columns?: ColumnInfo[];
@@ -199,13 +208,7 @@ export function nativeExecuteRead(
     const normalizedParams =
       params !== undefined &&
       Array.isArray(params) &&
-      params.every(
-        (v) =>
-          v === null ||
-          typeof v === "number" ||
-          typeof v === "string" ||
-          typeof v === "bigint",
-      )
+      isSafeNativePrimitiveParamArray(params)
         ? params
         : normalizeNativeSqliteParams(params);
 
@@ -269,13 +272,7 @@ export function nativeExecuteWrite(
     const normalizedParams =
       params !== undefined &&
       Array.isArray(params) &&
-      params.every(
-        (v) =>
-          v === null ||
-          typeof v === "number" ||
-          typeof v === "string" ||
-          typeof v === "bigint",
-      )
+      isSafeNativePrimitiveParamArray(params)
         ? params
         : normalizeNativeSqliteParams(params);
 

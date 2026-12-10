@@ -242,8 +242,43 @@ function sanitizeAngleTags(value: string): string {
   return out;
 }
 
+function stripUnsafeControlChars(value: string): string {
+  // Fast-path clean strings without allocation; preserve \t (0x09), \n (0x0a), \r (0x0d).
+  let hasUnsafe = false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      hasUnsafe = true;
+      break;
+    }
+  }
+  if (!hasUnsafe) return value;
+
+  let out = "";
+  let start = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      if (i > start) out += value.slice(start, i);
+      start = i + 1;
+    }
+  }
+  if (start < value.length) out += value.slice(start);
+  return out;
+}
+
 export function sanitizeStringValue(value: string): string {
-  let sanitized = value;
+  let sanitized = stripUnsafeControlChars(value);
   if (sanitized.includes("<")) {
     sanitized = sanitizeAngleTags(sanitized);
   }
@@ -259,7 +294,7 @@ export function sanitizeStringValue(value: string): string {
 }
 
 export function sanitizeKey(key: string): string {
-  return key.includes("<") || key.includes("[") ? sanitizeStringValue(key) : key;
+  return sanitizeStringValue(key);
 }
 
 function setSanitizedProp(

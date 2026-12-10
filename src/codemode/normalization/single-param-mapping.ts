@@ -207,21 +207,36 @@ function normalizeSingleStringMultiArgs(
   }
 }
 
-function pushMigrationStmtItem(rawStmts: unknown[], item: unknown): void {
+const MAX_MIGRATION_JSON_DEPTH = 16;
+const MAX_MIGRATION_STMT_ITEMS = 10_000;
+
+function pushMigrationStmtItem(
+  rawStmts: unknown[],
+  item: unknown,
+  depth = 0,
+): void {
   if (item === undefined || item === null) return;
+  if (rawStmts.length >= MAX_MIGRATION_STMT_ITEMS) return;
   if (typeof item !== "string") {
     rawStmts.push(item);
     return;
   }
   const trimmed = item.trim();
-  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+  if (
+    depth >= MAX_MIGRATION_JSON_DEPTH ||
+    !trimmed.startsWith("[") ||
+    !trimmed.endsWith("]")
+  ) {
     rawStmts.push(item);
     return;
   }
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (isUnknownArray(parsed)) {
-      for (const sub of parsed) pushMigrationStmtItem(rawStmts, sub);
+      for (const sub of parsed) {
+        if (rawStmts.length >= MAX_MIGRATION_STMT_ITEMS) break;
+        pushMigrationStmtItem(rawStmts, sub, depth + 1);
+      }
       return;
     }
   } catch {

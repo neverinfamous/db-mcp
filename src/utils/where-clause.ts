@@ -78,6 +78,11 @@ export function sanitizeWhereClause(where: string): string {
   }
 
   const unquoted = stripQuotedLiteralsAndIdentifiers(normalized);
+  if (unquoted.includes(";")) {
+    throw new UnsafeWhereClauseError(
+      "contains disallowed statement separator ';'",
+    );
+  }
   if (/\bCASE\b/i.test(unquoted)) {
     throw new UnsafeWhereClauseError(
       "contains CASE expression (potential blind injection)",

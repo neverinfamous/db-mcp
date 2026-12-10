@@ -176,11 +176,12 @@ function buildRpcCloneSnippet(): string {
     if (__rpcSetHas(ancestors, val)) throw new __rpcErrorCtor("Converting circular structure to JSON");
     if (++state.nodes > 50000) throw new __rpcErrorCtor("QuotaExceededError: RPC argument node limit exceeded.");
     if (__rpcIsArray(val)) {
-      if (val.length > 50000) throw new __rpcErrorCtor("QuotaExceededError: RPC argument array length limit exceeded.");
+      const len = val.length;
+      if (len > 50000) throw new __rpcErrorCtor("QuotaExceededError: RPC argument array length limit exceeded.");
       const arr = [];
       __rpcSetAdd(ancestors, val);
       try {
-        for (let i = 0; i < val.length; i++) {
+        for (let i = 0; i < len; i++) {
           const item = val[i];
           const clonedItem = __rpcCloneAndMeasure(item, ancestors, state, depth + 1);
           __rpcDesc.value = clonedItem;
