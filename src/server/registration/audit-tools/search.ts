@@ -17,7 +17,6 @@ import {
 import { toSDK } from "../../../utils/annotations.js";
 import {
   estimateTokens,
-  recordPrecomputedTokenEstimate,
   replaceTrailingTokenEstimate,
 } from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
@@ -63,9 +62,7 @@ async function executeAuditSearch(
       `"tokenEstimate": ${String(tokenEstimate)}`,
     );
 
-    const response = formatAuditToolSuccess(structuredPayload, textPayload);
-    recordPrecomputedTokenEstimate(response, tokenEstimate);
-    return response;
+    return formatAuditToolSuccess(structuredPayload, textPayload, tokenEstimate);
   } catch (error: unknown) {
     const structured = formatHandlerError(error);
     return formatAuditToolError({ ...structured });

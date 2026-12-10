@@ -77,6 +77,7 @@ export function formatAuditToolError(
 export function formatAuditToolSuccess<T extends Record<string, unknown>>(
   payload: T,
   textOverride?: string,
+  precomputedTokens?: number,
 ): AuditToolSuccessResponse<T> {
   const finalText = injectSecurityWarning(
     textOverride ?? JSON.stringify(payload, null, 2),
@@ -90,7 +91,10 @@ export function formatAuditToolSuccess<T extends Record<string, unknown>>(
     ],
     structuredContent: payload,
   };
-  recordPrecomputedTokenEstimate(response, estimateTokens(finalText, "json"));
+  recordPrecomputedTokenEstimate(
+    response,
+    precomputedTokens ?? estimateTokens(finalText, "json"),
+  );
   return response;
 }
 

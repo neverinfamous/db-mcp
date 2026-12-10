@@ -147,7 +147,7 @@ export class SubscriptionManager {
           throw new ValidationError("Resource subscriptions are not supported in stateless HTTP mode");
         }
         const uri = request.params.uri;
-        if (Buffer.byteLength(uri, "utf8") > 512) {
+        if (uri.length > 512 || Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
         }
         if (hasControlCharacters(uri)) {
@@ -182,7 +182,7 @@ export class SubscriptionManager {
           throw new ValidationError("Resource subscriptions are not supported in stateless HTTP mode");
         }
         const uri = request.params.uri;
-        if (Buffer.byteLength(uri, "utf8") > 512) {
+        if (uri.length > 512 || Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
         }
         if (hasControlCharacters(uri)) {

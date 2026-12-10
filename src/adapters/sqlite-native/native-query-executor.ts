@@ -40,7 +40,7 @@ export function clearNativeStatementCache(db: BetterSqliteDb): void {
 }
 
 function getOrCreateDbCacheEntry(db: BetterSqliteDb): DbStatementCacheEntry {
-  const currentPrepareFn: unknown = Object.getOwnPropertyDescriptor(db, "prepare")?.value;
+  const currentPrepareFn: unknown = Object.hasOwn(db, "prepare") ? Reflect.get(db, "prepare") : undefined;
   const cached = statementCacheByDb.get(db);
   if (cached !== undefined && cached.prepareFn === currentPrepareFn) {
     return cached;

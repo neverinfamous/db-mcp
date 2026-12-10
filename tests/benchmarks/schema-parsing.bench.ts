@@ -113,6 +113,8 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight simple schema parse failed");
   }
 
+  const describePayloads = [describePayload, { ...describePayload }];
+
   await bench.compare(
     bench("ReadQueryValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
@@ -151,7 +153,6 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
         ListTablesValidationSchema.parse({});
       }
     }),
-    const describePayloads = [describePayload, { ...describePayload }];
     bench("DescribeTableValidationSchema.parse(simple) x50", () => {
       for (let i = 0; i < 50; i++) {
         DescribeTableValidationSchema.parse(describePayloads[i & 1]);
@@ -225,7 +226,7 @@ test("Large Payload Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight batch insert schema parse failed");
   }
 
-  const batchPool = Array.from({ length: 16 }, () => ({
+  const batchPool = Array.from({ length: 512 }, () => ({
     table: batchRowsPayload.table,
     rows: batchRowsPayload.rows.map((r) => ({ ...r })),
   }));
@@ -233,10 +234,10 @@ test("Large Payload Parsing (Real)", async ({ bench }) => {
 
   await bench.compare(
     bench("BatchInsertValidationSchema.parse(100 rows)", () => {
-      BatchInsertValidationSchema.parse(batchPool[batchIdx++ & 15]);
+      BatchInsertValidationSchema.parse(batchPool[batchIdx++ & 511]);
     }),
     bench("BatchInsertCodeModeValidationSchema.parse(100 rows)", () => {
-      BatchInsertCodeModeValidationSchema.parse(batchPool[batchIdx++ & 15]);
+      BatchInsertCodeModeValidationSchema.parse(batchPool[batchIdx++ & 511]);
     }),
     { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
   );

@@ -277,11 +277,14 @@ test("Real SQLite JSON Operations", async ({ bench }) => {
       bench("json_extract(payload, '$.user.name') query x25", async () => {
         if (!adapter) return;
         for (let i = 0; i < 25; i++) {
+          const targetId = jsonIds[i % jsonIds.length] ?? 1;
           const r = await adapter.executeReadQuery(
             "SELECT json_extract(payload, '$.user.name') AS name FROM docs WHERE id = ?",
-            [jsonIds[i % jsonIds.length]],
+            [targetId],
           );
-          if (r.rows?.[0]?.["name"] !== "User1") throw new Error("Expected User1");
+          if (r.rows?.[0]?.["name"] !== `User${String(targetId)}`) {
+            throw new Error(`Expected User${String(targetId)}`);
+          }
         }
       }),
       { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },

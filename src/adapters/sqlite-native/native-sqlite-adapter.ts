@@ -44,7 +44,9 @@ import {
   executeNativeTransactionBoundary,
 } from "./transaction-methods.js";
 import { isDDL } from "../sqlite-helpers.js";
-import { isReadOnlySqlStatement } from "../query-validation.js";
+import { validateAdapterQuery } from "../query-validation.js";
+import { isReadOnlyFromScan } from "../query-validation-lexing.js";
+import { scanSqlCommentsAndLiterals } from "../query-validation-scanner.js";
 import {
   assertWriteAllowedInContext,
   isReadonlyContextActive,
@@ -56,7 +58,6 @@ import {
   nativeExecuteRead,
   nativeExecuteWrite,
 } from "./native-query-executor.js";
-import { validateAdapterQuery } from "../query-validation.js";
 import { extractDdlTargetTable } from "../query-validation-scanner.js";
 import {
   getSchema,
@@ -406,10 +407,11 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /** Execute raw SQL and return results (for tools). */
   async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const db = this.ensureDb();
-    if (isNativeReadQuery(sql)) {
+    const scan = scanSqlCommentsAndLiterals(sql);
+    if (isReadOnlyFromScan(scan) && isNativeReadQuery(sql)) {
       return await nativeExecuteRead(db, sql, params, log);
     }
-    if (isReadonlyContextActive() && !isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
+    if (isReadonlyContextActive() && !isReadOnlyFromScan(scan, { allowDryRunOptimize: true })) {
       assertWriteAllowedInContext("write query");
     }
     return this.runValidatedWrite(db, sql, params);

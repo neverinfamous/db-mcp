@@ -219,6 +219,7 @@ test("Prompt Injection & Record Redaction", async ({ bench }) => {
 test("Audit Interceptor & SystemDb Queries", async ({ bench }) => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "db-mcp-audit-bench-"));
   const sysDbPath = path.join(tempDir, `system-${crypto.randomUUID()}.db`);
+  const sysDb = new SystemDb({ dbPath: sysDbPath });
   const writeSysDb = new SystemDb({ dbPath: ":memory:" });
   let auditLogger: AuditLogger | undefined;
   let writeAuditLogger: AuditLogger | undefined;
