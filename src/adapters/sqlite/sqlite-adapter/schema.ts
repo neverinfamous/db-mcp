@@ -148,7 +148,11 @@ async function resolveDescribeStrictFlag(
         [actualTable],
       );
       const ddl = rowString(ddlResult.rows?.[0], "sql");
-      return /\)\s*STRICT/i.test(ddl);
+      const unquotedNoComments = scanSqlCommentsAndLiterals(ddl).strippedAll;
+      const lastParenIdx = unquotedNoComments.lastIndexOf(")");
+      const tableOptionsSuffix =
+        lastParenIdx !== -1 ? unquotedNoComments.slice(lastParenIdx + 1) : "";
+      return /\bSTRICT\b/i.test(tableOptionsSuffix);
     } catch {
       return false;
     }
