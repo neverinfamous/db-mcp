@@ -121,9 +121,9 @@ For manual feature releases, the maintainer runs `/bump-deploy` locally which pu
 | --------------------- | ------------------------------- | ------------------------------ |
 | `GITHUB_TOKEN`        | security-update, workflows      | Git operations, issue creation |
 | `NPM_TOKEN`           | gatekeeper → docker-publish → publish-npm | npm registry authentication    |
-| `DOCKER_USERNAME`     | docker-publish                  | Docker Hub login               |
+| `DOCKER_USERNAME`     | gatekeeper → docker-publish     | Docker Hub login               |
 | `DOCKER_PASSWORD`     | gatekeeper → docker-publish     | Docker Hub login (mapped to `DOCKER_TOKEN` input) |
-| `DOCKERHUB_DESC_TOKEN`| docker-publish                  | Docker Hub README sync         |
+| `DOCKERHUB_DESC_TOKEN`| gatekeeper → docker-publish     | Docker Hub README sync         |
 | `GITLEAKS_LICENSE`    | secrets-scanning                | Gitleaks Enterprise license    |
 
 ---

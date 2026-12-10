@@ -106,7 +106,7 @@ db-mcp/
 │   ├── README.md                          # Source code architecture overview
 │   └── version.ts                         # Runtime package.json version loader
 ├── test-server/                           # Manual QA suites, seed datasets, and code maps
-│   ├── scripts/ (17 files)                # Test manifest SSoT, generator engine, and DB reset scripts
+│   ├── scripts/ (19 files)                # Test manifest SSoT, generator engine, and DB reset scripts
 │   ├── test-advanced/ (93 files)          # Second-pass edge-case and boundary test prompts
 │   ├── test-codemode/ (3 files)           # Code Mode deterministic validation prompts
 │   ├── test-tool-groups/ (93 files)       # Direct tool-group deterministic checklists
@@ -131,7 +131,7 @@ db-mcp/
 │   ├── filtering/ (3 files)               # Tool-group filtering tests
 │   ├── observability/ (3 files)           # Telemetry and metrics unit tests
 │   ├── scripts/ (4 files)                 # Repository helper script unit tests
-│   ├── security/ (19 files)               # SQL injection and prompt-sanitization security tests
+│   ├── security/ (21 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
 │   ├── utils/ (12 files)                  # Utility and coercion tests
