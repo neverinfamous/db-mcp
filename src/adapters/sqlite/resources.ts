@@ -43,7 +43,7 @@ function isVisibleUserObject(
     !name.toLowerCase().startsWith("sqlite_") &&
     !isSpatialiteSystemTable(name) &&
     !isSpatialiteSystemView(name) &&
-    !name.startsWith("_mcp_") &&
+    !name.toLowerCase().startsWith("_mcp_") &&
     !shadowTables.has(name.toLowerCase())
   );
 }
@@ -302,7 +302,7 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
             !name.toLowerCase().startsWith("sqlite_") &&
             !isSpatialiteSystemTable(name) &&
             !isSpatialiteSystemView(name) &&
-            !name.startsWith("_mcp_")
+            !name.toLowerCase().startsWith("_mcp_")
           );
         },
       );

@@ -1,6 +1,6 @@
 # db-mcp Resource Testing Plan
 
-Please test all db-mcp resources (11 data + up to 14 help) using the test database (`data/test.db`) and concisely report any issues.
+Please test all db-mcp resources (11 data + up to 14 help + 3 SEP-2640 bundled skills: `skill://sqlite/SKILL.md`, `skill://opentelemetry/SKILL.md`, and `skill://datadog/...` in `resources/list`) using the test database (`data/test.db`) and concisely report any issues.
 
 ## Resources to Test
 
@@ -322,6 +322,7 @@ pnpm exec vitest run tests/adapters/tool-annotations.test.ts
 | Templated resources       | 1 (sqlite_table_schema with URI parameter)   |
 | Protocol validation tests | 2 (help resource content + tool annotations) |
 | Error cases to test       | 1 (nonexistent table in template)            |
+| Bundled skills (SEP-2640) | 3 (`sqlite`, `opentelemetry`, `datadog`; see `tests/bundled-skills.test.ts`) |
 
 ---
 

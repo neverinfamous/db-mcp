@@ -369,6 +369,43 @@ describe("SQLite Resources", () => {
           ctx,
         ),
       ).rejects.toThrow(/Table not found or internal system table/i);
+      await expect(
+        schemaResource!.handler("sqlite://table/_MCP_migrations/schema", ctx),
+      ).rejects.toThrow(/Table not found or internal system table/i);
+      await expect(
+        schemaResource!.handler(
+          "sqlite://table/%22main._MCP_audit%22/schema",
+          ctx,
+        ),
+      ).rejects.toThrow(/Table not found or internal system table/i);
+    });
+
+    it("should exclude mixed-case _MCP_* internal tables and views from listing resources", async () => {
+      await adapter.executeWriteQuery("CREATE TABLE _MCP_internal_table (id INTEGER PRIMARY KEY)");
+      await adapter.executeWriteQuery("CREATE VIEW _MCP_internal_view AS SELECT 1 AS ok");
+      try {
+        const resources = adapter.getResourceDefinitions();
+        const tablesResource = resources.find((r) => r.name === "sqlite_tables");
+        const schemaResource = resources.find((r) => r.name === "sqlite_schema");
+        const viewsResource = resources.find((r) => r.name === "sqlite_views");
+
+        const tablesYaml = yaml.parse((await tablesResource!.handler("sqlite://tables", ctx)) as string) as {
+          tables: Array<{ name: string }>;
+        };
+        const schemaYaml = yaml.parse((await schemaResource!.handler("sqlite://schema", ctx)) as string) as {
+          tables: Array<{ name: string }>;
+        };
+        const viewsYaml = yaml.parse((await viewsResource!.handler("sqlite://views", ctx)) as string) as {
+          views: Array<{ name: string }>;
+        };
+
+        expect(tablesYaml.tables.some((t) => t.name === "_MCP_internal_table")).toBe(false);
+        expect(schemaYaml.tables.some((t) => t.name === "_MCP_internal_table")).toBe(false);
+        expect(viewsYaml.views.some((v) => v.name === "_MCP_internal_view")).toBe(false);
+      } finally {
+        await adapter.executeWriteQuery("DROP VIEW IF EXISTS _MCP_internal_view");
+        await adapter.executeWriteQuery("DROP TABLE IF EXISTS _MCP_internal_table");
+      }
     });
   });
 });
