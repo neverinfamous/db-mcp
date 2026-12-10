@@ -64,16 +64,6 @@ export async function readSnapshotFile(
   filename: string,
 ): Promise<SnapshotContent | null> {
   const filePath = join(snapshotDir, filename);
-  const linkStat = await lstat(filePath);
-  if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
-    return null;
-  }
-  if (
-    typeof linkStat.size === "number" &&
-    linkStat.size > MAX_SNAPSHOT_DECOMPRESSED_BYTES
-  ) {
-    return null;
-  }
   const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
 
   let handle: Awaited<ReturnType<typeof open>>;
@@ -97,6 +87,20 @@ export async function readSnapshotFile(
       st.size > MAX_SNAPSHOT_DECOMPRESSED_BYTES
     ) {
       return null;
+    }
+    // Windows lacks O_NOFOLLOW; verify post-open via lstat that the path is not a symlink
+    // and still refers to the same inode/device before reading from the open handle.
+    if (fsConstants.O_NOFOLLOW === undefined) {
+      const linkStat = await lstat(filePath);
+      if (
+        linkStat.isSymbolicLink() ||
+        !linkStat.isFile() ||
+        (typeof st.ino === "number" &&
+          typeof linkStat.ino === "number" &&
+          (st.dev !== linkStat.dev || st.ino !== linkStat.ino))
+      ) {
+        return null;
+      }
     }
     raw = await handle.readFile();
   } finally {
