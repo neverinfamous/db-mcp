@@ -24,7 +24,7 @@ import {
 /**
  * Validate that a raw table or column reference does not contain null bytes,
  * empty quoted identifiers, or incomplete schema.table dot syntax.
- * Throws InvalidIdentifierError (mapped to VALIDATION_ERROR) if malformed.
+ * Throws InvalidIdentifierError (code: INVALID_IDENTIFIER) if malformed.
  */
 export function validateIdentifierReference(ref: string): void {
   const trimmed = ref.trim();

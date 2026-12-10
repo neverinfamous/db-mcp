@@ -14,8 +14,8 @@ import { resolveAliases } from "../../types.js";
 
 /**
  * Validate that a table exists before executing operations.
- * Throws a high-signal error instead of letting raw SQLite
- * "no such table" errors propagate.
+ * Returns a structured `TABLE_NOT_FOUND` ErrorResponse instead of letting
+ * raw SQLite "no such table" errors propagate.
  */
 export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
