@@ -18,7 +18,7 @@ It is a comprehensive SQLite Model Context Protocol (MCP) server. Key features i
 ## 🔧 Architecture & Development Rules
 
 1. **Structured Errors Only**: Use `formatHandlerError()` for tool handlers. Throw typed errors like `ValidationError`, `ResourceNotFoundError` from `src/utils/errors/index.js`.
-2. **Output Schemas**: All output schemas are centralized in `src/adapters/sqlite/schemas/`. Do NOT use inline `z.object()` in handlers. All schemas must extend `ErrorFieldsMixin.shape`.
+2. **Output Schemas**: All output schemas are centralized in `src/adapters/sqlite/schemas/` (and `src/server/schemas/audit-admin.ts` for server/audit tools). Do NOT use inline `z.object()` in handlers. All schemas must extend `ErrorResponseFields.shape`. Direct `server.registerTool()` handlers enforce `outputSchema` at compile time via `ToolCallback<typeof InputSchema, typeof OutputSchema>`; adapter tools can opt into compile-time `outputSchema` checking via `defineTool()` (`src/adapters/registration/define-tool.ts`, piloted on `monitoring`).
 3. **Parameter Validation**: Code Mode uses lenient coercions (`z.preprocess(coerceNumber, ...)` / container normalization) gated by `context.isCodeMode === true`, whereas Direct MCP enforces strict schemas (`coerceDirectCoreNumber` / sentinel-free `buildValidatedPreprocessSchema()`).
 4. **WASM vs Native**: Features like transactions, FTS5, and SpatiaLite are Native (`better-sqlite3`) only; window functions work on both Native (`sqlite_window_*`) and WASM (`sqlite_stats_window*`). The WASM adapter gracefully degrades (e.g., returning structured errors for unsupported admin tools). Ensure you handle these skips appropriately during testing.
 5. **No hardcoded versions**: `src/version.ts` reads from `package.json` at runtime. Both adapters `import { VERSION }`.
@@ -89,7 +89,7 @@ db-mcp/
 │   └── upload-dashboard.mjs               # Uploads Datadog dashboard JSON via pup CLI
 ├── skills/ (66 files)                     # Bundled SEP-2640 SQLite agent skills and references
 ├── src/                                   # SQLite (Native + WASM) MCP Server TypeScript source
-│   ├── adapters/ (937 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
+│   ├── adapters/ (939 files)              # Native (better-sqlite3) and WASM SQLite adapters, schemas, and tools
 │   ├── audit/ (12 files)                  # Structured audit logging and snapshot tracking
 │   ├── auth/ (29 files)                   # OAuth 2.1, JWKS, and RBAC scope enforcement
 │   ├── cli/ (25 files)                    # CLI argument parsing and runtime option loaders
@@ -100,7 +100,7 @@ db-mcp/
 │   ├── server/ (27 files)                 # MCP server factory, capabilities, and protocol handlers
 │   ├── transports/ (15 files)             # Streamable HTTP transport (stdio lives in server/transports.ts)
 │   ├── types/ (8 files)                   # Shared TypeScript interfaces and adapter types
-│   ├── utils/ (45 files)                  # Identifier quoting, type coercion, errors, and sanitization
+│   ├── utils/ (46 files)                  # Identifier quoting, type coercion, errors, and sanitization
 │   ├── cli.ts                             # CLI binary entrypoint
 │   ├── index.ts                           # Programmatic library and server entrypoint
 │   ├── README.md                          # Source code architecture overview
@@ -121,7 +121,7 @@ db-mcp/
 │   ├── test-resources.md                  # SQLite MCP resource URI validation checklist
 │   └── tool-reference.md                  # Complete MCP tool catalog and parameter reference
 ├── tests/                                 # Automated Vitest and Playwright test suites
-│   ├── adapters/ (250 files)              # Native & WASM SQLite adapter unit/integration tests
+│   ├── adapters/ (251 files)              # Native & WASM SQLite adapter unit/integration tests
 │   ├── audit/ (3 files)                   # Audit trail tests
 │   ├── auth/ (6 files)                    # OAuth 2.1 and RBAC scope tests
 │   ├── benchmarks/ (9 files)              # Vitest query and Code Mode performance benchmarks
@@ -134,7 +134,7 @@ db-mcp/
 │   ├── security/ (19 files)               # SQL injection and prompt-sanitization security tests
 │   ├── server/ (1 file)                   # MCP resource subscription manager tests
 │   ├── transports/ (8 files)              # Streamable HTTP/stdio transport tests
-│   ├── utils/ (11 files)                  # Utility and coercion tests
+│   ├── utils/ (12 files)                  # Utility and coercion tests
 │   ├── build-externals.test.ts            # Built bundle externals smoke test
 │   ├── bundled-skills.test.ts             # Bundled SEP-2640 skill serving and hygiene tests
 │   ├── cli-e2e.test.ts                    # CLI end-to-end execution test
