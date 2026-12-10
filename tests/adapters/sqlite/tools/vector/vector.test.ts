@@ -1191,4 +1191,62 @@ describe("createVectorDeleteTool", () => {
     )) as any;
     expect(result.success).toBe(false);
   });
+
+  it("hydrates keyset-scanned top rows even when a later chunk falls back to offset", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery.mockImplementation(async (sql) => {
+      if (
+        sql &&
+        (sql.includes("type = 'shadow'") ||
+          sql.endsWith("WHERE type = 'table'") ||
+          sql.includes("'_version'"))
+      ) {
+        return { rows: [] };
+      }
+      if (sql && sql.includes("PRAGMA table_info")) {
+        return {
+          rows: [
+            { name: "id", pk: 1, type: "INTEGER" },
+            { name: "vector", pk: 0, type: "TEXT" },
+            { name: "title", pk: 0, type: "TEXT" },
+          ],
+        };
+      }
+      if (sql && sql.includes("IN (") && sql.includes("__mcp_scan_rowid__")) {
+        return {
+          rows: [{ __mcp_scan_rowid__: 1, id: 1, title: "hydrated-first" }],
+        };
+      }
+      const match = sql ? sql.match(/as (__mcp_vec_[a-z0-9]+)/) : null;
+      const alias = match ? match[1] : "__db_mcp_vector_data__";
+      if (sql && sql.includes("OFFSET")) {
+        return {
+          rows: [{ id: 1001, title: "offset-row", [alias]: "[0.9,0.1]" }],
+        };
+      }
+      const limitMatch = sql ? sql.match(/LIMIT (\d+)/) : null;
+      const chunkSize = limitMatch ? Number(limitMatch[1]) : 1000;
+      return {
+        rows: Array.from({ length: chunkSize }, (_, i) => ({
+          __mcp_scan_rowid__: i === chunkSize - 1 ? null : i + 1,
+          [alias]: i === 0 ? "[1,0]" : "[0,1]",
+        })),
+      };
+    });
+    const tool = createVectorSearchTool(adapter);
+    const result = (await tool.handler(
+      {
+        table: "vectors",
+        vectorColumn: "vector",
+        queryVector: [1, 0],
+        metric: "cosine",
+        limit: 2,
+        returnColumns: ["id", "title"],
+      },
+      ctx,
+    )) as any;
+    expect(result.success).toBe(true);
+    expect(result.rows[0].title).toBe("hydrated-first");
+    expect(result.rows[1].title).toBe("offset-row");
+  });
 });

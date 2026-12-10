@@ -388,7 +388,8 @@ export const isBlankCsvFieldValue = (
       unwrapped === "'\t'" ||
       unwrapped === "`\t`" ||
       unwrapped === '"\\t"' ||
-      unwrapped === "'\\t'")
+      unwrapped === "'\\t'" ||
+      unwrapped === "`\\t`")
   ) {
     return false;
   }

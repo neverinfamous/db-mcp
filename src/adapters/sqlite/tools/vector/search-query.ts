@@ -238,22 +238,23 @@ async function hydrateVectorTopRows(
   const { table, baseSelectClause, ridCol } = plan;
   if (ridCol === undefined || topScored.length === 0) return;
 
-  const rowids: (number | bigint | string)[] = [];
+  const targets: { entry: ScoredSearchEntry; rid: number | bigint | string }[] = [];
   for (const entry of topScored) {
+    if (!Object.hasOwn(entry.row, "__mcp_scan_rowid__")) continue;
     const rid = entry.row["__mcp_scan_rowid__"] ?? entry.rowid;
     if (
       typeof rid === "number" ||
       typeof rid === "bigint" ||
       (typeof rid === "string" && /^-?\d+$/.test(rid))
     ) {
-      rowids.push(rid);
+      targets.push({ entry, rid });
     }
   }
-  if (rowids.length !== topScored.length) return;
+  if (targets.length === 0) return;
 
   const batches: (number | bigint | string)[][] = [];
-  for (let start = 0; start < rowids.length; start += 500) {
-    batches.push(rowids.slice(start, start + 500));
+  for (let start = 0; start < targets.length; start += 500) {
+    batches.push(targets.slice(start, start + 500).map((t) => t.rid));
   }
   const batchResponses = await Promise.all(
     batches.map((batch) => {
@@ -279,10 +280,7 @@ async function hydrateVectorTopRows(
     }
   }
 
-  for (let i = 0; i < topScored.length; i++) {
-    const entry = topScored[i];
-    const rid = rowids[i];
-    if (entry === undefined || rid === undefined) continue;
+  for (const { entry, rid } of targets) {
     const hydrated = byRowid.get(String(rid));
     if (hydrated !== undefined) {
       entry.row = hydrated;
@@ -306,8 +304,10 @@ async function executeChunkedVectorScan(
     lastRowid: undefined,
     scannedSoFar: 0,
   };
+  let usedKeyset = false;
 
   await runAsyncChunkLoop(async (): Promise<boolean> => {
+    if (cursor.useKeyset) usedKeyset = true;
     const rawRows = await fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
     if (rawRows.length === 0) return false;
 
@@ -355,7 +355,7 @@ async function executeChunkedVectorScan(
     return true;
   });
 
-  if (cursor.useKeyset) {
+  if (usedKeyset) {
     await hydrateVectorTopRows(adapter, plan, acc.topScored);
   }
   return acc;
