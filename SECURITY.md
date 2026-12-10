@@ -196,9 +196,8 @@ The Dockerfile strips `npm`, `pnpm`, and `node_modules/protobufjs/cli` from the 
 
 - ✅ `diff@9.0.0` — GHSA-73rr-hh4g-fpgx
 - ✅ `@isaacs/brace-expansion@5.0.1` — CVE-2026-25547
-- ✅ `tar@7.5.22` — CVE-2026-23950, CVE-2026-24842, CVE-2026-26960
 - ✅ `minimatch@>=11.0.10` — CVE-2026-26996
-- ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
+- ✅ `brace-expansion@^5.1.4` — CVE-2026-45149, CVE-2026-33750
 - ✅ Additional `package.json` `resolutions` / `overrides` pins for `esbuild`, `qs`, `js-yaml`, `hono`, `fast-uri`, `proxy-addr`, `ip-address`, `@vitest/mocker`, and `vite`
 
 The `dockerfile-patch-drift.yml` CI workflow runs daily to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.

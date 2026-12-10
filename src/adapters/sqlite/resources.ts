@@ -17,11 +17,10 @@ import {
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
   isSpatialiteSystemIndex,
 } from "./tools/schema/tables.js";
 import { collectShadowTablesInSchema } from "./tools/schema/system-filters.js";
+import { isVisibleUserObject } from "./tools/schema/visibility.js";
 import { rowString } from "../../utils/row-accessors.js";
 import {
   PRAGMA_GROUPS,
@@ -35,18 +34,6 @@ import {
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
 
-function isVisibleUserObject(
-  name: string,
-  shadowTables: ReadonlySet<string>,
-): boolean {
-  return (
-    !name.toLowerCase().startsWith("sqlite_") &&
-    !isSpatialiteSystemTable(name) &&
-    !isSpatialiteSystemView(name) &&
-    !name.toLowerCase().startsWith("_mcp_") &&
-    !shadowTables.has(name.toLowerCase())
-  );
-}
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -295,16 +282,8 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
         "SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name",
       );
 
-      const views = (result.rows ?? []).filter(
-        (row) => {
-          const name = rowString(row, "name");
-          return (
-            !name.toLowerCase().startsWith("sqlite_") &&
-            !isSpatialiteSystemTable(name) &&
-            !isSpatialiteSystemView(name) &&
-            !name.toLowerCase().startsWith("_mcp_")
-          );
-        },
+      const views = (result.rows ?? []).filter((row) =>
+        isVisibleUserObject(rowString(row, "name"), new Set()),
       );
 
       return formatResourceYaml({ views });

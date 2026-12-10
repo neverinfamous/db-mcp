@@ -47,6 +47,7 @@ const WALK_TARGETS: ReadonlyArray<{ dir: string; includeMarkdown: boolean; isSrc
   { dir: 'tests', includeMarkdown: false, isSrc: false },
   { dir: join('skills', 'sqlite'), includeMarkdown: true, isSrc: false },
   { dir: join('skills', 'opentelemetry'), includeMarkdown: true, isSrc: false },
+  { dir: join('test-server', 'scripts'), includeMarkdown: false, isSrc: false },
 ]
 
 const CODE_EXT_RE = /\.(ts|tsx|js|mjs|cjs)$/
@@ -130,7 +131,7 @@ function isAuditedFile(name: string, includeMarkdown: boolean): boolean {
   const isCode = CODE_EXT_RE.test(name)
   const isSkillDoc = includeMarkdown && MD_EXT_RE.test(name)
   if (!isCode && !isSkillDoc) return false
-  return !EXCLUDED_TEST_RE.test(name) && !DTS_EXT_RE.test(name)
+  return !EXCLUDED_TEST_RE.test(name) && !DTS_EXT_RE.test(name) && name !== 'test-manifest.ts'
 }
 
 export function checkFileLengths(rootDir = process.cwd()): FileLengthResult {

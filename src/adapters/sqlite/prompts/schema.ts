@@ -14,9 +14,8 @@ import type {
 import {
   collectShadowTablesInSchema,
   isSpatialiteSystemIndex,
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
 } from "../tools/schema/system-filters.js";
+import { isVisibleUserObject } from "../tools/schema/visibility.js";
 import {
   escapeMarkdownFences,
   sanitizePromptArg,
@@ -25,18 +24,6 @@ import {
 import * as yaml from "yaml";
 import { parseTableReference } from "../../../utils/index.js";
 
-function isVisibleUserObject(
-  name: string,
-  shadowTables: ReadonlySet<string>,
-): boolean {
-  return (
-    !name.toLowerCase().startsWith("sqlite_") &&
-    !isSpatialiteSystemTable(name) &&
-    !isSpatialiteSystemView(name) &&
-    !name.startsWith("_mcp_") &&
-    !shadowTables.has(name.toLowerCase())
-  );
-}
 
 function filterUserIndexes(
   indexes: IndexInfo[],

@@ -29,13 +29,12 @@ import {
 import { collectShadowTablesFromMasterRows } from "../../schema-manager-tables.js";
 import { collectVirtualAndShadowTables } from "../introspection/diagnostics/helpers.js";
 import {
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
   matchSqlWildcard,
   resolveExplicitSchema,
   getDatabaseSchemas,
   isEntirelyQuotedIdentifier,
 } from "./system-filters.js";
+import { isVisibleUserObject } from "./visibility.js";
 
 interface ListedTableEntry {
   name: string;
@@ -281,13 +280,7 @@ async function excludeSystemTablesFromList(
       ? `${quoteSingleIdentifier(explicitSchema)}.`
       : "";
   const { shadowTables } = await collectVirtualAndShadowTables(adapter, schemaPrefix);
-  return tables.filter(
-    (t) =>
-      !isSpatialiteSystemTable(t.name) &&
-      !isSpatialiteSystemView(t.name) &&
-      !t.name.startsWith("_mcp_") &&
-      !shadowTables.has(t.name.toLowerCase()),
-  );
+  return tables.filter((t) => isVisibleUserObject(t.name, shadowTables));
 }
 
 function stripMatchedSchemaFromSearch(

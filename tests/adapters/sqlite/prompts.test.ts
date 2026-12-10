@@ -394,6 +394,9 @@ describe("SQLite Prompts", () => {
       await adapter.executeWriteQuery(
         "CREATE TABLE _mcp_internal_test (id INTEGER PRIMARY KEY)",
       );
+      await adapter.executeWriteQuery(
+        "CREATE TABLE _MCP_migrations (id INTEGER PRIMARY KEY)",
+      );
 
       const prompts = adapter.getPromptDefinitions();
       const explainPrompt = prompts.find(
@@ -410,6 +413,7 @@ describe("SQLite Prompts", () => {
         expect(text).not.toContain("\u2028");
         expect(text).not.toContain("\u009b");
         expect(text).not.toContain("_mcp_internal_test");
+        expect(text).not.toContain("_MCP_migrations");
         expect(text).not.toContain("sqlite_master");
       }
 

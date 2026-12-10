@@ -30,6 +30,7 @@ src/
 │
 ├── server/
 │   ├── bootstrap.ts                # Lazy WASM/Native adapter bootstrapper
+│   ├── bundled-skills.ts           # SEP-2640 bundled skill discovery & SkillCatalog attachment
 │   ├── mcp-server.ts               # McpServer setup, adapter registration, tool/resource/prompt wiring
 │   ├── mcp-server-setup.ts         # Server capability & middleware setup helpers
 │   ├── patches.ts                  # Protocol-level RBAC pre-validation & structured ZodError formatting

@@ -116,12 +116,19 @@ describe("Bundled Skills (skills/sqlite, skills/opentelemetry, skills/datadog)",
 
     expect(pkg.files).toBeDefined();
     expect(pkg.files).toContain("dist");
-    expect(pkg.files).toContain("skills/sqlite");
-    expect(pkg.files).toContain("skills/opentelemetry");
-    expect(pkg.files).toContain("skills/datadog");
     expect(pkg.files).toContain("skills/README.md");
     expect(pkg.files).not.toContain("skills");
     expect(pkg.files).not.toContain("skills/");
+
+    const packagedSkillDirs = (pkg.files ?? [])
+      .filter((entry) => /^skills\/[^/]+$/.test(entry) && entry !== "skills/README.md")
+      .map((entry) => entry.slice("skills/".length))
+      .sort();
+    const diskSkillDirs = readdirSync(resolve(ROOT_DIR, "skills"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    expect(packagedSkillDirs).toEqual(diskSkillDirs);
   });
 
   for (const skillName of BUNDLED_SKILLS) {
@@ -380,7 +387,7 @@ describe("Bundled SEP-2640 Skills over MCP", () => {
     const dir = resolveBundledSkillsDir();
     expect(dir).toBeDefined();
     if (dir === undefined) return;
-    const forbidden = /[A-Za-z]:\\Users\\|\/Users\/(?!me\/)[a-z]|\/home\/[a-z]|\/mnt\/[a-z]\/Users\//i;
+    const forbidden = /[A-Za-z]:[\\/]+Users[\\/]|\/Users\/(?!me\/)[a-z]|\/home\/[a-z]|\/mnt\/[a-z]\//i;
     const offenders: string[] = [];
     const walk = (current: string): void => {
       for (const item of readdirSync(current, { withFileTypes: true })) {

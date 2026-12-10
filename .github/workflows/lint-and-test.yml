@@ -64,6 +64,9 @@ jobs:
       - name: Run TypeScript check
         run: pnpm run typecheck
 
+      - name: Run SSoT & test-suite parity check
+        run: pnpm exec tsx test-server/scripts/dynamic-audit.ts
+
       - name: Build
         run: pnpm run build
 

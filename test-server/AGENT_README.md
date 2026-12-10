@@ -45,4 +45,4 @@ The translation from the direct MCP tool name (`sqlite_foo_bar`) to the Code Mod
 ## Reporting & Local Commits
 - Use `pnpm` exclusively (`pnpm run lint`, `pnpm run typecheck`, `pnpm exec vitest run <file>`, sequentially — never `bun test` or `pnpm run check`).
 - Write temporary scratch files only to `<Artifact Directory>/scratch/` (never inside the repository).
-- Commit explicit modified paths locally (`--add <paths...>`, never `--add .`, never push) via `bun <agent_scripts>/commit.ts --cwd <repo_root> ...`.
+- Commit explicit modified paths locally (repeatable `--add <path1> [--add <path2>]`, or `--add-file <Artifact Directory>/scratch/paths.txt` for large diffs; never `--add .`, never push) via `bun <agent_scripts>/commit.ts --cwd <repo_root> ...`.
