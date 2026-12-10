@@ -12,7 +12,7 @@
 src/
 ├── cli/                            # CLI module and subcommands
 │   ├── commands/
-│   │   ├── auth.ts                 # Auth utilities (generate-token)
+│   │   ├── auth.ts                 # Auth utilities (generate, status)
 │   │   ├── config.ts               # Configuration management (dump, validate, set)
 │   │   ├── doctor.ts               # Validate environment/config
 │   │   ├── init.ts                 # Configuration wizard
