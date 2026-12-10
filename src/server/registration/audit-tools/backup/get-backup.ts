@@ -1,4 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
@@ -11,17 +15,20 @@ import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactPayloadStrings,
+  parseSanitizedAuditOutput,
   type AuditToolJsonResponse,
 } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
-import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
+
+type AuditGetBackupOutput = ToolStructuredContent<
+  typeof AuditGetBackupOutputSchema
+>;
 
 async function executeGetBackup(
   args: unknown,
   backupManager: BackupManager,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditGetBackupOutput>> {
   assertAuditToolScope("sqlite_audit_get_backup");
 
   let filename: string;
@@ -43,15 +50,18 @@ async function executeGetBackup(
       });
     }
 
-    const redactedResult = redactPayloadStrings({ success: true, ...snapshot });
-    const sanitizedResult = sanitizePromptInjection(redactedResult);
-    const snapshotStr = JSON.stringify(sanitizedResult, null, 2);
-    const structured =
-      typeof sanitizedResult === "object" && sanitizedResult !== null
-        ? { ...sanitizedResult }
-        : {};
+    const validated = parseSanitizedAuditOutput(AuditGetBackupOutputSchema, {
+      success: true,
+      ...snapshot,
+    });
+    if (!validated.ok) {
+      return validated.error;
+    }
 
-    return formatAuditToolSuccess(structured, snapshotStr);
+    return formatAuditToolSuccess(
+      validated.data,
+      JSON.stringify(validated.data, null, 2),
+    );
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });
   }
@@ -62,6 +72,11 @@ export function registerGetBackupTool(
   _backupManager: BackupManager,
   auditInterceptor?: AuditInterceptor | null,
 ): void {
+  const handler: ToolCallback<
+    typeof AuditGetBackupSchema,
+    typeof AuditGetBackupOutputSchema
+  > = (args) => executeGetBackup(args, _backupManager);
+
   _server.registerTool(
     "sqlite_audit_get_backup",
     {
@@ -80,7 +95,7 @@ export function registerGetBackupTool(
     },
     withToolMetrics(
       "sqlite_audit_get_backup",
-      (args: unknown) => executeGetBackup(args, _backupManager),
+      handler,
       auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );

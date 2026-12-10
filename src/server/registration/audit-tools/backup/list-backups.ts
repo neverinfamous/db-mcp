@@ -1,4 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
@@ -12,21 +16,24 @@ import {
   estimateTokens,
   recordPrecomputedTokenEstimate,
   replaceTrailingTokenEstimate,
-  sanitizePromptInjection,
 } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactPayloadStrings,
+  parseSanitizedAuditOutput,
   type AuditToolJsonResponse,
 } from "../helpers.js";
+
+type AuditListBackupsOutput = ToolStructuredContent<
+  typeof AuditListBackupsOutputSchema
+>;
 
 async function executeListBackups(
   args: unknown,
   backupManager: BackupManager,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditListBackupsOutput>> {
   assertAuditToolScope("sqlite_audit_list_backups");
   let parsed;
   try {
@@ -42,17 +49,16 @@ async function executeListBackups(
       limit,
       offset,
     );
-    const result = {
+    const validated = parseSanitizedAuditOutput(AuditListBackupsOutputSchema, {
       success: true,
       snapshots,
       count: snapshots.length,
       totalCount: total,
-    };
-    const sanitizedResult = sanitizePromptInjection(redactPayloadStrings(result));
-    const payload =
-      typeof sanitizedResult === "object" && sanitizedResult !== null
-        ? { ...sanitizedResult }
-        : {};
+    });
+    if (!validated.ok) {
+      return validated.error;
+    }
+    const payload = validated.data;
     const withMeta = JSON.stringify(
       { ...payload, _meta: { tokenEstimate: 0 } },
       null,
@@ -79,6 +85,11 @@ export function registerListBackupsTool(
   _backupManager: BackupManager,
   auditInterceptor?: AuditInterceptor | null,
 ): void {
+  const handler: ToolCallback<
+    typeof AuditListBackupsSchema,
+    typeof AuditListBackupsOutputSchema
+  > = (args) => executeListBackups(args, _backupManager);
+
   _server.registerTool(
     "sqlite_audit_list_backups",
     {
@@ -97,7 +108,7 @@ export function registerListBackupsTool(
     },
     withToolMetrics(
       "sqlite_audit_list_backups",
-      (args: unknown) => executeListBackups(args, _backupManager),
+      handler,
       auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );

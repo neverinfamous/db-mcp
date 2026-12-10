@@ -1,4 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
@@ -13,17 +17,20 @@ import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactPayloadStrings,
+  parseSanitizedAuditOutput,
   splitSqlStatements,
   validateDdl,
   type AuditToolJsonResponse,
 } from "../helpers.js";
 import { toSDK } from "../../../../utils/annotations.js";
 import { logger } from "../../../../utils/logger/index.js";
-import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 import type { Database as BetterSqliteDb } from "better-sqlite3";
 import { isBetterSqliteDb } from "../../../../utils/sqlite-handle.js";
+
+type AuditRestoreBackupOutput = ToolStructuredContent<
+  typeof AuditRestoreBackupOutputSchema
+>;
 
 interface NativeBackedAdapter {
   isNativeBackend: () => boolean;
@@ -84,7 +91,7 @@ async function verifyPostRestoreIntegrity(
 async function applyRestoreDdlStatements(
   adapter: DatabaseAdapter,
   ddl: string,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditRestoreBackupOutput>> {
   const statements = splitSqlStatements(ddl).filter(
     (s: string) => stripSqlComments(s).trim().length > 0,
   );
@@ -165,11 +172,36 @@ async function applyRestoreDdlStatements(
   });
 }
 
+function executeRestoreDryRun(
+  ddl: string,
+): AuditToolJsonResponse<AuditRestoreBackupOutput> {
+  try {
+    const statements = splitSqlStatements(ddl).filter(
+      (s: string) => stripSqlComments(s).trim().length > 0,
+    );
+    for (const stmt of statements) {
+      validateDdl(stmt);
+    }
+    const validated = parseSanitizedAuditOutput(
+      AuditRestoreBackupOutputSchema,
+      {
+        success: true,
+        message: "Dry run: no changes applied",
+        dryRun: true,
+        ddl,
+      },
+    );
+    return validated.ok ? formatAuditToolSuccess(validated.data) : validated.error;
+  } catch (error: unknown) {
+    return formatAuditToolError({ ...formatHandlerError(error) });
+  }
+}
+
 async function executeRestoreBackup(
   args: unknown,
   backupManager: BackupManager,
   adaptersMap: Map<string, DatabaseAdapter>,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditRestoreBackupOutput>> {
   assertAuditToolScope("sqlite_audit_restore_backup");
 
   let filename: string;
@@ -221,28 +253,7 @@ async function executeRestoreBackup(
   }
 
   if (dryRun) {
-    try {
-      const statements = splitSqlStatements(ddl).filter(
-        (s: string) => stripSqlComments(s).trim().length > 0,
-      );
-      for (const stmt of statements) {
-        validateDdl(stmt);
-      }
-      const redacted = redactPayloadStrings({
-        success: true,
-        message: "Dry run: no changes applied",
-        dryRun: true,
-        ddl,
-      });
-      const sanitized = sanitizePromptInjection(redacted);
-      const payload =
-        typeof sanitized === "object" && sanitized !== null
-          ? { ...sanitized }
-          : {};
-      return formatAuditToolSuccess(payload);
-    } catch (error: unknown) {
-      return formatAuditToolError({ ...formatHandlerError(error) });
-    }
+    return executeRestoreDryRun(ddl);
   }
 
   try {
@@ -258,6 +269,11 @@ export function registerRestoreBackupTool(
   _adaptersMap: Map<string, DatabaseAdapter>,
   auditInterceptor?: AuditInterceptor | null,
 ): void {
+  const handler: ToolCallback<
+    typeof AuditRestoreBackupSchema,
+    typeof AuditRestoreBackupOutputSchema
+  > = (args) => executeRestoreBackup(args, _backupManager, _adaptersMap);
+
   _server.registerTool(
     "sqlite_audit_restore_backup",
     {
@@ -276,8 +292,7 @@ export function registerRestoreBackupTool(
     },
     withToolMetrics(
       "sqlite_audit_restore_backup",
-      (args: unknown) =>
-        executeRestoreBackup(args, _backupManager, _adaptersMap),
+      handler,
       auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );

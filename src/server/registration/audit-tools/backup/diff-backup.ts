@@ -1,4 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
@@ -11,18 +15,21 @@ import {
 import { stripSqlComments } from "../../../../utils/sql-comments.js";
 import { unquoteIdentifier } from "../../../../utils/identifiers-quoting.js";
 import { toSDK } from "../../../../utils/annotations.js";
-import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
 import { readDdlToken } from "../ddl-scanner.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactPayloadStrings,
+  parseSanitizedAuditOutput,
   redactSqlLiterals,
   splitSqlStatements,
   type AuditToolJsonResponse,
 } from "../helpers.js";
+
+type AuditDiffBackupOutput = ToolStructuredContent<
+  typeof AuditDiffBackupOutputSchema
+>;
 
 interface SnapshotRecord {
   ddl?: string;
@@ -175,7 +182,7 @@ async function executeDiffBackup(
   args: unknown,
   backupManager: BackupManager,
   adaptersMap: Map<string, DatabaseAdapter>,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditDiffBackupOutput>> {
   assertAuditToolScope("sqlite_audit_diff_backup");
 
   let filename: string;
@@ -236,18 +243,16 @@ async function executeDiffBackup(
       snapRec.metadata?.target,
     );
 
-    const redactedResult = redactPayloadStrings({
+    const validated = parseSanitizedAuditOutput(AuditDiffBackupOutputSchema, {
       success: true,
       diffs,
       snapshotTimestamp: snapRec.metadata?.timestamp ?? "",
       snapshotTarget: snapRec.metadata?.target ?? "",
     });
-    const sanitizedResult = sanitizePromptInjection(redactedResult);
-    const structured =
-      typeof sanitizedResult === "object" && sanitizedResult !== null
-        ? { ...sanitizedResult }
-        : {};
-    return formatAuditToolSuccess(structured);
+    if (!validated.ok) {
+      return validated.error;
+    }
+    return formatAuditToolSuccess(validated.data);
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });
   }
@@ -259,6 +264,11 @@ export function registerDiffBackupTool(
   _adaptersMap: Map<string, DatabaseAdapter>,
   auditInterceptor?: AuditInterceptor | null,
 ): void {
+  const handler: ToolCallback<
+    typeof AuditDiffBackupSchema,
+    typeof AuditDiffBackupOutputSchema
+  > = (args) => executeDiffBackup(args, _backupManager, _adaptersMap);
+
   _server.registerTool(
     "sqlite_audit_diff_backup",
     {
@@ -277,8 +287,7 @@ export function registerDiffBackupTool(
     },
     withToolMetrics(
       "sqlite_audit_diff_backup",
-      (args: unknown) =>
-        executeDiffBackup(args, _backupManager, _adaptersMap),
+      handler,
       auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );

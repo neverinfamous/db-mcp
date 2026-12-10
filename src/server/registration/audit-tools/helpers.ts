@@ -1,4 +1,5 @@
 import { isUint8Array } from "node:util/types";
+import type { z } from "zod";
 import { stripSqlComments } from "../../../utils/sql-comments.js";
 import { getAuthContext } from "../../../auth/auth-context.js";
 import { scopesGrantToolAccess } from "../../../auth/scopes/enforcement.js";
@@ -20,13 +21,27 @@ import { injectSecurityWarning } from "../../../utils/security-warning.js";
 export { redactSqlLiterals };
 export { splitSqlStatements, validateDdl } from "./ddl-validation.js";
 
-/** Standard MCP JSON tool response shape for audit backup tools. */
-export interface AuditToolJsonResponse {
+/** Standard MCP JSON success response shape for audit backup tools. */
+export interface AuditToolSuccessResponse<
+  T extends Record<string, unknown> = Record<string, unknown>,
+> {
   [key: string]: unknown;
   content: { type: "text"; text: string }[];
-  isError?: boolean;
+  structuredContent: T;
+}
+
+/** Standard MCP JSON error response shape for audit backup tools. */
+export interface AuditToolErrorResponse {
+  [key: string]: unknown;
+  content: { type: "text"; text: string }[];
+  isError: true;
   structuredContent: Record<string, unknown>;
 }
+
+/** Standard MCP JSON tool response shape for audit backup tools. */
+export type AuditToolJsonResponse<
+  T extends Record<string, unknown> = Record<string, unknown>,
+> = AuditToolSuccessResponse<T> | AuditToolErrorResponse;
 
 /** Enforce admin/full scope for audit backup tools. */
 export function assertAuditToolScope(toolName: string): void {
@@ -39,7 +54,7 @@ export function assertAuditToolScope(toolName: string): void {
 /** Build a structured MCP error response for audit tools. */
 export function formatAuditToolError(
   errRes: Record<string, unknown>,
-): AuditToolJsonResponse {
+): AuditToolErrorResponse {
   const redacted = redactPayloadStrings(errRes);
   const sanitized = sanitizePromptInjection(redacted);
   const structured =
@@ -59,14 +74,14 @@ export function formatAuditToolError(
 }
 
 /** Build a structured MCP success response for audit tools. */
-export function formatAuditToolSuccess(
-  payload: Record<string, unknown>,
+export function formatAuditToolSuccess<T extends Record<string, unknown>>(
+  payload: T,
   textOverride?: string,
-): AuditToolJsonResponse {
+): AuditToolSuccessResponse<T> {
   const finalText = injectSecurityWarning(
     textOverride ?? JSON.stringify(payload, null, 2),
   );
-  const response: AuditToolJsonResponse = {
+  const response: AuditToolSuccessResponse<T> = {
     content: [
       {
         type: "text",
@@ -77,6 +92,31 @@ export function formatAuditToolSuccess(
   };
   recordPrecomputedTokenEstimate(response, estimateTokens(finalText, "json"));
   return response;
+}
+
+/**
+ * Redact and prompt-sanitize an audit payload, then validate it against its
+ * declared Zod output schema so callers receive a soundly typed result.
+ */
+export function parseSanitizedAuditOutput<T extends Record<string, unknown>>(
+  schema: z.ZodType<T>,
+  rawPayload: Record<string, unknown>,
+): { ok: true; data: T } | { ok: false; error: AuditToolErrorResponse } {
+  const redacted = redactPayloadStrings(rawPayload);
+  const sanitized = sanitizePromptInjection(redacted);
+  const parsed = schema.safeParse(sanitized);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: formatAuditToolError({
+        success: false,
+        error: "Sanitized audit output failed schema validation",
+        code: "OUTPUT_VALIDATION_ERROR",
+        category: "internal",
+      }),
+    };
+  }
+  return { ok: true, data: parsed.data };
 }
 
 const SQL_PAYLOAD_KEYS = new Set([

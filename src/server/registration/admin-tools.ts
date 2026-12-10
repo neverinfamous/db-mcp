@@ -1,4 +1,10 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolErrorResult,
+  ToolResultFor,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import {
   ServerConfigOutputSchema,
   ServerConfigSchema,
@@ -30,58 +36,56 @@ const VALID_LOG_LEVEL_MAP = new Map<string, LogLevel>([
   ["emergency", "emergency"],
 ]);
 
-interface AdminTextResponse {
-  [key: string]: unknown;
-  content: { type: "text"; text: string }[];
-  isError?: boolean;
-  structuredContent?: Record<string, unknown>;
-}
+type ServerConfigOutput = ToolStructuredContent<typeof ServerConfigOutputSchema>;
+type ServerConfigResponse = ToolResultFor<typeof ServerConfigOutputSchema>;
 
-function formatTextResponse(
-  payload: Record<string, unknown>,
-  isError = false,
-): AdminTextResponse {
+function formatSuccessResponse(
+  payload: ServerConfigOutput,
+): ServerConfigResponse {
   return {
     content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    structuredContent: payload,
+  };
+}
+
+function formatErrorResponse(
+  payload: Record<string, unknown>,
+): ToolErrorResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    isError: true,
     structuredContent: { ...payload },
-    ...(isError ? { isError: true } : {}),
   };
 }
 
 function handleSetServerConfig(
   setting: "logLevel" | undefined,
   value: string | undefined,
-): AdminTextResponse {
+): ServerConfigResponse {
   if (setting !== "logLevel" || !value) {
-    return formatTextResponse(
-      {
-        success: false,
-        error: "Missing setting or value for set action",
-        code: "INVALID_CONFIG",
-        category: "validation",
-        suggestion:
-          'Provide setting: "logLevel" and a valid level value (e.g., "info", "debug", "warning", "error").',
-        recoverable: false,
-      },
-      true,
-    );
+    return formatErrorResponse({
+      success: false,
+      error: "Missing setting or value for set action",
+      code: "INVALID_CONFIG",
+      category: "validation",
+      suggestion:
+        'Provide setting: "logLevel" and a valid level value (e.g., "info", "debug", "warning", "error").',
+      recoverable: false,
+    });
   }
 
   const resolvedLevel = VALID_LOG_LEVEL_MAP.get(value.toLowerCase());
   if (resolvedLevel === undefined) {
     const sanitized = sanitizePromptInjection(value);
     const safeValue = typeof sanitized === "string" ? sanitized : "";
-    return formatTextResponse(
-      {
-        success: false,
-        error: `Invalid log level: ${safeValue}. Must be one of: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}`,
-        code: "INVALID_CONFIG",
-        category: "validation",
-        suggestion: `Provide a valid logLevel value: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
-        recoverable: false,
-      },
-      true,
-    );
+    return formatErrorResponse({
+      success: false,
+      error: `Invalid log level: ${safeValue}. Must be one of: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}`,
+      code: "INVALID_CONFIG",
+      category: "validation",
+      suggestion: `Provide a valid logLevel value: ${[...VALID_LOG_LEVEL_MAP.keys()].join(", ")}.`,
+      recoverable: false,
+    });
   }
 
   logger.setLevel(resolvedLevel);
@@ -90,13 +94,13 @@ function handleSetServerConfig(
     { module: "SERVER" },
   );
 
-  return formatTextResponse({
+  return formatSuccessResponse({
     success: true,
     message: `Log level successfully updated to ${resolvedLevel}`,
   });
 }
 
-function handleServerConfigArgs(args: unknown): AdminTextResponse {
+function handleServerConfigArgs(args: unknown): ServerConfigResponse {
   const authCtx = getAuthContext();
   if (
     authCtx &&
@@ -108,7 +112,7 @@ function handleServerConfigArgs(args: unknown): AdminTextResponse {
     const parsed = ServerConfigValidationSchema.parse(args ?? {});
 
     if (parsed.action === "get") {
-      return formatTextResponse({
+      return formatSuccessResponse({
         success: true,
         config: { logLevel: logger.getLevel() },
       });
@@ -121,13 +125,7 @@ function handleServerConfigArgs(args: unknown): AdminTextResponse {
       typeof sanitized === "object" && sanitized !== null
         ? { ...sanitized }
         : { ...structured };
-    return {
-      content: [
-        { type: "text", text: JSON.stringify(safeStructured, null, 2) },
-      ],
-      isError: true,
-      structuredContent: safeStructured,
-    };
+    return formatErrorResponse(safeStructured);
   }
 }
 
@@ -138,6 +136,11 @@ export function registerAdminTools(
   server: McpServer,
   getAuditInterceptor?: () => AuditInterceptor | null,
 ): void {
+  const handler: ToolCallback<
+    typeof ServerConfigSchema,
+    typeof ServerConfigOutputSchema
+  > = (args) => handleServerConfigArgs(args);
+
   server.registerTool(
     "sqlite_server_config",
     {
@@ -154,11 +157,7 @@ export function registerAdminTools(
         sensitiveHint: true,
       }),
     },
-    withToolMetrics(
-      "sqlite_server_config",
-      handleServerConfigArgs,
-      getAuditInterceptor,
-    ),
+    withToolMetrics("sqlite_server_config", handler, getAuditInterceptor),
   );
 
   registerToolScopes(new Map([["sqlite_server_config", ["admin"]]]));
