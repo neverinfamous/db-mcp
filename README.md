@@ -673,10 +673,10 @@ Performance benchmarks measure framework overhead on critical hot paths using [V
 - **Tool dispatch:** ~5.3–8.5M ops/sec for Map-based catalog lookup (~0.1–0.2 µs); ~1.31M ops/sec for `formatHandlerError` (~0.9 µs); ~10.7K–18.1K ops/sec end-to-end with handler execution and audit bypass (~0.08–0.13 ms)
 - **Auth scope checks:** ~4.4–6.8M ops/sec — OAuth scope evaluation adds negligible latency (~0.2–0.3 µs)
 - **Identifier validation:** ~2.1–3.2M ops/sec — SQL identifier sanitization and quoting (~0.4–0.5 µs)
-- **Schema cache hits:** ~58K–100K batches/sec (`x25` batch: ~0.5–0.8 µs per lookup) for `SchemaManager` cached metadata vs ~8.1K ops/sec (~144 µs) on cache miss
+- **Schema & YAML resource caches:** ~58K–100K batches/sec (`x25` batch: ~0.5–0.8 µs per lookup) for `SchemaManager` cached metadata vs ~8.1K ops/sec (~144 µs) on cache miss; ~247K–456K ops/sec (~2.7–5.5 µs) for reference-memoized `sqlite://schema|tables|indexes` YAML responses
 - **Debug log (filtered):** ~7.2M ops/sec — disabled log levels are fast no-ops (~0.2 µs)
-- **Code Mode security:** ~289K/sec uncached blocked early rejection (~4.1 µs), ~194K/sec uncached short (~7.4 µs), ~3.35K/sec on 10KB uncached (~347 µs), and ~1.35–1.47M ops/sec on cached hits (~1.1–1.2 µs)
-- **Sandbox execution:** ~87–169 executions/sec — isolated V8 (`isolated-vm`) round-trips in ~6.2 ms direct trivial / ~9.7 ms pool trivial (~10.9–12.5 ms with real / cached guarded `SqliteApi` bindings)
+- **Code Mode security:** ~299K/sec uncached blocked early rejection (~4.3 µs), ~381K/sec uncached short (~3.0 µs), ~453/sec on realistic commented/bracketed 10KB uncached (~2.42 ms), and ~820K–1.72M ops/sec on cached hits (~0.8–1.6 µs)
+- **Sandbox execution:** ~125–471 executions/sec — isolated V8 (`isolated-vm`) round-trips in ~4.4 ms pool trivial (async prewarm) / ~5.2 ms direct trivial (~7.8–8.7 ms with real / cached guarded `SqliteApi` bindings)
 
 ```bash
 pnpm run bench            # Run all benchmarks
