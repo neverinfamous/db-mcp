@@ -42,6 +42,7 @@ import {
 import { ConfigurationError } from "../utils/errors/classes.js";
 import { redactString } from "../utils/redaction.js";
 import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
+import { getErrnoCode } from "../utils/type-guards.js";
 import { ensureDirectory, readSnapshotFile, getSnapshotStats, cleanupSnapshots, listSnapshotFiles } from "./backup-storage.js";
 
 /**
@@ -234,10 +235,7 @@ export class BackupManager {
       }
       return await readSnapshotFile(this.snapshotDir, safe);
     } catch (err: unknown) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? (err as { code?: unknown }).code
-          : undefined;
+      const code = getErrnoCode(err);
       if (code === "ENOENT" || code === "ELOOP") {
         return null;
       }

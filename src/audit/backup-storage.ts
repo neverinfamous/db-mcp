@@ -127,14 +127,16 @@ async function mapSettledBounded<T, R>(
   fn: (item: T) => Promise<R>,
 ): Promise<PromiseSettledResult<R>[]> {
   const results: PromiseSettledResult<R>[] = [];
-  const step = async (offset: number): Promise<void> => {
-    if (offset >= items.length) return;
+  const offsets = Array.from(
+    { length: Math.ceil(items.length / concurrency) },
+    (_, idx) => idx * concurrency,
+  );
+  await offsets.reduce<Promise<void>>(async (prev, offset) => {
+    await prev;
     const batch = items.slice(offset, offset + concurrency);
     const settled = await Promise.allSettled(batch.map(fn));
     results.push(...settled);
-    await step(offset + concurrency);
-  };
-  await step(0);
+  }, Promise.resolve());
   return results;
 }
 

@@ -1,7 +1,7 @@
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import type { SchemaInfo, TableInfo, IndexInfo } from "../../../types/index.js";
 import { DbMcpError, ErrorCategory } from "../../../utils/errors/index.js";
-import { quoteIdentifier } from "../../../utils/index.js";
+import { quoteSingleIdentifier } from "../../../utils/index.js";
 import { stripSqlComments } from "../../../utils/sql-comments.js";
 import { scanSqlCommentsAndLiterals } from "../../query-validation-scanner.js";
 import type { ColumnInfo } from "../../../types/index.js";
@@ -13,18 +13,27 @@ async function resolveQualifiedDescribePragma(
   tableName: string,
   schemaPart: string,
   tablePart: string,
-): Promise<string> {
+): Promise<{ pragmaQuery: string; isQualified: boolean }> {
   try {
     const mainCheck = await adapter.executeReadQuery(
       "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
       [tableName],
     );
     if ((mainCheck.rows?.length ?? 0) === 0) {
-      return `PRAGMA ${quoteIdentifier(schemaPart)}.table_info(${quoteIdentifier(tablePart)})`;
+      return {
+        pragmaQuery: `PRAGMA ${quoteSingleIdentifier(schemaPart)}.table_info(${quoteSingleIdentifier(tablePart)})`,
+        isQualified: true,
+      };
     }
-    return `PRAGMA table_info(${quoteIdentifier(tableName)})`;
+    return {
+      pragmaQuery: `PRAGMA table_info(${quoteSingleIdentifier(tableName)})`,
+      isQualified: false,
+    };
   } catch {
-    return `PRAGMA ${quoteIdentifier(schemaPart)}.table_info(${quoteIdentifier(tablePart)})`;
+    return {
+      pragmaQuery: `PRAGMA ${quoteSingleIdentifier(schemaPart)}.table_info(${quoteSingleIdentifier(tablePart)})`,
+      isQualified: true,
+    };
   }
 }
 
@@ -114,6 +123,38 @@ export async function fallBackListTables(
   return Array.from(tableMap.values());
 }
 
+async function resolveDescribeStrictFlag(
+  adapter: SqliteAdapter,
+  tableName: string,
+  safeTable: string,
+  isQualified: boolean,
+  parts: readonly string[],
+): Promise<boolean> {
+  try {
+    const listQuery =
+      isQualified && parts[0] && parts[1]
+        ? `PRAGMA ${quoteSingleIdentifier(parts[0])}.table_list(${quoteSingleIdentifier(parts[1])})`
+        : `PRAGMA table_list(${safeTable})`;
+    const listResult = await adapter.executeReadQuery(listQuery);
+    if (listResult.rows && listResult.rows.length > 0) {
+      return listResult.rows[0]?.["strict"] === 1;
+    }
+    return false;
+  } catch {
+    try {
+      const actualTable = isQualified && parts[1] ? parts[1] : tableName;
+      const ddlResult = await adapter.executeReadQuery(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [actualTable],
+      );
+      const ddl = rowString(ddlResult.rows?.[0], "sql");
+      return /\)\s*STRICT/i.test(ddl);
+    } catch {
+      return false;
+    }
+  }
+}
+
 export async function fallBackDescribeTable(
   adapter: SqliteAdapter,
   tableName: string,
@@ -126,11 +167,17 @@ export async function fallBackDescribeTable(
     );
   }
 
-  const safeTable = quoteIdentifier(tableName);
+  const safeTable = quoteSingleIdentifier(tableName);
   let pragmaQuery = `PRAGMA table_info(${safeTable})`;
+  let isQualified = false;
   const parts = tableName.split(".");
   if (parts.length === 2 && parts[0] && parts[1]) {
-    pragmaQuery = await resolveQualifiedDescribePragma(adapter, tableName, parts[0], parts[1]);
+    ({ pragmaQuery, isQualified } = await resolveQualifiedDescribePragma(
+      adapter,
+      tableName,
+      parts[0],
+      parts[1],
+    ));
   } else if (parts.length > 2) {
     throw new DbMcpError(`Invalid table identifier: ${tableName}`, "INVALID_TABLE", ErrorCategory.VALIDATION);
   }
@@ -153,47 +200,24 @@ export async function fallBackDescribeTable(
   for (let i = 0; i < n; i++) {
     const row = rows[i];
     if (row) {
-      columns.push({ ...buildDescribeColumnBase(row),
-
-
-
-
-        defaultValue: row["dflt_value"],
-      });
+      columns.push(buildDescribeColumnBase(row));
     }
   }
+  const qualifiedTarget =
+    isQualified && parts[0] && parts[1]
+      ? `${quoteSingleIdentifier(parts[0])}.${quoteSingleIdentifier(parts[1])}`
+      : safeTable;
   const countResult = await adapter.executeReadQuery(
-    parts.length === 2 && parts[0] && parts[1]
-      ? `SELECT COUNT(*) as count FROM ${quoteIdentifier(parts[0])}.${quoteIdentifier(parts[1])}`
-      : `SELECT COUNT(*) as count FROM ${safeTable}`,
+    `SELECT COUNT(*) as count FROM ${qualifiedTarget}`,
   );
   const rowCount = rowNumber(countResult.rows?.[0], "count");
-
-  let strict = false;
-  try {
-    let listQuery = `PRAGMA table_list(${safeTable})`;
-    if (parts.length === 2 && parts[0] && parts[1]) {
-        listQuery = `PRAGMA ${quoteIdentifier(parts[0])}.table_list(${quoteIdentifier(parts[1])})`;
-    }
-    const listResult = await adapter.executeReadQuery(listQuery);
-    if (listResult.rows && listResult.rows.length > 0) {
-      strict = listResult.rows[0]?.["strict"] === 1;
-    }
-  } catch {
-    try {
-      const actualTable = parts.length === 2 && parts[1] ? parts[1] : tableName;
-      const ddlResult = await adapter.executeReadQuery(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
-        [actualTable],
-      );
-      const ddl = rowString(ddlResult.rows?.[0], "sql");
-      if (/\)\s*STRICT/i.test(ddl)) {
-        strict = true;
-      }
-    } catch {
-      // ignore
-    }
-  }
+  const strict = await resolveDescribeStrictFlag(
+    adapter,
+    tableName,
+    safeTable,
+    isQualified,
+    parts,
+  );
 
   return {
     name: tableName,

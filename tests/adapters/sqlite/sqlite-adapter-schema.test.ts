@@ -145,6 +145,26 @@ describe("fallBackDescribeTable", () => {
 
     expect(result.name).toBe("test_table_2");
   });
+
+  it("should not split literal dotted table names existing in main", async () => {
+    const adapter = createMockAdapter();
+    adapter.executeReadQuery
+      .mockResolvedValueOnce({ rows: [{ 1: 1 }] })
+      .mockResolvedValueOnce({
+        rows: [{ name: "id", type: "INTEGER", notnull: 1, pk: 1, dflt_value: null }],
+      })
+      .mockResolvedValueOnce({ rows: [{ count: 3 }] })
+      .mockResolvedValueOnce({ rows: [{ strict: 1 }] });
+
+    const result = await fallBackDescribeTable(adapter, "foo.bar");
+
+    expect(result.name).toBe("foo.bar");
+    expect(result.rowCount).toBe(3);
+    expect(result.strict).toBe(true);
+    expect(adapter.executeReadQuery.mock.calls[1]?.[0]).toBe('PRAGMA table_info("foo.bar")');
+    expect(adapter.executeReadQuery.mock.calls[2]?.[0]).toBe('SELECT COUNT(*) as count FROM "foo.bar"');
+    expect(adapter.executeReadQuery.mock.calls[3]?.[0]).toBe('PRAGMA table_list("foo.bar")');
+  });
 });
 
 // =============================================================================

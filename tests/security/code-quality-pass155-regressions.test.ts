@@ -127,6 +127,9 @@ describe("Code Quality Pass 155 Regressions", () => {
             ],
           };
         }
+        if (sql.includes("sqlite_master")) {
+          return { rows: [] };
+        }
         return { rows: [{ count: 3 }] };
       },
     } as unknown as SqliteAdapter;
