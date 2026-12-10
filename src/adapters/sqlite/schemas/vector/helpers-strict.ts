@@ -1,7 +1,7 @@
 /**
  * Shared Strict Input Validation & Alias Cleanup Helpers for Vector Schemas
  *
- * Reusable across vector Parts 1-6 to:
+ * Shared across vector schemas to:
  * - Reject non-plain JS objects (`Date`, `RegExp`, `Error`, `URL`, custom class instances),
  *   functions, symbols, `Symbol` own keys, own `"__proto__"` properties, and dirty
  *   `Array`/`Set`/`Map`/`TypedArray` containers with extra own properties.
@@ -41,7 +41,7 @@ export const INVALID_VECTOR_INPUT = Symbol("INVALID_VECTOR_INPUT");
 
 /**
  * Canonical + alias field names where TypedArray / `Buffer` / `DataView` /
- * `ArrayBuffer` values are intentionally coerced across vector Parts 1-6.
+ * `ArrayBuffer` values are intentionally coerced across vector schemas.
  */
 export const VECTOR_BINARY_VALUE_KEYS: ReadonlySet<string> = new Set([
   // Vector fields
@@ -261,7 +261,7 @@ export function cleanupStrictVectorRecord(
 
 /**
  * Run strict pre-validation, alias movement, tuple/Map unwrapping, table scoping,
- * and post-unwrap strict validation for vector Part 1-6 schemas.
+ * and post-unwrap strict validation for vector schemas.
  */
 export function preprocessStrictVectorParams(
   val: unknown,

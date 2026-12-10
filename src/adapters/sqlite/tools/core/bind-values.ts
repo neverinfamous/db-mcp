@@ -136,6 +136,9 @@ function stringifyObject(value: object): string {
   }
 }
 
+const MIN_SQLITE_INT64 = -9223372036854775808n;
+const MAX_SQLITE_INT64 = 9223372036854775807n;
+
 /**
  * Normalize a JS value for SQLite parameter binding.
  *
@@ -144,11 +147,8 @@ function stringifyObject(value: object): string {
  * - Buffers, typed arrays, DataViews, ArrayBuffers → `Buffer`
  * - JSON-serialized Buffers (`{ type: "Buffer", data }`) → `Buffer`
  * - Other objects → JSON string
- * - Primitives → unchanged
+ * - Finite numbers (normalizing `-0` to `0`), safe-range BigInts, strings, booleans → normalized/unchanged
  */
-const MIN_SQLITE_INT64 = -9223372036854775808n;
-const MAX_SQLITE_INT64 = 9223372036854775807n;
-
 export function normalizeBindValue(v: unknown): unknown {
   if (v === null || v === undefined) return null;
   if (typeof v === "number") {

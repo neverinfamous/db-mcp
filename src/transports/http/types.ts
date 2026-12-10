@@ -175,7 +175,7 @@ export interface HttpTransportState {
   statelessTransport: NodeStreamableHTTPServerTransport | null;
 
   // Session ownership — maps sessionId → authenticated subject (req.auth.sub).
-  // Used to verify that only the client that created a session can use it (H-2).
+  // Used to verify that only the client that created a session can use it.
   // When auth is disabled, owner is undefined and binding is not enforced.
   sessionOwners: Map<string, string | undefined>;
 

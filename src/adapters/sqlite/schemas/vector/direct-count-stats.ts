@@ -1,6 +1,5 @@
 /**
- * Direct MCP Validation Schemas for Vector Part 4
- * (`sqlite_vector_count` and `sqlite_vector_stats`)
+ * Direct MCP Validation Schemas (`sqlite_vector_count`, `sqlite_vector_stats`)
  *
  * Cycle-free (zero imports from `codemode/` or `tools/`), strictly validates
  * literal Direct MCP payloads without Code Mode container/wrapper heuristics.

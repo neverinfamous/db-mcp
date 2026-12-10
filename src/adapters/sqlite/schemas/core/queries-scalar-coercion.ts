@@ -1,6 +1,4 @@
-/**
- * Scalar Coercion Helpers for Core SQLite Query Schemas
- */
+// Scalar Coercion Helpers for Core SQLite Query Schemas
 
 /** Convert JSON `null` to `undefined` and shield Symbols from Zod `"received symbol"` leaks. */
 export const nullToUndefined = (val: unknown): unknown =>

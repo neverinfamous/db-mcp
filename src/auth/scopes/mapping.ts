@@ -77,18 +77,6 @@ function withSqlitePrefix(names: Iterable<string>): ReadonlySet<string> {
   return set;
 }
 
-/**
- * Admin tools: derived from all tools in groups that require admin scope.
- * Automatically includes new tools added to the admin group.
- *
- * [INVARIANT]: Static ADMIN_TOOLS intentionally fails closed for all `TOOL_GROUPS.admin`
- * and DDL tools until `DbMcpServer.registerAdapter()` populates per-tool
- * `ToolDefinition.requiredScopes` via `registerToolScopes()`.
- *
- * Includes both bare (`server_config`) and prefixed (`sqlite_server_config`)
- * names so that the live HTTP scope enforcement middleware matches regardless
- * of how the JSON-RPC `tools/call` body names the tool.
- */
 const adminToolNames: string[] = [];
 for (const group of ALL_TOOL_GROUPS) {
   if (TOOL_GROUP_SCOPES[group] === SCOPES.ADMIN) {
@@ -122,6 +110,18 @@ adminToolNames.push(
   "migration_rollback",
   "fts_rebuild",
 );
+/**
+ * Admin tools: derived from all tools in groups that require admin scope.
+ * Automatically includes new tools added to the admin group.
+ *
+ * [INVARIANT]: Static ADMIN_TOOLS intentionally fails closed for all `TOOL_GROUPS.admin`
+ * and DDL tools until `DbMcpServer.registerAdapter()` populates per-tool
+ * `ToolDefinition.requiredScopes` via `registerToolScopes()`.
+ *
+ * Includes both bare (`server_config`) and prefixed (`sqlite_server_config`)
+ * names so that the live HTTP scope enforcement middleware matches regardless
+ * of how the JSON-RPC `tools/call` body names the tool.
+ */
 export const ADMIN_TOOLS: ReadonlySet<string> =
   withSqlitePrefix(adminToolNames);
 

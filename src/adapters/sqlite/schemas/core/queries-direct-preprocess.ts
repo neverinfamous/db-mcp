@@ -228,14 +228,15 @@ export const coerceDirectCoreNumber = (val: unknown): unknown => {
   return INVALID_CORE_QUERY_INPUT;
 };
 
+// [INVARIANT]: Single-walk guard — root-verified bind parameter containers skip redundant deep walks in field preprocessors.
+const verifiedDirectCoreBindParams = new WeakSet();
+
 /**
  * Direct preprocessor for SQL bind parameters (`null` -> `undefined`, accepts
  * clean arrays or plain zero-arg records with SQLite bindable leaf values;
  * rejects JSON strings, `Set`, `Map`, `TypedArray`, top-level `Date`/`Buffer`/classes,
  * cyclic objects, extra array properties, sparse arrays, Symbols, and `__proto__`/`constructor`/`prototype`).
  */
-const verifiedDirectCoreBindParams = new WeakSet();
-
 export const coerceDirectCoreBindParams = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;

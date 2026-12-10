@@ -1,10 +1,5 @@
 /**
- * SpatiaLite Analysis & Import Tool Implementations
- *
- * Spatial analysis, geometry transforms, and data import tools.
- * - sqlite_spatialite_analyze
- * - sqlite_spatialite_transform
- * - sqlite_spatialite_import
+ * SpatiaLite Analysis Tool (`sqlite_spatialite_analyze`)
  */
 
 import type {

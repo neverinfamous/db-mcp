@@ -2,7 +2,7 @@
  * Graph Tool Creators
  *
  * Dependency graph, topological sort, and cascade simulation tools.
- * All tools are read-only — they only query PRAGMAs.
+ * All tools are read-only (querying PRAGMAs, `sqlite_master`, and row counts).
  */
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
@@ -420,10 +420,6 @@ async function handleTopologicalSort(
     return formatHandlerError(error);
   }
 }
-
-// =============================================================================
-// Tool Creators
-// =============================================================================
 
 export function createDependencyGraphTool(
   adapter: SqliteAdapter,

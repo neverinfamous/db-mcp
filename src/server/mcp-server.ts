@@ -387,7 +387,7 @@ export class DbMcpServer {
       metrics.setSystemDb(this.systemDb);
     }
 
-    // Create audit logger and eagerly touch the log file
+    // Create audit logger (storage initialization is handled by SystemDb above)
     this.auditLogger = new AuditLogger(auditConfig, this.systemDb);
     await this.auditLogger.init();
 

@@ -49,13 +49,6 @@ export const DEFAULT_NORMALIZATION_OPTIONS: Required<NormalizationOptions> = {
 // JSON Normalization
 // =============================================================================
 
-/**
- * Normalize a JSON value for consistent storage
- *
- * @param value - The value to normalize (can be any JSON-compatible value)
- * @param options - Normalization options
- * @returns Normalization result with the normalized string and change details
- */
 interface ParsedJsonWithMarkers {
   parsed: unknown;
   bigIntMarker: string | undefined;
@@ -97,6 +90,13 @@ function parseJsonStringForNormalization(
   }
 }
 
+/**
+ * Normalize a JSON value for consistent storage
+ *
+ * @param value - The value to normalize (can be any JSON-compatible value)
+ * @param options - Normalization options
+ * @returns Normalization result with the normalized string and change details
+ */
 export function normalizeJson(
   value: unknown,
   options: NormalizationOptions = {},
@@ -325,7 +325,7 @@ export function getJsonFunction(baseName: string, useJsonb: boolean): string {
  * Detect storage format of a JSON value from SQLite
  *
  * @param value - Value from SQLite query result
- * @returns 'jsonb' if BLOB, 'text' if string, 'unknown' otherwise
+ * @returns 'jsonb' if BLOB, 'text' if string/number/boolean/bigint, 'unknown' otherwise
  */
 export function detectJsonStorageFormat(
   value: unknown,

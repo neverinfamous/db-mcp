@@ -23,10 +23,6 @@ import {
 import { toNum, riskFromScore, type RiskLevel } from "./anomaly-detection.js";
 import { rowString } from "../../../../utils/row-accessors.js";
 
-// =============================================================================
-// Helper: get PRAGMA value
-// =============================================================================
-
 async function getPragmaNumber(
   adapter: SqliteAdapter,
   pragma: string,
@@ -52,10 +48,6 @@ async function getPragmaValue(
     return String(firstValue);
   return "unknown";
 }
-
-// =============================================================================
-// sqlite_stats_detect_bloat
-// =============================================================================
 
 async function handleDetectBloatRisk(
   adapter: SqliteAdapter,

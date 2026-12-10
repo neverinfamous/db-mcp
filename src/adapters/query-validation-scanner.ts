@@ -70,12 +70,6 @@ function flushSlice(
   }
 }
 
-/**
- * Single-pass slice-based scanner producing:
- * - `strippedCommentsOnly`: SQL with `--` and `/* * /` comments stripped
- * - `strippedStringsOnly`: comments stripped AND `'...'` literal contents stripped
- * - `strippedAll`: comments, literals, and quoted identifiers stripped (opening/closing quotes preserved)
- */
 function findQuotedTokenEnd(sql: string, start: number, closeCh: string): number {
   const len = sql.length;
   let j = start + 1;
@@ -129,6 +123,12 @@ function consumeQuotedSqlToken(
   return j;
 }
 
+/**
+ * Single-pass slice-based scanner producing:
+ * - `strippedCommentsOnly`: SQL with `--` and `/* * /` comments stripped
+ * - `strippedStringsOnly`: comments stripped AND `'...'` literal contents stripped
+ * - `strippedAll`: comments, literals, and quoted identifiers stripped (opening/closing quotes preserved)
+ */
 export function scanSqlCommentsAndLiterals(sql: string): ScannedSqlStrings {
   if (
     !sql.includes("'") &&

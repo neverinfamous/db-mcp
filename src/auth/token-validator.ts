@@ -66,7 +66,7 @@ export class TokenValidator {
   private jwksExpiry = 0;
 
   constructor(config: TokenValidatorConfig) {
-    // F-5: Reject non-HTTPS JWKS URIs in production to prevent MITM
+    // [BOUNDARY]: Reject non-HTTPS JWKS URIs in production to prevent MITM.
     // Allow http:// only with explicit ALLOW_HTTP_JWKS=true flag to prevent
     // accidental bypasses if NODE_ENV=development leaks into production.
     if (config.jwksUri && process.env["ALLOW_HTTP_JWKS"] !== "true") {
@@ -93,7 +93,7 @@ export class TokenValidator {
     this.jwksUri = config.jwksUri;
     this.issuer = config.issuer;
     this.audience = config.audience;
-    this.clockTolerance = config.clockTolerance ?? 30; // F12: Default 30s
+    this.clockTolerance = config.clockTolerance ?? 30; // Default 30s tolerance
     this.jwksCacheTtl = config.jwksCacheTtl ?? 3600;
     this.algorithms = config.algorithms ?? TokenValidator.DEFAULT_ALGORITHMS;
 
@@ -317,7 +317,7 @@ export class TokenValidator {
     }
 
     if (error instanceof jose.errors.JWTClaimValidationFailed) {
-      // F-10: Use generic message to avoid echoing jose internals
+      // [BOUNDARY]: Use generic message to avoid echoing jose internals
       // that could reveal expected issuer, audience, or clock tolerance.
       // The original error.message is logged server-side for debugging.
       logger.warning(`Token claim validation failed: ${error.message}`, {

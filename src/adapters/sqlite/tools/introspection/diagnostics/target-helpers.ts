@@ -154,7 +154,7 @@ export async function collectVirtualAndShadowTables(
       }
     }
   } catch {
-    // Ignore errors
+    // Best-effort virtual/shadow table scan; return collected tables so far
   }
   return { virtualTables, shadowTables };
 }
@@ -238,7 +238,7 @@ async function loadAttachedSchemasMap(
       if (dbName !== "") attachedSchemas.set(dbName.toLowerCase(), dbName);
     }
   } catch {
-    /* Ignore */
+    // Fallback to default main/temp attached-schema map when PRAGMA database_list is unavailable
   }
   return attachedSchemas;
 }
@@ -330,7 +330,7 @@ async function resolveImplicitSchemaTarget(
         );
       }
     } catch {
-      /* Ignore */
+      // Fallback to unresolved target when temp schema lookup fails
     }
   }
 
@@ -433,7 +433,7 @@ export async function resolveIndexAuditTargetTable(
     try {
       innerParsed = parseTableReference(rawUnquoted);
     } catch {
-      /* Ignore */
+      // Malformed nested table reference; keep outer parse result
     }
   }
   const effectiveSchema = parsed.schema ?? innerParsed?.schema;

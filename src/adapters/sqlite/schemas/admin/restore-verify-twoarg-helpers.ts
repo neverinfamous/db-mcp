@@ -1,7 +1,5 @@
 /**
  * Two-Argument Container Candidate Helpers for `sqlite_restore` Code Mode Validation
- *
- * Extracted from `restore-verify-preprocess.ts` to keep modules cohesive and <= 500 lines.
  */
 
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";

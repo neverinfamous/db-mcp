@@ -36,13 +36,13 @@ export function asSqliteAdapter(adapter: unknown): SqliteAdapter {
   return adapter;
 }
 
+const fts5SupportCache = new WeakMap<BetterSqliteDb, boolean>();
+
 /**
  * Check if FTS5 is available via compile options.
  * Uses PRAGMA compile_options instead of creating a virtual table probe,
  * which can fail when SpatiaLite extensions are loaded.
  */
-const fts5SupportCache = new WeakMap<BetterSqliteDb, boolean>();
-
 function hasFts5Support(db: BetterSqliteDb | null): boolean {
   if (!db) return false;
   const cached = fts5SupportCache.get(db);

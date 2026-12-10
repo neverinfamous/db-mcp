@@ -1,8 +1,8 @@
 /**
  * db-mcp - Positional Normalization Phase Runner
  *
- * Executes all domain group positional normalizers in their exact
- * Phase 1 -> Phase 9 sequence, filtered by group when known.
+ * Executes all domain group positional normalizer steps (`PRE_SPLIT_STEPS`,
+ * text split/concat, `POST_SPLIT_STEPS`), filtered by group when known.
  */
 
 import type {

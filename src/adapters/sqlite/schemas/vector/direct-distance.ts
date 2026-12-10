@@ -1,5 +1,5 @@
 /**
- * Direct MCP Validation Schema for Vector Part 6 (`sqlite_vector_distance`)
+ * Direct MCP Validation Schema (`sqlite_vector_distance`)
  *
  * Cycle-free (zero imports from `codemode/` or `tools/`), strictly validates
  * literal Direct MCP payloads without Code Mode positional/tuple-swapping heuristics.

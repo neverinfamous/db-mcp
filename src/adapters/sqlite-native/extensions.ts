@@ -30,9 +30,9 @@ function findProjectRoot(startDir: string): string {
   return startDir; // fallback to start directory
 }
 
-/** Absolute path to the extensions directory (computed once at module load). */
 const __moduleFilename = fileURLToPath(import.meta.url);
 export const PROJECT_ROOT = findProjectRoot(path.dirname(__moduleFilename));
+/** Absolute path to the extensions directory (computed once at module load). */
 export const EXTENSIONS_DIR = path.join(PROJECT_ROOT, "extensions");
 
 // =============================================================================
@@ -71,9 +71,6 @@ function tryLoadExtension(
 // Public API
 // =============================================================================
 
-/**
- * Load the SpatiaLite extension for GIS capabilities.
- */
 export function validateExtensionEnvPath(
   rawPath: string | undefined,
   envName: string,
@@ -119,6 +116,9 @@ export function validateExtensionEnvPath(
   }
 }
 
+/**
+ * Load the SpatiaLite extension for GIS capabilities.
+ */
 export function loadSpatialite(db: BetterSqliteDb, log: ModuleLogger): void {
   const envSpatialitePath = validateExtensionEnvPath(
     process.env["SPATIALITE_PATH"],

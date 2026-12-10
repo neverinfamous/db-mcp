@@ -206,6 +206,7 @@ const stripNullAndUndefinedKeys = (
   }
 };
 
+// [INVARIANT]: Single-walk guard — prepareSafeObjectAndResolveAliases marks root-validated rows/data graphs so coerceCodeModeRowRecord/coerceCodeModeBatchRows skip redundant deep walks.
 const verifiedCodeModeGraphs = new WeakSet();
 
 const prepareSafeObjectAndResolveAliases = (
@@ -390,11 +391,6 @@ const extractCleanTwoStringTuple = (
   return undefined;
 };
 
-/**
- * Inspect raw plain-object (or clean Map) parameters for a swapped `(table, schema)` pair
- * (including 2-element `[table, schema]` tuples) against live DB schemas
- * without stripping unknown or invalid alias keys before strict schema validation.
- */
 function hasPotentialTableSchemaSwap(rawVal: object): boolean {
   if (!isPlainZeroArgObject(rawVal) || !isRecord(rawVal)) {
     return true;
@@ -408,6 +404,11 @@ function hasPotentialTableSchemaSwap(rawVal: object): boolean {
   );
 }
 
+/**
+ * Inspect raw plain-object (or clean Map) parameters for a swapped `(table, schema)` pair
+ * (including 2-element `[table, schema]` tuples) against live DB schemas
+ * without stripping unknown or invalid alias keys before strict schema validation.
+ */
 export async function resolveSwappedTableSchemaPair(
   rawVal: unknown,
   aliasMap: Record<string, string>,

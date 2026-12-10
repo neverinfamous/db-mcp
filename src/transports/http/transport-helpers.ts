@@ -130,7 +130,7 @@ function installHttpTelemetryHooks(req: Request, res: Response): void {
   });
 }
 
-/** Configure Express trust proxy, security headers, CORS, rate limits, and JSON body parsing. */
+/** Configure Express trust proxy, security headers, CORS, and rate limits (JSON body parsing mounts later via configureJsonBodyParser). */
 export function configureBaseHttpMiddleware(state: HttpTransportState): void {
   const app = state.app;
   if (!app) return;

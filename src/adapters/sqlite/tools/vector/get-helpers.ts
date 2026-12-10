@@ -2,7 +2,7 @@
  * Vector Get & Search Helper Utilities
  *
  * Column existence verification, flexible ID lookup, attached-target swap,
- * custom column remapping,unsafe 64-bit integer text recovery, and row projection.
+ * custom column remapping, unsafe 64-bit integer text recovery, and row projection.
  */
 
 import { parseVector, getVectorSelectExpression } from "./helpers.js";

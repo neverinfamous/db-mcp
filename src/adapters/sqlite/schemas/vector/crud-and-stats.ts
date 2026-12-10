@@ -1,5 +1,5 @@
 /**
- * Vector Dimensions Input Schema (Part 5)
+ * Vector Dimensions Input Schema
  * (Count, Stats, Get, and Delete schemas re-exported from modular schema files)
  */
 

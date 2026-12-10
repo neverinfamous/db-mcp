@@ -1,3 +1,9 @@
+/**
+ * Regex and Split Tools
+ *
+ * Pattern matching: regex-extract, regex-match, text-split.
+ */
+
 import type { WhereCondition } from "../../../../utils/where-clause.js";
 import {
   getTableColumnSet,
@@ -11,11 +17,6 @@ import {
 } from "./helpers.js";
 import { isMissingRowidError } from "./helpers-sql.js";
 import { runAsyncChunkLoop, setSafeOwnProp } from "../../../sqlite-helpers.js";
-/**
- * Regex and Split Tools
- *
- * Pattern matching: regex-extract, regex-match, text-split.
- */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {

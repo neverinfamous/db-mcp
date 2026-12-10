@@ -284,7 +284,6 @@ export class AuditLogger {
 
   /**
    * Read the most recent audit entries from the SystemDb.
-   * Retrieve recent entries directly from the SystemDb.
    */
   async recent(limit: number = DEFAULT_RECENT_COUNT): Promise<AuditEntry[]> {
     if (this.isStderrMode || !this.systemDb) {

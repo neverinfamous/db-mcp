@@ -5,9 +5,6 @@ import { ErrorFieldsMixin } from "./error-mixin.js";
 // Transaction Tool Output Schemas (8 tools - Native only)
 // =============================================================================
 
-/**
- * sqlite_transaction_begin output
- */
 export const TransactionBeginOutputSchema = z
   .object({
     success: z.boolean(),
@@ -16,9 +13,6 @@ export const TransactionBeginOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_commit output
- */
 export const TransactionCommitOutputSchema = z
   .object({
     success: z.boolean(),
@@ -26,9 +20,6 @@ export const TransactionCommitOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_rollback output
- */
 export const TransactionRollbackOutputSchema = z
   .object({
     success: z.boolean(),
@@ -36,9 +27,6 @@ export const TransactionRollbackOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_savepoint output
- */
 export const TransactionSavepointOutputSchema = z
   .object({
     success: z.boolean(),
@@ -48,9 +36,6 @@ export const TransactionSavepointOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_release output
- */
 export const TransactionReleaseOutputSchema = z
   .object({
     success: z.boolean(),
@@ -60,9 +45,6 @@ export const TransactionReleaseOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_rollback_to output
- */
 export const TransactionRollbackToOutputSchema = z
   .object({
     success: z.boolean(),
@@ -72,9 +54,6 @@ export const TransactionRollbackToOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_execute output
- */
 export const TransactionExecuteOutputSchema = z
   .object({
     success: z.boolean(),
@@ -84,9 +63,6 @@ export const TransactionExecuteOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_transaction_status output
- */
 export const TransactionStatusOutputSchema = z
   .object({
     success: z.boolean(),
@@ -108,18 +84,12 @@ export const TransactionStatusOutputSchema = z
 // Window Function Tool Output Schemas (6 tools - Native only)
 // =============================================================================
 
-/**
- * Result item with row_number
- */
 const RowNumberResultSchema = z
   .object({
     row_number: z.number(),
   })
   .loose();
 
-/**
- * sqlite_window_row_number output
- */
 export const WindowRowNumberOutputSchema = z
   .object({
     success: z.boolean(),
@@ -129,9 +99,6 @@ export const WindowRowNumberOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Result item with rank values
- */
 const RankValueSchema = z.union([z.number(), z.string(), z.null()]).optional();
 
 const RankResultSchema = z
@@ -143,9 +110,6 @@ const RankResultSchema = z
   })
   .loose();
 
-/**
- * sqlite_window_rank output
- */
 export const WindowRankOutputSchema = z
   .object({
     success: z.boolean(),
@@ -156,9 +120,6 @@ export const WindowRankOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Result item with lag/lead values
- */
 const LagLeadResultSchema = z
   .object({
     lag_value: z.unknown().optional(),
@@ -166,9 +127,6 @@ const LagLeadResultSchema = z
   })
   .loose();
 
-/**
- * sqlite_window_lag_lead output
- */
 export const WindowLagLeadOutputSchema = z
   .object({
     success: z.boolean(),
@@ -180,18 +138,12 @@ export const WindowLagLeadOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Result item with running_total
- */
 const RunningTotalResultSchema = z
   .object({
     running_total: z.union([z.number(), z.string(), z.null()]),
   })
   .loose();
 
-/**
- * sqlite_window_running_total output
- */
 export const WindowRunningTotalOutputSchema = z
   .object({
     success: z.boolean(),
@@ -202,18 +154,12 @@ export const WindowRunningTotalOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Result item with moving_avg
- */
 const MovingAvgResultSchema = z
   .object({
     moving_avg: z.union([z.number(), z.string(), z.null()]),
   })
   .loose();
 
-/**
- * sqlite_window_moving_avg output
- */
 export const WindowMovingAvgOutputSchema = z
   .object({
     success: z.boolean(),
@@ -227,18 +173,12 @@ export const WindowMovingAvgOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Result item with ntile bucket
- */
 const NtileResultSchema = z
   .object({
     ntile: z.number(),
   })
   .loose();
 
-/**
- * sqlite_window_ntile output
- */
 export const WindowNtileOutputSchema = z
   .object({
     success: z.boolean(),

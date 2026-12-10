@@ -1,5 +1,5 @@
 /**
- * Vector Distance Input Schemas (Part 6)
+ * Vector Distance Input Schemas
  * Dual-schema separation:
  * - VectorDistanceSchema: pure top-level ZodObject (.strict()) for MCP tools/list.
  * - VectorDistanceValidationSchema: strict preprocessing + coercion for handlers & Code Mode.

@@ -13,7 +13,7 @@ import { ConfigurationError } from "../utils/errors/classes.js";
 /**
  * Sandbox isolation mode
  */
-export type SandboxMode = "isolate"; // Worker mode explicitly disabled for security (H-1)
+export type SandboxMode = "isolate"; // [BOUNDARY]: Worker mode disabled for security isolation.
 
 /**
  * Unified sandbox interface

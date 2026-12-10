@@ -30,6 +30,7 @@ export class ReadWriteLock {
   private readonly maxConcurrentReaders: number;
   private consecutiveWriters = 0;
   private disposed = false;
+  // [INVARIANT]: Incremented on reset/dispose so stale release() closures from prior generations cannot corrupt activeReaders/isWriting.
   private generation = 0;
   private readonly MAX_CONSECUTIVE_WRITERS = 5;
 

@@ -19,8 +19,7 @@ import { logger } from "../../utils/logger/index.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { createLazyRedisStore } from "./redis-store.js";
 
-// Removed manual getClientIp parsing. We rely natively on Express's req.ip
-// which respects the explicit 'trust proxy' configuration in transport.ts.
+// Relies on Express's req.ip (configured via 'trust proxy' in transport-helpers.ts).
 
 // =============================================================================
 // Security Headers
@@ -236,10 +235,6 @@ export function setupHostValidation(state: HttpTransportState): void {
 // CORS
 // =============================================================================
 
-/**
- * Check if an origin matches a CORS pattern.
- * Supports exact matches and wildcard subdomain patterns (e.g., "*.example.com").
- */
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -248,6 +243,10 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
+/**
+ * Check if an origin matches a CORS pattern.
+ * Supports exact matches and wildcard subdomain patterns (e.g., "*.example.com").
+ */
 export function matchesCorsOrigin(origin: string, pattern: string): boolean {
   if (hasControlChar(origin)) return false;
   if (pattern === "*") return true;
@@ -380,9 +379,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
       });
     }
   }
-  // L-4: Clamp max requests to a safe range (1 to 10000)
+  // [BOUNDARY]: Clamp max requests to a safe range (1 to 10000).
   const maxRequests = Math.max(1, Math.min(safeParsedMax, 10000));
-  // M-4: Warning: The default express-rate-limit in-memory store is per-process.
+  // [INVARIANT]: Default express-rate-limit in-memory store is per-process.
   let store: Store | undefined;
   const redisUrl = process.env["REDIS_URL"];
   if (redisUrl !== undefined && redisUrl !== "") {

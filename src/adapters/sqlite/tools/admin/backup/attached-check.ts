@@ -1,7 +1,5 @@
 /**
  * Attached Backup Verification & Transaction Guard Helpers
- *
- * Extracted from `restore-helpers.ts` to keep modules cohesive and <= 500 lines.
  */
 
 import type { SqliteAdapter } from "../../../sqlite-adapter.js";
@@ -139,11 +137,6 @@ async function runQuickCheckFallback(
   }
 }
 
-/**
- * Ensure no user transaction is currently active on the native SQLite connection.
- * Attaching and querying a backup inside an active transaction locks the attached
- * alias into the transaction and prevents DETACH DATABASE in finally.
- */
 const ACTIVE_TX_MESSAGES = new Map<string, string>([
   [
     "restore",
@@ -163,6 +156,11 @@ const ACTIVE_TX_MESSAGES = new Map<string, string>([
   ],
 ]);
 
+/**
+ * Ensure no user transaction is currently active on the native SQLite connection.
+ * Attaching and querying a backup inside an active transaction locks the attached
+ * alias into the transaction and prevents DETACH DATABASE in finally.
+ */
 export function assertNoActiveTransaction(
   adapter: SqliteAdapter,
   operation: "restore" | "verify" | "backup" | "vacuum",

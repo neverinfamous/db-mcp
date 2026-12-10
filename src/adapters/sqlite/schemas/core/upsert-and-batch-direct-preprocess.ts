@@ -202,6 +202,7 @@ export const preprocessRegistrationArrayOption = (val: unknown): unknown => {
   return val;
 };
 
+// [INVARIANT]: Single-walk guards — root-verified records/batches skip redundant isSafeDirectRowRecord and copySafePlainRecord walks in field preprocessors.
 const verifiedDirectRowRecords = new WeakSet();
 const verifiedDirectBatchRows = new WeakSet();
 

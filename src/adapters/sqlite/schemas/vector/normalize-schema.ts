@@ -1,6 +1,5 @@
 /**
- * Vector Normalize Input Schemas (Part 5)
- * Separated from distance-and-normalize.ts for modular file-size discipline.
+ * Vector Normalize Input Schemas
  */
 
 import { z } from "zod";

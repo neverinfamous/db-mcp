@@ -1,8 +1,7 @@
 /**
  * db-mcp — Safe SQL Expression Validation
  *
- * [INTENT] Extracted from validate-json-path.ts to keep both modules <= 450 lines
- * and derive forbidden-function checks from UNSAFE_FUNCTIONS + MUTATING_SPATIALITE_FN_PATTERN.
+ * [INTENT] Derive forbidden-function checks from UNSAFE_FUNCTIONS + MUTATING_SPATIALITE_FN_PATTERN.
  * Security: CWE-89 (SQL Injection) mitigation for allowExpressions=true in JSON aggregations.
  */
 

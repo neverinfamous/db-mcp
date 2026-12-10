@@ -47,7 +47,6 @@ import {
   WindowNtileCodeModeValidationSchema,
 } from "../../../sqlite/schemas/stats/window-ntile.js";
 
-// Schemas
 export {
   WindowRowNumberSchema as RowNumberSchema,
   WindowRowNumberDirectPostPreprocessSchema as RowNumberDirectPostPreprocessSchema,

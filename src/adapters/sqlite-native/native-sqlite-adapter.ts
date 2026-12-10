@@ -193,6 +193,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       allowDryRunOptimize: true,
     });
     if (isRead) {
+      // [AGENT-HINT]: Only delegate to this.executeReadQuery when overridden/spied on to avoid double SQL validation on the hot path.
       if (
         Reflect.get(this, "executeReadQuery") !==
         Reflect.get(NativeSqliteAdapter.prototype, "executeReadQuery")
@@ -383,6 +384,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   getDatabase(): BetterSqliteDb {
     const db = this.ensureDb();
     ensureNativeWriteMode(db);
+    // [INVARIANT]: Handing out raw db mid-transaction conservatively marks pending DDL so commit/rollback invalidates schema cache.
     if (db.inTransaction) this.hasDdlInTransaction = true;
     return db;
   }
@@ -475,7 +477,6 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   }
 }
 
-// Factory function
 export function createNativeSqliteAdapter(): NativeSqliteAdapter {
   return new NativeSqliteAdapter();
 }

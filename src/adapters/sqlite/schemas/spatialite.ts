@@ -2,9 +2,6 @@ import { z } from "zod";
 import { RowRecordSchema } from "./common.js";
 import { ErrorFieldsMixin } from "./error-mixin.js";
 
-/**
- * sqlite_spatialite_load output
- */
 export const SpatialiteLoadOutputSchema = z
   .object({
     success: z.boolean(),
@@ -16,9 +13,6 @@ export const SpatialiteLoadOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_spatialite_create_table output
- */
 export const SpatialiteCreateTableOutputSchema = z
   .object({
     success: z.boolean(),
@@ -32,9 +26,6 @@ export const SpatialiteCreateTableOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_spatialite_query output
- */
 export const SpatialiteQueryOutputSchema = z
   .object({
     success: z.boolean(),
@@ -43,9 +34,6 @@ export const SpatialiteQueryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_spatialite_index output
- */
 export const SpatialiteIndexOutputSchema = z
   .object({
     success: z.boolean(),
@@ -58,9 +46,6 @@ export const SpatialiteIndexOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_spatialite_analyze output
- */
 export const SpatialiteAnalyzeOutputSchema = z
   .object({
     success: z.boolean(),
@@ -70,9 +55,6 @@ export const SpatialiteAnalyzeOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_spatialite_transform output
- */
 export const SpatialiteTransformOutputSchema = z
   .object({
     success: z.boolean(),
@@ -81,9 +63,6 @@ export const SpatialiteTransformOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_spatialite_import output
- */
 export const SpatialiteImportOutputSchema = z
   .object({
     success: z.boolean(),

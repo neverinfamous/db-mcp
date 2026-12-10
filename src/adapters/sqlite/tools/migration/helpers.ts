@@ -1,7 +1,7 @@
 /**
- * Migration Tracking Schemas
+ * Migration Tracking Helpers
  *
- * Input/output Zod schemas and utility functions for migration tools.
+ * Shared hashing, row-mapping, and schema-target utilities for migration tools.
  */
 
 import { createHash } from "node:crypto";

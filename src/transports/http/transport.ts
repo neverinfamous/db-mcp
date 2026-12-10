@@ -90,10 +90,6 @@ export function registerPrometheusMetricsEndpoint(
   });
 }
 
-// =============================================================================
-// HTTP Transport
-// =============================================================================
-
 function handleTerminalHttpError(
   err: unknown,
   _req: Request,
@@ -239,6 +235,7 @@ export class HttpTransport {
         await setupOAuth(this.state, resourceUri);
       }
 
+      // [INVARIANT]: Public status endpoints must precede auth middleware, which must precede JSON body parsing (prevents unauthenticated body-parse DoS) and scope enforcement (reads req.body).
       registerPublicStatusEndpoints(this.state);
       applyAuthMiddleware(this.state);
       configureJsonBodyParser(this.state);
@@ -459,10 +456,6 @@ export class HttpTransport {
     return this.state.resourceServer;
   }
 }
-
-// =============================================================================
-// Factory Function
-// =============================================================================
 
 /**
  * Create an HTTP transport instance

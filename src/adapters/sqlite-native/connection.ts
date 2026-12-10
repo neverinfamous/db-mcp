@@ -21,9 +21,6 @@ interface SqliteVersionRow {
   "sqlite_version()": string;
 }
 
-/**
- * Connect to a SQLite database using better-sqlite3
- */
 function isSqliteConfig(cfg: DatabaseConfig): cfg is SqliteConfig {
   return cfg.type === "sqlite";
 }
@@ -150,6 +147,9 @@ function configureNativeDbOptions(
   }
 }
 
+/**
+ * Connect to a SQLite database using better-sqlite3
+ */
 export async function connectNativeDb(
   adapter: NativeSqliteAdapter,
   config: DatabaseConfig,
@@ -175,6 +175,7 @@ export async function connectNativeDb(
       sqliteConfig.filePath ?? sqliteConfig.connectionString ?? ":memory:";
     const openedDb = await openNativeDatabase(sqliteConfig, filePath, log);
     db = openedDb;
+    // [INVARIANT]: Must run before configureNativeDbOptions/runInitializationSql so untrusted triggers/views cannot execute during connect.
     openedDb.pragma("trusted_schema = OFF");
 
     configureNativeDbOptions(openedDb, filePath, sqliteConfig.options, log);

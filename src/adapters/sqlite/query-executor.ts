@@ -266,7 +266,6 @@ function readLastInsertId(db: Database): number | undefined {
 
 /**
  * Convert sql.js query results to row objects.
- * Shared between executeRead and executeGeneral to eliminate duplication.
  */
 export function rowsFromSqlJsResult(result: {
   columns: string[];

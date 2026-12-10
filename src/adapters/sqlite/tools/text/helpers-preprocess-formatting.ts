@@ -195,9 +195,6 @@ export function preprocessSplitParams(params: unknown): unknown {
   return result;
 }
 
-/**
- * Preprocess parameters for sqlite_text_concat.
- */
 const CONCAT_TABLE_ALIAS_SKIP: ReadonlySet<string> = new Set([
   "table",
   "tableName",
@@ -218,6 +215,9 @@ function cloneWithoutTableAliases(
   return clone;
 }
 
+/**
+ * Preprocess parameters for sqlite_text_concat.
+ */
 export function preprocessConcatParams(params: unknown): unknown {
   const isDottedColumnsArrayOrSet = (v: unknown): boolean => {
     const arr = Array.isArray(v)

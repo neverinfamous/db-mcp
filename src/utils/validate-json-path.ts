@@ -16,7 +16,7 @@ import { ValidationError } from "./errors/index.js";
 export { validateSafeExpression } from "./validate-safe-expression.js";
 
 // =============================================================================
-// JSON Path Validation (C-1)
+// JSON Path Validation
 // =============================================================================
 
 /**
@@ -115,7 +115,7 @@ export function validateJsonPath(path: string, param = "path"): void {
 }
 
 // =============================================================================
-// Aggregate Function Validation (C-2)
+// Aggregate Function Validation
 // =============================================================================
 
 /**
@@ -151,6 +151,8 @@ const AGGREGATE_FUNCTION_PATTERN = new RegExp(
   "i",
 );
 
+const MAX_AGGREGATE_FN_LENGTH = 500;
+
 /**
  * Validate an aggregate function expression for safe interpolation into SQL.
  *
@@ -165,8 +167,6 @@ const AGGREGATE_FUNCTION_PATTERN = new RegExp(
  * validateAggregateFunction("(SELECT password FROM users LIMIT 1)"); // Throws
  * ```
  */
-const MAX_AGGREGATE_FN_LENGTH = 500;
-
 export function validateAggregateFunction(fn: string): void {
   if (fn.length > MAX_AGGREGATE_FN_LENGTH || fn.includes("\x00")) {
     throw new ValidationError(
@@ -233,12 +233,6 @@ export function validateAggregateFunction(fn: string): void {
     validateJsonPath(match[5].replace(/''/g, "'"), "aggregateFunction path");
   }
 }
-
-// =============================================================================
-// Safe Expression Validation (C-3)
-// =============================================================================
-
-
 
 /**
  * Split a comma-separated list of JSON paths (or expressions) at top-level commas,

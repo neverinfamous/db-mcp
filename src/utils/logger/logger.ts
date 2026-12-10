@@ -1,8 +1,7 @@
 /**
  * db-mcp - Structured Logger
  *
- * Centralized logging utility with RFC 5424 severity levels and structured output.
- * Supports dual-mode logging: stderr for local debugging and MCP protocol notifications.
+ * Centralized logging utility with RFC 5424 severity levels and stderr structured output.
  *
  * Format: [timestamp] [LEVEL] [MODULE] [CODE] message {context}
  * Example: [2025-12-18T01:30:00Z] [ERROR] [DB] [CONNECT_FAILED] Failed to connect {"host":"localhost"}
@@ -51,7 +50,7 @@ const FORMAT_EXCLUDED_CONTEXT_KEYS: ReadonlySet<string> = new Set([
 // =============================================================================
 
 /**
- * MCP-aware structured logger with dual-mode output
+ * Structured logger writing exclusively to stderr
  *
  * Follows MCP Server Logging Standards:
  * - Centralized logger writing to stderr only (stdout reserved for MCP protocol)
@@ -163,7 +162,7 @@ export class Logger {
   /**
    * Write a sanitized string to stderr in a way that breaks taint tracking.
    *
-   * Uses string concatenation with an empty string to create a new string
+   * Uses a `Uint16Array` char-code round-trip in 32,768-code-unit chunks to create a new string
    * identity, breaking the data-flow path that static analysis tools (like
    * CodeQL) use to track potentially sensitive data. The input MUST already
    * be fully sanitized before calling this function.

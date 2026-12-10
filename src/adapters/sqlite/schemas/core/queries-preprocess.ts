@@ -117,9 +117,10 @@ export const hasUnsafeCodeModeGraph = (
   return dirty;
 };
 
-/** Copy own enumerable properties of a plain record while rejecting Symbol, forbidden, or cyclic keys. */
+// [INVARIANT]: Single-walk guard — root-verified Code Mode bind parameter containers skip redundant deep walks in field preprocessors.
 const verifiedCodeModeBindParams = new WeakSet();
 
+/** Copy own enumerable properties of a plain record while rejecting Symbol, forbidden, or cyclic keys. */
 const copySafePlainRecord = (
   obj: Record<string, unknown>,
 ): Record<string, unknown> | symbol => {

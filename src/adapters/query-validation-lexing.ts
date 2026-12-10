@@ -8,10 +8,6 @@ import {
   type ScannedSqlStrings,
 } from "./query-validation-scanner.js";
 
-/**
- * Functions that are generally dangerous in untrusted queries
- * (e.g., loading extensions, writing files, or data exfiltration oracles).
- */
 import {
   UNSAFE_FUNCTIONS,
   MUTATING_SPATIALITE_FUNCTIONS,

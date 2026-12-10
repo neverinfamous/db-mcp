@@ -2,7 +2,7 @@
  * SQLite Adapter Types
  *
  * Type definitions specific to the SQLite adapter including
- * configuration, query results, and tool input schemas.
+ * configuration and query results.
  */
 
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
@@ -106,25 +106,6 @@ export interface JsonNormalizationResult {
   wasModified: boolean;
   changes: string[];
 }
-
-// =============================================================================
-// Tool Input Schemas (Zod)
-// =============================================================================
-
-/**
- * Alias coercion: maps legacy parameter names to canonical names.
- * If the canonical field is missing but the alias is present, the alias
- * value is transparently moved to the canonical field.
- *
- * Applied in handlers before `.parse()` — NOT in the schema itself,
- * because wrapping in `z.preprocess()` turns `ZodObject` into `ZodEffects`
- * which breaks the SDK's `.partial()` call in `registerToolImpl`.
- */
-
-/**
- * Coerce string-typed numbers to actual numbers.
- * Returns undefined for non-numeric strings so the schema default kicks in.
- */
 
 function isMapLike(value: unknown): value is Map<unknown, unknown> {
   return value instanceof Map || isMap(value);
@@ -271,6 +252,15 @@ function resolveAliasesInternal(
   return obj;
 }
 
+/**
+ * Alias coercion: maps legacy parameter names to canonical names.
+ * If the canonical field is missing but the alias is present, the alias
+ * value is transparently moved to the canonical field.
+ *
+ * Applied in handlers before `.parse()` — NOT in the schema itself,
+ * because wrapping in `z.preprocess()` turns `ZodObject` into `ZodEffects`
+ * which breaks the SDK's `.partial()` call in `registerToolImpl`.
+ */
 export function resolveAliases(
   params: unknown,
   aliasMap: Record<string, string> = {},
@@ -288,19 +278,3 @@ export function resolveAliasesMoved(
 ): unknown {
   return resolveAliasesInternal(params, aliasMap, true);
 }
-
-// Core Tool Schemas
-
-// JSON Helper Schemas
-
-// JSON Operation Schemas
-
-// Vacuum Schema (Removed duplicate)
-
-// Analyze JSON Schema
-
-// Create JSON Collection
-
-// JSON Security Scan
-
-// Export schema types

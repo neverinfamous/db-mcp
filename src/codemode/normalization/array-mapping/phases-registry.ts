@@ -1,9 +1,9 @@
 /**
  * db-mcp - Positional Normalization Phase Registry
  *
- * Groups Phase 1 -> Phase 9 normalizers by tool group so calls only traverse
- * normalizers belonging to their domain group while preserving the exact
- * fallback sequence when groupName is omitted.
+ * Groups normalizer steps (`PRE_SPLIT_STEPS` -> text split/concat -> `POST_SPLIT_STEPS`)
+ * by tool group via `STEPS_BY_GROUP` while preserving the exact fallback sequence
+ * when groupName is omitted.
  */
 
 import type { PositionalNormalizerFn } from "../types.js";

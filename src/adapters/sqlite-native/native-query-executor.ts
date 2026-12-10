@@ -133,8 +133,8 @@ function normalizeSafeIntegerRowInPlace(row: Record<string, unknown>): void {
 
 /**
  * Determine whether a SQL string is a read-only query (SELECT, EXPLAIN, VALUES,
- * WITH ... SELECT/EXPLAIN/VALUES, read-only PRAGMA, or dry-run PRAGMA optimize)
- * after stripping leading SQL comments.
+ * WITH ... SELECT/EXPLAIN/VALUES, or read-only PRAGMA) after stripping leading
+ * SQL comments.
  */
 export function isNativeReadQuery(sql: string): boolean {
   return isReadOnlySqlStatement(sql);

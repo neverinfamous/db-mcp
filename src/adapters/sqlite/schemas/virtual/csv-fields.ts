@@ -125,7 +125,7 @@ const csvSampleRowsBase = z
   .min(1, "sampleRows must be at least 1")
   .max(1000, "sampleRows cannot exceed 1000");
 
-/** Optional integer field for `sqlite_analyze_csv_schema` MCP registration and handler validation. */
+/** Optional integer field for `sqlite_analyze_csv_schema` Code Mode post-preprocess validation. */
 export const OptionalCsvSampleRows = buildValidatedPreprocessSchema(
   coerceCsvSampleRows,
   INVALID_ADMIN_INPUT,

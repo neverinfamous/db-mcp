@@ -144,7 +144,7 @@ export const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
     reason: "contains ZEROBLOB() (potential memory allocation DoS)",
   },
   // Blind extraction oracle functions — can be composed for character-by-character
-  // data extraction without subqueries or CASE WHEN (CWE-89, H-1 audit finding).
+  // data extraction without subqueries or CASE WHEN (CWE-89).
   {
     pattern: /\bINSTR\s*\(/i,
     reason: "contains INSTR() (potential blind extraction oracle)",

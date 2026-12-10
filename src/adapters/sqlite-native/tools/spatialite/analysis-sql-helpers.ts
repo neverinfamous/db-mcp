@@ -1,7 +1,5 @@
 /**
  * SpatiaLite Analysis SQL Query Builders
- *
- * Extracted from `analysis-helpers.ts` to keep modules concise (`<= 450` lines).
  */
 
 export interface AnalysisQuerySpec {

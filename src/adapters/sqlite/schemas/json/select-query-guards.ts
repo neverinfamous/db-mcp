@@ -126,9 +126,7 @@ export const QUERY_ALIAS_GROUPS: readonly SelectQueryAliasGroup[] = [
   ],
 ];
 
-/**
- * Type guard checking native or cross-realm Set containers.
- */
+/** Type guard checking native or cross-realm Set containers. */
 export function isSetLike(val: unknown): val is ReadonlySet<unknown> {
   return (
     val instanceof Set ||
@@ -138,9 +136,7 @@ export function isSetLike(val: unknown): val is ReadonlySet<unknown> {
   );
 }
 
-/**
- * Type guard checking native or cross-realm Map containers.
- */
+/** Type guard checking native or cross-realm Map containers. */
 export function isMapLike(val: unknown): val is ReadonlyMap<unknown, unknown> {
   return (
     val instanceof Map ||
@@ -150,9 +146,7 @@ export function isMapLike(val: unknown): val is ReadonlyMap<unknown, unknown> {
   );
 }
 
-/**
- * Detect own symbols or own `__proto__`/`constructor`/`prototype` properties on objects and containers.
- */
+/** Detect own symbols or own `__proto__`/`constructor`/`prototype` properties on objects and containers. */
 export function hasDirtyObjectMeta(obj: object): boolean {
   return hasForbiddenCoreOwnKeys(obj);
 }
@@ -295,9 +289,7 @@ export function hasDeepDirtyValue(
   return false;
 }
 
-/**
- * Type guard verifying plain null- or Object-prototype records without dirty metadata.
- */
+/** Type guard verifying plain null- or Object-prototype records without dirty metadata. */
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {
   if (val === null || typeof val !== "object" || Array.isArray(val)) {
     return false;
@@ -309,9 +301,7 @@ export function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/**
- * Shallow-copy own enumerable string properties without invoking prototype setters.
- */
+/** Shallow-copy own enumerable string properties without invoking prototype setters. */
 export function copyOwnStringProperties(
   raw: Record<string, unknown>,
 ): Record<string, unknown> | typeof INVALID_JSON_CORE_INPUT {
@@ -336,9 +326,7 @@ export function copyOwnStringProperties(
   return out;
 }
 
-/**
- * Extract top-level parameter object (plus clean Map containers in Code Mode).
- */
+/** Extract top-level parameter object (plus clean Map containers in Code Mode). */
 export function extractSafeTopLevelRecord(
   raw: unknown,
   isCodeMode: boolean,
@@ -358,9 +346,7 @@ export function extractSafeTopLevelRecord(
   return copyOwnStringProperties(raw);
 }
 
-/**
- * Collapse documented alias keys onto their canonical property names (canonical takes precedence).
- */
+/** Collapse documented alias keys onto their canonical property names (canonical takes precedence). */
 export function moveAliasGroups(
   target: Record<string, unknown>,
   groups: readonly SelectQueryAliasGroup[],
@@ -402,9 +388,7 @@ export function moveAliasGroups(
   return out;
 }
 
-/**
- * Unwrap single-element string Array/Set containers for Code Mode convenience calls.
- */
+/** Unwrap single-element string Array/Set containers for Code Mode convenience calls. */
 export function unwrapSingleStringFieldsSafe(
   target: Record<string, unknown>,
   fields: readonly string[],
@@ -430,9 +414,7 @@ export function unwrapSingleStringFieldsSafe(
   return true;
 }
 
-/**
- * Unpack `[schema, table]` 2-tuples in Code Mode when `schema` is omitted.
- */
+/** Unpack `[schema, table]` 2-tuples in Code Mode when `schema` is omitted. */
 export function unpackSchemaTableTuple(target: Record<string, unknown>): void {
   if (target["schema"] !== undefined) {
     return;
@@ -449,9 +431,7 @@ export function unpackSchemaTableTuple(target: Record<string, unknown>): void {
   }
 }
 
-/**
- * Reject Set/Map containers on condition/where parameters outside Code Mode.
- */
+/** Reject Set/Map containers on condition/where parameters outside Code Mode. */
 export function hasDisallowedDirectConditionContainer(val: unknown): boolean {
   if (isSetOrMap(val)) {
     return true;
@@ -459,9 +439,7 @@ export function hasDisallowedDirectConditionContainer(val: unknown): boolean {
   return Array.isArray(val) && val.some(isMapLike);
 }
 
-/**
- * Reject nested Set/Map containers inside `filterPaths` outside Code Mode.
- */
+/** Reject nested Set/Map containers inside `filterPaths` outside Code Mode. */
 export function hasDisallowedDirectFilterPathsContainer(
   val: unknown,
   stack = new WeakSet(),

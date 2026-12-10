@@ -60,7 +60,7 @@ function createDispatchReference(
       };
     }
     if (++rpcState.rpcCount > MAX_RPC_CALLS) {
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0)); // [INVARIANT]: Yield macrotask before returning __ivmError across isolated-vm Reference boundary.
       return {
         __ivmError: `QuotaExceededError: Maximum number of host tool calls (${String(MAX_RPC_CALLS)}) exceeded (attempted call ${String(rpcState.rpcCount)}).`,
       };
@@ -76,7 +76,7 @@ function createDispatchReference(
       const safeArgs = Array.isArray(args) ? args : [];
       return await runWithTrustedRpcInvocation(() => fn(...safeArgs));
     } catch (e) {
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0)); // [INVARIANT]: Yield macrotask before returning __ivmError across isolated-vm Reference boundary.
       return {
         __ivmError: `RPC_EXECUTION_ERROR: ${e instanceof Error ? e.message : String(e)}`,
       };

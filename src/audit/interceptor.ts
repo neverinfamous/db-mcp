@@ -5,7 +5,7 @@
  * invocations. Write/admin tools are always logged; read-scoped
  * tools are logged only when `--audit-reads` is enabled.
  *
- * Each entry includes a `tokenEstimate` (~4 bytes per token)
+ * Each entry includes a `tokenEstimate` (~3 bytes per token)
  * computed from the serialized result size.
  *
  * When a BackupManager is provided, captures pre-mutation
@@ -349,7 +349,7 @@ async function runAroundInvocation<T>(
 /**
  * Create an audit interceptor bound to the given logger.
  *
- * @param auditLogger  The JSONL audit logger
+ * @param auditLogger  The SQLite/stderr audit logger
  * @param backupManager Optional backup manager for pre-mutation snapshots
  */
 export function createAuditInterceptor(

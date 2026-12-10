@@ -1,10 +1,9 @@
 /**
  * Strict Container, Alias & Binary Validation Helpers for Vector Batch Store
  *
- * [BOUNDARY] Extracted to keep both `batch-store.ts` and `helpers-strict.ts`
- * strictly within <=500 lines while enforcing uniform Part 1-6 rejection of
- * non-plain JS objects, dirty containers, Symbol keys, own `__proto__`,
- * conflicting aliases, and misplaced TypedArrays/binary objects.
+ * [BOUNDARY] Enforces uniform strict rejection of non-plain JS objects,
+ * dirty containers, Symbol keys, own `__proto__`, conflicting aliases, and
+ * misplaced TypedArrays/binary objects for vector batch store inputs.
  */
 
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
@@ -43,6 +42,7 @@ import { unwrapVectorTupleOrMapParams } from "./helpers-unwrap.js";
 
 export { VECTOR_BATCH_STORE_ALIASES };
 
+// [INVARIANT]: Single-walk guards — normalizeBatchStoreInput marks normalized items/records to prevent O(N) re-walks in field preprocessors.
 const verifiedBatchStoreItems = new WeakSet<readonly unknown[]>();
 const verifiedBatchStoreItemRecords = new WeakSet();
 
