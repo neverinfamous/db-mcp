@@ -1,25 +1,22 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ALL_TOOL_GROUPS,
   TOOL_GROUPS,
-  WASM_WINDOW_TOOLS,
 } from "../../src/filtering/tool-constants.js";
-import { createSqliteAdapter } from "../../src/adapters/sqlite/sqlite-adapter.js";
-import { createNativeSqliteAdapter } from "../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { TEST_FILES } from "./test-manifest.ts";
 import {
   ALL_TEST_DIRECTORIES,
-  TEST_DIR,
   groupManifestByDirectory,
-  renderCoordinatorContent,
-  renderEntryMarkdown,
   validateManifestEntries,
   validateSuiteCompleteness,
   validateToolGroupsIntegrity,
   validateWasmWindowParity,
 } from "./lib/generator-core.ts";
+import {
+  checkLiveAdapterParity,
+  checkOnDiskParity,
+  checkUnusedPartials,
+} from "./dynamic-audit.ts";
 
 describe("Test-server SSoT & Generator Parity", () => {
   it("keeps TOOL_GROUPS and ALL_TOOL_GROUPS consistent without duplicates", () => {
@@ -35,41 +32,24 @@ describe("Test-server SSoT & Generator Parity", () => {
     expect(validateWasmWindowParity(TOOL_GROUPS.stats)).toEqual([]);
   });
 
-  it("matches live Native (178) and WASM (158) adapter tool definitions against TOOL_GROUPS", () => {
-    const nativeAdapter = createNativeSqliteAdapter();
-    const wasmAdapter = createSqliteAdapter();
-    const nativeNames = new Set(nativeAdapter.getToolDefinitions().map((t) => t.name));
-    const wasmNames = new Set(wasmAdapter.getToolDefinitions().map((t) => t.name));
+  it("matches live Native (178) and WASM (158) adapter tool definitions and groups against TOOL_GROUPS", () => {
     const expectedNative = new Set(
       Object.values(TOOL_GROUPS)
         .flat()
         .map((t) => `sqlite_${t}`),
     );
-    const wasmWindowSet = new Set<string>(WASM_WINDOW_TOOLS.map((t) => `sqlite_${t}`));
-
-    expect(nativeNames.size).toBe(expectedNative.size);
-    for (const tool of expectedNative) {
-      expect(nativeNames.has(tool)).toBe(true);
-    }
-    for (const tool of wasmNames) {
-      expect(expectedNative.has(tool) || wasmWindowSet.has(tool)).toBe(true);
-    }
+    expect(checkLiveAdapterParity(expectedNative)).toEqual([]);
   });
 
-  it("keeps generated checklists and coordinator-workflow.md in sync on disk", () => {
+  it("keeps generated checklists, coordinators, and partials in sync with zero orphans on disk", () => {
     const grouped = groupManifestByDirectory(TEST_FILES);
 
     for (const dir of ALL_TEST_DIRECTORIES) {
-      const coordinatorPath = path.join(TEST_DIR, dir, "coordinator-workflow.md");
+      const dirEntries = TEST_FILES.filter((entry) => entry.directory === dir);
       const groupsForDir = grouped.get(dir) ?? new Map<string, string[]>();
-      expect(fs.readFileSync(coordinatorPath, "utf8")).toBe(
-        renderCoordinatorContent(dir, groupsForDir),
-      );
+      expect(checkOnDiskParity(dir, dirEntries, groupsForDir)).toEqual([]);
     }
 
-    for (const entry of TEST_FILES) {
-      const filePath = path.join(TEST_DIR, entry.directory, entry.filename);
-      expect(fs.readFileSync(filePath, "utf8")).toBe(renderEntryMarkdown(entry));
-    }
+    expect(checkUnusedPartials()).toEqual([]);
   });
 });

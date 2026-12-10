@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ALL_TOOL_GROUPS, TOOL_GROUPS, WASM_WINDOW_TOOLS } from '../../src/filtering/tool-constants.ts';
 import { createSqliteAdapter } from '../../src/adapters/sqlite/sqlite-adapter.ts';
 import { createNativeSqliteAdapter } from '../../src/adapters/sqlite-native/native-sqlite-adapter.ts';
@@ -42,7 +43,7 @@ function checkEntryDocsAndPartials(entries: typeof TEST_FILES): string[] {
   return issues;
 }
 
-function checkOnDiskParity(
+export function checkOnDiskParity(
   dir: TestDirectory,
   entries: typeof TEST_FILES,
   groupsForDir: Map<string, string[]>,
@@ -109,7 +110,7 @@ function checkOnDiskParity(
   return issues;
 }
 
-function checkUnusedPartials(): string[] {
+export function checkUnusedPartials(): string[] {
   if (!fs.existsSync(CONTENT_DIR)) return [];
   const referenced = new Set(
     TEST_FILES.map((e) => e.contentPartial).filter((p): p is string => Boolean(p)),
@@ -182,7 +183,7 @@ function checkPathNeutrality(rootDir: string): string[] {
   return issues;
 }
 
-function checkLiveAdapterParity(allGroupToolsWithCodemode: Set<string>): string[] {
+export function checkLiveAdapterParity(allGroupToolsWithCodemode: Set<string>): string[] {
   const issues: string[] = [];
   const wasmTools = createSqliteAdapter().getToolDefinitions();
   const nativeTools = createNativeSqliteAdapter().getToolDefinitions();
@@ -362,11 +363,23 @@ function parseCliArgs(argv: readonly string[]): void {
   }
 }
 
-try {
-  parseCliArgs(process.argv.slice(2));
-  runAudit();
-} catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
-  process.exitCode = 1;
+const isEntrypoint = (): boolean => {
+  const entryArg = process.argv[1];
+  if (entryArg === undefined) return false;
+  const resolvedEntry = path.resolve(entryArg);
+  const currentFile = fileURLToPath(import.meta.url);
+  return process.platform === 'win32'
+    ? resolvedEntry.toLowerCase() === currentFile.toLowerCase()
+    : resolvedEntry === currentFile;
+};
+
+if (isEntrypoint()) {
+  try {
+    parseCliArgs(process.argv.slice(2));
+    runAudit();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(message);
+    process.exitCode = 1;
+  }
 }
