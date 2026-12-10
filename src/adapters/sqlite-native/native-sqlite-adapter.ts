@@ -54,7 +54,6 @@ import {
 import {
   clearNativeStatementCache,
   ensureNativeWriteMode,
-  isNativeReadQuery,
   nativeExecuteRead,
   nativeExecuteWrite,
 } from "./native-query-executor.js";
@@ -408,7 +407,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const db = this.ensureDb();
     const scan = scanSqlCommentsAndLiterals(sql);
-    if (isReadOnlyFromScan(scan) && isNativeReadQuery(sql)) {
+    if (isReadOnlyFromScan(scan)) {
       return await nativeExecuteRead(db, sql, params, log);
     }
     if (isReadonlyContextActive() && !isReadOnlyFromScan(scan, { allowDryRunOptimize: true })) {
