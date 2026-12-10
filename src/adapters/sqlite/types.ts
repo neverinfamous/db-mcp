@@ -255,7 +255,7 @@ function resolveAliasesInternal(
 /**
  * Alias coercion: maps legacy parameter names to canonical names.
  * If the canonical field is missing but the alias is present, the alias
- * value is transparently moved to the canonical field.
+ * value is transparently copied to the canonical field.
  *
  * Applied in handlers before `.parse()` — NOT in the schema itself,
  * because wrapping in `z.preprocess()` turns `ZodObject` into `ZodEffects`

@@ -24,10 +24,6 @@ import {
   unwrapRiskDetectorInput,
 } from "./detectors-preprocess.js";
 
-// =============================================================================
-// Performance Detector Inputs
-// =============================================================================
-
 const regRiskLimitBase = z.preprocess(
   nullToUndefined,
   z.number().int().min(1).max(500).optional(),
@@ -352,10 +348,6 @@ export const DetectBloatCodeModeValidationSchema =
     DetectBloatCodeModePostPreprocessSchema,
   );
 export type DetectBloatInput = z.infer<typeof DetectBloatValidationSchema>;
-
-// =============================================================================
-// Performance Detector Outputs
-// =============================================================================
 
 export const PerformanceDetectAnomaliesOutputSchema = z
   .object({
