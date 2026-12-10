@@ -16,7 +16,7 @@ import type { ToolGroup } from "../types/index.js";
 export interface SandboxOptions {
   /** Memory limit in MB (default: 128) */
   memoryLimitMb?: number;
-  /** Execution timeout in milliseconds (default: 30000) */
+  /** Execution timeout in milliseconds (default: 5000) */
   timeoutMs?: number;
   /**
    * @deprecated Unused by isolated-vm sandbox execution; retained for config compatibility.
@@ -102,7 +102,7 @@ export interface SandboxResult {
 export interface SecurityConfig {
   /** Maximum code length in bytes (default: 50KB) */
   maxCodeLength: number;
-  /** Maximum executions per minute per client (default: 60) */
+  /** Maximum executions per minute per client (default: 10) */
   maxExecutionsPerMinute: number;
   /** Maximum result size in bytes (default: 10MB) */
   maxResultSize: number;

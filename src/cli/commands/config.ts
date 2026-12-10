@@ -30,7 +30,6 @@ export function registerConfigCommand(program: Command): void {
         const envConfig = loadEnvConfig();
         
         // Use resolveServerConfig with empty CLI options to get the merged result
-        // We cast because resolveServerConfig expects the CLI start options schema
         const parsedConfig = resolveServerConfig({}, fileConfig, envConfig);
 
         const safeConfig = getSafeConfig(parsedConfig);

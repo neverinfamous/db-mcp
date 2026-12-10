@@ -348,7 +348,7 @@ export interface TokenValidatorConfig {
   /** Expected audience */
   audience: string;
 
-  /** Clock tolerance in seconds (default: 60) */
+  /** Clock tolerance in seconds (default: 30) */
   clockTolerance?: number | undefined;
 
   /** JWKS cache TTL in seconds (default: 3600) */

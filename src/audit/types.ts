@@ -52,7 +52,7 @@ export interface AuditEntry {
   /** Relative path to the pre-mutation snapshot file; undefined when audit backup is disabled. */
   backup?: string | undefined;
 
-  /** Estimated token count of the tool response (~4 bytes per token) */
+  /** Estimated token count of the tool response (~3 bytes per token) */
   tokenEstimate?: number | undefined;
 }
 

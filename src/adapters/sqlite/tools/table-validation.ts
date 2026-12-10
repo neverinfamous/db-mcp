@@ -189,7 +189,7 @@ function resolvePreferredTableRow(
 
 /**
  * Validate that a table (or view) exists.
- * Throws TABLE_NOT_FOUND if not found in sqlite_master.
+ * Throws TABLE_NOT_FOUND if the table or view does not exist.
  */
 export async function validateTableExists(
   adapter: SqliteAdapter,
