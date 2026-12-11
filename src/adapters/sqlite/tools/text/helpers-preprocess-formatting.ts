@@ -6,6 +6,7 @@
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   REGEX_PARAM_ALIASES,
   SPLIT_PARAM_ALIASES,
@@ -194,6 +195,26 @@ export function preprocessSplitParams(params: unknown): unknown {
   return result;
 }
 
+const CONCAT_TABLE_ALIAS_SKIP: ReadonlySet<string> = new Set([
+  "table",
+  "tableName",
+  "table_name",
+  "name",
+]);
+
+function cloneWithoutTableAliases(
+  params: Record<string, unknown>,
+  columns: unknown,
+): Record<string, unknown> {
+  const clone: Record<string, unknown> = { columns };
+  for (const k in params) {
+    if (Object.hasOwn(params, k) && !CONCAT_TABLE_ALIAS_SKIP.has(k)) {
+      setSafeOwnProp(clone, k, params[k]);
+    }
+  }
+  return clone;
+}
+
 /**
  * Preprocess parameters for sqlite_text_concat.
  */
@@ -247,12 +268,10 @@ export function preprocessConcatParams(params: unknown): unknown {
         (rawTbl.includes(",") ||
           (rawTbl.trim().startsWith("[") && rawTbl.trim().endsWith("]")));
       if (isDottedColumnsArrayOrSet(rawTbl) || isCommaOrJsonListStr) {
-        const clone: Record<string, unknown> = { ...params, columns: rawTbl };
-        delete clone["table"];
-        delete clone["tableName"];
-        delete clone["table_name"];
-        delete clone["name"];
-        return preprocessTextToolParams(clone, CONCAT_PARAM_ALIASES);
+        return preprocessTextToolParams(
+          cloneWithoutTableAliases(params, rawTbl),
+          CONCAT_PARAM_ALIASES,
+        );
       }
     }
   }

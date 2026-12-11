@@ -12,7 +12,7 @@ import {
 } from "../../../../utils/identifiers.js";
 
 // =============================================================================
-// Table Existence Validation (P154 Pattern)
+// Table Existence Validation
 // =============================================================================
 
 /**
@@ -295,7 +295,7 @@ async function checkTableExistenceFallbacks(
 
 /**
  * Validate that a table exists before executing operations.
- * Throws a high-signal error instead of letting raw SQLite
+ * Returns a structured ErrorResponse instead of letting raw SQLite
  * "no such table" errors propagate.
  */
 export async function validateConvenienceTableExists(

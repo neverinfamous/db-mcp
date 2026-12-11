@@ -105,6 +105,11 @@ describe("CodeModeSecurityManager", () => {
       expect(result.valid).toBe(false);
     });
 
+    it("should block tagged-template constructor execution without parentheses", () => {
+      const result = security.validateCode("obj.constructor`return 1`;");
+      expect(result.valid).toBe(false);
+    });
+
     it("should block child_process", () => {
       const result = security.validateCode("child_process.exec('ls');");
       expect(result.valid).toBe(false);
@@ -775,6 +780,12 @@ describe("CodeModeSecurityManager", () => {
       const res = security.validateCode(`const a = " [${" ".repeat(50_000)}+]";`);
       expect(typeof res.valid).toBe("boolean");
       expect(performance.now() - start).toBeLessThan(200);
+    });
+
+    it("blocks Object.* prototype/property calls split by inline comments or newlines (M4)", () => {
+      expect(security.validateCode("Object/*x*/.getPrototypeOf({})").valid).toBe(false);
+      expect(security.validateCode("Object\n.setPrototypeOf({}, null)").valid).toBe(false);
+      expect(security.validateCode("Object/*x*/.defineProperty({}, 'a', {})").valid).toBe(false);
     });
   });
 });

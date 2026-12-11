@@ -10,7 +10,7 @@ import {
   redactEncryptionKeyInMessage,
 } from "../utils/sqlcipher-key.js";
 
-const SYSTEM_DB_SCHEMA_VERSION = 3;
+const SYSTEM_DB_SCHEMA_VERSION = 4;
 
 const TableInfoColsSchema = z.array(z.object({ name: z.string() }));
 
@@ -27,6 +27,12 @@ export class SystemDb {
   }
 
   async init(): Promise<void> {
+    if (this.config.dbPath.trim() === "") {
+      throw new InternalError(
+        "SystemDb dbPath cannot be empty",
+        "SYSTEM_DB_INVALID_PATH",
+      );
+    }
     const encryptionKey = process.env["DB_ENCRYPTION_KEY"];
     try {
       let BetterSqlite3;
@@ -82,9 +88,13 @@ export class SystemDb {
     db.pragma("busy_timeout = 5000");
     db.pragma("journal_mode = WAL");
     db.pragma("synchronous = NORMAL");
+    db.pragma("foreign_keys = ON");
 
     const schemaVersion: unknown = db.pragma("user_version", { simple: true });
-    if (schemaVersion === SYSTEM_DB_SCHEMA_VERSION) {
+    if (
+      typeof schemaVersion === "number" &&
+      schemaVersion >= SYSTEM_DB_SCHEMA_VERSION
+    ) {
       return;
     }
 
@@ -92,7 +102,10 @@ export class SystemDb {
       const txSchemaVersion: unknown = db.pragma("user_version", {
         simple: true,
       });
-      if (txSchemaVersion === SYSTEM_DB_SCHEMA_VERSION) {
+      if (
+        typeof txSchemaVersion === "number" &&
+        txSchemaVersion >= SYSTEM_DB_SCHEMA_VERSION
+      ) {
         return;
       }
 
@@ -138,16 +151,18 @@ export class SystemDb {
           p99 INTEGER NOT NULL,
           tokens INTEGER NOT NULL,
           inputTokens INTEGER,
-          outputTokens INTEGER
+          outputTokens INTEGER,
+          total_duration_ms REAL NOT NULL DEFAULT 0
         );
 
         CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_timestamp ON metrics_snapshots(timestamp);
       `);
 
       this.migrateMetricsSnapshotsSchemaCols(db);
-      // [INVARIANT] Create covering index after column migration so legacy audit DBs lacking inputTokens/outputTokens upgrade without failing.
+      // [INVARIANT] Recreate covering index after column migration so legacy v1-v3 audit DBs upgrade cleanly and GROUP BY tool stays index-covered.
       db.exec(
-        "CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens);",
+        "DROP INDEX IF EXISTS idx_metrics_snapshots_tool_cov;\n" +
+          "CREATE INDEX IF NOT EXISTS idx_metrics_snapshots_tool_cov ON metrics_snapshots(tool, calls, errors, tokens, inputTokens, outputTokens, total_duration_ms);",
       );
       db.pragma(`user_version = ${String(SYSTEM_DB_SCHEMA_VERSION)}`);
     });
@@ -171,6 +186,11 @@ export class SystemDb {
     if (!colNames.has("outputTokens")) {
       db.exec(
         "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
+      );
+    }
+    if (!colNames.has("total_duration_ms")) {
+      db.exec(
+        "ALTER TABLE metrics_snapshots ADD COLUMN total_duration_ms REAL NOT NULL DEFAULT 0",
       );
     }
   }

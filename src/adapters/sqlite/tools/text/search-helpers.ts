@@ -6,6 +6,8 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import { levenshtein } from "./formatting.js";
 import {
   buildRegexSelectSql,
@@ -29,7 +31,9 @@ export interface PhoneticMatchEntry {
   row?: Record<string, unknown>;
 }
 
-export function normalizeSearchCellValue(rawValue: unknown): string {
+export const UTF8_DECODER = new TextDecoder();
+
+function normalizeSearchCellValue(rawValue: unknown): string {
   let value = "";
   if (typeof rawValue === "string") {
     value = rawValue;
@@ -47,17 +51,13 @@ export function normalizeSearchCellValue(rawValue: unknown): string {
       try {
         const slice =
           rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
-        value = new TextDecoder().decode(slice);
+        value = UTF8_DECODER.decode(slice);
       } catch {
         value = "";
       }
     } else if (typeof rawValue === "object") {
       try {
-        value = JSON.stringify(
-          rawValue,
-          (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-          2,
-        );
+        value = stringifyWithBigInt(rawValue, 2);
       } catch {
         value = "";
       }
@@ -192,7 +192,7 @@ function sanitizePhoneticMatchRow(
     ) {
       continue;
     }
-    cleanRow[k] = typeof v === "bigint" ? v.toString() : v;
+    setSafeOwnProp(cleanRow, k, typeof v === "bigint" ? v.toString() : v);
   }
   sanitizeCleanRow(cleanRow);
   return cleanRow;

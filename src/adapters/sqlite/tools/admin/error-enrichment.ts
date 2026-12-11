@@ -1,7 +1,5 @@
 /**
  * Admin Resource Error Enrichment
- *
- * Extracted from `helpers.ts` to keep modules concise and <= 450 lines.
  */
 
 import type { ErrorResponse } from "../../../../utils/errors/index.js";

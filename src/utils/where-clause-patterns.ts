@@ -144,7 +144,7 @@ export const DANGEROUS_PATTERNS: { pattern: RegExp; reason: string }[] = [
     reason: "contains ZEROBLOB() (potential memory allocation DoS)",
   },
   // Blind extraction oracle functions — can be composed for character-by-character
-  // data extraction without subqueries or CASE WHEN (CWE-89, H-1 audit finding).
+  // data extraction without subqueries or CASE WHEN (CWE-89).
   {
     pattern: /\bINSTR\s*\(/i,
     reason: "contains INSTR() (potential blind extraction oracle)",
@@ -302,4 +302,99 @@ export function hasBalancedParentheses(input: string): boolean {
     }
   }
   return depth === 0 && inQuote === null;
+}
+
+function scanSingleQuotedLiteral(sql: string, start: number): number {
+  let i = start + 1;
+  while (i < sql.length) {
+    if (sql[i] !== "'") {
+      i++;
+      continue;
+    }
+    if (i + 1 < sql.length && sql[i + 1] === "'") {
+      i += 2;
+      continue;
+    }
+    return i + 1;
+  }
+  return i;
+}
+
+function scanQuotedIdentifierCall(
+  sql: string,
+  start: number,
+): { nextIndex: number; replacement: string | null } {
+  const openChar = sql[start];
+  const closeChar = openChar === "[" ? "]" : openChar;
+  let j = start + 1;
+  let closed = false;
+  let hasEscapedClose = false;
+  while (j < sql.length) {
+    const c = sql[j];
+    if (c !== closeChar) {
+      j++;
+      continue;
+    }
+    if (closeChar !== "]" && j + 1 < sql.length && sql[j + 1] === closeChar) {
+      hasEscapedClose = true;
+      j += 2;
+      continue;
+    }
+    closed = true;
+    j++;
+    break;
+  }
+  if (closed) {
+    let k = j;
+    while (
+      k < sql.length &&
+      (sql[k] === " " || sql[k] === "\t" || sql[k] === "\r" || sql[k] === "\n")
+    ) {
+      k++;
+    }
+    if (k < sql.length && sql[k] === "(") {
+      let inner = sql.slice(start + 1, j - 1);
+      if (hasEscapedClose && closeChar !== undefined) {
+        inner = inner.replaceAll(`${closeChar}${closeChar}`, closeChar);
+      }
+      return { nextIndex: j, replacement: ` ${inner} ` };
+    }
+  }
+  return { nextIndex: j, replacement: null };
+}
+
+/**
+ * Unquote SQLite quoted identifiers (`"fn"`, `` `fn` ``, `[fn]`) when immediately
+ * followed by `(` so blocklist function patterns cannot be bypassed via quoting.
+ * Preserves single-quoted string literals and non-call quoted column names.
+ */
+export function normalizeQuotedFunctionCalls(sql: string): string {
+  if (!sql.includes('"') && !sql.includes("`") && !sql.includes("[")) {
+    return sql;
+  }
+  let out: string[] | null = null;
+  let segStart = 0;
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (ch === "'") {
+      i = scanSingleQuotedLiteral(sql, i);
+      continue;
+    }
+    if (ch === '"' || ch === "`" || ch === "[") {
+      const { nextIndex, replacement } = scanQuotedIdentifierCall(sql, i);
+      if (replacement !== null) {
+        out ??= [];
+        if (i > segStart) out.push(sql.slice(segStart, i));
+        out.push(replacement);
+        segStart = nextIndex;
+      }
+      i = nextIndex;
+      continue;
+    }
+    i++;
+  }
+  if (out === null) return sql;
+  if (segStart < sql.length) out.push(sql.slice(segStart));
+  return out.join("");
 }

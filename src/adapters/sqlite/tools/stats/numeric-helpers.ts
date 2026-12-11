@@ -57,12 +57,9 @@ export function isNumericType(typeStr: string): boolean {
   if (lower === "" || lower === "any") return true;
   const normalized = lower.replace(/^unsigned\s+/, "");
   if (normalized.startsWith("big int")) return true;
-  return [...NUMERIC_TYPES].some(
-    (nt) =>
-      normalized === nt ||
-      normalized.startsWith(`${nt}(`) ||
-      normalized.startsWith(`${nt} `),
-  );
+  const sepIdx = normalized.search(/[(\s]/);
+  const base = sepIdx === -1 ? normalized : normalized.slice(0, sepIdx);
+  return NUMERIC_TYPES.has(base);
 }
 
 async function loadNumericColumnTypeMap(

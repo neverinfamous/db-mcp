@@ -1,6 +1,6 @@
 {
   "title": "db-mcp Overview",
-  "description": "Self-contained observability dashboard for db-mcp — tool performance, token analytics, cache health, and Node.js runtime.",
+  "description": "Self-contained observability dashboard for db-mcp — tool performance, categorized errors, token analytics, resource/HTTP bandwidth, Redis rate limiting, cache health, and Node.js runtime.",
   "layout_type": "ordered",
   "reflow_type": "fixed",
   "notify_list": [],
@@ -219,6 +219,72 @@
       "layout": { "x": 9, "y": 4, "width": 3, "height": 3 }
     },
     {
+      "id": 16,
+      "definition": {
+        "title": "Tool Execution Time",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "max", "sum", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "formula": "query1" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_tool_duration_seconds.count{$tool} by {tool}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 7, "width": 6, "height": 3 }
+    },
+    {
+      "id": 17,
+      "definition": {
+        "title": "Tool Errors by Category",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "max", "sum", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "formula": "query1" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_tool_errors_by_category.count{$tool} by {category}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "warm",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 7, "width": 6, "height": 3 }
+    },
+    {
       "id": 7,
       "definition": {
         "type": "note",
@@ -232,7 +298,7 @@
         "tick_edge": "bottom",
         "has_padding": true
       },
-      "layout": { "x": 0, "y": 7, "width": 12, "height": 1 }
+      "layout": { "x": 0, "y": 10, "width": 12, "height": 1 }
     },
     {
       "id": 8,
@@ -273,7 +339,7 @@
           }
         ]
       },
-      "layout": { "x": 0, "y": 8, "width": 8, "height": 3 }
+      "layout": { "x": 0, "y": 11, "width": 8, "height": 3 }
     },
     {
       "id": 9,
@@ -305,7 +371,7 @@
         "autoscale": true,
         "precision": 0
       },
-      "layout": { "x": 8, "y": 8, "width": 4, "height": 3 }
+      "layout": { "x": 8, "y": 11, "width": 4, "height": 3 }
     },
     {
       "id": 10,
@@ -321,7 +387,7 @@
         "tick_edge": "bottom",
         "has_padding": true
       },
-      "layout": { "x": 0, "y": 11, "width": 12, "height": 1 }
+      "layout": { "x": 0, "y": 14, "width": 12, "height": 1 }
     },
     {
       "id": 11,
@@ -363,7 +429,7 @@
         "precision": 1,
         "custom_unit": "%"
       },
-      "layout": { "x": 0, "y": 12, "width": 3, "height": 3 }
+      "layout": { "x": 0, "y": 15, "width": 3, "height": 3 }
     },
     {
       "id": 12,
@@ -393,7 +459,7 @@
         "autoscale": true,
         "precision": 0
       },
-      "layout": { "x": 3, "y": 12, "width": 3, "height": 3 }
+      "layout": { "x": 3, "y": 15, "width": 3, "height": 3 }
     },
     {
       "id": 13,
@@ -434,7 +500,7 @@
           }
         ]
       },
-      "layout": { "x": 6, "y": 12, "width": 6, "height": 3 }
+      "layout": { "x": 6, "y": 15, "width": 6, "height": 3 }
     },
     {
       "id": 14,
@@ -475,24 +541,34 @@
           }
         ]
       },
-      "layout": { "x": 0, "y": 15, "width": 6, "height": 3 }
+      "layout": { "x": 0, "y": 18, "width": 6, "height": 3 }
     },
     {
       "id": 15,
       "definition": {
-        "title": "Node.js Active Handles",
+        "title": "Node.js Active Handles & Requests",
         "title_size": "16",
         "title_align": "left",
-        "show_legend": false,
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "max", "value"],
         "type": "timeseries",
         "requests": [
           {
-            "formulas": [{ "alias": "Active Handles", "formula": "default_zero(query1)" }],
+            "formulas": [
+              { "alias": "Active Handles", "formula": "default_zero(query1)" },
+              { "alias": "Active Requests", "formula": "default_zero(query2)" }
+            ],
             "queries": [
               {
                 "data_source": "metrics",
                 "name": "query1",
                 "query": "avg:db_mcp.nodejs_active_handles_total{*}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "avg:db_mcp.nodejs_active_requests_total{*}"
               }
             ],
             "response_format": "timeseries",
@@ -506,7 +582,163 @@
           }
         ]
       },
-      "layout": { "x": 6, "y": 15, "width": 6, "height": 3 }
+      "layout": { "x": 6, "y": 18, "width": 6, "height": 3 }
+    },
+    {
+      "id": 18,
+      "definition": {
+        "title": "Resource Read Volume (Bytes)",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "sum", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [{ "formula": "query1" }],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:db_mcp.db_mcp_resource_read_bytes.count{*} by {resource}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "cool",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 21, "width": 6, "height": 3 }
+    },
+    {
+      "id": 19,
+      "definition": {
+        "title": "HTTP Bandwidth (RX / TX)",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "sum", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "RX Bytes", "formula": "default_zero(rx)" },
+              { "alias": "TX Bytes", "formula": "default_zero(tx)" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "rx",
+                "query": "sum:db_mcp.db_mcp_http_rx_bytes.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "tx",
+                "query": "sum:db_mcp.db_mcp_http_tx_bytes.count{*}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "dog_classic",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 21, "width": 6, "height": 3 }
+    },
+    {
+      "id": 20,
+      "definition": {
+        "title": "Redis Rate-Limit Rejections & Fallbacks",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "sum", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "Rate-Limit Exceeded", "formula": "default_zero(exceeded)" },
+              { "alias": "Fallback to Memory", "formula": "default_zero(fallbacks)" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "exceeded",
+                "query": "sum:db_mcp.db_mcp_redis_rate_limit_exceeded.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "fallbacks",
+                "query": "sum:db_mcp.db_mcp_redis_fallback_to_memory.count{*}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "warm",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "bars"
+          }
+        ]
+      },
+      "layout": { "x": 0, "y": 24, "width": 6, "height": 3 }
+    },
+    {
+      "id": 21,
+      "definition": {
+        "title": "Redis Connection & Lua P95",
+        "title_size": "16",
+        "title_align": "left",
+        "show_legend": true,
+        "legend_layout": "auto",
+        "legend_columns": ["avg", "max", "value"],
+        "type": "timeseries",
+        "requests": [
+          {
+            "formulas": [
+              { "alias": "Redis Connected (0/1)", "formula": "default_zero(connected)" },
+              { "alias": "Lua Eval P95 (ms)", "formula": "default_zero(lua_p95)" }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "connected",
+                "query": "avg:db_mcp.db_mcp_redis_connected{*}"
+              },
+              {
+                "data_source": "metrics",
+                "name": "lua_p95",
+                "query": "avg:db_mcp.db_mcp_redis_lua_eval_latency_p95_ms{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "palette": "cool",
+              "order_by": "values",
+              "line_type": "solid",
+              "line_width": "normal"
+            },
+            "display_type": "line"
+          }
+        ]
+      },
+      "layout": { "x": 6, "y": 24, "width": 6, "height": 3 }
     }
   ]
 }

@@ -54,12 +54,16 @@ export function isNumericType(typeStr: string): boolean {
   if (lower === "" || lower === "any") return true;
   const normalized = lower.replace(/^unsigned\s+/, "");
   if (normalized.startsWith("big int")) return true;
-  return [...NUMERIC_TYPES].some(
-    (nt) =>
+  for (const nt of NUMERIC_TYPES) {
+    if (
       normalized === nt ||
       normalized.startsWith(`${nt}(`) ||
-      normalized.startsWith(`${nt} `),
-  );
+      normalized.startsWith(`${nt} `)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function splitWindowTargetWithOuterUnwrap(

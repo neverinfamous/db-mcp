@@ -1,7 +1,5 @@
 /**
  * Alias Maps, Date Unit Coercion & Column Splitting Helpers for Core Datetime Schemas
- *
- * Extracted from `datetime-preprocess.ts` to keep functions shallow and files <= 450 lines.
  */
 
 import { coerceSetToArray } from "./upsert-and-batch-coercion.js";

@@ -1,10 +1,9 @@
 /**
  * Strict Container, Alias & Binary Validation Helpers for Vector Batch Store
  *
- * [BOUNDARY] Extracted to keep both `batch-store.ts` and `helpers-strict.ts`
- * strictly within <=500 lines while enforcing uniform Part 1-6 rejection of
- * non-plain JS objects, dirty containers, Symbol keys, own `__proto__`,
- * conflicting aliases, and misplaced TypedArrays/binary objects.
+ * [BOUNDARY] Enforces uniform strict rejection of non-plain JS objects,
+ * dirty containers, Symbol keys, own `__proto__`, conflicting aliases, and
+ * misplaced TypedArrays/binary objects for vector batch store inputs.
  */
 
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
@@ -42,6 +41,25 @@ import {
 import { unwrapVectorTupleOrMapParams } from "./helpers-unwrap.js";
 
 export { VECTOR_BATCH_STORE_ALIASES };
+
+// [INVARIANT]: Single-walk guards — normalizeBatchStoreInput marks normalized items/records to prevent O(N) re-walks in field preprocessors.
+const verifiedBatchStoreItems = new WeakSet<readonly unknown[]>();
+const verifiedBatchStoreItemRecords = new WeakSet();
+
+function hasUncheckedBatchStructure(prev: unknown, next: unknown): boolean {
+  if (isVectorTypedArrayOrBinary(next)) {
+    return true;
+  }
+  if (typeof next !== "object" || next === null) {
+    return false;
+  }
+  const prevItems = isPlainZeroArgObject(prev) ? prev["items"] : undefined;
+  const nextItems = isPlainZeroArgObject(next) ? next["items"] : undefined;
+  if (prevItems !== undefined && nextItems === prevItems) {
+    return false;
+  }
+  return hasInvalidBatchStructure(next);
+}
 
 const isPlainItemObject = (v: unknown): v is Record<string, unknown> =>
   v !== null &&
@@ -98,6 +116,13 @@ const expandDictionaryItemObject = (
 
 /** Coerce and strictly validate an individual batch item entry. */
 export const coerceBatchStoreItem = (item: unknown): unknown => {
+  if (
+    typeof item === "object" &&
+    item !== null &&
+    verifiedBatchStoreItemRecords.has(item)
+  ) {
+    return item;
+  }
   let candidate = item;
   if (typeof candidate === "string") {
     const parsed = tryParseJsonStructured(candidate);
@@ -168,6 +193,9 @@ export const coerceBatchStoreItem = (item: unknown): unknown => {
 
 /** Coerce container/JSON/Map/Set/tuple/dict representations of `items`. */
 export const coerceBatchStoreItems = (val: unknown): unknown => {
+  if (Array.isArray(val) && verifiedBatchStoreItems.has(val)) {
+    return val;
+  }
   if (isVectorTypedArrayOrBinary(val)) {
     return INVALID_VECTOR_INPUT;
   }
@@ -300,23 +328,13 @@ export const normalizeBatchStoreInput = (
     return INVALID_VECTOR_INPUT;
   }
   const movedAfter = resolveAliasesMoved(unwrapped, VECTOR_BATCH_STORE_ALIASES);
-  if (
-    isVectorTypedArrayOrBinary(movedAfter) ||
-    (typeof movedAfter === "object" &&
-      movedAfter !== null &&
-      hasInvalidBatchStructure(movedAfter))
-  ) {
+  if (hasUncheckedBatchStructure(candidate, movedAfter)) {
     return INVALID_VECTOR_INPUT;
   }
 
   const scoped = applyVectorTableScope(movedAfter, isCodeMode);
   const movedFinal = resolveAliasesMoved(scoped, VECTOR_BATCH_STORE_ALIASES);
-  if (
-    isVectorTypedArrayOrBinary(movedFinal) ||
-    (typeof movedFinal === "object" &&
-      movedFinal !== null &&
-      hasInvalidBatchStructure(movedFinal))
-  ) {
+  if (hasUncheckedBatchStructure(movedAfter, movedFinal)) {
     return INVALID_VECTOR_INPUT;
   }
 
@@ -357,6 +375,12 @@ export const normalizeBatchStoreInput = (
   if (normalizedItems.includes(INVALID_VECTOR_INPUT)) {
     return INVALID_VECTOR_INPUT;
   }
+  for (const item of normalizedItems) {
+    if (typeof item === "object" && item !== null) {
+      verifiedBatchStoreItemRecords.add(item);
+    }
+  }
+  verifiedBatchStoreItems.add(normalizedItems);
   obj["items"] = normalizedItems;
   return obj;
 };

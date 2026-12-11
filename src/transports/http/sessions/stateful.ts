@@ -29,7 +29,7 @@ import {
 const logger = createModuleLogger("HTTP");
 
 /**
- * H-2: Verify that the requesting client owns the target session.
+ * Verify that the requesting client owns the target session.
  * When auth is disabled (owner is undefined), verification is skipped.
  * Returns true if access is allowed, false if denied.
  */

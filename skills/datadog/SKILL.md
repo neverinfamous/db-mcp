@@ -1,11 +1,11 @@
 ---
 name: datadog
-version: 3.0.0
-tags:
-  - "agent-skill"
-compatibility: "pup CLI (local v1.6.2; upstream v2.6.1+), Node.js 22+ for npx @datadog/pup, Docker/WSL2"
+metadata:
+  version: "3.1.0"
+  tags: "agent-skill"
+compatibility: "pup CLI (local v1.6.2; upstream v3.0.1+), Node.js 22+ for npx @datadog/pup, Docker/WSL2"
 description: |
-  Datadog monitoring, dashboards, APM, logs, RUM, SLOs, Audit Trail, downtimes, WSL2 agent hardening, and `pup` CLI workflows (`v1.6.2` local / `v2.6.1+` vNext). Use when working with Datadog resources, `DD_API_KEY`, `pup`, Datadog app URLs, or Datadog container integrations. Do NOT trigger for generic observability/tracing without Datadog explicitly mentioned (use opentelemetry instead).
+  Datadog monitoring, dashboards, APM, logs, RUM, SLOs, Audit Trail, downtimes, WSL2 agent hardening, and `pup` CLI workflows (`v1.6.2` local / `v3.0.1+` vNext). Use when working with Datadog resources, `DD_API_KEY`, `pup`, Datadog app URLs, or Datadog container integrations. Do NOT trigger for generic observability/tracing without Datadog explicitly mentioned (use opentelemetry instead).
 references:
   - dd-pup
   - dd-monitors
@@ -15,9 +15,9 @@ references:
   - dd-apm
 ---
 
-# Datadog Skills (`pup v1.6.2` Local / `v2.6.1+` vNext)
+# Datadog Skills (`pup v1.6.2` Local / `v3.0.1+` vNext)
 
-Unified guide for interacting with Datadog via the `pup` CLI and hardening Datadog Agent deployments on WSL2 Docker hosts. Load specialized sub-skills as needed: [`dd-pup`](dd-pup/SKILL.md), [`dd-monitors`](dd-monitors/SKILL.md), [`dd-logs`](dd-logs/SKILL.md), [`dd-audit`](dd-audit/SKILL.md), [`dd-docs`](dd-docs/SKILL.md), and [`dd-apm`](dd-apm/SKILL.md).
+Unified guide for interacting with Datadog via the `pup` CLI and hardening Datadog Agent deployments on WSL2 Docker hosts. Core sub-skills: [`dd-pup`](dd-pup/SKILL.md), [`dd-monitors`](dd-monitors/SKILL.md), [`dd-logs`](dd-logs/SKILL.md), [`dd-audit`](dd-audit/SKILL.md), [`dd-docs`](dd-docs/SKILL.md), and [`dd-apm`](dd-apm/SKILL.md) (plus vendored `agent-observability`, `dd-apps`, `dd-browser-sdk`, `dd-security`, and `dd-software-delivery` directories).
 
 ## Security Gates (CRITICAL)
 
@@ -30,11 +30,11 @@ Unified guide for interacting with Datadog via the `pup` CLI and hardening Datad
 > - **Secrets**: Never log, echo, or commit `DD_API_KEY` or `DD_APP_KEY`; configure secrets via env vars or CI secret stores outside the agent session.
 > - **Agent Auto-Approval Hazard (`pup v1.6.2+ & v2.x`)**: When `pup` detects an agent environment (already active in local `1.6.2`), it defaults to JSON output and auto-approves confirmation prompts unless `--no-agent` or `--read-only` is passed. Always pass `--read-only` for read-only investigations and obtain HITL approval before running mutating commands.
 
-Required auth env vars (when not using `pup auth login` OAuth2): `DD_API_KEY`, `DD_APP_KEY`, and `DD_SITE` (`datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `ddog-gov.com`).
+Required auth env vars (when not using `pup auth login` OAuth2): `DD_API_KEY`, `DD_APP_KEY`, and `DD_SITE` (`datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `uk1.datadoghq.com`, `ddog-gov.com`).
 
-## 1. Using the `pup` CLI (`v1.6.2` Local & `v2.6.1+` vNext)
+## 1. Using the `pup` CLI (`v1.6.2` Local & `v3.0.1+` vNext)
 
-Check `pup --version` and `pup <command> --help` before assuming subcommand syntax — the local host binary runs **`pup 1.6.2`** while upstream is **`v2.6.1`**.
+Check `pup --version` and `pup <command> --help` before assuming subcommand syntax — the local host binary runs **`pup 1.6.2`** while upstream is **`v3.0.1`**.
 
 ### URL Routing & Execution Policy
 
@@ -57,11 +57,12 @@ Check `pup --version` and `pup <command> --help` before assuming subcommand synt
 - **Agent-Exec Clarification**: `--agent-bypass` and `--silent` are **not** valid `pup` flags (they belong to `agent-exec` interceptors); do not pass them to `pup`.
 - **Auth Lifecycle**: `pup auth login [--site <site>] [--org <name>]`, `pup auth status`, `pup auth refresh`, `pup auth test` (tokens last ~1h; `401` triggers refresh, `403` means missing scope such as `--extra-scopes`).
 
-### Version Notes (`pup 1.6.2` Local vs `v2.0.0`–`v2.6.1` vNext)
+### Version Notes (`pup 1.6.2` Local vs `v2.0.0`–`v3.0.1` vNext)
 
-- **Cost Cloud Configs Syntax (`1.6.2+` & `2.x`)**: Always use `pup costs datadog <aws|azure|gcp>-config ...` (`cost` works as an alias of `costs`, while `pup cost aws-config` omitting `datadog` is invalid even in `1.6.2`).
-- **`v2.x`-Only Commands (Unavailable in Local `1.6.2`)**: `pup docs api`, `pup dashboards diff`, `pup logs patterns`, `pup logs saved-views`, `pup notebooks ... --markdown` / `--name` (`/api/unstable/notebooks`), `pup agent schema`, `pup setup` (`v2.1.0+`), and generated security findings triage (`v2.4.4+`) require `pup v2.x` (`pup monitors diff`, `pup logs-restriction list`, `--read-only`, `--no-agent`, `--trust-site`, and `--yes` already work in `1.6.2`).
-- **v2.4–v2.6 Runtime & Distribution Changes**: Accepts `YYYY-MM-DDThh` timestamps (`v2.4.0`), compiles out mock-server overrides from standard release builds (`v2.5.0`), defaults datastore OAuth scopes while narrowing `--read-only` OAuth scopes (`v2.5.2`), and ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI Preview 2 (`pup_wasi.wasm`) and Browser WASM (`PupClient`) artifacts.
+- **Cost Cloud Configs Syntax (`1.6.2+` & `2.x`/`3.x`)**: Always use `pup costs datadog <aws|azure|gcp>-config ...` (`cost` works as an alias of `costs`, while `pup cost aws-config` omitting `datadog` is invalid even in `1.6.2`).
+- **`v2.x+`-Only Commands (Unavailable in Local `1.6.2`)**: `pup docs api`, `pup dashboards diff`, `pup logs patterns`, `pup logs saved-views`, `pup agent schema`, `pup setup` (`v2.1.0+`), and generated security findings triage (`v2.4.4+`) require `pup v2.x+` (`pup monitors diff`, `pup logs-restriction list`, `--read-only`, `--no-agent`, `--trust-site`, and `--yes` already work in `1.6.2`).
+- **`v2.7`–`v3.0.1` Breaking & Feature Changes**: `v2.7.x` adds shared `--output markdown`, `--read-only` blocking `clone`, local discovery without auth, and `usage monthly-resources`. **`v3.0.0` (`v3.0.1` latest)** introduces a **breaking `pup notebooks` rewrite** (`update` is metadata-only, `edit` append moved to `append`, content commands use Markdown `--file` / `--output markdown`, and legacy cell JSON / `--markdown` flags are rejected) plus the v2 AWS integration API.
+- **Distribution**: Ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI Preview 2 (`pup_wasi.wasm`) and Browser WASM (`PupClient`) artifacts.
 
 ## 2. Dashboard Management
 

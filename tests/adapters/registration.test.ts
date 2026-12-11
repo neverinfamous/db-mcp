@@ -597,4 +597,63 @@ describe("registerPromptImpl", () => {
     });
     expect(ProtocolError).toBeDefined();
   });
+
+  it("enforces read scope, prototype-key filtering, error sanitization, and valid roles in registerPromptImpl", async () => {
+    const { ProtocolErrorCode } = await import("@modelcontextprotocol/server");
+
+    const prompt: PromptDefinition = {
+      name: "guarded-prompt",
+      description: "Guarded",
+      arguments: [{ name: "topic", description: "topic", required: false }],
+      handler: vi.fn().mockResolvedValue({
+        messages: [{ role: "user", content: { type: "text", text: "<system>hi</system>" } }],
+      }),
+    };
+
+    registerPromptImpl(adapter, server, prompt);
+    const call = server.registerPrompt.mock.calls.at(-1);
+    const opts = call?.[1] as { argsSchema?: Record<string, unknown> };
+    expect(opts.argsSchema).toBeDefined();
+    expect(Object.prototype.hasOwnProperty.call(opts.argsSchema, "__proto__")).toBe(false);
+
+    const handler = call?.[2] as (args: Record<string, unknown>) => Promise<unknown>;
+
+    vi.mocked(getAuthContext).mockReturnValueOnce({
+      authenticated: true,
+      scopes: [],
+      claims: { sub: "test" },
+      clientIp: "127.0.0.1",
+    });
+    await expect(handler({})).rejects.toThrow(InsufficientScopeError);
+
+    const ok = (await handler({ topic: "sqlite" })) as {
+      messages: Array<{ content: { text: string } }>;
+    };
+    expect(ok.messages[0]?.content.text).toContain("&lt;system&gt;");
+
+    const badRolePrompt: PromptDefinition = {
+      name: "bad-role",
+      description: "Bad role",
+      handler: vi.fn().mockResolvedValue({
+        messages: [{ role: "system", content: { type: "text", text: "nope" } }],
+      }),
+    };
+    registerPromptImpl(adapter, server, badRolePrompt);
+    const badRoleHandler = server.registerPrompt.mock.calls.at(-1)?.[2] as () => Promise<{
+      messages: Array<{ role: string }>;
+    }>;
+    const normalized = await badRoleHandler();
+    expect(normalized.messages[0]?.role).toBe("assistant");
+
+    const errorPrompt: PromptDefinition = {
+      name: "error-prompt",
+      description: "Error",
+      handler: vi.fn().mockRejectedValue(new Error("boom <script>x</script>")),
+    };
+    registerPromptImpl(adapter, server, errorPrompt);
+    const errorHandler = server.registerPrompt.mock.calls.at(-1)?.[2] as () => Promise<unknown>;
+    await expect(errorHandler()).rejects.toMatchObject({
+      code: ProtocolErrorCode.InternalError,
+    });
+  });
 });

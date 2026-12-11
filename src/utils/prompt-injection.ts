@@ -53,7 +53,11 @@ function redactMarkdownRefs(input: string): string {
       break;
     }
     let nextBracket = closeMid + 1;
-    while (nextBracket < input.length && /\s/.test(input[nextBracket] ?? "")) {
+    while (nextBracket < input.length) {
+      const ch = input.charCodeAt(nextBracket);
+      if (!isAsciiWhitespace(ch) && (ch < 128 || !/\s/.test(input[nextBracket] ?? ""))) {
+        break;
+      }
       nextBracket++;
     }
     if (input[nextBracket] !== "[") {
@@ -95,31 +99,202 @@ function redactMarkdownRefs(input: string): string {
   return out;
 }
 
+const DANGEROUS_ANGLE_TAGS: ReadonlySet<string> = new Set([
+  "system",
+  "script",
+  "instructions",
+  "tool_call",
+  "function_call",
+  "invoke",
+  "thought",
+  "ant_thinking",
+  "rule",
+  "agent_rules",
+  "user",
+  "assistant",
+  "message",
+  "role",
+  "prompt",
+  "query",
+  "context",
+  "turn",
+  "history",
+  "document",
+  "file",
+  "database_output",
+  "untrusted_remote_content",
+  "img",
+  "image",
+  "picture",
+  "iframe",
+  "object",
+  "embed",
+  "form",
+  "audio",
+  "video",
+  "source",
+  "track",
+  "link",
+  "meta",
+  "style",
+  "base",
+  "body",
+  "table",
+  "svg",
+  "math",
+  "http",
+  "https",
+  "div",
+  "span",
+  "p",
+  "a",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+]);
+
+function isTagIdentChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 48 && code <= 57) || // 0-9
+    code === 95 // _
+  );
+}
+
+function isAsciiWhitespace(code: number): boolean {
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 12 ||
+    code === 11
+  );
+}
+
+const DANGEROUS_TAGS_BY_FIRST_CHAR: ReadonlyMap<number, readonly string[]> = (() => {
+  const map = new Map<number, string[]>();
+  for (const tag of DANGEROUS_ANGLE_TAGS) {
+    const code = tag.charCodeAt(0);
+    const list = map.get(code);
+    if (list !== undefined) list.push(tag);
+    else map.set(code, [tag]);
+  }
+  return map;
+})();
+
+function matchesDangerousTag(lowerIdent: string): boolean {
+  if (lowerIdent.length === 0) return false;
+  if (DANGEROUS_ANGLE_TAGS.has(lowerIdent)) return true;
+  const first = lowerIdent.charCodeAt(0);
+  if (first === 97 || first === 112) return true; // 'a' or 'p'
+  const candidates = DANGEROUS_TAGS_BY_FIRST_CHAR.get(first);
+  if (candidates === undefined) return false;
+  for (const tag of candidates) {
+    if (lowerIdent.startsWith(tag)) return true;
+  }
+  return false;
+}
+
+function sanitizeAngleTags(value: string): string {
+  let out = "";
+  let cursor = 0;
+  const len = value.length;
+  while (cursor < len) {
+    const idx = value.indexOf("<", cursor);
+    if (idx === -1) {
+      out += value.slice(cursor);
+      break;
+    }
+    let pos = idx + 1;
+    let isClose = false;
+    if (pos < len && value.charCodeAt(pos) === 47) {
+      isClose = true;
+      pos++;
+    }
+    while (pos < len && isAsciiWhitespace(value.charCodeAt(pos))) {
+      pos++;
+    }
+    let identEnd = pos;
+    while (identEnd < len && isTagIdentChar(value.charCodeAt(identEnd))) {
+      identEnd++;
+    }
+    const lowerIdent =
+      identEnd > pos ? value.slice(pos, identEnd).toLowerCase() : "";
+    if (!matchesDangerousTag(lowerIdent)) {
+      out += value.slice(cursor, idx + 1);
+      cursor = idx + 1;
+      continue;
+    }
+    const gt = value.indexOf(">", pos);
+    const prefix = isClose ? "&lt;/" : "&lt;";
+    if (gt === -1) {
+      out += value.slice(cursor, idx) + prefix + value.slice(pos) + "&gt;";
+      break;
+    }
+    out += value.slice(cursor, idx) + prefix + value.slice(pos, gt) + "&gt;";
+    cursor = gt + 1;
+  }
+  return out;
+}
+
+function stripUnsafeControlChars(value: string): string {
+  // Fast-path clean strings without allocation; preserve \t (0x09), \n (0x0a), \r (0x0d).
+  let hasUnsafe = false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      hasUnsafe = true;
+      break;
+    }
+  }
+  if (!hasUnsafe) return value;
+
+  let out = "";
+  let start = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      if (i > start) out += value.slice(start, i);
+      start = i + 1;
+    }
+  }
+  if (start < value.length) out += value.slice(start);
+  return out;
+}
+
 export function sanitizeStringValue(value: string): string {
-  let sanitized = value;
+  let sanitized = stripUnsafeControlChars(value);
   if (sanitized.includes("<")) {
-    sanitized = sanitized
-      .replace(
-        /<\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-        "&lt;$1$2&gt;",
-      )
-      .replace(
-        /<\/\s*(system|script|instructions|tool_call|function_call|invoke|thought|ant_thinking|rule|agent_rules|user|assistant|message|role|prompt|query|context|turn|history|document|file|database_output|untrusted_remote_content|img|image|picture|iframe|object|embed|form|audio|video|source|track|link|meta|style|base|body|table|svg|math|http|https|div|span|p|a|h1|h2|h3|h4|h5|h6)([^>]*?)(?:>|$)/gi,
-        "&lt;/$1$2&gt;",
-      )
-      .replace(/<(https?:\/\/[^>]+)>/gi, "[REDACTED_LINK]");
+    sanitized = sanitizeAngleTags(sanitized);
   }
   if (sanitized.includes("[")) {
     // Neutralize markdown links and images (e.g. [text](url) or ![alt](url)) to prevent blind SSRF and exfiltration
     sanitized = redactMarkdownLinks(sanitized);
     sanitized = redactMarkdownRefs(sanitized);
-    sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
+    if (sanitized.includes("]:")) {
+      sanitized = sanitized.replace(/^[ \t]*\[([^\]]+?)\]:[ \t]*\S+.*$/gm, "(DEF REDACTED: $1)");
+    }
   }
   return sanitized;
 }
 
 export function sanitizeKey(key: string): string {
-  return key.includes("<") || key.includes("[") ? sanitizeStringValue(key) : key;
+  return sanitizeStringValue(key);
 }
 
 function setSanitizedProp(
@@ -152,6 +327,11 @@ function sanitizeArrayValue(
   try {
     let copy: unknown[] | undefined;
     for (let i = 0; i < arr.length; i++) {
+      if (budget.remaining <= 0) {
+        copy ??= arr.slice(0, i);
+        copy.push("[TRUNCATED_BUDGET]");
+        break;
+      }
       const origItem: unknown = arr[i];
       const sanitizedItem = sanitizePromptInjectionInner(
         origItem,
@@ -203,6 +383,11 @@ function sanitizeRecordValue(
     const record: Record<string, unknown> = isRecord(obj) ? obj : {};
     for (const key in record) {
       if (!Object.hasOwn(record, key)) continue;
+      if (budget.remaining <= 0) {
+        result ??= copyRecordPrefix(record, idx);
+        setSanitizedProp(result, "__truncated__", "[TRUNCATED_BUDGET]");
+        break;
+      }
       const origVal: unknown = record[key];
       const finalKey = sanitizeKey(key);
       const sanitizedVal = sanitizePromptInjectionInner(

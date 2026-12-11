@@ -1,5 +1,6 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { defineTool } from "../../../registration/define-tool.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import {
@@ -13,7 +14,7 @@ import {
  * Check active database locks
  */
 export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
+  return defineTool({
     name: "sqlite_active_locks",
     description: "Check for active locks on the database using PRAGMA lock_status.",
     group: "monitoring",
@@ -77,5 +78,5 @@ export function createActiveLocksTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
     },
-  };
+  });
 }

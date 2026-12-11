@@ -13,12 +13,14 @@
  */
 import { ValidationError } from "./errors/classes.js";
 import { quoteIdentifier } from "./identifiers.js";
+import { maskSqlQuotedSegments } from "./sql-comments.js";
 import { isArrayBuffer } from "./type-guards.js";
 import {
   UnsafeWhereClauseError,
   DANGEROUS_PATTERNS,
   COMBINED_DANGEROUS_PATTERN,
   normalizeForPatternMatching,
+  normalizeQuotedFunctionCalls,
   hasBalancedParentheses,
 } from "./where-clause-patterns.js";
 
@@ -28,10 +30,7 @@ export {
 } from "./where-clause-patterns.js";
 
 function stripQuotedLiteralsAndIdentifiers(sql: string): string {
-  return sql.replace(
-    /"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]/g,
-    " ",
-  );
+  return maskSqlQuotedSegments(sql, " ");
 }
 
 const UNQUOTED_CLAUSE_INJECTION_RE =
@@ -69,15 +68,26 @@ export function sanitizeWhereClause(where: string): string {
     throw new UnsafeWhereClauseError("contains unbalanced parentheses");
   }
 
-  if (COMBINED_DANGEROUS_PATTERN.test(normalized)) {
+  const matchTarget = normalizeQuotedFunctionCalls(normalized);
+  if (COMBINED_DANGEROUS_PATTERN.test(matchTarget)) {
     for (const { pattern, reason } of DANGEROUS_PATTERNS) {
-      if (pattern.test(normalized)) {
+      if (pattern.test(matchTarget)) {
         throw new UnsafeWhereClauseError(reason);
       }
     }
   }
 
   const unquoted = stripQuotedLiteralsAndIdentifiers(normalized);
+  if (unquoted.includes(";")) {
+    throw new UnsafeWhereClauseError(
+      "contains disallowed statement separator ';'",
+    );
+  }
+  if (/\bCASE\b/i.test(unquoted)) {
+    throw new UnsafeWhereClauseError(
+      "contains CASE expression (potential blind injection)",
+    );
+  }
   if (UNQUOTED_CLAUSE_INJECTION_RE.test(unquoted)) {
     throw new UnsafeWhereClauseError(
       "contains disallowed compound or query-tail SQL clause",

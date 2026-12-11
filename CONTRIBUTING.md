@@ -271,7 +271,8 @@ Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
 
 | Workflow             | What It Does                                                |
 | -------------------- | ----------------------------------------------------------- |
-| **Lint & Test**      | ESLint, TypeScript strict-mode, Vitest suite                |
+| **Lint & Test**            | ESLint, TypeScript strict-mode, build, Vitest suite, `pnpm audit`, multi-arch Docker smoke test |
+| **Dockerfile Patch Drift** | Validates `package.json` override drift and `Dockerfile` npm cleanup on Docker/dependency PRs |
 | **CodeQL**           | Static analysis for security vulnerabilities                |
 | **Secrets Scanning** | TruffleHog and Gitleaks secret detection                    |
 | **Security Update**  | Trivy Docker container image vulnerability scan             |
@@ -309,6 +310,7 @@ src/
 ├── transports/     # Streamable HTTP transport (stdio lives in server/transports.ts)
 ├── types/          # Core TypeScript types (errors, schema, mcp, oauth)
 ├── utils/          # Logging, sanitization, validation, errors helpers
+├── version.ts      # Centralized version constant (reads package.json)
 └── index.ts        # Public API exports
 ```
 
@@ -317,7 +319,7 @@ src/
 | Script                   | Purpose                                                          |
 | ------------------------ | ---------------------------------------------------------------- |
 | `pnpm run build`         | Production build (`build:native`, `tsup` bundle, `tsgo` types)   |
-| `pnpm run dev`           | Watch mode (incremental builds)                                  |
+| `pnpm run dev`           | Watch mode (`tsx watch src/index.ts`)                          |
 | `pnpm run check`         | **Quality gate** — lint + typecheck (run before PRs)             |
 | `pnpm run lint`          | ESLint only                                                      |
 | `pnpm run typecheck`     | TypeScript strict-mode type checking                             |

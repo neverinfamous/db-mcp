@@ -168,6 +168,31 @@ function clonePrefixProps(
   return copy;
 }
 
+const MAX_KEY_CACHE_SIZE = 512;
+const keySanitizeCache = new Map<
+  string,
+  { readonly sanitizedKey: string; readonly isSensitive: boolean }
+>();
+
+function getSanitizedKeyMeta(key: string): {
+  readonly sanitizedKey: string;
+  readonly isSensitive: boolean;
+} {
+  const cached = keySanitizeCache.get(key);
+  if (cached !== undefined) return cached;
+  const sanitizedKey = sanitizeKey(key);
+  const isSensitive =
+    SENSITIVE_KEY_REGEX.test(key) ||
+    (sanitizedKey !== key && SENSITIVE_KEY_REGEX.test(sanitizedKey));
+  const entry = { sanitizedKey, isSensitive };
+  if (keySanitizeCache.size >= MAX_KEY_CACHE_SIZE) {
+    const oldest = keySanitizeCache.keys().next().value;
+    if (oldest !== undefined) keySanitizeCache.delete(oldest);
+  }
+  keySanitizeCache.set(key, entry);
+  return entry;
+}
+
 function redactAndSanitizeRecord(
   record: Record<string, unknown>,
   depth: number,
@@ -185,9 +210,7 @@ function redactAndSanitizeRecord(
       break;
     }
     const origVal: unknown = record[key];
-    const sanitizedKey = sanitizeKey(key);
-    const isSensitive =
-      SENSITIVE_KEY_REGEX.test(key) || SENSITIVE_KEY_REGEX.test(sanitizedKey);
+    const { sanitizedKey, isSensitive } = getSanitizedKeyMeta(key);
     let nextVal: unknown;
     if (isSensitive) {
       budget.remaining--;
@@ -214,40 +237,64 @@ function redactAndSanitizeRecord(
   return copy ?? record;
 }
 
+function sanitizeStringResult(
+  result: string,
+  maxResultSize: number,
+  computeBytes: boolean,
+  rawResultBytes?: number,
+): { result: unknown; serializedBytes?: number } {
+  const cleanStr = sanitizeCleanText(result);
+  if (
+    cleanStr === result &&
+    rawResultBytes !== undefined &&
+    rawResultBytes <= maxResultSize
+  ) {
+    return computeBytes
+      ? { result: cleanStr, serializedBytes: rawResultBytes }
+      : { result: cleanStr };
+  }
+  if (!computeBytes && cleanStr.length * 6 + 2 <= maxResultSize) {
+    return { result: cleanStr };
+  }
+  const serialized = JSON.stringify(cleanStr);
+  const serializedBytes = Buffer.byteLength(serialized, "utf8");
+  if (serializedBytes > maxResultSize) {
+    const truncated = buildTruncatedEnvelope(
+      serializedBytes,
+      maxResultSize,
+      serialized.substring(0, 1000) + "...",
+    );
+    return {
+      result: truncated,
+      ...(computeBytes
+        ? { serializedBytes: Buffer.byteLength(JSON.stringify(truncated), "utf8") }
+        : {}),
+    };
+  }
+  return {
+    result: cleanStr,
+    ...(computeBytes ? { serializedBytes } : {}),
+  };
+}
+
 export function sanitizeCodeModeResultCore(
   result: unknown,
   maxResultSize: number,
   skipPreStringify: boolean,
   computeBytes: boolean,
+  rawResultBytes?: number,
 ): { result: unknown; serializedBytes?: number } {
   if (result === undefined) {
     return { result: undefined };
   }
 
   if (typeof result === "string") {
-    const cleanStr = sanitizeCleanText(result);
-    if (!computeBytes && cleanStr.length * 6 + 2 <= maxResultSize) {
-      return { result: cleanStr };
-    }
-    const serialized = JSON.stringify(cleanStr);
-    const serializedBytes = Buffer.byteLength(serialized, "utf8");
-    if (serializedBytes > maxResultSize) {
-      const truncated = buildTruncatedEnvelope(
-        serializedBytes,
-        maxResultSize,
-        serialized.substring(0, 1000) + "...",
-      );
-      return {
-        result: truncated,
-        ...(computeBytes
-          ? { serializedBytes: Buffer.byteLength(JSON.stringify(truncated), "utf8") }
-          : {}),
-      };
-    }
-    return {
-      result: cleanStr,
-      ...(computeBytes ? { serializedBytes } : {}),
-    };
+    return sanitizeStringResult(
+      result,
+      maxResultSize,
+      computeBytes,
+      rawResultBytes,
+    );
   }
 
   try {
@@ -258,10 +305,24 @@ export function sanitizeCodeModeResultCore(
       { remaining: INITIAL_BUDGET },
       !skipPreStringify,
     );
+    if (
+      Object.is(sanitizedResult, result) &&
+      rawResultBytes !== undefined &&
+      rawResultBytes <= maxResultSize
+    ) {
+      return {
+        result: sanitizedResult,
+        ...(computeBytes ? { serializedBytes: rawResultBytes } : {}),
+      };
+    }
     const serialized = JSON.stringify(sanitizedResult);
 
     if (serialized === undefined) {
       throw new InternalError("Not serializable");
+    }
+
+    if (!computeBytes && serialized.length * 3 <= maxResultSize) {
+      return { result: sanitizedResult };
     }
 
     const serializedBytes = Buffer.byteLength(serialized, "utf8");

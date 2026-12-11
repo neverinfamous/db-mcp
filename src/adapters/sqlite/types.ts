@@ -2,10 +2,11 @@
  * SQLite Adapter Types
  *
  * Type definitions specific to the SQLite adapter including
- * configuration, query results, and tool input schemas.
+ * configuration and query results.
  */
 
 import type { DatabaseConfig, QueryResult } from "../../types/index.js";
+import { isMap, isSet } from "node:util/types";
 import { setSafeOwnProp } from "../sqlite-helpers.js";
 
 // =============================================================================
@@ -106,30 +107,8 @@ export interface JsonNormalizationResult {
   changes: string[];
 }
 
-// =============================================================================
-// Tool Input Schemas (Zod)
-// =============================================================================
-
-/**
- * Alias coercion: maps legacy parameter names to canonical names.
- * If the canonical field is missing but the alias is present, the alias
- * value is transparently moved to the canonical field.
- *
- * Applied in handlers before `.parse()` — NOT in the schema itself,
- * because wrapping in `z.preprocess()` turns `ZodObject` into `ZodEffects`
- * which breaks the SDK's `.partial()` call in `registerToolImpl`.
- */
-
-/**
- * Coerce string-typed numbers to actual numbers.
- * Returns undefined for non-numeric strings so the schema default kicks in.
- */
-
 function isMapLike(value: unknown): value is Map<unknown, unknown> {
-  return (
-    value instanceof Map ||
-    Object.prototype.toString.call(value) === "[object Map]"
-  );
+  return value instanceof Map || isMap(value);
 }
 
 const FORBIDDEN_ALIAS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -142,8 +121,9 @@ function copyAliasRecord(params: object): Record<string, unknown> {
     }
     return obj;
   }
-  for (const [key, value] of Object.entries(params)) {
-    setSafeOwnProp(obj, key, value);
+  for (const key in params) {
+    if (!Object.hasOwn(params, key)) continue;
+    setSafeOwnProp(obj, key, Reflect.get(params, key));
   }
   return obj;
 }
@@ -188,8 +168,20 @@ function applyExplicitAliases(
   aliasMap: Record<string, string>,
   moveAliases: boolean,
 ): void {
+  let hasAnyAlias = false;
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key) && Object.hasOwn(aliasMap, key)) {
+      hasAnyAlias = true;
+      break;
+    }
+  }
+  if (!hasAnyAlias) return;
+
   const presentPairs: [string, string][] = [];
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
+  for (const alias in aliasMap) {
+    if (!Object.hasOwn(aliasMap, alias)) continue;
+    const canonical = aliasMap[alias];
+    if (canonical === undefined) continue;
     if (shouldOverrideAlias(obj, alias, canonical)) {
       obj[canonical] = obj[alias];
     }
@@ -220,8 +212,8 @@ function applyExplicitAliases(
 }
 
 function normalizeSnakeCaseKeys(obj: Record<string, unknown>): void {
-  for (const key of Object.keys(obj)) {
-    if (!key.includes("_")) continue;
+  for (const key in obj) {
+    if (!Object.hasOwn(obj, key) || !key.includes("_")) continue;
     const camelKey = key.replace(/_([a-z])/g, (_, letter: string) =>
       letter.toUpperCase(),
     );
@@ -247,7 +239,7 @@ function resolveAliasesInternal(
   }
   if (
     params instanceof Set ||
-    Object.prototype.toString.call(params) === "[object Set]" ||
+    isSet(params) ||
     ArrayBuffer.isView(params) ||
     params instanceof ArrayBuffer
   ) {
@@ -260,6 +252,15 @@ function resolveAliasesInternal(
   return obj;
 }
 
+/**
+ * Alias coercion: maps legacy parameter names to canonical names.
+ * If the canonical field is missing but the alias is present, the alias
+ * value is transparently copied to the canonical field.
+ *
+ * Applied in handlers before `.parse()` — NOT in the schema itself,
+ * because wrapping in `z.preprocess()` turns `ZodObject` into `ZodEffects`
+ * which breaks the SDK's `.partial()` call in `registerToolImpl`.
+ */
 export function resolveAliases(
   params: unknown,
   aliasMap: Record<string, string> = {},
@@ -277,19 +278,3 @@ export function resolveAliasesMoved(
 ): unknown {
   return resolveAliasesInternal(params, aliasMap, true);
 }
-
-// Core Tool Schemas
-
-// JSON Helper Schemas
-
-// JSON Operation Schemas
-
-// Vacuum Schema (Removed duplicate)
-
-// Analyze JSON Schema
-
-// Create JSON Collection
-
-// JSON Security Scan
-
-// Export schema types

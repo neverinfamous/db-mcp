@@ -54,23 +54,43 @@ const coerceOperator = (val: unknown): unknown => {
 const normalizeConditionRecord = (
   resolvedItem: Record<string, unknown>,
 ): Record<string, unknown> => {
-  const record: Record<string, unknown> = { ...resolvedItem };
-  if (record["column"] === undefined) {
-    if (record["field"] !== undefined && typeof record["field"] === "string") {
-      record["column"] = record["field"];
-      delete record["field"];
-    } else if (record["col"] !== undefined && typeof record["col"] === "string") {
-      record["column"] = record["col"];
-      delete record["col"];
+  const skipField =
+    resolvedItem["column"] === undefined &&
+    typeof resolvedItem["field"] === "string";
+  const skipCol =
+    resolvedItem["column"] === undefined &&
+    !skipField &&
+    typeof resolvedItem["col"] === "string";
+  const skipOp =
+    resolvedItem["operator"] === undefined &&
+    resolvedItem["op"] !== undefined;
+  const skipVal =
+    resolvedItem["value"] === undefined &&
+    resolvedItem["val"] !== undefined;
+
+  const record: Record<string, unknown> = {};
+  for (const k in resolvedItem) {
+    if (!Object.hasOwn(resolvedItem, k)) continue;
+    if (
+      (k === "field" && skipField) ||
+      (k === "col" && skipCol) ||
+      (k === "op" && skipOp) ||
+      (k === "val" && skipVal)
+    ) {
+      continue;
     }
+    record[k] = resolvedItem[k];
   }
-  if (record["operator"] === undefined && record["op"] !== undefined) {
-    record["operator"] = record["op"];
-    delete record["op"];
+  if (skipField) {
+    record["column"] = resolvedItem["field"];
+  } else if (skipCol) {
+    record["column"] = resolvedItem["col"];
   }
-  if (record["value"] === undefined && record["val"] !== undefined) {
-    record["value"] = record["val"];
-    delete record["val"];
+  if (skipOp) {
+    record["operator"] = resolvedItem["op"];
+  }
+  if (skipVal) {
+    record["value"] = resolvedItem["val"];
   }
   if (isSetLike(record["value"])) {
     record["value"] = Array.from(record["value"]);

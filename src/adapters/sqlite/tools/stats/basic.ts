@@ -1,3 +1,9 @@
+/**
+ * Basic Statistics Tools
+ *
+ * Core statistical tools: basic stats, count, group-by, histogram, percentile, sample.
+ */
+
 import {
   validateColumnExists,
   validateTableExists,
@@ -16,11 +22,6 @@ import {
   recoverBasicStatsCodeModeTableTarget,
 } from "./basic-count-recovery.js";
 export { splitDottedTableColumn };
-/**
- * Basic Statistics Tools
- *
- * Core statistical tools: basic stats, count, group-by, histogram, percentile.
- */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type {
@@ -474,7 +475,7 @@ async function handleBasicStats(
 }
 
 /**
- * Basic statistics (sum, avg, min, max, stdev)
+ * Basic statistics (count, sum, avg, min, max, range)
  */
 export function createBasicStatsTool(adapter: SqliteAdapter): ToolDefinition {
   return {

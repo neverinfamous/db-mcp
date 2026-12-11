@@ -47,7 +47,11 @@ import {
   AuditSearchSchema,
   ServerConfigSchema,
 } from "../../src/adapters/sqlite/schemas/admin.js";
-import { redactObject, redactString } from "../../src/utils/redaction.js";
+import {
+  redactObject,
+  redactRecord,
+  redactString,
+} from "../../src/utils/redaction.js";
 
 type RegisteredToolHandler = (
   args?: unknown,
@@ -805,6 +809,30 @@ describe("Audit Backup Tool Hardening", () => {
       ).toThrow(InsufficientScopeError);
     });
 
+    it("emits embedded YAML _meta.tokenEstimate without top-level _meta or frozen lastModified on sqlite://metrics", () => {
+      let registeredMeta: { annotations?: { lastModified?: string } } | undefined;
+      let metricsHandler: (() => { contents: Array<{ text: string }>; _meta?: unknown }) | undefined;
+      const mockServer = {
+        registerResource: (
+          _name: string,
+          uri: string,
+          meta: { annotations?: { lastModified?: string } },
+          handler: () => { contents: Array<{ text: string }>; _meta?: unknown },
+        ) => {
+          if (uri === "sqlite://metrics") {
+            registeredMeta = meta;
+            metricsHandler = handler;
+          }
+        },
+      } as unknown as McpServer;
+
+      registerObservabilityResources(mockServer);
+      expect(registeredMeta?.annotations?.lastModified).toBeUndefined();
+      const res = metricsHandler?.();
+      expect(res?._meta).toBeUndefined();
+      expect(res?.contents[0]?.text).toMatch(/\n_meta:\n {2}tokenEstimate: \d+\n$/);
+    });
+
     it("rejects apostrophe-in-quoted-identifier validateDdl() bypasses and unterminated quotes while allowing valid quoted apostrophes", () => {
       expect(() =>
         validateDdl('CREATE TABLE "o\'reilly" (id INT PRIMARY KEY)'),
@@ -1292,6 +1320,63 @@ describe("Audit Backup Tool Hardening", () => {
       expect(() =>
         validateDdl("CREATE TRIGGER tr AFTER INSERT ON 'other'.tbl BEGIN SELECT 1; END"),
       ).toThrow(/target a specific database/);
+    });
+
+    it("enforces cycle and node-budget caps in redactPayloadStrings and redactRecord", () => {
+      const cyclic: Record<string, unknown> = {
+        secret: "hide-me",
+        items: [] as unknown[],
+      };
+      cyclic["self"] = cyclic;
+      (cyclic["items"] as unknown[]).push(cyclic);
+
+      const cyclicOut = redactPayloadStrings(cyclic) as Record<string, unknown>;
+      expect(cyclicOut["secret"]).toBe("[REDACTED]");
+      expect(cyclicOut["self"]).toBe("[Circular]");
+      expect(cyclicOut["items"]).toEqual(["[Circular]"]);
+
+      const wideObj = { a: "1", b: "2", c: "3", d: "4" };
+      const tightBudget = { remaining: 3 };
+      const truncatedPayload = redactPayloadStrings(
+        wideObj,
+        0,
+        undefined,
+        new WeakSet(),
+        tightBudget,
+      ) as Record<string, unknown>;
+      expect(truncatedPayload["__truncated__"]).toBe("[REDACTED_BUDGET]");
+      expect(Object.keys(truncatedPayload)).not.toContain("d");
+
+      const sensitiveWide = { token: "a", secret: "b", password: "c", apiKey: "d" };
+      const recordBudget = { remaining: 2 };
+      const truncatedRecord = redactRecord(
+        sensitiveWide,
+        0,
+        15,
+        new WeakSet(),
+        recordBudget,
+      );
+      expect(truncatedRecord["token"]).toBe("[REDACTED]");
+      expect(truncatedRecord["secret"]).toBe("[REDACTED]");
+      expect(truncatedRecord["__truncated__"]).toBe("[REDACTED_BUDGET]");
+      expect(Object.keys(truncatedRecord)).not.toContain("apiKey");
+
+      const deepBigint = { level1: { count: 42n } };
+      const deepOut = redactObject(deepBigint, 0, 1) as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(deepOut["level1"]?.["count"]).toBe("42");
+
+      const hugeArray = ["a", "b", "c", "d"];
+      const arrBudget = { remaining: 2 };
+      const arrOut = redactSensitiveKeys(
+        hugeArray,
+        0,
+        new WeakSet(),
+        arrBudget,
+      ) as unknown[];
+      expect(arrOut).toEqual(["a", "[REDACTED_BUDGET]"]);
     });
   });
 });

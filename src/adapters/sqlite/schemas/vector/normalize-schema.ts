@@ -1,10 +1,12 @@
 /**
- * Vector Normalize Input Schemas (Part 5)
- * Separated from distance-and-normalize.ts for modular file-size discipline.
+ * Vector Normalize Input Schemas
  */
 
 import { z } from "zod";
-import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import {
+  hasForbiddenOwnKey,
+  isPlainZeroArgObject,
+} from "../../../../utils/type-guards.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import {
@@ -75,8 +77,7 @@ const isPlainRecordObject = (value: unknown): value is Record<string, unknown> =
 const UNSAFE_NORMALIZE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const hasUnsafeOwnKeys = (obj: object): boolean =>
-  Object.getOwnPropertySymbols(obj).length > 0 ||
-  Object.getOwnPropertyNames(obj).some((k) => UNSAFE_NORMALIZE_KEYS.has(k));
+  Object.getOwnPropertySymbols(obj).length > 0 || hasForbiddenOwnKey(obj);
 
 const mapToSafeRecord = (mapVal: Map<unknown, unknown>): unknown => {
   if (hasUnsafeOwnKeys(mapVal)) {

@@ -1,9 +1,10 @@
-import type { ApiBindingFn, ApiBindings, SandboxResult } from "../../../codemode/types.js";
+import type { ApiBindingFn, SandboxResult } from "../../../codemode/types.js";
 import type { CodeModeSecurityManager } from "../../../codemode/security.js";
 import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { getNativeDatabase, rollbackNativeTransaction } from "../native-db.js";
 import { logger } from "../../../utils/logger/index.js";
 import { redactString } from "../../../utils/redaction.js";
+import { estimateJsonTokens } from "../../../utils/tokens.js";
 import { ErrorCategory, TimeoutError, formatHandlerError } from "../../../utils/errors/index.js";
 
 export function tryGetTransactionState(adapter: SqliteAdapter): boolean {
@@ -93,41 +94,11 @@ export function wrapSingleApiBinding(
   };
 }
 
-/**
- * Wrap every Code Mode host API method with an execution-lifetime abort guard
- * so queued/late RPC callbacks cannot run after timeout or completion.
- */
-export function wrapBindingsWithExecutionAbort(
-  bindings: ApiBindings,
-  abortState: ExecutionAbortState,
-): ApiBindings {
-  const out: ApiBindings = {};
-  for (const [groupKey, groupVal] of Object.entries(bindings)) {
-    if (typeof groupVal === "function") {
-      out[groupKey] = wrapSingleApiBinding(groupVal, abortState);
-      continue;
-    }
-    const wrappedGroup: Record<string, ApiBindingFn> = {};
-    for (const [methodKey, methodFn] of Object.entries(groupVal)) {
-      if (typeof methodFn === "function") {
-        wrappedGroup[methodKey] = wrapSingleApiBinding(methodFn, abortState);
-      }
-    }
-    out[groupKey] = wrappedGroup;
-  }
-  return out;
-}
-
 export function estimateResultTokens(sanitizedResult: unknown): number {
   if (sanitizedResult === undefined) {
     return 0;
   }
-  try {
-    const json = JSON.stringify(sanitizedResult);
-    return Math.ceil(Buffer.byteLength(json, "utf8") / 4);
-  } catch {
-    return 0;
-  }
+  return estimateJsonTokens(sanitizedResult);
 }
 
 export function formatExecuteCodeOutcome(

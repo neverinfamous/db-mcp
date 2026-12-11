@@ -36,7 +36,7 @@ async function runGeoJsonTransaction(
     adapter.savepoint("spatialite_import_geojson");
   } else {
     try {
-      adapter.beginTransaction("DEFERRED");
+      adapter.beginTransaction("IMMEDIATE");
     } catch (e: unknown) {
       if (e instanceof Error && e.message.includes("within a transaction")) {
         wasInTransaction = true;

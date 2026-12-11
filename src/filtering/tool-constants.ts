@@ -54,7 +54,7 @@ export const ALL_TOOL_GROUPS: ToolGroup[] = [
 ];
 
 /**
- * Tool groups - kept for backwards compatibility with scopes.ts
+ * Tool groups - kept for backwards compatibility with auth/scopes/mapping.ts
  * The actual filtering uses the tool's 'group' property, not these lists.
  */
 export const TOOL_GROUPS: Record<ToolGroup, string[]> = {

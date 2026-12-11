@@ -17,10 +17,7 @@ import {
   quoteSingleIdentifier,
   unquoteIdentifier,
 } from "../../../utils/identifiers.js";
-import {
-  isDisallowedValueObject,
-  isUnsetOrBlank,
-} from "./core/convenience-preprocess.js";
+import { isUnsetOrBlank } from "./core/convenience-preprocess.js";
 import {
   copySafePlainRecord,
   extractSafeMapRecord,
@@ -270,15 +267,6 @@ export const coerceGeoNumber = (
   return val;
 };
 
-/** Coerce optional numbers in geo MCP registration schemas (`null` and blank strings -> `undefined`). */
-export const coerceOptionalGeoRegistrationNumber = (val: unknown): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  return coerceGeoNumber(val, true);
-};
-
-/** Coerce single, comma-separated, JSON-array, or clean Set `returnColumns` into `string[]`. */
 export const coerceGeoReturnColumns = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
@@ -307,19 +295,6 @@ export const coerceGeoReturnColumns = (val: unknown): unknown => {
     return splitQuotedCommaColumns(trimmed);
   }
   return val;
-};
-
-/** Coerce optional `returnColumns` / `coordColumns` in geo MCP registration schemas. */
-export const coerceOptionalGeoRegistrationColumnList = (
-  val: unknown,
-): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  if (isDisallowedValueObject(val)) {
-    return INVALID_GEO_TABLE_INPUT;
-  }
-  return coerceGeoReturnColumns(val);
 };
 
 /** Supported unit aliases normalized to canonical `km | miles | meters`. */
@@ -365,14 +340,6 @@ export const coerceGeoUnit = (
     return GEO_UNIT_ALIASES.get(trimmed) ?? trimmed;
   }
   return val;
-};
-
-/** Coerce optional distance unit in MCP registration schemas (`null` and blank strings -> `undefined`). */
-export const coerceOptionalGeoRegistrationUnit = (val: unknown): unknown => {
-  if (val === null || val === undefined) {
-    return undefined;
-  }
-  return coerceGeoUnit(val, true);
 };
 
 /** Extract a clean tuple array from Array, Set, numeric TypedArray, JSON array, or numeric CSV. */

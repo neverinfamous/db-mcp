@@ -156,27 +156,40 @@ export function getAccessibleToolGroups(scopes: string[]): ToolGroup[] {
   return [];
 }
 
-/**
- * Get all tools accessible with given scopes
- */
-export function getAccessibleTools(scopes: string[]): string[] {
-  const allTools: string[] = [];
-
+const ALL_CATALOG_TOOLS: readonly string[] = (() => {
+  const seen = new Set<string>();
+  const out: string[] = [];
   for (const group of ALL_TOOL_GROUPS) {
-    const groupTools = TOOL_GROUPS[group] ?? [];
-    for (const tool of groupTools) {
-      if (scopesGrantToolAccess(scopes, tool)) {
-        allTools.push(tool);
+    for (const tool of TOOL_GROUPS[group] ?? []) {
+      if (!seen.has(tool)) {
+        seen.add(tool);
+        out.push(tool);
       }
     }
     if (group === "stats") {
       for (const wasmWindowTool of WASM_WINDOW_TOOLS) {
-        if (scopesGrantToolAccess(scopes, wasmWindowTool)) {
-          allTools.push(wasmWindowTool);
+        if (!seen.has(wasmWindowTool)) {
+          seen.add(wasmWindowTool);
+          out.push(wasmWindowTool);
         }
       }
     }
   }
+  return out;
+})();
 
-  return [...new Set(allTools)];
+/**
+ * Get all tools accessible with given scopes
+ */
+export function getAccessibleTools(scopes: string[]): string[] {
+  if (scopes.length === 0) return [];
+  if (hasAdminScope(scopes)) return [...ALL_CATALOG_TOOLS];
+
+  const allTools: string[] = [];
+  for (const tool of ALL_CATALOG_TOOLS) {
+    if (scopesGrantToolAccess(scopes, tool)) {
+      allTools.push(tool);
+    }
+  }
+  return allTools;
 }

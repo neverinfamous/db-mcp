@@ -76,7 +76,7 @@ Code Mode executes user-provided JavaScript inside a **process-level `isolated-v
 
 - ✅ **Strict Memory Separation** — `isolated-vm` enforces true, native V8 isolates. The executing code has absolutely no memory access to the host Node.js environment, `worker_threads`, or shared `vm` namespaces.
 - ✅ **Blocked globals** — `require`, `process`, `module`, `exports`, `setTimeout`, `setInterval`, `setImmediate`, `Proxy` are strictly undefined (`global` and `globalThis` are blocked by AST & static pattern validation prior to execution).
-- ✅ **Blocked patterns** — 32 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
+- ✅ **Blocked patterns** — 31 static regex rules reject code containing `require()`, `import()`, `eval()`, `Function()`, `__proto__`, `constructor.constructor`, `Reflect.*`, `Symbol.*`, `new Proxy()`, `fetch()`, `WebSocket`, `Object.getPrototypeOf`, `Object.defineProperty`, and filesystem/network/child_process references. Code comments (`/* ... */` and `//`) are stripped, and `\u` / `\x` escapes are explicitly blocked prior to validation to prevent pattern evasion.
 - ✅ **RPC boundary enforcement** — Host-side API capabilities (e.g. `sqlite.*` tools) are explicitly bridged into the isolate via private lexical-closure C++ `Reference` instances (`evalClosureSync`), leaving zero host `Reference` handles exposed on `globalThis`. The isolate cannot bridge out to host functions arbitrarily.
 - ✅ **Multi-layer Readonly & Scope Guards** — In `readonly: true` mode (and `readOnly` / `read_only` fail-safe aliases, or when forced for `read`-scoped OAuth clients), every write tool, shorthand `METHOD_ALIASES` entry, and top-level binding is wrapped with post-normalization + Dual-Schema Zod readonly guards and backed by a fail-closed reference sweep plus an `AsyncLocalStorage` adapter-level readonly barrier across both Native and WASM backends. Scope-restricted groups/methods return structured `INSUFFICIENT_SCOPE` authorization errors instead of undefined property exceptions.
 - ✅ **Execution timeout** — 30s hard limit (configurable), enforced strictly by the isolate engine.
@@ -172,7 +172,7 @@ Full OAuth 2.1 for production multi-tenant deployments:
 - ✅ **Generic error responses** — token validation errors return generic `"Token validation failed"` messages to clients, preventing leakage of internal auth infrastructure URLs (e.g., JWKS endpoint addresses). Detailed errors are logged server-side only
 - ✅ **WWW-Authenticate sanitization** — `error_description` attributes in `WWW-Authenticate` headers are sanitized (quotes stripped, truncated to 200 chars) to prevent header injection (CWE-113) and information disclosure (CWE-209)
 
-> **⚠️ HTTP Auth & Scope Enforcement:** The HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is explicitly configured. Enabling `--no-auth-enforcement` grants unrestricted access, while `MCP_AUTH_TOKEN` enforces bearer authentication without per-tool OAuth scope filtering. Always enable OAuth for production multi-client HTTP deployments.
+> **⚠️ HTTP Auth & Scope Enforcement:** The HTTP transport fails closed (`AUTH_REQUIRED`) unless `--oauth-enabled`, `MCP_AUTH_TOKEN`, or `--no-auth-enforcement` is explicitly configured. Enabling `--no-auth-enforcement` grants unrestricted access, while `MCP_AUTH_TOKEN` enforces static bearer authentication with `["admin"]` scope (no per-tool OAuth scope granularity). Always enable OAuth for production multi-client HTTP deployments.
 
 ## 🐳 **Docker Security**
 
@@ -196,9 +196,8 @@ The Dockerfile strips `npm`, `pnpm`, and `node_modules/protobufjs/cli` from the 
 
 - ✅ `diff@9.0.0` — GHSA-73rr-hh4g-fpgx
 - ✅ `@isaacs/brace-expansion@5.0.1` — CVE-2026-25547
-- ✅ `tar@7.5.22` — CVE-2026-23950, CVE-2026-24842, CVE-2026-26960
 - ✅ `minimatch@>=11.0.10` — CVE-2026-26996
-- ✅ `brace-expansion@5.0.12` — CVE-2026-45149, CVE-2026-33750
+- ✅ `brace-expansion@^5.1.4` — CVE-2026-45149, CVE-2026-33750
 - ✅ Additional `package.json` `resolutions` / `overrides` pins for `esbuild`, `qs`, `js-yaml`, `hono`, `fast-uri`, `proxy-addr`, `ip-address`, `@vitest/mocker`, and `vite`
 
 The `dockerfile-patch-drift.yml` CI workflow runs daily to detect when patches become stale (bundled versions catch up), covering both Dockerfile patches and package.json overrides.
@@ -288,7 +287,7 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Code Mode sandbox isolation (`isolated-vm` native V8 isolate with `"use strict";`, `Object.create(null)` namespaces, and C++ memory boundary)
 - [x] Code Mode AST & lexer-aware comment stripping validation (blocking `eval`, `Function`, `global`, `globalThis`, `.constructor`, `.__proto__`, and `with`)
 - [x] Code Mode private closure `Reference` bridging (zero host references exposed on `globalThis`)
-- [x] Code Mode blocked patterns (32 static regex rules + Unicode escape blocking)
+- [x] Code Mode blocked patterns (31 static regex rules + Unicode escape blocking)
 - [x] Code Mode `Proxy` constructor nullified in sandbox context after `sqlite.*` initialization
 - [x] Code Mode RPC allowlist & tiered OAuth scope validation (host-side method authorization)
 - [x] Code Mode multi-layer readonly guards (canonical + `METHOD_ALIASES` + `readOnly`/`read_only` aliases + post-normalization hybrid guards + `AsyncLocalStorage` adapter barrier)
@@ -311,7 +310,6 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] SQLite-specific scope enforcement (`read`, `write`, `admin`, `full`)
 - [x] Fail-closed scope default (`admin`) for unknown tools
 - [x] Per-tool scope enforcement via `AsyncLocalStorage` and protocol-layer `tools/list` filtering
-
 - [x] Credential redaction in logs
 - [x] Log injection prevention
 - [x] Non-root Docker user
@@ -322,7 +320,6 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] CI/CD security pipeline (CodeQL, pnpm audit, secrets scanning on push+PR)
 - [x] Artifact retention limited to 1 day for sensitive workflow outputs
 - [x] Structured error responses (no internal details leaked)
-
 - [x] Session ownership binding (session ID → auth subject verification)
 - [x] Streamable HTTP log redaction (no raw request/tool payload content in debug transport logs)
 - [x] Code preview credential redaction in audit logs
@@ -344,7 +341,6 @@ docker run --memory=1g --cpus=1 writenotenow/db-mcp:latest
 - [x] Session idle timeout enforcement (30-minute default, 1-minute sweep)
 - [x] Session absolute TTL enforcement (24-hour hard cap)
 - [x] In-flight request protection during session expiry sweep
-
 - [x] WebAssembly and SharedArrayBuffer blocked in Code Mode sandbox
 - [x] File I/O functions (`WRITEFILE`, `READFILE`) blocked in restore tool
 - [x] Obfuscated adapter ID mapping in built-in tools

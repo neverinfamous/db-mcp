@@ -279,6 +279,8 @@ export async function resolveTrimTarget(
   }
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 export function formatTrimmedValue(
   rawTrimmed: unknown,
   normalizedMode: string,
@@ -288,7 +290,7 @@ export function formatTrimmedValue(
   if (trimmed instanceof Uint8Array) {
     const slice =
       trimmed.length > 300000 ? trimmed.subarray(0, 300000) : trimmed;
-    trimmed = new TextDecoder().decode(slice);
+    trimmed = UTF8_DECODER.decode(slice);
   }
   if (typeof trimmed !== "string") {
     return trimmed;

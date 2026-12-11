@@ -35,6 +35,7 @@ const GROUP_HELP_KEYS: { group: ToolGroup; key: string }[] = [
 function registerGotchasHelpResource(server: McpServer): string | undefined {
   const gotchasContent = HELP_CONTENT.get("gotchas");
   if (!gotchasContent) return undefined;
+  const gotchasBytes = Buffer.byteLength(gotchasContent, "utf8");
 
   server.registerResource(
     "sqlite_help",
@@ -54,6 +55,7 @@ function registerGotchasHelpResource(server: McpServer): string | undefined {
     () => {
       enforceReadScope();
       metrics.recordResourceRead("sqlite://help");
+      metrics.recordResourceReadBytes("sqlite://help", gotchasBytes);
       return {
         contents: [
           {
@@ -76,6 +78,7 @@ function registerGroupHelpResource(
 ): string | undefined {
   const content = HELP_CONTENT.get(key);
   if (!content) return undefined;
+  const contentBytes = Buffer.byteLength(content, "utf8");
 
   const uri = `sqlite://help/${key}`;
   server.registerResource(
@@ -90,6 +93,7 @@ function registerGroupHelpResource(
     () => {
       enforceReadScope();
       metrics.recordResourceRead(uri);
+      metrics.recordResourceReadBytes(uri, contentBytes);
       return {
         contents: [{ uri, mimeType: "text/markdown", text: content }],
         _meta: { tokenEstimate: Math.ceil(content.length / 4) },

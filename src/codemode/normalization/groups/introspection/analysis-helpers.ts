@@ -62,7 +62,7 @@ function safeAssignNormalizedKeys(
 ): void {
   for (const [k, v] of Object.entries(rec)) {
     if (FORBIDDEN_NORM_KEYS.has(k)) continue;
-    if (!onlyIfUndefined || target[k] === undefined) {
+    if (!onlyIfUndefined || !Object.hasOwn(target, k) || target[k] === undefined) {
       Object.defineProperty(target, k, {
         value: v,
         enumerable: true,
@@ -83,10 +83,11 @@ const applySnakeRecordDefaults = (
       letter.toUpperCase(),
     );
     if (FORBIDDEN_NORM_KEYS.has(camelKey)) continue;
+    const hasOwn = Object.hasOwn(target, camelKey);
     if (
       onlyIfUndefined
-        ? target[camelKey] === undefined
-        : target[camelKey] === undefined || target[camelKey] === null
+        ? !hasOwn || target[camelKey] === undefined
+        : !hasOwn || target[camelKey] === undefined || target[camelKey] === null
     ) {
       Object.defineProperty(target, camelKey, {
         value: v,

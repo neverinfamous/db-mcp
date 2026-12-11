@@ -88,6 +88,20 @@ export async function readSnapshotFile(
     ) {
       return null;
     }
+    // Windows lacks O_NOFOLLOW; verify post-open via lstat that the path is not a symlink
+    // and still refers to the same inode/device before reading from the open handle.
+    if (fsConstants.O_NOFOLLOW === undefined) {
+      const linkStat = await lstat(filePath);
+      if (
+        linkStat.isSymbolicLink() ||
+        !linkStat.isFile() ||
+        (typeof st.ino === "number" &&
+          typeof linkStat.ino === "number" &&
+          (st.dev !== linkStat.dev || st.ino !== linkStat.ino))
+      ) {
+        return null;
+      }
+    }
     raw = await handle.readFile();
   } finally {
     await handle.close();
@@ -105,6 +119,27 @@ export async function readSnapshotFile(
   return parseSnapshotJson(raw.toString("utf-8"));
 }
 
+const BACKUP_IO_CONCURRENCY = 16;
+
+async function mapSettledBounded<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = [];
+  const offsets = Array.from(
+    { length: Math.ceil(items.length / concurrency) },
+    (_, idx) => idx * concurrency,
+  );
+  await offsets.reduce<Promise<void>>(async (prev, offset) => {
+    await prev;
+    const batch = items.slice(offset, offset + concurrency);
+    const settled = await Promise.allSettled(batch.map(fn));
+    results.push(...settled);
+  }, Promise.resolve());
+  return results;
+}
+
 export async function getSnapshotStats(
   snapshotDir: string,
 ): Promise<{ count: number; oldestAge?: string; totalSizeKB: number }> {
@@ -113,8 +148,10 @@ export async function getSnapshotStats(
     const snapshotFiles = files.filter(
       (f) => f.endsWith(SNAPSHOT_EXT) || f.endsWith(SNAPSHOT_EXT_LEGACY),
     );
-    const statResults = await Promise.allSettled(
-      snapshotFiles.map((file) => lstat(join(snapshotDir, file))),
+    const statResults = await mapSettledBounded(
+      snapshotFiles,
+      BACKUP_IO_CONCURRENCY,
+      (file) => lstat(join(snapshotDir, file)),
     );
 
     let validCount = 0;
@@ -174,15 +211,17 @@ export async function cleanupSnapshots(
 
     if (snapshotFiles.length === 0) return 0;
 
-    const statResults = await Promise.allSettled(
-      snapshotFiles.map(async (file) => {
+    const statResults = await mapSettledBounded(
+      snapshotFiles,
+      BACKUP_IO_CONCURRENCY,
+      async (file) => {
         const filePath = join(snapshotDir, file);
         const stats = await lstat(filePath);
         if (stats.isSymbolicLink() || !stats.isFile()) {
           return null;
         }
         return { name: file, mtime: stats.mtime, path: filePath };
-      }),
+      },
     );
 
     const fileInfos: { name: string; mtime: Date; path: string }[] = [];
@@ -203,8 +242,10 @@ export async function cleanupSnapshots(
       config.maxAgeDays,
       config.maxCount,
     );
-    const settled = await Promise.allSettled(
-      toDelete.map((info) => unlink(info.path)),
+    const settled = await mapSettledBounded(
+      toDelete,
+      BACKUP_IO_CONCURRENCY,
+      (info) => unlink(info.path),
     );
     let deleted = 0;
     for (const outcome of settled) {
@@ -289,11 +330,13 @@ export async function listSnapshotFiles(
     const total = regularFiles.length;
     const targetFiles = regularFiles.slice(offset, offset + limit);
 
-    const readResults = await Promise.allSettled(
-      targetFiles.map(async (file) => ({
+    const readResults = await mapSettledBounded(
+      targetFiles,
+      BACKUP_IO_CONCURRENCY,
+      async (file) => ({
         file,
         parsed: await readSnapshotFile(snapshotDir, file),
-      })),
+      }),
     );
 
     const snapshots: SnapshotMetadata[] = [];
@@ -307,8 +350,14 @@ export async function listSnapshotFiles(
     }
 
     return { snapshots, total };
-  } catch {
-    // Intentional: listSnapshots is best-effort — return empty on error
-    return { snapshots: [], total: 0 };
+  } catch (err: unknown) {
+    if (getErrnoCode(err) === "ENOENT") {
+      return { snapshots: [], total: 0 };
+    }
+    const msg = redactString(err instanceof Error ? err.message : String(err));
+    logger.warning(`Failed to list backup snapshots: ${msg}`, {
+      module: "AUDIT",
+    });
+    throw err;
   }
 }

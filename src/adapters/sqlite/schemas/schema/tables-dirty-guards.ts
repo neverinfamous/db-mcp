@@ -1,5 +1,6 @@
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
@@ -16,10 +17,7 @@ export type DirtyMode = "schema" | "createTable" | "default";
 
 export function hasForbiddenSchemaOwnKeys(val: object): boolean {
   return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.getOwnPropertyNames(val).some((key) =>
-      FORBIDDEN_SCHEMA_OWN_KEYS.has(key),
-    )
+    Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)
   );
 }
 
@@ -104,7 +102,7 @@ function hasDirtyNodeArray(
   try {
     for (let i = 0; i < val.length; i++) {
       if (
-        !Object.hasOwn(val, String(i)) ||
+        !(i in val) ||
         hasDirtyNodeInternal(val[i], allowContainers, mode, seen, nextDepth)
       ) {
         return true;
@@ -192,18 +190,25 @@ function hasDirtyNodeRecord(
 ): boolean {
   seen.add(val);
   try {
-    for (const [k, v] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
       if (FORBIDDEN_SCHEMA_OWN_KEYS.has(k)) {
         return true;
       }
-      const { childMode, childDepth } = resolveChildModeAndDepth(
-        k,
-        allowContainers,
-        mode,
-        nextDepth,
-      );
+      const childMode: DirtyMode =
+        mode === "createTable" && isCreateDefaultKey(k, allowContainers)
+          ? "default"
+          : mode;
+      const childDepth =
+        childMode === "default" && mode !== "default" ? 0 : nextDepth;
       if (
-        hasDirtyNodeInternal(v, allowContainers, childMode, seen, childDepth)
+        hasDirtyNodeInternal(
+          val[k],
+          allowContainers,
+          childMode,
+          seen,
+          childDepth,
+        )
       ) {
         return true;
       }

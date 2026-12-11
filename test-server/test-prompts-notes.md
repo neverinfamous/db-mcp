@@ -14,29 +14,29 @@ This plan documents how to test all 10 MCP prompts in Cursor, since prompts aren
 
 Prompts fall into two categories:
 
-### Data-Fetching Prompts (Work Without Tools)
+### Data-Fetching Prompts (Embed Compact YAML Schemas)
 
-These prompts call adapter methods directly and provide real database information to the LLM. They work regardless of tool filter settings.
+These prompts call adapter methods directly and provide real database information in compact YAML to the LLM:
 
-| Prompt                  | Data Source                                                           |
-| ----------------------- | --------------------------------------------------------------------- |
-| `sqlite_explain_schema` | `adapter.getSchema()`, `adapter.listTables()`                         |
-| `sqlite_optimization`   | `adapter.getSchema()`, `adapter.listTables()`, `adapter.getAllIndexes()` |
-| `sqlite_documentation`  | `adapter.getSchema()`                                                 |
+| Prompt                   | Data Source                                                              |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `sqlite_explain_schema`  | `adapter.getSchema()` (compact YAML)                                     |
+| `sqlite_optimization`    | `adapter.getSchema()` (deduplicated indexes + compact YAML)              |
+| `sqlite_documentation`   | `adapter.getSchema()` (compact YAML)                                     |
+| `sqlite_summarize_table` | `adapter.describeTable(table_name)` (pre-fetched YAML if table visible)  |
+| `sqlite_data_analysis`   | `adapter.describeTable(table)` (pre-fetched YAML if table visible)       |
+| `sqlite_query_builder`   | `adapter.describeTable(tables[])` (pre-fetched YAML for up to 5 tables)  |
 
 ### Template Prompts (Need Tools for Execution)
 
-These prompts format a structured request but require database tools to execute queries. The LLM can provide SQL guidance without tools, but running queries requires tools.
+These prompts format a structured request and require database tools to execute queries. The LLM can provide SQL guidance without tools, but running queries requires tools.
 
-| Prompt                          | Purpose                                          |
-| ------------------------------- | ------------------------------------------------ |
-| `sqlite_query_builder`          | Helps construct SQL (running it needs tools)     |
-| `sqlite_data_analysis`          | Guides analysis workflow (execution needs tools) |
-| `sqlite_migration`              | Helps write migration scripts                    |
-| `sqlite_debug_query`            | Helps fix SQL queries                            |
-| `sqlite_summarize_table`        | Guides table analysis (execution needs tools)    |
-| `sqlite_hybrid_search_workflow` | Provides hybrid search template                  |
-| `sqlite_demo`                   | Interactive demo (full execution needs tools)    |
+| Prompt                          | Purpose                                                              |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `sqlite_migration`              | Helps write migration scripts                                        |
+| `sqlite_debug_query`            | Helps fix SQL queries                                                |
+| `sqlite_hybrid_search_workflow` | Provides FTS5 + Vector RRF hybrid search workflow (`bm25() ASC`)     |
+| `sqlite_demo`                   | Interactive demo (full execution needs tools)                        |
 
 ---
 
@@ -45,13 +45,13 @@ These prompts format a structured request but require database tools to execute 
 | #   | Prompt                          | Arguments              | Category      |
 | --- | ------------------------------- | ---------------------- | ------------- |
 | 1   | `sqlite_explain_schema`         | None                   | Data-fetching |
-| 2   | `sqlite_query_builder`          | 3 required             | Template      |
-| 3   | `sqlite_data_analysis`          | 1 required, 1 optional | Template      |
+| 2   | `sqlite_query_builder`          | 3 required             | Schema-aware  |
+| 3   | `sqlite_data_analysis`          | 1 required, 1 optional | Schema-aware  |
 | 4   | `sqlite_optimization`           | None                   | Data-fetching |
 | 5   | `sqlite_migration`              | 1 required, 1 optional | Template      |
 | 6   | `sqlite_debug_query`            | 1 required, 2 optional | Template      |
 | 7   | `sqlite_documentation`          | 1 optional             | Data-fetching |
-| 8   | `sqlite_summarize_table`        | 1 required, 1 optional | Template      |
+| 8   | `sqlite_summarize_table`        | 1 required, 1 optional | Schema-aware  |
 | 9   | `sqlite_hybrid_search_workflow` | 1 required             | Template      |
 | 10  | `sqlite_demo`                   | 1 required             | Template      |
 

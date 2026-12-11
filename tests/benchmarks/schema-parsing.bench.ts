@@ -113,26 +113,52 @@ test("Simple Schema Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight simple schema parse failed");
   }
 
+  const describePayloads = [describePayload, { ...describePayload }];
+
   await bench.compare(
-    bench("ReadQueryValidationSchema.parse(simple)", () => {
-      ReadQueryValidationSchema.parse(simpleReadPayload);
+    bench("ReadQueryValidationSchema.parse(simple) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        ReadQueryValidationSchema.parse({
+          query: simpleReadPayload.query,
+          params: [1],
+        });
+      }
     }),
-    bench("ReadQueryCodeModeValidationSchema.parse(simple)", () => {
-      ReadQueryCodeModeValidationSchema.parse(simpleReadPayload);
+    bench("ReadQueryCodeModeValidationSchema.parse(simple) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        ReadQueryCodeModeValidationSchema.parse({
+          query: simpleReadPayload.query,
+          params: [1],
+        });
+      }
     }),
-    bench("WriteQueryValidationSchema.parse(simple)", () => {
-      WriteQueryValidationSchema.parse(simpleWritePayload);
+    bench("WriteQueryValidationSchema.parse(simple) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        WriteQueryValidationSchema.parse({
+          query: simpleWritePayload.query,
+          params: ["Alice", 1],
+        });
+      }
     }),
-    bench("WriteQueryCodeModeValidationSchema.parse(simple)", () => {
-      WriteQueryCodeModeValidationSchema.parse(simpleWritePayload);
+    bench("WriteQueryCodeModeValidationSchema.parse(simple) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        WriteQueryCodeModeValidationSchema.parse({
+          query: simpleWritePayload.query,
+          params: ["Alice", 1],
+        });
+      }
     }),
-    bench("ListTablesValidationSchema.parse({})", () => {
-      ListTablesValidationSchema.parse({});
+    bench("ListTablesValidationSchema.parse({}) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        ListTablesValidationSchema.parse({});
+      }
     }),
-    bench("DescribeTableValidationSchema.parse(simple)", () => {
-      DescribeTableValidationSchema.parse(describePayload);
+    bench("DescribeTableValidationSchema.parse(simple) x50", () => {
+      for (let i = 0; i < 50; i++) {
+        DescribeTableValidationSchema.parse(describePayloads[i & 1]);
+      }
     }),
-    { iterations: 2000, warmupIterations: 30, time: 100, warmupTime: 20 },
+    { iterations: 1000, warmupIterations: 20, time: 100, warmupTime: 20 },
   );
 });
 
@@ -153,23 +179,39 @@ test("Complex Domain Schema Parsing (Real)", async ({ bench }) => {
     }
   }
 
+  const createTablePayloads = [createTablePayload, { ...createTablePayload }];
+  const createIndexPayloads = [createIndexPayload, { ...createIndexPayload }];
+  const ftsPayloads = [ftsPayload, { ...ftsPayload }];
+  const vectorPayloads = [vectorPayload, { ...vectorPayload }];
+  const geoNearbyPayloads = [geoNearbyPayload, { ...geoNearbyPayload }];
+
   await bench.compare(
-    bench("CreateTableValidationSchema.parse(6 columns)", () => {
-      CreateTableValidationSchema.parse(createTablePayload);
+    bench("CreateTableValidationSchema.parse(6 columns) x25", () => {
+      for (let i = 0; i < 25; i++) {
+        CreateTableValidationSchema.parse(createTablePayloads[i & 1]);
+      }
     }),
-    bench("CreateIndexValidationSchema.parse(2 columns)", () => {
-      CreateIndexValidationSchema.parse(createIndexPayload);
+    bench("CreateIndexValidationSchema.parse(2 columns) x25", () => {
+      for (let i = 0; i < 25; i++) {
+        CreateIndexValidationSchema.parse(createIndexPayloads[i & 1]);
+      }
     }),
-    bench("FtsSearchValidationSchema.parse()", () => {
-      FtsSearchValidationSchema.parse(ftsPayload);
+    bench("FtsSearchValidationSchema.parse() x25", () => {
+      for (let i = 0; i < 25; i++) {
+        FtsSearchValidationSchema.parse(ftsPayloads[i & 1]);
+      }
     }),
-    bench("VectorSearchValidationSchema.parse()", () => {
-      VectorSearchValidationSchema.parse(vectorPayload);
+    bench("VectorSearchValidationSchema.parse() x25", () => {
+      for (let i = 0; i < 25; i++) {
+        VectorSearchValidationSchema.parse(vectorPayloads[i & 1]);
+      }
     }),
-    bench("GeoNearbyValidationSchema.parse()", () => {
-      GeoNearbyValidationSchema.parse(geoNearbyPayload);
+    bench("GeoNearbyValidationSchema.parse() x25", () => {
+      for (let i = 0; i < 25; i++) {
+        GeoNearbyValidationSchema.parse(geoNearbyPayloads[i & 1]);
+      }
     }),
-    { iterations: 500, warmupIterations: 20, time: 100, warmupTime: 20 },
+    { iterations: 400, warmupIterations: 20, time: 100, warmupTime: 20 },
   );
 });
 
@@ -184,12 +226,18 @@ test("Large Payload Parsing (Real)", async ({ bench }) => {
     throw new Error("Pre-flight batch insert schema parse failed");
   }
 
+  const batchPool = Array.from({ length: 512 }, () => ({
+    table: batchRowsPayload.table,
+    rows: batchRowsPayload.rows.map((r) => ({ ...r })),
+  }));
+  let batchIdx = 0;
+
   await bench.compare(
     bench("BatchInsertValidationSchema.parse(100 rows)", () => {
-      BatchInsertValidationSchema.parse(batchRowsPayload);
+      BatchInsertValidationSchema.parse(batchPool[batchIdx++ & 511]);
     }),
     bench("BatchInsertCodeModeValidationSchema.parse(100 rows)", () => {
-      BatchInsertCodeModeValidationSchema.parse(batchRowsPayload);
+      BatchInsertCodeModeValidationSchema.parse(batchPool[batchIdx++ & 511]);
     }),
     { iterations: 200, warmupIterations: 20, time: 100, warmupTime: 20 },
   );
@@ -253,13 +301,16 @@ test("Real z.toJSONSchema() Registration Conversion", async ({ bench }) => {
   }
   await bench.compare(
     bench("z.toJSONSchema(ReadQuerySchema, input)", () => {
-      z.toJSONSchema(ReadQuerySchema, { io: "input" });
+      const schema = z.toJSONSchema(ReadQuerySchema, { io: "input" });
+      if (typeof schema !== "object") throw new Error("Expected schema");
     }),
     bench("z.toJSONSchema(WriteQuerySchema, input)", () => {
-      z.toJSONSchema(WriteQuerySchema, { io: "input" });
+      const schema = z.toJSONSchema(WriteQuerySchema, { io: "input" });
+      if (typeof schema !== "object") throw new Error("Expected schema");
     }),
     bench("z.toJSONSchema(CreateTableSchema, input)", () => {
-      z.toJSONSchema(CreateTableSchema, { io: "input" });
+      const schema = z.toJSONSchema(CreateTableSchema, { io: "input" });
+      if (typeof schema !== "object") throw new Error("Expected schema");
     }),
     { iterations: 300, warmupIterations: 20, time: 100, warmupTime: 20 },
   );

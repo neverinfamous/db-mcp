@@ -3,7 +3,7 @@
  */
 
 import {
-  hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
 import { isMapInstance } from "./helpers-coercion.js";
@@ -112,16 +112,10 @@ function hasUnsafeContainerOwnProps(
   val: object,
   allowArrayIndices: boolean,
 ): boolean {
-  if (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasExtraContainerProperties(val, allowArrayIndices)
-  ) {
+  if (Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)) {
     return true;
   }
   const ownNames = Object.getOwnPropertyNames(val);
-  if (ownNames.some((k) => UNSAFE_OBJECT_KEYS.has(k))) {
-    return true;
-  }
   if (!allowArrayIndices) {
     return ownNames.length > 0;
   }
@@ -144,8 +138,7 @@ function hasUnsafeContainerOwnProps(
 
 function hasUnsafePlainOwnKeys(val: object): boolean {
   return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
+    Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)
   );
 }
 

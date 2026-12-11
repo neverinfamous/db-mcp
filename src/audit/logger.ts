@@ -12,6 +12,7 @@
 import type { Database, Statement } from "better-sqlite3";
 import type { AuditConfig, AuditEntry } from "./types.js";
 import { redactRecord, redactString } from "../utils/redaction.js";
+import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
 import type { SystemDb } from "../observability/system-db.js";
 import { parseAuditEntries } from "./logger-rows.js";
 
@@ -239,8 +240,8 @@ export class AuditLogger {
         return true;
       } catch (err) {
         // Never throw — audit must not break tool execution
-        const message = redactString(
-          err instanceof Error ? err.message : String(err),
+        const message = sanitizeMessage(
+          redactString(err instanceof Error ? err.message : String(err)),
         );
         process.stderr.write(`[AUDIT] Write failed: ${message}\n`);
         // Re-queue the failed entries so they aren't lost, capped to bound heap growth
@@ -283,7 +284,6 @@ export class AuditLogger {
 
   /**
    * Read the most recent audit entries from the SystemDb.
-   * Retrieve recent entries directly from the SystemDb.
    */
   async recent(limit: number = DEFAULT_RECENT_COUNT): Promise<AuditEntry[]> {
     if (this.isStderrMode || !this.systemDb) {
@@ -304,11 +304,11 @@ export class AuditLogger {
 
       return parseAuditEntries(rawRows);
     } catch (err: unknown) {
-      const message = redactString(
-        err instanceof Error ? err.message : String(err),
+      const message = sanitizeMessage(
+        redactString(err instanceof Error ? err.message : String(err)),
       );
       process.stderr.write(`[AUDIT] Read failed: ${message}\n`);
-      return [];
+      throw err;
     }
   }
 
@@ -380,25 +380,23 @@ export class AuditLogger {
         this.searchStmtCache.set(sql, stmts);
       }
 
-      const countRow = stmts.countStmt.get(...params);
+      const limit = filters.limit ?? 50;
+      const offset = filters.offset ?? 0;
+      const rawRows = stmts.dataStmt.all(...params, limit, offset);
+      const countRow = offset === 0 && rawRows.length < limit ? undefined : stmts.countStmt.get(...params);
       const totalCount =
-        countRow !== null && countRow !== undefined && typeof countRow === "object" && "c" in countRow
-          ? Number(countRow.c)
-          : 0;
-
-      params.push(filters.limit ?? 50);
-      params.push(filters.offset ?? 0);
-
-      const rawRows = stmts.dataStmt.all(...params);
-      const entries = parseAuditEntries(rawRows);
-
-      return { entries, totalCount };
+        countRow === undefined
+          ? rawRows.length
+          : countRow !== null && typeof countRow === "object" && "c" in countRow
+            ? Number(countRow.c)
+            : 0;
+      return { entries: parseAuditEntries(rawRows), totalCount };
     } catch (err: unknown) {
-      const message = redactString(
-        err instanceof Error ? err.message : String(err),
+      const message = sanitizeMessage(
+        redactString(err instanceof Error ? err.message : String(err)),
       );
       process.stderr.write(`[AUDIT] Search failed: ${message}\n`);
-      return { entries: [], totalCount: 0 };
+      throw err;
     }
   }
 }

@@ -85,7 +85,7 @@ flowchart LR
 | File                                     | Trigger                                        | Purpose                                                                                                   |
 | ---------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | [publish-npm.yml](publish-npm.yml)       | `workflow_call` from docker-publish            | Publishes to npm with version verification                                                                |
-| [docker-publish.yml](docker-publish.yml) | `workflow_call` from gatekeeper (v* tag push)  | Multi-arch Docker build (amd64 + arm64), Docker Scout & Trivy scans, manifest merge, npm publish, Docker Hub description update |
+| [docker-publish.yml](docker-publish.yml) | `workflow_call` from gatekeeper (v* tag push)  | Multi-arch Docker build (amd64 + arm64), `smoke-test`, Docker Scout & Trivy scans, manifest merge, npm publish, Docker Hub description update |
 
 ### Maintenance
 
@@ -120,10 +120,10 @@ For manual feature releases, the maintainer runs `/bump-deploy` locally which pu
 | Secret                | Used By                         | Purpose                        |
 | --------------------- | ------------------------------- | ------------------------------ |
 | `GITHUB_TOKEN`        | security-update, workflows      | Git operations, issue creation |
-| `NPM_TOKEN`           | publish-npm                     | npm registry authentication    |
-| `DOCKER_USERNAME`     | docker-publish                  | Docker Hub login               |
+| `NPM_TOKEN`           | gatekeeper → docker-publish → publish-npm | npm registry authentication    |
+| `DOCKER_USERNAME`     | gatekeeper → docker-publish     | Docker Hub login               |
 | `DOCKER_PASSWORD`     | gatekeeper → docker-publish     | Docker Hub login (mapped to `DOCKER_TOKEN` input) |
-| `DOCKERHUB_DESC_TOKEN`| docker-publish                  | Docker Hub README sync         |
+| `DOCKERHUB_DESC_TOKEN`| gatekeeper → docker-publish     | Docker Hub README sync         |
 | `GITLEAKS_LICENSE`    | secrets-scanning                | Gitleaks Enterprise license    |
 
 ---

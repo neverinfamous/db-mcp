@@ -5,7 +5,7 @@
  * invocations. Write/admin tools are always logged; read-scoped
  * tools are logged only when `--audit-reads` is enabled.
  *
- * Each entry includes a `tokenEstimate` (~4 bytes per token)
+ * Each entry includes a `tokenEstimate` (~3 bytes per token)
  * computed from the serialized result size.
  *
  * When a BackupManager is provided, captures pre-mutation
@@ -31,8 +31,10 @@ import { sanitizeErrorMessage } from "../utils/errors/format.js";
 import { estimateJsonTokens } from "../utils/tokens.js";
 import { logger } from "../utils/logger/index.js";
 import { metrics } from "../observability/metrics.js";
+import { ErrorCategory } from "../observability/types.js";
 import { isRecord } from "../utils/type-guards.js";
 import {
+  classifyThrownError,
   extractToolFailure,
   estimateToolOutputTokens,
   estimateThrownErrorTokens,
@@ -42,6 +44,7 @@ import {
 } from "./interceptor-helpers.js";
 
 export {
+  classifyThrownError,
   extractToolFailure,
   estimateToolOutputTokens,
   executeWithToolMetrics,
@@ -240,6 +243,7 @@ function finalizeInvocationTelemetry(
   startTime: number,
   inputTokenEstimate: number | undefined,
   tokenEstimate: number | undefined,
+  errorCategory: ErrorCategory | undefined,
   shouldAudit: boolean,
 ): void {
   const durationMs = Math.round(performance.now() - startTime);
@@ -249,6 +253,7 @@ function finalizeInvocationTelemetry(
     payload.success,
     inputTokenEstimate ?? 0,
     tokenEstimate ?? 0,
+    errorCategory,
   );
   if (shouldAudit) {
     emitAuditLogEntry({
@@ -284,6 +289,7 @@ async function runAroundInvocation<T>(
   const start = performance.now();
   let success = true;
   let error: string | undefined;
+  let errorCategory: ErrorCategory | undefined;
   let tokenEstimate: number | undefined;
 
   const inputTokenEstimate = estimateInputTokens(args);
@@ -303,6 +309,7 @@ async function runAroundInvocation<T>(
     if (failure.failed) {
       success = false;
       error = failure.error ?? "Tool execution failed";
+      errorCategory = failure.category ?? ErrorCategory.INTERNAL;
     }
     tokenEstimate = estimateToolOutputTokens(result);
     return result;
@@ -311,6 +318,7 @@ async function runAroundInvocation<T>(
     error = sanitizeErrorMessage(
       err instanceof Error ? err.message : String(err),
     );
+    errorCategory = classifyThrownError(err);
     tokenEstimate = estimateThrownErrorTokens(err);
     throw err;
   } finally {
@@ -332,6 +340,7 @@ async function runAroundInvocation<T>(
       start,
       inputTokenEstimate,
       tokenEstimate,
+      errorCategory,
       shouldAudit,
     );
   }
@@ -340,7 +349,7 @@ async function runAroundInvocation<T>(
 /**
  * Create an audit interceptor bound to the given logger.
  *
- * @param auditLogger  The JSONL audit logger
+ * @param auditLogger  The SQLite/stderr audit logger
  * @param backupManager Optional backup manager for pre-mutation snapshots
  */
 export function createAuditInterceptor(

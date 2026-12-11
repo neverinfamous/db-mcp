@@ -1,5 +1,6 @@
 import type * as NodeFs from "node:fs";
 import initSqlJs, { type Database } from "sql.js";
+import { clearWasmStatementCache } from "../wasm-stmt-cache.js";
 import type {
   AdapterCapabilities,
   DatabaseConfig,
@@ -208,10 +209,14 @@ export async function disconnectSqliteDatabase(
         const data = db.export();
         const tmpPath = `${targetPath}.tmp-${String(process.pid)}-${crypto.randomUUID()}`;
         try {
-          await fs.promises.writeFile(tmpPath, Buffer.from(data), {
-            flag: "wx",
-            mode: 0o600,
-          });
+          await fs.promises.writeFile(
+            tmpPath,
+            Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+            {
+              flag: "wx",
+              mode: 0o600,
+            },
+          );
           await fs.promises.rename(tmpPath, targetPath);
         } catch (writeErr: unknown) {
           await fs.promises.unlink(tmpPath).catch(() => undefined);
@@ -230,6 +235,7 @@ export async function disconnectSqliteDatabase(
       }
     }
   } finally {
+    clearWasmStatementCache(db);
     db.close();
     fallbackInMemoryDbs.delete(db);
   }

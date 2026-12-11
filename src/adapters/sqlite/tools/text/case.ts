@@ -5,6 +5,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -239,6 +240,8 @@ async function resolveCaseTarget(
   }
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 function formatCaseTransformedValue(
   rawTransformed: unknown,
   normalizedMode: string,
@@ -252,14 +255,12 @@ function formatCaseTransformedValue(
       rawTransformed.length > 300000
         ? rawTransformed.subarray(0, 300000)
         : rawTransformed;
-    textVal = new TextDecoder().decode(slice);
+    textVal = UTF8_DECODER.decode(slice);
   } else if (typeof rawTransformed === "string") {
     textVal = rawTransformed;
   } else if (typeof rawTransformed === "object") {
     try {
-      textVal = JSON.stringify(rawTransformed, (_: string, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
+      textVal = stringifyWithBigInt(rawTransformed);
     } catch {
       textVal = "[unserializable]";
     }

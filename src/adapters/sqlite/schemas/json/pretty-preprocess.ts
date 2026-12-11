@@ -219,9 +219,14 @@ function isDirtyPrettyJsonValue(
     return true;
   }
   seen.add(val);
-  const bad = Object.values(val).some((child) =>
-    isDirtyPrettyJsonValue(child, seen),
-  );
+  let bad = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (isDirtyPrettyJsonValue(val[k], seen)) {
+      bad = true;
+      break;
+    }
+  }
   seen.delete(val);
   return bad;
 }

@@ -11,6 +11,7 @@ import {
   rowStringOrNull,
 } from "../../utils/row-accessors.js";
 import { extractVirtualTableModule } from "./tools/virtual/helpers.js";
+import { scanSqlCommentsAndLiterals } from "../query-validation-scanner.js";
 
 const FTS_SHADOW_SUFFIXES = [
   "_data",
@@ -87,10 +88,7 @@ function buildInitialTableMap(rows: Record<string, unknown>[]): {
 
     const unquotedNoComments =
       type === "table" && !isVirtual
-        ? sql.replace(
-            /('(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/)/g,
-            " ",
-          )
+        ? scanSqlCommentsAndLiterals(sql).strippedAll
         : "";
     const lastParenIdx = unquotedNoComments.lastIndexOf(")");
     const tableOptionsSuffix =

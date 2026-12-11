@@ -1,9 +1,8 @@
 /**
  * db-mcp — Tool Scope Map
  *
- * Builds a reverse lookup from tool name to required OAuth scope
- * by inverting TOOL_GROUPS × TOOL_GROUP_SCOPES. Computed once at
- * module load for O(1) per-call lookup.
+ * Maintains a dynamic lookup from tool name to required OAuth scope,
+ * populated during tool registration for O(1) per-call lookup.
  */
 
 import { SCOPES } from "./scopes/index.js";

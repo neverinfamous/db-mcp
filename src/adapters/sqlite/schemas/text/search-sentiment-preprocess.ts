@@ -390,21 +390,18 @@ export function preprocessSentimentToolInput(rawVal: unknown): unknown {
 
   populateSentimentAliasedFields(res);
 
-  if (res["whereClause"] === undefined || res["whereClause"] === null) {
-    delete res["whereClause"];
-  }
-  if (res["conditions"] === undefined || res["conditions"] === null) {
-    delete res["conditions"];
-  }
+  res["whereClause"] ??= undefined;
+  res["conditions"] ??= undefined;
 
   normalizeWherePolymorphism(res);
 
+  const extraStrip: string[] = [...SENTIMENT_CONSUMED_ALIASES];
   if (res["conditions"] === undefined || res["conditions"] === null) {
-    delete res["conditions"];
+    extraStrip.push("conditions");
   }
   if (res["whereClause"] === undefined || res["whereClause"] === null) {
-    delete res["whereClause"];
+    extraStrip.push("whereClause");
   }
 
-  return omitKeys(res, SENTIMENT_CONSUMED_ALIASES);
+  return omitKeys(res, extraStrip);
 }

@@ -1,8 +1,7 @@
 /**
  * Native SQLite Transaction Methods
  *
- * Transaction management utilities extracted from NativeSqliteAdapter
- * to keep the main adapter file under the 500-line limit.
+ * Callers catch thrown errors via `instanceof Error` and wrap with `formatHandlerError`.
  */
 
 import type { Database as BetterSqliteDb } from "better-sqlite3";
@@ -13,11 +12,6 @@ const VALID_TRANSACTION_MODES = new Set([
   "IMMEDIATE",
   "EXCLUSIVE",
 ]);
-
-/**
- * Transaction-related helpers. Callers catch thrown errors via `instanceof Error`
- * and wrap with `formatHandlerError`.
- */
 
 /**
  * Begin a transaction
@@ -86,12 +80,12 @@ export function executeNativeTransactionBoundary(
   const wasInTransaction = db.inTransaction;
   try {
     op(db);
-    resetDdlFlag();
     invalidateAll();
+    resetDdlFlag();
   } catch (error: unknown) {
     if (wasInTransaction && !db.inTransaction) {
-      resetDdlFlag();
       invalidateAll();
+      resetDdlFlag();
     }
     throw error;
   }

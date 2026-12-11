@@ -456,10 +456,6 @@ async function handleSchemaDiff(
   }
 }
 
-// =============================================================================
-// Tool Creator
-// =============================================================================
-
 export function createSchemaDiffTool(adapter: SqliteAdapter): ToolDefinition {
   return {
     name: "sqlite_schema_diff",

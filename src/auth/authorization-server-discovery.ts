@@ -40,10 +40,6 @@ type ParsedAuthorizationServerMetadata = z.infer<
   typeof AuthorizationServerMetadataSchema
 >;
 
-// =============================================================================
-// Authorization Server Discovery
-// =============================================================================
-
 const METADATA_RECORD_SCHEMA = z.record(z.string(), z.unknown());
 const STRING_ARRAY_SCHEMA = z.array(z.string());
 
@@ -68,7 +64,7 @@ export class AuthorizationServerDiscovery {
     this.cacheTtl = config.cacheTtl ?? 3600;
     this.timeout = config.timeout ?? 5000;
 
-    // F-5: Reject non-HTTPS discovery URLs in production to prevent MITM.
+    // [BOUNDARY]: Reject non-HTTPS discovery URLs in production to prevent MITM.
     // Allow non-loopback http:// only with explicit ALLOW_HTTP_DISCOVERY=true flag
     // to prevent accidental bypasses if NODE_ENV=development leaks into production.
     if (process.env["ALLOW_HTTP_DISCOVERY"] !== "true") {
@@ -361,7 +357,7 @@ export class AuthorizationServerDiscovery {
 
     // Validate issuer matches the expected URL
     // Per RFC 8414 §3.3, issuer MUST be identical to the authorization server URL
-    // F-2: Fail closed on mismatch to prevent key set swapping via DNS spoofing
+    // [INVARIANT]: Fail closed on issuer mismatch to prevent key set swapping via DNS spoofing.
     if (m.issuer !== this.authServerUrl) {
       throw new DbMcpError(
         `Issuer validation failed. Per RFC 8414 §3.3, the issuer MUST be identical to the authorization server URL.`,
@@ -412,55 +408,33 @@ export class AuthorizationServerDiscovery {
     return metadata.jwks_uri;
   }
 
-  /**
-   * Get token endpoint from metadata
-   */
   getTokenEndpoint(): string {
     return this.getMetadata().token_endpoint;
   }
 
-  /**
-   * Get issuer from metadata
-   */
   getIssuer(): string {
     return this.getMetadata().issuer;
   }
 
-  /**
-   * Get registration endpoint from metadata (RFC 7591)
-   *
-   * @returns Registration endpoint or null if not supported
-   */
+  /** Get registration endpoint from metadata (RFC 7591), or null if unsupported. */
   getRegistrationEndpoint(): string | null {
     return this.getMetadata().registration_endpoint ?? null;
   }
 
-  /**
-   * Check if dynamic client registration is supported
-   */
   supportsClientRegistration(): boolean {
     return this.getRegistrationEndpoint() !== null;
   }
 
-  /**
-   * Get supported scopes from metadata
-   */
   getSupportedScopes(): string[] {
     return this.getMetadata().scopes_supported ?? [];
   }
 
-  /**
-   * Check if a specific scope is supported
-   */
   isScopeSupported(scope: string): boolean {
     const supportedScopes = this.getSupportedScopes();
     // If no scopes are listed, assume all scopes are supported
     return supportedScopes.length === 0 || supportedScopes.includes(scope);
   }
 
-  /**
-   * Clear cached metadata
-   */
   clearCache(): void {
     this.cachedMetadata = null;
     this.cacheExpiry = 0;
@@ -469,16 +443,10 @@ export class AuthorizationServerDiscovery {
     });
   }
 
-  /**
-   * Check if cache is valid
-   */
   isCacheValid(): boolean {
     return this.cachedMetadata !== null && Date.now() < this.cacheExpiry;
   }
 
-  /**
-   * Get the authorization server URL
-   */
   getAuthServerUrl(): string {
     return this.authServerUrl;
   }

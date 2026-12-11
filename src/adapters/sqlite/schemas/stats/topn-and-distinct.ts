@@ -160,7 +160,7 @@ export const directWhereFields = {
     .describe("Alias for whereClause or conditions"),
 };
 
-// Legacy exports retained for unmigrated stats/window schemas (Parts 5-10)
+// Shared table/schema alias fields used by Code Mode post-preprocess stats/window schemas
 export const statsTableAliasFields = {
   table: CodeModeOptString.describe("Table name"),
   tableName: CodeModeOptString.describe("Alias for table"),

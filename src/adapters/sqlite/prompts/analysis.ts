@@ -5,8 +5,9 @@
  */
 
 import type { PromptDefinition } from "../../../types/index.js";
+import type { SqliteAdapter } from "../sqlite-adapter.js";
 import { sanitizeIdentifier } from "../../../utils/identifiers.js";
-
+import { fetchVisibleTableSchemaYaml } from "./schema.js";
 import { sanitizePromptArg as sanitizePromptArgShared } from "./sanitize.js";
 
 function sanitizePromptArg(arg: string): string {
@@ -20,7 +21,9 @@ function sanitizePromptArg(arg: string): string {
 /**
  * Data analysis prompt
  */
-export function createDataAnalysisPrompt(): PromptDefinition {
+export function createDataAnalysisPrompt(
+  adapter?: SqliteAdapter,
+): PromptDefinition {
   return {
     name: "sqlite_data_analysis",
     description: "Analyze data patterns and provide insights",
@@ -37,17 +40,23 @@ export function createDataAnalysisPrompt(): PromptDefinition {
         required: false,
       },
     ],
-    handler: (args: Record<string, string | undefined>) => {
-      const table = sanitizeIdentifier(args["table"] ?? "unknown");
+    handler: async (args: Record<string, string | undefined>) => {
+      const rawTable = args["table"] ?? "unknown";
+      const table = sanitizeIdentifier(rawTable);
       const focus = sanitizePromptArg(args["focus"] ?? "general");
+      const schemaYaml = await fetchVisibleTableSchemaYaml(adapter, rawTable);
+      const schemaSection =
+        schemaYaml !== null
+          ? `\n\nTable Schema (YAML):\n\`\`\`yaml\n${schemaYaml}\n\`\`\``
+          : "";
 
-      return Promise.resolve({
+      return {
         messages: [
           {
             role: "user",
             content: {
               type: "text",
-              text: `Analyze the data in the ${table} table with focus on: ${focus}
+              text: `Analyze the data in the ${table} table with focus on: ${focus}${schemaSection}
 
 Please provide:
 1. Summary statistics for key columns
@@ -59,67 +68,53 @@ Use the available SQLite tools to query the data and build your analysis.`,
             },
           },
         ],
-      });
+      };
     },
   };
 }
 
-/**
- * Summarize table prompt - Intelligent table analysis
- */
-export function createSummarizeTablePrompt(): PromptDefinition {
-  return {
-    name: "sqlite_summarize_table",
-    description:
-      "Intelligent table analysis and summary generation with key statistics",
-    arguments: [
-      {
-        name: "table_name",
-        description: "Name of the table to analyze and summarize",
-        required: true,
-      },
-      {
-        name: "analysis_depth",
-        description:
-          "Depth of analysis: 'basic', 'detailed', or 'comprehensive'",
-        required: false,
-      },
-    ],
-    handler: (args: Record<string, string | undefined>) => {
-      const rawTableName = args["table_name"] ?? "unknown";
-      const tableName = sanitizeIdentifier(rawTableName);
-      const depth = sanitizePromptArg(args["analysis_depth"] ?? "basic");
-
-      const depthGuide =
-        depth === "comprehensive"
-          ? `- Full statistical profiles for all columns
+function buildSummarizeTableText(
+  tableName: string,
+  depth: string,
+  schemaYaml: string | null,
+): string {
+  const depthGuide =
+    depth === "comprehensive"
+      ? `- Full statistical profiles for all columns
 - Pattern detection and correlation analysis
 - Data quality scoring and recommendations
 - Anomaly detection and outlier analysis`
-          : depth === "detailed"
-            ? `- Data distributions and histograms
+      : depth === "detailed"
+        ? `- Data distributions and histograms
 - NULL value counts per column
 - Unique value analysis
 - Top values for categorical columns`
-            : `- Row counts and column types
+        : `- Row counts and column types
 - Sample data preview
 - Basic NULL detection`;
 
-      return Promise.resolve({
-        messages: [
-          {
-            role: "user",
-            content: {
-              type: "text",
-              text: `# Table Analysis: ${tableName}
+  const schemaStep =
+    schemaYaml !== null
+      ? `### 1. Table Schema (Pre-fetched YAML)
+\`\`\`yaml
+${schemaYaml}
+\`\`\``
+      : `### 1. Schema Analysis
+First, examine the table structure:
+- Use \`sqlite_describe_table\` with table: ${tableName}`;
+
+  const footer =
+    schemaYaml !== null
+      ? `Start by running the basic statistics and profile queries for ${tableName}.`
+      : `Start by examining the schema of ${tableName}.`;
+
+  return `# Table Analysis: ${tableName}
 
 Perform a ${depth} analysis of the ${tableName} table.
 
 ## Analysis Workflow
 
-### 1. Schema Analysis
-First, examine the table structure:
-- Use \`sqlite_describe_table\` with table: ${tableName}
+${schemaStep}
 
 ### 2. Basic Statistics
 \`\`\`sql
@@ -141,11 +136,52 @@ Generate a summary with:
 - Data quality score
 - Recommendations
 
-Start by examining the schema of ${tableName}.`,
+${footer}`;
+}
+
+/**
+ * Summarize table prompt - Intelligent table analysis
+ */
+export function createSummarizeTablePrompt(
+  adapter?: SqliteAdapter,
+): PromptDefinition {
+  return {
+    name: "sqlite_summarize_table",
+    description:
+      "Intelligent table analysis and summary generation with key statistics",
+    arguments: [
+      {
+        name: "table_name",
+        description: "Name of the table to analyze and summarize",
+        required: true,
+      },
+      {
+        name: "analysis_depth",
+        description:
+          "Depth of analysis: 'basic', 'detailed', or 'comprehensive'",
+        required: false,
+      },
+    ],
+    handler: async (args: Record<string, string | undefined>) => {
+      const rawTableName = args["table_name"] ?? "unknown";
+      const tableName = sanitizeIdentifier(rawTableName);
+      const depth = sanitizePromptArg(args["analysis_depth"] ?? "basic");
+      const schemaYaml = await fetchVisibleTableSchemaYaml(
+        adapter,
+        rawTableName,
+      );
+
+      return {
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: buildSummarizeTableText(tableName, depth, schemaYaml),
             },
           },
         ],
-      });
+      };
     },
   };
 }
@@ -181,29 +217,45 @@ CREATE TABLE IF NOT EXISTS ${useCase}_embeddings (
 ## 2. Hybrid Search Query
 
 ### Step 1: FTS5 Keyword Search
+Note: SQLite FTS5 \`bm25()\` returns **negative** scores (more negative = better match), so order \`ASC\` when ranking.
 \`\`\`sql
 SELECT rowid, bm25(${useCase}_fts) as keyword_score
 FROM ${useCase}_fts
 WHERE ${useCase}_fts MATCH ?
-ORDER BY bm25(${useCase}_fts)
+ORDER BY bm25(${useCase}_fts) ASC
 LIMIT 50;
 \`\`\`
 
 ### Step 2: Vector Similarity Search
-Use \`sqlite_vector_search\` tool with cosine similarity.
+Use \`sqlite_vector_search\` tool with cosine similarity (or \`sqlite_hybrid_search\` directly for built-in RRF).
 
-### Step 3: Combine Results
+### Step 3: Combine Results via Reciprocal Rank Fusion (RRF)
 \`\`\`sql
--- Weighted hybrid scoring
-SELECT
-  id,
-  (0.6 * COALESCE(keyword_score, 0) + 0.4 * COALESCE(vector_score, 0)) as hybrid_score
-FROM (
-  SELECT id, keyword_score, NULL as vector_score FROM keyword_results
+-- Weighted Reciprocal Rank Fusion (k = 60)
+WITH keyword_ranked AS (
+  SELECT rowid AS id,
+         ROW_NUMBER() OVER (ORDER BY bm25(${useCase}_fts) ASC) AS kw_rank
+  FROM ${useCase}_fts
+  WHERE ${useCase}_fts MATCH ?
+  LIMIT 50
+),
+vector_ranked AS (
+  -- Populate from sqlite_vector_search rank order (1 = closest)
+  SELECT source_id AS id, vec_rank
+  FROM vector_search_candidates
+),
+all_ids AS (
+  SELECT id FROM keyword_ranked
   UNION
-  SELECT id, NULL, vector_score FROM vector_results
+  SELECT id FROM vector_ranked
 )
-GROUP BY id
+SELECT
+  a.id,
+  (0.6 * COALESCE(1.0 / (60 + k.kw_rank), 0.0) +
+   0.4 * COALESCE(1.0 / (60 + v.vec_rank), 0.0)) AS hybrid_score
+FROM all_ids a
+LEFT JOIN keyword_ranked k ON k.id = a.id
+LEFT JOIN vector_ranked v ON v.id = a.id
 ORDER BY hybrid_score DESC
 LIMIT 20;
 \`\`\`

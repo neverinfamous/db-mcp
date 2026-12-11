@@ -74,7 +74,7 @@ src/
 ├── codemode/                   # Sandboxed JS execution engine
 ├── constants/                  # Server instructions, config
 ├── filtering/                  # Tool filtering (groups, meta-groups)
-├── observability/              # Logging, metrics, and health checks
+├── observability/              # Prometheus metrics & SystemDb historical telemetry
 ├── server/                     # MCP server setup and registration
 ├── transports/                 # Streamable HTTP transport (stdio in server/transports.ts)
 ├── types/                      # Type definitions + barrel exports

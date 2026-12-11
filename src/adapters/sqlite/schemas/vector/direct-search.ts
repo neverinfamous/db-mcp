@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import { normalizeConditions, WhereConditionSchema } from "../where.js";
@@ -158,29 +159,35 @@ function normalizeDirectSearchConditionsField(
   return true;
 }
 
+const DIRECT_SEARCH_EMPTY_CANONICAL_KEYS = [
+  "table",
+  "schema",
+  "vectorColumn",
+  "queryVector",
+  "metric",
+  "limit",
+  "conditions",
+  "whereClause",
+  "minSimilarity",
+  "maxDistance",
+  "returnColumns",
+  "includeVector",
+] as const;
+
 function preprocessDirectSearchParams(val: unknown): unknown {
   const checked = validateDirectRootContainer(
     val,
     VECTOR_SEARCH_ALIASES,
-    [
-      "table",
-      "schema",
-      "vectorColumn",
-      "queryVector",
-      "metric",
-      "limit",
-      "conditions",
-      "whereClause",
-      "minSimilarity",
-      "maxDistance",
-      "returnColumns",
-      "includeVector",
-    ],
+    DIRECT_SEARCH_EMPTY_CANONICAL_KEYS,
     DIRECT_SEARCH_BINARY_KEYS,
   );
   if (checked.kind === "passthrough") return checked.value;
 
-  const rawCopy = Object.fromEntries(Object.entries(checked.record));
+  const rawCopy: Record<string, unknown> = {};
+  for (const k in checked.record) {
+    if (!Object.hasOwn(checked.record, k)) continue;
+    setSafeOwnProp(rawCopy, k, checked.record[k]);
+  }
   const rawWhere = rawCopy["where"];
   if (
     rawWhere !== undefined &&
@@ -209,18 +216,17 @@ function preprocessDirectSearchParams(val: unknown): unknown {
   const cleaned = cleanupStrictVectorRecord(scoped, VECTOR_SEARCH_ALIASES);
   if (!isPlainZeroArgObject(cleaned)) return cleaned;
 
-  const out = Object.fromEntries(Object.entries(cleaned));
   for (const optKey of DIRECT_SEARCH_NULLABLE_OPTIONALS) {
-    if (out[optKey] === null) {
-      Reflect.deleteProperty(out, optKey);
+    if (cleaned[optKey] === null) {
+      Reflect.deleteProperty(cleaned, optKey);
     }
   }
 
-  if (!normalizeDirectSearchConditionsField(out)) {
+  if (!normalizeDirectSearchConditionsField(cleaned)) {
     return INVALID_VECTOR_INPUT;
   }
 
-  return out;
+  return cleaned;
 }
 
 const OptionalDirectConditionsSchema = z.preprocess(

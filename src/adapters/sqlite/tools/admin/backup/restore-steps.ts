@@ -381,6 +381,7 @@ export async function cleanupRestoreConnection(
   adapter: SqliteAdapter,
   alias: string,
 ): Promise<void> {
+  // [INVARIANT]: Reset writable_schema/defensive before disabling native unsafeMode, then re-enable foreign_keys and DETACH DATABASE.
   await ["PRAGMA writable_schema = OFF", "PRAGMA defensive = ON"].reduce<
     Promise<void>
   >(async (chain, stmt) => {

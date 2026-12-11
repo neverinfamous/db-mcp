@@ -1,8 +1,7 @@
 /**
  * db-mcp - Sandbox Factory
  *
- * Factory functions for creating sandbox instances with configurable isolation modes.
- * Allows runtime selection between isolated-vm and worker-based sandboxes.
+ * Factory functions for creating sandbox instances with isolated-vm isolation.
  */
 
 import { CodeModeSandbox, SandboxPool } from "./sandbox.js";
@@ -14,7 +13,7 @@ import { ConfigurationError } from "../utils/errors/classes.js";
 /**
  * Sandbox isolation mode
  */
-export type SandboxMode = "isolate"; // Worker mode explicitly disabled for security (H-1)
+export type SandboxMode = "isolate"; // [BOUNDARY]: Worker mode disabled for security isolation.
 
 /**
  * Unified sandbox interface
@@ -83,7 +82,7 @@ export function getAvailableSandboxModes(): SandboxMode[] {
 
 /**
  * Create a sandbox instance
- * @param mode - Isolation mode ('isolate' or 'worker')
+ * @param mode - Isolation mode ('isolate')
  * @param options - Sandbox options
  */
 export function createSandbox(
@@ -102,7 +101,7 @@ export function createSandbox(
 
 /**
  * Create a sandbox pool
- * @param mode - Isolation mode ('isolate' or 'worker')
+ * @param mode - Isolation mode ('isolate')
  * @param poolOptions - Pool configuration
  * @param sandboxOptions - Sandbox configuration
  */

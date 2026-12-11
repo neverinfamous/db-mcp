@@ -6,6 +6,7 @@
  */
 
 import { extractRowId, truncateSurrogateSafe } from "./helpers.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import { levenshtein, soundex } from "./formatting.js";
 
 export interface AdvancedSearchMatch {
@@ -37,6 +38,8 @@ export function buildEmptySearchResult(
   };
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 function decodeAdvancedCellText(rawValue: unknown): string {
   let text = "";
   if (typeof rawValue === "string") {
@@ -49,7 +52,7 @@ function decodeAdvancedCellText(rawValue: unknown): string {
     text = String(rawValue);
   } else if (rawValue instanceof Uint8Array) {
     try {
-      text = new TextDecoder().decode(rawValue.subarray(0, 32768));
+      text = UTF8_DECODER.decode(rawValue.subarray(0, 32768));
     } catch {
       text = "";
     }
@@ -61,11 +64,7 @@ function decodeAdvancedCellText(rawValue: unknown): string {
     }
   } else if (rawValue !== null && rawValue !== undefined && typeof rawValue === "object") {
     try {
-      text = JSON.stringify(
-        rawValue,
-        (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-        2,
-      );
+      text = stringifyWithBigInt(rawValue, 2);
     } catch {
       text = "";
     }

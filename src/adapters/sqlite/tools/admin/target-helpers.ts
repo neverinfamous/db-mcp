@@ -1,7 +1,5 @@
 /**
  * Admin Target Resolution Helpers
- *
- * Extracted from `helpers.ts` to keep modules concise and <= 450 lines.
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";

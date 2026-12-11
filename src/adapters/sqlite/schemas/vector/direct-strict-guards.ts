@@ -8,10 +8,11 @@
  */
 
 import {
-  hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
 } from "../../../../utils/type-guards.js";
 import { isBlankIdentifierValue } from "../../../../utils/zod-helpers.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   coerceNumberArray,
   isBinaryBufferOrView,
@@ -35,7 +36,6 @@ export const STRICT_NUMERIC_TOKEN_RE =
   /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 export const STRICT_DECIMAL_INT_RE = /^[+-]?\d+$/;
 
-const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SCHEMA_ALIAS_KEYS = ["schema", "database", "db", "alias"] as const;
 
 function isCleanMetadataBlob(val: unknown): boolean {
@@ -56,27 +56,24 @@ export function hasUnsafeContainerKeys(
   val: object,
   allowArrayIndices: boolean,
 ): boolean {
-  if (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    hasExtraContainerProperties(val, allowArrayIndices)
-  ) {
+  if (Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)) {
     return true;
+  }
+  if (allowArrayIndices && Array.isArray(val)) {
+    const ownNames = Object.getOwnPropertyNames(val);
+    if (ownNames.length !== val.length + 1) return true;
+    for (let i = 0; i < val.length; i++) {
+      if (!(i in val)) return true;
+    }
+    return false;
   }
   const ownNames = Object.getOwnPropertyNames(val);
-  if (ownNames.some((k) => UNSAFE_OBJECT_KEYS.has(k))) {
-    return true;
-  }
   if (!allowArrayIndices) {
     return ownNames.length > 0;
   }
-  const len = Array.isArray(val)
-    ? val.length
-    : "length" in val && typeof val.length === "number"
-      ? val.length
-      : 0;
-  const allowLength = Array.isArray(val);
+  const len =
+    "length" in val && typeof val.length === "number" ? val.length : 0;
   for (const key of ownNames) {
-    if (allowLength && key === "length") continue;
     if (!isCanonicalArrayIndex(key, len)) return true;
   }
   return false;
@@ -84,8 +81,7 @@ export function hasUnsafeContainerKeys(
 
 export function hasUnsafePlainKeys(val: object): boolean {
   return (
-    Object.getOwnPropertySymbols(val).length > 0 ||
-    Object.getOwnPropertyNames(val).some((k) => UNSAFE_OBJECT_KEYS.has(k))
+    Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val)
   );
 }
 
@@ -94,6 +90,29 @@ export interface DirectWalkOptions {
   allowBinaryHere?: boolean;
   insideMetadata?: boolean;
   seen?: WeakSet<object>;
+}
+
+function hasInvalidDirectArray(
+  val: readonly unknown[],
+  options: DirectWalkOptions,
+  seen: WeakSet<object>,
+): boolean {
+  if (hasUnsafeContainerKeys(val, true)) return true;
+  const childOptions: DirectWalkOptions = {
+    allowedBinaryKeys: options.allowedBinaryKeys,
+    insideMetadata: options.insideMetadata === true,
+    seen,
+  };
+  for (let i = 0; i < val.length; i++) {
+    if (!(i in val)) return true;
+    const item: unknown = val[i];
+    if (item !== null && typeof item === "object") {
+      if (hasInvalidDirectInputValue(item, childOptions)) return true;
+    } else if (typeof item === "symbol" || typeof item === "function") {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -132,29 +151,17 @@ export function hasInvalidDirectInputValue(
   seen.add(val);
   try {
     if (Array.isArray(val)) {
-      if (hasUnsafeContainerKeys(val, true)) return true;
-      for (let i = 0; i < val.length; i++) {
-        if (
-          !(i in val) ||
-          hasInvalidDirectInputValue(val[i], {
-            allowedBinaryKeys: options.allowedBinaryKeys,
-            insideMetadata: options.insideMetadata === true,
-            seen,
-          })
-        ) {
-          return true;
-        }
-      }
-      return false;
+      return hasInvalidDirectArray(val, options, seen);
     }
 
     if (!isPlainZeroArgObject(val) || hasUnsafePlainKeys(val)) {
       return true;
     }
 
-    for (const [k, v] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
       if (
-        hasInvalidDirectInputValue(v, {
+        hasInvalidDirectInputValue(val[k], {
           allowedBinaryKeys: options.allowedBinaryKeys,
           allowBinaryHere:
             options.allowBinaryHere === true ||
@@ -186,24 +193,24 @@ export function hasBlankOrEmptyCanonicalOverride(
   if (!isPlainZeroArgObject(val)) return false;
   if (hasBlankCanonicalOverride(val, aliasMap)) return true;
 
-  for (const canonical of emptyCanonicalKeys) {
-    if (!(canonical in val)) continue;
+  let emptySet: Set<string> | undefined;
+  for (const alias in val) {
+    if (!Object.hasOwn(val, alias) || val[alias] === undefined || val[alias] === null) {
+      continue;
+    }
+    const canonical = Object.hasOwn(aliasMap, alias)
+      ? aliasMap[alias]
+      : undefined;
+    if (canonical === undefined || !(canonical in val)) continue;
+    emptySet ??= new Set(emptyCanonicalKeys);
+    if (!emptySet.has(canonical)) continue;
     const cVal = val[canonical];
-    const isEmptyArr = Array.isArray(cVal) && cVal.length === 0;
-    const isEmptyObj =
-      isPlainZeroArgObject(cVal) && Object.keys(cVal).length === 0;
-    const isBlankStr = isBlankIdentifierValue(cVal);
-    if (!isEmptyArr && !isEmptyObj && !isBlankStr) continue;
-
-    for (const [alias, target] of Object.entries(aliasMap)) {
-      if (
-        target === canonical &&
-        alias in val &&
-        val[alias] !== undefined &&
-        val[alias] !== null
-      ) {
-        return true;
-      }
+    if (
+      (Array.isArray(cVal) && cVal.length === 0) ||
+      (isPlainZeroArgObject(cVal) && Object.keys(cVal).length === 0) ||
+      isBlankIdentifierValue(cVal)
+    ) {
+      return true;
     }
   }
   return false;
@@ -217,7 +224,11 @@ export function applyDirectLiteralTableScope(
   record: Record<string, unknown>,
   tableKey: "tableName" | "table",
 ): Record<string, unknown> {
-  const out = Object.fromEntries(Object.entries(record));
+  const out: Record<string, unknown> = {};
+  for (const k in record) {
+    if (!Object.hasOwn(record, k)) continue;
+    setSafeOwnProp(out, k, record[k]);
+  }
   if (typeof out["schema"] === "string") {
     const rawSchemaTrimmed = out["schema"].trim();
     const currentTbl = out[tableKey];

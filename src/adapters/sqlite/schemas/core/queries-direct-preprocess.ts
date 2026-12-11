@@ -13,6 +13,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isArrayBuffer,
   isPlainZeroArgObject,
   isRecord,
@@ -116,10 +117,7 @@ const isDataViewOrArrayBuffer = (val: object): boolean =>
 
 /** Return `true` when `val` has any Symbol own key or forbidden prototype-pollution own key. */
 export const hasForbiddenCoreOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_CORE_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 /**
  * Recursively detect cyclic references, non-plain objects, dirty containers,
@@ -178,11 +176,17 @@ export const hasDirtyCoreDirectValue = (
     return true;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-      hasDirtyCoreDirectValue(child, seen, false),
-  );
+      hasDirtyCoreDirectValue(val[k], seen, false)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return dirty;
 };
@@ -224,6 +228,9 @@ export const coerceDirectCoreNumber = (val: unknown): unknown => {
   return INVALID_CORE_QUERY_INPUT;
 };
 
+// [INVARIANT]: Single-walk guard — root-verified bind parameter containers skip redundant deep walks in field preprocessors.
+const verifiedDirectCoreBindParams = new WeakSet();
+
 /**
  * Direct preprocessor for SQL bind parameters (`null` -> `undefined`, accepts
  * clean arrays or plain zero-arg records with SQLite bindable leaf values;
@@ -233,6 +240,9 @@ export const coerceDirectCoreNumber = (val: unknown): unknown => {
 export const coerceDirectCoreBindParams = (val: unknown): unknown => {
   if (val === null || val === undefined) {
     return undefined;
+  }
+  if (typeof val === "object" && verifiedDirectCoreBindParams.has(val)) {
+    return val;
   }
   if (Array.isArray(val)) {
     if (
@@ -247,6 +257,7 @@ export const coerceDirectCoreBindParams = (val: unknown): unknown => {
         return INVALID_CORE_QUERY_INPUT;
       }
     }
+    verifiedDirectCoreBindParams.add(val);
     return val;
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
@@ -255,19 +266,16 @@ export const coerceDirectCoreBindParams = (val: unknown): unknown => {
     }
     const seen = new WeakSet([val]);
     const copy: Record<string, unknown> = {};
-    for (const [k, child] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      const child = val[k];
       if (
         FORBIDDEN_CORE_OWN_KEYS.has(k) ||
         hasDirtyCoreDirectValue(child, seen, true)
       ) {
         return INVALID_CORE_QUERY_INPUT;
       }
-      Object.defineProperty(copy, k, {
-        value: child,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      copy[k] = child;
     }
     return copy;
   }
@@ -331,6 +339,9 @@ const extractAndCleanDirectCoreRecord = (
         return INVALID_CORE_QUERY_INPUT;
       }
       safeChild = coerced;
+      if (typeof coerced === "object" && coerced !== null) {
+        verifiedDirectCoreBindParams.add(coerced);
+      }
     } else if (hasDirtyCoreDirectValue(child, seen, false)) {
       return INVALID_CORE_QUERY_INPUT;
     }

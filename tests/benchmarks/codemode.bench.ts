@@ -95,12 +95,12 @@ test("SandboxPool Execution", async ({ bench }) => {
     }
 
     await bench.compare(
-      bench("pool execute (trivial code)", async () => {
+      bench("pool execute (trivial code, AST-cached)", async () => {
         if (!pool) throw new Error("Pool uninitialized");
         const res = await pool.execute("return 42;", {});
         if (!res.success) throw new Error("pool.execute failed");
       }),
-      bench("pool execute (4x concurrent burst)", async () => {
+      bench("pool execute (4x concurrent burst, AST-cached)", async () => {
         if (!pool) throw new Error("Pool uninitialized");
         const outcomes = await Promise.all([
           pool.execute("return 1;", {}),
@@ -134,7 +134,7 @@ test("Sandbox Execution — Trivial", async ({ bench }) => {
       throw new Error(`Pre-flight sandbox.execute failed: ${String(pre.error)}`);
     }
 
-    await bench('trivial code execution ("return 42")', async () => {
+    await bench('trivial code execution ("return 42", AST-cached)', async () => {
       if (!sandbox) throw new Error("Sandbox uninitialized");
       const res = await sandbox.execute("return 42;", {});
       if (!res.success) throw new Error("sandbox.execute failed");
@@ -162,6 +162,8 @@ test("Sandbox Execution — API Bindings", async ({ bench }) => {
     await adapter.executeWriteQuery(
       "INSERT INTO items (id, name) VALUES (1, 'alpha'), (2, 'beta')",
     );
+    await adapter.executeWriteQuery("ANALYZE");
+    await adapter.executeWriteQuery("PRAGMA optimize");
 
     const api = createSqliteApi(adapter.getToolDefinitions(), {
       timestamp: new Date(),
@@ -233,11 +235,12 @@ test("Sandbox Execution — Console Capture", async ({ bench }) => {
 
     await bench("console output capture", async () => {
       if (!sandbox) throw new Error("Sandbox uninitialized");
-      await sandbox.execute(
+      const res = await sandbox.execute(
         'console.log("test output"); console.warn("warning");',
         {},
       );
       sandbox.clearConsoleOutput();
+      if (!res.success) throw new Error("Console capture execution failed");
     }).run({ iterations: 100, warmupIterations: 10, time: 500, warmupTime: 50 });
   } finally {
     sandbox?.dispose();
@@ -249,15 +252,20 @@ test("Sandbox Execution — Console Capture", async ({ bench }) => {
 // 8. Code Validation
 // ---------------------------------------------------------------------------
 test("Code Validation", async ({ bench }) => {
+  logger.setLevel("emergency");
   const security = new CodeModeSecurityManager();
   try {
     const largeCodeLines: string[] = [];
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 160; i++) {
       largeCodeLines.push(
-        `const result${String(i)} = await sqlite.core.readQuery("SELECT * FROM table${String(i)} LIMIT 10");`,
+        `// Query ${String(i)}\nconst result${String(i)} = await sqlite.core.readQuery("SELECT * FROM table${String(i)} LIMIT 10");\nconst first${String(i)} = result${String(i)}.rows?.[0];`,
       );
     }
     const largeCode = largeCodeLines.join("\n");
+    const uncachedLargePool = Array.from(
+      { length: 512 },
+      (_, idx) => `${largeCode}\nconst _u = ${String(idx)};`,
+    );
 
     if (
       !security.validateCode('const r = await sqlite.core.readQuery("SELECT 1");')
@@ -285,17 +293,22 @@ test("Code Validation", async ({ bench }) => {
         if (!res.valid) throw new Error("Expected valid large code");
       }),
       bench("validateCode() uncached large code (10KB)", () => {
-        const res = security.validateCode(`${largeCode}\nconst _u = ${String(uncachedSeq++)};`);
+        const res = security.validateCode(
+          uncachedLargePool[uncachedSeq++ & 511] ?? largeCode,
+        );
         if (!res.valid) throw new Error("Expected valid uncached large code");
       }),
       bench("validateCode() blocked code (early rejection)", () => {
-        const res = security.validateCode('require("fs").readFileSync("/etc/passwd")');
+        const res = security.validateCode(
+          `require("fs").readFileSync("/etc/passwd_${String(uncachedSeq++)}")`,
+        );
         if (res.valid) throw new Error("Expected blocked code rejection");
       }),
       { iterations: 500, warmupIterations: 10, time: 100, warmupTime: 20 },
     );
   } finally {
     await security.close();
+    logger.setLevel("info");
   }
 });
 
@@ -303,6 +316,7 @@ test("Code Validation", async ({ bench }) => {
 // 9. Runtime Security
 // ---------------------------------------------------------------------------
 test("Runtime Security", async ({ bench }) => {
+  logger.setLevel("emergency");
   const security = new CodeModeSecurityManager();
   const rateLimitSecurity = new CodeModeSecurityManager({
     maxExecutionsPerMinute: 1_000_000,
@@ -316,14 +330,21 @@ test("Runtime Security", async ({ bench }) => {
         email: `user${String(i)}@example.com`,
       })),
     };
+    const preMeasuredMediumBytes = Buffer.byteLength(
+      JSON.stringify(mediumPayload),
+      "utf8",
+    );
 
     if (!(await rateLimitSecurity.checkRateLimit("client-preflight"))) {
       throw new Error("Pre-flight checkRateLimit failed");
     }
 
+    let rateClientSeq = 0;
     await bench.compare(
       bench("checkRateLimit() awaited throughput", async () => {
-        const allowed = await rateLimitSecurity.checkRateLimit("client-1");
+        const allowed = await rateLimitSecurity.checkRateLimit(
+          `client-${String(rateClientSeq++ % 100)}`,
+        );
         if (!allowed) throw new Error("Unexpected rate limit denial");
       }),
       bench("sanitizeResult() small payload", () => {
@@ -343,10 +364,21 @@ test("Runtime Security", async ({ bench }) => {
           throw new Error("Expected serializedBytes");
         }
       }),
+      bench("sanitizeResultWithMeta() medium payload (pre-measured fast path)", () => {
+        const { serializedBytes } = security.sanitizeResultWithMeta(
+          mediumPayload,
+          true,
+          preMeasuredMediumBytes,
+        );
+        if (serializedBytes !== preMeasuredMediumBytes) {
+          throw new Error("Expected pre-measured serializedBytes");
+        }
+      }),
       { iterations: 1000, warmupIterations: 10, time: 100, warmupTime: 20 },
     );
   } finally {
     await security.close();
     await rateLimitSecurity.close();
+    logger.setLevel("info");
   }
 });

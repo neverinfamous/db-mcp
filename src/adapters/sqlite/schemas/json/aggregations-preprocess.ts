@@ -151,11 +151,16 @@ const hasDeepDirtyOrProto = (
     seen.delete(val);
     return false;
   }
-  if (isPlainZeroArgObject(val)) {
+  if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
-    const bad = Object.values(val).some((child) =>
-      hasDeepDirtyOrProto(child, seen),
-    );
+    let bad = false;
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (hasDeepDirtyOrProto(val[k], seen)) {
+        bad = true;
+        break;
+      }
+    }
     seen.delete(val);
     return bad;
   }

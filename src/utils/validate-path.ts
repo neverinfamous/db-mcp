@@ -201,7 +201,7 @@ function resolveTargetRealpath(
  * Validate that a target filesystem path is within the same directory
  * as the primary database file.
  *
- * Skips validation for in-memory databases (`:memory:`).
+ * Rejects filesystem operations for in-memory databases (`:memory:`).
  *
  * @param targetPath - The path the tool wants to read/write
  * @param dbPath - The configured path of the primary database

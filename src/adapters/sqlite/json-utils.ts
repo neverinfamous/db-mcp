@@ -49,24 +49,21 @@ export const DEFAULT_NORMALIZATION_OPTIONS: Required<NormalizationOptions> = {
 // JSON Normalization
 // =============================================================================
 
-/**
- * Normalize a JSON value for consistent storage
- *
- * @param value - The value to normalize (can be any JSON-compatible value)
- * @param options - Normalization options
- * @returns Normalization result with the normalized string and change details
- */
 interface ParsedJsonWithMarkers {
   parsed: unknown;
   bigIntMarker: string | undefined;
 }
+
+const LONG_OR_FLOAT_JSON_RE = /\d{16}|[eE.]|-0\b/;
+const JSON_PATH_REGEX =
+  /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\."[^"]*"|\[\d+\]|\[#[-\d]*\]|\["[^"]*"\]|\['[^']*'\])*$/;
 
 function parseJsonStringForNormalization(
   raw: string,
   typeCoercion: boolean,
 ): { ok: true; data: ParsedJsonWithMarkers } | { ok: false } {
   try {
-    if (typeCoercion) {
+    if (typeCoercion || !LONG_OR_FLOAT_JSON_RE.test(raw)) {
       return { ok: true, data: { parsed: JSON.parse(raw), bigIntMarker: undefined } };
     }
     const marker = `__BIGINT_${Math.random().toString(36).slice(2)}_${Date.now()}_`;
@@ -93,6 +90,13 @@ function parseJsonStringForNormalization(
   }
 }
 
+/**
+ * Normalize a JSON value for consistent storage
+ *
+ * @param value - The value to normalize (can be any JSON-compatible value)
+ * @param options - Normalization options
+ * @returns Normalization result with the normalized string and change details
+ */
 export function normalizeJson(
   value: unknown,
   options: NormalizationOptions = {},
@@ -127,10 +131,13 @@ export function normalizeJson(
     normalizedStr = normalizedStr.replace(regex, "$1");
   }
 
-  const originalStr = typeof value === "string" ? value : JSON.stringify(value);
+  const wasModified =
+    typeof value === "string"
+      ? normalizedStr !== value
+      : changes.length > 0 || (!opts.compact && normalizedStr !== JSON.stringify(value));
   return {
     normalized: normalizedStr,
-    wasModified: normalizedStr !== originalStr,
+    wasModified,
     changes,
   };
 }
@@ -162,7 +169,7 @@ function normalizeStringValue(
     return false;
   }
   const num = Number(result);
-  if (!isNaN(num) && result.trim() !== "") {
+  if (Number.isFinite(num) && result.trim() !== "") {
     changes.push(`${path || "$"}: Coerced "${result}" to number`);
     return num;
   }
@@ -318,7 +325,7 @@ export function getJsonFunction(baseName: string, useJsonb: boolean): string {
  * Detect storage format of a JSON value from SQLite
  *
  * @param value - Value from SQLite query result
- * @returns 'jsonb' if BLOB, 'text' if string, 'unknown' otherwise
+ * @returns 'jsonb' if BLOB, 'text' if string/number/boolean/bigint, 'unknown' otherwise
  */
 export function detectJsonStorageFormat(
   value: unknown,
@@ -333,7 +340,7 @@ export function detectJsonStorageFormat(
 }
 
 function isAlreadyParsedJsonValue(val: unknown): val is JsonValue {
-  return Boolean(val) && typeof val === "object" && !(val instanceof Buffer);
+  return Boolean(val) && typeof val === "object" && !(val instanceof Uint8Array);
 }
 
 function isParsedJsonValue(val: unknown): val is JsonValue {
@@ -346,13 +353,15 @@ function isParsedJsonValue(val: unknown): val is JsonValue {
   );
 }
 
+const LONG_INT_RE = /\d{16}/;
+
 /**
  * Parse JSON from various storage formats
  */
 export function parseJsonValue(value: unknown): JsonValue {
   if (value === null || value === undefined) return null;
   if (isAlreadyParsedJsonValue(value)) return value;
-  if (value instanceof Buffer) {
+  if (value instanceof Uint8Array) {
     throw new DbMcpError(
       "JSONB blob cannot be parsed directly. Use json() in SQL query.",
       "JSON_PARSE_ERROR",
@@ -361,20 +370,22 @@ export function parseJsonValue(value: unknown): JsonValue {
   }
   if (typeof value === "string") {
     try {
-      const parsed: unknown = JSON.parse(
-        value,
-        (_key: string, val: unknown, context?: { source?: string }) => {
-          if (
-            typeof val === "number" &&
-            context?.source !== undefined &&
-            /^-?\d+$/.test(context.source) &&
-            !Number.isSafeInteger(val)
-          ) {
-            return context.source;
-          }
-          return val;
-        },
-      );
+      const parsed: unknown = LONG_INT_RE.test(value)
+        ? JSON.parse(
+            value,
+            (_key: string, val: unknown, context?: { source?: string }) => {
+              if (
+                typeof val === "number" &&
+                context?.source !== undefined &&
+                /^-?\d+$/.test(context.source) &&
+                !Number.isSafeInteger(val)
+              ) {
+                return context.source;
+              }
+              return val;
+            },
+          )
+        : JSON.parse(value);
       return isParsedJsonValue(parsed) ? parsed : null;
     } catch {
       return value;
@@ -400,8 +411,7 @@ export function isValidJsonPath(path: string): boolean {
   }
 
   // Basic validation: alphanumeric, dots, brackets, underscores, quoted strings, and array syntax including #
-  const pathRegex = /^\$(\.[a-zA-Z_][a-zA-Z0-9_]*|\."[^"]*"|\[\d+\]|\[#[-\d]*\]|\["[^"]*"\]|\['[^']*'\])*$/;
-  return pathRegex.test(path);
+  return JSON_PATH_REGEX.test(path);
 }
 
 /**

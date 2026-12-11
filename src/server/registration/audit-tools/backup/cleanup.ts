@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpServer, ToolCallback } from "@modelcontextprotocol/server";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
@@ -16,38 +16,44 @@ export function registerCleanupTool(
   _backupManager: BackupManager,
   auditInterceptor?: AuditInterceptor | null,
 ): void {
-    _server.registerTool(
-        "sqlite_audit_cleanup",
-        {
-          title: "Cleanup Audit Backups",
-          description:
-            "Apply retention policy to audit backup snapshots. Deletes snapshots exceeding age or count limits.",
-          outputSchema: AuditCleanupOutputSchema,
-          annotations: toSDK({
-            readOnlyHint: false,
-            destructiveHint: true,
-            idempotentHint: true,
-            openWorldHint: false,
-            sensitiveHint: true,
-          }),
-        },
-        withToolMetrics("sqlite_audit_cleanup", async () => {
-          assertAuditToolScope("sqlite_audit_cleanup");
-          try {
-            const deleted = await _backupManager.cleanup();
-            const result = {
-              success: true,
-              deletedCount: deleted,
-              message:
-                deleted > 0
-                  ? `Cleaned up ${String(deleted)} snapshot(s)`
-                  : "No snapshots to clean up",
-            };
-            return formatAuditToolSuccess(result);
-          } catch (error: unknown) {
-            return formatAuditToolError({ ...formatHandlerError(error) });
-          }
-        },
-        auditInterceptor ? () => auditInterceptor : undefined),
-      );
+  const handler: ToolCallback<undefined, typeof AuditCleanupOutputSchema> =
+    async () => {
+      assertAuditToolScope("sqlite_audit_cleanup");
+      try {
+        const deleted = await _backupManager.cleanup();
+        const result = {
+          success: true,
+          deletedCount: deleted,
+          message:
+            deleted > 0
+              ? `Cleaned up ${String(deleted)} snapshot(s)`
+              : "No snapshots to clean up",
+        };
+        return formatAuditToolSuccess(result);
+      } catch (error: unknown) {
+        return formatAuditToolError({ ...formatHandlerError(error) });
+      }
+    };
+
+  _server.registerTool(
+    "sqlite_audit_cleanup",
+    {
+      title: "Cleanup Audit Backups",
+      description:
+        "Apply retention policy to audit backup snapshots. Deletes snapshots exceeding age or count limits.",
+      outputSchema: AuditCleanupOutputSchema,
+      annotations: toSDK({
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        sensitiveHint: true,
+      }),
+    },
+    withToolMetrics(
+      "sqlite_audit_cleanup",
+      handler,
+      auditInterceptor ? () => auditInterceptor : undefined,
+    ),
+  );
 }

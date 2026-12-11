@@ -343,9 +343,8 @@ function enforceSkillMethodScope(
 }
 
 /**
- * Apply per-tool scope enforcement middleware for tools/call requests.
- * Parses the tool name from the JSON-RPC body and checks against the
- * OAuth scopes provided in req.auth.
+ * Enforce `application/json` Content-Type, reject batch JSON-RPC arrays, and check
+ * OAuth scopes in `req.auth` across `tools/call`, `resources/*`, `skills/*`, and `prompts/get`.
  */
 export function applyScopeEnforcementMiddleware(
   state: HttpTransportState,

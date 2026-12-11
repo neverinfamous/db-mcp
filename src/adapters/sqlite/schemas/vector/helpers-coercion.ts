@@ -168,6 +168,8 @@ const tryDecodeBinaryFloat32 = (
   }
 };
 
+const UTF8_DECODER = new TextDecoder();
+
 const coerceBinaryBufferVector = (val: ArrayBuffer | ArrayBufferView): unknown => {
   try {
     const bytes = isRawArrayBuffer(val)
@@ -179,8 +181,8 @@ const coerceBinaryBufferVector = (val: ArrayBuffer | ArrayBufferView): unknown =
     // Prevent OOM by slicing huge buffers. If it's a massive valid JSON array, it's out of scope for text parsing here anyway.
     const str =
       bytes.byteLength > 10 * 1024 * 1024
-        ? new TextDecoder().decode(bytes.subarray(0, 1024))
-        : new TextDecoder().decode(bytes);
+        ? UTF8_DECODER.decode(bytes.subarray(0, 1024))
+        : UTF8_DECODER.decode(bytes);
     try {
       const parsed: unknown = JSON.parse(str);
       if (Array.isArray(parsed)) {

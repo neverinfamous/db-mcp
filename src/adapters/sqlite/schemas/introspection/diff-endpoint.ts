@@ -7,6 +7,7 @@
  */
 
 import { isRecord } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import {
   isMapLike,
   isSetLike,
@@ -124,13 +125,23 @@ const normalizeSnapshotEndpointObject = (
     Array.isArray(obj["indexes"]) ||
     Array.isArray(obj["triggers"]);
   if (hasSnapshotSection) {
-    if (typeof obj["success"] === "boolean") delete obj["success"];
-    if (typeof obj["count"] === "number") delete obj["count"];
-    if (typeof obj["viewCount"] === "number") delete obj["viewCount"];
-    if (typeof obj["totalCount"] === "number") delete obj["totalCount"];
-    if (typeof obj["stats"] === "object") delete obj["stats"];
-    if (typeof obj["generatedAt"] === "string") delete obj["generatedAt"];
-    return obj;
+    const out: Record<string, unknown> = {};
+    for (const k in obj) {
+      if (!Object.hasOwn(obj, k)) continue;
+      const v = obj[k];
+      if (
+        (k === "success" && typeof v === "boolean") ||
+        (k === "count" && typeof v === "number") ||
+        (k === "viewCount" && typeof v === "number") ||
+        (k === "totalCount" && typeof v === "number") ||
+        (k === "stats" && typeof v === "object") ||
+        (k === "generatedAt" && typeof v === "string")
+      ) {
+        continue;
+      }
+      setSafeOwnProp(out, k, v);
+    }
+    return out;
   }
   return obj;
 };

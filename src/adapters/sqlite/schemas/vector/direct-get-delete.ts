@@ -1,6 +1,5 @@
 /**
- * Direct MCP Validation Schemas for Vector Part 3
- * (`sqlite_vector_get` and `sqlite_vector_delete`)
+ * Direct MCP Validation Schemas (`sqlite_vector_get`, `sqlite_vector_delete`)
  *
  * Cycle-free (zero imports from `codemode/` or `tools/`), strictly validates
  * literal Direct MCP payloads without Code Mode container/wrapper heuristics.

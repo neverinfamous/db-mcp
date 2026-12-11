@@ -19,7 +19,6 @@ import {
 const repoRoot = process.cwd();
 const resetScriptPath = join(repoRoot, "test-server", "scripts", "reset-database.mjs");
 const scaffoldScriptPath = join(repoRoot, "test-server", "scripts", "scaffold-manifest.mjs");
-const tsxCliPath = join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
 const sqlSeedPath = join(repoRoot, "test-server", "test-database.sql");
 
 describe("test-server scripts hardening", () => {
@@ -111,7 +110,7 @@ describe("test-server scripts hardening", () => {
   it("scaffold-manifest.mjs rejects unknown CLI flags with exitCode 1 (L3)", () => {
     const res = spawnSync(
       process.execPath,
-      [tsxCliPath, scaffoldScriptPath, "--bad-flag"],
+      [scaffoldScriptPath, "--bad-flag"],
       {
         cwd: repoRoot,
         encoding: "utf8",

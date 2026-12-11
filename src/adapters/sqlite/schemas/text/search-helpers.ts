@@ -137,6 +137,8 @@ export const isBinaryBufferOrView = (
   );
 };
 
+const UTF8_DECODER = new TextDecoder();
+
 export const coerceNumberArray = (val: unknown): unknown => {
   if (val === null) return undefined;
   if (Array.isArray(val)) {
@@ -182,8 +184,8 @@ export const coerceNumberArray = (val: unknown): unknown => {
         : new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
       const str =
         bytes.byteLength > 10 * 1024 * 1024
-          ? new TextDecoder().decode(bytes.subarray(0, 1024))
-          : new TextDecoder().decode(bytes);
+          ? UTF8_DECODER.decode(bytes.subarray(0, 1024))
+          : UTF8_DECODER.decode(bytes);
       try {
         const parsed: unknown = JSON.parse(str);
         if (Array.isArray(parsed)) return (parsed as unknown[]).map(coerceNumber);

@@ -8,6 +8,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -43,10 +44,7 @@ const CASCADE_SIMULATOR_DIRECT_OPTIONAL_KEYS: readonly string[] = [
 ];
 
 const hasForbiddenOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_GRAPH_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const isDirtyPrimitive = (val: unknown): boolean =>
   typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";

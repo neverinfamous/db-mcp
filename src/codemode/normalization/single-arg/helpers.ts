@@ -97,6 +97,8 @@ const FORBIDDEN_PROTOTYPE_KEYS = new Set([
   "prototype",
 ]);
 
+export const verifiedCleanTrustedRpcArgs = new WeakSet();
+
 export function handleObjectSingleArg(
   arg: Record<string, unknown>,
   methodName: string,
@@ -104,8 +106,9 @@ export function handleObjectSingleArg(
   groupName: string | undefined,
   preserveFilter: boolean,
 ): unknown {
+  const trusted = isTrustedRpcInvocation();
   if (
-    isTrustedRpcInvocation()
+    trusted
       ? hasForbiddenKeyFast(arg)
       : hasAnyDirtyContainerInValue(arg)
   ) {
@@ -155,6 +158,9 @@ export function handleObjectSingleArg(
   }
   if (!preserveFilter) applyConditionPolymorphism(normalized);
   applyMethodAliasDefaults(methodName, normalized);
+  if (trusted) {
+    verifiedCleanTrustedRpcArgs.add(normalized);
+  }
   return normalized;
 }
 

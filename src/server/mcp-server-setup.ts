@@ -17,6 +17,7 @@ import type { AuditLogger } from "../audit/logger.js";
 import type { BackupManager } from "../audit/backup-manager.js";
 import type { AuditInterceptor } from "../audit/interceptor.js";
 import { INSTRUCTIONS } from "../constants/server-instructions/index.js";
+import { createSdkLoggerAdapter } from "../utils/logger/index.js";
 import { isToolEnabled } from "../filtering/tool-filter.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { applyErrorPatch, applyScopePatches } from "./patches.js";
@@ -121,6 +122,7 @@ export function buildMcpServerInstance(
       },
       instructions: INSTRUCTIONS,
       maxToolInputElements: 25_000,
+      logger: createSdkLoggerAdapter("SERVER"),
     },
   );
 

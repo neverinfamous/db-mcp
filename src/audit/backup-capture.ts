@@ -3,9 +3,10 @@ import type { SnapshotQueryAdapter } from "./backup-manager.js";
 import type { BackupConfig } from "./types.js";
 import { quoteSingleIdentifier } from "../utils/identifiers.js";
 import { redactString } from "../utils/redaction.js";
+import { sanitizeMessage } from "../utils/logger/context-sanitizer.js";
 
 function sanitizeStderrLabel(name: string): string {
-  return redactString(name.replace(/[\r\n]+/g, " "));
+  return sanitizeMessage(redactString(name));
 }
 
 function formatSqlValue(v: unknown): string {
@@ -36,15 +37,23 @@ export interface CapturedDdl {
   objectType?: string | undefined;
 }
 
+export type SnapshotObjectType = "table" | "view" | "index";
+
 export async function buildDdl(
   objectName: string,
   adapter: SnapshotQueryAdapter,
+  expectedType?: SnapshotObjectType,
 ): Promise<CapturedDdl> {
   try {
-    const result = await adapter.executeQuery(
-      "SELECT type, sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
-      [objectName],
-    );
+    const result = expectedType
+      ? await adapter.executeQuery(
+          "SELECT type, sql FROM sqlite_master WHERE name = ? AND type = ? LIMIT 1",
+          [objectName, expectedType],
+        )
+      : await adapter.executeQuery(
+          "SELECT type, sql FROM sqlite_master WHERE name = ? AND type IN ('table', 'view', 'index') ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 1 ELSE 2 END LIMIT 1",
+          [objectName],
+        );
     if (result.rows && result.rows.length > 0) {
       const row = result.rows[0];
       const objectType =
@@ -61,7 +70,9 @@ export async function buildDdl(
       }
     }
   } catch (e) {
-    const msg = redactString(e instanceof Error ? e.message : String(e));
+    const msg = sanitizeMessage(
+      redactString(e instanceof Error ? e.message : String(e)),
+    );
     process.stderr.write(
       `[AUDIT-BACKUP] DDL capture failed for ${sanitizeStderrLabel(objectName)}: ${msg}\n`,
     );
@@ -177,7 +188,9 @@ export async function captureTableData(
       }
     }
   } catch (err: unknown) {
-    const msg = redactString(err instanceof Error ? err.message : String(err));
+    const msg = sanitizeMessage(
+      redactString(err instanceof Error ? err.message : String(err)),
+    );
     process.stderr.write(
       `[AUDIT-BACKUP] Data capture failed for ${sanitizeStderrLabel(tableName)}: ${msg}\n`,
     );

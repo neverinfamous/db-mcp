@@ -23,7 +23,114 @@ import {
 
 const logger = createModuleLogger("HTTP");
 
-/** Configure Express trust proxy, security headers, CORS, rate limits, and JSON body parsing. */
+function parseStrictContentLength(
+  header: string | string[] | undefined,
+): number {
+  const raw = Array.isArray(header) ? header[0] : header;
+  if (typeof raw !== "string") return 0;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return 0;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function isBufferEncoding(enc: unknown): enc is BufferEncoding {
+  return typeof enc === "string" && Buffer.isEncoding(enc);
+}
+
+function measureChunkBytes(chunk: unknown, encoding?: unknown): number {
+  if (typeof chunk === "string") {
+    return Buffer.byteLength(
+      chunk,
+      isBufferEncoding(encoding) ? encoding : "utf8",
+    );
+  }
+  if (ArrayBuffer.isView(chunk)) {
+    return chunk.byteLength;
+  }
+  if (chunk instanceof ArrayBuffer) {
+    return chunk.byteLength;
+  }
+  return 0;
+}
+
+function installHttpTelemetryHooks(req: Request, res: Response): void {
+  const startBytesRead = req.socket?.bytesRead ?? 0;
+  const headerContentLength = parseStrictContentLength(
+    req.headers["content-length"],
+  );
+  let txBytes = 0;
+  let recorded = false;
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+
+  Reflect.set(
+    res,
+    "write",
+    function wrappedWrite(
+      chunk: unknown,
+      encodingOrCb?:
+        | BufferEncoding
+        | ((error: Error | null | undefined) => void),
+      cb?: (error: Error | null | undefined) => void,
+    ): boolean {
+      txBytes += measureChunkBytes(chunk, encodingOrCb);
+      if (typeof encodingOrCb === "function") {
+        return origWrite(chunk, encodingOrCb);
+      }
+      if (encodingOrCb !== undefined && cb !== undefined) {
+        return origWrite(chunk, encodingOrCb, cb);
+      }
+      if (encodingOrCb !== undefined) {
+        return origWrite(chunk, encodingOrCb);
+      }
+      return origWrite(chunk);
+    },
+  );
+
+  Reflect.set(
+    res,
+    "end",
+    function wrappedEnd(
+      this: Response,
+      chunkOrCb?: unknown,
+      encodingOrCb?: BufferEncoding | (() => void),
+      cb?: () => void,
+    ): Response {
+      if (typeof chunkOrCb === "function") {
+        return origEnd(() => {
+          Reflect.apply(chunkOrCb, this, []);
+        });
+      }
+      txBytes += measureChunkBytes(chunkOrCb, encodingOrCb);
+      if (typeof encodingOrCb === "function") {
+        return origEnd(chunkOrCb, encodingOrCb);
+      }
+      if (encodingOrCb !== undefined && cb !== undefined) {
+        return origEnd(chunkOrCb, encodingOrCb, cb);
+      }
+      if (encodingOrCb !== undefined) {
+        return origEnd(chunkOrCb, encodingOrCb);
+      }
+      return origEnd(chunkOrCb);
+    },
+  );
+
+  res.on("finish", () => {
+    if (recorded) return;
+    recorded = true;
+    const endBytesRead = req.socket?.bytesRead ?? startBytesRead;
+    const socketDelta = Math.max(0, endBytesRead - startBytesRead);
+    const rxBytes = Math.max(socketDelta, headerContentLength);
+    metrics.recordHttpTraffic(rxBytes, txBytes);
+    if (res.statusCode >= 400) {
+      metrics.recordHttpError(res.statusCode);
+    }
+  });
+}
+
+/** Configure Express trust proxy, security headers, CORS, and rate limits (JSON body parsing mounts later via configureJsonBodyParser). */
 export function configureBaseHttpMiddleware(state: HttpTransportState): void {
   const app = state.app;
   if (!app) return;
@@ -46,12 +153,10 @@ export function configureBaseHttpMiddleware(state: HttpTransportState): void {
 
   setupSecurityHeaders(state);
 
-  app.use((_req, res, next) => {
-    res.on("finish", () => {
-      if (res.statusCode >= 400) {
-        metrics.recordHttpError(res.statusCode);
-      }
-    });
+  // [INVARIANT] Non-destructive RX/TX & HTTP error telemetry sits ahead of Host/Auth/RateLimit
+  // without attaching `req.on("data")` listeners that would consume `express.json()` streams.
+  app.use((req, res, next) => {
+    installHttpTelemetryHooks(req, res);
     next();
   });
 

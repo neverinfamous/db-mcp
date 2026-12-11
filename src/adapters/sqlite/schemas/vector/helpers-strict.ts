@@ -1,7 +1,7 @@
 /**
  * Shared Strict Input Validation & Alias Cleanup Helpers for Vector Schemas
  *
- * Reusable across vector Parts 1-6 to:
+ * Shared across vector schemas to:
  * - Reject non-plain JS objects (`Date`, `RegExp`, `Error`, `URL`, custom class instances),
  *   functions, symbols, `Symbol` own keys, own `"__proto__"` properties, and dirty
  *   `Array`/`Set`/`Map`/`TypedArray` containers with extra own properties.
@@ -13,6 +13,7 @@
  */
 
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { resolveAliasesMoved } from "../../types.js";
 import { isMapInstance } from "./helpers-coercion.js";
 import { applyVectorTableScope } from "./helpers-id-meta.js";
@@ -40,7 +41,7 @@ export const INVALID_VECTOR_INPUT = Symbol("INVALID_VECTOR_INPUT");
 
 /**
  * Canonical + alias field names where TypedArray / `Buffer` / `DataView` /
- * `ArrayBuffer` values are intentionally coerced across vector Parts 1-6.
+ * `ArrayBuffer` values are intentionally coerced across vector schemas.
  */
 export const VECTOR_BINARY_VALUE_KEYS: ReadonlySet<string> = new Set([
   // Vector fields
@@ -159,9 +160,10 @@ function hasInvalidVectorContainer(
     return false;
   }
   if (!isPlainZeroArgObject(val) || hasUnsafePlainObjectKeys(val)) return true;
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
-      hasInvalidVectorInputValue(v, {
+      hasInvalidVectorInputValue(val[k], {
         allowedBinaryKeys,
         allowBinaryAtCurrentNode: allowBinaryHere || allowedBinaryKeys.has(k),
         insideMetadata: insideMetadata || VECTOR_METADATA_CONTAINER_KEYS.has(k),
@@ -239,26 +241,27 @@ export function cleanupStrictVectorRecord(
   if (!isPlainZeroArgObject(val)) {
     return val;
   }
-  const out = Object.fromEntries(Object.entries(val));
-  for (const [alias, canonical] of Object.entries(aliasMap)) {
-    if (alias !== canonical && alias in out && out[alias] === undefined) {
-      Reflect.deleteProperty(out, alias);
+  const out: Record<string, unknown> = {};
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    const v = val[k];
+    if (v === undefined && Object.hasOwn(aliasMap, k) && aliasMap[k] !== k) {
+      continue;
     }
-  }
-  if (
-    "schema" in out &&
-    (typeof out["schema"] === "string" ||
-      out["schema"] === null ||
-      out["schema"] === undefined)
-  ) {
-    Reflect.deleteProperty(out, "schema");
+    if (
+      k === "schema" &&
+      (typeof v === "string" || v === null || v === undefined)
+    ) {
+      continue;
+    }
+    setSafeOwnProp(out, k, v);
   }
   return out;
 }
 
 /**
  * Run strict pre-validation, alias movement, tuple/Map unwrapping, table scoping,
- * and post-unwrap strict validation for vector Part 1-6 schemas.
+ * and post-unwrap strict validation for vector schemas.
  */
 export function preprocessStrictVectorParams(
   val: unknown,
@@ -277,6 +280,10 @@ export function preprocessStrictVectorParams(
   // resolveAliases/Object.fromEntries can drop Symbol keys, extra container
   // properties, or `__proto__` assignments.
   const candidate = tryParseJsonString(val);
+  const allowTupleBinary =
+    Array.isArray(candidate) ||
+    isVectorSetInstance(candidate) ||
+    isMapInstance(candidate);
   if (
     isVectorTypedArrayOrBinary(candidate) ||
     hasBlankCanonicalOverride(candidate, options.aliasMap) ||
@@ -284,7 +291,7 @@ export function preprocessStrictVectorParams(
       candidate !== null &&
       hasInvalidVectorInputValue(candidate, {
         allowedBinaryKeys,
-        allowTupleBinary: true,
+        allowTupleBinary,
       }))
   ) {
     return INVALID_VECTOR_INPUT;
@@ -292,30 +299,38 @@ export function preprocessStrictVectorParams(
 
   const movedInitial = resolveAliasesMoved(candidate, options.aliasMap);
   const unwrapped = options.unwrap(movedInitial);
-  if (hasBlankCanonicalOverride(unwrapped, options.aliasMap)) {
+  const unwrapChanged = unwrapped !== movedInitial;
+  if (unwrapChanged && hasBlankCanonicalOverride(unwrapped, options.aliasMap)) {
     return INVALID_VECTOR_INPUT;
   }
-  const movedAfter = resolveAliasesMoved(unwrapped, options.aliasMap);
+  const movedAfter = unwrapChanged
+    ? resolveAliasesMoved(unwrapped, options.aliasMap)
+    : movedInitial;
 
-  // [INVARIANT] Validate unwrapped object (catches positional tuples placing a
-  // TypedArray into `tableName` as well as JSON-stringified `"__proto__"` keys).
+  // [INVARIANT] Validate unwrapped object when unwrap transformed the structure
+  // (catches positional tuples placing a TypedArray into `tableName`).
   if (
-    isVectorTypedArrayOrBinary(movedAfter) ||
-    (typeof movedAfter === "object" &&
-      movedAfter !== null &&
-      hasInvalidVectorInputValue(movedAfter, { allowedBinaryKeys }))
+    unwrapChanged &&
+    (isVectorTypedArrayOrBinary(movedAfter) ||
+      (typeof movedAfter === "object" &&
+        movedAfter !== null &&
+        hasInvalidVectorInputValue(movedAfter, { allowedBinaryKeys })))
   ) {
     return INVALID_VECTOR_INPUT;
   }
 
   const isCodeMode = options.isCodeMode ?? true;
   const scoped = applyVectorTableScope(movedAfter, isCodeMode);
-  const movedFinal = resolveAliasesMoved(scoped, options.aliasMap);
+  const scopeChanged = scoped !== movedAfter;
+  const movedFinal = scopeChanged
+    ? resolveAliasesMoved(scoped, options.aliasMap)
+    : movedAfter;
   if (
-    isVectorTypedArrayOrBinary(movedFinal) ||
-    (typeof movedFinal === "object" &&
-      movedFinal !== null &&
-      hasInvalidVectorInputValue(movedFinal, { allowedBinaryKeys }))
+    scopeChanged &&
+    (isVectorTypedArrayOrBinary(movedFinal) ||
+      (typeof movedFinal === "object" &&
+        movedFinal !== null &&
+        hasInvalidVectorInputValue(movedFinal, { allowedBinaryKeys })))
   ) {
     return INVALID_VECTOR_INPUT;
   }

@@ -111,8 +111,7 @@ export async function setupOAuth(
 
     logger.info("OAuth 2.1 setup complete", { code: "HTTP_OAUTH_READY" });
   } catch (error: unknown) {
-    // F-2: If discovery fails, only proceed if explicit JWKS URI is provided.
-    // Never silently accept mismatched metadata — fail closed.
+    // [INVARIANT]: If discovery fails, proceed only with explicit JWKS URI and issuer; otherwise fail closed.
     if (!state.config.oauth.jwksUri || !state.config.oauth.issuer) {
       logger.error(
         "OAuth discovery failed and explicit jwksUri/issuer were not provided. Hard failing to prevent spoofed token acceptance.",

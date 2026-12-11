@@ -4,6 +4,7 @@
  * Input validation, rate limiting, and audit logging for code execution.
  */
 
+import { metrics } from "../observability/metrics.js";
 import { logger } from "../utils/logger/index.js";
 import {
   DEFAULT_SECURITY_CONFIG,
@@ -20,6 +21,11 @@ import {
   sanitizeCodeModeResultCore,
 } from "./security-sanitize.js";
 import {
+  compileBlockedPattern,
+  findFirstBlockedPattern,
+  type CompiledBlockedPattern,
+} from "./security-patterns.js";
+import {
   checkRedisRateLimitCount,
   connectCodeModeRedisClient,
   toRedactedError,
@@ -35,6 +41,7 @@ const NON_ASCII_RE = /[\u0080-\uffff]/;
  */
 export class CodeModeSecurityManager {
   private readonly config: SecurityConfig;
+  private readonly compiledBlockedPatterns: CompiledBlockedPattern[];
   private readonly redisUrl: string | undefined;
   private readonly rateLimitMap = new Map<string, { count: number; resetTime: number }>();
   private readonly validationCache = new Map<string, ValidationResult>();
@@ -48,6 +55,9 @@ export class CodeModeSecurityManager {
 
   constructor(config?: Partial<SecurityConfig>) {
     this.config = { ...DEFAULT_SECURITY_CONFIG, ...config };
+    this.compiledBlockedPatterns = this.config.blockedPatterns.map(
+      compileBlockedPattern,
+    );
     const redisUrl = process.env["REDIS_URL"];
     this.redisUrl = redisUrl !== undefined && redisUrl !== "" ? redisUrl : undefined;
     if (
@@ -121,9 +131,13 @@ export class CodeModeSecurityManager {
       return { valid: false, errors };
     }
 
-    if (Buffer.byteLength(code, "utf8") > this.config.maxCodeLength) {
+    const maxLen = this.config.maxCodeLength;
+    if (
+      code.length > maxLen ||
+      (code.length * 3 > maxLen && Buffer.byteLength(code, "utf8") > maxLen)
+    ) {
       errors.push(
-        `Code exceeds maximum length of ${String(this.config.maxCodeLength)} bytes`,
+        `Code exceeds maximum length of ${String(maxLen)} bytes`,
       );
       return { valid: false, errors };
     }
@@ -151,23 +165,12 @@ export class CodeModeSecurityManager {
       ? code.normalize("NFKC")
       : code;
     const strippedCode = stripJsComments(normalizedCode);
-    const hasBracket = strippedCode.includes("[");
-    const hasDot = strippedCode.includes(".");
-
-    for (const pattern of this.config.blockedPatterns) {
-      if (!hasBracket && pattern.source.includes("\\[")) continue;
-      if (
-        !hasDot &&
-        pattern.source.includes("\\.") &&
-        !pattern.source.includes("[") &&
-        !pattern.source.includes("(?<!")
-      ) {
-        continue;
-      }
-      if (pattern.test(strippedCode)) {
-        errors.push(`Blocked pattern detected: ${pattern.source}`);
-        break;
-      }
+    const matchedPattern = findFirstBlockedPattern(
+      strippedCode,
+      this.compiledBlockedPatterns,
+    );
+    if (matchedPattern !== undefined) {
+      errors.push(`Blocked pattern detected: ${matchedPattern.source}`);
     }
 
     const result: ValidationResult = {
@@ -196,17 +199,24 @@ export class CodeModeSecurityManager {
     this.maybeRetryRedis();
     if (this.redisClient?.isOpen) {
       try {
-        return await checkRedisRateLimitCount(
+        const allowed = await checkRedisRateLimitCount(
           this.redisClient,
           clientId,
           this.config.maxExecutionsPerMinute,
         );
+        if (!allowed) {
+          metrics.recordRedisRateLimitExceeded();
+        }
+        return allowed;
       } catch (err: unknown) {
+        metrics.recordRedisFallbackToMemory();
         logger.error("Redis rate limit error, falling back to memory", {
           module: "CODEMODE",
           error: toRedactedError(err),
         });
       }
+    } else if (this.redisUrl !== undefined) {
+      metrics.recordRedisFallbackToMemory();
     }
 
     const now = Date.now();
@@ -235,6 +245,9 @@ export class CodeModeSecurityManager {
     }
 
     if (existing.count >= this.config.maxExecutionsPerMinute) {
+      if (this.redisUrl !== undefined) {
+        metrics.recordRedisRateLimitExceeded();
+      }
       // Move to end of map to maintain LRU order even when rate limited
       this.rateLimitMap.delete(clientId);
       this.rateLimitMap.set(clientId, existing);
@@ -287,12 +300,14 @@ export class CodeModeSecurityManager {
   sanitizeResultWithMeta(
     result: unknown,
     skipPreStringify = false,
+    rawResultBytes?: number,
   ): { result: unknown; serializedBytes?: number } {
     return sanitizeCodeModeResultCore(
       result,
       this.config.maxResultSize,
       skipPreStringify,
       true,
+      rawResultBytes,
     );
   }
 
@@ -394,10 +409,18 @@ export class CodeModeSecurityManager {
   }
 
   /**
+   * Configured per-minute execution rate limit.
+   */
+  getMaxExecutionsPerMinute(): number {
+    return this.config.maxExecutionsPerMinute;
+  }
+
+  /**
    * Release rate-limit cleanup timer and any open Redis connection.
    */
   async close(): Promise<void> {
     this.closed = true;
+    metrics.setRedisConnected("codemode", false);
     if (this.cleanupTimer !== null) {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;

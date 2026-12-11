@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildValidatedPreprocessSchema } from "../../../../utils/zod-helpers.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 import {
   parseTableReference,
@@ -59,10 +60,12 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
       obj["name"] = obj["tableName"];
     }
   }
-  if (typeof obj["table"] === "string") delete obj["table"];
-  if (typeof obj["tableName"] === "string") delete obj["tableName"];
-  if (typeof obj["success"] === "boolean") delete obj["success"];
-  if (typeof obj["type"] === "string") delete obj["type"];
+  const skipTable = typeof obj["table"] === "string";
+  const skipTableName = typeof obj["tableName"] === "string";
+  const skipSuccess = typeof obj["success"] === "boolean";
+  const skipType = typeof obj["type"] === "string";
+  const skipStrict = typeof obj["strict"] === "boolean";
+  const skipWithoutRowid = typeof obj["withoutRowid"] === "boolean";
   if (isFromDescribeOrList && typeof obj["name"] === "string") {
     const trimmed = obj["name"].trim();
     const unquoted = unquoteIdentifier(trimmed);
@@ -75,9 +78,22 @@ export const normalizeSnapshotTable = (val: unknown): unknown => {
       }
     }
   }
-  if (typeof obj["strict"] === "boolean") delete obj["strict"];
-  if (typeof obj["withoutRowid"] === "boolean") delete obj["withoutRowid"];
-  return obj;
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (
+      (k === "table" && skipTable) ||
+      (k === "tableName" && skipTableName) ||
+      (k === "success" && skipSuccess) ||
+      (k === "type" && skipType) ||
+      (k === "strict" && skipStrict) ||
+      (k === "withoutRowid" && skipWithoutRowid)
+    ) {
+      continue;
+    }
+    setSafeOwnProp(out, k, obj[k]);
+  }
+  return out;
 };
 
 export const normalizeSnapshotView = (val: unknown): unknown => {
@@ -102,10 +118,15 @@ export const normalizeSnapshotView = (val: unknown): unknown => {
       }
     }
   }
-  if (typeof obj["type"] === "string") delete obj["type"];
-  if (Array.isArray(obj["columns"])) delete obj["columns"];
-  if (obj["sql"] === null) obj["sql"] = "";
-  return obj;
+  const skipType = typeof obj["type"] === "string";
+  const skipCols = Array.isArray(obj["columns"]);
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if ((k === "type" && skipType) || (k === "columns" && skipCols)) continue;
+    setSafeOwnProp(out, k, k === "sql" && obj[k] === null ? "" : obj[k]);
+  }
+  return out;
 };
 
 export const normalizeSnapshotIndex = (val: unknown): unknown => {
@@ -125,13 +146,25 @@ export const normalizeSnapshotIndex = (val: unknown): unknown => {
   if (obj["table"] === undefined && typeof obj["tableName"] === "string") {
     obj["table"] = obj["tableName"];
   }
-  if (typeof obj["tableName"] === "string") delete obj["tableName"];
-  if (typeof obj["partial"] === "boolean") delete obj["partial"];
-  if (Array.isArray(obj["columns"])) delete obj["columns"];
-  if (obj["sql"] === null || (obj["sql"] === undefined && hasIndexMetadata)) {
-    obj["sql"] = "";
+  const skipTableName = typeof obj["tableName"] === "string";
+  const skipPartial = typeof obj["partial"] === "boolean";
+  const skipCols = Array.isArray(obj["columns"]);
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (
+      (k === "tableName" && skipTableName) ||
+      (k === "partial" && skipPartial) ||
+      (k === "columns" && skipCols)
+    ) {
+      continue;
+    }
+    setSafeOwnProp(out, k, obj[k]);
   }
-  return obj;
+  if (out["sql"] === null || (out["sql"] === undefined && hasIndexMetadata)) {
+    out["sql"] = "";
+  }
+  return out;
 };
 
 export const normalizeSnapshotTrigger = (val: unknown): unknown => {
@@ -151,14 +184,30 @@ export const normalizeSnapshotTrigger = (val: unknown): unknown => {
   if (obj["table"] === undefined && typeof obj["tableName"] === "string") {
     obj["table"] = obj["tableName"];
   }
-  if (typeof obj["tableName"] === "string") delete obj["tableName"];
-  if (typeof obj["timing"] === "string") delete obj["timing"];
-  if (typeof obj["event"] === "string") delete obj["event"];
-  if (obj["sql"] === null || (obj["sql"] === undefined && hasTriggerMetadata)) {
-    obj["sql"] = "";
+  const skipTableName = typeof obj["tableName"] === "string";
+  const skipTiming = typeof obj["timing"] === "string";
+  const skipEvent = typeof obj["event"] === "string";
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (
+      (k === "tableName" && skipTableName) ||
+      (k === "timing" && skipTiming) ||
+      (k === "event" && skipEvent)
+    ) {
+      continue;
+    }
+    setSafeOwnProp(out, k, obj[k]);
   }
-  return obj;
+  if (out["sql"] === null || (out["sql"] === undefined && hasTriggerMetadata)) {
+    out["sql"] = "";
+  }
+  return out;
 };
+
+export const NonEmptySnapshotNameSchema = z
+  .string()
+  .refine((val) => val.trim().length > 0, "Name cannot be empty");
 
 export const SchemaSnapshotShape = z
   .object({
@@ -170,7 +219,7 @@ export const SchemaSnapshotShape = z
             normalizeSnapshotTable,
             z
               .object({
-                name: z.string(),
+                name: NonEmptySnapshotNameSchema,
                 columnCount: z.preprocess(
                   coerceOptionalCount,
                   z.number().optional(),
@@ -186,7 +235,7 @@ export const SchemaSnapshotShape = z
                       z.preprocess(
                         normalizeSnapshotColumn,
                         z.object({
-                          name: z.string(),
+                          name: NonEmptySnapshotNameSchema,
                           type: z.string().optional().default("UNKNOWN"),
                           nullable: z.preprocess(
                             coerceBoolean,
@@ -214,7 +263,7 @@ export const SchemaSnapshotShape = z
         .array(
           z.preprocess(
             normalizeSnapshotView,
-            z.object({ name: z.string(), sql: z.string() }).strict(),
+            z.object({ name: NonEmptySnapshotNameSchema, sql: z.string() }).strict(),
           ),
         )
         .optional(),
@@ -227,8 +276,8 @@ export const SchemaSnapshotShape = z
             normalizeSnapshotIndex,
             z
               .object({
-                name: z.string(),
-                table: z.string(),
+                name: NonEmptySnapshotNameSchema,
+                table: NonEmptySnapshotNameSchema,
                 unique: z.preprocess(
                   coerceBoolean,
                   z.boolean().optional().default(false),
@@ -248,8 +297,8 @@ export const SchemaSnapshotShape = z
             normalizeSnapshotTrigger,
             z
               .object({
-                name: z.string(),
-                table: z.string(),
+                name: NonEmptySnapshotNameSchema,
+                table: NonEmptySnapshotNameSchema,
                 sql: z.string(),
               })
               .strict(),

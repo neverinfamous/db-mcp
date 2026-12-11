@@ -5,6 +5,7 @@ import { logger } from "../utils/logger/index.js";
 import { getAuthContext } from "../auth/auth-context.js";
 import { hasReadScope } from "../auth/scopes/index.js";
 import { InsufficientScopeError } from "../auth/errors.js";
+import { parseTableReference } from "../utils/index.js";
 
 const MAX_SUBSCRIPTIONS_PER_SESSION = 100;
 const MAX_TOTAL_SUBSCRIPTIONS = 2000;
@@ -17,6 +18,64 @@ function hasControlCharacters(value: string): boolean {
     }
   }
   return false;
+}
+
+function isBlockedSubscriptionRef(schema: string, table: string): boolean {
+  const lowerSchema = schema.toLowerCase();
+  const lowerTable = table.toLowerCase();
+  return (
+    lowerSchema === "temp" ||
+    lowerTable === "" ||
+    lowerTable === "*" ||
+    lowerTable.startsWith("sqlite_") ||
+    lowerTable.startsWith("_mcp_")
+  );
+}
+
+function isValidSubscribableTableUri(uri: string): boolean {
+  const match = /^sqlite:\/\/table\/([^/]+)\/schema$/.exec(uri);
+  if (!match?.[1]) {
+    return false;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(match[1]);
+  } catch {
+    return false;
+  }
+  if (hasControlCharacters(decoded)) {
+    return false;
+  }
+  const trimmed = decoded.trim();
+  if (
+    trimmed === "" ||
+    trimmed === "*" ||
+    trimmed === ".." ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\")
+  ) {
+    return false;
+  }
+  const parsed = parseTableReference(trimmed);
+  const schema = parsed.schema?.trim() ?? "main";
+  const table = parsed.table.trim();
+  if (isBlockedSubscriptionRef(schema, table)) {
+    return false;
+  }
+  if (parsed.schema === undefined && table.includes(".")) {
+    const inner = parseTableReference(table);
+    const innerSchema = inner.schema?.trim();
+    const innerTable = inner.table.trim();
+    if (
+      innerSchema !== undefined &&
+      innerSchema !== "" &&
+      innerTable !== "" &&
+      isBlockedSubscriptionRef(innerSchema, innerTable)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** [BOUNDARY] SDK v2 handler context: `sessionId` plus `http.req.headers` (web `Headers` or plain record). */
@@ -88,7 +147,7 @@ export class SubscriptionManager {
           throw new ValidationError("Resource subscriptions are not supported in stateless HTTP mode");
         }
         const uri = request.params.uri;
-        if (Buffer.byteLength(uri, "utf8") > 512) {
+        if (uri.length > 512 || Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
         }
         if (hasControlCharacters(uri)) {
@@ -96,12 +155,12 @@ export class SubscriptionManager {
         }
         const sessionId = resolveSubscriptionSessionId(extra, config);
 
-        // Allow subscriptions to schema, tables, health, and dynamic table schema URIs
+        // Allow subscriptions to schema, tables, health, and validated dynamic table schema URIs
         if (
           !["sqlite://schema", "sqlite://tables", "sqlite://health"].includes(
             uri,
           ) &&
-          !/^sqlite:\/\/table\/[^/]+\/schema$/.test(uri)
+          !isValidSubscribableTableUri(uri)
         ) {
           throw new ValidationError("Resource URI is not subscribable");
         }
@@ -123,7 +182,7 @@ export class SubscriptionManager {
           throw new ValidationError("Resource subscriptions are not supported in stateless HTTP mode");
         }
         const uri = request.params.uri;
-        if (Buffer.byteLength(uri, "utf8") > 512) {
+        if (uri.length > 512 || Buffer.byteLength(uri, "utf8") > 512) {
           throw new ValidationError("Subscription resource URI exceeds maximum length");
         }
         if (hasControlCharacters(uri)) {

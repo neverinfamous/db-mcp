@@ -4,6 +4,7 @@
  * Shared guards, condition/whereClause polymorphism, and method alias defaults.
  */
 
+import { isMap, isSet } from "node:util/types";
 import {
   applyConditionPolymorphism,
   isBinaryOrDateValue,
@@ -39,21 +40,11 @@ export {
 export function isMapLikeValue(
   val: unknown,
 ): val is ReadonlyMap<unknown, unknown> {
-  return (
-    val !== null &&
-    typeof val === "object" &&
-    (val instanceof Map ||
-      Object.prototype.toString.call(val) === "[object Map]")
-  );
+  return val instanceof Map || isMap(val);
 }
 
 export function isSetLikeValue(val: unknown): val is ReadonlySet<unknown> {
-  return (
-    val !== null &&
-    typeof val === "object" &&
-    (val instanceof Set ||
-      Object.prototype.toString.call(val) === "[object Set]")
-  );
+  return val instanceof Set || isSet(val);
 }
 
 export function isUnknownArray(val: unknown): val is unknown[] {
@@ -272,10 +263,36 @@ const hasAllEmptyCaseModeKeys = (target: Record<string, unknown>): boolean =>
       (typeof target[k] === "string" && target[k].trim() === ""),
   );
 
+const ALIAS_DEFAULT_METHODS: ReadonlySet<string> = new Set([
+  "lead",
+  "windowLead",
+  "lag",
+  "windowLag",
+  "lagLead",
+  "windowLagLead",
+  "denseRank",
+  "windowDenseRank",
+  "percentRank",
+  "windowPercentRank",
+  "cumeDist",
+  "windowCumeDist",
+  "upper",
+  "uppercase",
+  "toUpper",
+  "toUpperCase",
+  "lower",
+  "lowercase",
+  "toLower",
+  "toLowerCase",
+]);
+
 export function applyMethodAliasDefaults(
   methodName: string,
   target: Record<string, unknown>,
 ): void {
+  if (!ALIAS_DEFAULT_METHODS.has(methodName)) {
+    return;
+  }
   if (
     (methodName === "lead" ||
       methodName === "windowLead" ||

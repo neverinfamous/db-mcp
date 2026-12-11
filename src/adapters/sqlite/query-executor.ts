@@ -6,6 +6,12 @@
  */
 
 import type { Database, Statement } from "sql.js";
+import {
+  acquireWasmStatement,
+  clearWasmStatementCache,
+  readCachedLastInsertId,
+  releaseWasmStatement,
+} from "./wasm-stmt-cache.js";
 import type { QueryResult, ColumnInfo } from "../../types/index.js";
 import {
   DbMcpError,
@@ -19,7 +25,7 @@ import { ErrorCategory } from "../../utils/errors/categories.js";
 import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
 import {
-  normalizeSqliteParams,
+  normalizeSingleParamValue,
   setSafeOwnProp,
 } from "../sqlite-helpers.js";
 import { redactString } from "../../utils/redaction.js";
@@ -27,6 +33,7 @@ import { isRecord } from "../../utils/type-guards.js";
 
 const RETURNING_REGEX = /\bRETURNING\b/i;
 const INSERT_REGEX = /^\s*INSERT\s/i;
+const DDL_CLEAR_REGEX = /^\s*(?:CREATE|ALTER|DROP|VACUUM|ATTACH|DETACH)\b/i;
 
 const log = createModuleLogger("SQLITE");
 
@@ -182,28 +189,53 @@ function toSqlJsValue(val: unknown): SqlJsValue {
   return "";
 }
 
+function normalizeAndConvertToSqlJs(p: unknown): SqlJsValue {
+  if (p === null || p === undefined) return null;
+  if (typeof p === "string") return p;
+  if (typeof p === "boolean") return p ? 1 : 0;
+  if (typeof p === "number") {
+    return toSqlJsValue(normalizeSingleParamValue(p));
+  }
+  if (typeof p === "bigint") {
+    return toSqlJsValue(normalizeSingleParamValue(p));
+  }
+  if (p instanceof Uint8Array) return p;
+  return toSqlJsValue(normalizeSingleParamValue(p));
+}
+
 function toSqlJsParams(
   params?: unknown[] | Record<string, unknown>,
 ): SqlJsParams {
-  const normalized = normalizeSqliteParams(params);
-  if (normalized === undefined) return undefined;
-  if (Array.isArray(normalized)) {
-    return normalized.map(toSqlJsValue);
+  if (params === undefined) return undefined;
+  if (Array.isArray(params)) {
+    const out: SqlJsValue[] = new Array<SqlJsValue>(params.length);
+    for (let i = 0; i < params.length; i++) {
+      out[i] = normalizeAndConvertToSqlJs(params[i]);
+    }
+    return out;
   }
-  if (isRecord(normalized)) {
+  if (isRecord(params)) {
     const out: Record<string, SqlJsValue> = {};
-    for (const k in normalized) {
-      if (!Object.hasOwn(normalized, k)) continue;
-      const sqlVal = toSqlJsValue(normalized[k]);
-      if (k === "__proto__") {
-        Object.defineProperty(out, "__proto__", {
-          value: sqlVal,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      } else {
-        out[k] = sqlVal;
+    for (const k in params) {
+      if (!Object.hasOwn(params, k)) continue;
+      const converted = normalizeAndConvertToSqlJs(params[k]);
+      setSafeOwnProp(out, k, converted);
+      // sql.js requires :, @, or $ prefixes on bound object keys, unlike better-sqlite3
+      if (
+        k.length > 0 &&
+        !k.startsWith(":") &&
+        !k.startsWith("@") &&
+        !k.startsWith("$")
+      ) {
+        if (!Object.hasOwn(params, `:${k}`)) {
+          setSafeOwnProp(out, `:${k}`, converted);
+        }
+        if (!Object.hasOwn(params, `@${k}`)) {
+          setSafeOwnProp(out, `@${k}`, converted);
+        }
+        if (!Object.hasOwn(params, `$${k}`)) {
+          setSafeOwnProp(out, `$${k}`, converted);
+        }
       }
     }
     return out;
@@ -220,7 +252,13 @@ function buildRowFromValues(
     const col = cols[j];
     if (col === undefined) continue;
     const val = values[j];
-    setSafeOwnProp(rowObj, col, val instanceof Uint8Array ? Buffer.from(val) : val);
+    setSafeOwnProp(
+      rowObj,
+      col,
+      val instanceof Uint8Array
+        ? Buffer.from(val.buffer, val.byteOffset, val.byteLength)
+        : val,
+    );
   }
   return rowObj;
 }
@@ -241,18 +279,11 @@ function collectStatementRows(
 }
 
 function readLastInsertId(db: Database): number | undefined {
-  try {
-    const rowidResult = db.exec("SELECT last_insert_rowid()");
-    const firstRow = rowidResult[0]?.values[0];
-    return firstRow ? Number(firstRow[0]) : undefined;
-  } catch {
-    return undefined;
-  }
+  return readCachedLastInsertId(db);
 }
 
 /**
  * Convert sql.js query results to row objects.
- * Shared between executeRead and executeGeneral to eliminate duplication.
  */
 export function rowsFromSqlJsResult(result: {
   columns: string[];
@@ -281,7 +312,8 @@ export function executeRead(
 
   try {
     const normalizedParams = toSqlJsParams(params);
-    const stmt = db.prepare(sql, normalizedParams);
+    const { stmt, cached } = acquireWasmStatement(db, sql, normalizedParams);
+    let threw = false;
 
     try {
       if (!stmt.step()) {
@@ -306,8 +338,11 @@ export function executeRead(
         columns,
         executionTimeMs: Date.now() - start,
       });
+    } catch (err) {
+      threw = true;
+      throw err;
     } finally {
-      stmt.free();
+      releaseWasmStatement(db, sql, stmt, cached, threw);
     }
   } catch (error: unknown) {
     translateSqliteError(error, sql, "Query execution");
@@ -330,7 +365,8 @@ export function executeWrite(
     const normalizedParams = toSqlJsParams(params);
     let rows: Record<string, unknown>[] = [];
     let lastInsertId: number | undefined;
-    const stmt = db.prepare(sql, normalizedParams);
+    const { stmt, cached } = acquireWasmStatement(db, sql, normalizedParams);
+    let threw = false;
 
     try {
       const hasReturning = RETURNING_REGEX.test(sql);
@@ -345,8 +381,14 @@ export function executeWrite(
       if (!hasReturning && INSERT_REGEX.test(sql)) {
         lastInsertId = readLastInsertId(db);
       }
+    } catch (err) {
+      threw = true;
+      throw err;
     } finally {
-      stmt.free();
+      releaseWasmStatement(db, sql, stmt, cached, threw);
+      if (DDL_CLEAR_REGEX.test(sql)) {
+        clearWasmStatementCache(db);
+      }
     }
 
     const changes = db.getRowsModified();

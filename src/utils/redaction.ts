@@ -2,10 +2,10 @@ import { isUint8Array } from "node:util/types";
 import { isRecord } from "./type-guards.js";
 
 const TOKEN_PREFIX_SOURCE =
-  String.raw`(?:(?:sk-|Bearer\s+|ghp_|gho_|ghu_|ghs_|xox[bps]-|AKIA|sk-ant-api[a-zA-Z0-9_-]+|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,}|(?:SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,})[^\s'",;)}\]]*)`;
+  String.raw`(?:(?:sk-|Bearer\s+|ghp_|gho_|ghu_|ghs_|xox[bps]-|AKIA|sk_live_[a-zA-Z0-9_]+|rk_live_[a-zA-Z0-9_]+|hvs\.[a-zA-Z0-9_-]+)[^\s'",;)}\]]{2,}|(?:SG\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+|npm_[a-zA-Z0-9]{30,}|dpl_[a-zA-Z0-9]{30,})[^\s'",;)}\]]*)`;
 
 const KEY_VALUE_SOURCE =
-  String.raw`["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|credential|authorization|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s'",;)}\]]+)`;
+  String.raw`["']?(?:--)?(?:(?<!unrecognized\s+)token|password|passwd|secret|passphrase|credential|authorization|api[_-]?key|(?:db[_-]?)?encryption[_-]?key|private[_-]?key|auth[_-]?key|cipher[_-]?key|hexkey|(?:hex)?rekey|pragma\s+(?:key|rekey|hexkey|hexrekey)|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|AZURE_[A-Z_]*|database[_-]?url)["']?\s*[:=]\s*(?:"[^"\r\n]+(?:"|(?=[\r\n])|$)|'[^'\r\n]+(?:'|(?=[\r\n])|$)|[^\s'",;)}\]]+)`;
 
 export const SENSITIVE_KEY_PATTERN = new RegExp(
   `(?:${TOKEN_PREFIX_SOURCE}|${KEY_VALUE_SOURCE})`,
@@ -189,6 +189,11 @@ export function redactRecord(
     const record: Record<string, unknown> = isRecord(obj) ? obj : {};
     for (const key in record) {
       if (!Object.hasOwn(record, key)) continue;
+      if (budget.remaining <= 0) {
+        redacted["__truncated__"] = "[REDACTED_BUDGET]";
+        break;
+      }
+      budget.remaining -= 1;
       const value: unknown = record[key];
       const safeValue = SENSITIVE_KEY_REGEX.test(key)
         ? "[REDACTED]"
@@ -235,6 +240,9 @@ export function redactObject(
     if (typeof obj === "string") {
       return redactString(obj);
     }
+    if (typeof obj === "bigint") {
+      return obj.toString();
+    }
     return typeof obj === "object" ? "[REDACTED_DEPTH]" : obj;
   }
 
@@ -269,9 +277,15 @@ export function redactObject(
   if (Array.isArray(obj)) {
     seen.add(obj);
     try {
-      return obj.map((item: unknown) =>
-        redactObject(item, depth + 1, maxDepth, seen, budget),
-      );
+      const out: unknown[] = [];
+      for (const item of obj) {
+        if (budget.remaining <= 0) {
+          out.push("[REDACTED_BUDGET]");
+          break;
+        }
+        out.push(redactObject(item, depth + 1, maxDepth, seen, budget));
+      }
+      return out;
     } finally {
       seen.delete(obj);
     }

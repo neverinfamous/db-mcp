@@ -1,7 +1,5 @@
 /**
  * Pragma Settings Intent Resolution
- *
- * Extracted from `pragma-settings.ts` to keep modules concise and <= 450 lines.
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";

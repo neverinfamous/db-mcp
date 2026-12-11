@@ -283,7 +283,7 @@ function coerceWhereClauseToConditions(
       normalized["conditions"] = parsed;
     } else {
       normalized["whereClause"] = normalized["conditions"];
-      delete normalized["conditions"];
+      normalized["conditions"] = undefined;
     }
     return;
   }
@@ -296,7 +296,7 @@ function coerceWhereClauseToConditions(
     isMapInstance(wc)
   ) {
     normalized["conditions"] = wc;
-    delete normalized["whereClause"];
+    normalized["whereClause"] = undefined;
     return;
   }
   if (typeof wc !== "string" || normalized["conditions"] !== undefined) {
@@ -310,7 +310,7 @@ function coerceWhereClauseToConditions(
     const parsed = parseJsonConditionString(trimmedWhere);
     if (parsed !== undefined) {
       normalized["conditions"] = parsed;
-      delete normalized["whereClause"];
+      normalized["whereClause"] = undefined;
     }
   }
 }

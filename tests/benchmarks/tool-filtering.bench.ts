@@ -10,6 +10,7 @@ import { test, beforeAll } from "vitest";
 import {
   parseToolFilter,
   isToolEnabled,
+  filterTools,
   getAllToolNames,
   getToolGroup,
   getFilterSummary,
@@ -66,12 +67,16 @@ test("Lookup Operations", async ({ bench }) => {
     bench("parseToolFilter(undefined) (cold x50)", () => {
       for (let i = 0; i < 50; i++) parseToolFilter(undefined);
     }),
-    bench("isToolEnabled() + filterTools() (starter x50)", () => {
-      const cfg = parseToolFilter("starter");
-      const sampleTool = { name: "sqlite_read_query", group: "core" as const };
+    bench("isToolEnabled() + filterTools() (starter+exclusions x50)", () => {
+      const cfg = parseToolFilter("starter,-sqlite_drop_table,-sqlite_truncate");
+      const sampleTools = [
+        { name: "sqlite_read_query", group: "core" as const },
+        { name: "sqlite_drop_table", group: "schema" as const },
+      ];
       for (let i = 0; i < 50; i++) {
-        if (!isToolEnabled(sampleTool, cfg)) {
-          throw new Error("Expected sqlite_read_query enabled");
+        const filtered = filterTools(sampleTools, cfg);
+        if (filtered.length !== 1 || !isToolEnabled(sampleTools[0], cfg)) {
+          throw new Error("Expected starter+exclusions filter match");
         }
       }
     }),
@@ -97,9 +102,11 @@ test("Filter Summary", async ({ bench }) => {
     bench("getFilterSummary() for starter x50", () => {
       for (let i = 0; i < 50; i++) getFilterSummary(config);
     }),
-    bench("getToolGroupInfo() catalog x20", () => {
+    bench("TOOL_GROUPS + getAllToolNames() catalog x20", () => {
       for (let i = 0; i < 20; i++) {
-        if (Object.keys(TOOL_GROUPS).length === 0) throw new Error("Empty TOOL_GROUPS");
+        if (Object.keys(TOOL_GROUPS).length === 0 || getAllToolNames().length === 0) {
+          throw new Error("Empty TOOL_GROUPS");
+        }
       }
     }),
     bench("getMetaGroupInfo() catalog x20", () => {

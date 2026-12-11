@@ -14,12 +14,12 @@ import {
   DEFAULT_HSTS_MAX_AGE,
   type HttpTransportState,
 } from "./types.js";
+import { metrics } from "../../observability/metrics.js";
 import { logger } from "../../utils/logger/index.js";
 import { isRecord } from "../../utils/type-guards.js";
 import { createLazyRedisStore } from "./redis-store.js";
 
-// Removed manual getClientIp parsing. We rely natively on Express's req.ip
-// which respects the explicit 'trust proxy' configuration in transport.ts.
+// Relies on Express's req.ip (configured via 'trust proxy' in transport-helpers.ts).
 
 // =============================================================================
 // Security Headers
@@ -32,6 +32,10 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
   if (!state.app) return;
 
   state.app.disable("x-powered-by");
+
+  const hstsHeaderValue = state.config.enableHSTS
+    ? `max-age=${String(Math.max(state.config.hstsMaxAge ?? DEFAULT_HSTS_MAX_AGE, 31536000))}; includeSubDomains`
+    : null;
 
   state.app.use((_req: Request, res: Response, next: () => void) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -49,15 +53,8 @@ export function setupSecurityHeaders(state: HttpTransportState): void {
     res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
 
     // HSTS — only set when explicitly enabled (requires HTTPS)
-    if (state.config.enableHSTS) {
-      const maxAge = Math.max(
-        state.config.hstsMaxAge ?? DEFAULT_HSTS_MAX_AGE,
-        31536000,
-      );
-      res.setHeader(
-        "Strict-Transport-Security",
-        `max-age=${String(maxAge)}; includeSubDomains`,
-      );
+    if (hstsHeaderValue !== null) {
+      res.setHeader("Strict-Transport-Security", hstsHeaderValue);
     }
 
     next();
@@ -196,7 +193,10 @@ export function setupHostValidation(state: HttpTransportState): void {
     }
 
     let host = parsedRawHost;
-    if (isTrustedProxyRequest(req, state)) {
+    if (
+      req.headers["x-forwarded-host"] !== undefined &&
+      isTrustedProxyRequest(req, state)
+    ) {
       const forwardedHost = extractForwardedHostname(req);
       if (forwardedHost === undefined) {
         logger.warn("Rejected request with malformed X-Forwarded-Host header", {
@@ -235,10 +235,6 @@ export function setupHostValidation(state: HttpTransportState): void {
 // CORS
 // =============================================================================
 
-/**
- * Check if an origin matches a CORS pattern.
- * Supports exact matches and wildcard subdomain patterns (e.g., "*.example.com").
- */
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -247,6 +243,10 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
+/**
+ * Check if an origin matches a CORS pattern.
+ * Supports exact matches and wildcard subdomain patterns (e.g., "*.example.com").
+ */
 export function matchesCorsOrigin(origin: string, pattern: string): boolean {
   if (hasControlChar(origin)) return false;
   if (pattern === "*") return true;
@@ -379,9 +379,9 @@ export function setupRateLimiting(state: HttpTransportState): void {
       });
     }
   }
-  // L-4: Clamp max requests to a safe range (1 to 10000)
+  // [BOUNDARY]: Clamp max requests to a safe range (1 to 10000).
   const maxRequests = Math.max(1, Math.min(safeParsedMax, 10000));
-  // M-4: Warning: The default express-rate-limit in-memory store is per-process.
+  // [INVARIANT]: Default express-rate-limit in-memory store is per-process.
   let store: Store | undefined;
   const redisUrl = process.env["REDIS_URL"];
   if (redisUrl !== undefined && redisUrl !== "") {
@@ -411,8 +411,13 @@ export function setupRateLimiting(state: HttpTransportState): void {
     ...(store ? { store } : {}),
     skip: (req) =>
       (req.method === "GET" || req.method === "HEAD") &&
-      (req.path === "/health" || req.path === "/metrics"),
+      (req.path === "/health" ||
+        (req.path === "/metrics" &&
+          state.config.metricsExport === "prometheus")),
     handler: (_req, res, _next, options) => {
+      if (store !== undefined) {
+        metrics.recordRedisRateLimitExceeded();
+      }
       res.status(options.statusCode).json({
         success: false,
         error: "Too Many Requests",

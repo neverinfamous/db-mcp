@@ -1,9 +1,6 @@
 /**
  * Positional Argument & Options-Override Resolution Helpers
  * for `sqlite_attach_database` and `sqlite_detach_database`.
- *
- * Extracted from `attach-detach-container.ts` to keep modules cohesive
- * and comfortably below the 500-line ceiling.
  */
 
 import {

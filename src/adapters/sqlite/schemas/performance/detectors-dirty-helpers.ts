@@ -4,6 +4,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -47,10 +48,7 @@ export const defineCleanRiskProperty = (
 };
 
 const hasForbiddenRiskOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_RISK_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const hasDeepDirtyRiskSet = (
   val: object & Iterable<unknown>,
@@ -136,11 +134,17 @@ export const hasDeepDirtyRiskValue = (
   }
   if (isPlainZeroArgObject(val) && isRecord(val)) {
     seen.add(val);
-    const dirty = Object.entries(val).some(
-      ([k, v]) =>
+    let dirty = false;
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
+      if (
         FORBIDDEN_RISK_OWN_KEYS.has(k) ||
-        hasDeepDirtyRiskValue(v, allowCodeModeContainers, seen),
-    );
+        hasDeepDirtyRiskValue(val[k], allowCodeModeContainers, seen)
+      ) {
+        dirty = true;
+        break;
+      }
+    }
     seen.delete(val);
     return dirty;
   }
@@ -165,7 +169,9 @@ export const preprocessDetectRiskDirectInput = (rawVal: unknown): unknown => {
     return INVALID_RISK_DIRECT_INPUT;
   }
   const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
+    const v = rawVal[k];
     if (DIRECT_RISK_DOC_KEYS.has(k) && (v === null || v === undefined)) {
       continue;
     }

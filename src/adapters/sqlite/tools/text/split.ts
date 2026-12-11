@@ -5,6 +5,7 @@
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -33,6 +34,8 @@ import {
 } from "./helpers.js";
 import { resolveRegexTarget } from "./regex-target.js";
 
+const UTF8_DECODER = new TextDecoder();
+
 function decodeSplitCellText(rawValue: unknown): string | null {
   if (rawValue === null || rawValue === undefined) {
     return null;
@@ -48,15 +51,11 @@ function decodeSplitCellText(rawValue: unknown): string | null {
   ) {
     const slice =
       rawValue.length > 30000 ? rawValue.subarray(0, 30000) : rawValue;
-    return new TextDecoder().decode(slice);
+    return UTF8_DECODER.decode(slice);
   }
   if (typeof rawValue === "object") {
     try {
-      const jsonStr = JSON.stringify(
-        rawValue,
-        (_: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
-        2,
-      );
+      const jsonStr = stringifyWithBigInt(rawValue, 2);
       return jsonStr.length > 500000
         ? truncateSurrogateSafe(jsonStr, 500000)
         : jsonStr;

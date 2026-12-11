@@ -1,6 +1,5 @@
 /**
- * Vector Distance Strict Normalization Helpers (Part 6)
- * Extracted from distance-schema.ts to keep every vector schema module under 500 lines.
+ * Vector Distance Strict Normalization Helpers
  */
 
 import { isPlainZeroArgObject } from "../../../../utils/type-guards.js";

@@ -15,7 +15,7 @@ import {
   type WindowTableMetadata,
 } from "./table-column-validation.js";
 
-const TEXT_TYPES = new Set([
+const TEXT_TYPES: readonly string[] = [
   "text",
   "blob",
   "clob",
@@ -24,7 +24,7 @@ const TEXT_TYPES = new Set([
   "char",
   "json",
   "jsonb",
-]);
+];
 
 const LONG_CONTENT_PATTERNS = [
   "description",
@@ -190,7 +190,7 @@ async function fetchVisibleTableColumns(
   let tableInfo: { rows?: Record<string, unknown>[] } | undefined;
   try {
     tableInfo = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
+      `SELECT name, type FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
       [resolvedTable, resolvedSchema],
     );
   } catch {
@@ -199,7 +199,7 @@ async function fetchVisibleTableColumns(
   if (!tableInfo?.rows || tableInfo.rows.length === 0) {
     try {
       tableInfo = await adapter.executeReadQuery(
-        `SELECT * FROM pragma_table_xinfo(?) WHERE hidden != 1`,
+        `SELECT name, type FROM pragma_table_xinfo(?) WHERE hidden != 1`,
         [resolvedTable],
       );
     } catch {
@@ -225,7 +225,7 @@ function partitionVisibleColumns(
     const colName = c.name;
     const colType = c.type.toLowerCase();
     const nameLower = colName.toLowerCase();
-    const isText = [...TEXT_TYPES].some(
+    const isText = TEXT_TYPES.some(
       (t) => colType === t || colType.startsWith(t),
     );
     const isRankCol =

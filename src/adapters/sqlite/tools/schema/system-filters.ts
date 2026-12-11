@@ -21,6 +21,9 @@ const SPATIALITE_SYSTEM_INDEX_PREFIXES = [
   "idx_virtssrid", "idx_vector_layers", "idx_geometry_columns",
 ];
 
+const SPATIALITE_SYSTEM_PREFIXES_LOWER = SPATIALITE_SYSTEM_PREFIXES.map((p) => p.toLowerCase());
+const SPATIALITE_SYSTEM_INDEX_PREFIXES_LOWER = SPATIALITE_SYSTEM_INDEX_PREFIXES.map((p) => p.toLowerCase());
+
 function extractBaseIdentifier(name: string): string {
   return unquoteIdentifier(parseTableReference(name.trim()).table.trim())
     .trim()
@@ -29,15 +32,13 @@ function extractBaseIdentifier(name: string): string {
 
 export function isSpatialiteSystemIndex(name: string): boolean {
   const baseName = extractBaseIdentifier(name);
-  return SPATIALITE_SYSTEM_INDEX_PREFIXES.some(
-    (prefix) => baseName === prefix.toLowerCase() || baseName.startsWith(prefix.toLowerCase()),
-  );
+  return SPATIALITE_SYSTEM_INDEX_PREFIXES_LOWER.some((prefix) => baseName.startsWith(prefix));
 }
 
 export function isSpatialiteSystemTable(name: string): boolean {
   const baseName = extractBaseIdentifier(name);
-  return SPATIALITE_SYSTEM_PREFIXES.some(
-    (prefix) => baseName === prefix.toLowerCase() || baseName.startsWith(`${prefix.toLowerCase()}_`),
+  return SPATIALITE_SYSTEM_PREFIXES_LOWER.some(
+    (prefix) => baseName === prefix || baseName.startsWith(`${prefix}_`),
   );
 }
 

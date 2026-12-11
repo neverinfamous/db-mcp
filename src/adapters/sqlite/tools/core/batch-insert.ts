@@ -124,36 +124,22 @@ async function resolveAndValidateBatchTarget(
   return { ok: true, target };
 }
 
-async function checkReplaceOnVersionedTable(
-  adapter: SqliteAdapter,
+function checkReplaceOnVersionedTable(
   tableInput: string,
-  table: string,
-  schema: string,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const pragmaCheck = await adapter.executeReadQuery(
-      `SELECT * FROM pragma_table_xinfo(?, ?) WHERE hidden != 1`,
-      [table, schema],
+  existingCols: ReadonlyMap<string, string>,
+): Record<string, unknown> | null {
+  if (existingCols.has("_version")) {
+    return batchError(
+      new ConflictError(
+        `onConflict: 'REPLACE' cannot be used on versioned table '${tableInput}' because REPLACE overwrites rows without OCC validation. Use sqlite_upsert with expectedVersion instead.`,
+        "CONFLICT_ERROR",
+        {
+          conflictType: "missing_expected_version",
+          suggestion:
+            "Use sqlite_upsert with conflictColumns and expectedVersion to safely update versioned tables.",
+        },
+      ),
     );
-    const isVersioned = (pragmaCheck.rows ?? []).some(
-      (col: Record<string, unknown>) =>
-        String(col["name"]).toLowerCase() === "_version",
-    );
-    if (isVersioned) {
-      return batchError(
-        new ConflictError(
-          `onConflict: 'REPLACE' cannot be used on versioned table '${tableInput}' because REPLACE overwrites rows without OCC validation. Use sqlite_upsert with expectedVersion instead.`,
-          "CONFLICT_ERROR",
-          {
-            conflictType: "missing_expected_version",
-            suggestion:
-              "Use sqlite_upsert with conflictColumns and expectedVersion to safely update versioned tables.",
-          },
-        ),
-      );
-    }
-  } catch (error: unknown) {
-    return batchError(error);
   }
   return null;
 }
@@ -178,35 +164,47 @@ interface BatchRowGroup {
   rows: Map<string, unknown>[];
 }
 
+interface BatchColumnMeta {
+  lower: string;
+  safeCol: string;
+}
+
 function normalizeBatchRow(
   row: Record<string, unknown>,
   table: string,
   schema: string,
   existingCols: Map<string, string>,
+  colMetaCache: Map<string, BatchColumnMeta>,
 ): {
   columnsLower: string[];
   safeColumns: string[];
   normalizedRow: Map<string, unknown>;
 } {
   const normalizedRow = new Map<string, unknown>();
-  const colMeta: { lower: string; safeCol: string }[] = [];
+  const colMeta: BatchColumnMeta[] = [];
   const seenLower = new Set<string>();
 
-  for (const k of Object.keys(row)) {
-    const safeCol = quoteWriteColumn(k, table, schema, existingCols);
-    const canonicalLower = unquoteIdentifier(safeCol).toLowerCase();
-    if (canonicalLower === "_version") {
-      throw new ValidationError(
-        "Cannot manually insert _version column. It is managed automatically by OCC triggers.",
-      );
+  for (const k in row) {
+    if (!Object.hasOwn(row, k)) continue;
+    let meta = colMetaCache.get(k);
+    if (meta === undefined) {
+      const safeCol = quoteWriteColumn(k, table, schema, existingCols);
+      const canonicalLower = unquoteIdentifier(safeCol).toLowerCase();
+      if (canonicalLower === "_version") {
+        throw new ValidationError(
+          "Cannot manually insert _version column. It is managed automatically by OCC triggers.",
+        );
+      }
+      meta = { lower: canonicalLower, safeCol };
+      colMetaCache.set(k, meta);
     }
     if (row[k] === undefined) continue;
-    if (seenLower.has(canonicalLower)) {
+    if (seenLower.has(meta.lower)) {
       throw new ValidationError(`Duplicate column '${k}' in batch insert row`);
     }
-    seenLower.add(canonicalLower);
-    normalizedRow.set(canonicalLower, row[k]);
-    colMeta.push({ lower: canonicalLower, safeCol });
+    seenLower.add(meta.lower);
+    normalizedRow.set(meta.lower, row[k]);
+    colMeta.push(meta);
   }
 
   if (colMeta.length === 0) {
@@ -228,14 +226,16 @@ function groupBatchInsertRows(
   existingCols: Map<string, string>,
 ): BatchRowGroup[] {
   const rowGroups = new Map<string, BatchRowGroup>();
+  const colMetaCache = new Map<string, BatchColumnMeta>();
   for (const row of rows) {
     const { columnsLower, safeColumns, normalizedRow } = normalizeBatchRow(
       row,
       table,
       schema,
       existingCols,
+      colMetaCache,
     );
-    const signature = JSON.stringify(columnsLower);
+    const signature = columnsLower.join("\0");
     let group = rowGroups.get(signature);
     if (!group) {
       group = { columnsLower, safeColumns, rows: [] };
@@ -393,12 +393,7 @@ async function handleBatchInsert(
   const existingCols = await getTableColumnMap(adapter, table, schema);
 
   if (input.onConflict === "REPLACE") {
-    const replaceErr = await checkReplaceOnVersionedTable(
-      adapter,
-      input.table,
-      table,
-      schema,
-    );
+    const replaceErr = checkReplaceOnVersionedTable(input.table, existingCols);
     if (replaceErr !== null) return replaceErr;
   }
 

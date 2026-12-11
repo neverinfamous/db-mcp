@@ -1,6 +1,6 @@
 {
   "name": "db-mcp",
-  "version": "6.0.1",
+  "version": "6.1.0",
   "description": "SQLite MCP Server — Secure Database Administration & Observability with Code Mode. True V8 Isolate Sandbox Unifying 170+ Specialized Tools with Highly Optimized Payloads for 70–90% Token Savings. Includes Dynamic Tool Filtering, Streamable HTTP & stdio Transports, OAuth 2.1 Auth, Granular Access Control, Audit Logging, & Deterministic Error Handling.",
   "mcpName": "io.github.neverinfamous/db-mcp",
   "type": "module",
@@ -34,7 +34,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage && tsx scripts/update-badges.ts",
-    "pretest:e2e": "tsx scripts/cleanup-ports.ts && node -e \"const fs = require('fs'); ['e2e-test.db', 'e2e-test.db-wal', 'e2e-test.db-shm', 'e2e-native-test.db', 'e2e-native-test.db-wal', 'e2e-native-test.db-shm', 'e2e-auth-test.db', 'e2e-auth-test.db-wal', 'e2e-auth-test.db-shm'].forEach(f => fs.rmSync('./data/' + f, {force: true})); fs.copyFileSync('./data/test.db', './data/e2e-test.db'); fs.copyFileSync('./data/test.db', './data/e2e-native-test.db'); fs.copyFileSync('./data/test.db', './data/e2e-auth-test.db');\"",
+    "pretest:e2e": "tsx scripts/cleanup-ports.ts && node -e \"const fs = require('fs'); const Database = require('better-sqlite3'); ['e2e-test.db', 'e2e-test.db-wal', 'e2e-test.db-shm', 'e2e-native-test.db', 'e2e-native-test.db-wal', 'e2e-native-test.db-shm', 'e2e-auth-test.db', 'e2e-auth-test.db-wal', 'e2e-auth-test.db-shm'].forEach(f => fs.rmSync('./data/' + f, {force: true})); const db = new Database('./data/test.db'); db.backup('./data/e2e-test.db').then(() => { db.close(); fs.copyFileSync('./data/e2e-test.db', './data/e2e-native-test.db'); fs.copyFileSync('./data/e2e-test.db', './data/e2e-auth-test.db'); }).catch(err => { db.close(); console.error(err); process.exit(1); });\"",
     "test:e2e": "playwright test && tsx scripts/update-badges.ts",
     "bench": "vitest bench --run --no-file-parallelism",
     "bench:verbose": "vitest bench --run --no-file-parallelism --reporter=verbose",
@@ -66,11 +66,11 @@
   "engines": {
     "node": ">=24.0.0"
   },
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.28.0",
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@opentelemetry/api": "^1.10.0",
     "acorn": "^8.19.0",
     "better-sqlite3": "^13.2.0",
@@ -81,7 +81,7 @@
     "express": "5.3.0",
     "express-rate-limit": "^8.7.5",
     "isolated-vm": "^7.0.2",
-    "jose": "^6.3.0",
+    "jose": "^6.3.1",
     "picocolors": "^1.1.1",
     "rate-limit-redis": "^6.0.2",
     "redis": "^6.4.0",
@@ -92,7 +92,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
     "@playwright/test": "^1.65.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
@@ -108,7 +108,7 @@
     "tsup": "^9.0.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
   },
   "optionalDependencies": {
@@ -119,9 +119,8 @@
     "esbuild": "0.28.2",
     "diff": "9.0.0",
     "@isaacs/brace-expansion": "5.0.1",
-    "tar": "7.5.22",
     "minimatch": ">=11.0.10",
-    "brace-expansion": "5.0.12",
+    "brace-expansion": "^5.1.4",
     "qs": ">=6.16.1",
     "js-yaml": ">=5.5.0",
     "hono": ">=4.13.13",
@@ -129,7 +128,7 @@
     "proxy-addr": ">=2.0.8",
     "ip-address": ">=10.7.4",
     "@vitest/mocker": ">=5.0.5",
-    "vite": "8.3.5"
+    "vite": "^8.4.2"
   },
   "workspaces": [
     "."
@@ -138,9 +137,8 @@
     "esbuild": "0.28.2",
     "diff": "9.0.0",
     "@isaacs/brace-expansion": "5.0.1",
-    "tar": "7.5.22",
     "minimatch": ">=11.0.10",
-    "brace-expansion": "5.0.12",
+    "brace-expansion": "^5.1.4",
     "qs": ">=6.16.1",
     "js-yaml": ">=5.5.0",
     "hono": ">=4.13.13",
@@ -148,6 +146,6 @@
     "proxy-addr": ">=2.0.8",
     "ip-address": ">=10.7.4",
     "@vitest/mocker": ">=5.0.5",
-    "vite": "8.3.5"
+    "vite": "^8.4.2"
   }
 }

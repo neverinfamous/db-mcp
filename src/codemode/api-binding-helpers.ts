@@ -16,6 +16,7 @@ import {
 } from "../utils/errors/index.js";
 import { hasAnyDirtyContainerInValue, hasForbiddenOwnKey } from "../utils/type-guards.js";
 import { normalizeParams } from "./normalization/index.js";
+import { verifiedCleanTrustedRpcArgs } from "./normalization/single-arg/helpers.js";
 import {
   PreNormalizedInvocation,
   attachPreResolvedPragmaIntent,
@@ -100,7 +101,8 @@ export function hasForbiddenKeyFast(
     return false;
   }
   let nextSeen = seen;
-  for (const key of Object.keys(val)) {
+  for (const key in val) {
+    if (!Object.hasOwn(val, key)) continue;
     const v: unknown = Reflect.get(val, key);
     if (v !== null && typeof v === "object") {
       nextSeen ??= new Set<object>([val]);
@@ -250,6 +252,14 @@ function assertCleanToolInput(
     return;
   }
   if (isRpcTrusted) {
+    if (
+      (hasPreNormalized || args.length === 1) &&
+      typeof normalizedParams === "object" &&
+      normalizedParams !== null &&
+      verifiedCleanTrustedRpcArgs.has(normalizedParams)
+    ) {
+      return;
+    }
     const isForbidden = hasPreNormalized
       ? hasForbiddenKeyFast(normalizedParams)
       : args.some((arg) => hasForbiddenKeyFast(arg));

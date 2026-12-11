@@ -12,16 +12,15 @@ import {
   MEDIUM_PRIORITY,
   LOW_PRIORITY,
   ASSISTANT_FOCUSED,
+  formatResourceYaml,
 } from "../../utils/resource-annotations.js";
 import { ProtocolError } from "@modelcontextprotocol/server";
-import yaml from "yaml";
 import { DbMcpError, ErrorCategory } from "../../utils/errors/index.js";
 import {
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
   isSpatialiteSystemIndex,
 } from "./tools/schema/tables.js";
 import { collectShadowTablesInSchema } from "./tools/schema/system-filters.js";
+import { isVisibleUserObject } from "./tools/schema/visibility.js";
 import { rowString } from "../../utils/row-accessors.js";
 import {
   PRAGMA_GROUPS,
@@ -35,18 +34,6 @@ import {
 import { sanitizeErrorMessage } from "../../utils/errors/format.js";
 import { redactString } from "../../utils/redaction.js";
 
-function isVisibleUserObject(
-  name: string,
-  shadowTables: ReadonlySet<string>,
-): boolean {
-  return (
-    !name.toLowerCase().startsWith("sqlite_") &&
-    !isSpatialiteSystemTable(name) &&
-    !isSpatialiteSystemView(name) &&
-    !name.startsWith("_mcp_") &&
-    !shadowTables.has(name.toLowerCase())
-  );
-}
 
 /**
  * Get all resource definitions for the SQLite adapter
@@ -77,20 +64,30 @@ export function getResourceDefinitions(
   }));
 }
 
-function formatResourceYaml(payload: Record<string, unknown>): string {
-  const body = yaml.stringify(payload);
-  const tokenEstimate = Math.ceil(body.length / 3);
-  const trimmed = body.trimEnd();
-  if (trimmed === "{}" || trimmed === "") {
-    return `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+async function isBlockedTableRef(
+  adapter: SqliteAdapter,
+  schema: string,
+  table: string,
+): Promise<boolean> {
+  const lowerSchema = schema.toLowerCase();
+  const lowerTable = table.toLowerCase();
+  if (lowerSchema === "temp" || lowerTable.startsWith("sqlite_")) {
+    return true;
   }
-  return `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+  const shadowTables = await collectShadowTablesInSchema(adapter, schema);
+  return !isVisibleUserObject(table, shadowTables);
 }
 
 /**
  * Full database schema resource
  */
+const EMPTY_SHADOW_TABLES: ReadonlySet<string> = new Set();
+
 function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
+  let lastRawSchema: Awaited<ReturnType<SqliteAdapter["getSchema"]>> | undefined;
+  let lastShadowTables: ReadonlySet<string> | undefined;
+  let lastYaml: string | undefined;
+
   return {
     name: "sqlite_schema",
     uri: "sqlite://schema",
@@ -103,6 +100,13 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      if (
+        lastYaml !== undefined &&
+        rawSchema === lastRawSchema &&
+        shadowTables === lastShadowTables
+      ) {
+        return lastYaml;
+      }
       const schema = {
         ...rawSchema,
         tables: (rawSchema.tables ?? []).filter((t) =>
@@ -115,7 +119,11 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
         ),
       };
 
-      return formatResourceYaml(schema);
+      const yamlText = formatResourceYaml(schema);
+      lastRawSchema = rawSchema;
+      lastShadowTables = shadowTables;
+      lastYaml = yamlText;
+      return yamlText;
     },
   };
 }
@@ -124,6 +132,10 @@ function createSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
  * List of all tables
  */
 function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
+  let lastRawTables: Awaited<ReturnType<SqliteAdapter["listTables"]>> | undefined;
+  let lastShadowTables: ReadonlySet<string> | undefined;
+  let lastYaml: string | undefined;
+
   return {
     name: "sqlite_tables",
     uri: "sqlite://tables",
@@ -135,13 +147,69 @@ function createTablesResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter.listTables(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      if (
+        lastYaml !== undefined &&
+        rawTables === lastRawTables &&
+        shadowTables === lastShadowTables
+      ) {
+        return lastYaml;
+      }
       const tables = rawTables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
 
-      return formatResourceYaml({ tables });
+      const yamlText = formatResourceYaml({ tables });
+      lastRawTables = rawTables;
+      lastShadowTables = shadowTables;
+      lastYaml = yamlText;
+      return yamlText;
     },
   };
+}
+
+async function assertVisibleTableUriTarget(
+  adapter: SqliteAdapter,
+  tableName: string,
+): Promise<void> {
+  const trimmedName = tableName.trim();
+  if (
+    trimmedName === "" ||
+    trimmedName === "*" ||
+    trimmedName === ".." ||
+    trimmedName.includes("/") ||
+    trimmedName.includes("\\")
+  ) {
+    throw new ProtocolError(
+      -32002,
+      `Invalid table name in URI: ${trimmedName || "(empty)"}`,
+    );
+  }
+  const parsedRef = parseTableReference(trimmedName);
+  const rawSchema = parsedRef.schema?.trim();
+  const resolvedSchema =
+    rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
+  const unquotedTable = parsedRef.table.trim();
+  let blocked =
+    unquotedTable === "" ||
+    unquotedTable === "*" ||
+    (await isBlockedTableRef(adapter, resolvedSchema, unquotedTable));
+  if (!blocked && parsedRef.schema === undefined && unquotedTable.includes(".")) {
+    const innerParsed = parseTableReference(unquotedTable);
+    const innerSchema = innerParsed.schema?.trim();
+    const innerTable = innerParsed.table.trim();
+    if (innerSchema !== undefined && innerSchema !== "" && innerTable !== "") {
+      blocked = await isBlockedTableRef(adapter, innerSchema, innerTable);
+    }
+  }
+  if (blocked) {
+    const cleanedRef = sanitizeErrorMessage(redactString(tableName));
+    const injectedRef = sanitizePromptInjection(cleanedRef);
+    const safeRef = typeof injectedRef === "string" ? injectedRef : cleanedRef;
+    throw new ProtocolError(
+      -32002,
+      `Table not found or internal system table: ${safeRef}`,
+    );
+  }
 }
 
 /**
@@ -167,26 +235,7 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
       } catch {
         throw new ProtocolError(-32002, "Invalid table name encoding in URI");
       }
-      const trimmedName = tableName.trim();
-      const parsedRef = parseTableReference(trimmedName);
-      const rawSchema = parsedRef.schema?.trim();
-      const resolvedSchema =
-        rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
-      const unquotedTable = parsedRef.table.trim();
-      const shadowTables = await collectShadowTablesInSchema(
-        adapter,
-        resolvedSchema,
-      );
-      if (
-        resolvedSchema.toLowerCase() === "temp" ||
-        unquotedTable.toLowerCase().startsWith("sqlite_") ||
-        !isVisibleUserObject(unquotedTable, shadowTables)
-      ) {
-        throw new ProtocolError(
-          -32002,
-          `Table not found or internal system table: ${tableName}`,
-        );
-      }
+      await assertVisibleTableUriTarget(adapter, tableName);
       try {
         const tableInfo = await adapter.describeTable(tableName);
         return formatResourceYaml({ ...tableInfo });
@@ -214,6 +263,12 @@ function createTableSchemaResource(adapter: SqliteAdapter): ResourceDefinition {
  * All indexes
  */
 function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
+  let lastRawIndexes:
+    | Awaited<ReturnType<SqliteAdapter["getAllIndexes"]>>
+    | undefined;
+  let lastShadowTables: ReadonlySet<string> | undefined;
+  let lastYaml: string | undefined;
+
   return {
     name: "sqlite_indexes",
     uri: "sqlite://indexes",
@@ -226,6 +281,13 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
         adapter.getAllIndexes(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
+      if (
+        lastYaml !== undefined &&
+        allRawIndexes === lastRawIndexes &&
+        shadowTables === lastShadowTables
+      ) {
+        return lastYaml;
+      }
 
       const indexes = allRawIndexes.filter(
         (idx) =>
@@ -245,7 +307,11 @@ function createIndexesResource(adapter: SqliteAdapter): ResourceDefinition {
       }
       const allIndexes = Object.fromEntries(grouped);
 
-      return formatResourceYaml(allIndexes);
+      const yamlText = formatResourceYaml(allIndexes);
+      lastRawIndexes = allRawIndexes;
+      lastShadowTables = shadowTables;
+      lastYaml = yamlText;
+      return yamlText;
     },
   };
 }
@@ -265,16 +331,8 @@ function createViewsResource(adapter: SqliteAdapter): ResourceDefinition {
         "SELECT name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name",
       );
 
-      const views = (result.rows ?? []).filter(
-        (row) => {
-          const name = rowString(row, "name");
-          return (
-            !name.toLowerCase().startsWith("sqlite_") &&
-            !isSpatialiteSystemTable(name) &&
-            !isSpatialiteSystemView(name) &&
-            !name.startsWith("_mcp_")
-          );
-        },
+      const views = (result.rows ?? []).filter((row) =>
+        isVisibleUserObject(rowString(row, "name"), EMPTY_SHADOW_TABLES),
       );
 
       return formatResourceYaml({ views });
@@ -315,19 +373,12 @@ function createMetaResource(adapter: SqliteAdapter): ResourceDefinition {
   return {
     name: "sqlite_meta",
     uri: "sqlite://meta",
-    description: "Get database metadata and configuration",
+    description:
+      "Get database adapter info, attached databases, and journal mode (see sqlite://pragma for full PRAGMA settings)",
     mimeType: "text/yaml",
     annotations: LOW_PRIORITY,
     handler: async () => {
-      const pragmas = [
-        "database_list",
-        "page_count",
-        "page_size",
-        "journal_mode",
-        "synchronous",
-        "foreign_keys",
-        "wal_autocheckpoint",
-      ];
+      const pragmas = ["database_list", "journal_mode"];
 
       const entries = await Promise.all(
         pragmas.map((pragma) => readMetaPragma(adapter, pragma)),

@@ -24,6 +24,7 @@ import {
   CreateCsvTableSchema,
   CreateCsvTableValidationSchema,
 } from "../../../../../src/adapters/sqlite/schemas/virtual.js";
+import { isBlankCsvFieldValue } from "../../../../../src/adapters/sqlite/schemas/virtual/csv-fields.js";
 import { SqliteAdapter } from "../../../../../src/adapters/sqlite/sqlite-adapter.js";
 import { NativeSqliteAdapter } from "../../../../../src/adapters/sqlite-native/native-sqlite-adapter.js";
 import { clearToolScopes } from "../../../../../src/auth/scopes/enforcement.js";
@@ -1487,5 +1488,20 @@ describe("CSV virtual table tools dual-schema contract & MCP integration", () =>
         expect(String(res["error"] ?? "")).not.toMatch(/received symbol/i);
       }
     }
+  });
+
+  it("preserves backtick-escaped tab delimiters in isBlankCsvFieldValue", () => {
+    expect(
+      isBlankCsvFieldValue("`\\t`", {
+        preserveTab: true,
+        treatQuotedEmptyAsBlank: true,
+      }),
+    ).toBe(false);
+    expect(
+      isBlankCsvFieldValue("`\t`", {
+        preserveTab: true,
+        treatQuotedEmptyAsBlank: true,
+      }),
+    ).toBe(false);
   });
 });

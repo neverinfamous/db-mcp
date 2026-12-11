@@ -259,15 +259,14 @@ export function isDeepEqual(a: unknown, b: unknown): boolean {
 
     if (Array.isArray(currB)) return false;
 
-    const entriesA: [string, unknown][] = Object.entries(currA);
-    const entriesB: [string, unknown][] = Object.entries(currB);
+    const keysA = Object.keys(currA);
+    const keysB = Object.keys(currB);
 
-    if (entriesA.length !== entriesB.length) return false;
+    if (keysA.length !== keysB.length) return false;
 
-    const mapB = new Map(entriesB);
-    for (const [key, valueA] of entriesA) {
-      if (!mapB.has(key)) return false;
-      stack.push({ a: valueA, b: mapB.get(key) });
+    for (const key of keysA) {
+      if (!Object.hasOwn(currB, key)) return false;
+      stack.push({ a: Reflect.get(currA, key), b: Reflect.get(currB, key) });
     }
   }
 

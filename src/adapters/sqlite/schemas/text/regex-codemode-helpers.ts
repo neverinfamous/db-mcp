@@ -1,8 +1,7 @@
 /**
  * Code Mode Container, Positional Tuple, & Dotted Shorthand Helpers for Regex Tools
  *
- * Cycle-free helpers (no imports from `tools/` or `codemode/`) extracted from
- * `regex-preprocess.ts` to keep all schema modules <= 500 lines.
+ * Cycle-free helpers (no imports from `tools/` or `codemode/`).
  */
 
 import { unquoteIdentifier } from "../../../../utils/identifiers.js";

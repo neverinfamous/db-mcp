@@ -1,5 +1,7 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { setSafeOwnProp } from "../../../sqlite-helpers.js";
+import { logger } from "../../../../utils/logger/index.js";
+import { redactString } from "../../../../utils/redaction.js";
 import type {
   ToolDefinition,
   RequestContext,
@@ -50,6 +52,10 @@ async function rollbackUpsertSavepoint(
     await adapter.executeWriteQuery(`RELEASE SAVEPOINT ${savepointName}`);
   } catch (err) {
     if (!ignoreErrors) throw err;
+    const msg = redactString(err instanceof Error ? err.message : String(err));
+    logger.warning(`Failed to rollback upsert savepoint ${savepointName}: ${msg}`, {
+      module: "TOOLS",
+    });
   }
 }
 
@@ -296,12 +302,8 @@ async function openUpsertSavepoint(
 ): Promise<string> {
   if (expectedVersion === undefined) return "";
   const savepointName = `upsert_occ_${Date.now()}_${++upsertSavepointCounter}`;
-  try {
-    await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
-    return savepointName;
-  } catch {
-    return "";
-  }
+  await adapter.executeWriteQuery(`SAVEPOINT ${savepointName}`);
+  return savepointName;
 }
 
 async function handleUpsert(
@@ -341,9 +343,9 @@ async function handleUpsert(
   }
   const placeholders = insertSafeColumns.map(() => "?").join(", ");
 
-  const savepointName = await openUpsertSavepoint(adapter, input.expectedVersion);
-
+  let savepointName = "";
   try {
+    savepointName = await openUpsertSavepoint(adapter, input.expectedVersion);
     let baseSql = `INSERT INTO ${safeTable} (${insertSafeColumns.join(", ")}) VALUES (${placeholders})`;
     try {
       const conflictClause = validateAndBuildConflictClause(ctx, safeVersionCol);

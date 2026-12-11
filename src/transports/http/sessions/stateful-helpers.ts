@@ -115,6 +115,30 @@ const pendingSessionReservations = new WeakMap<
   HttpTransportState,
   PendingSessionReservations
 >();
+const activePrincipalCounts = new WeakMap<
+  HttpTransportState,
+  Map<string, number>
+>();
+
+function adjustActivePrincipalCount(
+  state: HttpTransportState,
+  ownerSub: string | undefined,
+  delta: 1 | -1,
+): void {
+  if (ownerSub === undefined) return;
+  let counts = activePrincipalCounts.get(state);
+  if (!counts) {
+    if (delta < 0) return;
+    counts = new Map();
+    activePrincipalCounts.set(state, counts);
+  }
+  const next = (counts.get(ownerSub) ?? 0) + delta;
+  if (next <= 0) {
+    counts.delete(ownerSub);
+  } else {
+    counts.set(ownerSub, next);
+  }
+}
 
 function getPendingReservations(
   state: HttpTransportState,
@@ -136,10 +160,10 @@ export function checkNewSessionCapacity(
   const MAX_SESSIONS_PER_PRINCIPAL = 50;
   const pending = pendingSessionReservations.get(state);
   if (principalSub !== undefined) {
-    let principalSessionCount = pending?.byPrincipal.get(principalSub) ?? 0;
-    for (const owner of state.sessionOwners.values()) {
-      if (owner === principalSub) principalSessionCount++;
-    }
+    const activeCount =
+      activePrincipalCounts.get(state)?.get(principalSub) ?? 0;
+    const principalSessionCount =
+      activeCount + (pending?.byPrincipal.get(principalSub) ?? 0);
     if (principalSessionCount >= MAX_SESSIONS_PER_PRINCIPAL) {
       sendJsonRpcError(
         res,
@@ -223,6 +247,7 @@ export function createSessionTransport(
       touchFn(state, sid);
       state.sessionCreatedAt.set(sid, Date.now());
       state.sessionOwners.set(sid, ownerSub);
+      adjustActivePrincipalCount(state, ownerSub, 1);
       onInitialized?.();
     },
   });
@@ -235,7 +260,9 @@ export function createSessionTransport(
         sessionId: sid,
       });
       state.transports.delete(sid);
+      const prevOwner = state.sessionOwners.get(sid);
       state.sessionOwners.delete(sid);
+      adjustActivePrincipalCount(state, prevOwner, -1);
       state.sessionLastActivity.delete(sid);
       state.sessionCreatedAt.delete(sid);
       state.sessionLocks.delete(sid);
@@ -269,8 +296,10 @@ export async function connectSessionTransport(
 
       let closeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
+        const closePromise = server.close();
+        closePromise.catch(() => undefined);
         await Promise.race([
-          server.close(),
+          closePromise,
           new Promise((_, reject) => {
             closeTimer = setTimeout(
               () => reject(new Error("server.close timeout")),
@@ -328,7 +357,9 @@ export function evictExpiredSession(
     state.mcpServer.subscriptionManager.unsubscribeSession(sid);
   }
   state.transports.delete(sid);
+  const prevOwner = state.sessionOwners.get(sid);
   state.sessionOwners.delete(sid);
+  adjustActivePrincipalCount(state, prevOwner, -1);
   state.sessionLastActivity.delete(sid);
   state.sessionCreatedAt.delete(sid);
   state.sessionLocks.delete(sid);

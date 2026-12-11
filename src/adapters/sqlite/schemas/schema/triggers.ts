@@ -39,10 +39,6 @@ export {
   splitTopLevelCommaColumns,
 };
 
-// =============================================================================
-// CREATE / DROP TRIGGER Schemas
-// =============================================================================
-
 // [INVARIANT] Keep registration schema as a top-level ZodObject (.strict())
 // without top-level z.preprocess, field-level .default(...), or Code Mode coercers
 // so MCP tools/list exposes all properties and additionalProperties: false cleanly.

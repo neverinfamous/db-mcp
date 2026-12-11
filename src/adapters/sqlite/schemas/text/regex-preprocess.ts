@@ -57,25 +57,25 @@ export function hasNonPlainObjectValue(
     if (Array.isArray(val)) {
       return val.some((item) => hasNonPlainObjectValue(item, seen, depth + 1));
     }
-    if (isSetInstance(val)) {
-      return Array.from(val.values()).some((item) =>
-        hasNonPlainObjectValue(item, seen, depth + 1),
-      );
-    }
-    if (isMapInstance(val)) {
-      return Array.from(val.values()).some((item) =>
-        hasNonPlainObjectValue(item, seen, depth + 1),
-      );
-    }
-    if (isRecord(val)) {
-      for (const k of Object.keys(val)) {
-        if (UNSAFE_NESTED_PROTO_KEYS.has(k)) {
+    if (isSetInstance(val) || isMapInstance(val)) {
+      for (const item of val.values()) {
+        if (hasNonPlainObjectValue(item, seen, depth + 1)) {
           return true;
         }
       }
-      return Object.values(val).some((item) =>
-        hasNonPlainObjectValue(item, seen, depth + 1),
-      );
+      return false;
+    }
+    if (isRecord(val)) {
+      for (const k in val) {
+        if (!Object.hasOwn(val, k)) continue;
+        if (
+          UNSAFE_NESTED_PROTO_KEYS.has(k) ||
+          hasNonPlainObjectValue(val[k], seen, depth + 1)
+        ) {
+          return true;
+        }
+      }
+      return false;
     }
     return false;
   } finally {

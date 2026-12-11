@@ -116,6 +116,16 @@ interface FallbackState {
   out: string;
   mode: JsLexMode;
   templateBraceStack: number[];
+  lineHasNonWs: boolean;
+}
+
+function appendFallbackOut(state: FallbackState, chunk: string): void {
+  state.out += chunk;
+  for (let k = 0; k < chunk.length; k++) {
+    const c = chunk.charCodeAt(k);
+    if (c === 10 || c === 13) state.lineHasNonWs = false;
+    else if (c !== 32 && c !== 9) state.lineHasNonWs = true;
+  }
 }
 
 function stepNonNormalMode(
@@ -128,40 +138,40 @@ function stepNonNormalMode(
   if (state.mode === "lineComment") {
     if (isLineBreak(ch)) {
       state.mode = "normal";
-      state.out += ch;
+      appendFallbackOut(state, ch);
     }
     return i;
   }
   if (state.mode === "blockComment") {
     if (ch === "*" && next === "/") {
       state.mode = "normal";
-      state.out += " ";
+      appendFallbackOut(state, " ");
       return i + 1;
     }
-    if (ch === "\n" || ch === "\r") state.out += ch;
+    if (ch === "\n" || ch === "\r") appendFallbackOut(state, ch);
     return i;
   }
   if (state.mode === "single" || state.mode === "double") {
     const step = advanceEscapeOrChar(code, i, state.mode === "single" ? "'" : '"');
-    state.out += step.chunk;
+    appendFallbackOut(state, step.chunk);
     if (step.closed) state.mode = "normal";
     return step.nextIndex;
   }
   if (state.mode === "template") {
     if (ch === "$" && next === "{") {
-      state.out += "${";
+      appendFallbackOut(state, "${");
       state.templateBraceStack.push(0);
       state.mode = "normal";
       return i + 1;
     }
     const step = advanceEscapeOrChar(code, i, "`");
-    state.out += step.chunk;
+    appendFallbackOut(state, step.chunk);
     if (step.closed) state.mode = "normal";
     return step.nextIndex;
   }
   if (state.mode === "regex" || state.mode === "regexClass") {
     if (ch === "\\" && i + 1 < code.length) {
-      state.out += ch + next;
+      appendFallbackOut(state, ch + next);
       return i + 1;
     }
     if (isLineBreak(ch)) state.mode = "normal";
@@ -169,14 +179,19 @@ function stepNonNormalMode(
       if (ch === "]") state.mode = "regex";
     } else if (ch === "[") state.mode = "regexClass";
     else if (ch === "/") state.mode = "normal";
-    state.out += ch;
+    appendFallbackOut(state, ch);
     return i;
   }
   return undefined;
 }
 
 function stripJsCommentsFallback(code: string): string {
-  const state: FallbackState = { out: "", mode: "normal", templateBraceStack: [] };
+  const state: FallbackState = {
+    out: "",
+    mode: "normal",
+    templateBraceStack: [],
+    lineHasNonWs: false,
+  };
 
   for (let i = 0; i < code.length; i++) {
     const handledIdx = stepNonNormalMode(code, i, state);
@@ -195,7 +210,7 @@ function stripJsCommentsFallback(code: string): string {
       if (top >= 0) {
         if ((state.templateBraceStack[top] ?? 0) === 0) {
           state.templateBraceStack.pop();
-          state.out += ch;
+          appendFallbackOut(state, ch);
           state.mode = "template";
           continue;
         }
@@ -205,29 +220,25 @@ function stripJsCommentsFallback(code: string): string {
 
     if (ch === "/" && next === "/") {
       state.mode = "lineComment";
-      state.out += " ";
+      appendFallbackOut(state, " ");
       i++;
       continue;
     }
     if (ch === "<" && code.startsWith("<!--", i)) {
       state.mode = "lineComment";
-      state.out += " ";
+      appendFallbackOut(state, " ");
       i += 3;
       continue;
     }
-    if (ch === "-" && code.startsWith("-->", i)) {
-      const lastNewline = Math.max(state.out.lastIndexOf("\n"), state.out.lastIndexOf("\r"));
-      const linePrefix = state.out.slice(lastNewline + 1);
-      if (/^[ \t]*$/.test(linePrefix)) {
-        state.mode = "lineComment";
-        state.out += " ";
-        i += 2;
-        continue;
-      }
+    if (ch === "-" && !state.lineHasNonWs && code.startsWith("-->", i)) {
+      state.mode = "lineComment";
+      appendFallbackOut(state, " ");
+      i += 2;
+      continue;
     }
     if (ch === "/" && next === "*") {
       state.mode = "blockComment";
-      state.out += " ";
+      appendFallbackOut(state, " ");
       i++;
       continue;
     }
@@ -237,7 +248,7 @@ function stripJsCommentsFallback(code: string): string {
     else if (ch === "`") state.mode = "template";
     else if (ch === "/" && isRegexLiteralStart(state.out)) state.mode = "regex";
 
-    state.out += ch;
+    appendFallbackOut(state, ch);
   }
 
   return state.out;

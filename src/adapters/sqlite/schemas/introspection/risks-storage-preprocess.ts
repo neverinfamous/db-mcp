@@ -8,6 +8,7 @@
 
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -41,10 +42,7 @@ const STORAGE_ANALYSIS_DIRECT_KEYS = new Set<string>([
 ]);
 
 const hasForbiddenOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_RISKS_STORAGE_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const isDirtyPrimitive = (val: unknown): boolean =>
   typeof val === "symbol" || typeof val === "function" || typeof val === "bigint";

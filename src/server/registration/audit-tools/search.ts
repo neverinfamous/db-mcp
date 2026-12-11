@@ -1,4 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import type { AuditInterceptor } from "../../../audit/interceptor.js";
 import type { AuditLogger } from "../../../audit/logger.js";
 import { logger } from "../../../utils/logger/index.js";
@@ -13,42 +17,39 @@ import {
 import { toSDK } from "../../../utils/annotations.js";
 import {
   estimateTokens,
-  recordPrecomputedTokenEstimate,
   replaceTrailingTokenEstimate,
-  sanitizePromptInjection,
 } from "../../../utils/index.js";
 import { withToolMetrics } from "../metrics-wrapper.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactPayloadStrings,
+  parseSanitizedAuditOutput,
   type AuditToolJsonResponse,
 } from "./helpers.js";
+
+type AuditSearchOutput = ToolStructuredContent<typeof AuditSearchOutputSchema>;
 
 async function executeAuditSearch(
   args: unknown,
   auditLogger: AuditLogger,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditSearchOutput>> {
   assertAuditToolScope("sqlite_audit_search");
   try {
     const parsed = AuditSearchValidationSchema.parse(args ?? {});
     const { entries, totalCount } = await auditLogger.search(parsed);
 
-    const result = {
+    const validated = parseSanitizedAuditOutput(AuditSearchOutputSchema, {
       success: true,
       entries,
       count: entries.length,
       totalCount,
-    };
+    });
+    if (!validated.ok) {
+      return validated.error;
+    }
 
-    const redactedResult = redactPayloadStrings(result);
-    const sanitizedResult = sanitizePromptInjection(redactedResult);
-
-    const structuredPayload =
-      typeof sanitizedResult === "object" && sanitizedResult !== null
-        ? { ...sanitizedResult }
-        : {};
+    const structuredPayload = validated.data;
     const withMeta = JSON.stringify(
       { ...structuredPayload, _meta: { tokenEstimate: 0 } },
       null,
@@ -61,9 +62,7 @@ async function executeAuditSearch(
       `"tokenEstimate": ${String(tokenEstimate)}`,
     );
 
-    const response = formatAuditToolSuccess(structuredPayload, textPayload);
-    recordPrecomputedTokenEstimate(response, tokenEstimate);
-    return response;
+    return formatAuditToolSuccess(structuredPayload, textPayload, tokenEstimate);
   } catch (error: unknown) {
     const structured = formatHandlerError(error);
     return formatAuditToolError({ ...structured });
@@ -79,6 +78,11 @@ export function registerAuditSearchTool(
   auditInterceptor?: AuditInterceptor | null,
 ): void {
   if (!auditLogger) return;
+
+  const handler: ToolCallback<
+    typeof AuditSearchSchema,
+    typeof AuditSearchOutputSchema
+  > = (args) => executeAuditSearch(args, auditLogger);
 
   server.registerTool(
     "sqlite_audit_search",
@@ -98,7 +102,7 @@ export function registerAuditSearchTool(
     },
     withToolMetrics(
       "sqlite_audit_search",
-      (args: unknown) => executeAuditSearch(args, auditLogger),
+      handler,
       auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );

@@ -1,3 +1,11 @@
+/**
+ * Text Sentiment Analysis Tool
+ *
+ * Basic keyword-based sentiment analysis using word matching.
+ * Ported from postgres-mcp pg_text_sentiment for cross-server parity.
+ */
+
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import {
   validateColumnExists,
   getTableColumnSet,
@@ -10,12 +18,6 @@ import {
   resolveTextValidateTableExists,
   resolveTextSchemaTarget,
 } from "./helpers.js";
-/**
- * Text Sentiment Analysis Tool
- *
- * Basic keyword-based sentiment analysis using word matching.
- * Ported from postgres-mcp pg_text_sentiment for cross-server parity.
- */
 
 import type {
   ToolDefinition,
@@ -91,9 +93,6 @@ const NEGATIVE_WORDS = [
   "slow",
 ] as const;
 
-/**
- * Create the text sentiment analysis tool.
- */
 interface AnalyzeTextReturn {
   sentiment: string;
   score: number;
@@ -208,9 +207,7 @@ function decodeSentimentCellValue(rawOriginal: unknown): string {
   }
   if (typeof rawOriginal === "object") {
     try {
-      return JSON.stringify(rawOriginal, (_: string, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
+      return stringifyWithBigInt(rawOriginal);
     } catch {
       return "";
     }

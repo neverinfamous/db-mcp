@@ -70,10 +70,11 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
         "user_version",
         "table_info(metrics_snapshots)",
-        "user_version = 3",
+        "user_version = 4",
         "optimize",
       ]);
       expect(db.exec).toHaveBeenCalledWith(
@@ -90,10 +91,15 @@ describe("SystemDb", () => {
       );
     });
 
-    it("skips DDL and column migration on warm opens when user_version is already 3", async () => {
+    it("should reject blank dbPath fail-closed", async () => {
+      const blankDb = new SystemDb({ dbPath: "   " });
+      await expect(blankDb.init()).rejects.toThrow(/dbPath cannot be empty/i);
+    });
+
+    it("skips DDL and column migration on warm opens when user_version is already >= 4", async () => {
       mockPragma.mockImplementation((sql: string) => {
         if (sql === "user_version") {
-          return 3;
+          return 4;
         }
         return undefined;
       });
@@ -105,8 +111,44 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
       ]);
+    });
+
+    it("upgrades v3 metrics_snapshots tables by adding total_duration_ms and recreating covering index", async () => {
+      const execCalls: string[] = [];
+      mockExec.mockImplementation((sql: string) => {
+        execCalls.push(sql);
+      });
+      mockPragma.mockImplementation((sql: string) => {
+        if (sql === "user_version") {
+          return 3;
+        }
+        if (sql === "table_info(metrics_snapshots)") {
+          return [
+            { name: "id" },
+            { name: "tool" },
+            { name: "tokens" },
+            { name: "inputTokens" },
+            { name: "outputTokens" },
+          ];
+        }
+        return undefined;
+      });
+
+      await expect(systemDb.init()).resolves.not.toThrow();
+      const addDurationIdx = execCalls.indexOf(
+        "ALTER TABLE metrics_snapshots ADD COLUMN total_duration_ms REAL NOT NULL DEFAULT 0",
+      );
+      const coveringIdxPos = execCalls.findIndex(
+        (sql) =>
+          sql.includes("DROP INDEX IF EXISTS idx_metrics_snapshots_tool_cov") &&
+          sql.includes("total_duration_ms"),
+      );
+      expect(addDurationIdx).toBeGreaterThan(-1);
+      expect(coveringIdxPos).toBeGreaterThan(addDurationIdx);
+      expect(mockPragma).toHaveBeenCalledWith("user_version = 4");
     });
 
     it("migrates legacy metrics_snapshots tables missing inputTokens/outputTokens inside an immediate transaction before creating covering index", async () => {
@@ -130,14 +172,19 @@ describe("SystemDb", () => {
       const addOutputIdx = execCalls.indexOf(
         "ALTER TABLE metrics_snapshots ADD COLUMN outputTokens INTEGER",
       );
+      const addDurationIdx = execCalls.indexOf(
+        "ALTER TABLE metrics_snapshots ADD COLUMN total_duration_ms REAL NOT NULL DEFAULT 0",
+      );
       const coveringIdxPos = execCalls.findIndex((sql) =>
         sql.includes("idx_metrics_snapshots_tool_cov"),
       );
 
       expect(addInputIdx).toBeGreaterThan(-1);
       expect(addOutputIdx).toBeGreaterThan(-1);
+      expect(addDurationIdx).toBeGreaterThan(-1);
       expect(coveringIdxPos).toBeGreaterThan(addInputIdx);
       expect(coveringIdxPos).toBeGreaterThan(addOutputIdx);
+      expect(coveringIdxPos).toBeGreaterThan(addDurationIdx);
     });
 
     it("checks table_info inside the immediate transaction to prevent cold-start races", async () => {
@@ -188,10 +235,11 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
         "user_version",
         "table_info(metrics_snapshots)",
-        "user_version = 3",
+        "user_version = 4",
         "optimize",
       ]);
     });
@@ -234,10 +282,11 @@ describe("SystemDb", () => {
         "busy_timeout = 5000",
         "journal_mode = WAL",
         "synchronous = NORMAL",
+        "foreign_keys = ON",
         "user_version",
         "user_version",
         "table_info(metrics_snapshots)",
-        "user_version = 3",
+        "user_version = 4",
         "optimize",
       ]);
     });

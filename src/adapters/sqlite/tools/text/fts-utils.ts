@@ -83,10 +83,6 @@ export async function resolveFtsTableTarget(
   );
 }
 
-/**
- * Verify a table is actually an FTS5 virtual table
- * @throws ValidationError if it is not an FTS5 table
- */
 async function assertNotProtectedFtsTarget(
   adapter: SqliteAdapter,
   schemaName: string,
@@ -112,6 +108,10 @@ async function assertNotProtectedFtsTarget(
   }
 }
 
+/**
+ * Verify a table is actually an FTS5 virtual table
+ * @throws ValidationError if it is not an FTS5 table
+ */
 export async function verifyFts5Table(
   adapter: SqliteAdapter,
   tableName: string,

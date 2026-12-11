@@ -61,11 +61,40 @@ function extractTrailingOptionsRecord(
   return copy;
 }
 
-function expandIdsArg(v: unknown): unknown[] {
-  if (isUnknownArray(v)) return v.flatMap(expandIdsArg);
-  if (isSetLikeValue(v)) return Array.from(v).flatMap(expandIdsArg);
-  if (isNonBufferTypedArray(v)) return Array.from(v);
-  return [v];
+const MAX_IDS_EXPAND_DEPTH = 16;
+const MAX_IDS_EXPAND_ITEMS = 10_000;
+
+function expandIdsArg(
+  v: unknown,
+  depth = 0,
+  out: unknown[] = [],
+): unknown[] {
+  if (out.length >= MAX_IDS_EXPAND_ITEMS) return out;
+  if (depth < MAX_IDS_EXPAND_DEPTH) {
+    if (isUnknownArray(v)) {
+      for (const item of v) {
+        if (out.length >= MAX_IDS_EXPAND_ITEMS) break;
+        expandIdsArg(item, depth + 1, out);
+      }
+      return out;
+    }
+    if (isSetLikeValue(v)) {
+      for (const item of v) {
+        if (out.length >= MAX_IDS_EXPAND_ITEMS) break;
+        expandIdsArg(item, depth + 1, out);
+      }
+      return out;
+    }
+    if (isNonBufferTypedArray(v)) {
+      const arr = Array.from(v);
+      for (let i = 0; i < arr.length && out.length < MAX_IDS_EXPAND_ITEMS; i++) {
+        out.push(arr[i]);
+      }
+      return out;
+    }
+  }
+  out.push(v);
+  return out;
 }
 
 function assignMappedPositionalArg(
@@ -92,7 +121,7 @@ function assignMappedPositionalArg(
     effectiveParamMapping.filter((k) => k === "ids").length > 1
   ) {
     const existingIds = result["ids"];
-    if (isUnknownArray(existingIds)) existingIds.push(...expandIdsArg(arg));
+    if (isUnknownArray(existingIds)) expandIdsArg(arg, 0, existingIds);
     else result["ids"] = expandIdsArg(arg);
     return;
   }
@@ -202,7 +231,9 @@ function mergeTrailingArrayOptions(
     if (FORBIDDEN_PROTOTYPE_KEYS.has(key) || FORBIDDEN_PROTOTYPE_KEYS.has(camelKey)) {
       continue;
     }
-    const existing = result[camelKey];
+    const existing = Object.hasOwn(result, camelKey)
+      ? result[camelKey]
+      : undefined;
     const isExistingEmpty =
       existing === undefined ||
       existing === null ||
@@ -214,9 +245,13 @@ function mergeTrailingArrayOptions(
         (value instanceof RegExp ||
           Object.prototype.toString.call(value) === "[object RegExp]"));
     if (!shouldInclude) continue;
+    const existingRest = Object.hasOwn(restOptions, camelKey)
+      ? restOptions[camelKey]
+      : undefined;
     if (
-      restOptions[camelKey] === undefined ||
-      (restOptions[camelKey] === null && value !== null && value !== undefined) ||
+      !Object.hasOwn(restOptions, camelKey) ||
+      existingRest === undefined ||
+      (existingRest === null && value !== null && value !== undefined) ||
       (key === camelKey && value !== null && value !== undefined)
     ) {
       restOptions[camelKey] = value;

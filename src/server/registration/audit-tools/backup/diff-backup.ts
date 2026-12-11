@@ -1,4 +1,8 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type {
+  McpServer,
+  ToolCallback,
+  ToolStructuredContent,
+} from "@modelcontextprotocol/server";
 import type { DatabaseAdapter } from "../../../../adapters/database-adapter.js";
 import type { AuditInterceptor } from "../../../../audit/interceptor.js";
 import type { BackupManager } from "../../../../audit/backup-manager.js";
@@ -9,18 +13,23 @@ import {
   AuditDiffBackupValidationSchema,
 } from "../../../schemas/audit-admin.js";
 import { stripSqlComments } from "../../../../utils/sql-comments.js";
+import { unquoteIdentifier } from "../../../../utils/identifiers-quoting.js";
 import { toSDK } from "../../../../utils/annotations.js";
-import { sanitizePromptInjection } from "../../../../utils/index.js";
 import { withToolMetrics } from "../../metrics-wrapper.js";
+import { readDdlToken } from "../ddl-scanner.js";
 import {
   assertAuditToolScope,
   formatAuditToolError,
   formatAuditToolSuccess,
-  redactPayloadStrings,
+  parseSanitizedAuditOutput,
   redactSqlLiterals,
   splitSqlStatements,
   type AuditToolJsonResponse,
 } from "../helpers.js";
+
+type AuditDiffBackupOutput = ToolStructuredContent<
+  typeof AuditDiffBackupOutputSchema
+>;
 
 interface SnapshotRecord {
   ddl?: string;
@@ -48,8 +57,65 @@ interface ParsedObjectDef {
   sql: string;
 }
 
-const DDL_OBJECT_RE =
-  /^CREATE\s+(?:VIRTUAL\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(TABLE|INDEX|VIEW|TRIGGER)(?:\s+IF\s+NOT\s+EXISTS)?(?:\s+|(?=["`[]))(?:"((?:""|[^"])+)"|`((?:``|[^`])+)`|\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_$]*))/i;
+const DDL_OBJECT_TYPES = new Set(["TABLE", "INDEX", "VIEW", "TRIGGER"]);
+
+function parseCreateDdlHeader(
+  cleanSql: string,
+): { type: string; name: string } | null {
+  let tok = readDdlToken(cleanSql, 0);
+  if (tok?.upper !== "CREATE") return null;
+  tok = readDdlToken(cleanSql, tok.nextPos);
+  if (tok?.upper === "VIRTUAL") tok = readDdlToken(cleanSql, tok.nextPos);
+  if (tok?.upper === "TEMP" || tok?.upper === "TEMPORARY") {
+    tok = readDdlToken(cleanSql, tok.nextPos);
+  }
+  if (tok?.upper === "UNIQUE") tok = readDdlToken(cleanSql, tok.nextPos);
+  if (!tok || !DDL_OBJECT_TYPES.has(tok.upper)) return null;
+  const type = tok.upper.toLowerCase();
+  tok = readDdlToken(cleanSql, tok.nextPos);
+  if (tok?.upper === "IF") {
+    const notTok = readDdlToken(cleanSql, tok.nextPos);
+    const existsTok = notTok ? readDdlToken(cleanSql, notTok.nextPos) : null;
+    if (notTok?.upper === "NOT" && existsTok?.upper === "EXISTS") {
+      tok = readDdlToken(cleanSql, existsTok.nextPos);
+    }
+  }
+  if (!tok) return null;
+  let identText = tok.text;
+  let cursor = tok.nextPos;
+  // Unquoted SQLite identifiers may contain '$' (which readDdlToken splits on).
+  if (
+    !identText.startsWith('"') &&
+    !identText.startsWith("`") &&
+    !identText.startsWith("[") &&
+    !identText.startsWith("'")
+  ) {
+    while (cursor < cleanSql.length && /[A-Za-z0-9_$]/.test(cleanSql[cursor] ?? "")) {
+      identText += cleanSql[cursor] ?? "";
+      cursor++;
+    }
+  }
+  const afterName = readDdlToken(cleanSql, cursor);
+  if (afterName?.text === ".") {
+    tok = readDdlToken(cleanSql, afterName.nextPos);
+    if (!tok) return null;
+    identText = tok.text;
+    let subCursor = tok.nextPos;
+    if (
+      !identText.startsWith('"') &&
+      !identText.startsWith("`") &&
+      !identText.startsWith("[") &&
+      !identText.startsWith("'")
+    ) {
+      while (subCursor < cleanSql.length && /[A-Za-z0-9_$]/.test(cleanSql[subCursor] ?? "")) {
+        identText += cleanSql[subCursor] ?? "";
+        subCursor++;
+      }
+    }
+  }
+  const name = unquoteIdentifier(identText);
+  return name !== "" ? { type, name } : null;
+}
 
 function parseSnapshotDdlObjects(
   snapshotDdl: string,
@@ -59,18 +125,13 @@ function parseSnapshotDdlObjects(
 
   for (const stmt of statements) {
     const clean = stripSqlComments(stmt).trim();
-    const match = DDL_OBJECT_RE.exec(clean);
-    if (match) {
-      const type = (match[1] ?? "").toLowerCase();
-      const name =
-        match[2] !== undefined
-          ? match[2].replace(/""/g, '"')
-          : match[3] !== undefined
-            ? match[3].replace(/``/g, "`")
-            : (match[4] ?? match[5] ?? "");
-      if (name !== "") {
-        snapshotObjects.set(`${type}:${name}`, { name, type, sql: stmt });
-      }
+    const parsed = parseCreateDdlHeader(clean);
+    if (parsed) {
+      snapshotObjects.set(`${parsed.type}:${parsed.name}`, {
+        name: parsed.name,
+        type: parsed.type,
+        sql: stmt,
+      });
     }
   }
   return snapshotObjects;
@@ -121,7 +182,7 @@ async function executeDiffBackup(
   args: unknown,
   backupManager: BackupManager,
   adaptersMap: Map<string, DatabaseAdapter>,
-): Promise<AuditToolJsonResponse> {
+): Promise<AuditToolJsonResponse<AuditDiffBackupOutput>> {
   assertAuditToolScope("sqlite_audit_diff_backup");
 
   let filename: string;
@@ -182,18 +243,16 @@ async function executeDiffBackup(
       snapRec.metadata?.target,
     );
 
-    const redactedResult = redactPayloadStrings({
+    const validated = parseSanitizedAuditOutput(AuditDiffBackupOutputSchema, {
       success: true,
       diffs,
       snapshotTimestamp: snapRec.metadata?.timestamp ?? "",
       snapshotTarget: snapRec.metadata?.target ?? "",
     });
-    const sanitizedResult = sanitizePromptInjection(redactedResult);
-    const structured =
-      typeof sanitizedResult === "object" && sanitizedResult !== null
-        ? { ...sanitizedResult }
-        : {};
-    return formatAuditToolSuccess(structured);
+    if (!validated.ok) {
+      return validated.error;
+    }
+    return formatAuditToolSuccess(validated.data);
   } catch (error: unknown) {
     return formatAuditToolError({ ...formatHandlerError(error) });
   }
@@ -205,6 +264,11 @@ export function registerDiffBackupTool(
   _adaptersMap: Map<string, DatabaseAdapter>,
   auditInterceptor?: AuditInterceptor | null,
 ): void {
+  const handler: ToolCallback<
+    typeof AuditDiffBackupSchema,
+    typeof AuditDiffBackupOutputSchema
+  > = (args) => executeDiffBackup(args, _backupManager, _adaptersMap);
+
   _server.registerTool(
     "sqlite_audit_diff_backup",
     {
@@ -223,8 +287,7 @@ export function registerDiffBackupTool(
     },
     withToolMetrics(
       "sqlite_audit_diff_backup",
-      (args: unknown) =>
-        executeDiffBackup(args, _backupManager, _adaptersMap),
+      handler,
       auditInterceptor ? () => auditInterceptor : undefined,
     ),
   );

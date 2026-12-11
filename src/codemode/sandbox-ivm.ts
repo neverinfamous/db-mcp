@@ -18,7 +18,7 @@ const MAX_RPC_CALLS = 50;
 const MAX_RPC_ARG_BYTES = 2 * 1024 * 1024;
 const MAX_TOTAL_RPC_ARG_BYTES = 10 * 1024 * 1024;
 const MAX_SANDBOX_ERROR_LENGTH = 16_384;
-let pendingIsolateDisposals = 0;
+let pendingIsolateDisposals = 0, isolateScriptSeq = 0;
 
 export { disposePrewarmedIsolate, type PrewarmedIsolate };
 
@@ -60,7 +60,7 @@ function createDispatchReference(
       };
     }
     if (++rpcState.rpcCount > MAX_RPC_CALLS) {
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0)); // [INVARIANT]: Yield macrotask before returning __ivmError across isolated-vm Reference boundary.
       return {
         __ivmError: `QuotaExceededError: Maximum number of host tool calls (${String(MAX_RPC_CALLS)}) exceeded (attempted call ${String(rpcState.rpcCount)}).`,
       };
@@ -76,7 +76,7 @@ function createDispatchReference(
       const safeArgs = Array.isArray(args) ? args : [];
       return await runWithTrustedRpcInvocation(() => fn(...safeArgs));
     } catch (e) {
-      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0)); // [INVARIANT]: Yield macrotask before returning __ivmError across isolated-vm Reference boundary.
       return {
         __ivmError: `RPC_EXECUTION_ERROR: ${e instanceof Error ? e.message : String(e)}`,
       };
@@ -137,6 +137,32 @@ function bindDispatchToIsolate(
   );
 }
 
+function hasAnyOwnKey(obj: object): boolean {
+  for (const k in obj) {
+    if (Object.hasOwn(obj, k)) return true;
+  }
+  return false;
+}
+
+function resolveApiBinding(
+  apiBindings: ApiBindings,
+  id: string,
+): ApiBindingFn | undefined {
+  const dotIdx = id.indexOf(".");
+  if (dotIdx === -1) {
+    const fn = Object.hasOwn(apiBindings, id) ? apiBindings[id] : undefined;
+    return typeof fn === "function" ? fn : undefined;
+  }
+  const groupName = id.slice(0, dotIdx);
+  const group = Object.hasOwn(apiBindings, groupName)
+    ? apiBindings[groupName]
+    : undefined;
+  if (typeof group !== "object" || group === null) return undefined;
+  const methodName = id.slice(dotIdx + 1);
+  const fn = Object.hasOwn(group, methodName) ? group[methodName] : undefined;
+  return typeof fn === "function" ? fn : undefined;
+}
+
 function injectApiBindings(
   ivmLib: typeof ivm,
   context: ivm.Context,
@@ -148,18 +174,20 @@ function injectApiBindings(
   const preparedResolver = lazyRpcResolverCache.get(apiBindings);
   const preparedMetaJson = rpcMetaJsonCache.get(apiBindings);
   if (preparedResolver !== undefined && preparedMetaJson !== undefined) {
+    const dispatchRef = createDispatchReference(ivmLib, preparedResolver, rpcState);
+    refCleanup.push(dispatchRef);
+    bindDispatchToIsolate(context, supportsEvalClosure, dispatchRef, preparedMetaJson);
+    return;
+  }
+
+  if (preparedMetaJson !== undefined && hasAnyOwnKey(apiBindings)) {
     const dispatchRef = createDispatchReference(
       ivmLib,
-      preparedResolver,
+      (id) => resolveApiBinding(apiBindings, id),
       rpcState,
     );
     refCleanup.push(dispatchRef);
-    bindDispatchToIsolate(
-      context,
-      supportsEvalClosure,
-      dispatchRef,
-      preparedMetaJson,
-    );
+    bindDispatchToIsolate(context, supportsEvalClosure, dispatchRef, preparedMetaJson);
     return;
   }
 
@@ -347,12 +375,11 @@ function formatSandboxError(error: unknown): string {
     : rawErrorMsg;
 }
 
-function parseIsolateResult(rawResult: unknown): unknown {
+function parseIsolateResult(rawResult: unknown): { value: unknown; bytes?: number } {
   if (typeof rawResult !== "string") {
-    return rawResult;
+    return { value: rawResult };
   }
-  const parsed: unknown = JSON.parse(rawResult);
-  return parsed;
+  return { value: JSON.parse(rawResult) as unknown, bytes: Buffer.byteLength(rawResult, "utf8") };
 }
 
 async function finalizeIsolatedVmExecution(
@@ -383,6 +410,13 @@ async function finalizeIsolatedVmExecution(
   return memoryUsedMb;
 }
 
+const createRpcState = (): RpcState => ({
+  rpcCount: 0,
+  activeRpcCount: 0,
+  ended: false,
+  onDrain: undefined,
+});
+
 export async function executeIsolatedVm(
   ivmLib: typeof ivm,
   code: string,
@@ -398,15 +432,11 @@ export async function executeIsolatedVm(
   let script: ivm.Script | undefined;
   const refCleanup: ivm.Reference<unknown>[] = [];
   const logs: string[] = [];
-  const rpcState: RpcState = {
-    rpcCount: 0,
-    activeRpcCount: 0,
-    ended: false,
-    onDrain: undefined,
-  };
+  const rpcState = createRpcState();
 
   const startTime = performance.now();
   let result: unknown;
+  let rawResultBytes: number | undefined;
   let success = true;
   let errorMsg: string | undefined;
   let wallTimedOut = false;
@@ -440,11 +470,12 @@ export async function executeIsolatedVm(
         undefined,
         options?.preTransformed ?? false,
       ),
-      { filename: `code-mode-${crypto.randomUUID()}.js` },
+      { filename: `code-mode-${String(++isolateScriptSeq)}.js` },
     );
-    result = parseIsolateResult(
+    const parsed = parseIsolateResult(
       await runScriptWithWallTimeout(script, prepared.context, effectiveTimeout),
     );
+    ({ value: result, bytes: rawResultBytes } = parsed);
   } catch (error: unknown) {
     success = false;
     errorMsg = formatSandboxError(error);
@@ -462,7 +493,7 @@ export async function executeIsolatedVm(
   const wallTimeMs = Math.round(performance.now() - startTime);
   return {
     success,
-    ...(success ? { result } : { error: errorMsg }),
+    ...(success ? { result, ...(rawResultBytes !== undefined ? { rawResultBytes } : {}) } : { error: errorMsg }),
     logs,
     metrics: { wallTimeMs, cpuTimeMs: wallTimeMs, memoryUsedMb },
   };

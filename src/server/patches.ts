@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { DbMcpError } from "../utils/errors/base.js";
 import { ErrorCategory } from "../utils/errors/categories.js";
 import { getAuthContext } from "../auth/auth-context.js";
@@ -20,6 +20,13 @@ function sanitizeToolErrorText(msg: string): string {
   const scrubbed = sanitizeErrorMessage(redactString(msg));
   const sanitized = sanitizePromptInjection(scrubbed);
   return typeof sanitized === "string" ? sanitized : scrubbed;
+}
+
+function sanitizeProtocolError(err: unknown): never {
+  if (err instanceof ProtocolError) {
+    throw new ProtocolError(err.code, sanitizeToolErrorText(err.message), err.data);
+  }
+  throw err;
 }
 
 function buildStructuredToolError(rawError: string): {
@@ -140,6 +147,7 @@ function wrapToolsListHandler(original: McpRequestHandler): McpRequestHandler {
     const authCtx = getAuthContext();
     if (
       authCtx &&
+      !hasAdminScope(authCtx.scopes) &&
       result !== null &&
       typeof result === "object" &&
       "tools" in result &&
@@ -244,7 +252,11 @@ function wrapResourcesReadHandler(
         throw new InsufficientScopeError(["read"], authCtx.scopes);
       }
     }
-    return original(request, extra);
+    try {
+      return await original(request, extra);
+    } catch (err: unknown) {
+      sanitizeProtocolError(err);
+    }
   };
 }
 
@@ -274,7 +286,11 @@ function wrapPromptsGetHandler(original: McpRequestHandler): McpRequestHandler {
     if (authCtx && !hasReadScope(authCtx.scopes)) {
       throw new InsufficientScopeError(["read"], authCtx.scopes);
     }
-    return original(request, extra);
+    try {
+      return await original(request, extra);
+    } catch (err: unknown) {
+      sanitizeProtocolError(err);
+    }
   };
 }
 
@@ -283,7 +299,24 @@ function wrapResourcesSubscribeHandler(
 ): McpRequestHandler {
   return async (request, extra) => {
     const authCtx = getAuthContext();
-    if (authCtx && !hasReadScope(authCtx.scopes)) {
+    if (
+      authCtx &&
+      request !== null &&
+      typeof request === "object" &&
+      "params" in request &&
+      request.params !== null &&
+      typeof request.params === "object" &&
+      "uri" in request.params &&
+      typeof request.params.uri === "string"
+    ) {
+      const isAdminRes = isAuditResourceUri(request.params.uri);
+      if (isAdminRes && !hasAdminScope(authCtx.scopes)) {
+        throw new InsufficientScopeError(["admin", "full"], authCtx.scopes);
+      }
+      if (!hasReadScope(authCtx.scopes)) {
+        throw new InsufficientScopeError(["read"], authCtx.scopes);
+      }
+    } else if (authCtx && !hasReadScope(authCtx.scopes)) {
       throw new InsufficientScopeError(["read"], authCtx.scopes);
     }
     return original(request, extra);

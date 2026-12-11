@@ -160,9 +160,6 @@ const OptionalCoreChunkSize = z.preprocess(
     .optional(),
 );
 
-/**
- * sqlite_read_query output
- */
 export const ReadQueryOutputSchema = z
   .object({
     success: z.boolean(),
@@ -175,9 +172,6 @@ export const ReadQueryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_write_query output
- */
 export const WriteQueryOutputSchema = z
   .object({
     success: z.boolean(),
@@ -187,9 +181,6 @@ export const WriteQueryOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_count output
- */
 export const CountOutputSchema = z
   .object({
     success: z.boolean(),
@@ -198,9 +189,6 @@ export const CountOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_exists output
- */
 export const ExistsOutputSchema = z
   .object({
     success: z.boolean(),
@@ -209,9 +197,6 @@ export const ExistsOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Date Math output
- */
 export const DateMathOutputSchema = z
   .object({
     success: z.boolean(),

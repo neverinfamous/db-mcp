@@ -14,23 +14,16 @@ import type {
 import {
   collectShadowTablesInSchema,
   isSpatialiteSystemIndex,
-  isSpatialiteSystemTable,
-  isSpatialiteSystemView,
 } from "../tools/schema/system-filters.js";
-import { sanitizePromptArg } from "./sanitize.js";
+import { isVisibleUserObject } from "../tools/schema/visibility.js";
+import {
+  escapeMarkdownFences,
+  sanitizePromptArg,
+  stripPromptControlChars,
+} from "./sanitize.js";
+import * as yaml from "yaml";
+import { parseTableReference } from "../../../utils/index.js";
 
-function isVisibleUserObject(
-  name: string,
-  shadowTables: ReadonlySet<string>,
-): boolean {
-  return (
-    !name.toLowerCase().startsWith("sqlite_") &&
-    !isSpatialiteSystemTable(name) &&
-    !isSpatialiteSystemView(name) &&
-    !name.startsWith("_mcp_") &&
-    !shadowTables.has(name.toLowerCase())
-  );
-}
 
 function filterUserIndexes(
   indexes: IndexInfo[],
@@ -46,16 +39,99 @@ function filterUserIndexes(
 function filterUserSchema(
   rawSchema: SchemaInfo,
   tables: TableInfo[],
-  shadowTables: ReadonlySet<string>,
+  indexes: IndexInfo[],
 ): SchemaInfo {
-  const filteredTables = (rawSchema.tables ?? tables).filter((t) =>
-    isVisibleUserObject(t.name, shadowTables),
-  );
   return {
     ...rawSchema,
-    tables: filteredTables,
-    indexes: filterUserIndexes(rawSchema.indexes ?? [], shadowTables),
+    tables,
+    indexes,
   };
+}
+
+async function isBlockedPromptTableRef(
+  adapter: SqliteAdapter,
+  schema: string,
+  table: string,
+  shadowCache?: Map<string, Promise<ReadonlySet<string>>>,
+): Promise<boolean> {
+  const lowerSchema = schema.toLowerCase();
+  const lowerTable = table.toLowerCase();
+  if (lowerSchema === "temp" || lowerTable.startsWith("sqlite_")) {
+    return true;
+  }
+  let shadowPromise = shadowCache?.get(lowerSchema);
+  if (!shadowPromise) {
+    shadowPromise = collectShadowTablesInSchema(adapter, schema);
+    shadowCache?.set(lowerSchema, shadowPromise);
+  }
+  const shadowTables = await shadowPromise;
+  return !isVisibleUserObject(table, shadowTables);
+}
+
+/**
+ * Fetch compact YAML schema for a single visible user table, or null if invalid/internal/not found.
+ */
+export async function fetchVisibleTableSchemaYaml(
+  adapter: SqliteAdapter | undefined,
+  rawTableName: string,
+  shadowCache?: Map<string, Promise<ReadonlySet<string>>>,
+): Promise<string | null> {
+  if (!adapter) {
+    return null;
+  }
+  const trimmed = rawTableName.trim();
+  if (
+    trimmed === "" ||
+    trimmed === "*" ||
+    trimmed === ".." ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\")
+  ) {
+    return null;
+  }
+  const parsedRef = parseTableReference(trimmed);
+  const rawSchema = parsedRef.schema?.trim();
+  const resolvedSchema =
+    rawSchema !== undefined && rawSchema !== "" ? rawSchema : "main";
+  const unquotedTable = parsedRef.table.trim();
+  if (
+    unquotedTable === "" ||
+    unquotedTable === "*" ||
+    (await isBlockedPromptTableRef(
+      adapter,
+      resolvedSchema,
+      unquotedTable,
+      shadowCache,
+    ))
+  ) {
+    return null;
+  }
+  if (parsedRef.schema === undefined && unquotedTable.includes(".")) {
+    const innerParsed = parseTableReference(unquotedTable);
+    const innerSchema = innerParsed.schema?.trim();
+    const innerTable = innerParsed.table.trim();
+    if (
+      innerSchema !== undefined &&
+      innerSchema !== "" &&
+      innerTable !== "" &&
+      (await isBlockedPromptTableRef(
+        adapter,
+        innerSchema,
+        innerTable,
+        shadowCache,
+      ))
+    ) {
+      return null;
+    }
+  }
+  try {
+    const tableInfo = await adapter.describeTable(trimmed);
+    return escapeMarkdownFences(
+      stripPromptControlChars(yaml.stringify(tableInfo).trimEnd()),
+    );
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -74,11 +150,24 @@ export function createExplainSchemaPrompt(
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
-      const rawTables = rawSchema.tables;
-      const tables = rawTables.filter((t) =>
+      const tables = rawSchema.tables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
-      const schema = filterUserSchema(rawSchema, rawTables, shadowTables);
+      const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
+      const schema = filterUserSchema(rawSchema, tables, indexes);
+
+      const safeTableNames = tables
+        .map((t: { name: string }) =>
+          sanitizePromptArg(t.name, {
+            singleLine: true,
+            maxLength: 256,
+            escapeAllBackticks: true,
+          }),
+        )
+        .join(", ");
+      const safeSchemaYaml = stripPromptControlChars(
+        yaml.stringify(schema).trimEnd(),
+      );
 
       return {
         messages: [
@@ -88,10 +177,10 @@ export function createExplainSchemaPrompt(
               type: "text",
               text: `Please analyze and explain this SQLite database schema:
 
-Tables: ${tables.map((t: { name: string }) => t.name).join(", ")}
+Tables: ${safeTableNames}
 
-Full Schema:
-${JSON.stringify(schema, null, 2)}
+Full Schema (YAML):
+${safeSchemaYaml}
 
 Please explain:
 1. What is the purpose of each table?
@@ -121,15 +210,11 @@ export function createOptimizationPrompt(
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
-      const rawTables = rawSchema.tables;
-      const rawIndexes = rawSchema.indexes ?? [];
-      const tables = rawTables.filter((t) =>
+      const tables = rawSchema.tables.filter((t) =>
         isVisibleUserObject(t.name, shadowTables),
       );
-      const schema = filterUserSchema(rawSchema, rawTables, shadowTables);
-
-      // Get indexes for context
-      const allIndexes = filterUserIndexes(rawIndexes, shadowTables);
+      const allIndexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
+      const schema = filterUserSchema(rawSchema, tables, allIndexes);
       const indexMap = new Map<string, unknown[]>();
       for (const table of tables) {
         indexMap.set(table.name, []);
@@ -142,6 +227,16 @@ export function createOptimizationPrompt(
       }
       const indexInfo = Object.fromEntries(indexMap);
 
+      const schemaWithoutIndexes = Object.fromEntries(
+        Object.entries(schema).filter(([k]) => k !== "indexes"),
+      );
+      const safeSchemaYaml = stripPromptControlChars(
+        yaml.stringify(schemaWithoutIndexes).trimEnd(),
+      );
+      const safeIndexYaml = stripPromptControlChars(
+        yaml.stringify(indexInfo).trimEnd(),
+      );
+
       return {
         messages: [
           {
@@ -150,9 +245,11 @@ export function createOptimizationPrompt(
               type: "text",
               text: `Analyze this SQLite database for optimization opportunities:
 
-Schema: ${JSON.stringify(schema, null, 2)}
+Schema (YAML):
+${safeSchemaYaml}
 
-Current Indexes: ${JSON.stringify(indexInfo, null, 2)}
+Current Indexes (YAML):
+${safeIndexYaml}
 
 Please analyze and suggest:
 1. Missing indexes that could improve query performance
@@ -199,10 +296,14 @@ export function createDocumentationPrompt(
         adapter.getSchema(),
         collectShadowTablesInSchema(adapter, "main"),
       ]);
-      const schema = filterUserSchema(
-        rawSchema,
-        rawSchema.tables ?? [],
-        shadowTables,
+      const tables = (rawSchema.tables ?? []).filter((t) =>
+        isVisibleUserObject(t.name, shadowTables),
+      );
+      const indexes = filterUserIndexes(rawSchema.indexes ?? [], shadowTables);
+      const schema = filterUserSchema(rawSchema, tables, indexes);
+
+      const safeSchemaYaml = stripPromptControlChars(
+        yaml.stringify(schema).trimEnd(),
       );
 
       return {
@@ -213,7 +314,7 @@ export function createDocumentationPrompt(
               type: "text",
               text: `Generate comprehensive documentation for this SQLite database schema in ${format} format:
 
-${JSON.stringify(schema, null, 2)}
+${safeSchemaYaml}
 
 Include:
 1. Overview of the database purpose

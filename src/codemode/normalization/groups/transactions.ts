@@ -193,22 +193,31 @@ function parseTxJsonArrayString(raw: string): unknown[] | undefined {
   }
 }
 
-export function flattenTxStatementItems(items: Iterable<unknown>): unknown[] {
-  const out: unknown[] = [];
+const MAX_TX_FLATTEN_DEPTH = 16;
+const MAX_TX_FLATTEN_ITEMS = 10_000;
+
+export function flattenTxStatementItems(
+  items: Iterable<unknown>,
+  depth = 0,
+  out: unknown[] = [],
+): unknown[] {
   for (const item of items) {
-    if (Array.isArray(item)) {
-      out.push(...flattenTxStatementItems(item as unknown[]));
-      continue;
-    }
-    if (isSetLike(item)) {
-      out.push(...flattenTxStatementItems(item));
-      continue;
-    }
-    if (typeof item === "string") {
-      const parsed = parseTxJsonArrayString(item);
-      if (parsed !== undefined) {
-        out.push(...flattenTxStatementItems(parsed));
+    if (out.length >= MAX_TX_FLATTEN_ITEMS) break;
+    if (depth < MAX_TX_FLATTEN_DEPTH) {
+      if (Array.isArray(item)) {
+        flattenTxStatementItems(item as unknown[], depth + 1, out);
         continue;
+      }
+      if (isSetLike(item)) {
+        flattenTxStatementItems(item, depth + 1, out);
+        continue;
+      }
+      if (typeof item === "string") {
+        const parsed = parseTxJsonArrayString(item);
+        if (parsed !== undefined) {
+          flattenTxStatementItems(parsed, depth + 1, out);
+          continue;
+        }
       }
     }
     out.push(item);
@@ -216,17 +225,22 @@ export function flattenTxStatementItems(items: Iterable<unknown>): unknown[] {
   return out;
 }
 
-export function hasNonEmptyTxStatements(v: unknown): boolean {
+export function hasNonEmptyTxStatements(v: unknown, depth = 0): boolean {
+  if (depth > MAX_TX_FLATTEN_DEPTH) return false;
   if (Array.isArray(v)) {
-    return (v as unknown[]).some((item) => hasNonEmptyTxStatements(item));
+    return (v as unknown[]).some((item) =>
+      hasNonEmptyTxStatements(item, depth + 1),
+    );
   }
   if (isSetLike(v)) {
-    return Array.from(v).some((item) => hasNonEmptyTxStatements(item));
+    return Array.from(v).some((item) =>
+      hasNonEmptyTxStatements(item, depth + 1),
+    );
   }
   if (typeof v === "string") {
     const parsed = parseTxJsonArrayString(v);
     if (parsed !== undefined) {
-      return parsed.some((item) => hasNonEmptyTxStatements(item));
+      return parsed.some((item) => hasNonEmptyTxStatements(item, depth + 1));
     }
     const trimmed = v.trim();
     return !isBlankTxStr(trimmed) && !isTxBoolLiteral(trimmed);

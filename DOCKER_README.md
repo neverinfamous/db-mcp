@@ -3,14 +3,14 @@
 Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, and Code Mode.
 
 [![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/db--mcp-blue?logo=github)](https://github.com/neverinfamous/db-mcp)
-![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)
+[![GitHub Release](https://img.shields.io/github/v/release/neverinfamous/db-mcp)](https://github.com/neverinfamous/db-mcp/releases)
 [![npm](https://img.shields.io/npm/v/db-mcp)](https://www.npmjs.com/package/db-mcp)
 [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/db-mcp)](https://hub.docker.com/r/writenotenow/db-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![MCP](https://img.shields.io/badge/MCP-Registry-green.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/db-mcp)
 [![CI](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/db-mcp/actions/workflows/gatekeeper.yml)
 ![E2E](https://img.shields.io/badge/E2E-1329%20passing%20%C2%B7%200%20skipped-blue.svg)
-[![Coverage](https://img.shields.io/badge/Coverage-84.23%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
+[![Coverage](https://img.shields.io/badge/Coverage-84.36%25-yellowgreen.svg)](https://github.com/neverinfamous/db-mcp)
 
 **[GitHub](https://github.com/neverinfamous/db-mcp)** • **[Wiki](https://github.com/neverinfamous/db-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/db-mcp/blob/main/CHANGELOG.md)**
 
@@ -25,16 +25,16 @@ Production-ready SQLite MCP server with 170+ tools, audit logging, OAuth 2.1, an
 | **Dynamic Configuration** | YAML/JSON config file (`--config`) with precedence rules, plus `sqlite_server_config` for live runtime updates |
 | **Advanced Query & Search** | Cursor pagination, faceted search, and `sqlite_hybrid_search` (FTS5 + Vector with RRF) |
 | **AI Index Recommendations** | `sqlite_index_audit` analyzes `EXPLAIN QUERY PLAN` to suggest composite and partial indexes |
-| **Real-time Subscriptions** | `resources/subscribe` pushes notifications for `sqlite://schema` DDL changes and `sqlite://health` updates |
-| **25 Resources** | 11 data resources + 14 help resources (`sqlite://help` + per-group docs), filtered by `--tool-filter` |
-| **10 AI-Powered Prompts** | Guided workflows for schema exploration, queries, analysis, optimization, migration, and hybrid search |
+| **Real-time Subscriptions** | `resources/subscribe` pushes notifications for `sqlite://schema`, `sqlite://tables`, `sqlite://table/{tableName}/schema` DDL changes and `sqlite://health` updates |
+| **25 Resources** | 11 compact YAML data resources + 14 help resources (`sqlite://help` + per-group docs), filtered by `--tool-filter` |
+| **10 AI-Powered Prompts** | Schema-aware YAML workflows for schema exploration, queries, analysis, optimization, migration, and RRF hybrid search |
 | **Code Mode** | V8 isolate sandbox exposing 177+ group capabilities locally, cutting multi-step token overhead by 70–90% |
 | **Token-Optimized Payloads** | `compact`, `nodesOnly`, `maxOutliers`, `minSeverity`, and `maxInvalid` controls plus `_meta.tokenEstimate` |
 | **Dual SQLite Backends** | WASM (`sql.js`) for zero-compilation portability; Native (`better-sqlite3`) for transactions, FTS5, and SpatiaLite |
 | **OAuth 2.1 + Access Control** | RFC 9728/8414 compliance, granular scopes (`full`, `read`, `write`, `admin`), and Keycloak support |
 | **Smart Tool Filtering** | 14 tool groups (13 domain + Code Mode) + 7 shortcuts keep exposed tools within IDE limits |
 | **HTTP Streaming Transport** | Streamable HTTP (`/mcp`) with auth, headers, rate limiting, and stateless mode |
-| **Production-Ready Security** | Parameterized SQL + Unicode-normalized WHERE validation, isolated V8 heaps, Acorn AST & 32 blocked patterns, Proxy nullified, RPC allowlist, CORS deny-all, fail-closed scopes, JWT claims sanitization, 7 security headers, body limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and provenance |
+| **Production-Ready Security** | Parameterized SQL + Unicode-normalized WHERE validation, isolated V8 heaps, Acorn AST & 31 blocked patterns, Proxy nullified, RPC allowlist, CORS deny-all, fail-closed scopes, JWT claims sanitization, 7 security headers, body limits, rate limiting, slowloris timeouts, opt-in HSTS, non-root Docker, and provenance |
 | **Encryption at Rest** | Native SQLCipher via `--encryption-key` or `DB_ENCRYPTION_KEY` (required as env var to also encrypt `SystemDb` audit log) |
 | **Deterministic Error Handling** | Structured `{success, error, code, category, suggestion, recoverable}` responses with actionable suggestions |
 
@@ -179,7 +179,7 @@ For enhanced security, use SHA-pinned multi-arch manifests (`docker pull writeno
 
 ## 📁 Resources & Prompts
 
-db-mcp exposes 25 resources (including dynamic `sqlite://help` documentation) and 10 AI-powered prompts (for schema exploration, query building, data analysis, optimization, and migration). See the [GitHub README](https://github.com/neverinfamous/db-mcp) for the complete list.
+db-mcp exposes 25 compact YAML/Markdown resources (including dynamic `sqlite://help` documentation) and 10 AI-powered prompts (including schema-aware YAML workflows for schema exploration, query building, data analysis, optimization, migration, and RRF hybrid search). See the [GitHub README](https://github.com/neverinfamous/db-mcp) for the complete list.
 
 ## SQLite Extensions
 

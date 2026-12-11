@@ -162,10 +162,11 @@ const hasDirtyCodeModeValue = (
     return true;
   }
   seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
       FORBIDDEN_ANOMALY_OWN_KEYS.has(k) ||
-      hasDirtyCodeModeValue(v, seen, allowConditionObjects)
+      hasDirtyCodeModeValue(val[k], seen, allowConditionObjects)
     ) {
       seen.delete(val);
       return true;
@@ -258,10 +259,11 @@ export const hasDirtyCodeModeRoot = (
     return true;
   }
   seen.add(val);
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (
       FORBIDDEN_ANOMALY_OWN_KEYS.has(k) ||
-      hasDirtyCodeModeValue(v, seen, CODE_MODE_CONDITION_KEYS.has(k))
+      hasDirtyCodeModeValue(val[k], seen, CODE_MODE_CONDITION_KEYS.has(k))
     ) {
       seen.delete(val);
       return true;

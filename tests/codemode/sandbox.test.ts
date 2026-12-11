@@ -594,5 +594,14 @@ describe("SandboxPool", () => {
         testSandbox.dispose();
       }
     });
+
+    it("rejects SandboxPool.execute after dispose() and does not re-pool in-flight sandboxes (M3)", async () => {
+      const testPool = new SandboxPool({ minInstances: 1, maxInstances: 2 });
+      await testPool.initialize();
+      testPool.dispose();
+      const afterDispose = await testPool.execute("return 1;", {});
+      expect(afterDispose.success).toBe(false);
+      expect(afterDispose.error).toMatch(/disposed/i);
+    });
   });
 });

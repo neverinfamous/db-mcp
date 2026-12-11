@@ -6,6 +6,7 @@ import {
 } from "../../../utils/errors/index.js";
 import { TransactionExecuteOutputSchema } from "../../sqlite/schemas/index.js";
 import type { NativeSqliteAdapter } from "../native-sqlite-adapter.js";
+import { runAsyncChunkLoop } from "../../sqlite-helpers.js";
 import {
   ExecuteInTransactionCodeModeValidationSchema,
   ExecuteInTransactionDirectPostPreprocessSchema,
@@ -80,8 +81,7 @@ async function handleExecuteInTransaction(
   const savepointName = `txn_exec_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
 
   try {
-    const db = adapter.getDatabase();
-    if (!db.inTransaction) {
+    if (!adapter.isInTransaction()) {
       adapter.beginTransaction();
       transactionStarted = true;
     } else {
@@ -90,21 +90,18 @@ async function handleExecuteInTransaction(
     }
     const hasTxOrSavepoint = transactionStarted || savepointCreated;
 
-    await input.statements.reduce<Promise<void>>(
-      (prev, statement) =>
-        prev.then(() =>
-          executeSingleTxStatement(
-            adapter,
-            statement,
-            queryParams,
-            results,
-            input.rollbackOnError,
-            hasTxOrSavepoint,
-            state,
-          ),
-        ),
-      Promise.resolve(),
-    );
+    let stmtIdx = 0;
+    await runAsyncChunkLoop(async () => {
+      const statement = input.statements[stmtIdx++];
+      if (statement === undefined) {
+        return false;
+      }
+      await executeSingleTxStatement(
+        adapter, statement, queryParams, results,
+        input.rollbackOnError, hasTxOrSavepoint, state,
+      );
+      return stmtIdx < input.statements.length;
+    });
 
     finalizeActiveTransaction(
       adapter,

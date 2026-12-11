@@ -1,13 +1,5 @@
 /**
- * SpatiaLite Core Tool Implementations
- *
- * Core SpatiaLite tool creator functions:
- * - sqlite_spatialite_load
- * - sqlite_spatialite_create_table
- * - sqlite_spatialite_query
- * - sqlite_spatialite_index
- *
- * Analysis, transform, and import tools are in analysis.ts.
+ * SpatiaLite Index Tool (`sqlite_spatialite_index`)
  */
 
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";

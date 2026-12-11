@@ -12,7 +12,10 @@ import {
   trimSpacesAndSemicolons,
 } from "../utils/sql-comments.js";
 import sqliteParser from "sqlite-parser";
-import { MUTATING_SPATIALITE_FN_PATTERN } from "./query-validation-constants.js";
+import {
+  findMutatingSpatialiteFunction,
+  findUnsafeFunctionName,
+} from "./query-validation-constants.js";
 import {
   scanSqlCommentsAndLiterals,
   type ScannedSqlStrings,
@@ -26,7 +29,6 @@ import {
   DDL_PATTERN,
   READ_ONLY_PRAGMA_CALL_PATTERN,
   MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN,
-  UNSAFE_PATTERN,
   UNSAFE_PREFIX_PATTERN,
   isSingleCreateTriggerStatement,
   extractMainStatementAfterWith,
@@ -104,8 +106,7 @@ function checkStackedStatements(rootStmt: string): boolean {
   return parseError;
 }
 
-const MUTATING_PRAGMA_ASSIGN_RE =
-  /^\s*PRAGMA(?:\s+|(?=["'`[]))[^=]+\s*(?:=|\()/i;
+const PRAGMA_STMT_START_RE = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i;
 
 function assertReadOnlyQuerySafe(
   effectiveStmt: string,
@@ -129,7 +130,9 @@ function assertReadOnlyQuerySafe(
     "",
   );
   const isMutatingPragma =
-    MUTATING_PRAGMA_ASSIGN_RE.test(pragmaTargetCommentsOnly) ||
+    (PRAGMA_STMT_START_RE.test(pragmaTargetCommentsOnly) &&
+      (pragmaTargetCommentsOnly.includes("=") ||
+        pragmaTargetCommentsOnly.includes("("))) ||
     MUTATING_ARG_LESS_PRAGMA_CALL_PATTERN.test(pragmaTargetCommentsOnly);
 
   // Exception for read-only PRAGMAs that take arguments like PRAGMA schema.table_info('table')
@@ -178,48 +181,55 @@ function assertWriteQueryAllowed(
       "DB_DANGEROUS_PATTERN",
     );
   }
+  const authCtx = getAuthContext();
+  if (
+    !authCtx ||
+    !authCtx.authenticated ||
+    authCtx.scopes.includes("admin") ||
+    authCtx.scopes.includes("full")
+  ) {
+    return;
+  }
   const isPragmaStmt = /^\s*PRAGMA(?:\s+|(?=["'`[]))/i.test(normalizedStmt);
   const isDdlStmt = DDL_PATTERN.test(normalizedStmt);
   const hasMutatingSpatialiteFn =
-    MUTATING_SPATIALITE_FN_PATTERN.test(strippedStringsOnly);
+    strippedStringsOnly.includes("(") &&
+    findMutatingSpatialiteFunction(strippedStringsOnly) !== null;
   if (!isDdlStmt && !isPragmaStmt && !hasMutatingSpatialiteFn) {
     return;
   }
-  const authCtx = getAuthContext();
-  if (
-    authCtx &&
-    authCtx.authenticated &&
-    !authCtx.scopes.includes("admin") &&
-    !authCtx.scopes.includes("full")
-  ) {
-    throw new ValidationError(
-      isPragmaStmt
-        ? "PRAGMA operations require 'admin' or 'full' scope"
-        : hasMutatingSpatialiteFn && !isDdlStmt
-          ? "Mutating SpatiaLite functions require 'admin' or 'full' scope"
-          : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
-      "DB_ADMIN_REQUIRED",
-    );
-  }
+  throw new ValidationError(
+    isPragmaStmt
+      ? "PRAGMA operations require 'admin' or 'full' scope"
+      : hasMutatingSpatialiteFn && !isDdlStmt
+        ? "Mutating SpatiaLite functions require 'admin' or 'full' scope"
+        : "DDL operations (CREATE, DROP, ALTER, REINDEX) require 'admin' or 'full' scope",
+    "DB_ADMIN_REQUIRED",
+  );
 }
 
 export function redactDatabaseListRows(
   rows: Record<string, unknown>[] | undefined,
   finalQuery: string,
 ): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return rows;
+  }
   const authCtx = getAuthContext();
-  const isDatabaseListPragma =
-    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
-      stripSqlComments(finalQuery),
-    );
   if (
     !authCtx ||
     !authCtx.authenticated ||
     authCtx.scopes.includes("admin") ||
     authCtx.scopes.includes("full") ||
-    !isDatabaseListPragma ||
-    !Array.isArray(rows)
+    !/database_list/i.test(finalQuery)
   ) {
+    return rows;
+  }
+  const isDatabaseListPragma =
+    /^\s*PRAGMA(?:\s+|(?=["'`[]))(?:(?:"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*)?["'`[]?database_list["'`\]]?(?:\s*\(|\s*;?\s*$)/i.test(
+      stripSqlComments(finalQuery),
+    );
+  if (!isDatabaseListPragma) {
     return rows;
   }
   return rows.map((row) => {
@@ -239,9 +249,12 @@ export function redactDatabaseListRows(
 export function validateQueryFromScan(
   scan: ScannedSqlStrings,
   isReadOnly: boolean,
+  skipPreValidatedReadOnly = false,
 ): void {
   const { strippedCommentsOnly, strippedStringsOnly, strippedAll } = scan;
-  assertNoBlockedPragmas(strippedCommentsOnly);
+  if (!skipPreValidatedReadOnly) {
+    assertNoBlockedPragmas(strippedCommentsOnly);
+  }
 
   const rootStmt = strippedAll.replace(/^[;\s]+/, "").trim();
   const parseError = checkStackedStatements(rootStmt);
@@ -249,7 +262,10 @@ export function validateQueryFromScan(
   const effectiveStmt = /^WITH\b/i.test(rootStmt)
     ? (extractMainStatementAfterWith(rootStmt) ?? "")
     : rootStmt;
-  const rootCommentsOnly = strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
+  const rootCommentsOnly =
+    strippedCommentsOnly === strippedAll
+      ? rootStmt
+      : strippedCommentsOnly.replace(/^[;\s]+/, "").trim();
   const effectiveCommentsOnly =
     rootCommentsOnly === rootStmt
       ? effectiveStmt
@@ -270,23 +286,23 @@ export function validateQueryFromScan(
 
   if (isReadOnly) {
     assertReadOnlyQuerySafe(effectiveStmt, effectiveCommentsOnly);
-    validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
+    if (!skipPreValidatedReadOnly) {
+      validateReadOnlySpatialFunctionsOnStripped(strippedStringsOnly);
+    }
   } else {
     assertWriteQueryAllowed(effectiveStmt, strippedStringsOnly);
   }
 
   const authCtx = getAuthContext();
-  const hasPragmaDbList =
-    /(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
-    /(?:\bFROM|\bJOIN|,|\.)(?:\s*\()*\s*'pragma_database_list'/i.test(
-      strippedCommentsOnly,
-    );
   if (
     authCtx &&
     authCtx.authenticated &&
     !authCtx.scopes.includes("admin") &&
     !authCtx.scopes.includes("full") &&
-    hasPragmaDbList
+    (/(?:\b|["`[])pragma_database_list["`\]]?\b/i.test(strippedStringsOnly) ||
+      /(?:\bFROM|\bJOIN|,|\.)(?:\s*\()*\s*'pragma_database_list'/i.test(
+        strippedCommentsOnly,
+      ))
   ) {
     throw new ValidationError(
       "pragma_database_list requires 'admin' or 'full' scope",
@@ -294,14 +310,16 @@ export function validateQueryFromScan(
     );
   }
 
-  const match =
-    UNSAFE_PATTERN.exec(strippedStringsOnly) ??
-    UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly);
-  if (match) {
-    throw new ValidationError(
-      `Unsafe function call detected: ${match[0].toUpperCase()}`,
-      "DB_DANGEROUS_PATTERN",
-    );
+  if (!skipPreValidatedReadOnly) {
+    const unsafeFn = findUnsafeFunctionName(strippedStringsOnly);
+    const match =
+      unsafeFn ?? UNSAFE_PREFIX_PATTERN.exec(strippedStringsOnly)?.[0];
+    if (match !== undefined && match !== null) {
+      throw new ValidationError(
+        `Unsafe function call detected: ${match.toUpperCase()}`,
+        "DB_DANGEROUS_PATTERN",
+      );
+    }
   }
 }
 
@@ -320,25 +338,33 @@ export function validateAdapterQuery(
 ): boolean {
   const scan = scanSqlCommentsAndLiterals(sql);
   if (mode === "read") {
-    if (options.readonlyContextActive && !isReadOnlyFromScan(scan)) {
-      options.onWriteBlocked();
+    let preValidatedReadOnly = false;
+    if (options.readonlyContextActive) {
+      if (!isReadOnlyFromScan(scan)) {
+        options.onWriteBlocked();
+      } else {
+        preValidatedReadOnly = true;
+      }
     }
     if (sql && sql.trim() !== "") {
-      validateQueryFromScan(scan, true);
+      validateQueryFromScan(scan, true, preValidatedReadOnly);
     }
     return true;
   }
   if (mode === "write") {
-    const isRead = isReadOnlyFromScan(scan, {
-      ...(options.allowDryRunOptimize !== undefined
-        ? { allowDryRunOptimize: options.allowDryRunOptimize }
-        : {}),
-    });
-    if (!isRead) {
-      options.onWriteBlocked();
+    let isRead = false;
+    if (options.readonlyContextActive) {
+      isRead = isReadOnlyFromScan(scan, {
+        ...(options.allowDryRunOptimize !== undefined
+          ? { allowDryRunOptimize: options.allowDryRunOptimize }
+          : {}),
+      });
+      if (!isRead) {
+        options.onWriteBlocked();
+      }
     }
     if (sql && sql.trim() !== "") {
-      validateQueryFromScan(scan, false);
+      validateQueryFromScan(scan, false, isRead);
     }
     return isRead;
   }
@@ -346,7 +372,7 @@ export function validateAdapterQuery(
     const isRead = isReadOnlyFromScan(scan);
     if (isRead) {
       if (sql && sql.trim() !== "") {
-        validateQueryFromScan(scan, true);
+        validateQueryFromScan(scan, true, true);
       }
       return true;
     }
@@ -371,7 +397,7 @@ export function validateAdapterQuery(
     options.onWriteBlocked();
   }
   if (sql && sql.trim() !== "") {
-    validateQueryFromScan(scan, false);
+    validateQueryFromScan(scan, false, isRead);
   }
   return isRead;
 }

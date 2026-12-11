@@ -97,10 +97,11 @@ function hasDeepDirtyStatsRecord(
 ): boolean {
   seen.add(val);
   try {
-    for (const [k, child] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
       if (
         FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-        hasDeepDirtyStatsValue(child, allowContainers, seen)
+        hasDeepDirtyStatsValue(val[k], allowContainers, seen)
       ) {
         return true;
       }

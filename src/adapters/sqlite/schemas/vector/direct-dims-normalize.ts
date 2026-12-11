@@ -1,6 +1,5 @@
 /**
- * Direct MCP Validation Schemas for Vector Part 5
- * (`sqlite_vector_dimensions` and `sqlite_vector_normalize`)
+ * Direct MCP Validation Schemas (`sqlite_vector_dimensions`, `sqlite_vector_normalize`)
  *
  * Cycle-free (zero imports from `codemode/` or `tools/`), strictly validates
  * literal Direct MCP payloads without Code Mode container/wrapper heuristics.

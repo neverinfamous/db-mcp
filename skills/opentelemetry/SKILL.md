@@ -4,7 +4,7 @@ description: Production observability standards for OpenTelemetry (OTLP traces, 
 license: MIT
 metadata:
   author: db-mcp
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # OpenTelemetry & db-mcp Observability
@@ -15,7 +15,7 @@ Production standards for instrumenting applications and operating `db-mcp` telem
 
 - **Auto-Instrumentation & Manual Spans**: Use auto-instrumentation for HTTP/DB transport boundaries and reserve manual spans for complex operations.
 - **Trace Context Propagation**: Propagate W3C `traceparent` and `tracestate` headers across HTTP and RPC boundaries.
-- **Semantic Conventions**: Follow standard OpenTelemetry conventions (`http.request.method`, `http.response.status_code`, `db.system.name`) and `gen_ai.*` attributes (`gen_ai.system`, `gen_ai.usage.*`) for MCP/LLM tool invocations.
+- **Semantic Conventions**: Use standardized span attributes (`http.request.method`, `http.response.status_code`, `db.system.name`, `db.query.text` with parameterized/sanitized SQL). For MCP/LLM tool calls, use `gen_ai.*` and `mcp.*` conventions (`open-telemetry/semantic-conventions-genai`, Development stability — pin instrumentation versions): `gen_ai.provider.name` (replacing `gen_ai.system`), `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `mcp.method.name`, `mcp.protocol.version`, `mcp.session.id`, and `mcp.resource.uri`, propagating W3C `traceparent`/`tracestate` through MCP `params._meta`.
 
 ## 2. Span Implementation Guidelines
 
@@ -29,9 +29,10 @@ tracer.startActiveSpan("database.query", (span) => {
     const result = execute();
     span.setStatus({ code: SpanStatusCode.OK });
     return result;
-  } catch (error) {
-    span.recordException(error);
-    span.setStatus({ code: SpanStatusCode.ERROR });
+  } catch (error: unknown) {
+    const err = error instanceof Error ? error : new Error(String(error));
+    span.recordException(err);
+    span.setStatus({ code: SpanStatusCode.ERROR, message: err.message });
     throw error;
   } finally {
     span.end();
@@ -46,7 +47,7 @@ tracer.startActiveSpan("database.query", (span) => {
 - **db-mcp Streaming & Prometheus `/metrics`**:
   - In-memory summary is always available via the `sqlite://metrics` MCP resource (`text/yaml`).
   - Enable HTTP exposition via `--metrics-export prometheus` (or `METRICS_EXPORT=prometheus`), exposing `/metrics` on HTTP transport (`:3000/metrics` by default) or on the stdio metrics listener (`-p, --port <port>`, default `127.0.0.1:3105/metrics`).
-  - Serve `Content-Type: text/plain; version=0.0.4; charset=utf-8`, escape `\`, `"`, and `\n` in label values, never emit empty metric headers, and restrict non-loopback listeners with `ALLOWED_HOSTS` / loopback Host validation.
+  - Serve `Content-Type: text/plain; version=0.0.4; charset=utf-8`, escape `\`, `"`, and `\n` in label values, normalize dynamic identifiers (session IDs, URI `?query` strings, `#fragments`) before using them as metric labels, never emit empty metric headers, and restrict non-loopback listeners with `ALLOWED_HOSTS` / loopback Host validation.
 
 ## 4. Exporters & Infrastructure
 
@@ -56,6 +57,6 @@ tracer.startActiveSpan("database.query", (span) => {
 
 ## 5. Structured Logging & Audit Separation
 
-- **Correlated JSON Logs**: Emit structured JSON logs to `stderr` (preserving MCP `stdout` JSON-RPC framing on stdio) with `trace_id` / `span_id` and `requestId` correlation.
+- **Correlated JSON Logs**: Prefer the stable OTel Logs SDK (`JS SDK 3.0+` / `@opentelemetry/api 1.10+` with `@opentelemetry/api-logs` folded in) and emit structured JSON logs to `stderr` (preserving MCP `stdout` JSON-RPC framing on stdio) with `trace_id` / `span_id` and `requestId` correlation.
 - **Audit Logging**: Separate live audit trail writes (`--audit-log <path>` / `AUDIT_LOG`, `--audit-redact`, `--audit-reads`) from metric read-backs (`sqlite://metrics`, `sqlite_audit_search`). Protect OAuth tokens, audit paths (`ALLOWED_IO_ROOTS`), and config outputs against secret disclosure.
 

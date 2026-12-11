@@ -185,35 +185,39 @@ function finalizeHydratedNearbyRows(
   byRowid: Map<string, Record<string, unknown>>,
   target: ResolvedGeoTarget,
 ): Record<string, unknown>[] {
-  const rawRows: Record<string, unknown>[] = [];
+  let actualLatKey = target.actualLatKey;
+  let actualLonKey = target.actualLonKey;
+  if ((target.stripLat || target.stripLon) && sortedCands.length > 0) {
+    const firstRow = byRowid.get(String(sortedCands[0]?.rowid));
+    if (firstRow !== undefined) {
+      const lowerLat = target.actualLatKey.toLowerCase();
+      const lowerLon = target.actualLonKey.toLowerCase();
+      for (const k in firstRow) {
+        if (!Object.hasOwn(firstRow, k)) continue;
+        if (k.toLowerCase() === lowerLat) actualLatKey = k;
+        if (k.toLowerCase() === lowerLon) actualLonKey = k;
+      }
+    }
+  }
+  const results: Record<string, unknown>[] = [];
   for (const cand of sortedCands) {
     const row = byRowid.get(String(cand.rowid));
     if (!row) continue;
-    Reflect.deleteProperty(row, "__mcp_geo_rowid__");
-    row["distance"] = cand.dist;
-    rawRows.push(row);
-  }
-  if (!target.stripLat && !target.stripLon) return rawRows;
-
-  let actualLatKey = target.actualLatKey;
-  let actualLonKey = target.actualLonKey;
-  if (rawRows.length > 0 && rawRows[0] !== undefined) {
-    const lowerLat = target.actualLatKey.toLowerCase();
-    const lowerLon = target.actualLonKey.toLowerCase();
-    for (const k of Object.keys(rawRows[0])) {
-      if (k.toLowerCase() === lowerLat) actualLatKey = k;
-      if (k.toLowerCase() === lowerLon) actualLonKey = k;
+    const projected: Record<string, unknown> = {};
+    for (const k in row) {
+      if (!Object.hasOwn(row, k) || k === "__mcp_geo_rowid__") continue;
+      if (
+        (target.stripLat && k === actualLatKey) ||
+        (target.stripLon && k === actualLonKey)
+      ) {
+        continue;
+      }
+      setSafeOwnProp(projected, k, row[k]);
     }
+    projected["distance"] = cand.dist;
+    results.push(projected);
   }
-  return rawRows.map((row) => {
-    const stripped: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(row)) {
-      const dropLat = k !== "distance" && target.stripLat && k === actualLatKey;
-      const dropLon = k !== "distance" && target.stripLon && k === actualLonKey;
-      if (!dropLat && !dropLon) setSafeOwnProp(stripped, k, v);
-    }
-    return stripped;
-  });
+  return results;
 }
 
 export async function executeGeoNearbyBounded(

@@ -19,6 +19,11 @@ export { Logger } from "./logger.js";
 // Module logger
 export { ModuleLogger } from "./module-logger.js";
 
+// MCP SDK logger adapter
+import type { SdkLogger } from "@modelcontextprotocol/server";
+import { createSdkLoggerAdapterFor } from "./sdk-adapter.js";
+export { createSdkLoggerAdapterFor };
+
 // =============================================================================
 // Default Logger Instance
 // =============================================================================
@@ -62,6 +67,16 @@ const LOG_MODULE_MAP: ReadonlyMap<string, LogModule> = new Map<
 export function createModuleLogger(module: string): ModuleLogger {
   const resolvedModule = LOG_MODULE_MAP.get(module) ?? "SERVER";
   return logger.child(resolvedModule);
+}
+
+/**
+ * Create an MCP SDK-compatible logger routed through db-mcp's structured Logger.
+ */
+export function createSdkLoggerAdapter(
+  module: LogModule = "SERVER",
+  targetLogger: Logger = logger,
+): SdkLogger {
+  return createSdkLoggerAdapterFor(targetLogger, module);
 }
 
 // Initialize log level from environment

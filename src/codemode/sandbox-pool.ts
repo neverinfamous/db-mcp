@@ -12,6 +12,7 @@ import {
   prewarmIsolatedVmSlot,
 } from "./sandbox-ivm.js";
 import {
+  createPreparedIsolateAsync,
   disposePrewarmedIsolate,
   type PrewarmedIsolate,
 } from "./sandbox-ivm-prewarm.js";
@@ -23,6 +24,7 @@ export class SandboxPool {
     private readonly idlePool: CodeModeSandbox[] = [];
     private readonly prewarmedQueue: PrewarmedIsolate[] = [];
     private prewarmTimer: ReturnType<typeof setImmediate> | null = null;
+    private prewarmInFlight = false;
     private disposed = false;
     private static ivmPromise: Promise<typeof ivm | null> | null = null;
     private static cachedIvmLib: typeof ivm | null = null;
@@ -44,6 +46,9 @@ export class SandboxPool {
     }
 
     static async initialize(): Promise<void> {
+        if (SandboxPool.cachedIvmLib !== null) {
+          return;
+        }
         SandboxPool.ivmPromise ??= import("isolated-vm")
         .then((m) => m.default)
         .catch(() => null);
@@ -96,6 +101,7 @@ export class SandboxPool {
           this.disposed ||
           this.prewarmedQueue.length >= target ||
           this.prewarmTimer !== null ||
+          this.prewarmInFlight ||
           target <= 0 ||
           SandboxPool.cachedIvmLib === null
         ) {
@@ -103,7 +109,35 @@ export class SandboxPool {
         }
         this.prewarmTimer = setImmediate(() => {
           this.prewarmTimer = null;
-          this.ensurePrewarmed();
+          const ivmLib = SandboxPool.cachedIvmLib;
+          if (
+            this.disposed ||
+            this.prewarmedQueue.length >= target ||
+            this.prewarmInFlight ||
+            ivmLib === null
+          ) {
+            return;
+          }
+          this.prewarmInFlight = true;
+          void createPreparedIsolateAsync(
+            ivmLib,
+            this.sandboxOptions.memoryLimitMb,
+          )
+            .then((slot) => {
+              this.prewarmInFlight = false;
+              if (this.disposed || this.prewarmedQueue.length >= target) {
+                disposePrewarmedIsolate(slot);
+                return;
+              }
+              this.prewarmedQueue.push(slot);
+              if (this.prewarmedQueue.length < target && !this.disposed) {
+                this.schedulePrewarm();
+              }
+            })
+            .catch(() => {
+              this.prewarmInFlight = false;
+              // Prewarm failure is non-fatal; execution falls back to on-demand creation
+            });
         });
         if (typeof this.prewarmTimer.unref === "function") {
           this.prewarmTimer.unref();
@@ -124,6 +158,14 @@ export class SandboxPool {
     }
 
     async execute(code: string, apiBindings: ApiBindings, timeoutMs?: number): Promise<SandboxResult> {
+        if (this.disposed) {
+          return {
+            success: false,
+            error: "Sandbox pool has been disposed",
+            metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+          };
+        }
+
         const groupError = validateGroupNames(apiBindings);
         if (groupError !== undefined) {
           return {
@@ -174,7 +216,7 @@ export class SandboxPool {
         } finally {
           this.inUseCount--;
           sandbox.clearConsoleOutput();
-          if (this.idlePool.length < this.options.minInstances && sandbox.isHealthy()) {
+          if (!this.disposed && this.idlePool.length < this.options.minInstances && sandbox.isHealthy()) {
             this.idlePool.push(sandbox);
           } else {
             sandbox.dispose();

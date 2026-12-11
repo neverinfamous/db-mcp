@@ -10,6 +10,7 @@ import {
   unquoteIdentifier,
 } from "../../../../utils/index.js";
 import { isRecord } from "../../../../utils/type-guards.js";
+import { setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { normalizeParams } from "../../../../codemode/normalization/index.js";
 
 const STAT_ALIAS_FIELDS = [
@@ -48,6 +49,17 @@ const isSetVal = (v: unknown): v is Iterable<unknown> =>
 const isMapVal = (v: unknown): v is Map<unknown, unknown> =>
   v instanceof Map || Object.prototype.toString.call(v) === "[object Map]";
 
+function copyWithoutKey(
+  obj: Record<string, unknown>,
+  excludedKey: string,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k in obj) {
+    if (Object.hasOwn(obj, k) && k !== excludedKey) setSafeOwnProp(out, k, obj[k]);
+  }
+  return out;
+}
+
 export function unwrapStatsTupleOrMapParams(
   params: unknown,
   methodName: string,
@@ -68,9 +80,7 @@ export function unwrapStatsTupleOrMapParams(
       else if (isSetVal(tblVal)) tupleArr = Array.from(tblVal);
       else if (isMapVal(tblVal)) return Object.fromEntries(tblVal.entries());
     } else if (isMapVal(tblVal)) {
-      const rest: Record<string, unknown> = { ...params };
-      delete rest["table"];
-      return { ...Object.fromEntries(tblVal.entries()), ...rest };
+      return { ...Object.fromEntries(tblVal.entries()), ...copyWithoutKey(params, "table") };
     } else if (Array.isArray(tblVal) || isSetVal(tblVal)) {
       const arr = Array.isArray(tblVal) ? tblVal : Array.from(tblVal);
       if (
@@ -79,9 +89,7 @@ export function unwrapStatsTupleOrMapParams(
       ) {
         const unwrapped = unwrapStatsTupleOrMapParams(arr, methodName);
         if (isRecord(unwrapped)) {
-          const rest: Record<string, unknown> = { ...params };
-          delete rest["table"];
-          return { ...unwrapped, ...rest };
+          return { ...unwrapped, ...copyWithoutKey(params, "table") };
         }
       }
     }
@@ -155,7 +163,7 @@ function promoteStatWhereAndConditionFields(
       ? obj["whereClause"]
       : undefined;
   if (rawWhereObj !== undefined) {
-    delete obj["whereClause"];
+    obj["whereClause"] = undefined;
   }
   if (
     typeof obj["conditions"] === "string" &&
@@ -165,11 +173,11 @@ function promoteStatWhereAndConditionFields(
       const parsed: unknown = JSON.parse(obj["conditions"]);
       if (typeof parsed !== "object" || parsed === null) {
         obj["whereClause"] = obj["conditions"];
-        delete obj["conditions"];
+        obj["conditions"] = undefined;
       }
     } catch {
       obj["whereClause"] = obj["conditions"];
-      delete obj["conditions"];
+      obj["conditions"] = undefined;
     }
   }
   if (rawWhereObj !== undefined) {

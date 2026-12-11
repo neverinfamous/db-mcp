@@ -1,5 +1,6 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { defineTool } from "../../../registration/define-tool.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import { formatHandlerError } from "../../../../utils/errors/index.js";
 import { unquoteIdentifier } from "../../../../utils/index.js";
@@ -102,7 +103,7 @@ function buildCompileOptionMatchers(
 export function createPragmaCompileOptionsTool(
   adapter: SqliteAdapter,
 ): ToolDefinition {
-  return {
+  return defineTool({
     name: "sqlite_pragma_compile_options",
     description:
       "Get the compile-time options used to build SQLite. Use the filter parameter to reduce output (~50+ options by default).",
@@ -151,5 +152,5 @@ export function createPragmaCompileOptionsTool(
         return formatHandlerError(error);
       }
     },
-  };
+  });
 }

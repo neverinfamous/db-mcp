@@ -54,11 +54,17 @@ const hasDirtyBindRecordPayload = (
     return true;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-      hasDirtyConditionBindValue(child, seen, true, false, false),
-  );
+      hasDirtyConditionBindValue(val[k], seen, true, false, false)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return dirty;
 };
@@ -107,18 +113,24 @@ export const hasDeepDirtyDirectValue = (
     return true;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(([k, child]) => {
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
-      return true;
+      dirty = true;
+      break;
     }
-    if (CONDITION_SLOT_KEYS.has(k)) {
-      return hasDirtyConditionPayload(child, seen, false);
+    const child = val[k];
+    const isDirty = CONDITION_SLOT_KEYS.has(k)
+      ? hasDirtyConditionPayload(child, seen, false)
+      : bindRecordSlotKeys?.has(k) === true
+        ? hasDirtyBindRecordPayload(child, seen)
+        : hasDeepDirtyDirectValue(child, seen);
+    if (isDirty) {
+      dirty = true;
+      break;
     }
-    if (bindRecordSlotKeys?.has(k) === true) {
-      return hasDirtyBindRecordPayload(child, seen);
-    }
-    return hasDeepDirtyDirectValue(child, seen);
-  });
+  }
   seen.delete(val);
   return dirty;
 };

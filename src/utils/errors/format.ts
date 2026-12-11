@@ -14,39 +14,60 @@ import { findSuggestion } from "./suggestions.js";
 import { getErrnoCode, isRecord } from "../type-guards.js";
 import { SENSITIVE_KEY_REGEX } from "../redaction.js";
 
+const URL_CREDENTIAL_RE =
+  /(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]{1,32}:\/\/[^:\s/@]*:)[^@\s]+(@)/g;
+const UNC_PATH_RE = /\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g;
+const WIN_PATH_RE =
+  /[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g;
+const URI_OR_POSIX_PATH_RE =
+  /(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g;
+const QUERY_PARAM_SECRET_RE = /([?&](?:password|secret|key|token)=)[^&\s]+/gi;
+const TOKEN_CREDENTIAL_RE =
+  /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi;
+const KV_CREDENTIAL_RE =
+  /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*(?:"|(?=[\r\n])|$)|'[^'\r\n]*(?:'|(?=[\r\n])|$)|[^"'\s,;}\]]+)/gi;
+
 /**
  * Sanitize error messages to prevent leaking physical paths or credentials
  */
 export function sanitizeErrorMessage(msg: string): string {
   if (!msg || typeof msg !== "string") return msg;
 
-  return msg
-    .replace(
-      /(?<![a-zA-Z0-9+.-])([a-zA-Z0-9+.-]{1,32}:\/\/[^:\s/@]*:)[^@\s]+(@)/g,
-      "$1<redacted_credential>$2",
-    )
-    .replace(/\\\\[a-zA-Z0-9._-]+\\[^\s\r\n:*?"<>|',;)}\]]+/g, "<redacted_path>")
-    .replace(/[a-zA-Z]:\\(?:[^\r\n:*?"<>|\\]+\\)*[^\s\r\n:*?"<>|',;)}\]]*/g, "<redacted_path>")
-    .replace(/(?<![a-zA-Z0-9_])(?:(?:file|sqlite):[^:\s]*|\/(?![\s'"])[^/\s:'"]+\/[^:\s'",;)}\]]*)/g, "<redacted_path>")
-    .replace(
-      /([?&](?:password|secret|key|token)=)[^&\s]+/gi,
-      "$1<redacted_credential>",
-    )
-    .replace(
-      /(?:Bearer\s+[^\s'",;)}\]]+|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9_]{6,}|xox[bps]-[^\s'",;)}\]]+|sk-(?:ant-api[A-Za-z0-9_-]+|[A-Za-z0-9_-]{8,})|(?:sk|rk)_live_[A-Za-z0-9_]{6,}|SG\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|npm_[A-Za-z0-9]{30,}|dpl_[A-Za-z0-9]{30,}|hvs\.[A-Za-z0-9_-]+|AKIA[0-9A-Z]{8,}|AWS_SECRET_ACCESS_KEY=[^\s'",;)}\]]+)/gi,
-      "<redacted_credential>",
-    )
-    .replace(
-      /(?<!unrecognized\s)["']?(password|passwd|secret|passphrase|credential|authorization|cipher[_-]?key|hexkey|(?:hex)?rekey|(?:api|private|encryption|auth)[_-]?key|database[_-]?url|AZURE_[A-Z_]*|key|token)["']?\s*[=:]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^"'\s,;}\]]+)/gi,
-      "$1=<redacted_credential>",
-    );
+  let out = msg;
+  if (out.includes("://")) {
+    out = out.replace(URL_CREDENTIAL_RE, "$1<redacted_credential>$2");
+  }
+  if (out.includes("\\\\")) {
+    out = out.replace(UNC_PATH_RE, "<redacted_path>");
+  }
+  if (out.includes(":\\")) {
+    out = out.replace(WIN_PATH_RE, "<redacted_path>");
+  }
+  if (out.includes("/") || out.includes("file:") || out.includes("sqlite:")) {
+    out = out.replace(URI_OR_POSIX_PATH_RE, "<redacted_path>");
+  }
+  if (out.includes("=") && (out.includes("?") || out.includes("&"))) {
+    out = out.replace(QUERY_PARAM_SECRET_RE, "$1<redacted_credential>");
+  }
+  if (out.length >= 7) {
+    out = out.replace(TOKEN_CREDENTIAL_RE, "<redacted_credential>");
+  }
+  if (out.includes("=") || out.includes(":")) {
+    out = out.replace(KV_CREDENTIAL_RE, "$1=<redacted_credential>");
+  }
+  return out;
 }
 
 function sanitizeDetailsValue(
   value: unknown,
   seen: WeakSet<object>,
   depth = 0,
+  budget: { remaining: number } = { remaining: 10_000 },
 ): unknown {
+  if (budget.remaining <= 0) {
+    return "[REDACTED_BUDGET]";
+  }
+  budget.remaining -= 1;
   if (typeof value === "string") {
     return sanitizeErrorMessage(value);
   }
@@ -66,15 +87,31 @@ function sanitizeDetailsValue(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((item) => sanitizeDetailsValue(item, seen, depth + 1));
+      const outArr: unknown[] = [];
+      for (const item of value) {
+        if (budget.remaining <= 0) {
+          outArr.push("[REDACTED_BUDGET]");
+          break;
+        }
+        outArr.push(sanitizeDetailsValue(item, seen, depth + 1, budget));
+      }
+      return outArr;
     }
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
+    for (const k in value) {
+      if (!Object.hasOwn(value, k)) continue;
       if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-      out[k] =
-        SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null
-          ? "<redacted_credential>"
-          : sanitizeDetailsValue(v, seen, depth + 1);
+      const v: unknown = Reflect.get(value, k);
+      if (budget.remaining <= 0) {
+        out["__truncated__"] = "[REDACTED_BUDGET]";
+        break;
+      }
+      if (SENSITIVE_KEY_REGEX.test(k) && v !== undefined && v !== null) {
+        budget.remaining--;
+        out[k] = "<redacted_credential>";
+      } else {
+        out[k] = sanitizeDetailsValue(v, seen, depth + 1, budget);
+      }
     }
     return out;
   } finally {

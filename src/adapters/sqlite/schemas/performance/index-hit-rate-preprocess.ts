@@ -1,5 +1,6 @@
 import {
   hasExtraContainerProperties,
+  hasForbiddenOwnKey,
   isPlainZeroArgObject,
   isRecord,
 } from "../../../../utils/type-guards.js";
@@ -33,10 +34,7 @@ const DOCUMENTED_INDEX_HIT_RATE_DIRECT_KEYS = new Set<string>([
 ]);
 
 const hasForbiddenIndexHitRateOwnKeys = (val: object): boolean =>
-  Object.getOwnPropertySymbols(val).length > 0 ||
-  Object.getOwnPropertyNames(val).some((key) =>
-    FORBIDDEN_INDEX_HIT_RATE_OWN_KEYS.has(key),
-  );
+  Object.getOwnPropertySymbols(val).length > 0 || hasForbiddenOwnKey(val);
 
 const hasDeepDirtyDirectValue = (
   val: unknown,

@@ -44,7 +44,9 @@ import {
   executeNativeTransactionBoundary,
 } from "./transaction-methods.js";
 import { isDDL } from "../sqlite-helpers.js";
-import { isReadOnlySqlStatement } from "../query-validation.js";
+import { validateAdapterQuery } from "../query-validation.js";
+import { isReadOnlyFromScan } from "../query-validation-lexing.js";
+import { scanSqlCommentsAndLiterals } from "../query-validation-scanner.js";
 import {
   assertWriteAllowedInContext,
   isReadonlyContextActive,
@@ -52,11 +54,9 @@ import {
 import {
   clearNativeStatementCache,
   ensureNativeWriteMode,
-  isNativeReadQuery,
   nativeExecuteRead,
   nativeExecuteWrite,
 } from "./native-query-executor.js";
-import { validateAdapterQuery } from "../query-validation.js";
 import { extractDdlTargetTable } from "../query-validation-scanner.js";
 import {
   getSchema,
@@ -123,6 +123,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       try {
         try {
           if (typeof db.pragma === "function") {
+            ensureNativeWriteMode(db);
             db.pragma("optimize");
           }
         } catch {
@@ -153,16 +154,20 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /**
    * Execute a read query
    */
-  override async executeReadQuery(
+  override executeReadQuery(
     sql: string,
     params?: unknown[] | Record<string, unknown>,
   ): Promise<QueryResult> {
-    this.ensureConnected();
-    validateAdapterQuery(sql, "read", {
-      readonlyContextActive: isReadonlyContextActive(),
-      onWriteBlocked: () => assertWriteAllowedInContext("write query"),
-    });
-    return nativeExecuteRead(this.ensureDb(), sql, params, log);
+    try {
+      const db = this.ensureDb();
+      validateAdapterQuery(sql, "read", {
+        readonlyContextActive: isReadonlyContextActive(),
+        onWriteBlocked: () => assertWriteAllowedInContext("write query"),
+      });
+      return nativeExecuteRead(db, sql, params, log);
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
   }
 
   /**
@@ -192,6 +197,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       allowDryRunOptimize: true,
     });
     if (isRead) {
+      // [AGENT-HINT]: Only delegate to this.executeReadQuery when overridden/spied on to avoid double SQL validation on the hot path.
       if (
         Reflect.get(this, "executeReadQuery") !==
         Reflect.get(NativeSqliteAdapter.prototype, "executeReadQuery")
@@ -215,6 +221,7 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
       return result;
     } catch (error: unknown) {
       if (wasInTransaction && !db.inTransaction) {
+        clearNativeStatementCache(db);
         this.hasDdlInTransaction = false;
         this.clearSchemaCache();
         this.emit("schemaChanged");
@@ -381,6 +388,8 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   getDatabase(): BetterSqliteDb {
     const db = this.ensureDb();
     ensureNativeWriteMode(db);
+    // [INVARIANT]: Handing out raw db mid-transaction conservatively marks pending DDL so commit/rollback invalidates schema cache.
+    if (db.inTransaction) this.hasDdlInTransaction = true;
     return db;
   }
 
@@ -397,10 +406,11 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   /** Execute raw SQL and return results (for tools). */
   async rawQuery(sql: string, params?: unknown[] | Record<string, unknown>): Promise<QueryResult> {
     const db = this.ensureDb();
-    if (isNativeReadQuery(sql)) {
+    const scan = scanSqlCommentsAndLiterals(sql);
+    if (isReadOnlyFromScan(scan)) {
       return await nativeExecuteRead(db, sql, params, log);
     }
-    if (!isReadOnlySqlStatement(sql, { allowDryRunOptimize: true })) {
+    if (isReadonlyContextActive() && !isReadOnlyFromScan(scan, { allowDryRunOptimize: true })) {
       assertWriteAllowedInContext("write query");
     }
     return this.runValidatedWrite(db, sql, params);
@@ -426,7 +436,9 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
     executeNativeTransactionBoundary(
       db,
       op,
-      () => this.notifySchemaChanged(),
+      () => {
+        if (this.hasDdlInTransaction) this.notifySchemaChanged();
+      },
       () => {
         this.hasDdlInTransaction = false;
       },
@@ -470,7 +482,6 @@ export class NativeSqliteAdapter extends DatabaseAdapter {
   }
 }
 
-// Factory function
 export function createNativeSqliteAdapter(): NativeSqliteAdapter {
   return new NativeSqliteAdapter();
 }

@@ -1,8 +1,8 @@
 /**
- * SQLite Core Tools - Convenience Schemas
+ * SQLite Core Tools - Convenience Helpers
  *
- * Zod schemas and preprocessors for convenience operations:
- * Upsert, BatchInsert, Count, Exists, Truncate.
+ * Table-existence validation and parameter-preprocessing helpers for
+ * convenience operations (Upsert, BatchInsert, Count, Exists, Truncate).
  */
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
@@ -12,14 +12,10 @@ import {
 } from "../../../../utils/errors/index.js";
 import { resolveAliases } from "../../types.js";
 
-// =============================================================================
-// Table Existence Validation (P154 Pattern)
-// =============================================================================
-
 /**
  * Validate that a table exists before executing operations.
- * Throws a high-signal error instead of letting raw SQLite
- * "no such table" errors propagate.
+ * Returns a structured `TABLE_NOT_FOUND` ErrorResponse instead of letting
+ * raw SQLite "no such table" errors propagate.
  */
 export async function validateConvenienceTableExists(
   adapter: SqliteAdapter,
@@ -42,10 +38,6 @@ export async function validateConvenienceTableExists(
   }
   return null;
 }
-
-// =============================================================================
-// Common Preprocessors
-// =============================================================================
 
 /**
  * Preprocess table parameters:

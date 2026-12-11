@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction, RequestHandler } from "express";
 import type { TokenValidator } from "../token-validator.js";
 import type { OAuthResourceServer } from "../oauth-resource-server.js";
 import { TokenMissingError } from "../errors.js";
-import { createModuleLogger, ERROR_CODES } from "../../utils/logger/index.js";
+import { createModuleLogger, ERROR_CODES, logger as rootLogger } from "../../utils/logger/index.js";
 import { extractBearerToken } from "./extraction.js";
 
 const logger = createModuleLogger("AUTH");
@@ -109,11 +109,13 @@ export function createAuthMiddleware(
       (method === "GET" || method === "HEAD") &&
       isPublicPath(req.path, publicPaths)
     ) {
-      logger.debug(`Public path accessed: ${req.path}`, {
-        code: "AUTH_PUBLIC_PATH",
-        requestId,
-        path: req.path,
-      });
+      if (rootLogger.isLevelEnabled("debug")) {
+        logger.debug(`Public path accessed: ${req.path}`, {
+          code: "AUTH_PUBLIC_PATH",
+          requestId,
+          path: req.path,
+        });
+      }
       next();
       return;
     }
@@ -145,13 +147,15 @@ export function createAuthMiddleware(
     req.auth = claims;
     req.accessToken = token;
 
-    logger.debug(`Request authenticated: ${claims.sub}`, {
-      code: "AUTH_SUCCESS",
-      requestId,
-      sub: claims.sub,
-      scopes: claims.scopes.length,
-      path: req.path,
-    });
+    if (rootLogger.isLevelEnabled("debug")) {
+      logger.debug(`Request authenticated: ${claims.sub}`, {
+        code: "AUTH_SUCCESS",
+        requestId,
+        sub: claims.sub,
+        scopes: claims.scopes.length,
+        path: req.path,
+      });
+    }
 
     next();
   };

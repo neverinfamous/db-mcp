@@ -10,7 +10,7 @@ RUN apk add --no-cache python3 make g++ && \
     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main curl openssl musl musl-utils nghttp2 brotli-libs
 
 # Pin pnpm version for reproducible builds
-RUN npm install -g pnpm@12.26.0 && pnpm config set store-dir /app/.pnpm-store
+RUN npm install -g pnpm@12.28.0 && pnpm config set store-dir /app/.pnpm-store
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -54,7 +54,7 @@ RUN apk add --no-cache ca-certificates && \
 # - npm and pnpm are removed at runtime to reduce attack surface (L-4)
 # - protobufjs/cli is removed defensively if present (historical CVE mitigation)
 # - Active runtime transitive packages are patched via pnpm overrides (qs, js-yaml, hono, proxy-addr, ip-address)
-# - Build/dev-only packages are patched via pnpm overrides and pruned before the runtime stage (esbuild, vite, @vitest/mocker, minimatch, brace-expansion; legacy override pins: diff, @isaacs/brace-expansion, tar, fast-uri)
+# - Build/dev-only packages are patched via pnpm overrides and pruned before the runtime stage (esbuild, vite, @vitest/mocker, minimatch, brace-expansion; legacy override pins: diff, @isaacs/brace-expansion, fast-uri)
 # - Alpine base packages (busybox, openssl, curl, zlib, musl, brotli-libs) are upgraded to edge for latest CVE fixes
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/pnpm /usr/local/bin/pnpx && \
     rm -rf /root/.npm /app/.pnpm-store
@@ -89,7 +89,7 @@ ENTRYPOINT ["node", "dist/cli.js"]
 CMD ["--transport", "stdio", "--sqlite-native", "/app/data/database.db"]
 
 # OCI and MCP Registry metadata labels
-ARG VERSION=6.0.1
+ARG VERSION=6.1.0
 LABEL org.opencontainers.image.authors="Adamic.tech"
 LABEL org.opencontainers.image.description="SQLite MCP Server with OAuth 2.1, Streamable HTTP transport, 188 MCP tools, and smart tool filtering"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/db-mcp"

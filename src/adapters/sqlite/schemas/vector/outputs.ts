@@ -5,9 +5,6 @@
 import { z } from "zod";
 import { ErrorFieldsMixin } from "../error-mixin.js";
 
-/**
- * sqlite_vector_store output
- */
 export const VectorStoreOutputSchema = z
   .object({
     success: z.boolean(),
@@ -16,9 +13,6 @@ export const VectorStoreOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_batch_store output
- */
 export const VectorBatchStoreOutputSchema = z
   .object({
     success: z.boolean(),
@@ -28,9 +22,6 @@ export const VectorBatchStoreOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_get output
- */
 export const VectorGetOutputSchema = z
   .object({
     success: z.boolean(),
@@ -41,9 +32,6 @@ export const VectorGetOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Result item with _similarity for vector search
- */
 const VectorSearchResultSchema = z
   .object({
     _similarity: z.number(),
@@ -51,9 +39,6 @@ const VectorSearchResultSchema = z
   })
   .loose();
 
-/**
- * sqlite_vector_search output
- */
 export const VectorSearchOutputSchema = z
   .object({
     success: z.boolean(),
@@ -65,9 +50,6 @@ export const VectorSearchOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_delete output
- */
 export const VectorDeleteOutputSchema = z
   .object({
     success: z.boolean(),
@@ -75,9 +57,6 @@ export const VectorDeleteOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_count output
- */
 export const VectorCountOutputSchema = z
   .object({
     success: z.boolean(),
@@ -85,18 +64,12 @@ export const VectorCountOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * Magnitude statistics for vector stats
- */
 const MagnitudeStatsSchema = z.object({
   min: z.number(),
   max: z.number(),
   avg: z.number(),
 });
 
-/**
- * sqlite_vector_stats output
- */
 export const VectorStatsOutputSchema = z
   .object({
     success: z.boolean(),
@@ -108,9 +81,6 @@ export const VectorStatsOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_dimensions output
- */
 export const VectorDimensionsOutputSchema = z
   .object({
     success: z.boolean(),
@@ -119,9 +89,6 @@ export const VectorDimensionsOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_normalize output
- */
 export const VectorNormalizeOutputSchema = z
   .object({
     success: z.boolean(),
@@ -131,9 +98,6 @@ export const VectorNormalizeOutputSchema = z
   })
   .extend(ErrorFieldsMixin.shape);
 
-/**
- * sqlite_vector_distance output
- */
 export const VectorDistanceOutputSchema = z
   .object({
     success: z.boolean(),

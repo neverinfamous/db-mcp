@@ -166,7 +166,9 @@ export function normalizeRestoreVerifyObjectArg(
   }
 
   for (const [rawKey, camelKey, value] of snakeEntries) {
-    const existing = normalized[camelKey];
+    const existing = Object.hasOwn(normalized, camelKey)
+      ? normalized[camelKey]
+      : undefined;
     const isPath = pathKeys.has(camelKey);
     const isSkippable =
       value === undefined ||
@@ -269,7 +271,7 @@ const mergeRestoreVerifyOptionRecords = (
           `Conflicting options '${k}' values: specify only one ${k} or ensure they match`,
         );
       }
-      if (!(k in merged) || merged[k] === undefined || merged[k] === null) {
+      if (!Object.hasOwn(merged, k) || merged[k] === undefined || merged[k] === null) {
         defineProp(merged, k, v);
         continue;
       }

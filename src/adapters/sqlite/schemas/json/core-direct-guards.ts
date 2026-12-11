@@ -65,9 +65,14 @@ export const hasSparseArrayDeep = (
     return false;
   }
   seen.add(val);
-  const bad = Object.values(val).some((child) =>
-    hasSparseArrayDeep(child, seen),
-  );
+  let bad = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (hasSparseArrayDeep(val[k], seen)) {
+      bad = true;
+      break;
+    }
+  }
   seen.delete(val);
   return bad;
 };
@@ -178,11 +183,18 @@ export const isSafeDirectJsonPayload = (
     return false;
   }
   seen.add(val);
-  const ok = Object.entries(val).every(
-    ([k, child]) =>
-      !FORBIDDEN_CORE_OWN_KEYS.has(k) &&
-      (child === undefined || isSafeDirectJsonPayload(child, seen)),
-  );
+  let ok = true;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    const child = val[k];
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      (child !== undefined && !isSafeDirectJsonPayload(child, seen))
+    ) {
+      ok = false;
+      break;
+    }
+  }
   seen.delete(val);
   return ok;
 };
@@ -202,12 +214,19 @@ export const isSafeDirectOtherColumns = (
     return false;
   }
   seen.add(val);
-  const ok = Object.entries(val).every(
-    ([k, child]) =>
-      !FORBIDDEN_CORE_OWN_KEYS.has(k) &&
-      !hasDirtyCoreDirectValue(child, seen, true) &&
-      !hasSparseArrayDeep(child, new WeakSet()),
-  );
+  let ok = true;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    const child = val[k];
+    if (
+      FORBIDDEN_CORE_OWN_KEYS.has(k) ||
+      hasDirtyCoreDirectValue(child, seen, true) ||
+      hasSparseArrayDeep(child, new WeakSet())
+    ) {
+      ok = false;
+      break;
+    }
+  }
   seen.delete(val);
   return ok;
 };
@@ -225,7 +244,9 @@ export const extractTopLevelDirectRecord = (
     return INVALID_JSON_CORE_INPUT;
   }
   const clean: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
+    const v = rawVal[k];
     if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
       typeof v === "symbol" ||
@@ -322,10 +343,12 @@ export const validateDirectScalarAndUnknownKeys = (
       return false;
     }
   }
-  for (const [k, v] of Object.entries(target)) {
+  for (const k in target) {
+    if (!Object.hasOwn(target, k)) continue;
     if (canonicalKeys.has(k)) {
       continue;
     }
+    const v = target[k];
     if (
       hasDirtyCoreDirectValue(v, seen, false) ||
       hasSparseArrayDeep(v, new WeakSet())

@@ -318,10 +318,10 @@ export class SqliteAdapter extends DatabaseAdapter {
     return this.cachedToolDefinitions;
   }
 
-  /** Get tools filtered by adapter capabilities (used by Code Mode). */
   private cachedAvailableToolDefinitions: ToolDefinition[] | null = null;
   private cachedAvailableCaps: AdapterCapabilities | null = null;
 
+  /** Get tools filtered by adapter capabilities (used by Code Mode). */
   getAvailableToolDefinitions(): ToolDefinition[] {
     const caps = this.getCapabilities();
     const prev = this.cachedAvailableCaps;
@@ -423,7 +423,6 @@ export class SqliteAdapter extends DatabaseAdapter {
   }
 }
 
-// Factory function
 export function createSqliteAdapter(): SqliteAdapter {
   return new SqliteAdapter();
 }

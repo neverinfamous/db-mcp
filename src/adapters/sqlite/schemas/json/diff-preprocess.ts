@@ -149,22 +149,13 @@ function hasArrayExtraOwnProps(
   if (hasForbiddenCoreOwnKeys(arr) || hasSparseArrayDeep(arr)) {
     return true;
   }
-  for (const name of Object.getOwnPropertyNames(arr)) {
-    if (name === "length") {
-      continue;
-    }
-    if (allowRawMap && name === "_rawConditionMap") {
-      const desc = Object.getOwnPropertyDescriptor(arr, "_rawConditionMap");
-      if (desc?.enumerable === false) {
-        continue;
-      }
-    }
-    const idx = Number(name);
-    if (!Number.isInteger(idx) || idx < 0 || String(idx) !== name) {
-      return true;
-    }
-  }
-  return false;
+  const ownNames = Object.getOwnPropertyNames(arr);
+  const expectedLen =
+    allowRawMap &&
+    Object.getOwnPropertyDescriptor(arr, "_rawConditionMap")?.enumerable === false
+      ? arr.length + 2
+      : arr.length + 1;
+  return ownNames.length !== expectedLen;
 }
 
 function hasDeepDirtyDiffValue(

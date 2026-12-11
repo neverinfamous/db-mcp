@@ -33,16 +33,12 @@ export const copySafePlainRecord = (
     return INVALID_CORE_UPSERT_BATCH_INPUT;
   }
   const copy: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val)) {
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
     if (k === "__proto__") {
       return INVALID_CORE_UPSERT_BATCH_INPUT;
     }
-    Object.defineProperty(copy, k, {
-      value: v,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+    copy[k] = val[k];
   }
   return copy;
 };

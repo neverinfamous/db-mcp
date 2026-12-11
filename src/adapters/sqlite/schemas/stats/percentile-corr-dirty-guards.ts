@@ -122,10 +122,11 @@ function hasDeepDirtyPercentileRecord(
 ): boolean {
   seen.add(val);
   try {
-    for (const [k, v] of Object.entries(val)) {
+    for (const k in val) {
+      if (!Object.hasOwn(val, k)) continue;
       if (FORBIDDEN_CORE_OWN_KEYS.has(k)) return true;
       const allowTyped = PERCENTILE_ARRAY_KEYS.has(k);
-      if (hasDeepDirtyPercentileValue(v, allowTyped, seen, k === "table")) {
+      if (hasDeepDirtyPercentileValue(val[k], allowTyped, seen, k === "table")) {
         return true;
       }
     }

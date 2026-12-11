@@ -16,7 +16,7 @@ import type { ToolGroup } from "../types/index.js";
 export interface SandboxOptions {
   /** Memory limit in MB (default: 128) */
   memoryLimitMb?: number;
-  /** Execution timeout in milliseconds (default: 30000) */
+  /** Execution timeout in milliseconds (default: 5000) */
   timeoutMs?: number;
   /**
    * @deprecated Unused by isolated-vm sandbox execution; retained for config compatibility.
@@ -80,6 +80,8 @@ export interface SandboxResult {
   success: boolean;
   /** Return value from the code (if successful) */
   result?: unknown;
+  /** Pre-measured UTF-8 byte length of the serialized isolate result */
+  rawResultBytes?: number | undefined;
   /** Error message (if failed) */
   error?: string | undefined;
   /** Stack trace (if failed) */
@@ -100,7 +102,7 @@ export interface SandboxResult {
 export interface SecurityConfig {
   /** Maximum code length in bytes (default: 50KB) */
   maxCodeLength: number;
-  /** Maximum executions per minute per client (default: 60) */
+  /** Maximum executions per minute per client (default: 10) */
   maxExecutionsPerMinute: number;
   /** Maximum result size in bytes (default: 10MB) */
   maxResultSize: number;
@@ -136,17 +138,17 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
     /\bSymbol\b/i, // No Symbol access (hasInstance, toPrimitive, etc.)
     /\bnew\s+Proxy\s*\(/i, // No Proxy construction
     /\bchild_process/, // No child processes
-    /\bfs\./, // No filesystem
-    /\bnet\./, // No networking
-    /\bhttp\./, // No HTTP
-    /\bhttps\./, // No HTTPS
+    /\bfs\s*\./, // No filesystem
+    /\bnet\s*\./, // No networking
+    /\bhttp\s*\./, // No HTTP
+    /\bhttps\s*\./, // No HTTPS
     /\bfetch\s*\(/, // No fetch()
     /\bWebSocket\b/, // No WebSocket
-    /\bObject\.getPrototypeOf/, // No getPrototypeOf
-    /\bObject\.setPrototypeOf/, // No setPrototypeOf
+    /\bObject\s*\.\s*getPrototypeOf/, // No getPrototypeOf
+    /\bObject\s*\.\s*setPrototypeOf/, // No setPrototypeOf
     /\b__defineGetter__/, // No __defineGetter__
-    /\bObject\.defineProperty/, // No Object.defineProperty
-    /\bObject\.defineProperties/, // No Object.defineProperties
+    /\bObject\s*\.\s*defineProperty/, // No Object.defineProperty
+    /\bObject\s*\.\s*defineProperties/, // No Object.defineProperties
   ],
 };
 
@@ -226,36 +228,4 @@ export interface ExecuteCodeResult {
   logs?: string[];
   /** Execution metrics */
   metrics: ExecutionMetrics;
-}
-
-// =============================================================================
-// Worker RPC Types
-// =============================================================================
-
-/**
- * RPC request from worker thread to main thread.
- * Sent over the MessagePort to invoke API methods on the main thread.
- */
-export interface RpcRequest {
-  /** Unique request ID for correlating responses */
-  id: number;
-  /** API group name (e.g., "core", "json") */
-  group: string;
-  /** Method name within the group (e.g., "readQuery") */
-  method: string;
-  /** Arguments to pass to the method */
-  args: unknown[];
-}
-
-/**
- * RPC response from main thread to worker thread.
- * Sent back over the MessagePort with the result or error.
- */
-export interface RpcResponse {
-  /** Matching request ID */
-  id: number;
-  /** Return value from the method (if successful) */
-  result?: unknown;
-  /** Error message (if failed) */
-  error?: string;
 }

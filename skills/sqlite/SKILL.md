@@ -4,7 +4,7 @@ description: Production standards for SQLite and db-mcp usage (WAL mode, STRICT 
 license: MIT
 metadata:
   author: db-mcp
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # SQLite & db-mcp Production Standards
@@ -13,24 +13,26 @@ SQLite provides lightweight, serverless SQL, but its defaults prioritize backwar
 
 ## Concurrency & Performance (Critical Mandates)
 
-SQLite allows one writer at a time. To prevent `SQLITE_BUSY` errors and enable concurrent reads during writes:
+SQLite allows one writer at a time. Execute connection `PRAGMA` statements in strict startup order to prevent `SQLITE_BUSY` errors, schema evaluation hazards, and silent cascade failures:
 
-- **Enable WAL Mode**: Execute `PRAGMA journal_mode=WAL;` on file-backed DBs (`sqlite_wal({ action: "enable" })`). Keep `-wal` and `-shm` sidecar files together with the `.db` file.
+1. **`PRAGMA trusted_schema = OFF;`** first on every read-only and read-write connection before schema checks.
+2. **`PRAGMA busy_timeout = 5000;`** before switching journal modes so concurrent access waits cleanly instead of failing immediately.
+3. **`PRAGMA journal_mode = WAL;`** on file-backed DBs (`sqlite_wal({ action: "enable" })`), keeping `-wal` and `-shm` sidecar files alongside the `.db` file.
+4. **`PRAGMA synchronous = NORMAL;`**, **`PRAGMA foreign_keys = ON;`** (per-connection; `db-mcp` only sets it when `options.foreignKeys` is configured), and **`PRAGMA temp_store = MEMORY;`**.
+
 - **Checkpoints**: Prevent unbounded WAL growth via `PRAGMA wal_checkpoint(TRUNCATE);` (`sqlite_wal({ action: "checkpoint", checkpointMode: "TRUNCATE" })`), verifying `busy === 0` (or `busy === false` from `sqlite_wal`) before running restore/migration steps.
-- **Configure Timeouts**: Set `PRAGMA busy_timeout=5000;` so writers wait before failing.
-- **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` (`sqlite_transaction_begin({ mode: "immediate" })`) to avoid write-lock upgrade deadlocks.
-- **Synchronization**: `PRAGMA synchronous=NORMAL;` balances durability and throughput under WAL mode.
+- **Early Lock Acquisition**: Use `BEGIN IMMEDIATE;` (`sqlite_transaction_begin({ mode: "immediate" })`) to grab the write lock up front and avoid upgrade deadlocks.
 - **Batch Multi-Row Writes**: Autocommit is ON by default; wrap multi-row inserts/updates in a single transaction (`sqlite_batch_insert` or `sqlite_transaction_execute`) for 10x–100x throughput over per-row commits.
-- **Query Planner Stats**: Run `PRAGMA optimize;` (`sqlite_pragma_optimize`) before closing connections or after bulk schema/data changes.
+- **Query Planner & Engine Updates (`SQLite 3.54+` / `better-sqlite3 13.2+`)**: Run `PRAGMA optimize;` (`sqlite_pragma_optimize`) post-migration or before closing connections, and verify hot queries with `EXPLAIN QUERY PLAN` after `ANALYZE`. Keep predicates SARGable (pair inequality partial indexes with matching unwrapped guards), prefer `UNION` over `SELECT DISTINCT ... OR` in multi-branch seed CTEs, bucket `IN (...)` binds (`<= 500`, or `JOIN json_each(?)`), project narrow columns with deterministic tie-breakers (e.g., `, id DESC`), and protect virtual-table shadow tables (`*_content`, `*_data`, `*_idx`, `*_docsize`, `*_config`, `*_rowids`, `*_chunks`, `*_vector_chunks*` for FTS5, RTree, `sqlite-vec`) from accidental `DROP TABLE` or direct writes. `SQLite 3.54.1` + `better-sqlite3 13.2.0` also adds Windows SRWL mutexes, no-op expression-index `UPDATE` optimization, `UNION ... LIMIT 1` & `IN (SELECT DISTINCT ...)` planner improvements, `ALTER TABLE` rejection of `ROWID`/`_ROWID_`/`OID` column add/drop/rename, `unsafeMode()` closed-DB throws, and `/proc/self/maps` musl detection.
 - **Vacuum Disk Headroom**: Deleted data does not shrink the `.db` file; `VACUUM` (`sqlite_vacuum`) requires up to ~2x the database size in temporary disk space.
 
 ## Data Integrity & Type Safety
 
 SQLite uses flexible type affinity and disables foreign keys by default.
 
-- **Foreign Keys**: Execute `PRAGMA foreign_keys=ON;` on every connection (`db-mcp` only sets it when `options.foreignKeys` is configured; default SQLite and standalone connections keep it `OFF` unless executed explicitly).
 - **Strict Typing**: Use `STRICT` on `CREATE TABLE` (`strict: true` in `sqlite_create_table`) to reject affinity coercion bugs; use `ANY` only when you intentionally need untyped storage inside a `STRICT` table.
-- **Schema Migrations**: Because `ALTER TABLE` is limited, wrap complex table changes in a transaction (`CREATE TABLE new ...`, copy rows, `DROP TABLE old`, `ALTER TABLE new RENAME TO old`).
+- **Targeted Upserts Over `INSERT OR REPLACE`**: Prefer `INSERT ... ON CONFLICT DO UPDATE` or `INSERT OR IGNORE` plus targeted `UPDATE` over full-row `INSERT OR REPLACE` (which deletes and re-inserts rows, firing `ON DELETE CASCADE` and resetting omitted columns/rowids).
+- **Schema Migrations**: Wrap multi-step table-rebuild migrations in `BEGIN IMMEDIATE;` (`CREATE TABLE new ...`, copy rows, `DROP TABLE old`, `ALTER TABLE new RENAME TO old`) with `PRAGMA foreign_keys = OFF` strictly scoped inside the transaction, and verify both `PRAGMA integrity_check;` and `PRAGMA foreign_key_check;` before `COMMIT`.
 - **Date/Time & Booleans**: Store timestamps as ISO-8601 `TEXT` or Unix `INTEGER` epoch seconds, and booleans as `INTEGER` (`0`/`1`).
 - **Safe Returning**: Use `RETURNING *` on `INSERT`/`UPDATE`/`DELETE` rather than `last_insert_rowid()`.
 

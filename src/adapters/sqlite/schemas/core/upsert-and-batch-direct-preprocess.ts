@@ -112,11 +112,17 @@ export const isSafeDirectRowRecord = (
     return false;
   }
   seen.add(val);
-  const dirty = Object.entries(val).some(
-    ([k, child]) =>
+  let dirty = false;
+  for (const k in val) {
+    if (!Object.hasOwn(val, k)) continue;
+    if (
       FORBIDDEN_CORE_OWN_KEYS.has(k) ||
-      hasDirtyCoreDirectValue(child, seen, true),
-  );
+      hasDirtyCoreDirectValue(val[k], seen, true)
+    ) {
+      dirty = true;
+      break;
+    }
+  }
   seen.delete(val);
   return !dirty;
 };
@@ -196,6 +202,10 @@ export const preprocessRegistrationArrayOption = (val: unknown): unknown => {
   return val;
 };
 
+// [INVARIANT]: Single-walk guards — root-verified records/batches skip redundant isSafeDirectRowRecord and copySafePlainRecord walks in field preprocessors.
+const verifiedDirectRowRecords = new WeakSet();
+const verifiedDirectBatchRows = new WeakSet();
+
 const hasDirtyDirectTopLevelRecord = (
   rawVal: Record<string, unknown>,
   rowSlotKeys: ReadonlySet<string>,
@@ -206,10 +216,12 @@ const hasDirtyDirectTopLevelRecord = (
   }
   const seen = new WeakSet();
   seen.add(rawVal);
-  for (const [k, child] of Object.entries(rawVal)) {
+  for (const k in rawVal) {
+    if (!Object.hasOwn(rawVal, k)) continue;
     if (FORBIDDEN_CORE_OWN_KEYS.has(k)) {
       return true;
     }
+    const child = rawVal[k];
     if (child === null || child === undefined) {
       continue;
     }
@@ -217,6 +229,7 @@ const hasDirtyDirectTopLevelRecord = (
       if (!isSafeDirectRowRecord(child, seen)) {
         return true;
       }
+      verifiedDirectRowRecords.add(child);
     } else if (batchRowsSlotKeys.has(k)) {
       if (!isCleanArray(child)) {
         return true;
@@ -227,6 +240,7 @@ const hasDirtyDirectTopLevelRecord = (
       if (dirtyRow) {
         return true;
       }
+      verifiedDirectBatchRows.add(child);
     } else if (hasDirtyCoreDirectValue(child, seen, false)) {
       return true;
     }
@@ -248,6 +262,12 @@ export const coerceDirectOptionalRowRecord = (val: unknown): unknown => {
 /** Reject non-plain objects, `Map`, `Set`, cycles, forbidden own keys, and strings for Direct MCP required `data` or row items. */
 export const coerceDirectRequiredRowRecord = (val: unknown): unknown => {
   if (val === null || val === undefined) {
+    return val;
+  }
+  if (
+    typeof val === "object" &&
+    verifiedDirectRowRecords.has(val)
+  ) {
     return val;
   }
   if (!isSafeDirectRowRecord(val, new WeakSet())) {
@@ -306,6 +326,9 @@ export const coerceDirectOptionalBatchRows = (val: unknown): unknown => {
 /** Validate a clean array of clean plain row objects for Direct MCP required `rows`. */
 export const coerceDirectRequiredBatchRows = (val: unknown): unknown => {
   if (val === null || val === undefined) {
+    return val;
+  }
+  if (Array.isArray(val) && verifiedDirectBatchRows.has(val)) {
     return val;
   }
   if (!isCleanArray(val)) {

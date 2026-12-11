@@ -1,5 +1,5 @@
 /**
- * Vector Count and Stats Dual Schemas (Part 4)
+ * Vector Count and Stats Dual Schemas
  * Splits pure registration schemas (`tools/list`, `.strict()`, zero defaults,
  * zero top-level preprocess) from runtime validation schemas (`*ValidationSchema`).
  */

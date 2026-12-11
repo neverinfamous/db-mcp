@@ -52,12 +52,6 @@ export function getSpatialitePaths(): string[] {
   return Array.from(new Set(candidates));
 }
 
-// SpatiaLite extension paths to try (platform-aware)
-const SPATIALITE_PATHS = getSpatialitePaths();
-
-/** Exported for use by tool schemas */
-export { SPATIALITE_PATHS };
-
 // Track loaded/unloaded state and metadata initialization per database to avoid redundant probes
 const loadedDatabases = new WeakSet<BetterSqliteDb>();
 const unloadedDatabases = new WeakSet<BetterSqliteDb>();

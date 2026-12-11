@@ -55,6 +55,63 @@ async function discoverCandidateTables(
   return candidateTables;
 }
 
+async function fetchAutoIndexesBatched(
+  adapter: SqliteAdapter,
+  schemas: string[],
+  tableNameStr: string | undefined,
+): Promise<{ sch: string; tbl: string; rows: Record<string, unknown>[] }[]> {
+  if (tableNameStr !== undefined) {
+    const sch = schemas[0] ?? "main";
+    try {
+      const listRes = await adapter.executeQuery(
+        "SELECT name FROM pragma_index_list(?, ?)",
+        [tableNameStr, sch],
+      );
+      return [{ sch, tbl: tableNameStr, rows: listRes.rows ?? [] }];
+    } catch {
+      return [];
+    }
+  }
+
+  try {
+    const schemaResults = await Promise.all(
+      schemas.map(async (sch) => {
+        const master =
+          sch.toLowerCase() === "temp" ? "sqlite_temp_master" : "sqlite_master";
+        const sql = `SELECT m.name as tbl, i.name as name FROM ${quoteSingleIdentifier(sch)}.${master} m JOIN pragma_index_list(m.name, ?) i WHERE m.type = 'table' AND UPPER(m.sql) LIKE '%WITHOUT%ROWID%'`;
+        const res = await adapter.executeQuery(sql, [sch]);
+        return { sch, rows: res.rows ?? [] };
+      }),
+    );
+    return schemaResults.flatMap(({ sch, rows }) =>
+      rows.map((r) => ({
+        sch,
+        tbl: rowString(r, "tbl"),
+        rows: [r],
+      })),
+    );
+  } catch {
+    const candidateTables = await discoverCandidateTables(
+      adapter,
+      schemas,
+      undefined,
+    );
+    return Promise.all(
+      candidateTables.map(async ({ schema: sch, table: tbl }) => {
+        try {
+          const listRes = await adapter.executeQuery(
+            "SELECT name FROM pragma_index_list(?, ?)",
+            [tbl, sch],
+          );
+          return { sch, tbl, rows: listRes.rows ?? [] };
+        } catch {
+          return { sch, tbl, rows: [] as Record<string, unknown>[] };
+        }
+      }),
+    );
+  }
+}
+
 export async function appendAutoIndexes(
   adapter: SqliteAdapter,
   schemas: string[],
@@ -66,25 +123,7 @@ export async function appendAutoIndexes(
       toIndexKey(rowString(r, "schema"), rowString(r, "name")),
     ),
   );
-  const candidateTables = await discoverCandidateTables(
-    adapter,
-    schemas,
-    tableNameStr,
-  );
-
-  const results = await Promise.all(
-    candidateTables.map(async ({ schema: sch, table: tbl }) => {
-      try {
-        const listRes = await adapter.executeQuery(
-          "SELECT name FROM pragma_index_list(?, ?)",
-          [tbl, sch],
-        );
-        return { sch, tbl, rows: listRes.rows ?? [] };
-      } catch {
-        return { sch, tbl, rows: [] as Record<string, unknown>[] };
-      }
-    }),
-  );
+  const results = await fetchAutoIndexesBatched(adapter, schemas, tableNameStr);
 
   let addedAutoIndex = false;
   for (const { sch, tbl, rows } of results) {

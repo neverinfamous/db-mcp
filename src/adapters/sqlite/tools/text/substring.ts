@@ -96,6 +96,8 @@ function buildSubstringExpr(
   return `substr(${valExpr}, ?, ?) AS __mcp_substring__`;
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 function collectSubstringResults(
   rows: Record<string, unknown>[],
 ): { rowid: number | string; substring: unknown }[] {
@@ -111,7 +113,7 @@ function collectSubstringResults(
     if (substring instanceof Uint8Array) {
       const slice =
         substring.length > 300000 ? substring.subarray(0, 300000) : substring;
-      substring = new TextDecoder().decode(slice);
+      substring = UTF8_DECODER.decode(slice);
     }
     if (typeof substring === "string" && substring.length > 10000) {
       substring = truncateSurrogateSafe(substring, 10000);

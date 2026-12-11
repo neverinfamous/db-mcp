@@ -6,6 +6,7 @@ import {
   preprocessGraphCodeModeContainer,
 } from "./dependencies-preprocess.js";
 import {
+  NonEmptySnapshotNameSchema,
   coerceBoolean,
   normalizeSections,
   SchemaSnapshotShape,
@@ -348,24 +349,20 @@ export const SchemaDiffSchema = z
   })
   .strict();
 
-const NonEmptyDirectSnapshotNameSchema = z
-  .string()
-  .refine((val) => val.trim().length > 0, "Name cannot be empty");
-
 const SchemaDiffDirectSnapshotValidationShape = z
   .object({
     tables: z
       .array(
         z
           .object({
-            name: NonEmptyDirectSnapshotNameSchema,
+            name: NonEmptySnapshotNameSchema,
             columnCount: z.number().int().nonnegative().optional(),
             rowCount: z.number().int().nonnegative().optional(),
             columns: z
               .array(
                 z
                   .object({
-                    name: NonEmptyDirectSnapshotNameSchema,
+                    name: NonEmptySnapshotNameSchema,
                     type: z.string().optional().default("UNKNOWN"),
                     nullable: z.boolean().optional().default(true),
                     primaryKey: z.boolean().optional().default(false),
@@ -382,7 +379,7 @@ const SchemaDiffDirectSnapshotValidationShape = z
       .array(
         z
           .object({
-            name: NonEmptyDirectSnapshotNameSchema,
+            name: NonEmptySnapshotNameSchema,
             sql: z.string(),
           })
           .strict(),
@@ -392,8 +389,8 @@ const SchemaDiffDirectSnapshotValidationShape = z
       .array(
         z
           .object({
-            name: NonEmptyDirectSnapshotNameSchema,
-            table: NonEmptyDirectSnapshotNameSchema,
+            name: NonEmptySnapshotNameSchema,
+            table: NonEmptySnapshotNameSchema,
             unique: z.boolean().optional().default(false),
             sql: z.string(),
           })
@@ -404,8 +401,8 @@ const SchemaDiffDirectSnapshotValidationShape = z
       .array(
         z
           .object({
-            name: NonEmptyDirectSnapshotNameSchema,
-            table: NonEmptyDirectSnapshotNameSchema,
+            name: NonEmptySnapshotNameSchema,
+            table: NonEmptySnapshotNameSchema,
             sql: z.string(),
           })
           .strict(),

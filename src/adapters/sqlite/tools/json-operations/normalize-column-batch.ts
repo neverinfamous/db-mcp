@@ -70,6 +70,7 @@ export async function finishNormalizeTxn(
       .executeWriteQuery("ROLLBACK;")
       .catch(logRollbackFailure("ROLLBACK"));
   } else {
+    // [INVARIANT]: ROLLBACK TO SAVEPOINT keeps the savepoint active in SQLite; RELEASE SAVEPOINT must follow to avoid leaking transaction state.
     await adapter
       .executeWriteQuery(`ROLLBACK TO SAVEPOINT ${state.savepointName}`)
       .catch(logRollbackFailure(`ROLLBACK TO SAVEPOINT ${state.savepointName}`));

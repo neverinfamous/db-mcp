@@ -7,6 +7,7 @@
 
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import { quoteSingleIdentifier } from "../../../../utils/identifiers.js";
+import { stringifyWithBigInt } from "../../../../utils/json-stringify.js";
 import type { WhereCondition } from "../../../../utils/where-clause.js";
 import { ValidationError } from "../../../../utils/errors/index.js";
 import {
@@ -49,6 +50,8 @@ function pickInternalAlias(
   return candidate;
 }
 
+const UTF8_DECODER = new TextDecoder();
+
 export function decodeCellText(
   rawValue: unknown,
   jsonIndent?: number,
@@ -62,16 +65,11 @@ export function decodeCellText(
   if (rawValue instanceof Uint8Array) {
     const slice =
       rawValue.length > 300000 ? rawValue.subarray(0, 300000) : rawValue;
-    return new TextDecoder().decode(slice);
+    return UTF8_DECODER.decode(slice);
   }
   if (typeof rawValue === "object") {
     try {
-      return JSON.stringify(
-        rawValue,
-        (_: string, v: unknown): unknown =>
-          typeof v === "bigint" ? v.toString() : v,
-        jsonIndent,
-      );
+      return stringifyWithBigInt(rawValue, jsonIndent);
     } catch {
       return "[unserializable]";
     }

@@ -5,6 +5,7 @@
  */
 
 import { isMap, isSet } from "node:util/types";
+import { stringifyWithBigInt } from "../../../../../utils/json-stringify.js";
 
 export type DiffSection = "tables" | "views" | "indexes" | "triggers";
 export type Severity = "none" | "low" | "medium" | "high";
@@ -194,9 +195,7 @@ export function diffTableColumns(
       });
     }
     const serializeDefaultValue = (val: unknown): string =>
-      JSON.stringify(val ?? null, (_key, v: unknown) =>
-        typeof v === "bigint" ? v.toString() : v,
-      );
+      stringifyWithBigInt(val ?? null);
     const baseDef = serializeDefaultValue(baseCol.defaultValue);
     const targetDef = serializeDefaultValue(targetCol.defaultValue);
     if (baseDef !== targetDef) {

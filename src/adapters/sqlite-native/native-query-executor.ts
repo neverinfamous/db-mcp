@@ -8,7 +8,7 @@
 import type { Database as BetterSqliteDb, Statement } from "better-sqlite3";
 import type { ColumnInfo, QueryResult } from "../../types/index.js";
 import type { ModuleLogger } from "../../utils/logger/index.js";
-import { normalizeSqliteParams } from "../sqlite-helpers.js";
+import { normalizeNativeSqliteParams } from "../sqlite-helpers.js";
 import { isReadOnlySqlStatement } from "../query-validation.js";
 import { translateSqliteError } from "../sqlite/query-executor.js";
 import { ValidationError } from "../../utils/errors/index.js";
@@ -18,6 +18,15 @@ import { isRecord } from "../../utils/type-guards.js";
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MAX_STATEMENT_CACHE_SIZE = 128;
+
+function isSafeNativePrimitiveParamArray(params: unknown[]): boolean {
+  return params.every(
+    (v) =>
+      v === null ||
+      typeof v === "string" ||
+      (typeof v === "number" && Number.isFinite(v) && !Object.is(v, -0)),
+  );
+}
 
 interface CachedStatementEntry {
   readonly stmt: Statement;
@@ -40,7 +49,7 @@ export function clearNativeStatementCache(db: BetterSqliteDb): void {
 }
 
 function getOrCreateDbCacheEntry(db: BetterSqliteDb): DbStatementCacheEntry {
-  const currentPrepareFn: unknown = Reflect.get(db, "prepare");
+  const currentPrepareFn: unknown = Object.hasOwn(db, "prepare") ? Reflect.get(db, "prepare") : undefined;
   const cached = statementCacheByDb.get(db);
   if (cached !== undefined && cached.prepareFn === currentPrepareFn) {
     return cached;
@@ -133,8 +142,8 @@ function normalizeSafeIntegerRowInPlace(row: Record<string, unknown>): void {
 
 /**
  * Determine whether a SQL string is a read-only query (SELECT, EXPLAIN, VALUES,
- * WITH ... SELECT/EXPLAIN/VALUES, read-only PRAGMA, or dry-run PRAGMA optimize)
- * after stripping leading SQL comments.
+ * WITH ... SELECT/EXPLAIN/VALUES, or read-only PRAGMA) after stripping leading
+ * SQL comments.
  */
 export function isNativeReadQuery(sql: string): boolean {
   return isReadOnlySqlStatement(sql);
@@ -147,6 +156,30 @@ const QUERY_ONLY_READ_PRAGMA_RE =
  * Execute a read query against a better-sqlite3 Database.
  *
  * @returns QueryResult containing rows and column metadata
+ */
+function normalizeRawRows(rawRows: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(rawRows)) return [];
+  if (
+    rawRows.every((rawRow): rawRow is Record<string, unknown> => {
+      if (!isRecord(rawRow)) return false;
+      normalizeSafeIntegerRowInPlace(rawRow);
+      return true;
+    })
+  ) {
+    return rawRows;
+  }
+  const rows: Record<string, unknown>[] = [];
+  for (const rawRow of rawRows) {
+    if (isRecord(rawRow)) {
+      normalizeSafeIntegerRowInPlace(rawRow);
+      rows.push(rawRow);
+    }
+  }
+  return rows;
+}
+
+/**
+ * Execute a read query against a better-sqlite3 Database.
  */
 export function nativeExecuteRead(
   db: BetterSqliteDb,
@@ -172,7 +205,12 @@ export function nativeExecuteRead(
   try {
     const cachedEntry = getCachedStatementEntry(db, sql);
     const { stmt } = cachedEntry;
-    const normalizedParams = normalizeSqliteParams(params);
+    const normalizedParams =
+      params !== undefined &&
+      Array.isArray(params) &&
+      isSafeNativePrimitiveParamArray(params)
+        ? params
+        : normalizeNativeSqliteParams(params);
 
     // Some PRAGMAs might not return data (reader is false). Executing them in a read context is a violation.
     if (!stmt.reader) {
@@ -191,15 +229,7 @@ export function nativeExecuteRead(
       rawRows = stmt.all();
     }
 
-    const rows: Record<string, unknown>[] = [];
-    if (Array.isArray(rawRows)) {
-      for (const rawRow of rawRows) {
-        if (isRecord(rawRow)) {
-          normalizeSafeIntegerRowInPlace(rawRow);
-          rows.push(rawRow);
-        }
-      }
-    }
+    const rows = normalizeRawRows(rawRows);
 
     let columns = cachedEntry.columns;
     if (columns === undefined) {
@@ -239,7 +269,12 @@ export function nativeExecuteWrite(
 
   try {
     const { stmt } = getCachedStatementEntry(db, sql);
-    const normalizedParams = normalizeSqliteParams(params);
+    const normalizedParams =
+      params !== undefined &&
+      Array.isArray(params) &&
+      isSafeNativePrimitiveParamArray(params)
+        ? params
+        : normalizeNativeSqliteParams(params);
 
     if (stmt.reader) {
       // If the query returns data (e.g., INSERT ... RETURNING)

@@ -8,14 +8,11 @@ import {
   type ScannedSqlStrings,
 } from "./query-validation-scanner.js";
 
-/**
- * Functions that are generally dangerous in untrusted queries
- * (e.g., loading extensions, writing files, or data exfiltration oracles).
- */
 import {
   UNSAFE_FUNCTIONS,
   MUTATING_SPATIALITE_FUNCTIONS,
   MUTATING_SPATIALITE_FN_PATTERN,
+  findMutatingSpatialiteFunction,
   UNSAFE_PREFIX_PATTERN,
   BLOCKED_PRAGMAS,
   QUOTED_OR_UNQUOTED_SCHEMA,
@@ -25,12 +22,14 @@ import {
   WRITE_MATCH_PATTERN,
   DDL_PATTERN,
   UNSAFE_PATTERN,
+  findUnsafeFunctionName,
 } from "./query-validation-constants.js";
 
 export {
   UNSAFE_FUNCTIONS,
   MUTATING_SPATIALITE_FUNCTIONS,
   MUTATING_SPATIALITE_FN_PATTERN,
+  findMutatingSpatialiteFunction,
   UNSAFE_PREFIX_PATTERN,
   BLOCKED_PRAGMAS,
   PRAGMA_MATCH_PATTERN,
@@ -211,14 +210,14 @@ function advanceCteClause(
     i = skipSqlWhitespace(trimmed, i);
   }
 
-  if (!/^AS\b/.test(upper.slice(i))) return null;
+  if (!/^AS\b/.test(upper.slice(i, i + 3))) return null;
   i = skipSqlWhitespace(trimmed, i + 2);
 
   // Optional [NOT] MATERIALIZED (SQLite 3.35+)
-  if (/^NOT\b/.test(upper.slice(i))) {
+  if (/^NOT\b/.test(upper.slice(i, i + 4))) {
     i = skipSqlWhitespace(trimmed, i + 3);
   }
-  if (/^MATERIALIZED\b/.test(upper.slice(i))) {
+  if (/^MATERIALIZED\b/.test(upper.slice(i, i + 13))) {
     i = skipSqlWhitespace(trimmed, i + 12);
   }
 
@@ -238,10 +237,10 @@ export function extractMainStatementAfterWith(sql: string): string | null {
   }
 
   let i = skipSqlWhitespace(trimmed, 4); // skip "WITH"
-  if (/^RECURSIVE\b/.test(upper.slice(i))) {
+  if (/^RECURSIVE\b/.test(upper.slice(i, i + 10))) {
     const afterRec = skipSqlWhitespace(trimmed, i + 9);
     // Treat RECURSIVE as the CTE keyword only when not naming a CTE (`WITH recursive AS ...` / `WITH recursive(...) AS ...`)
-    if (!/^AS\b/.test(upper.slice(afterRec)) && trimmed[afterRec] !== "(") {
+    if (!/^AS\b/.test(upper.slice(afterRec, afterRec + 3)) && trimmed[afterRec] !== "(") {
       i = afterRec;
     }
   }
@@ -313,10 +312,10 @@ export function validateReadOnlySpatialFunctionsOnStripped(
   if (!strippedStringsOnly.includes("(")) {
     return;
   }
-  const fnMatch = MUTATING_SPATIALITE_FN_PATTERN.exec(strippedStringsOnly);
-  if (fnMatch?.[1] !== undefined) {
+  const fnName = findMutatingSpatialiteFunction(strippedStringsOnly);
+  if (fnName !== null) {
     throw new ValidationError(
-      `Read-only mode: mutating SpatiaLite function '${fnMatch[1]}' is not allowed in read-only queries`,
+      `Read-only mode: mutating SpatiaLite function '${fnName}' is not allowed in read-only queries`,
       "DB_READ_ONLY_VIOLATION",
     );
   }
@@ -368,7 +367,7 @@ function hasUnsafeOrBlockedSyntax(
     }
   }
   return (
-    UNSAFE_PATTERN.test(strippedStringsOnly) ||
+    findUnsafeFunctionName(strippedStringsOnly) !== null ||
     UNSAFE_PREFIX_PATTERN.test(strippedStringsOnly)
   );
 }

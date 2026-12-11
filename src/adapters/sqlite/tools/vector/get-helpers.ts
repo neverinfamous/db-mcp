@@ -2,7 +2,7 @@
  * Vector Get & Search Helper Utilities
  *
  * Column existence verification, flexible ID lookup, attached-target swap,
- * custom column remapping,unsafe 64-bit integer text recovery, and row projection.
+ * custom column remapping, unsafe 64-bit integer text recovery, and row projection.
  */
 
 import { parseVector, getVectorSelectExpression } from "./helpers.js";
@@ -302,7 +302,9 @@ function collectUnsafeIntFields(
   const unsafeRows: Record<string, unknown>[] = [];
   for (const row of rows) {
     let rowHasUnsafe = false;
-    for (const [k, v] of Object.entries(row)) {
+    for (const k in row) {
+      if (!Object.hasOwn(row, k)) continue;
+      const v = row[k];
       if (
         k !== vectorAlias &&
         k !== "_similarity" &&
@@ -386,6 +388,18 @@ export async function recoverUnsafeIntTextColumns(
   }
 }
 
+function findKeyInsensitive(
+  row: Record<string, unknown>,
+  lowerTarget: string,
+): string | undefined {
+  for (const k in row) {
+    if (Object.hasOwn(row, k) && k.toLowerCase() === lowerTarget) {
+      return k;
+    }
+  }
+  return undefined;
+}
+
 export function projectSearchResultRow(
   row: Record<string, unknown> & { _similarity: number; _distance?: number },
   resolvedReturnCols: string[] | undefined,
@@ -398,9 +412,7 @@ export function projectSearchResultRow(
   if (resolvedReturnCols) {
     const filtered: Record<string, unknown> = {};
     for (const expectedCol of resolvedReturnCols) {
-      const colKey = Object.keys(row).find(
-        (k) => k.toLowerCase() === expectedCol.toLowerCase(),
-      );
+      const colKey = findKeyInsensitive(row, expectedCol.toLowerCase());
       if (colKey) {
         if (
           expectedCol.toLowerCase() === expectedVectorCol &&
@@ -413,9 +425,7 @@ export function projectSearchResultRow(
       }
     }
     if (includeVector) {
-      const vecKey = Object.keys(row).find(
-        (k) => k.toLowerCase() === expectedVectorCol,
-      );
+      const vecKey = findKeyInsensitive(row, expectedVectorCol);
       const targetKey = vecKey ?? rawVectorCol;
       if (
         (!Object.hasOwn(filtered, targetKey) ||
@@ -433,22 +443,32 @@ export function projectSearchResultRow(
   }
 
   if (includeVector || explicitVectorInWildcard) {
-    const res = Object.fromEntries(
-      Object.entries(row).filter(([k]) => k !== vectorAlias),
-    );
-    const vecKey = Object.keys(res).find(
-      (k) => k.toLowerCase() === expectedVectorCol,
-    );
+    const res: Record<string, unknown> = {};
+    let vecKey: string | undefined;
+    for (const k in row) {
+      if (!Object.hasOwn(row, k) || k === vectorAlias) continue;
+      if (vecKey === undefined && k.toLowerCase() === expectedVectorCol) {
+        vecKey = k;
+      }
+      setSafeOwnProp(res, k, row[k]);
+    }
     if (vecKey && row[vectorAlias] !== undefined) {
       setSafeOwnProp(res, vecKey, parseVector(row[vectorAlias]));
     }
     return res;
   }
 
-  const vectorKey = Object.keys(row).find(
-    (k) => k !== vectorAlias && k.toLowerCase() === unquoteIdentifier(rawVectorCol).toLowerCase(),
-  );
-  return Object.fromEntries(
-    Object.entries(row).filter(([k]) => k !== vectorAlias && k !== vectorKey),
-  );
+  const unquotedLower = unquoteIdentifier(rawVectorCol).toLowerCase();
+  const out: Record<string, unknown> = {};
+  for (const k in row) {
+    if (
+      !Object.hasOwn(row, k) ||
+      k === vectorAlias ||
+      k.toLowerCase() === unquotedLower
+    ) {
+      continue;
+    }
+    setSafeOwnProp(out, k, row[k]);
+  }
+  return out;
 }

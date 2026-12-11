@@ -5,7 +5,7 @@
  */
 
 import { buildWhereClause, getWhereClause } from "../../../../utils/where-clause.js";
-import { runAsyncChunkLoop } from "../../../sqlite-helpers.js";
+import { runAsyncChunkLoop, setSafeOwnProp } from "../../../sqlite-helpers.js";
 import { getVectorSelectExpression } from "./helpers.js";
 import {
   resolveVectorConditions,
@@ -52,12 +52,17 @@ export function omitVectorColumns(
   vectorColumn: string,
 ): Record<string, unknown> {
   const expectedVectorCol = unquoteIdentifier(vectorColumn).toLowerCase();
-  const vectorKey = Object.keys(row).find(
-    (k) => k !== vectorAlias && k.toLowerCase() === expectedVectorCol,
-  );
-  return Object.fromEntries(
-    Object.entries(row).filter(([k]) => k !== vectorAlias && k !== vectorKey),
-  );
+  const out: Record<string, unknown> = {};
+  let omittedExpectedVectorCol = false;
+  for (const k in row) {
+    if (!Object.hasOwn(row, k) || k === vectorAlias) continue;
+    if (!omittedExpectedVectorCol && k.toLowerCase() === expectedVectorCol) {
+      omittedExpectedVectorCol = true;
+      continue;
+    }
+    setSafeOwnProp(out, k, row[k]);
+  }
+  return out;
 }
 
 async function buildVectorSearchWhereClause(
@@ -233,22 +238,23 @@ async function hydrateVectorTopRows(
   const { table, baseSelectClause, ridCol } = plan;
   if (ridCol === undefined || topScored.length === 0) return;
 
-  const rowids: (number | bigint | string)[] = [];
+  const targets: { entry: ScoredSearchEntry; rid: number | bigint | string }[] = [];
   for (const entry of topScored) {
+    if (!Object.hasOwn(entry.row, "__mcp_scan_rowid__")) continue;
     const rid = entry.row["__mcp_scan_rowid__"] ?? entry.rowid;
     if (
       typeof rid === "number" ||
       typeof rid === "bigint" ||
       (typeof rid === "string" && /^-?\d+$/.test(rid))
     ) {
-      rowids.push(rid);
+      targets.push({ entry, rid });
     }
   }
-  if (rowids.length !== topScored.length) return;
+  if (targets.length === 0) return;
 
   const batches: (number | bigint | string)[][] = [];
-  for (let start = 0; start < rowids.length; start += 500) {
-    batches.push(rowids.slice(start, start + 500));
+  for (let start = 0; start < targets.length; start += 500) {
+    batches.push(targets.slice(start, start + 500).map((t) => t.rid));
   }
   const batchResponses = await Promise.all(
     batches.map((batch) => {
@@ -274,10 +280,7 @@ async function hydrateVectorTopRows(
     }
   }
 
-  for (let i = 0; i < topScored.length; i++) {
-    const entry = topScored[i];
-    const rid = rowids[i];
-    if (entry === undefined || rid === undefined) continue;
+  for (const { entry, rid } of targets) {
     const hydrated = byRowid.get(String(rid));
     if (hydrated !== undefined) {
       entry.row = hydrated;
@@ -301,8 +304,10 @@ async function executeChunkedVectorScan(
     lastRowid: undefined,
     scannedSoFar: 0,
   };
+  let usedKeyset = false;
 
   await runAsyncChunkLoop(async (): Promise<boolean> => {
+    if (cursor.useKeyset) usedKeyset = true;
     const rawRows = await fetchVectorChunkRows(adapter, plan, keysetBaseSql, cursor);
     if (rawRows.length === 0) return false;
 
@@ -350,7 +355,7 @@ async function executeChunkedVectorScan(
     return true;
   });
 
-  if (cursor.useKeyset) {
+  if (usedKeyset) {
     await hydrateVectorTopRows(adapter, plan, acc.topScored);
   }
   return acc;
@@ -368,12 +373,13 @@ function buildScoredLimitedRows(topScored: ScoredSearchEntry[]): {
       _similarity: number;
       _distance?: number;
     } = {
-      ...entry.row,
       _similarity: entry.similarity,
       _distance: entry.distance,
     };
-    if ("__mcp_scan_rowid__" in scoredRow) {
-      Reflect.deleteProperty(scoredRow, "__mcp_scan_rowid__");
+    for (const k in entry.row) {
+      if (Object.hasOwn(entry.row, k) && k !== "__mcp_scan_rowid__") {
+        setSafeOwnProp(scoredRow, k, entry.row[k]);
+      }
     }
     scoredRowIndices.set(scoredRow, entry.index);
     if (entry.rowid !== undefined) {

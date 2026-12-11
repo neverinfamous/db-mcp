@@ -1,9 +1,4 @@
-/**
- * Sequential Async Stepper Helpers
- *
- * Tail-recursive async helpers (O(1) synchronous stack) that preserve strict
- * sequential execution order without triggering `no-await-in-loop`.
- */
+// Sequential Async Stepper Helpers — small-array recursive async steppers (O(1) sync stack, O(N) Promise frames; use runAsyncChunkLoop for large loops) without triggering `no-await-in-loop`.
 
 /**
  * Probe `items` strictly sequentially in index order until `probe` returns a

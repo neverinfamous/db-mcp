@@ -298,4 +298,34 @@ describe("executeGeneral", () => {
 
     db.close();
   });
+
+  it("should bind unprefixed named parameters for :, @, and $ placeholders in WASM", async () => {
+    const db = await createTestDb();
+
+    const readRes = await executeRead(
+      db,
+      "SELECT name, value FROM test_qe WHERE name = :name OR value = @val OR value = $other ORDER BY id",
+      { name: "alpha", val: 2.2, other: 999 },
+    );
+    expect(readRes.rows).toHaveLength(2);
+    expect(readRes.rows![0]?.["name"]).toBe("alpha");
+    expect(readRes.rows![1]?.["name"]).toBe("beta");
+
+    const writeRes = await executeWrite(
+      db,
+      "UPDATE test_qe SET value = :newVal WHERE name = :target",
+      { newVal: 4.4, target: "alpha" },
+    );
+    expect(writeRes.rowsAffected).toBe(1);
+
+    const verifyRes = await executeRead(
+      db,
+      "SELECT value FROM test_qe WHERE name = :target",
+      { target: "alpha" },
+    );
+    expect(verifyRes.rows).toHaveLength(1);
+    expect(verifyRes.rows![0]?.["value"]).toBe(4.4);
+
+    db.close();
+  });
 });

@@ -186,7 +186,7 @@ async function prepareValidatedCodeModeRequest(
   }
 
   const sec = getCodeModeSecurity();
-  const rateLimit = getCodeModeRateLimit();
+  const rateLimit = sec.getMaxExecutionsPerMinute();
   const clientId = context.auth?.sub ?? context.clientIp ?? processId;
   if (!(await sec.checkRateLimit(clientId))) {
     throw new RateLimitError(
@@ -258,7 +258,7 @@ async function handleExecuteCode(
 
     const sec = getCodeModeSecurity();
     const sanitizedOutcome = result.success
-      ? sec.sanitizeResultWithMeta(result.result, true)
+      ? sec.sanitizeResultWithMeta(result.result, true, result.rawResultBytes)
       : { result: undefined };
     const sanitizedResult = sanitizedOutcome.result;
     if (logger.isLevelEnabled(result.success ? "info" : "warning")) {

@@ -6,6 +6,7 @@
  */
 
 import type { ResourceAnnotations } from "../types/index.js";
+import * as yaml from "yaml";
 
 // =============================================================================
 // Resource Annotation Presets
@@ -68,4 +69,18 @@ export function withTimestamp(
   base: ResourceAnnotations = MEDIUM_PRIORITY,
 ): ResourceAnnotations {
   return { ...base, lastModified: new Date().toISOString() };
+}
+
+/**
+ * Serialize a resource payload as YAML with an embedded `_meta.tokenEstimate`
+ * trailer matching the db-mcp YAML resource contract.
+ */
+export function formatResourceYaml(payload: unknown): string {
+  const body = yaml.stringify(payload);
+  const tokenEstimate = Math.ceil(body.length / 3);
+  const trimmed = body.trimEnd();
+  if (trimmed === "{}" || trimmed === "") {
+    return `_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
+  }
+  return `${trimmed}\n_meta:\n  tokenEstimate: ${String(tokenEstimate)}\n`;
 }

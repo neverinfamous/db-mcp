@@ -1,5 +1,6 @@
 import type { SqliteAdapter } from "../../sqlite-adapter.js";
 import type { ToolDefinition, RequestContext } from "../../../../types/index.js";
+import { defineTool } from "../../../registration/define-tool.js";
 import { readOnly } from "../../../../utils/annotations.js";
 import {
   formatHandlerError,
@@ -33,7 +34,12 @@ function resolveDbPath(path: string): string {
       return fileURLToPath(new URL(path));
     } catch {
       const resolvedPath = path.startsWith("file://") ? path.substring(7) : path.substring(5);
-      return decodeURIComponent(resolvedPath.split("?")[0] || "");
+      const stripped = resolvedPath.split("?")[0] || "";
+      try {
+        return decodeURIComponent(stripped);
+      } catch {
+        return stripped;
+      }
     }
   }
   return path;
@@ -155,7 +161,7 @@ async function resolveMonitoringDatabase(
  * Check WAL file size
  */
 export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
+  return defineTool({
     name: "sqlite_wal_size",
     description: "Check the size of the Write-Ahead Log (WAL) file.",
     group: "monitoring",
@@ -214,7 +220,7 @@ export function createWalSizeTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
     },
-  };
+  });
 }
 
 function extractSinglePragmaNumber(
@@ -246,7 +252,7 @@ async function queryDatabasePageMetrics(
  * Check estimated memory usage
  */
 export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
+  return defineTool({
     name: "sqlite_memory_usage",
     description: "Get estimated memory usage based on page size and cache size.",
     group: "monitoring",
@@ -324,14 +330,14 @@ export function createMemoryUsageTool(adapter: SqliteAdapter): ToolDefinition {
         return formatHandlerError(error);
       }
     },
-  };
+  });
 }
 
 /**
  * Get general database stats
  */
 export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition {
-  return {
+  return defineTool({
     name: "sqlite_database_stats",
     description: "Get general database statistics and compilation info.",
     group: "monitoring",
@@ -405,5 +411,5 @@ export function createDatabaseStatsTool(adapter: SqliteAdapter): ToolDefinition 
         return formatHandlerError(error);
       }
     },
-  };
+  });
 }

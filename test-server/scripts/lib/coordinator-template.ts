@@ -1,0 +1,131 @@
+import type { DirectoryConfig, TestDirectory } from './types.ts';
+
+function buildTransportRule(isDirectExecution: boolean, isFuzzSuite: boolean): string {
+  if (isDirectExecution && !isFuzzSuite) {
+    return '1. **Direct MCP Tool Testing (Deterministic):** Test tools using direct MCP tool calls (`call_mcp_tool` on `db-mcp`). DO NOT use `sqlite_execute_code` or `run_command` scripts as a substitute for direct MCP tools. Strictly adhere to documented tool schemas — NO usability fuzzing or undocumented parameter/type coercions.';
+  }
+  if (isDirectExecution && isFuzzSuite) {
+    return '1. **Direct MCP Tool Testing (Usability Fuzzing):** Test tools using direct MCP tool calls (`call_mcp_tool` on `db-mcp`). DO NOT use `sqlite_execute_code` or `run_command` scripts as a substitute for direct MCP tools. Intentionally fuzz JSON payloads (parameter aliases, type coercions, wrapper objects, and qualified/dotted identifiers) to uncover agent hallucinations and harden schemas/handlers.';
+  }
+  if (!isDirectExecution && !isFuzzSuite) {
+    return '1. **Code Mode Testing (Deterministic):** Test tools using ONLY Code Mode (`call_mcp_tool` -> `sqlite_execute_code` on `db-mcp`). DO NOT call individual `sqlite_*` MCP tools directly or use `run_command` scripts as a substitute for MCP tools. Strictly adhere to documented Code Mode signatures and tool schemas — NO usability fuzzing.';
+  }
+  return '1. **Code Mode Testing (Usability Fuzzing):** Test tools using ONLY Code Mode (`call_mcp_tool` -> `sqlite_execute_code` on `db-mcp`). DO NOT call individual `sqlite_*` MCP tools directly or use `run_command` scripts as a substitute for MCP tools. Intentionally fuzz Code Mode calls (positional argument permutations, parameter aliases, type coercions, iterable/boxed wrappers, and qualified/dotted identifiers) to uncover agent hallucinations and harden normalization/schemas/handlers.';
+}
+
+export function renderCoordinatorContent(
+  directory: TestDirectory,
+  groups: Map<string, string[]>,
+  directoryConfigs: Record<TestDirectory, DirectoryConfig>,
+): string {
+  const dirConfig = directoryConfigs[directory];
+  const { titleType, commitScope } = dirConfig;
+  const sortedGroups = Array.from(groups.keys()).sort();
+  const totalFiles = sortedGroups.reduce(
+    (sum, group) => sum + (groups.get(group)?.length ?? 0),
+    0,
+  );
+  const isDirectExecution =
+    directory === 'test-tool-groups' || directory === 'test-usability-direct';
+  const isFuzzSuite =
+    directory === 'test-usability' || directory === 'test-usability-direct';
+
+  const phaseBoundaryRule = isDirectExecution
+    ? '3. **Phase-Boundary `--tool-filter` Switching & Orchestrator-Only Self-Refresh Rule:** Direct MCP suites require switching `--tool-filter` per phase (`## Phase: <group>`). Subagents NEVER touch `mcp_config.json` and NEVER restart MCP servers; the **coordinator** automates phase switches without stopping: update ONLY `mcpServers["db-mcp"].args` (`--tool-filter` -> next group) and `env.TRIGGER_RELOAD = String(Date.now())` in `~/.gemini/config/mcp_config.json` via a temporary `<Artifact Directory>/scratch/switch-db-mcp-filter.ts` script (`try/finally` cleanup, NEVER printing/echoing file contents or secrets, NEVER direct `write_file`/`edit_file`), then run non-interactive `bun <agent_scripts>/cleanup-processes.ts --mcp db-mcp --json` (NEVER `-i`/`--interactive`, `--mcp all`, `--all-node`, `process.exit(0)`, or raw `Stop-Process`), wait ~10s via `schedule` (`DurationSeconds: 10`, never `Start-Sleep`/`sleep`), verify `server_info` (`adapters[0].connected === true` and `toolFilter.enabledGroups` includes the target group), and continue continuously across all phases (restoring the initial filter at session end). The coordinator also refreshes `db-mcp` via non-interactive `cleanup-processes.ts --mcp db-mcp --json` whenever a subagent reports `dist/` was rebuilt.'
+    : '3. **Continuous Chaining & Orchestrator-Only Self-Refresh Rule:** Code Mode (`sqlite_execute_code`, `codemode` group) injects all capability-supported `sqlite.<group>.*` namespaces via `adapter.getAvailableToolDefinitions()` regardless of `--tool-filter`, so Code Mode suites **NEVER** change tool groups or edit `mcp_config.json`. Chain continuously across phases; subagents NEVER restart MCP servers. Whenever a subagent rebuilds `dist/` (`pnpm run build:js`; `pnpm run build:types`) and live re-verification against `db-mcp` is needed, the **coordinator** refreshes `db-mcp` using non-interactive CLI flags (`bun <agent_scripts>/cleanup-processes.ts --mcp db-mcp --json`; NEVER `-i`/`--interactive`, which hangs without a TTY; Antigravity auto-respawns and reconnects in ~5–15s; wait via `schedule` `DurationSeconds: 10` — never `Start-Sleep`/`sleep` — and verify `server_info` shows `adapters[0].connected === true`). Never pause to ask the user to click Refresh.';
+
+  const lines: string[] = [
+    `# db-mcp ${titleType} - Workflow Coordinator`,
+    '',
+    '> [!WARNING]',
+    '> **DO NOT EDIT THIS FILE DIRECTLY.** This file is auto-generated by `test-server/scripts/generate-tests.ts`. Do NOT mark `[ ]` checkboxes in this file on disk — track live progress in `<Artifact Directory>/task.md` so the git working tree stays clean.',
+    '',
+    `This directory contains **${totalFiles}** test checklist file(s) across **${sortedGroups.length}** phase(s) for the ${titleType} suite. SQLite test databases live in \`<repo_root>/data\`, and \`db-mcp\` is registered in \`memory-journal-mcp\` as \`workspace_id: "db-mcp"\`, \`project_number: 15\`.`,
+    '',
+    '## Coordinator Execution Rules',
+    '',
+    `1. **Session Orientation & Artifact State Management:** Read \`memory://briefing/db-mcp\` once at session start (\`workspace_id: "db-mcp"\`, \`project_number: 15\`). Initialize \`<Artifact Directory>/task.md\` with all ${totalFiles} \`[ ]\` checkboxes grouped by phase and a top-level \`**Running Tally:** **0 Prompt Fixes / 0 Code Fixes / 0 Infrastructure Absent**\` header. Keep \`coordinator-workflow.md\` and all \`test-server/${directory}/*.md\` checklists **strictly read-only** on disk.`,
+    '2. **Sequential Subagent Chaining (Intra-Phase):** Execute tests **strictly sequentially** (one active subagent at a time because tests share live `.db` files in `<repo_root>/data` and the git working tree). Do not execute test files directly in the main coordinator thread. Invoke a fresh `self` subagent (`Model: "inherit"`) for each file and wait reactively for its completion (never poll `manage_subagents list` in a loop). As soon as each subagent reports back: (a) kill it via `manage_subagents` (`Action: "kill"`, `ConversationIds: ["<id>"]`), (b) update `[x]` and inline counts in `<Artifact Directory>/task.md` plus the cumulative running tally, and (c) immediately launch the next file in the active phase **without** stopping or handing back to plan mode mid-phase (unless an unrecoverable blocker occurs).',
+    phaseBoundaryRule,
+    `4. **Running Tally & Reporting Format:** Always maintain and report the cumulative running tally in \`X Prompt Fixes / Y Code Fixes / Z Infrastructure Absent\` format alongside per-file results:`,
+    `   \`Test X (<filename>) out of ${totalFiles}: A Prompt Fixes / B Code Fixes / C Infrastructure Absent | Running Tally: TotalA Prompt Fixes / TotalB Code Fixes / TotalC Infrastructure Absent\``,
+    `5. **Final Post-Suite Validation & Session Summary:** Once all ${totalFiles} files across all phases finish, run full repository validation **sequentially** (never concurrently, never \`pnpm run check\`, never \`bun test\`): \`pnpm test\`, \`pnpm run lint\`, and \`pnpm run typecheck\`. Fix and commit any cross-suite regressions, confirm \`fileCount: 0\` uncommitted files via \`bun <agent_scripts>/get-git-history-json.ts --cwd <repo_root> --uncommitted --stats\`, and record a \`session-summary\` (\`entry_type: "retrospective"\` with exact H2 headers \`## Accomplished\`, \`## Unfinished / Blocked\`, \`## Context for Next Session\`, \`## Commits\`) in \`memory-journal-mcp\` (\`workspace_id: "db-mcp"\`, \`project_number: 15\`).`,
+    '',
+    '## Subagent Instructions',
+    '',
+    'When calling `invoke_subagent`, you MUST use the following exact prompt template (replacing `{test_file}` with the active checklist filename):',
+    '',
+    '<subagent_prompt>',
+    '',
+    '<task>',
+    '',
+    `Read and execute the test checklist: \`{test_file}\` (located in \`<repo_root>/test-server/${directory}/{test_file}\`). The SQLite \`.db\` files are in \`<repo_root>/data\`.`,
+    '',
+    '</task>',
+    '',
+    '<instructions>',
+    '',
+    'Follow the setup prerequisites and reporting rules inside `{test_file}` and `test-server/AGENT_README.md`, subject to these strict execution rules:',
+    '',
+    buildTransportRule(isDirectExecution, isFuzzSuite),
+    '',
+    '2. **Skills & Architecture Guardrails:**',
+    '   - Read `sqlite` (`<skills_root>/sqlite/SKILL.md`) and `zod` (`<skills_root>/zod/SKILL.md`) skills before writing test queries or modifying schemas/handlers.',
+    '   - **Dual-Schema MCP Registration Rule:** NEVER wrap exported MCP `inputSchema` objects in top-level `z.preprocess(...)`, `.transform(...)`, or `.default({})` — `McpServer` requires a top-level `.strict()` `ZodObject` to preserve `tools/list` JSON Schema property descriptions and types. Pair a pure `.strict()` `ZodObject` registration schema with a handler-side `*ValidationSchema` when input preprocessing or alias mapping is needed.',
+    '   - **Structured Domain Errors & File Limits:** Return structured `{ success: false, error, code, category, recoverable }` error payloads (or format Zod errors via `formatHandlerError`) instead of leaking raw unhandled exceptions or MCP `-32602` frames where domain errors are expected. Keep all `src/` files `<= 500` lines. In Vitest unit tests that call `adapter.registerTools(...)` with partial group filters, call `clearToolScopes()` from `src/auth/scopes/enforcement.js` in `afterEach` so shared `isolate: false` workers are not polluted.',
+    '',
+    '3. **Environment Immutability, Orchestrator-Only Refresh & Artifact Cleanup:** DO NOT modify `mcp_config.json`, NEVER restart MCP servers from inside a subagent (`cleanup-processes.ts --mcp ...` is orchestrator-only), and NEVER run `-i`/`--interactive`, `--mcp all`, `--all-node`, `process.exit(0)`, or raw `Stop-Process -Name node`. Write temporary scripts/notes only to `<Artifact Directory>/scratch/` (never inside the repository). For `ALLOWED_IO_ROOTS` file tests in `<repo_root>/data`, delete temporary `.db`, `.csv`, `.json`, and backup artifacts immediately afterward and NEVER stage scratch files.',
+    '',
+    '4. **Zero-Change Fast Path & Code Fixes (`pnpm` Verification):** If `0 Prompt Fixes / 0 Code Fixes` (no code or test files were modified), **skip** Vitest, ESLint, typecheck, and build completely — do NOT run existing Vitest suites just to re-verify passing tools or WASM parity. This project uses **`pnpm`** exclusively (NEVER `bun install` or `bun test`). Do NOT run full `pnpm test`, `pnpm run check`, or full `pnpm run build` unless needed (the coordinator runs the final gate). Whenever you modify code or tests, run **sequentially** (never concurrently):',
+    '   1. `pnpm exec vitest run <corresponding_test_files>`',
+    '   2. `pnpm run lint`',
+    '   3. `pnpm run typecheck`',
+    '   When `src/` or instruction markdown changed, rebuild `dist/` sequentially (`pnpm run build:js`; `pnpm run build:types`) and report in your handoff that `db-mcp` needs an orchestrator-level refresh via `cleanup-processes.ts --mcp db-mcp --json` before live re-verification.',
+    '',
+    '5. **Read-Only Checklists & SSoT Prompt Fixes:** `{test_file}` and `coordinator-workflow.md` are **strictly read-only** — NEVER edit generated `.md` files directly or check `[ ]` boxes inside them. For genuine prompt defects, fix the SSoT partial in `test-server/scripts/content/*.content.md` (or `test-server/scripts/test-manifest.ts`) and run `pnpm exec tsx test-server/scripts/generate-tests.ts` (if editing `src/constants/server-instructions/markdown/*.md`, also run `pnpm run generate:instructions`).',
+    '',
+    '6. **Infrastructure Absent:** If a tool\'s primary happy path cannot execute due to missing external binaries, extensions (e.g., missing mod_spatialite extension on Native, or Native-only spatialite_*/fts_*/transactions on WASM), or credentials, count it as `Infrastructure Absent` (`+1 Infrastructure Absent`) even if you also harden graceful fallback/error handling (`+1 Code Fixes`).',
+    '',
+    '7. **Conditional Memory Journal Entry & Explicit-Path Commit:** If **`0 Prompt Fixes / 0 Code Fixes`** were made, verify `fileCount: 0` uncommitted changes and skip committing and `memory-journal-mcp` logging. If fixes were made:',
+    '   1. Log a 7-dimension `memory-journal-mcp` entry via `call_mcp_tool` (`ServerName: "memory-journal-mcp"`, `ToolName: "mj_execute_code"`) passing explicit `workspace_id: "db-mcp"` and `project_number: 15` at BOTH the top level of `mj_execute_code` AND inside `mj.core.createEntry` (with valid canonical `entry_type`: `"bug_fix" | "technical_note" | "project_decision" | "feature_implementation" | "maintenance"` — NEVER `"decision"`, `"architecture"`, or `"retrospective"`):',
+    '      ```javascript',
+    '      // mj_execute_code arguments:',
+    '      // { workspace_id: "db-mcp", project_number: 15, context: { content: "..." }, code: "..." }',
+    '      await mj.core.createEntry({',
+    '        workspace_id: "db-mcp",',
+    '        project_number: 15,',
+    '        session_id: "<conversation_id>",',
+    '        entry_type: "bug_fix",',
+    '        content: context.content,',
+    '        impact_score: 0.4,',
+    '        trust_score: 0.95,',
+    '        validation_status: "passed",',
+    `        tags: ["testing", "db-mcp", "${commitScope}"]`,
+    '      });',
+    '      ```',
+    '   2. Stage and commit **explicit file paths** locally via `commit.ts` using repeatable `--add` flags (or `--add-file <Artifact Directory>/scratch/paths.txt` for large diffs; NEVER raw `git commit`, NEVER `git push`, NEVER stage scratch files), then confirm `fileCount: 0` uncommitted changes:',
+    '      ```powershell',
+    `      bun <agent_scripts>/commit.ts --cwd <repo_root> --msg "fix(${commitScope}): concise summary" --history "- Root cause and fix summary" --impact 0.4 --confidence 0.95 --validation passed --journal --journal-project 15 --session-id <conversation_id> --add <path1> [--add <path2>]`,
+    '      bun <agent_scripts>/get-git-history-json.ts --cwd <repo_root> --uncommitted --stats',
+    '      ```',
+    '',
+    '8. **Final Summary & Handoff:** Skip token counts, `_meta.tokenEstimate`, and `sqlite://metrics` (token telemetry is already collected in Datadog and Grafana). Put the exact bold summary header at the very top of your final reply:',
+    '   **`A Prompt Fixes / B Code Fixes / C Infrastructure Absent`**',
+    '   followed by `STATUS: SUCCESS` and concise bullets of findings/fixes (omit `✅` passing noise), then stop calling tools immediately.',
+    '',
+    '</instructions>',
+    '</subagent_prompt>',
+    '',
+  ];
+
+  for (const group of sortedGroups) {
+    lines.push(`## Phase: ${group}`);
+    const files = groups.get(group) ?? [];
+    for (const file of files) {
+      lines.push(`- [ ] \`${file}\``);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n');
+}

@@ -4,6 +4,7 @@
  * Common utilities shared between WASM (sql.js) and native (better-sqlite3) adapters.
  */
 
+import { isDate as isNodeDate } from "node:util/types";
 import type { SqliteOptions } from "./sqlite/types.js";
 import {
   isJsonbSupportedVersion,
@@ -37,10 +38,7 @@ export function runAsyncChunkLoop(step: () => Promise<boolean>): Promise<void> {
 }
 
 function isDate(value: unknown): value is Date {
-  return (
-    value instanceof Date ||
-    Object.prototype.toString.call(value) === "[object Date]"
-  );
+  return value instanceof Date || isNodeDate(value);
 }
 
 function isByteValues(data: unknown[]): data is number[] {
@@ -107,7 +105,7 @@ function stringifyParamObject(p: object): string {
 
 function normalizeObjectParamValue(p: object): unknown {
   if (Buffer.isBuffer(p)) {
-    return new Uint8Array(p);
+    return new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
   }
   if (isArrayBuffer(p)) {
     return new Uint8Array(p);
@@ -131,8 +129,9 @@ function normalizeObjectParamValue(p: object): unknown {
   return stringifyParamObject(p);
 }
 
-function normalizeSingleParamValue(p: unknown): unknown {
+export function normalizeSingleParamValue(p: unknown): unknown {
   if (p === null || p === undefined) return null;
+  if (typeof p === "string") return p;
   if (typeof p === "boolean") return p ? 1 : 0;
   if (typeof p === "number") {
     if (!Number.isFinite(p)) {
@@ -253,6 +252,29 @@ export function normalizeSqliteParams(
   return result;
 }
 
+/**
+ * Normalize query parameters specifically for `better-sqlite3` (bare key names without `$`/`:`/`@`).
+ */
+export function normalizeNativeSqliteParams(
+  params?: unknown[] | Record<string, unknown>,
+): unknown[] | Record<string, unknown> | undefined {
+  if (!params) return undefined;
+
+  if (Array.isArray(params)) {
+    return params.map((p) => normalizeSingleParamValue(p));
+  }
+
+  const result: Record<string, unknown> = {};
+  for (const key in params) {
+    if (!Object.hasOwn(params, key)) continue;
+    const p = normalizeSingleParamValue(params[key]);
+    const c0 = key.charCodeAt(0);
+    const baseName = c0 === 36 || c0 === 58 || c0 === 64 ? key.slice(1) : key;
+    setSafeOwnProp(result, baseName, p);
+  }
+  return result;
+}
+
 // =============================================================================
 // Shared PRAGMA Helpers
 // =============================================================================
@@ -285,6 +307,7 @@ export function applyCommonPragmas(
   }
   if (options.walMode) {
     executor.runPragma("journal_mode = WAL");
+    executor.runPragma("synchronous = NORMAL");
   }
   if (options.foreignKeys !== undefined) {
     executor.runPragma(`foreign_keys = ${options.foreignKeys ? "ON" : "OFF"}`);
@@ -321,6 +344,7 @@ export function autoEnableWal(
   if (filePath === ":memory:" || options?.walMode) return;
   try {
     executor.runPragma("journal_mode = WAL");
+    executor.runPragma("synchronous = NORMAL");
     log.info("Enabled WAL mode for better concurrency", {
       code: "SQLITE_WAL",
     });
