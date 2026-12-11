@@ -89,7 +89,7 @@ ENTRYPOINT ["node", "dist/cli.js"]
 CMD ["--transport", "stdio", "--sqlite-native", "/app/data/database.db"]
 
 # OCI and MCP Registry metadata labels
-ARG VERSION=6.0.1
+ARG VERSION=6.1.0
 LABEL org.opencontainers.image.authors="Adamic.tech"
 LABEL org.opencontainers.image.description="SQLite MCP Server with OAuth 2.1, Streamable HTTP transport, 188 MCP tools, and smart tool filtering"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/db-mcp"
