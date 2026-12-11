@@ -229,9 +229,7 @@ const hasDirtyDirectTopLevelRecord = (
       if (!isSafeDirectRowRecord(child, seen)) {
         return true;
       }
-      if (typeof child === "object" && child !== null) {
-        verifiedDirectRowRecords.add(child);
-      }
+      verifiedDirectRowRecords.add(child);
     } else if (batchRowsSlotKeys.has(k)) {
       if (!isCleanArray(child)) {
         return true;
