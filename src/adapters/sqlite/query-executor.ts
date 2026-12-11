@@ -218,7 +218,25 @@ function toSqlJsParams(
     const out: Record<string, SqlJsValue> = {};
     for (const k in params) {
       if (!Object.hasOwn(params, k)) continue;
-      setSafeOwnProp(out, k, normalizeAndConvertToSqlJs(params[k]));
+      const converted = normalizeAndConvertToSqlJs(params[k]);
+      setSafeOwnProp(out, k, converted);
+      // sql.js requires :, @, or $ prefixes on bound object keys, unlike better-sqlite3
+      if (
+        k.length > 0 &&
+        !k.startsWith(":") &&
+        !k.startsWith("@") &&
+        !k.startsWith("$")
+      ) {
+        if (!Object.hasOwn(params, `:${k}`)) {
+          setSafeOwnProp(out, `:${k}`, converted);
+        }
+        if (!Object.hasOwn(params, `@${k}`)) {
+          setSafeOwnProp(out, `@${k}`, converted);
+        }
+        if (!Object.hasOwn(params, `$${k}`)) {
+          setSafeOwnProp(out, `$${k}`, converted);
+        }
+      }
     }
     return out;
   }
